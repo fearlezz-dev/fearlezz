@@ -195,8 +195,10 @@ own proof, live, from `GET /api/v2/landing`: `{"repository", "files", "health"}`
 repository `SHOWCASE_REPOSITORY` names, whose newest showcase pictures of the host's pages it
 shows from the files origin, and its `health::Health` when anyone may read it (else `null`),
 cached five minutes. Between them, small loops show each part (checks running and reused, red
-before green, a screen wiped from main to the change, a note drawn and answered, and the four
-rules), each playing only while on the screen and holding its end without motion. Owners'
+before green, a screen wiped from main to the change, a note drawn and answered), each playing
+only while on the screen and holding its end without motion; the four rules of what counts as
+proof each sit beside what the CLI prints when a change breaks one. The host's own health is the
+Health tab's panel. Owners'
 avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
 `img-src` allows. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: the open

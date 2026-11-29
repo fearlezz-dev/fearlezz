@@ -187,7 +187,7 @@
 .l-term .l-gap { margin-top: 10px; }
 .l-term .l-next { margin-top: auto; padding-top: 14px; color: var(--term-ink); font-weight: 600; animation: none; }
 .l-prompt { color: var(--term-look); font-weight: 700; }
-.l-term .l-dim, .l-said .l-dim { color: var(--term-dim); }
+.l-term .l-dim { color: var(--term-dim); }
 .l-w-ok { color: var(--term-ok); font-weight: 650; }
 .l-w-bad { color: var(--term-bad); font-weight: 650; }
 .l-w-look { color: var(--term-look); font-weight: 650; }
@@ -507,73 +507,39 @@
 .l-mini-term .l-line { display: block; }
 .l-mini-term .l-dim { color: var(--term-dim); }
 
-/* The rules, as the agent meets them: its claim, Fearlezz's answer, the rule. Each row plays
-   once as it comes into sight: the claim is said, the answer types, the stamp lands. */
+/* The rules, each beside what Fearlezz prints when a change breaks it. The lines type in once
+   as the row comes into sight. */
 .l-rules { display: flex; flex-direction: column; gap: 40px; }
 .l-tries { list-style: none; margin: 0; padding: 8px 32px; border-radius: calc(var(--card) + 8px); border: 1px solid transparent; background: var(--glass); }
 .l-try {
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 48px;
   align-items: center;
-  padding: 32px 0;
+  padding: 30px 0;
 }
 .l-try + .l-try { box-shadow: inset 0 1px 0 var(--line); }
-.l-said { display: grid; gap: 8px; justify-items: start; margin: 0; }
-.l-who { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--faint); }
-.l-who::before { content: ""; width: 18px; height: 18px; border-radius: 6px; background: linear-gradient(135deg, var(--new), var(--accent)); }
-.l-said-words {
-  padding: 14px 18px;
-  border-radius: 18px 18px 18px 6px;
-  background: var(--sunk);
-  font-size: 17px;
-  line-height: 1.4;
-  transform-origin: 0 100%;
-}
+.l-try-rule h3 { margin: 0 0 6px; font-size: 20px; letter-spacing: -0.015em; }
+.l-try-rule p { margin: 0; max-width: 34em; color: var(--quiet); font-size: 15px; }
 .l-answer {
-  position: relative;
   display: grid;
-  gap: 4px;
-  padding: 18px 20px;
+  gap: 2px;
+  margin: 0;
+  padding: 16px 20px;
   border-radius: var(--card);
   background: var(--term);
   color: var(--term-ink);
-  font: 14px/1.5 var(--mono);
-  box-shadow: 0 12px 32px -14px rgb(15 18 23 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.06);
+  font: 14px/1.6 var(--mono);
+  overflow: hidden;
 }
-.l-answer-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.l-answer-word { color: var(--term-bad); font-weight: 700; }
-.l-answer-why { color: var(--term-dim); }
-.l-answer-stamp {
-  position: absolute;
-  top: -12px;
-  right: 16px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 8px;
-  background: var(--term-bad);
-  color: var(--term);
-  font: 800 13px var(--sans);
-  letter-spacing: 0.01em;
-  box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--term-bad) 70%, transparent);
-  transform: rotate(-3deg);
-}
-.l-try-rule h3 { margin: 0 0 6px; font-size: 20px; letter-spacing: -0.015em; }
-.l-try-rule p { margin: 0; color: var(--quiet); font-size: 15px; }
+.l-answer-line { white-space: pre-wrap; }
+.l-answer-line.l-bad .l-answer-word { color: var(--term-bad); font-weight: 700; }
+.l-answer-line.l-dim { color: var(--term-dim); }
+.l-answer-line.l-dim .l-answer-word { color: var(--term-ink); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .l-try .l-said-words { opacity: 0; transform: scale(0.9) translateY(6px); transition: opacity 0.4s var(--ease), transform 0.5s var(--out); }
-  .l-try .l-answer-line { clip-path: inset(0 100% 0 0); transition: clip-path 0.7s steps(28, end) 0.45s; }
-  .l-try .l-answer-why { opacity: 0; transition: opacity 0.4s var(--ease) 1.15s; }
-  .l-try .l-answer-stamp { opacity: 0; transform: rotate(-3deg) scale(1.8); transition: opacity 0.2s var(--ease) 1.45s, transform 0.35s cubic-bezier(0.3, 1.6, 0.5, 1) 1.45s; }
-  .l-try .l-try-rule { opacity: 0; transform: translateY(8px); transition: opacity 0.5s var(--ease) 1.7s, transform 0.6s var(--out) 1.7s; }
-  .l-try.l-shown .l-said-words { opacity: 1; transform: none; }
+  .l-try .l-answer-line { clip-path: inset(0 100% 0 0); transition: clip-path 0.6s steps(32, end); transition-delay: calc(0.2s + var(--i) * 0.5s); }
   .l-try.l-shown .l-answer-line { clip-path: inset(0 0 0 0); }
-  .l-try.l-shown .l-answer-why { opacity: 1; }
-  .l-try.l-shown .l-answer-stamp { opacity: 1; transform: rotate(-3deg); }
-  .l-try.l-shown .l-try-rule { opacity: 1; transform: none; }
 }
 
 /* The foot: what Fearlezz is, where to go, and this site's own proof right now. */
@@ -612,8 +578,7 @@
 }
 
 @media (max-width: 1100px) {
-  .l-try { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .l-try-rule { grid-column: 1 / -1; }
+  .l-try { gap: 28px; }
 }
 @media (max-width: 1000px) {
   .l-page { gap: 80px; }
@@ -632,7 +597,6 @@
   .l-rail { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .l-tries { padding: 4px 18px; }
   .l-try { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 28px 0; }
-  .l-answer-line { white-space: normal; }
   .l-foot { grid-template-columns: minmax(0, 1fr); margin-top: -24px; }
   .l-foot-fine { justify-self: start; }
   .l-review { transform: none; }

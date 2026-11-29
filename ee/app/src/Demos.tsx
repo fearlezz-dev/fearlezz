@@ -1,7 +1,7 @@
 // The landing page's demonstrations: each part of Fearlezz played as a small loop that starts
 // when it scrolls into sight (`loop.ts`). What happens while the agent works, in three rows on
-// the terminal's dark band, then the rules of what counts as proof, each an agent's claim that
-// Fearlezz answers once it scrolls into sight. Every loop rests on its last step without motion,
+// the terminal's dark band, then the rules of what counts as proof, each beside what Fearlezz
+// prints when a change breaks it. Every loop rests on its last step without motion,
 // which says the same in one picture.
 
 import { For, type JSX, Show } from "solid-js";
@@ -234,87 +234,79 @@ function NotesDemo() {
 }
 
 /** The rules every run is held to, each played on its card. */
-/** What an agent could say to look done without being done, what Fearlezz answers, and the rule
- * behind it. */
-const TRIES = [
+/** The rules behind a green check, each with what `fearlezz run` prints when a change breaks
+ * it, in the CLI's own words. */
+const RULES = [
   {
-    agent: "The file already had dozens of warnings. One more won't matter.",
-    word: "gate",
-    line: "src/save.rs:14 unused_must_use",
-    why: "on a line this change wrote",
-    stamp: "blocks",
     rule: "Only new lines count",
     body: "A finding blocks only on lines the change touched, so old code never holds new work.",
+    lines: [
+      ["bad", "fail", "clippy: blocking findings"],
+      ["bad", "gate", "src/save.rs:14  unused_must_use"],
+      ["dim", "", "(41 more on lines this change did not touch)"],
+    ],
   },
   {
-    agent: "Tests pass.",
-    word: "fail",
-    line: "tests ran 0 tests",
-    why: "the filter matched nothing",
-    stamp: "fails",
     rule: "Zero tests is a failure",
     body: "A test run that found nothing to run fails, whatever its exit code says.",
+    lines: [
+      ["bad", "fail", "tests: it ran no tests, so it proves nothing"],
+      ["dim", "fix:", "make it run its tests"],
+    ],
   },
   {
-    agent: "Fixed the crash on empty input.",
-    word: "red",
-    line: "the new test passes on main too",
-    why: "it never showed the crash",
-    stamp: "not a fix",
     rule: "A fix fails first",
     body: "The change's tests also run on main. A test that passes there proves nothing about the fix.",
+    lines: [
+      ["bad", "red before green", "the new tests pass on main too"],
+      ["dim", "fix:", "change a test so it fails without the fix"],
+    ],
   },
   {
-    agent: "That check kept failing, so I turned it off.",
-    word: "weakens",
-    line: "check.tests off = true",
-    why: "an admin must accept exactly this",
-    stamp: "held",
     rule: "Weakening needs an admin",
-    body: "Turning a check off or loosening a lint holds the change until an admin accepts that very change.",
+    body: "Changing what a check runs, or turning it off, holds the change until an admin accepts exactly that.",
+    lines: [
+      ["bad", "weakens", "tests: it runs another command"],
+      ["dim", "", "an admin accepts it on the proof page"],
+    ],
   },
-];
+] as const;
 
-/** The rules, as the agent meets them: each claim answered as it scrolls into sight. */
+/** The rules, each beside what Fearlezz prints when a change breaks it; its lines type in once
+ * the row comes into sight. */
 export function Rules() {
   return (
     <section class="l-rules" aria-labelledby="l-rules-title">
       <div class="l-rules-head">
-        <h2 id="l-rules-title">What an agent can't talk its way past</h2>
-        <p>Green means the work holds. Four ways a change could look done without being done, and what Fearlezz answers to each.</p>
+        <h2 id="l-rules-title">What counts as proof</h2>
+        <p>Four rules every run is held to, and what Fearlezz prints when a change breaks one.</p>
       </div>
       <ol class="l-tries">
-        <For each={TRIES}>{(t) => <Try {...t} />}</For>
+        <For each={RULES}>{(r) => <Rule {...r} />}</For>
       </ol>
     </section>
   );
 }
 
-function Try(props: (typeof TRIES)[number]) {
+function Rule(props: (typeof RULES)[number]) {
   const { shown, watch } = seen();
   return (
     <li class={`l-try ${shown() ? "l-shown" : ""}`} ref={watch}>
-      <p class="l-said">
-        <span class="l-who" aria-hidden="true">
-          agent
-        </span>
-        <span class="l-said-words">{props.agent}</span>
-      </p>
-      <div class="l-answer" aria-label={`Fearlezz: ${props.word} ${props.line}, ${props.why}`}>
-        <span class="l-answer-line" aria-hidden="true">
-          <span class="l-answer-word">{props.word}</span> {props.line}
-        </span>
-        <span class="l-answer-why" aria-hidden="true">
-          {props.why}
-        </span>
-        <span class="l-answer-stamp" aria-hidden="true">
-          <Icon name="cross" size={13} /> {props.stamp}
-        </span>
-      </div>
       <div class="l-try-rule">
         <h3>{props.rule}</h3>
         <p>{props.body}</p>
       </div>
+      <pre class="l-answer">
+        <For each={props.lines}>
+          {([tone, word, rest], i) => (
+            <span class={`l-answer-line l-${tone}`} style={{ "--i": i() }}>
+              {word ? <span class="l-answer-word">{word}</span> : null}
+              {word ? " " : ""}
+              {rest}
+            </span>
+          )}
+        </For>
+      </pre>
     </li>
   );
 }
