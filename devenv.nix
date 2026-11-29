@@ -8,6 +8,9 @@ let
   hostSecrets = builtins.attrNames (builtins.fromTOML (builtins.readFile ./secretspec.toml)).profiles.production;
   # secretspec takes its options after the subcommand.
   secretspecOptions = ''--provider "onepassword://Seamlezz Production" --profile production'';
+  # The Cloudflare token wrangler deploys with lives in its own profile, so it never becomes
+  # one of the Worker's secrets.
+  deployOptions = ''--provider "onepassword://Seamlezz Production" --profile deploy'';
   # The proof host uses worker 0.9, which needs worker-build 0.9; nixpkgs still has 0.8.7.
   # Drop this once nixpkgs has 0.9.
   worker-build = pkgs.worker-build.overrideAttrs (final: old: {
@@ -70,7 +73,7 @@ in
           # Read first: a secret that cannot be read stops the push before anything is sent,
           # so none is ever pushed empty.
           value="$(secretspec get "$name" ${secretspecOptions} --reason "push the proof host's secrets into its Worker")"
-          printf '%s' "$value" | wrangler secret put "$name"
+          printf '%s' "$value" | secretspec run ${deployOptions} --reason "push the proof host's secrets into its Worker" -- wrangler secret put "$name"
         done
       '';
     };
@@ -79,9 +82,10 @@ in
       exec = ''
         set -euo pipefail
         cd "$DEVENV_ROOT/ee/host"
-        wrangler d1 migrations apply DB --remote
+        reason="deploy the proof host"
+        secretspec run ${deployOptions} --reason "$reason" -- wrangler d1 migrations apply DB --remote
         # HOST_FEATURES builds in the tests' routes (ee/host/Cargo.toml); a deploy never has them.
-        env -u HOST_FEATURES wrangler deploy
+        secretspec run ${deployOptions} --reason "$reason" -- env -u HOST_FEATURES wrangler deploy
       '';
     };
   };

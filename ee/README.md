@@ -421,7 +421,9 @@ webhook secret before anything in it is read (`401` when the signature does not 
 
 **Deploying review.** In the GitHub App's settings, add the permissions and events above, set
 the webhook URL and a webhook secret. Put the secret in 1Password as `WEBHOOK_SECRET` (declared
-in `secretspec.toml`), then run the devenv tasks `host-push-secrets` and `host-deploy`; the
+in `secretspec.toml`), then run the devenv tasks `host-push-secrets` and `host-deploy`, which
+take wrangler's Cloudflare API token from the `deploy` profile of `secretspec.toml` (never
+pushed into the Worker); the
 deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema of protocol 2
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
 keeps the attempts of proof workflows the **Workflow run** event names. The deploy also applies the
