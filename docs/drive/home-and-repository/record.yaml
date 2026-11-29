@@ -5,29 +5,67 @@ goal: >
   do there, and what information and actions we expect them to take.
 
 found:
-  - the repository page exists (ee/app/src/RepositoryPage.tsx, ee/host/src/repository.rs): one live list of works, newest activity first, each with a dot, a word and what waits
-  - its tests are thin: two stills (ee/app/e2e/pages.look.ts:39, states works and empty) and two host tests (ee/host-tests/tests/host/repository.rs:25, :119)
-  - "/" has no route (ee/host/src/lib.rs:73): it answers 404
-  - closed pull requests are known (pulls.closed, ee/host/src/webhook.rs:132) but the listing never hides them; merged is not told apart
-  - the default branch's push runs are a work like any other branch, so the repository page can show the main line's state without new data
-  - showcase addresses already serve the newest picture of the default branch (ee/host/src/showcase.rs)
+  - the repository page existed as one flat list of works, with two stills and two host tests
+  - "/" had no route and answered 404
+  - closed pull requests were known (pulls.closed) but never left the listing; merged is not told apart from closed
+  - the default branch's push runs are a work like any other branch
+  - showcase addresses already serve the newest picture of the default branch
+  - the proof does not say whether a run was a scheduled one, so the Health tab cannot show scheduled proof apart
 
 pieces:
-  - id: home
-    status: figuring-out
-    open: what a person sees at "/" signed out and signed in
-    tries: []
   - id: repository-page
-    status: figuring-out
-    open: what the page leads with, which works it shows, and what a person does there
-    tries: []
+    status: done
+    tries:
+      - id: grouped
+        what: default branch on one line under the name, works grouped waits, failing, running, passed, closed folded
+        state: picked
+        evidence: [ee/app/src/repository.test.ts, ee/host-tests/tests/host/repository.rs, ee/app/e2e/pages.look.ts]
+  - id: home
+    status: done
+    tries:
+      - id: inbox
+        what: what waits for you (by role), your work (pull request author or local runs), repositories with main's state
+        state: picked
+        evidence: [ee/host-tests/tests/host/home.rs, ee/app/e2e/pages.look.ts]
+  - id: looks
+    status: done
+    tries:
+      - id: main-snapshot
+        what: the Looks tab reads the default branch's work snapshot and shows the newest done CI run's pictures under its grant, no new endpoint
+        state: picked
+        evidence: [ee/app/src/looks.test.ts, ee/app/e2e/pages.look.ts]
+  - id: health
+    status: done
+    tries:
+      - id: last-50-runs
+        what: Health::of over the newest 50 CI runs with their proof, any branch; a table with a typical time bar, longest, failed of ran; flaky tests list
+        state: picked
+        evidence: [crates/fearlezz-proof/tests/health.rs, ee/host-tests/tests/host/home.rs]
 
 decided:
   - id: full-dashboard
     what: "C. Full dashboard": a home inbox, a repository page grouped with main's state, a Looks tab of main's pictures, and health numbers (flaky tests, slow checks, scheduled proof)
 
-open: []
+open:
+  - id: scheduled
+    ask: scheduled proof is not shown apart, since a run does not say it was scheduled; worth adding to the proof?
+  - id: home-live
+    ask: the home page reads once; should it update live like the other pages?
+  - id: health-scope
+    ask: health counts every branch's CI runs; would the default branch alone be the truer picture?
 
-slices: []
+slices:
+  - id: grouped-repository
+    status: done
+    commit: 3a218ea
+  - id: home
+    status: done
+    commit: 0c03f1c
+  - id: looks
+    status: done
+    commit: b1d3cf0
+  - id: health
+    status: done
+    commit: 811bdbf
 
-next: read the page test harness, then build slice 1 (repository page grouped, main's state, closed folded) with failing stills and host tests first
+next: run the full proof (fearlezz), a fresh review of the whole change, then check in with the result
