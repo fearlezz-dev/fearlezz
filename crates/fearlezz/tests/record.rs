@@ -557,6 +557,15 @@ fn has_ios_simulator() -> bool {
         .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("iOS"))
 }
 
+/// The tests that lease an iOS simulator take turns, as one Fearlezz run proves its checks
+/// one at a time: run at once on a fresh CI runner, each made and cold booted a simulator of
+/// its own, and neither booted within its 5 minutes.
+fn one_simulator_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// On the iOS simulator Fearlezz leases, the app the command launches is recorded.
 #[cfg(target_os = "macos")]
 #[test]
@@ -565,6 +574,7 @@ fn an_ios_simulator_records_the_app_the_command_launches() {
         skip_off_ci("no iOS simulator on this machine");
         return;
     }
+    let _turn = one_simulator_at_a_time();
     let repo = Repo::new(
         "[check.app-look]\n\
          run = \"/usr/bin/xcrun simctl launch \\\"$FEARLEZZ_DEVICE\\\" com.apple.Preferences && sleep 3\"\n\
@@ -597,6 +607,7 @@ fn a_recording_check_over_its_budget_is_stopped_and_fails() {
         skip_off_ci("no screen of Fearlezz's own on this machine");
         return;
     }
+    let _turn = one_simulator_at_a_time();
     let repo = Repo::new(
         &format!(
             "[check.app-look]\nrun = \"sleep 120\"\nstage = \"look\"\nneeds = [\"{screen}\"]\n\
@@ -645,6 +656,7 @@ fn an_ios_simulator_that_stalls_still_has_its_recording_stopped_at_its_budget() 
         skip_off_ci("no iOS simulator on this machine");
         return;
     }
+    let _turn = one_simulator_at_a_time();
     let marks = tempfile::tempdir().unwrap();
     let device = marks.path().join("device");
     let device = device.display();
