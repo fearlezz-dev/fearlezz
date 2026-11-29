@@ -631,7 +631,7 @@ fn package(place: &Place, root: &Path) -> Result<Package> {
         ("Cargo.toml", _) => cargo_package(&text, &path, root),
         ("package.json", _) => json_package(&text),
         ("pubspec.yaml", _) => pubspec_package(&text),
-        (_, "plist") => plist_package(&text),
+        (_, "plist") => plist_package(&text, &rel),
         (_, "xcconfig") => xcconfig_package(&text, &rel),
         (_, "pbxproj") => bail!(
             "{}: Xcode keeps a version there per build configuration and rewrites the file, so \
@@ -732,11 +732,15 @@ fn pubspec_package(text: &str) -> Result<Package> {
 
 /// An Apple app's marketing version, as written in the file release-please bumps: a plain
 /// version, never a build setting it refers to or a placeholder a build script replaces.
-fn marketing_version(version: &str, key: &str) -> Result<String> {
+/// `setting` says what to do when it refers to a build setting.
+fn marketing_version(version: &str, key: &str, setting: &str) -> Result<String> {
     if version.contains("$(") || version.contains("${") {
+        bail!("its {key} is {version}, a build setting; {setting}");
+    }
+    if version.is_empty() {
         bail!(
-            "its {key} is {version}, a build setting; name the .xcconfig that sets \
-             MARKETING_VERSION with version in its [release] place"
+            "its {key} is empty; keep the real version in the file, such as 1.0.0, which \
+             release-please bumps"
         );
     }
     if !version.starts_with(|c: char| c.is_ascii_digit()) {
@@ -748,9 +752,15 @@ fn marketing_version(version: &str, key: &str) -> Result<String> {
     Ok(version.to_string())
 }
 
-/// An Apple app's Info.plist: its name (`CFBundleName`, else `CFBundleExecutable`) and its
-/// marketing version (`CFBundleShortVersionString`), read from the top level dictionary.
-fn plist_package(text: &str) -> Result<Package> {
+/// Whether a name is written out, not a build setting Xcode fills in (`$(PRODUCT_NAME)`).
+fn literal(name: &&String) -> bool {
+    !name.is_empty() && !name.contains("$(") && !name.contains("${")
+}
+
+/// An Apple app's Info.plist: its marketing version (`CFBundleShortVersionString`) and its
+/// name (`CFBundleName`, else `CFBundleExecutable`, else the folder the file is in, as an
+/// Xcode target's Info.plist sits in the target's folder), read from the top level dictionary.
+fn plist_package(text: &str, rel: &Path) -> Result<Package> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(text);
     let mut fields = BTreeMap::new();
@@ -771,6 +781,7 @@ fn plist_package(text: &str) -> Result<Package> {
                 _ => value.clear(),
             },
             Event::Text(t) => value.push_str(&t.xml_content(quick_xml::XmlVersion::Implicit1_0)),
+            Event::CData(c) => value.push_str(&c.xml_content(quick_xml::XmlVersion::Implicit1_0)),
             Event::GeneralRef(r) => match r.resolve_char_ref()? {
                 Some(c) => value.push(c),
                 None => value.push(match r.as_ref() {
@@ -796,10 +807,14 @@ fn plist_package(text: &str) -> Result<Package> {
                     depth = depth.saturating_sub(1);
                 }
             }
-            Event::Empty(_) if depth == 1 => key = None,
+            // `<string/>` is a string as empty as `<string></string>`.
+            Event::Empty(e) if depth == 1 => {
+                if let (Some(k), "string") = (key.take(), e.name().as_ref()) {
+                    fields.entry(k).or_insert_with(String::new);
+                }
+            }
             Event::Eof => break,
             Event::Empty(_)
-            | Event::CData(_)
             | Event::Comment(_)
             | Event::Decl(_)
             | Event::PI(_)
@@ -810,13 +825,24 @@ fn plist_package(text: &str) -> Result<Package> {
     let version = fields
         .get(short)
         .with_context(|| format!("it has no {short}"))?;
+    let folder = rel
+        .parent()
+        .and_then(Path::file_name)
+        .map(|f| f.to_string_lossy().into_owned());
     let name = fields
         .get("CFBundleName")
-        .or_else(|| fields.get("CFBundleExecutable"))
+        .filter(literal)
+        .or_else(|| fields.get("CFBundleExecutable").filter(literal))
+        .cloned()
+        .or(folder)
         .context("it has no CFBundleName")?;
     Ok(Package {
-        name: name.clone(),
-        version: marketing_version(version, short)?,
+        name,
+        version: marketing_version(
+            version,
+            short,
+            "name the .xcconfig that sets it with version in its [release] place",
+        )?,
     })
 }
 
@@ -839,16 +865,23 @@ fn xcconfig_package(text: &str, rel: &Path) -> Result<Package> {
     let version = settings
         .get("MARKETING_VERSION")
         .filter(|v| !v.is_empty())
-        .context("it sets no MARKETING_VERSION")?;
+        .context(
+            "it sets no MARKETING_VERSION; name the .xcconfig that sets it, not one that \
+             includes it",
+        )?;
     let name = settings
         .get("PRODUCT_NAME")
-        .filter(|n| !n.is_empty() && !n.contains("$("))
+        .filter(literal)
         .cloned()
         .or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_default();
     Ok(Package {
         name,
-        version: marketing_version(version, "MARKETING_VERSION")?,
+        version: marketing_version(
+            version,
+            "MARKETING_VERSION",
+            "set the version itself here, such as 1.0.0, which release-please bumps",
+        )?,
     })
 }
 
