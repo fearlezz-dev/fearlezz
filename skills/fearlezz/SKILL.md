@@ -340,7 +340,7 @@ needs = ["preview"]
 
 ## Releases
 
-`[release.<place>]` names a place a release goes to. Its `dry` run becomes the check `release/<place>` at the last stage, so a release pull request proves the bumped version will publish. `fearlezz run --release` (CI, after the release is tagged) publishes to every place that does not have its version yet and waits until each shows it; places that have it are skipped, so running it again finishes a half done release. The version is the one in the place's own file (`Cargo.toml`, `package.json`, `pubspec.yaml`), which release-please bumps.
+`[release.<place>]` names a place a release goes to. Its `dry` run becomes the check `release/<place>` at the last stage, so a release pull request proves the bumped version will publish. `fearlezz run --release` (CI, after the release is tagged) publishes to every place that does not have its version yet and waits until each shows it; places that have it are skipped, so running it again finishes a half done release. The version is the one in the place's own file (`Cargo.toml`, `package.json`, `pubspec.yaml`), which release-please bumps. An Apple app names its file with `version`: its `Info.plist` (`CFBundleShortVersionString`, bumped by release-please's `xml` updater) or, for an Xcode project, the `.xcconfig` that sets `MARKETING_VERSION` (bumped by its `generic` updater); never `project.pbxproj`, which release-please cannot bump.
 
 ```toml
 use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, landed), github (files on the release)
