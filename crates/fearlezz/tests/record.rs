@@ -628,13 +628,15 @@ fn a_recording_check_over_its_budget_is_stopped_and_fails() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_ios_simulator_that_stalls_still_has_its_recording_stopped_at_its_budget() {
-    /// Lets every simulator's launchd go on, also when the test fails.
-    struct Resume;
+    /// Lets the simulator's launchd go on, also when the test fails, by the device the
+    /// command wrote down: only that one, since another run of this test may hold another
+    /// stalled.
+    struct Resume(String);
     impl Drop for Resume {
         fn drop(&mut self) {
             drop(
-                std::process::Command::new("/usr/bin/pkill")
-                    .args(["-CONT", "-f", "launchd_sim "])
+                std::process::Command::new("/bin/sh")
+                    .args(["-c", &self.0])
                     .status(),
             );
         }
@@ -643,24 +645,34 @@ fn an_ios_simulator_that_stalls_still_has_its_recording_stopped_at_its_budget() 
         skip_off_ci("no iOS simulator on this machine");
         return;
     }
-    let resume = Resume;
-    // A test killed before it unwinds (an interrupt, a budget) has them go on too: in a
-    // process group of its own, so what stops the test leaves it.
-    std::os::unix::process::CommandExt::process_group(
+    let marks = tempfile::tempdir().unwrap();
+    let device = marks.path().join("device");
+    let device = device.display();
+    let go_on = format!(
+        "d=$(cat \"{device}\" 2>/dev/null) && [ -n \"$d\" ] && \
+         /usr/bin/pkill -CONT -f \"launchd_sim .*/Devices/$d/\""
+    );
+    let resume = Resume(go_on.clone());
+    // A test killed before it unwinds (an interrupt, a budget) has it go on too: a job of a
+    // shell in a process group of its own, so what stops the test leaves it.
+    let watchdog = std::os::unix::process::CommandExt::process_group(
         std::process::Command::new("/bin/sh")
-            .args(["-c", "sleep 60; /usr/bin/pkill -CONT -f 'launchd_sim '"])
+            .args(["-c", &format!("(sleep 60; {go_on}) &")])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
         0,
     )
-    .spawn()
-    .unwrap();
+    .status();
+    assert!(watchdog.is_ok_and(|s| s.success()));
     let repo = Repo::new(
-        "[check.app-look]\n\
-         run = '/usr/bin/pkill -STOP -f \"launchd_sim .*/Devices/$FEARLEZZ_DEVICE/\"; sleep 120'\n\
-         stage = \"look\"\nneeds = [\"ios\"]\ntimeout = \"2s\"\n\
-         record = { film = \"home\", wait = 120 }\n",
+        &format!(
+            "[check.app-look]\n\
+             run = 'echo \"$FEARLEZZ_DEVICE\" > \"{device}\"; \
+             /usr/bin/pkill -STOP -f \"launchd_sim .*/Devices/$FEARLEZZ_DEVICE/\"; sleep 120'\n\
+             stage = \"look\"\nneeds = [\"ios\"]\ntimeout = \"2s\"\n\
+             record = {{ film = \"home\", wait = 120 }}\n"
+        ),
         &[],
     );
     let clock = std::time::Instant::now();
