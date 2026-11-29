@@ -805,6 +805,13 @@ fn info_plist(short: &str, build: &str) -> String {
 	<string>widget</string>
 	<key>CFBundleName</key>
 	<string>Widget</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<string>CFBundleShortVersionString</string>
+		<string>8.8.8</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>CFBundleShortVersionString</key>
@@ -814,8 +821,6 @@ fn info_plist(short: &str, build: &str) -> String {
 	<string>{short}</string>
 	<key>CFBundleVersion</key>
 	<string>{build}</string>
-	<key>LSUIElement</key>
-	<true/>
 </dict>
 </plist>
 "#
@@ -909,6 +914,79 @@ fn an_xcode_project_file_is_refused_for_an_xcconfig() {
     assert!(
         out.stdout
             .contains("move MARKETING_VERSION into an .xcconfig"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn an_xcode_info_plist_names_the_app_by_its_folder_when_its_name_is_a_build_setting() {
+    let plist = info_plist("<![CDATA[1.2.0]]>", "42")
+        .replace(
+            "<string>Widget</string>",
+            "<string>$(PRODUCT_NAME)</string>",
+        )
+        .replace(
+            "<string>widget</string>",
+            "<string>$(EXECUTABLE_NAME)</string>",
+        );
+    let repo = Repo::new(
+        &app_place("Gadget/Info.plist"),
+        &[("Gadget/Info.plist", &plist)],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("app: Gadget 1.2.0 is already there"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn an_empty_marketing_version_is_said_to_be_empty() {
+    for empty in ["<string/>", "<string></string>"] {
+        let plist = info_plist("1.2.0", "42").replace("<string>1.2.0</string>", empty);
+        let repo = Repo::new(&app_place("Info.plist"), &[("Info.plist", &plist)]);
+        let out = repo.fz(&["run", "--release"]);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(
+            out.stdout
+                .contains("its CFBundleShortVersionString is empty"),
+            "{empty}: {}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn an_xcconfig_that_inherits_its_version_asks_for_the_version_itself() {
+    let repo = Repo::new(
+        &app_place("Version.xcconfig"),
+        &[(
+            "Version.xcconfig",
+            "#include \"Base.xcconfig\"\nMARKETING_VERSION = $(inherited)\n",
+        )],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("set the version itself here"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn an_xcconfig_without_a_product_name_is_named_by_its_file() {
+    let repo = Repo::new(
+        &app_place("Widget.xcconfig"),
+        &[("Widget.xcconfig", "MARKETING_VERSION = 1.2.0\n")],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("app: Widget 1.2.0 is already there"),
         "{}",
         out.stdout
     );
