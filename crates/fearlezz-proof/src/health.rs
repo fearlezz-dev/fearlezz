@@ -55,12 +55,15 @@ pub struct FlakyTest {
     pub last: f64,
 }
 
+/// Each check's failures and times, by its id and platform.
+type Tally<'a> = BTreeMap<(&'a str, Option<&'a str>), (u32, Vec<f64>)>;
+
 impl Health {
     /// The health of `runs`, each when it opened (in seconds since the epoch) with its checks'
     /// entries, newest first.
     #[must_use]
     pub fn of(runs: &[(f64, Vec<Check>)]) -> Health {
-        let mut checks: BTreeMap<(&str, Option<&str>), (u32, Vec<f64>)> = BTreeMap::new();
+        let mut checks: Tally<'_> = BTreeMap::new();
         let mut flaky: BTreeMap<(&str, &str), FlakyTest> = BTreeMap::new();
         for (opened, entries) in runs {
             for check in entries

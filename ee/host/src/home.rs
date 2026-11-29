@@ -85,8 +85,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         let mut watched = Watched {
             repository: open
                 .first()
-                .map(|h| h.listed.work.repository.clone())
-                .unwrap_or_else(|| repo.clone()),
+                .map_or_else(|| repo.clone(), |h| h.listed.work.repository.clone()),
             main: None,
             waiting: 0,
             failing: 0,
@@ -100,7 +99,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
             match listed.standing {
                 Standing::Waits => watched.waiting += 1,
                 Standing::Failed | Standing::Cancelled => watched.failing += 1,
-                _ => {}
+                Standing::None | Standing::Running | Standing::Passed => {}
             }
             let theirs = author.is_some_and(|a| a.eq_ignore_ascii_case(&person.login));
             let for_them = ((listed.pictures > 0 || listed.notes > 0) && role >= Role::Write)

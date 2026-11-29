@@ -70,7 +70,7 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
             .then_some(home.clone())
             .ok_or(format!("{home:#}"))
     });
-    assert_eq!(mine["login"], "writer");
+    assert_eq!(mine["login"], "writer", "the home is of who signed in");
     assert!(
         !paths(&mine, "mine").contains(&"/owner/listing/pull/405"),
         "a closed pull request is no one's work any more: {mine:#}"
