@@ -8,6 +8,8 @@
    motion shows every one where it ends, and the page reads the same. */
 
 .l-page {
+  /* The clouds and the band reach past the page's sides; they never widen what scrolls. */
+  overflow-x: clip;
   --term: #0f1217;
   --term-line: #262a33;
   --term-ink: #e6e8ec;

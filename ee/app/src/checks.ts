@@ -3,9 +3,11 @@
 /** Seconds as people read a check's time. */
 export function took(seconds: number): string {
   if (seconds < 1) return "under 1 s";
-  if (seconds < 60) return `${Math.round(seconds)} s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.round(seconds % 60);
+  // Rounded once, so 119.6 s reads 2 min, never 1 min 60 s.
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole} s`;
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
   return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 

@@ -21,3 +21,8 @@ test("the middle of times, and how many runs passed", () => {
   expect(passRate([{ passed: true }, { passed: false }, { passed: true }])).toEqual({ passed: 2, percent: 67 });
   expect(passRate([])).toEqual({ passed: 0, percent: 0 });
 });
+
+test("a time just under a minute's end rounds up to the next minute", () => {
+  expect(took(119.6)).toBe("2 min");
+  expect(took(59.6)).toBe("1 min");
+});

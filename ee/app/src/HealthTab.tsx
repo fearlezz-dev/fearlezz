@@ -29,7 +29,8 @@ export function HealthTab(props: { repository: string; now: number }) {
       }
     >
       <Show
-        when={health() && health()!.runs > 0 && health()}
+        // A failed resource throws when read, so its error is asked first.
+        when={!health.error && health()?.runs ? health() : undefined}
         fallback={
           <div class="empty">
             <Icon name={health.error ? "alert" : "clock"} size={22} />

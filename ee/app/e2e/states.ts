@@ -878,4 +878,8 @@ export const HEALTH_STATES: Record<string, World> = {
     live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
     health: { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0 },
   },
+  // The host could not answer: the tab says so instead of breaking.
+  unloaded: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+  },
 };

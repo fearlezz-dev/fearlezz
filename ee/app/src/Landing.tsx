@@ -142,7 +142,7 @@ function Foot(props: { showcase: Showcase | null }) {
         {(run) => (
           <a class="l-foot-live" href={`/${props.showcase!.repository}`}>
             <span class={`l-foot-dot ${run().passed ? "l-ok" : "l-bad"}`} aria-hidden="true" />
-            This site's main {run().passed ? "passed" : "failed"} its proof {ago(Date.now() / 1000 - run().at)}
+            This site's newest proof {run().passed ? "passed" : "failed"} {ago(Date.now() / 1000 - run().at)}
           </a>
         )}
       </Show>

@@ -46,7 +46,8 @@ export function Looks(props: { main: Listed | undefined }) {
       }
     >
       <Show
-        when={looks()?.length}
+        // A failed resource throws when read, so its error is asked first.
+        when={!looks.error && looks()?.length}
         fallback={
           <div class="empty">
             <Icon name="eye" size={22} />
