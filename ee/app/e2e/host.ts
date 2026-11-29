@@ -3,7 +3,7 @@
 // serves, and the clock stands still, so every still of a state comes out the same.
 
 import type { Page } from "@playwright/test";
-import type { Listing, Live, Viewer } from "../src/proof";
+import type { Home, Listing, Live, Viewer } from "../src/proof";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -16,6 +16,8 @@ export type Files = Record<string, { type: string; body: string | Buffer }>;
  * `files` for every run, or a run's own under `runFiles`, granted in a folder of its own. */
 export type World = {
   live?: Live | Listing;
+  /** What the home page is told: a signed in person's home, or nobody signed in. */
+  home?: Home | "signed-out";
   gone?: string;
   viewer?: Viewer;
   files?: Files;
@@ -35,7 +37,7 @@ export async function show(page: Page, path: string, world: World): Promise<void
 /** Whether a page shown `world` keeps waiting for the host on purpose: its live connection
  * sends nothing, so the page says it is connecting for as long as it is shown. */
 export function connecting(world: World): boolean {
-  return !world.live && !world.gone;
+  return !world.live && !world.gone && !world.home;
 }
 
 /** Answers `page` as a host that `world` describes, before it opens anything: the live
@@ -55,6 +57,10 @@ export async function serve(page: Page, world: World): Promise<Socket> {
   });
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/v2/home") {
+      if (!world.home || world.home === "signed-out") return route.fulfill({ status: 401, json: { error: "sign in to see what waits for you" } });
+      return route.fulfill({ json: world.home });
+    }
     if (url.pathname.startsWith("/api/v2/viewer/")) return route.fulfill({ json: world.viewer ?? { login: null } });
     if (url.pathname.endsWith("/grant")) {
       const run = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");

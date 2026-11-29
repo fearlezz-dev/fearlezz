@@ -237,8 +237,9 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
     }
 }
 
-/// The `pull_request` webhook of `action` for pull request `number` of `owner/listing`.
-fn listing_pull(action: &str, number: u64, branch: &str, head: &str) -> Value {
+/// The `pull_request` webhook of `action` for pull request `number` of `owner/listing`, opened
+/// by `writer`.
+pub(crate) fn listing_pull(action: &str, number: u64, branch: &str, head: &str) -> Value {
     json!({
         "action": action,
         "number": number,
@@ -248,6 +249,7 @@ fn listing_pull(action: &str, number: u64, branch: &str, head: &str) -> Value {
             "html_url": format!("https://github.com/owner/listing/pull/{number}"),
             "head": {"sha": head, "ref": branch, "repo": {"full_name": "owner/listing"}},
             "base": {"ref": "main", "repo": {"full_name": "owner/listing"}},
+            "user": {"login": "writer"},
         },
         "repository": {"full_name": "owner/listing"},
         "installation": {"id": 9},

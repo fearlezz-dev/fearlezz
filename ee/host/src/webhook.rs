@@ -41,6 +41,12 @@ struct Pull {
     title: String,
     html_url: Option<String>,
     head: Head,
+    user: Option<User>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -153,9 +159,10 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
             .await?;
             let id: Option<String> = db
                 .prepare(
-                    "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                    "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, author) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                      ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, pull = excluded.pull, \
-                     pull_title = excluded.pull_title, pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head \
+                     pull_title = excluded.pull_title, pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head, \
+                     author = COALESCE(excluded.author, works.author) \
                      RETURNING id",
                 )
                 .bind(&[
@@ -167,6 +174,9 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
                     pull.title.as_str().into(),
                     pull.html_url.as_deref().map_or(JsValue::NULL, JsValue::from),
                     pull.head.sha.as_str().into(),
+                    pull.user
+                        .as_ref()
+                        .map_or(JsValue::NULL, |u| u.login.as_str().into()),
                 ])?
                 .first(Some("id"))
                 .await?;

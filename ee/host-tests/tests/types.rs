@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use fearlezz_proof::events::{
-    Change, Latest, Listed, Listing, Live, Run, RunCheck, RunState, Share, Snapshot, Source,
-    Standing as ListedStanding, Work, WorkChange,
+    Change, Home, Latest, Listed, Listing, Live, Run, RunCheck, RunState, Share, Snapshot, Source,
+    Standing as ListedStanding, Watched, Work, WorkChange,
 };
 use fearlezz_proof::findings::{Finding, Level};
 use fearlezz_proof::floor::Weakening;
@@ -31,6 +31,8 @@ fn declarations() -> String {
     let decls = [
         Live::decl(&cfg),
         Listing::decl(&cfg),
+        Home::decl(&cfg),
+        Watched::decl(&cfg),
         Listed::decl(&cfg),
         ListedStanding::decl(&cfg),
         Latest::decl(&cfg),

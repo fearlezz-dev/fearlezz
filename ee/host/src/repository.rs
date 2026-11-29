@@ -17,7 +17,7 @@ use crate::work::{self, WorkRow};
 use crate::{Answer, Config, Refusal, not_found, pages, repo_key, room};
 
 /// Every column a listed work is read from; a `WHERE` on `w` follows.
-const LISTED: &str = "SELECT w.id, COALESCE(p.closed, 0) AS closed, w.repo, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.seq, w.review, \
+const LISTED: &str = "SELECT w.id, COALESCE(p.closed, 0) AS closed, w.author, w.repo, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.seq, w.review, \
      COALESCE(w.active, 0) AS active, r.head AS run_head, r.source AS run_source, r.state AS run_state, \
      (SELECT COUNT(*) FROM checks c WHERE c.run = r.id AND json_extract(c.entry, '$.outcome') = 'failed') AS failed, \
      (SELECT COUNT(*) FROM notes n WHERE n.work = w.id AND n.state = 'open') AS notes \
@@ -37,9 +37,33 @@ struct Row {
     run_state: Option<String>,
     failed: f64,
     notes: f64,
+    author: Option<String>,
+}
+
+/// A listed work with who it is of: its pull request's author, or for a local run newest, the
+/// person who ran it.
+pub(crate) struct Owned {
+    pub listed: Listed,
+    pub author: Option<String>,
 }
 
 impl Row {
+    fn owned(self) -> worker::Result<Owned> {
+        let author = self.author.clone();
+        let listed = self.listed()?;
+        let local = match &listed.latest {
+            Some(Latest {
+                source: Source::Local { login },
+                ..
+            }) => Some(login.clone()),
+            _ => None,
+        };
+        Ok(Owned {
+            author: author.or(local),
+            listed,
+        })
+    }
+
     fn listed(self) -> worker::Result<Listed> {
         let review = self
             .review
@@ -80,18 +104,11 @@ impl Row {
 /// Every work of the repository `repo` (lowercased), newest activity first, with its default
 /// branch when GitHub says it; none when the host holds no work of it.
 pub async fn listing(env: &Env, config: &Config, repo: &str) -> worker::Result<Option<Listing>> {
-    let db = env.d1("DB")?;
-    let works = db
-        .prepare(format!(
-            "{LISTED} WHERE w.repo = ?1 ORDER BY w.active DESC, w.rowid DESC"
-        ))
-        .bind(&[repo.into()])?
-        .all()
+    let works: Vec<Listed> = owned(&env.d1("DB")?, repo)
         .await?
-        .results::<Row>()?
         .into_iter()
-        .map(Row::listed)
-        .collect::<worker::Result<Vec<_>>>()?;
+        .map(|h| h.listed)
+        .collect();
     let Some(repository) = works.first().map(|w| w.work.repository.clone()) else {
         return Ok(None);
     };
@@ -106,6 +123,20 @@ pub async fn listing(env: &Env, config: &Config, repo: &str) -> worker::Result<O
         main,
         works,
     }))
+}
+
+/// Every work of the repository `repo` (lowercased) with who it is of, newest activity first.
+pub(crate) async fn owned(db: &D1Database, repo: &str) -> worker::Result<Vec<Owned>> {
+    db.prepare(format!(
+        "{LISTED} WHERE w.repo = ?1 ORDER BY w.active DESC, w.rowid DESC"
+    ))
+    .bind(&[repo.into()])?
+    .all()
+    .await?
+    .results::<Row>()?
+    .into_iter()
+    .map(Row::owned)
+    .collect()
 }
 
 /// Sends the work `work` as it now stands to the open pages of its repository. Like every

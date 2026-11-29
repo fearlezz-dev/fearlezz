@@ -693,6 +693,17 @@ details.works-group[open] > summary h2::before { transform: translateY(-4px) rot
 .work-row .when .word.cancelled, .work-row .when .word.none { color: var(--quiet); }
 .work-row .when .ago { color: var(--faint); font-size: 0.8rem; }
 
+/* The home page: a welcome for anyone signed out, what waits for a person signed in. */
+.welcome { display: grid; justify-items: start; gap: 16px; padding: 72px 0 24px; }
+.welcome h1 { font-size: clamp(2rem, 5vw, 3rem); max-width: 18ch; }
+.welcome p { color: var(--quiet); font-size: 1.1rem; max-width: 44ch; }
+.welcome .btn { text-decoration: none; margin-top: 8px; }
+.home > .works { margin: 0 0 32px; }
+.calm { display: flex; align-items: center; gap: 8px; color: var(--quiet); margin: 0 0 32px; }
+.calm .icon { color: var(--ok); }
+.work-row .meta.repo { color: var(--ink); font-weight: 600; }
+.work-row .meta .branch { font-family: var(--mono); }
+
 /* Nothing to show: why, in a dashed frame where the content would be. */
 .empty {
   display: grid; justify-items: center; gap: 12px; padding: 64px 24px; text-align: center; color: var(--faint);

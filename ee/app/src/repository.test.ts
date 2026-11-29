@@ -71,6 +71,7 @@ describe("the repository page", () => {
 
 describe("where the page is", () => {
   test("a path names a repository, a work, or a share link", () => {
+    expect(placeOf("/")).toEqual({ kind: "home" });
     expect(placeOf("/owner/repo")).toEqual({ kind: "repository", repository: "owner/repo" });
     expect(placeOf("/owner/repo/work/feat/x")).toEqual({ kind: "work" });
     expect(placeOf("/owner/repo/pull/3")).toEqual({ kind: "work" });

@@ -129,7 +129,8 @@ function Main(props: { listed: Listed; now: number }) {
   );
 }
 
-function Row(props: { listed: Listed; now: number }) {
+/** One work, leading to its page; with `repository` its repository is named too. */
+export function Row(props: { listed: Listed; now: number; repository?: boolean }) {
   const standing = () => props.listed.standing;
   const pull = () => props.listed.work.pull;
   const local = () => (props.listed.latest?.source.kind === "local" ? props.listed.latest.source.login || "a developer" : "");
@@ -148,6 +149,9 @@ function Row(props: { listed: Listed; now: number }) {
             </Show>
           </span>
           <span class="sub">
+            <Show when={props.repository}>
+              <span class="meta repo">{props.listed.work.repository}</span>
+            </Show>
             <Show when={pull()}>
               <span class="meta branch">{props.listed.work.branch}</span>
             </Show>

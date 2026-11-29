@@ -21,6 +21,7 @@ mod cli;
 mod crypto;
 mod files;
 mod github;
+mod home;
 mod jobs;
 mod notes;
 mod oidc;
@@ -99,6 +100,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
             notes::resolve(req, env, config, note).await
         }
         ("GET", ["api", "v2", "cli"]) => cli::versions(env, config).await,
+        ("GET", ["api", "v2", "home"]) => home::data(&req, env, config).await,
         ("POST", ["api", "v2", "login", "device"]) => cli::device(config).await,
         ("POST", ["api", "v2", "login", "token"]) => cli::token(req, env, config).await,
         ("DELETE", ["api", "v2", "login"]) => cli::logout(&req, env, config).await,
@@ -119,6 +121,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "sql"]) => test_hooks::sql(req, env).await,
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
+        ("GET", [""]) => home::page(env, config).await,
         ("GET", ["login"]) => session::login(&req, config).await,
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,

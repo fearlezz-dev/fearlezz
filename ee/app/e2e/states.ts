@@ -723,3 +723,47 @@ const alignedRun = (r: Run): Run => ({
   ),
 });
 export const ALIGNED: World = { ...STRIP.world, live: live({ ...stripLive, runs: [alignedRun(stripNow!), ...stripEarlier] }) };
+
+/** The home page's states: the still's screen is `home/<name>`. */
+const other = (n: number, repository: string, branch: string, title: string, more: Partial<Listed> = {}): Listed => {
+  const l = listed(n, branch, title, more);
+  return { ...l, work: { ...l.work, repository }, path: `/${repository}/pull/${n}` };
+};
+export const HOME_STATES: Record<string, World> = {
+  "signed-out": { home: "signed-out" },
+  waits: {
+    home: {
+      login: "mara",
+      waits: [
+        listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
+        other(12, "seamlezz/site", "feat/pricing", "feat: a new pricing table", { notes: 1 }),
+        listed(3, "feat/tests-on-one-leg", "feat: tests run on one leg", { weakened: true }),
+      ],
+      mine: [
+        listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
+          latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 0 },
+        }),
+        listed(4, "spike/svg-thumbs", null, { latest: { head: HEAD, source: { kind: "local", login: "mara" }, state: "done", failed: 2 } }),
+      ],
+      repositories: [
+        { repository: REPOSITORY, main: listed(0, "main", null), waiting: 2, failing: 1, active: NOW - 600 },
+        {
+          repository: "seamlezz/site",
+          main: { ...listed(20, "main", null, { latest: { head: HEAD, source: ci("linux", 1220), state: "done", failed: 1 } }), work: { repository: "seamlezz/site", branch: "main" } },
+          waiting: 1,
+          failing: 0,
+          active: NOW - 7200,
+        },
+        { repository: "seamlezz/infra", waiting: 0, failing: 0, active: NOW - 86400 * 3 },
+      ],
+    },
+  },
+  calm: {
+    home: {
+      login: "mara",
+      waits: [],
+      mine: [],
+      repositories: [{ repository: REPOSITORY, main: listed(0, "main", null), waiting: 0, failing: 0, active: NOW - 600 }],
+    },
+  },
+};

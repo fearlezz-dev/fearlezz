@@ -12,6 +12,8 @@ mod access;
 mod browser;
 #[path = "host/github.rs"]
 mod github;
+#[path = "host/home.rs"]
+mod home;
 #[path = "host/local.rs"]
 mod local;
 #[path = "host/media.rs"]
@@ -592,6 +594,14 @@ fn main() {
         (
             "a_private_repository_page_needs_a_reader",
             repository::a_private_repository_page_needs_a_reader,
+        ),
+        (
+            "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
+            home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
+        ),
+        (
+            "the_home_page_shows_what_waits_for_each_person_and_their_own_work",
+            home::the_home_page_shows_what_waits_for_each_person_and_their_own_work,
         ),
         (
             "the_repository_page_names_its_default_branch_and_closed_pull_requests",

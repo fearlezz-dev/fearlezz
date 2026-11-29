@@ -4,7 +4,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { settled, show } from "./host";
-import { LONG_STRIP, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, WORK, WORK_PATH } from "./states";
+import { HOME_STATES, LONG_STRIP, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -40,6 +40,13 @@ for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
   test(`repository page: ${name}`, async ({ page }) => {
     await show(page, REPOSITORY_PATH, world);
     await stills(page, `repository/${name}`);
+  });
+}
+
+for (const [name, world] of Object.entries(HOME_STATES)) {
+  test(`home page: ${name}`, async ({ page }) => {
+    await show(page, "/", world);
+    await stills(page, `home/${name}`);
   });
 }
 

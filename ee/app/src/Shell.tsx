@@ -8,7 +8,8 @@ import type { Status } from "./live";
 /** One step of where a page is: a link, or the page itself. */
 export type Crumb = { label: string; href?: string | undefined; mono?: boolean; data?: string };
 
-export function TopBar(props: { crumbs: Crumb[]; status: Status["kind"]; children?: JSX.Element }) {
+/** The bar on top; without `status` the page is not live and says nothing of it. */
+export function TopBar(props: { crumbs: Crumb[]; status?: Status["kind"]; children?: JSX.Element }) {
   return (
     <header class="appbar">
       <div class="appbar-in">
@@ -35,9 +36,13 @@ export function TopBar(props: { crumbs: Crumb[]; status: Status["kind"]; childre
           </For>
         </nav>
         <div class="appbar-end">
-          <span class={`live is-${props.status}`} title={props.status === "live" ? "Updates live" : "Reconnecting"}>
-            {props.status === "live" ? "Live" : props.status === "gone" ? "Offline" : "Connecting"}
-          </span>
+          <Show when={props.status}>
+            {(status) => (
+              <span class={`live is-${status()}`} title={status() === "live" ? "Updates live" : "Reconnecting"}>
+                {status() === "live" ? "Live" : status() === "gone" ? "Offline" : "Connecting"}
+              </span>
+            )}
+          </Show>
           {props.children}
         </div>
       </div>

@@ -37,6 +37,47 @@ main?: string | null,
  */
 works: Array<Listed>, } | { "kind": "work" } & Listed;
 
+export type Home = { 
+/**
+ * Their GitHub login.
+ */
+login: string, 
+/**
+ * Open works whose pictures, notes or weakening wait for a person with their role: a
+ * look and notes for one who may give verdicts, a weakening for an admin. Newest first.
+ */
+waits: Array<Listed>, 
+/**
+ * Open works of theirs: their pull requests and their local runs. Newest first.
+ */
+mine: Array<Listed>, 
+/**
+ * The repositories they may see, newest activity first.
+ */
+repositories: Array<Watched>, };
+
+export type Watched = { 
+/**
+ * `owner/name` as GitHub spells it.
+ */
+repository: string, 
+/**
+ * Its default branch's work, when the host knows the branch and holds its work.
+ */
+main?: Listed | null, 
+/**
+ * How many of its other open works wait for a person.
+ */
+waiting: number, 
+/**
+ * How many of its other open works fail.
+ */
+failing: number, 
+/**
+ * When any of its works last changed, in seconds since the epoch.
+ */
+active: number, };
+
 export type Listed = { 
 /**
  * The work.
