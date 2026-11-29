@@ -78,6 +78,64 @@ failing: number,
  */
 active: number, };
 
+export type Health = { 
+/**
+ * How many runs it counts.
+ */
+runs: number, 
+/**
+ * Each check that ran in them, slowest typical time first.
+ */
+checks: Array<CheckHealth>, 
+/**
+ * Each test that passed only when run again, most often first.
+ */
+flaky: Array<FlakyTest>, };
+
+export type CheckHealth = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * How many times it ran.
+ */
+ran: number, 
+/**
+ * How many of those it failed.
+ */
+failed: number, 
+/**
+ * Its typical time: the median of its times, in seconds.
+ */
+median: number, 
+/**
+ * Its longest time, in seconds.
+ */
+slowest: number, 
+/**
+ * Its time in the newest run it ran in, in seconds.
+ */
+newest: number, };
+
+export type FlakyTest = { 
+/**
+ * The check that ran it.
+ */
+check: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * In how many runs it did.
+ */
+times: number, 
+/**
+ * When it last did, in seconds since the epoch.
+ */
+last: number, };
+
 export type Listed = { 
 /**
  * The work.

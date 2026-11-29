@@ -604,6 +604,10 @@ fn main() {
             home::the_home_page_shows_what_waits_for_each_person_and_their_own_work,
         ),
         (
+            "the_health_of_a_repository_counts_its_ci_runs",
+            home::the_health_of_a_repository_counts_its_ci_runs,
+        ),
+        (
             "the_repository_page_names_its_default_branch_and_closed_pull_requests",
             repository::the_repository_page_names_its_default_branch_and_closed_pull_requests,
         ),

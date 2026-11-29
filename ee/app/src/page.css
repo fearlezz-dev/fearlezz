@@ -714,6 +714,36 @@ details.works-group[open] > summary h2::before { transform: translateY(-4px) rot
 .look-tile .look-shot .text-thumb { display: block; padding: 10px; font: 0.8rem/1.4 var(--mono); color: var(--quiet); }
 .look-tile .name { font: 0.82rem var(--mono); color: var(--quiet); overflow-wrap: anywhere; }
 
+/* The Health tab: a row a check, its typical time as a bar on one scale. */
+.health-over { color: var(--quiet); font-size: 0.9rem; margin: 0 0 18px; }
+.checks-table {
+  width: 100%; border-collapse: separate; border-spacing: 0; overflow: hidden;
+  background: var(--raised); border: 1px solid var(--line); border-radius: var(--card); font-size: 0.9rem;
+}
+.checks-table th, .checks-table td { padding: 11px 16px; text-align: left; vertical-align: middle; }
+.checks-table thead th { color: var(--quiet); font-weight: 650; font-size: 0.8rem; border-bottom: 1px solid var(--line); }
+.checks-table tbody tr + tr > * { border-top: 1px solid var(--line); }
+.checks-table tbody th { font: 600 0.86rem var(--mono); overflow-wrap: anywhere; }
+.checks-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.checks-table td:nth-child(2) { width: 42%; }
+.checks-table .time { display: flex; align-items: center; gap: 10px; }
+.checks-table .bar { height: 8px; border-radius: 0 4px 4px 0; background: var(--accent); flex: none; max-width: calc(100% - 7em); }
+.checks-table .value { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink); }
+.checks-table .bad { color: var(--bad); font-weight: 700; }
+.checks-table .quiet { color: var(--faint); }
+.flaky-row { display: flex; justify-content: space-between; gap: 18px; padding: 14px 20px; }
+.flaky-row + .flaky-row { border-top: 1px solid var(--line); }
+.flaky-row .what { display: grid; gap: 4px; min-width: 0; }
+.flaky-row .title { font: 600 0.88rem var(--mono); overflow-wrap: anywhere; }
+.flaky-row .meta { font-size: 0.82rem; color: var(--quiet); }
+.flaky-row .when { display: grid; justify-items: end; gap: 2px; font-size: 0.85rem; white-space: nowrap; }
+.flaky-row .word { font-weight: 700; color: var(--changed); }
+.flaky-row .ago { color: var(--faint); font-size: 0.8rem; }
+@media (max-width: 640px) {
+  .checks-table th:nth-child(3), .checks-table td:nth-child(3) { display: none; }
+  .checks-table th, .checks-table td { padding: 10px 12px; }
+}
+
 /* The home page: a welcome for anyone signed out, what waits for a person signed in. */
 .welcome { display: grid; justify-items: start; gap: 16px; padding: 72px 0 24px; }
 .welcome h1 { font-size: clamp(2rem, 5vw, 3rem); max-width: 18ch; }
@@ -919,8 +949,8 @@ details.works-group[open] > summary h2::before { transform: translateY(-4px) rot
   .layers figcaption { margin-bottom: 8px; }
   .verdict { padding-top: 18px; padding-bottom: 22px; }
   .works { display: grid; gap: 12px; background: none; border: 0; overflow: visible; }
-  .work-row + .work-row { border-top: 0; }
-  .work-row { background: var(--raised); border: 1px solid var(--line); border-radius: var(--card); overflow: hidden; }
+  .work-row + .work-row, .flaky-row + .flaky-row { border-top: 0; }
+  .work-row, .flaky-row { background: var(--raised); border: 1px solid var(--line); border-radius: var(--card); overflow: hidden; }
   .work-row a { padding: 18px 18px 20px; gap: 12px; }
   .work-row .what { gap: 10px; }
 }

@@ -9,12 +9,14 @@ import { Icon } from "./icons";
 import { TopBar } from "./Shell";
 import { type Status, connect } from "./live";
 import type { Listed } from "./proof";
+import { HealthTab } from "./HealthTab";
 import { Looks } from "./LooksTab";
 import { type GroupKind, ListingFeed, type Tab, type Works, sections, tabOf } from "./repository";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "works", label: "Works" },
   { id: "looks", label: "Looks" },
+  { id: "health", label: "Health" },
 ];
 
 const HEADINGS: Record<GroupKind, string> = {
@@ -77,6 +79,9 @@ export function RepositoryPage(props: { repository: string }) {
           </Match>
           <Match when={list.state && tab() === "looks"}>
             <Looks main={list.state && sections(list.state).main} />
+          </Match>
+          <Match when={list.state && tab() === "health"}>
+            <HealthTab repository={list.state!.repository} now={now()} />
           </Match>
           <Match when={list.state?.works.length === 0}>
             <div class="empty">

@@ -60,6 +60,7 @@ describe("the repository page", () => {
 
   test("the hash names the tab", () => {
     expect(tabOf("#looks")).toBe("looks");
+    expect(tabOf("#health")).toBe("health");
     expect(tabOf("")).toBe("works");
     expect(tabOf("#other")).toBe("works");
   });

@@ -781,3 +781,32 @@ export const HOME_STATES: Record<string, World> = {
     },
   },
 };
+
+/** The Health tab's states: the still's screen is `repository/health/<name>`. */
+export const HEALTH_STATES: Record<string, World> = {
+  checks: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    health: {
+      runs: 50,
+      checks: [
+        { id: "ee-page-look", ran: 41, failed: 3, median: 412, slowest: 655, newest: 398 },
+        { id: "tests/ee", ran: 48, failed: 1, median: 236, slowest: 301, newest: 240 },
+        { id: "tests", ran: 50, failed: 0, median: 128, slowest: 190, newest: 122 },
+        { id: "clippy", ran: 50, failed: 2, median: 47, slowest: 80, newest: 44 },
+        { id: "fmt", ran: 50, failed: 0, median: 3, slowest: 6, newest: 2 },
+      ],
+      flaky: [
+        { check: "tests/ee", name: "a_live_page_of_a_private_repository_ends_with_its_access", times: 3, last: NOW - 3600 },
+        { check: "ee-page-look", name: "films.look.ts > a film plays from its first mark", times: 1, last: NOW - 86400 * 2 },
+      ],
+    },
+  },
+  steady: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    health: { runs: 12, checks: [{ id: "tests", ran: 12, failed: 0, median: 64, slowest: 70, newest: 61 }], flaky: [] },
+  },
+  none: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    health: { runs: 0, checks: [], flaky: [] },
+  },
+};

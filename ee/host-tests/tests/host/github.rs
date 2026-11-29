@@ -173,6 +173,8 @@ impl FakeGitHub {
                 ("owner/shared".to_owned(), reviewed(true, 8)),
                 // The repository page, private so it needs a reader.
                 ("owner/listing".to_owned(), reviewed(true, 9)),
+                // A repository's proof health: only its own test writes runs to it.
+                ("owner/health".to_owned(), reviewed(true, 19)),
                 // A private repository whose live pages end with their access: each person
                 // loses it in their own way.
                 (

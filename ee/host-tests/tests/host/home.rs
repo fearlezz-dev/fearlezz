@@ -114,3 +114,46 @@ pub fn the_home_page_shows_what_waits_for_each_person_and_their_own_work() {
         "{strangers:#}"
     );
 }
+
+pub fn the_health_of_a_repository_counts_its_ci_runs() {
+    let first = Job::push("owner/health", "main").at(&commit("e001"), 501);
+    let run = first.open(&["tests", "fmt"]);
+    let mut flaky = entry("tests", "passed");
+    flaky["seconds"] = json!(40.0);
+    flaky["cases"] = json!([{"name": "a::b", "failed": false, "flaky": true}]);
+    let answer = first.done(&run.id, &[flaky, entry("fmt", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let second = Job::push("owner/health", "main").at(&commit("e002"), 502);
+    let run = second.open(&["tests"]);
+    let mut failed = entry("tests", "failed");
+    failed["seconds"] = json!(90.0);
+    let answer = second.done(&run.id, &[failed], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    // A run still going counts once it ends with its proof.
+    Job::push("owner/health", "feat/going")
+        .at(&commit("e003"), 503)
+        .open(&["tests"]);
+
+    let reader = sign_in("reader-code", "/");
+    let answer = get("/api/v2/health/owner/health", &[("Cookie", &reader)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let health = answer.json();
+    assert_eq!(health["runs"], 2, "{health:#}");
+    assert_eq!(
+        health["checks"][0]["id"], "tests",
+        "slowest first: {health:#}"
+    );
+    assert_eq!(health["checks"][0]["ran"], 2, "{health:#}");
+    assert_eq!(health["checks"][0]["failed"], 1, "{health:#}");
+    assert_eq!(health["checks"][0]["slowest"], 90.0, "{health:#}");
+    assert_eq!(health["checks"][0]["newest"], 90.0, "{health:#}");
+    assert_eq!(health["flaky"][0]["name"], "a::b", "{health:#}");
+    assert_eq!(health["flaky"][0]["times"], 1, "{health:#}");
+
+    // A private repository's health is as hidden as its pages.
+    let stranger = sign_in("stranger-code", "/");
+    let answer = get("/api/v2/health/owner/health", &[("Cookie", &stranger)]);
+    assert_eq!(answer.status, 404, "{}", answer.text());
+    let answer = get("/api/v2/health/owner/health", &[]);
+    assert_ne!(answer.status, 200, "{}", answer.text());
+}

@@ -10,6 +10,7 @@
 pub mod events;
 pub mod findings;
 pub mod floor;
+pub mod health;
 pub mod look;
 pub mod media;
 pub mod notes;

@@ -3,7 +3,7 @@
 // serves, and the clock stands still, so every still of a state comes out the same.
 
 import type { Page } from "@playwright/test";
-import type { Home, Listing, Live, Viewer } from "../src/proof";
+import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -18,6 +18,8 @@ export type World = {
   live?: Live | Listing;
   /** Works a page reads once without its live connection, by their page's path. */
   works?: Record<string, Live>;
+  /** What a repository page's Health tab is told. */
+  health?: Health;
   /** What the home page is told: a signed in person's home, or nobody signed in. */
   home?: Home | "signed-out";
   gone?: string;
@@ -69,6 +71,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
       if (!world.home || world.home === "signed-out") return route.fulfill({ status: 401, json: { error: "sign in to see what waits for you" } });
       return route.fulfill({ json: world.home });
     }
+    if (url.pathname.startsWith("/api/v2/health/")) return world.health ? route.fulfill({ json: world.health }) : route.fulfill({ status: 404, json: { error: "not found" } });
     if (url.pathname.startsWith("/api/v2/viewer/")) return route.fulfill({ json: world.viewer ?? { login: null } });
     if (url.pathname.endsWith("/grant")) {
       const run = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");

@@ -11,6 +11,7 @@ use fearlezz_proof::events::{
 };
 use fearlezz_proof::findings::{Finding, Level};
 use fearlezz_proof::floor::Weakening;
+use fearlezz_proof::health::{CheckHealth, FlakyTest, Health};
 use fearlezz_proof::look::{Change as PictureChange, DiffLine, Item as Picture, Look};
 use fearlezz_proof::media::{
     Comparison, Footage, Mark, Marks, Moment, Pair, Section, Span, Timing, Verdict as Likeness,
@@ -33,6 +34,9 @@ fn declarations() -> String {
         Listing::decl(&cfg),
         Home::decl(&cfg),
         Watched::decl(&cfg),
+        Health::decl(&cfg),
+        CheckHealth::decl(&cfg),
+        FlakyTest::decl(&cfg),
         Listed::decl(&cfg),
         ListedStanding::decl(&cfg),
         Latest::decl(&cfg),

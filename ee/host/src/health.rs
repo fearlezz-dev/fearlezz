@@ -1,0 +1,53 @@
+//! A repository's proof health, at `GET /api/v2/health/<owner>/<repo>`: each check's failures
+//! and time and the tests that passed only when run again, over its newest CI runs that ended
+//! with their proof, any branch. Who may read the repository may read it.
+
+use fearlezz_proof::Check;
+use fearlezz_proof::health::Health;
+use serde::Deserialize;
+use worker::{Env, Headers, Request, Response};
+
+use crate::access::{self, Action, Viewer};
+use crate::work::read;
+use crate::{Answer, Config, repo_key, session};
+
+/// How many of the newest runs it counts.
+const RUNS: u32 = 50;
+
+#[derive(Deserialize)]
+struct Row {
+    run: String,
+    opened: f64,
+    entry: String,
+}
+
+pub async fn health(req: &Request, env: &Env, config: &Config, owner: &str, name: &str) -> Answer {
+    let repo = repo_key(owner, name);
+    let person = session::read(req, env).await?;
+    let read_it = Action::Read { work: None };
+    access::can(env, config, Viewer::of(person.as_ref()), read_it, &repo).await?;
+    let rows = env
+        .d1("DB")?
+        .prepare(
+            "SELECT r.id AS run, r.opened, c.entry FROM checks c JOIN runs r ON r.id = c.run WHERE c.entry IS NOT NULL AND r.id IN \
+             (SELECT r2.id FROM runs r2 JOIN works w ON w.id = r2.work WHERE w.repo = ?1 AND r2.state = 'done' \
+              AND json_extract(r2.source, '$.kind') = 'ci' ORDER BY r2.opened DESC, r2.rowid DESC LIMIT ?2) \
+             ORDER BY r.opened DESC, r.rowid DESC",
+        )
+        .bind(&[repo.as_str().into(), RUNS.into()])?
+        .all()
+        .await?
+        .results::<Row>()?;
+    let mut runs: Vec<(String, f64, Vec<Check>)> = Vec::new();
+    for row in rows {
+        let check = read::<Check>(&row.entry)?;
+        match runs.last_mut() {
+            Some((run, _, checks)) if *run == row.run => checks.push(check),
+            _ => runs.push((row.run, row.opened, vec![check])),
+        }
+    }
+    let runs: Vec<(f64, Vec<Check>)> = runs.into_iter().map(|(_, o, c)| (o, c)).collect();
+    let headers = Headers::new();
+    headers.set("Cache-Control", "no-store")?;
+    Ok(Response::from_json(&Health::of(&runs))?.with_headers(headers))
+}
