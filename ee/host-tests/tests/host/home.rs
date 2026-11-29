@@ -228,6 +228,14 @@ pub(crate) fn the_home_page_finds_a_persons_repositories_a_few_at_a_time() {
     });
     let settled = asked();
     let again = home(&finder);
-    assert_eq!(listed(&again), listed(&all), "the same list, from what it learned");
-    assert_eq!(asked(), settled, "a repository it knows of is not asked again so soon");
+    assert_eq!(
+        listed(&again),
+        listed(&all),
+        "the same list, from what it learned"
+    );
+    assert_eq!(
+        asked(),
+        settled,
+        "a repository it knows of is not asked again so soon"
+    );
 }

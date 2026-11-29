@@ -286,7 +286,7 @@
 .r-table th, .r-table td { padding: 14px 20px; text-align: left; vertical-align: middle; font-weight: 400; }
 .r-table thead th { padding-top: 12px; padding-bottom: 12px; font-size: 13px; font-weight: 650; color: var(--faint); background: color-mix(in srgb, var(--sunk) 45%, var(--raised)); }
 .r-table tbody tr > * { border-top: 1px solid var(--line); }
-.r-table tbody th { font-weight: 650; white-space: nowrap; }
+.r-table tbody th { font-weight: 650; overflow-wrap: anywhere; }
 .r-table .r-n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .r-table td:nth-child(2) { width: 52%; }
 .r-platform { margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--sunk); color: var(--quiet); font-size: 12px; font-weight: 600; }

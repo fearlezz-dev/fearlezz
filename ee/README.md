@@ -195,11 +195,13 @@ they are an admin), their own open works (pull requests the `pull_request` webho
 the author of, `works.author`, and works whose newest run is their local run), and the
 repositories they may see, each with its default branch's work and how many open works wait or
 fail. Repositories are those the host holds works of (newest activity first, at most 200) that
-the person reads, by what GitHub last said, kept per person in `readable` and written whenever
-any page asks GitHub whether they read a repository. Each load asks GitHub about six of them at
-most: first those with no word yet, newest activity first, so new ones are found over a few
-loads, then words older than an hour, oldest first, so access gone is noticed; a word older than
-a day is not shown until GitHub says it again. Their role is asked only where something waits.
+the person reads, at most 24, by what GitHub last said with their own token, kept per person in
+`readable` and written whenever any page asks GitHub whether they read a repository. A
+repository is shown only on a word as fresh as every page takes (five minutes), so each load
+asks again about those they read whose word is older; finding new ones is spread out: each load
+asks about six more at most, those with no word first (newest activity first), then the oldest
+of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
+no word. Their role is asked only where something waits.
 It is read once, not live.
 
 **Pictures.** The page shows every look of the run it shows as it arrives, so a person can

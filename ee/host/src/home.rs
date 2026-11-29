@@ -3,10 +3,12 @@
 //! what Fearlezz is with a way to sign in.
 //!
 //! The repositories are those the host holds works of that the person may read. What GitHub
-//! last said of each is kept per person (`readable`), written whenever any page asks it; the
-//! home page shows what that says, and asks GitHub again about a few each time: first ones it
-//! has no word on, newest activity first, so it finds new ones, then the oldest words, so it
-//! notices access gone. A word older than a day is not shown until GitHub says it again.
+//! last said of each is kept per person (`readable`), written whenever any page asks it. A
+//! repository they read is shown only on a word as fresh as every other page takes
+//! (`GITHUB_SECONDS`), so access gone leaves the home page as fast as it leaves the others: each
+//! load asks again about the ones they read whose word is older. Finding new ones is spread out:
+//! each load asks about a few repositories they have no word on, newest activity first, then
+//! the oldest of those they did not read.
 //! Closed pull requests are left out: nothing waits on them any more.
 
 use std::collections::HashMap;
@@ -23,12 +25,13 @@ use crate::{Answer, Config, Refusal, pages, session};
 
 /// How many repositories the home page considers, newest activity first.
 const REPOSITORIES: u32 = 200;
-/// How many of them a load of the home page asks GitHub about at most.
-const ASKS: usize = 6;
-/// How old a word on whether a person reads a repository may be before it is asked again.
+/// How many repositories a person reads the home page shows at most, newest activity first.
+const SHOWN: usize = 24;
+/// How many repositories a load asks GitHub about to find new ones: those with no word, then
+/// those the person did not read.
+const FINDS: usize = 6;
+/// How old a word that a person did not read a repository may be before it is asked again.
 const STALE: f64 = 3_600.0;
-/// How old a word may be and still be shown.
-const SHOWN: f64 = 86_400.0;
 
 /// The home page: the app, for anyone.
 pub(crate) async fn page(env: &Env, config: &Config) -> Answer {
@@ -58,7 +61,8 @@ struct Remembered {
     checked: f64,
 }
 
-/// Keeps what GitHub said of whether `login` reads the repository `repo` (lowercased).
+/// Keeps what GitHub said of whether `login` reads the repository `repo` (lowercased), from
+/// their own token's answer (`access::word`).
 pub(crate) async fn remember(
     env: &Env,
     login: &str,
@@ -81,8 +85,9 @@ pub(crate) async fn remember(
     Ok(())
 }
 
-/// The repositories of `candidates` (lowercased, newest activity first) that `person` reads:
-/// those the kept words say, after asking GitHub about a few of them again.
+/// The repositories of `candidates` (lowercased, newest activity first) that `person` reads,
+/// at most `SHOWN`: those whose word is fresh, after asking GitHub again about the ones they
+/// read whose word is older and about a few to find new ones.
 async fn readable(
     env: &Env,
     config: &Config,
@@ -100,42 +105,41 @@ async fn readable(
         .map(|r| (r.repo, (r.reads != 0.0, r.checked)))
         .collect();
     let now = js_sys::Date::now() / 1000.0;
-    let unknown = candidates.iter().filter(|r| !kept.contains_key(*r));
-    let mut stale: Vec<&String> = candidates
+    let fresh = |at: f64| now - at <= access::GITHUB_SECONDS as f64;
+    let word = |r: &String| kept.get(r).copied();
+    // The ones they read whose word is older, newest activity first, as many as can be shown.
+    let again = candidates
         .iter()
-        .filter(|r| kept.get(*r).is_some_and(|&(_, at)| now - at > STALE))
+        .filter(|r| word(r).is_some_and(|(reads, at)| reads && !fresh(at)))
+        .take(SHOWN);
+    let unknown = candidates.iter().filter(|r| word(r).is_none());
+    let mut unread: Vec<&String> = candidates
+        .iter()
+        .filter(|r| word(r).is_some_and(|(reads, at)| !reads && now - at > STALE))
         .collect();
-    stale.sort_by(|a, b| {
-        let at = |r: &String| kept.get(r).map_or(0.0, |&(_, at)| at);
+    unread.sort_by(|a, b| {
+        let at = |r: &String| word(r).map_or(0.0, |(_, at)| at);
         at(a).total_cmp(&at(b))
     });
-    let asked: Vec<&String> = unknown.chain(stale).take(ASKS).collect();
+    let asked: Vec<&String> = again.chain(unknown.chain(unread).take(FINDS)).collect();
     let viewer = Viewer::Person(person);
-    let words = join_all(asked.iter().map(async |repo| {
-        match access::sees(env, config, viewer, repo, Asking::GitHub).await {
-            Ok(Some(reads)) => Some(reads),
-            // GitHub shows them nothing of it.
-            Err(refusal) if refusal.status == 404 => Some(false),
-            // It cannot say now: what is kept stands.
-            Ok(None) | Err(_) => None,
-        }
+    // `access::word` keeps what GitHub says of each in `readable`.
+    let said = join_all(asked.iter().map(async |repo| {
+        access::sees(env, config, viewer, repo, Asking::GitHub)
+            .await
+            .ok()
+            .flatten()
     }))
     .await;
-    let mut fresh: HashMap<String, bool> = HashMap::new();
-    for (repo, word) in asked.iter().zip(words) {
-        if let Some(reads) = word {
-            remember(env, &person.login, repo, reads).await?;
-            fresh.insert((*repo).clone(), reads);
-        }
-    }
+    let said: HashMap<String, Option<bool>> =
+        asked.iter().map(|r| (*r).clone()).zip(said).collect();
     Ok(candidates
         .into_iter()
-        .filter(|repo| match fresh.get(repo.as_str()) {
-            Some(&reads) => reads,
-            None => kept
-                .get(repo)
-                .is_some_and(|&(reads, at)| reads && now - at <= SHOWN),
+        .filter(|repo| match said.get(repo) {
+            Some(reads) => *reads == Some(true),
+            None => word(repo).is_some_and(|(reads, at)| reads && fresh(at)),
         })
+        .take(SHOWN)
         .collect())
 }
 

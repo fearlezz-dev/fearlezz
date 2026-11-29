@@ -56,7 +56,7 @@ pieces:
     status: done
     tries:
       - id: kept-words
-        what: readable (login, repo, reads, checked) written whenever GitHub is asked; the home lists from it and asks about 6 repositories per load at most, unknown first, then words older than an hour; a word older than a day is not shown
+        what: readable (login, repo, reads, checked) written whenever GitHub is asked with the person's token; a repository they read shows only on a word under five minutes old (older ones asked again each load, at most 24 shown); finding new ones takes 6 asks per load, unknown first, then "no" words older than an hour
         state: picked
         evidence: [ee/host-tests/tests/host/home.rs]
   - id: health
@@ -82,7 +82,12 @@ review:
   - fixed: health merged a check across platforms; now one row per platform
   - fixed: looks showed one run's pictures; now each check's newest pictures across runs
   - fixed: closed state could drift (a new pull request on a closed branch, or a race); now settled from D1 in the room
-  - fixed: the home page asked GitHub about up to 30 repositories each load; now at most 6, from kept words
+  - fixed: the home page asked GitHub about up to 30 repositories each load; now the ones the person reads plus 6 to find new ones
+  - fixed: a kept yes was shown for up to a day after access went; now only while five minutes fresh, like every page
+  - fixed: a rate limit or GitHub 5xx was kept as "does not read"; sight now says nothing on those
+  - fixed: an expired token's public fallback overwrote kept words; only the person's own answer is kept
+  - fixed: long check names were clipped in the Health table
+  - kept: readable is keyed by login like the cache is, so a reused login inherits nothing longer than the cache does
 
 blocked:
   - the tests check fails on this machine: record::simulator test runs /usr/bin/perl, which NixOS has not (crates/fearlezz/src/record/simulator.rs:823)
