@@ -554,7 +554,8 @@ impl Run<'_> {
             proof.preview = self.env.state.preview_of(&self.wt.git.root, &self.wt.tree);
         }
         // In CI, and at the final stage of a journal so the agent learns it before CI. It
-        // marks each run, so `fearlezz` and the hooks hold the work to the same verdict.
+        // marks each run, so `fearlezz` and the hooks hold the work to the same verdict. A
+        // leg never blocks on it: the gate judges it over every leg.
         let red_blocks =
             self.mode.last && red_before_green(ctx, &self.wt, &green, &self.stage, proof)?;
         let not_run = if skipped > 0 {
@@ -728,9 +729,11 @@ fn nothing_to_run(
 }
 
 /// Runs each green check that reads changed test files on the base commit with those files,
-/// one line per check, noted in the proof, and marks each run with what it found. True when
-/// the change is a fix and its tests do not fail there, or could not run there: what cannot
-/// be decided is not proven.
+/// notes what each showed in the proof and marks each run with it, then judges them together
+/// ([`proof::Proof::judge_red`]) and prints one line per check. True when the change is a fix
+/// no check shows: its tests pass on the base or could not run there, since what cannot be
+/// decided is not proven. A leg sees only its own checks, so it records what they showed and
+/// leaves the judging to the gate, which sees every leg.
 fn red_before_green(
     ctx: &Ctx,
     wt: &Worktree,
@@ -738,12 +741,7 @@ fn red_before_green(
     stage: &str,
     proof: &mut proof::Proof,
 ) -> Result<bool> {
-    let decided = red::is_fix_change(&wt.git, &wt.base)?;
-    let fix = decided.is;
-    // Said once, before the first check red before green compares, so a fix shows what
-    // made it one.
-    let mut said = false;
-    let mut blocks = false;
+    let mut compared = Vec::new();
     for &(check, head) in green {
         let ran = red::run(
             &ctx.bases,
@@ -754,45 +752,45 @@ fn red_before_green(
             stage,
             &ctx.env(),
         );
-        let id = &check.id;
-        let mark = |unshown: Option<red::Unshown>| {
-            store::AgainstBase::update(head, &wt.base, |a| a.red = Some(red::Mark { unshown }))
-        };
-        let mut record = |red: proof::Red| {
-            if !std::mem::replace(&mut said, true) {
-                println!("{}", decided.line());
-            }
-            for line in red.lines(id) {
-                println!("{line}");
-            }
-            blocks |= red.blocks;
-            if let Some(c) = proof.check_mut(id) {
-                c.red = Some(red);
-            }
-        };
-        let mut red = match ran {
+        let red = match ran {
             Ok(Some(red)) => red,
             Ok(None) => continue,
-            Err(e) => {
-                let why = format!("{e:#}");
-                mark(Some(red::Unshown::DidNotRun(why.clone())))?;
-                record(proof::Red {
-                    verdict: proof::Verdict::DidNotRun,
-                    files: Vec::new(),
-                    tests: Vec::new(),
-                    why: Some(why.replace('\n', " ")),
-                    blocks: fix,
-                    log: None,
-                });
-                continue;
-            }
+            Err(e) => proof::Red {
+                verdict: proof::Verdict::DidNotRun,
+                files: Vec::new(),
+                tests: Vec::new(),
+                why: Some(format!("{e:#}")),
+                blocks: false,
+                log: None,
+            },
         };
-        mark(red::unshown(&red))?;
-        // Tests that pass on the base too show nothing of a fix.
-        red.blocks = fix && red.verdict == proof::Verdict::NotRed;
-        record(red);
+        store::AgainstBase::update(head, &wt.base, |a| a.red = Some(red::Mark::of(&red)))?;
+        if let Some(c) = proof.check_mut(&check.id) {
+            // The mark keeps the whole reason; the proof and the run say it in one line.
+            let why = red.why.as_ref().map(|why| why.replace('\n', " "));
+            c.red = Some(proof::Red { why, ..red });
+        }
+        compared.push(check.id.as_str());
     }
-    Ok(blocks)
+    if compared.is_empty() {
+        return Ok(false);
+    }
+    // Said once, before the first check's verdict, so a fix shows what made it one.
+    let decided = red::is_fix_change(&wt.git, &wt.base)?;
+    println!("{}", decided.line());
+    let leg = proof.leg.is_some();
+    proof.judge_red(decided.is && !leg);
+    for id in compared {
+        let red = proof.checks.iter().find(|c| c.id == id).and_then(|c| c.red.as_ref());
+        for line in red.map(|r| r.lines(id)).unwrap_or_default() {
+            println!("{line}");
+        }
+    }
+    let reds = || proof.checks.iter().filter_map(|c| c.red.as_ref());
+    if leg && decided.is && !reds().any(|r| r.verdict.shows_fix()) {
+        println!("the gate judges red before green over every leg");
+    }
+    Ok(reds().any(|r| r.blocks))
 }
 
 /// Compares the stills and films of a green check with the base commit, says what it found,

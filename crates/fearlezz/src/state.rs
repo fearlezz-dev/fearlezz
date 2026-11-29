@@ -539,13 +539,20 @@ fn compared(
 }
 
 /// What holds a fix at the final stage: a check whose run on these inputs red before green
-/// marked, against this base commit, as not showing the fix. None when the change is no fix.
+/// marked, against this base commit, as not showing the fix, while no check's marks it as
+/// showing it (as [`crate::proof::Proof::judge_red`] judges). None when the change is no fix.
 /// A check not yet compared with this base is [`CheckState::Uncompared`], so it needs a run.
 fn red_hold(wt: &Worktree, checks: &[CheckView]) -> Result<Option<String>> {
-    let held: Vec<(&str, &crate::red::Mark)> = checks
+    let marks: Vec<(&str, &crate::red::Mark)> = checks
         .iter()
         .filter(|c| c.state == CheckState::Ok)
         .filter_map(|c| Some((c.id.as_str(), c.red.as_ref()?)))
+        .collect();
+    if marks.iter().any(|(_, mark)| mark.shows) {
+        return Ok(None);
+    }
+    let held: Vec<_> = marks
+        .into_iter()
         .filter(|(_, mark)| mark.unshown.is_some())
         .collect();
     if held.is_empty() || !crate::red::is_fix_change(&wt.git, &wt.base)?.is {

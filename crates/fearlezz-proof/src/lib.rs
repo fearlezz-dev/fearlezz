@@ -283,6 +283,20 @@ pub enum Verdict {
     DidNotRun,
 }
 
+impl Verdict {
+    /// The change's tests fail on the base commit and pass on the change: they show a fix.
+    pub fn shows_fix(self) -> bool {
+        matches!(self, Verdict::Red | Verdict::Unbuilt)
+    }
+
+    /// For a fix no check shows, what this check leaves unproven: its tests pass on the base
+    /// commit too, or it could not run there. A base that already fails and a check the change
+    /// adds decide nothing either way.
+    pub fn leaves_fix_unshown(self) -> bool {
+        matches!(self, Verdict::NotRed | Verdict::DidNotRun)
+    }
+}
+
 /// What a fix whose tests pass on the base commit does next.
 pub const RED_NEXT: &str = "change a test so it fails without the fix; when the change fixes \
                             no bug, its pull request title does not start with fix: (nor, \
@@ -315,6 +329,21 @@ impl Proof {
     /// The check `id`, to add what it showed.
     pub fn check_mut(&mut self, id: &str) -> Option<&mut Check> {
         self.checks.iter_mut().find(|c| c.id == id)
+    }
+
+    /// Judges red before green once over every check of the proof, whichever job ran it: a
+    /// fix is shown when any check's tests fail on the base commit, since one test that fails
+    /// without the fix proves it, whatever tests the other checks (or the other machines) run.
+    /// Unless one does, each check whose tests pass there too or that could not run there
+    /// blocks. A change that is no fix blocks on none.
+    pub fn judge_red(&mut self, fix: bool) {
+        let shown = self
+            .checks
+            .iter()
+            .any(|c| c.red.as_ref().is_some_and(|r| r.verdict.shows_fix()));
+        for red in self.checks.iter_mut().filter_map(|c| c.red.as_mut()) {
+            red.blocks = fix && !shown && red.verdict.leaves_fix_unshown();
+        }
     }
 
     /// The checks that ran here, passed or failed.

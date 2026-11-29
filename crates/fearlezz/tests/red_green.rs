@@ -475,6 +475,66 @@ fn the_final_stage_holds_a_fix_whose_tests_pass_on_the_base_commit() {
     );
 }
 
+/// `tests` as before, and `skips`, which reads the same test files but runs none of them,
+/// like a check that runs only the tests its machine can.
+fn two_checks() -> Repo {
+    let checks = format!(
+        "{CHECKS}\n[check.skips]\nrun = \"test -e src/value\"\nstage = \"working\"\n\
+         inputs = [\"src/**\", \"tests/**\"]\ntest_files = [\"tests/**\"]\n"
+    );
+    let repo = Repo::new(
+        &checks,
+        &[
+            (".gitignore", ".runs/\n"),
+            ("src/value", "1\n"),
+            ("tests/old.sh", "test -e src/value\n"),
+        ],
+    );
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("change");
+    repo
+}
+
+#[test]
+fn a_fix_one_check_shows_failing_on_the_base_is_proven_whatever_the_others_show() {
+    let repo = two_checks();
+    change(&repo, SHOWS_IT, "fix: the value is two");
+    let (out, text) = ci(&repo);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("not red before green skips"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("  fix: change a test"), "{}", out.stdout);
+    assert!(text.contains("**Proven**"), "{text}");
+
+    let out = repo.fz(FINAL);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let status = repo.fz(&[]);
+    assert!(
+        !status.stdout.contains("next: change a test"),
+        "{}",
+        status.stdout
+    );
+}
+
+#[test]
+fn a_fix_no_check_shows_failing_on_the_base_is_held_on_each() {
+    let repo = two_checks();
+    change(&repo, PASSES_ANYWAY, "fix: the value is two");
+    let (out, text) = ci(&repo);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        text.contains("| the tests of `tests` do not show the fix |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("| the tests of `skips` do not show the fix |"),
+        "{text}"
+    );
+}
+
 #[test]
 fn a_feature_whose_tests_pass_on_the_base_commit_is_only_shown_locally() {
     let repo = repo();

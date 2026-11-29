@@ -510,7 +510,8 @@ fn legs_planned<'c>(
 
 /// Combines the bundles of every leg in `dir` into one proof of the commit: each check on each
 /// of its platforms from its leg, or reused from the base commit's CI proof by a pull request,
-/// and otherwise not proven. Judges what the change weakens, writes the bundle when asked and
+/// and otherwise not proven. Judges red before green over every leg and what the change
+/// weakens, writes the bundle when asked and
 /// the job summary GitHub Actions names. It always reports to the proof host, with a run of
 /// its own that runs no check and names the plan of its attempt, also when the plan left no
 /// leg to run: a head the host hears nothing of is one whose proof never reached it.
@@ -566,6 +567,13 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
             println!("{} {}", entry.word(), entry.name());
             proof.checks.push(entry);
         }
+    }
+    // Each leg recorded what red before green showed of its own checks; whether a fix is
+    // shown is judged here once, over every leg.
+    if proof.checks.iter().any(|c| c.red.is_some()) {
+        let decided = red::is_fix_change(&wt.git, &wt.base)?;
+        println!("{}", decided.line());
+        proof.judge_red(decided.is);
     }
     for leg in &found {
         proof.looks.extend(legs::looks_of(leg));

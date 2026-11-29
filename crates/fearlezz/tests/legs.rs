@@ -308,6 +308,127 @@ fn the_gate_fails_when_a_leg_failed() {
     assert!(text.contains("| tests on mac | failed |"), "{text}");
 }
 
+// Red before green over the legs
+
+/// `tests` runs on linux and passes whatever its test files say, like a test only another OS
+/// runs; `device` runs on mac and runs every test file. Both read `tests/**` as tests.
+const RED: &str = r#"
+[platform.linux]
+runs-on = "ubuntu-latest"
+default = true
+
+[platform.mac]
+runs-on = "macos-latest"
+
+[check.tests]
+run = "test -e src/value"
+stage = "working"
+inputs = ["src/**", "tests/**"]
+test_files = ["tests/**"]
+
+[check.device]
+run = "for t in tests/*.sh; do sh \"$t\" || exit 1; done"
+stage = "working"
+on = ["mac"]
+inputs = ["src/**", "tests/**"]
+test_files = ["tests/**"]
+"#;
+
+/// A `fix:` branch whose `src/value` goes from 1 to 2 with a new test, `test`.
+fn fix_branch(test: &str) -> Repo {
+    let repo = Repo::new(
+        RED,
+        &[
+            (".gitignore", ".runs/\nlegs/\nout/\n"),
+            ("src/value", "1\n"),
+            ("tests/old.sh", "test -e src/value\n"),
+        ],
+    );
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("fix/value");
+    repo.write("src/value", "2\n");
+    repo.write("tests/new.sh", test);
+    repo.commit("fix: the value is two");
+    repo
+}
+
+#[test]
+fn a_leg_whose_tests_pass_on_the_base_leaves_red_before_green_to_the_gate() {
+    let repo = fix_branch("test \"$(cat src/value)\" = 2\n");
+    let out = run_leg(&repo, "linux", &[], &[]);
+    assert_ok(&out);
+    assert!(
+        out.stdout.contains(
+            "not red before green tests: tests/new.sh passes on the base commit too, so it \
+             does not show the fix"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("the gate judges red before green over every leg"),
+        "{}",
+        out.stdout
+    );
+    let leg: Value =
+        serde_json::from_slice(&std::fs::read(repo.path("legs/linux/proof.json")).unwrap())
+            .unwrap();
+    let tests = &leg["checks"][0];
+    assert_eq!(tests["red"]["verdict"], "not_red", "{leg}");
+    assert!(tests["red"].get("blocks").is_none(), "{leg}");
+}
+
+#[test]
+fn the_gate_proves_a_fix_whose_tests_fail_on_the_base_on_any_leg() {
+    let repo = fix_branch("test \"$(cat src/value)\" = 2\n");
+    for id in ["linux", "mac"] {
+        assert_ok(&run_leg(&repo, id, &[], &[]));
+    }
+    let (out, text, proof) = gate(&repo, &[], &[]);
+    assert_ok(&out);
+    assert!(text.contains("**Proven**"), "{text}");
+    assert!(
+        text.contains("Red before green: `device` fails on the base commit"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Not red before green: `tests` passes on the base commit"),
+        "{text}"
+    );
+    let blocks = proof["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["red"].get("blocks").is_some());
+    assert!(!blocks, "{proof}");
+}
+
+#[test]
+fn the_gate_holds_a_fix_whose_tests_pass_on_the_base_on_every_leg() {
+    let repo = fix_branch("test -e src/value\n");
+    for id in ["linux", "mac"] {
+        assert_ok(&run_leg(&repo, id, &[], &[]));
+    }
+    let (out, text, _) = gate(&repo, &[], &[]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(text.contains("**Not proven**"), "{text}");
+    assert!(
+        text.contains("| the tests of `tests` do not show the fix |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("| the tests of `device` do not show the fix |"),
+        "{text}"
+    );
+    assert!(
+        out.stdout
+            .contains("blocked: the tests of `device` do not show the fix"),
+        "{}",
+        out.stdout
+    );
+}
+
 #[test]
 fn dropping_a_platform_from_a_check_weakens_it_at_the_gate() {
     let repo = branch();

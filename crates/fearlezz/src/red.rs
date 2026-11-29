@@ -187,6 +187,10 @@ fn passed_on_base(run: &RunResult) -> bool {
 pub(crate) struct Mark {
     /// Why the change's tests do not show what it does, when they do not.
     pub unshown: Option<Unshown>,
+    /// They fail on the base commit and pass on the change, which shows a fix whatever the
+    /// other checks show.
+    #[serde(default)]
+    pub shows: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -199,6 +203,19 @@ pub(crate) enum Unshown {
 }
 
 impl Mark {
+    /// What `red` found, as a run keeps it.
+    pub(crate) fn of(red: &Red) -> Mark {
+        let unshown = match red.verdict {
+            Verdict::NotRed => Some(Unshown::PassesOnBase),
+            Verdict::DidNotRun => Some(Unshown::DidNotRun(red.why.clone().unwrap_or_default())),
+            _ => None,
+        };
+        Mark {
+            unshown,
+            shows: red.verdict.shows_fix(),
+        }
+    }
+
     /// What to do when a fix is held by it, or None when it holds nothing.
     pub(crate) fn next(&self, check: &str) -> Option<String> {
         Some(match self.unshown.as_ref()? {
@@ -211,11 +228,6 @@ impl Mark {
             ),
         })
     }
-}
-
-/// Why `red` does not show the change, when it does not.
-pub(crate) fn unshown(red: &Red) -> Option<Unshown> {
-    (red.verdict == Verdict::NotRed).then_some(Unshown::PassesOnBase)
 }
 
 /// Whether the change says it fixes a bug, and what says so.
