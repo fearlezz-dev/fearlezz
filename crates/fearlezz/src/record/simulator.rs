@@ -2,9 +2,9 @@
 //! named `fearlezz <device type> <n>`, locked by its lease file in the user's cache
 //! folder. A run gets a free one (a busy pool grows by one), and before it every app ends,
 //! the apps a run installed are removed and the keychain reset, so a look's two sides start
-//! alike; after it the apps it started end, not the system's own it found running. A device stays booted for the next run: a cold
-//! boot takes over a minute. Stills and films come from `simctl io`, which needs no Screen
-//! Recording, so this runs on CI's macOS runners too.
+//! alike; after it the apps it started end, not the system's own it found running. A device
+//! stays booted for the next run: a cold boot takes over a minute. Stills and films come
+//! from `simctl io`, which needs no Screen Recording, so this runs on CI's macOS runners too.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead as _, BufReader};
@@ -218,6 +218,8 @@ pub(crate) struct Simulator {
     /// The apps that ran once it was cleaned, by bundle id: the system's own, such as
     /// Spotlight, which come back when ended, so only the apps a run started end after it.
     idle: BTreeSet<String>,
+    /// The device's `launchd_sim` as last found; a device booted again has another.
+    launchd: std::cell::Cell<Option<i32>>,
     /// Held locked for the lease; closing it frees the device.
     _lease: Lease,
 }
@@ -269,6 +271,7 @@ impl Simulator {
             name,
             display: None,
             idle: BTreeSet::new(),
+            launchd: std::cell::Cell::new(None),
             _lease: lock,
         };
         if !booted {
@@ -483,14 +486,22 @@ impl Simulator {
     }
 
     /// The device's `launchd_sim`, started with the device's folder
-    /// (`launchd_sim <...>/Devices/<udid>/data/var/run/launchd_bootstrap.plist`).
+    /// (`launchd_sim <...>/Devices/<udid>/data/var/run/launchd_bootstrap.plist`): the one
+    /// found last while it still is, else looked for among every process, which takes about
+    /// 10 ms where the recorder lists apps every 10 ms.
     fn launchd(&self) -> Option<i32> {
         let folder = format!("/Devices/{}/", self.udid);
-        super::processes().into_iter().find(|pid| {
-            super::process_path(*pid).is_some_and(|p| p.ends_with("/launchd_sim"))
-                && super::started_with(*pid)
+        let ours = |pid: i32| {
+            super::process_path(pid).is_some_and(|p| p.ends_with("/launchd_sim"))
+                && super::started_with(pid)
                     .is_some_and(|s| s.args.iter().any(|a| a.contains(&folder)))
-        })
+        };
+        if let Some(pid) = self.launchd.get().filter(|pid| ours(*pid)) {
+            return Some(pid);
+        }
+        let pid = super::processes().into_iter().find(|pid| ours(*pid));
+        self.launchd.set(pid);
+        pid
     }
 }
 
@@ -517,7 +528,8 @@ fn app_of(job: &str) -> Option<String> {
 impl Drop for Simulator {
     fn drop(&mut self) {
         // Left booted for the next run, which ends every app, removes the apps and resets the
-        // keychain first; the apps this run started end now, so an idle device runs none.
+        // keychain first; the apps this run started end now, so an idle device runs none of
+        // them.
         drop(self.end_apps(&self.idle));
     }
 }

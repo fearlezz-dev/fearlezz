@@ -644,6 +644,18 @@ fn an_ios_simulator_that_stalls_still_has_its_recording_stopped_at_its_budget() 
         return;
     }
     let resume = Resume;
+    // A test killed before it unwinds (an interrupt, a budget) has them go on too: in a
+    // process group of its own, so what stops the test leaves it.
+    std::os::unix::process::CommandExt::process_group(
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 60; /usr/bin/pkill -CONT -f 'launchd_sim '"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+        0,
+    )
+    .spawn()
+    .unwrap();
     let repo = Repo::new(
         "[check.app-look]\n\
          run = '/usr/bin/pkill -STOP -f \"launchd_sim .*/Devices/$FEARLEZZ_DEVICE/\"; sleep 120'\n\

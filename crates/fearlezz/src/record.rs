@@ -555,10 +555,6 @@ fn pids(list: impl Fn(*mut std::ffi::c_void, i32) -> i32) -> Vec<i32> {
 }
 
 /// What a process was started with, as the kernel keeps it.
-#[cfg_attr(
-    not(target_os = "macos"),
-    expect(dead_code, reason = "only macOS says what a process was started with")
-)]
 struct Started {
     args: Vec<String>,
     /// Its environment, each `NAME=value`.
