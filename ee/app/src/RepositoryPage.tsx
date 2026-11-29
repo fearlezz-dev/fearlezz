@@ -70,7 +70,7 @@ export function RepositoryPage(props: { repository: string }) {
         <header class="r-head">
           <div class="r-head-name">
             <h1>
-              <RepoName repository={list.state?.repository ?? props.repository} />
+              <RepoName repository={list.state?.repository ?? props.repository} avatar={44} />
             </h1>
             <Show when={list.state}>
               <nav class="r-tabs" aria-label="What of the repository to show">

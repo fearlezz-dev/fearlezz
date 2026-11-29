@@ -1113,6 +1113,11 @@ fn the_work_page_is_served_for_a_navigation() {
         ] {
             assert!(policy.contains(&directive), "{policy}");
         }
+        // Owners' avatars load from GitHub's avatar host, beside a repository's name.
+        assert!(
+            policy.contains("data: https://avatars.githubusercontent.com;"),
+            "{policy}"
+        );
     }
 }
 

@@ -174,7 +174,13 @@ other works), and has three tabs, named by the page's hash:
   over the repository's newest 50 CI runs that ended with their proof, any branch: each check's
   runs, failures, typical (median), longest and newest time (said as slower lately when the
   newest took a quarter more and five seconds more), a pass reused from an earlier run not
-  counted, and each test that passed only when run again, with how often and when last.
+  counted, and each test that passed only when run again, with how often and when last. It also
+  carries every run (`history`: when, how long, its branch and work page, passed or the checks
+  that failed, how many it reused), each check's `trail` (passed, failed, reused or absent in
+  each run, newest first), the tests that failed most (`failing`), and how many checks reuse
+  spared and the seconds they took before (`reused`, `saved`). The tab leads with four numbers
+  (runs that passed, how long a push typically waits for its proof, what reuse saved, flaky
+  tests), then each run as a bar of its time leading to its work, then each check with its trail.
 
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
 the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
@@ -188,7 +194,11 @@ does, played as a change proved and reviewed on a loop (its end without motion),
 own proof, live, from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the
 repository `SHOWCASE_REPOSITORY` names, whose newest showcase pictures of the host's pages it
 shows from the files origin, and its `health::Health` when anyone may read it (else `null`),
-cached five minutes. It asks `GET /api/v2/home` (the session's person,
+cached five minutes. Between them, small loops show each part (checks running and reused, red
+before green, a screen wiped from main to the change, a note drawn and answered, and the four
+rules), each playing only while on the screen and holding its end without motion. Owners'
+avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
+`img-src` allows. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: the open
 works that wait for this person (pictures or notes when they may give verdicts, a weakening when
 they are an admin), their own open works (pull requests the `pull_request` webhook names them

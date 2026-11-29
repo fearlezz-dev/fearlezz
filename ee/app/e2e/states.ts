@@ -739,21 +739,69 @@ const alignedRun = (r: Run): Run => ({
 });
 export const ALIGNED: World = { ...STRIP.world, live: live({ ...stripLive, runs: [alignedRun(stripNow!), ...stripEarlier] }) };
 
-/** How the checks of a busy repository hold up over its newest 50 runs. */
-const LANDING_HEALTH: Health = {
-  runs: 50,
-  checks: [
-    { id: "ee-page-look", ran: 41, failed: 3, median: 412, slowest: 655, newest: 398 },
-    { id: "tests/ee", ran: 48, failed: 1, median: 236, slowest: 301, newest: 240 },
-    { id: "tests", ran: 50, failed: 0, median: 128, slowest: 190, newest: 122 },
-    { id: "clippy", ran: 50, failed: 2, median: 47, slowest: 80, newest: 78 },
-    { id: "fmt", ran: 50, failed: 0, median: 3, slowest: 6, newest: 2 },
-  ],
-  flaky: [
-    { check: "tests/ee", name: "a_live_page_of_a_private_repository_ends_with_its_access", times: 3, last: NOW - 3600 },
-    { check: "ee-page-look", name: "films.look.ts > a film plays from its first mark", times: 1, last: NOW - 86400 * 2 },
-  ],
-};
+/** How the checks of a busy repository hold up over its newest 30 runs, the same every time:
+ * which runs fail, and how long each check takes, follow from the run's number alone. */
+const LANDING_HEALTH: Health = (() => {
+  const RUNS = 30;
+  const failing = (n: number, every: number, at: number) => n % every === at;
+  const checks = [
+    { id: "ee-page-look", median: 412, fails: (n: number) => failing(n, 9, 4) },
+    { id: "tests/ee", median: 236, fails: (n: number) => failing(n, 13, 7) },
+    { id: "tests", median: 128, fails: () => false },
+    { id: "clippy", median: 47, fails: (n: number) => failing(n, 11, 2) },
+    { id: "fmt", median: 3, fails: () => false },
+  ];
+  // Newest first, as the host sends them; every fifth run reuses tests and clippy.
+  const runs = Array.from({ length: RUNS }, (_, n) => n);
+  const seconds = (median: number, n: number) => Math.round(median * (0.85 + ((n * 7) % 10) / 30));
+  const trailOf = (c: (typeof checks)[number]): Health["checks"][number]["trail"] =>
+    runs.map((n) =>
+      n % 5 === 3 && (c.id === "tests" || c.id === "clippy")
+        ? { kind: "reused" }
+        : c.fails(n)
+          ? { kind: "failed", seconds: seconds(c.median, n) }
+          : { kind: "passed", seconds: seconds(c.median, n) },
+    );
+  const history = runs.map((n) => {
+    const failed = checks.filter((c) => c.fails(n)).map((c) => c.id);
+    return {
+      at: NOW - 3600 * (2 + n * 5),
+      took: 380 + ((n * 37) % 160) + (failed.length ? 60 : 0),
+      branch: n % 4 === 0 ? "main" : ["feat/profile-save", "fix/queue-slot", "feat/notes-on-films"][n % 3]!,
+      path: n % 4 === 0 ? `/${REPOSITORY}/work/main` : `/${REPOSITORY}/pull/${n + 1}`,
+      passed: failed.length === 0,
+      failed,
+      reused: n % 5 === 3 ? 2 : 0,
+    };
+  });
+  return {
+    runs: RUNS,
+    history,
+    checks: checks.map((c) => {
+      const trail = trailOf(c);
+      const ran = trail.filter((m) => m.kind === "passed" || m.kind === "failed");
+      return {
+        id: c.id,
+        ran: ran.length,
+        failed: trail.filter((m) => m.kind === "failed").length,
+        median: c.median,
+        slowest: Math.round(c.median * 1.6),
+        newest: c.id === "clippy" ? 78 : seconds(c.median, 0),
+        trail,
+      };
+    }),
+    flaky: [
+      { check: "tests/ee", name: "a_live_page_of_a_private_repository_ends_with_its_access", times: 3, last: NOW - 3600 },
+      { check: "ee-page-look", name: "films.look.ts > a film plays from its first mark", times: 1, last: NOW - 86400 * 2 },
+    ],
+    failing: [
+      { check: "ee-page-look", name: "pages.look.ts > repository page: works", times: 4, last: NOW - 3600 * 22 },
+      { check: "clippy", name: "ee/host/src/home.rs:110 unreachable_pub", times: 3, last: NOW - 3600 * 12 },
+    ],
+    reused: 12,
+    saved: 2100,
+  };
+})();
 
 /** The showcase pictures the landing page shows, as the host's files origin serves them. */
 const SHOWCASE = "fearlezz-dev/fearlezz";
@@ -816,10 +864,18 @@ export const HEALTH_STATES: Record<string, World> = {
   },
   steady: {
     live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: { runs: 12, checks: [{ id: "tests", ran: 12, failed: 0, median: 64, slowest: 70, newest: 61 }], flaky: [] },
+    health: {
+      runs: 3,
+      history: [0, 1, 2].map((n) => ({ at: NOW - 3600 * (n + 1), took: 70 - n, branch: "main", path: `/${REPOSITORY}/work/main`, passed: true, failed: [], reused: 0 })),
+      checks: [{ id: "tests", ran: 3, failed: 0, median: 64, slowest: 70, newest: 61, trail: [{ kind: "passed", seconds: 61 }, { kind: "passed", seconds: 64 }, { kind: "passed", seconds: 70 }] }],
+      flaky: [],
+      failing: [],
+      reused: 0,
+      saved: 0,
+    },
   },
   none: {
     live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: { runs: 0, checks: [], flaky: [] },
+    health: { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0 },
   },
 };

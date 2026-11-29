@@ -121,7 +121,7 @@ function Repository(props: { watched: Watched; now: number }) {
     <li class="r-card" data-repository={props.watched.repository} data-state={standing()}>
       <a href={`/${props.watched.repository}`}>
         <span class="r-card-name">
-          <RepoName repository={props.watched.repository} />
+          <RepoName repository={props.watched.repository} avatar={28} />
         </span>
         <span class="r-card-main">
           <StateIcon standing={standing()} word={main()?.word ?? "no run of its default branch yet"} />

@@ -1,8 +1,9 @@
 // What the repository page and the home page share: a group of works with its name and what it
 // asks of a person in a column of its own, each work's row, its standing as an icon whose shape
-// and colour both say it, and a repository's name with its owner quieter than its own.
+// and colour both say it, and a repository's name with its owner quieter than its own and the
+// owner's avatar from GitHub beside it. A row that changes while the page is open glows once.
 
-import { For, type JSX, Show } from "solid-js";
+import { For, type JSX, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { ago } from "./ago";
 import { Icon, type IconName } from "./icons";
 import type { Listed, ListedStanding } from "./proof";
@@ -26,16 +27,50 @@ export function StateIcon(props: { standing: ListedStanding; word: string; size?
   );
 }
 
-/** `owner/name` with the owner quieter. */
-export function RepoName(props: { repository: string }) {
+/** Where GitHub serves an account's avatar by its login. */
+export const AVATARS = "https://avatars.githubusercontent.com";
+
+/** The avatar of the GitHub account `owner`, `size` pixels square; its first letter when
+ * GitHub has none to give. */
+export function Avatar(props: { owner: string; size: number }) {
+  const [failed, setFailed] = createSignal(false);
+  return (
+    <Show
+      when={!failed()}
+      fallback={
+        <span class="r-avatar r-letter" style={{ width: `${props.size}px`, height: `${props.size}px`, "font-size": `${props.size * 0.45}px` }} aria-hidden="true">
+          {props.owner.slice(0, 1).toUpperCase()}
+        </span>
+      }
+    >
+      <img
+        class="r-avatar"
+        src={`${AVATARS}/${encodeURIComponent(props.owner)}?s=${props.size * 2}`}
+        width={props.size}
+        height={props.size}
+        alt=""
+        decoding="async"
+        onError={() => setFailed(true)}
+      />
+    </Show>
+  );
+}
+
+/** `owner/name` with the owner quieter, after the owner's avatar `avatar` pixels square. */
+export function RepoName(props: { repository: string; avatar?: number }) {
   const parts = () => {
     const at = props.repository.indexOf("/");
     return at < 0 ? ["", props.repository] : [props.repository.slice(0, at + 1), props.repository.slice(at + 1)];
   };
   return (
     <span class="r-repo">
-      <span class="r-owner">{parts()[0]}</span>
-      {parts()[1]}
+      <Show when={props.avatar && parts()[0]}>
+        <Avatar owner={parts()[0]!.slice(0, -1)} size={props.avatar!} />
+      </Show>
+      <span class="r-repo-name">
+        <span class="r-owner">{parts()[0]}</span>
+        {parts()[1]}
+      </span>
     </span>
   );
 }
@@ -73,16 +108,41 @@ export function Group(props: {
 }
 
 /** One work, leading to its page: its standing, title, branch, and what it asks of a person;
- * with `repository` its repository is named too. */
-export function Row(props: { listed: Listed; now: number; repository?: boolean | undefined }) {
+ * with `repository` its repository is named too, and `index`, its place, staggers its entrance.
+ * A phone stacks it: standing and time on top,
+ * the title, its details, then what it asks. */
+export function Row(props: { listed: Listed; now: number; repository?: boolean | undefined; index?: number }) {
   const standing = () => props.listed.standing;
   const pull = () => props.listed.work.pull;
   const local = () => (props.listed.latest?.source.kind === "local" ? props.listed.latest.source.login || "a developer" : "");
   const failedSoFar = () => (props.listed.latest && props.listed.latest.failed > 0 && standing() !== "failed" ? props.listed.latest.failed : 0);
+  // A change that arrives while the page is open glows once, so the eye finds it.
+  const [fresh, setFresh] = createSignal(false);
+  let glow: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    on(
+      () => props.listed.seq,
+      () => {
+        setFresh(true);
+        clearTimeout(glow);
+        glow = setTimeout(() => setFresh(false), 1600);
+      },
+      { defer: true },
+    ),
+  );
+  onCleanup(() => clearTimeout(glow));
   return (
-    <li class="r-row" data-listed={props.listed.path} data-state={standing()}>
+    <li
+      class={`r-row ${fresh() ? "r-fresh" : ""}`}
+      style={{ "--i": Math.min(props.index ?? 0, 8) }}
+      data-listed={props.listed.path}
+      data-state={standing()}
+    >
       <a href={props.listed.path}>
         <StateIcon standing={standing()} word={props.listed.word} />
+        <span class={`r-top-word r-word is-${standing()}`} aria-hidden="true">
+          {props.listed.word}
+        </span>
         <span class="r-what">
           <span class="r-title">
             <Show when={pull()} fallback={<span class="r-mono">{props.listed.work.branch}</span>}>
@@ -96,7 +156,7 @@ export function Row(props: { listed: Listed; now: number; repository?: boolean |
           <span class="r-sub">
             <Show when={props.repository}>
               <span class="r-in">
-                <RepoName repository={props.listed.work.repository} />
+                <RepoName repository={props.listed.work.repository} avatar={18} />
               </span>
             </Show>
             <Show when={pull()}>
@@ -115,13 +175,13 @@ export function Row(props: { listed: Listed; now: number; repository?: boolean |
             </Show>
           </span>
         </span>
-        <span class="r-side">
+        <span class={`r-asks ${props.listed.waits.length ? "" : "r-no-asks"}`}>
           <For each={props.listed.waits}>{(w) => <span class="r-ask">{w}</span>}</For>
           <Show when={!props.listed.waits.length}>
             <span class={`r-word is-${standing()}`}>{props.listed.word}</span>
           </Show>
-          <span class="r-ago">{ago(props.now - props.listed.active)}</span>
         </span>
+        <span class="r-ago">{ago(props.now - props.listed.active)}</span>
       </a>
     </li>
   );
@@ -131,7 +191,9 @@ export function Row(props: { listed: Listed; now: number; repository?: boolean |
 export function Rows(props: { label: string; works: Listed[]; now: number; repository?: boolean }) {
   return (
     <ol class="r-list" aria-label={props.label}>
-      <For each={props.works}>{(listed) => <Row listed={listed} now={props.now} repository={props.repository} />}</For>
+      <For each={props.works}>
+        {(listed, i) => <Row listed={listed} now={props.now} repository={props.repository} index={i()} />}
+      </For>
     </ol>
   );
 }

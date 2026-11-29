@@ -68,6 +68,8 @@ pieces:
         evidence: [crates/fearlezz-proof/tests/health.rs, ee/host-tests/tests/host/home.rs]
 
 decided:
+  - id: polish-and-motion
+    what: "The landing page is better, but it could be 100x better. Add some motion graphics to it, such as small animations that demonstrate how things work"; the other pages "are much better. Make sure to polish them and add some nice motion"; on mobile "the cards are too busy ... Everything just feels cramped within the small cards"; "for the health we can show more useful stuff"; "get the repository icon thing from github and show it"
   - id: home-repos-blend
     what: "A blend between A and B, where we don't always ask all, but we spread it out so we can discover new ones and also check old ones but also have a cache"
   - id: design-bar
@@ -124,4 +126,4 @@ slices:
     status: done
     commit: ea25da6
 
-next: the developer reviews the landing, the redesigned pages and the discovery; then a fresh review and a pull request
+next: landing motion graphics and design, polish and motion on the app pages, roomier mobile cards, a richer Health tab, repository avatars from GitHub
