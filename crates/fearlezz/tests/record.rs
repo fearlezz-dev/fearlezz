@@ -393,10 +393,11 @@ fn skip_off_ci(why: &str) {
     eprintln!("skipped: {why}");
 }
 
-/// How many seconds the recorder says making its screen took: booting a simulator.
+/// How many seconds the recorder says making its screen took: leasing a simulator, which
+/// boots a new one and cleans it.
 fn made_in(log: &str) -> u64 {
     log.lines()
-        .filter(|l| l.starts_with("record: ") && l.contains(" booted "))
+        .filter(|l| l.starts_with("record: on the simulator "))
         .filter_map(|l| {
             l.strip_suffix(" s")?
                 .rsplit(' ')
@@ -547,18 +548,20 @@ fn x_client() {
     ));
 }
 
+/// Whether this Mac has an iOS simulator runtime, not only simctl: Xcode can be there without
+/// one.
+fn has_ios_simulator() -> bool {
+    std::process::Command::new("/usr/bin/xcrun")
+        .args(["simctl", "list", "runtimes"])
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("iOS"))
+}
+
 /// On the iOS simulator Fearlezz leases, the app the command launches is recorded.
 #[cfg(target_os = "macos")]
 #[test]
 fn an_ios_simulator_records_the_app_the_command_launches() {
-    // An iOS runtime, not only simctl: Xcode can be there without one.
-    if std::process::Command::new("/usr/bin/xcrun")
-        .args(["simctl", "list", "runtimes"])
-        .output()
-        .map_or(true, |o| {
-            !o.status.success() || !String::from_utf8_lossy(&o.stdout).contains("iOS")
-        })
-    {
+    if !has_ios_simulator() {
         skip_off_ci("no iOS simulator on this machine");
         return;
     }
@@ -582,13 +585,7 @@ fn an_ios_simulator_records_the_app_the_command_launches() {
 #[test]
 fn a_recording_check_over_its_budget_is_stopped_and_fails() {
     let (screen, have) = if cfg!(target_os = "macos") {
-        let runtimes = std::process::Command::new("/usr/bin/xcrun")
-            .args(["simctl", "list", "runtimes"])
-            .output();
-        let have = runtimes.is_ok_and(|o| {
-            o.status.success() && String::from_utf8_lossy(&o.stdout).contains("iOS")
-        });
-        ("ios", have)
+        ("ios", has_ios_simulator())
     } else {
         let have = std::process::Command::new("Xvfb")
             .arg("-help")
@@ -621,5 +618,52 @@ fn a_recording_check_over_its_budget_is_stopped_and_fails() {
         "{}\n{}",
         out.stdout,
         recorder_log(&repo)
+    );
+}
+
+/// A simulator whose own launchd stops answering, as a loaded Mac makes it, still has its
+/// recording check stopped at its budget: watching for the app reads this Mac's processes
+/// rather than asking inside the device. The command stalls the device's launchd itself, so
+/// the device is cleaned and ready first.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_recording_check_on_a_stalled_simulator_is_stopped_at_its_budget() {
+    if !has_ios_simulator() {
+        skip_off_ci("no iOS simulator on this machine");
+        return;
+    }
+    /// Lets every simulator's launchd go on, also when the test fails.
+    struct Resume;
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            drop(
+                std::process::Command::new("/usr/bin/pkill")
+                    .args(["-CONT", "-f", "launchd_sim "])
+                    .status(),
+            );
+        }
+    }
+    let resume = Resume;
+    let repo = Repo::new(
+        "[check.app-look]\n\
+         run = '/usr/bin/pkill -STOP -f \"launchd_sim .*/Devices/$FEARLEZZ_DEVICE/\"; sleep 120'\n\
+         stage = \"look\"\nneeds = [\"ios\"]\ntimeout = \"2s\"\n\
+         record = { film = \"home\", wait = 120 }\n",
+        &[],
+    );
+    let clock = std::time::Instant::now();
+    let out = repo.fz(&["run", "--ci", "--proof", "proof"]);
+    let took = clock.elapsed().as_secs();
+    drop(resume);
+    assert!(!out.ok, "{}", out.stdout);
+    let log = recorder_log(&repo);
+    assert!(
+        took < 100 + made_in(&log),
+        "it waited on the stalled simulator for {took} s\n{log}"
+    );
+    assert!(
+        out.stdout.contains("exceeded its 2s budget"),
+        "{}\n{log}",
+        out.stdout
     );
 }
