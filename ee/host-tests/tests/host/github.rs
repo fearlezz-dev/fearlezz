@@ -24,6 +24,8 @@ pub const CLIENT_ID: &str = "Iv1.fearlezz";
 pub const CLIENT_SECRET: &str = "client-secret";
 /// The newest release of Fearlezz, as its releases name it without the `v`.
 pub(crate) const LATEST: &str = "1.2.3";
+/// How many `owner/found-<n>` repositories there are, which only `finder` reads.
+pub(crate) const FOUND: usize = 8;
 /// The key id of the Actions OIDC signing key.
 pub const KID: &str = "actions-key";
 
@@ -91,6 +93,9 @@ pub struct State {
     pub oidc_keys: Vec<(String, RsaPublicKey)>,
     /// Every request asked, as method and path, so a test can count what the host asks.
     pub asked: Vec<(String, String)>,
+    /// The login of each person token that asked, by the path it asked, so a test can count
+    /// what the host asks for one person.
+    pub asked_as: Vec<(String, String)>,
     pub check_runs: Vec<CheckRun>,
     pub comments: Vec<Comment>,
     /// The id the next check run or comment gets.
@@ -158,8 +163,16 @@ impl FakeGitHub {
             writers: set(&["writer", "admin"]),
             admins: set(&["admin"]),
         };
+        // The home page's repository tests: eight private repositories only `finder` reads,
+        // which no other test touches, so a test can count what the host asks about them.
+        let found = (0..FOUND).map(|i| {
+            (
+                format!("owner/found-{i}"),
+                repo(true, Some(31), &["finder"]),
+            )
+        });
         let state = State {
-            repos: BTreeMap::from([
+            repos: found.chain([
                 ("owner/repo".to_owned(), repo(false, Some(1), &["reader"])),
                 ("owner/secret".to_owned(), repo(true, Some(2), &["reader"])),
                 ("owner/bare".to_owned(), repo(false, None, &[])),
@@ -217,7 +230,8 @@ impl FakeGitHub {
                         admins: set(&[]),
                     },
                 ),
-            ]),
+            ])
+            .collect(),
             codes: BTreeMap::from([
                 ("reader-code".to_owned(), "reader".to_owned()),
                 ("stranger-code".to_owned(), "stranger".to_owned()),
@@ -228,10 +242,12 @@ impl FakeGitHub {
                 ("lapsed-read-code".to_owned(), "lapsed-read".to_owned()),
                 ("lapsed-say-code".to_owned(), "lapsed-say".to_owned()),
                 ("lapsed-notes-code".to_owned(), "lapsed-notes".to_owned()),
+                ("finder-code".to_owned(), "finder".to_owned()),
             ]),
             tokens: BTreeMap::new(),
             oidc_keys: vec![(KID.to_owned(), oidc)],
             asked: Vec::new(),
+            asked_as: Vec::new(),
             check_runs: Vec::new(),
             comments: Vec::new(),
             next_id: 1000,
@@ -255,6 +271,16 @@ impl FakeGitHub {
             }
         });
         FakeGitHub { url, state }
+    }
+
+    /// How many times the host asked for `path` with the token of `login`.
+    pub fn asked_as(&self, login: &str, path: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state
+            .asked_as
+            .iter()
+            .filter(|(l, p)| l == login && p == path)
+            .count()
     }
 
     /// How many times the host asked for this method and path.
@@ -477,6 +503,9 @@ fn answer(
 ) -> (u16, Value) {
     let path = path.split('?').next().unwrap_or_default();
     state.asked.push((method.to_owned(), path.to_owned()));
+    if let Some(login) = state.tokens.get(token) {
+        state.asked_as.push((login.clone(), path.to_owned()));
+    }
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     match (method, segments.as_slice()) {
         ("GET", [".well-known", "jwks"]) => {

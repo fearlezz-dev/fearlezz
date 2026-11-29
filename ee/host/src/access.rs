@@ -338,6 +338,10 @@ async fn word(
         return Ok(Word::BadToken);
     };
     cache::put(env, &key, &word, GITHUB_SECONDS).await?;
+    // The home page lists what a person reads from what GitHub last said of it.
+    if let Question::Reads(person) = question {
+        crate::home::remember(env, &person.login, repo, word == "yes").await?;
+    }
     Ok(Word::Is(word))
 }
 

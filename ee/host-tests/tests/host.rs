@@ -608,6 +608,10 @@ fn main() {
             home::the_health_of_a_repository_counts_its_ci_runs,
         ),
         (
+            "the_home_page_finds_a_persons_repositories_a_few_at_a_time",
+            home::the_home_page_finds_a_persons_repositories_a_few_at_a_time,
+        ),
+        (
             "the_landing_page_shows_the_showcase_repository_to_anyone",
             home::the_landing_page_shows_the_showcase_repository_to_anyone,
         ),

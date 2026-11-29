@@ -166,11 +166,68 @@ pub(crate) fn the_landing_page_shows_the_showcase_repository_to_anyone() {
     let landing = answer.json();
     assert_eq!(landing["repository"], "owner/showcase", "{landing:#}");
     assert!(
-        landing["files"].as_str().is_some_and(|f| f.starts_with("http")),
+        landing["files"]
+            .as_str()
+            .is_some_and(|f| f.starts_with("http")),
         "the files origin: {landing:#}"
     );
     assert!(
         landing["health"]["checks"].is_array(),
         "a public repository's health: {landing:#}"
     );
+}
+
+/// The home page asks GitHub about a few repositories each time it loads, the unknown ones
+/// first, and lists every one it has learned the person reads.
+pub(crate) fn the_home_page_finds_a_persons_repositories_a_few_at_a_time() {
+    let github = &world().github;
+    // A job names its repository for as long as the tests run.
+    let repos: Vec<&'static str> = (0..github::FOUND)
+        .map(|i| &*Box::leak(format!("owner/found-{i}").into_boxed_str()))
+        .collect();
+    for (i, repo) in repos.iter().enumerate() {
+        Job::push(repo, "main")
+            .at(&commit(&format!("f{i:03}")), 600 + i as u64)
+            .open(&["tests"]);
+    }
+    let asked = || -> usize {
+        repos
+            .iter()
+            .map(|r| github.asked_as("finder", &format!("/repos/{r}")))
+            .sum()
+    };
+    let finder = sign_in("finder-code", "/");
+    let before = asked();
+    let first = home(&finder);
+    assert!(
+        asked() - before <= 6,
+        "one load asks GitHub about a few repositories, not every one: {} asks",
+        asked() - before
+    );
+    let listed = |home: &Value| -> Vec<String> {
+        home["repositories"]
+            .as_array()
+            .map(|r| {
+                r.iter()
+                    .filter_map(|w| w["repository"].as_str().map(str::to_owned))
+                    .filter(|r| r.starts_with("owner/found-"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert!(
+        listed(&first).len() < github::FOUND,
+        "the first load cannot know them all yet: {first:#}"
+    );
+    // Each load learns a few more, until it knows them all.
+    let all = eventually(|| {
+        let home = home(&finder);
+        (listed(&home).len() == github::FOUND)
+            .then_some(home.clone())
+            .ok_or(format!("{home:#}"))
+    });
+    let settled = asked();
+    let again = home(&finder);
+    assert_eq!(listed(&again), listed(&all), "the same list, from what it learned");
+    assert_eq!(asked(), settled, "a repository it knows of is not asked again so soon");
 }
