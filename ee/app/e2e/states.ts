@@ -746,7 +746,7 @@ const LANDING_HEALTH: Health = {
     { id: "ee-page-look", ran: 41, failed: 3, median: 412, slowest: 655, newest: 398 },
     { id: "tests/ee", ran: 48, failed: 1, median: 236, slowest: 301, newest: 240 },
     { id: "tests", ran: 50, failed: 0, median: 128, slowest: 190, newest: 122 },
-    { id: "clippy", ran: 50, failed: 2, median: 47, slowest: 80, newest: 44 },
+    { id: "clippy", ran: 50, failed: 2, median: 47, slowest: 80, newest: 78 },
     { id: "fmt", ran: 50, failed: 0, median: 3, slowest: 6, newest: 2 },
   ],
   flaky: [

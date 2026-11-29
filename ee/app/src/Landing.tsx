@@ -4,7 +4,7 @@
 // Its classes start with `l-`, apart from the review pages' own.
 
 import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
-import { took } from "./HealthTab";
+import { took } from "./checks";
 import { Icon } from "./icons";
 import type { Health } from "./proof";
 import "./landing.css";

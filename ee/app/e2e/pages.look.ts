@@ -70,9 +70,9 @@ for (const [name, world] of Object.entries(HEALTH_STATES)) {
 // Closed pull requests are folded away until asked for.
 test("repository page: closed unfolded", async ({ page }) => {
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
-  await expect(page.locator('[data-group="closed"] .work-row').first()).toBeHidden();
-  await page.getByText("Closed").click();
-  await expect(page.locator('[data-group="closed"] .work-row')).toHaveCount(2);
+  await expect(page.locator('[data-group="closed"] .r-row').first()).toBeHidden();
+  await page.getByRole("button", { name: "Closed" }).click();
+  await expect(page.locator('[data-group="closed"] .r-row')).toHaveCount(2);
   await stills(page, "repository/closed-unfolded");
 });
 

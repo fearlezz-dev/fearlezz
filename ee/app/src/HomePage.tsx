@@ -6,8 +6,8 @@ import { ago } from "./ago";
 import { type HomeState, homeOf } from "./home";
 import { Icon } from "./icons";
 import { Landing } from "./Landing";
+import { Group, RepoName, Rows, StateIcon } from "./Rows";
 import type { Home, Watched } from "./proof";
-import { Row } from "./RepositoryPage";
 import { TopBar } from "./Shell";
 
 export function HomePage() {
@@ -19,7 +19,7 @@ export function HomePage() {
   return (
     <>
       <TopBar crumbs={[]} />
-      <main class="home">
+      <main class="home r-page">
         <Show
           when={home()}
           keyed
@@ -51,48 +51,65 @@ function SignedOut() {
   return <Landing />;
 }
 
+/** What waits for a person, as the page's headline. */
+function waitsLine(n: number): string {
+  if (n === 0) return "Nothing waits for you";
+  return n === 1 ? "1 change waits for you" : `${n} changes wait for you`;
+}
+
 function SignedIn(props: { home: Home; now: number }) {
+  const failing = () => props.home.repositories.reduce((n, r) => n + (r.main?.standing === "failed" ? 1 : 0), 0);
   return (
-    <>
-      <header class="hero">
-        <h1>What waits for you</h1>
-      </header>
-      <Show
-        when={props.home.waits.length > 0}
-        fallback={
-          <p class="calm" data-nothing-waits>
-            <Icon name="check" size={16} /> Nothing waits for you.
+    <div class="r-home">
+      <header class="r-head r-home-head">
+        <div class="r-head-name">
+          <h1>{waitsLine(props.home.waits.length)}</h1>
+          <p class="r-hello">
+            Signed in as <b>{props.home.login}</b>.{" "}
+            <Show when={failing() > 0}>{failing() === 1 ? "1 default branch fails." : `${failing()} default branches fail.`}</Show>
           </p>
-        }
+        </div>
+      </header>
+      <Group
+        title="Waits for you"
+        tone="waits"
+        count={props.home.waits.length}
+        ask="Changes whose pictures, notes or weakenings you may answer."
+        data={{ "data-section": "waits" }}
       >
-        <ol class="works" aria-label="What waits for you" data-section="waits">
-          <For each={props.home.waits}>{(listed) => <Row listed={listed} now={props.now} repository />}</For>
-        </ol>
-      </Show>
+        <Show
+          when={props.home.waits.length > 0}
+          fallback={
+            <p class="r-calm" data-nothing-waits>
+              <Icon name="check" size={16} /> You are all caught up.
+            </p>
+          }
+        >
+          <Rows label="What waits for you" works={props.home.waits} now={props.now} repository />
+        </Show>
+      </Group>
       <Show when={props.home.mine.length > 0}>
-        <section class="works-group" data-section="mine">
-          <h2>
-            Your work <span class="count">{props.home.mine.length}</span>
-          </h2>
-          <ol class="works" aria-label="Your work">
-            <For each={props.home.mine}>{(listed) => <Row listed={listed} now={props.now} repository />}</For>
-          </ol>
-        </section>
+        <Group title="Your work" tone="plain" count={props.home.mine.length} ask="Your pull requests and your local runs." data={{ "data-section": "mine" }}>
+          <Rows label="Your work" works={props.home.mine} now={props.now} repository />
+        </Group>
       </Show>
-      <section class="works-group" data-section="repositories">
-        <h2>
-          Repositories <span class="count">{props.home.repositories.length}</span>
-        </h2>
+      <Group
+        title="Repositories"
+        tone="plain"
+        count={props.home.repositories.length}
+        ask="Where each default branch stands."
+        data={{ "data-section": "repositories" }}
+      >
         <Show
           when={props.home.repositories.length > 0}
-          fallback={<p class="calm">No repository has sent a proof yet. One shows here once its CI proves a change.</p>}
+          fallback={<p class="r-calm">No repository has sent a proof yet. One shows here once its CI proves a change.</p>}
         >
-          <ol class="works" aria-label="Repositories">
+          <ul class="r-cards" aria-label="Repositories">
             <For each={props.home.repositories}>{(watched) => <Repository watched={watched} now={props.now} />}</For>
-          </ol>
+          </ul>
         </Show>
-      </section>
-    </>
+      </Group>
+    </div>
   );
 }
 
@@ -101,29 +118,29 @@ function Repository(props: { watched: Watched; now: number }) {
   const main = () => props.watched.main;
   const standing = () => main()?.standing ?? "none";
   return (
-    <li class="work-row" data-repository={props.watched.repository} data-state={standing()}>
+    <li class="r-card" data-repository={props.watched.repository} data-state={standing()}>
       <a href={`/${props.watched.repository}`}>
-        <span class={`dot ${standing()}`} role="img" aria-label={main()?.word ?? "no run of its default branch yet"} />
-        <span class="what">
-          <span class="title">{props.watched.repository}</span>
-          <span class="sub">
-            <Show when={main()}>
-              {(m) => (
-                <span class="meta">
-                  <span class="branch">{m().work.branch}</span> {m().word}
-                </span>
-              )}
-            </Show>
-            <Show when={props.watched.waiting > 0}>
-              <span class="wait">{props.watched.waiting} waiting</span>
-            </Show>
-            <Show when={props.watched.failing > 0}>
-              <span class="wait bad">{props.watched.failing} failing</span>
-            </Show>
-          </span>
+        <span class="r-card-name">
+          <RepoName repository={props.watched.repository} />
         </span>
-        <span class="when">
-          <span class="ago">{ago(props.now - props.watched.active)}</span>
+        <span class="r-card-main">
+          <StateIcon standing={standing()} word={main()?.word ?? "no run of its default branch yet"} />
+          <Show when={main()} fallback={<span class="r-quiet">No run of its default branch yet</span>}>
+            {(m) => (
+              <span>
+                <span class="r-mono">{m().work.branch}</span> <span class={`r-word is-${standing()}`}>{m().word}</span>
+              </span>
+            )}
+          </Show>
+        </span>
+        <span class="r-card-foot">
+          <Show when={props.watched.waiting > 0}>
+            <span class="r-ask">{props.watched.waiting} waiting</span>
+          </Show>
+          <Show when={props.watched.failing > 0}>
+            <span class="r-tag is-bad">{props.watched.failing} failing</span>
+          </Show>
+          <span class="r-ago">{ago(props.now - props.watched.active)}</span>
         </span>
       </a>
     </li>

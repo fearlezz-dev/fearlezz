@@ -1,9 +1,11 @@
 // The Health tab of a repository page: how its proof holds up over its newest CI runs. Each
-// check with its typical time as a bar, its longest, and how often it failed; then the tests
-// that passed only when run again.
+// check with its typical time as a bar (and whether its newest run was slower), its longest,
+// and how often it failed; then the tests that passed only when run again.
 
 import { For, Show, createResource } from "solid-js";
 import { ago } from "./ago";
+import { slower, took } from "./checks";
+import { Group } from "./Rows";
 import { Icon } from "./icons";
 import type { Health } from "./proof";
 
@@ -11,15 +13,6 @@ async function healthOf(repository: string): Promise<Health> {
   const answer = await fetch(`/api/v2/health/${repository}`, { credentials: "same-origin" });
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return (await answer.json()) as Health;
-}
-
-/** Seconds as people read a check's time. */
-export function took(seconds: number): string {
-  if (seconds < 1) return "under 1 s";
-  if (seconds < 60) return `${Math.round(seconds)} s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.round(seconds % 60);
-  return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
 export function HealthTab(props: { repository: string; now: number }) {
@@ -45,19 +38,19 @@ export function HealthTab(props: { repository: string; now: number }) {
         {(h) => {
           const longest = () => Math.max(...h().checks.map((c) => c.median), 1);
           return (
-            <div class="health">
-              <p class="health-over">Over the newest {h().runs === 1 ? "run" : `${h().runs} runs`} of CI</p>
-              <section class="works-group">
-                <h2>
-                  Checks <span class="count">{h().checks.length}</span>
-                </h2>
-                <table class="checks-table">
+            <div class="health r-health">
+              <Group
+                title="Checks"
+                count={h().checks.length}
+                ask={`Over the newest ${h().runs === 1 ? "run" : `${h().runs} runs`} of CI, slowest first.`}
+              >
+                <table class="r-table">
                   <thead>
                     <tr>
                       <th scope="col">Check</th>
                       <th scope="col">Typical time</th>
-                      <th scope="col" class="num">Longest</th>
-                      <th scope="col" class="num">Failed</th>
+                      <th scope="col" class="r-n">Longest</th>
+                      <th scope="col" class="r-n">Failed</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -65,19 +58,24 @@ export function HealthTab(props: { repository: string; now: number }) {
                       {(c) => (
                         <tr data-check={c.id}>
                           <th scope="row">
-                            {c.id}
-                            <Show when={c.platform}>{(p) => <span class="platform">{p()}</span>}</Show>
+                            <span class="r-mono">{c.id}</span>
+                            <Show when={c.platform}>{(p) => <span class="r-platform">{p()}</span>}</Show>
                           </th>
                           <td>
-                            <span class="time" title={`${took(c.median)} typical, ${took(c.newest)} in the newest run`}>
-                              <span class="bar" style={{ width: `${Math.max(2, (c.median / longest()) * 100)}%` }} />
-                              <span class="value">{took(c.median)}</span>
+                            <span class="r-time" title={`${took(c.median)} typical, ${took(c.newest)} in the newest run`}>
+                              <span class="r-bar">
+                                <span style={{ width: `${Math.max(1.5, (c.median / longest()) * 100)}%` }} />
+                              </span>
+                              <span class="r-value">{took(c.median)}</span>
+                              <Show when={slower(c.median, c.newest)}>
+                                <span class="r-tag is-again">slower lately</span>
+                              </Show>
                             </span>
                           </td>
-                          <td class="num">{took(c.slowest)}</td>
-                          <td class="num">
-                            <Show when={c.failed > 0} fallback={<span class="quiet">none of {c.ran}</span>}>
-                              <span class="bad">
+                          <td class="r-n">{took(c.slowest)}</td>
+                          <td class="r-n">
+                            <Show when={c.failed > 0} fallback={<span class="r-quiet">none of {c.ran}</span>}>
+                              <span class="r-bad">
                                 {c.failed} of {c.ran}
                               </span>
                             </Show>
@@ -87,37 +85,36 @@ export function HealthTab(props: { repository: string; now: number }) {
                     </For>
                   </tbody>
                 </table>
-              </section>
-              <section class="works-group" data-section="flaky">
-                <h2>
-                  Flaky tests <span class="count">{h().flaky.length}</span>
-                </h2>
+              </Group>
+              <Group title="Flaky tests" count={h().flaky.length} ask="Tests that failed, then passed when run again." data={{ "data-section": "flaky" }}>
                 <Show
                   when={h().flaky.length > 0}
                   fallback={
-                    <p class="calm">
+                    <p class="r-calm">
                       <Icon name="check" size={16} /> No test passed only when run again.
                     </p>
                   }
                 >
-                  <ol class="works" aria-label="Flaky tests">
+                  <ol class="r-list" aria-label="Flaky tests">
                     <For each={h().flaky}>
                       {(t) => (
-                        <li class="flaky-row" data-test={t.name}>
-                          <span class="what">
-                            <span class="title">{t.name}</span>
-                            <span class="meta">{t.check}</span>
+                        <li class="r-flaky" data-test={t.name}>
+                          <span class="r-what">
+                            <span class="r-title r-mono">{t.name}</span>
+                            <span class="r-sub">
+                              <span class="r-in r-mono">{t.check}</span>
+                            </span>
                           </span>
-                          <span class="when">
-                            <span class="word">{t.times === 1 ? "once" : `${t.times} runs`}</span>
-                            <span class="ago">{ago(props.now - t.last)}</span>
+                          <span class="r-side">
+                            <span class="r-tag is-again">{t.times === 1 ? "once" : `${t.times} runs`}</span>
+                            <span class="r-ago">{ago(props.now - t.last)}</span>
                           </span>
                         </li>
                       )}
                     </For>
                   </ol>
                 </Show>
-              </section>
+              </Group>
             </div>
           );
         }}
