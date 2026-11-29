@@ -342,7 +342,9 @@ fn touch(run: &str) -> Statement {
 }
 
 /// Notes that the writer's open runs of `repo` that name the blob `sha256` just said
-/// something: a run sending large films for an hour is busy, not silent.
+/// something: a run sending large films for an hour is busy, not silent. A run touched within
+/// the last minute is left as it is: an hour of silence is the rule, and each upload of a run's
+/// many pictures would otherwise write it twice.
 async fn touch_naming(
     db: &D1Database,
     writer: &Writer,
@@ -350,7 +352,7 @@ async fn touch_naming(
     sha256: &str,
 ) -> worker::Result<()> {
     db.prepare(
-        "UPDATE runs SET touched = ?4 WHERE state = 'running' AND git_ref = ?1 \
+        "UPDATE runs SET touched = ?4 WHERE state = 'running' AND touched < ?4 - 60 AND git_ref = ?1 \
          AND work IN (SELECT id FROM works WHERE repo = ?2) \
          AND id IN (SELECT run FROM files WHERE sha256 = ?3)",
     )
@@ -821,7 +823,7 @@ async fn show_completed_looks(
         .results::<Row>()?;
     for row in rows {
         let look: Look = work::read(&row.look)?;
-        if !work::complete(&look, &work::held(db, &row.run).await?) {
+        if !work::complete(&look, &work::held_of(db, &row.run, &look.items).await?) {
             continue;
         }
         let change = Change::Finished {

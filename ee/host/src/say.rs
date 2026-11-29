@@ -164,7 +164,7 @@ async fn content(db: &D1Database, id: &str, ask: &Ask) -> Result<String, Refusal
                 ),
             )
         })?;
-    let held = work::held(db, id).await?;
+    let held = work::held_of(db, id, std::slice::from_ref(item)).await?;
     review::key(item, |path| held.get(path).cloned())
         .ok_or_else(|| Refusal::new(409, "its pictures are not all in yet; wait for them"))
 }
