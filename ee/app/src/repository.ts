@@ -69,3 +69,11 @@ export class ListingFeed {
     return this.state;
   }
 }
+
+/** Which tab of the repository page shows: its works, or the pictures of its default branch. */
+export type Tab = "works" | "looks";
+
+/** The tab a page's hash names; any other hash shows the works. */
+export function tabOf(hash: string): Tab {
+  return hash === "#looks" ? "looks" : "works";
+}

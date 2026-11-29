@@ -586,6 +586,20 @@ export const REPOSITORY_STATES: Record<string, World> = {
   empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] } },
 };
 
+/** The Looks tab's states: the still's screen is `repository/looks/<name>`. */
+const MAIN = listed(0, "main", null);
+export const LOOKS_STATES: Record<string, World> = {
+  pictures: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    files: FILES,
+    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", looked(allPassed()))], { work: { repository: REPOSITORY, branch: "main" } })) },
+  },
+  none: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", allPassed())], { work: { repository: REPOSITORY, branch: "main" } })) },
+  },
+};
+
 // The strip of runs: a screen pushed three times, each run showing it differently. mara said
 // the second push looks right, an agent's local run showed the same, and the newest push
 // changed it again, so its still and its film open compared with that look. The pictures are

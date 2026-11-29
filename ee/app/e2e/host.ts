@@ -16,6 +16,8 @@ export type Files = Record<string, { type: string; body: string | Buffer }>;
  * `files` for every run, or a run's own under `runFiles`, granted in a folder of its own. */
 export type World = {
   live?: Live | Listing;
+  /** Works a page reads once without its live connection, by their page's path. */
+  works?: Record<string, Live>;
   /** What the home page is told: a signed in person's home, or nobody signed in. */
   home?: Home | "signed-out";
   gone?: string;
@@ -54,6 +56,12 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     if (world.live) socket.send(JSON.stringify(world.live));
     open = socket;
     for (const text of waiting.splice(0)) socket.send(text);
+  });
+  // A page reads a work once over HTTP at the same path its live connection would open.
+  await page.route("**/live/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/live".length);
+    const work = world.works?.[decodeURIComponent(path)];
+    return work ? route.fulfill({ json: work }) : route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());

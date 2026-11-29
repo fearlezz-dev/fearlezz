@@ -9,7 +9,13 @@ import { Icon } from "./icons";
 import { TopBar } from "./Shell";
 import { type Status, connect } from "./live";
 import type { Listed } from "./proof";
-import { type GroupKind, ListingFeed, type Works, sections } from "./repository";
+import { Looks } from "./LooksTab";
+import { type GroupKind, ListingFeed, type Tab, type Works, sections, tabOf } from "./repository";
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "works", label: "Works" },
+  { id: "looks", label: "Looks" },
+];
 
 const HEADINGS: Record<GroupKind, string> = {
   waits: "Waits for a look",
@@ -39,6 +45,10 @@ export function RepositoryPage(props: { repository: string }) {
     clearInterval(tick);
   });
   document.title = `${props.repository} · Fearlezz`;
+  const [tab, setTab] = createSignal<Tab>(tabOf(location.hash));
+  const hashed = () => setTab(tabOf(location.hash));
+  window.addEventListener("hashchange", hashed);
+  onCleanup(() => window.removeEventListener("hashchange", hashed));
   return (
     <>
       <TopBar crumbs={[{ label: list.state?.repository ?? props.repository }]} status={status()} />
@@ -46,12 +56,27 @@ export function RepositoryPage(props: { repository: string }) {
         <header class="hero">
           <h1>{list.state?.repository ?? props.repository}</h1>
         </header>
+        <Show when={list.state && sections(list.state).main}>{(main) => <Main listed={main()} now={now()} />}</Show>
+        <Show when={list.state}>
+          <nav class="tabs" aria-label="What of the repository to show">
+            <For each={TABS}>
+              {(t) => (
+                <a href={t.id === "works" ? "#" : `#${t.id}`} aria-current={tab() === t.id ? "page" : undefined} data-tab={t.id}>
+                  {t.label}
+                </a>
+              )}
+            </For>
+          </nav>
+        </Show>
         <Switch>
           <Match when={status() === "gone"}>
             <div class="empty">
               <Icon name="alert" size={22} />
               <p class="note">{gone()}</p>
             </div>
+          </Match>
+          <Match when={list.state && tab() === "looks"}>
+            <Looks main={list.state && sections(list.state).main} />
           </Match>
           <Match when={list.state?.works.length === 0}>
             <div class="empty">
@@ -64,7 +89,6 @@ export function RepositoryPage(props: { repository: string }) {
               const laid = () => sections(state());
               return (
                 <>
-                  <Show when={laid().main}>{(main) => <Main listed={main()} now={now()} />}</Show>
                   <For each={laid().groups}>
                     {(group) => {
                       const rows = () => (

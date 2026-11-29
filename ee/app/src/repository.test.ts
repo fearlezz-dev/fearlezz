@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
 import { placeOf, sharedBy } from "./place";
 import type { Listed } from "./proof";
-import { ListingFeed, sections, upsert } from "./repository";
+import { ListingFeed, sections, tabOf, upsert } from "./repository";
 import { maySignIn, onlyViews } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
@@ -56,6 +56,12 @@ describe("the repository page", () => {
       ["running", 1],
       ["passed", 1],
     ]);
+  });
+
+  test("the hash names the tab", () => {
+    expect(tabOf("#looks")).toBe("looks");
+    expect(tabOf("")).toBe("works");
+    expect(tabOf("#other")).toBe("works");
   });
 
   test("a work that changes before the listing arrives is kept until it comes", () => {
