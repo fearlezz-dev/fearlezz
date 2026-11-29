@@ -654,10 +654,12 @@ fn an_ios_simulator_that_stalls_still_has_its_recording_stopped_at_its_budget() 
     );
     let resume = Resume(go_on.clone());
     // A test killed before it unwinds (an interrupt, a budget) has it go on too: a job of a
-    // shell in a process group of its own, so what stops the test leaves it.
+    // shell in a process group of its own, so what stops the test leaves it. Not before the
+    // simulator calls the stall would hold (twice simctl's 2 minutes), or it would end the
+    // stall the test is about.
     let watchdog = std::os::unix::process::CommandExt::process_group(
         std::process::Command::new("/bin/sh")
-            .args(["-c", &format!("(sleep 60; {go_on}) &")])
+            .args(["-c", &format!("(sleep 300; {go_on}) &")])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
