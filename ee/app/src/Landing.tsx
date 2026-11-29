@@ -1,10 +1,12 @@
 // The landing page, for anyone not signed in: what Fearlezz does, shown as it happens (an agent's
 // change proved, its screen compared with main, a person's note answered), then the host's own
 // proof, live: the newest proven screens of the repository it shows and how its checks hold up.
-// Its classes start with `l-`, apart from the review pages' own.
+// Its demonstrations of each part live in `Demos.tsx`. Its classes start with `l-`, apart from
+// the review pages' own.
 
 import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { took } from "./checks";
+import { HowItWorks, MockScreen, Rules } from "./Demos";
 import { Icon } from "./icons";
 import type { Health } from "./proof";
 import "./landing.css";
@@ -92,44 +94,11 @@ export function Landing() {
         </For>
       </ol>
 
+      <HowItWorks />
+
       <Show when={showcase()}>{(s) => <Live showcase={s()} />}</Show>
 
-      <section class="l-rules" aria-labelledby="l-rules-title">
-        <div class="l-rules-head">
-          <h2 id="l-rules-title">What counts as proof</h2>
-          <p>Green means something here. These are the rules every run is held to, in the words the terminal says them.</p>
-        </div>
-        <dl>
-          <div>
-            <dd class="l-said">
-              <span class="l-w-bad">gate</span> src/save.rs:42 <span class="l-dim">unused_result</span>
-            </dd>
-            <dt>Only new lines count</dt>
-            <dd>A lint finding blocks only on lines the change touched, so old code never holds new work.</dd>
-          </div>
-          <div>
-            <dd class="l-said">
-              <span class="l-w-bad">fail</span> tests <span class="l-dim">ran 0 tests</span>
-            </dd>
-            <dt>Zero tests fails</dt>
-            <dd>A test run that found nothing to run is a failure, not a pass.</dd>
-          </div>
-          <div>
-            <dd class="l-said">
-              <span class="l-w-ok">reused</span> clippy <span class="l-dim">same inputs</span>
-            </dd>
-            <dt>Nothing runs twice</dt>
-            <dd>A result is kept by the files it read, across worktrees, so an edit to prose reruns nothing.</dd>
-          </div>
-          <div>
-            <dd class="l-said">
-              <span class="l-w-bad">weakens</span> check.tests <span class="l-dim">turned off</span>
-            </dd>
-            <dt>Weakening needs an admin</dt>
-            <dd>Turning a check off or loosening a lint fails the change until an admin accepts exactly that.</dd>
-          </div>
-        </dl>
-      </section>
+      <Rules />
 
       <section class="l-start" aria-labelledby="l-start-title">
         <h2 id="l-start-title">Start with one paste</h2>
@@ -197,6 +166,11 @@ function Stage(props: { step: Step }) {
               <Show when={at(s(), "look") && !at(s(), "fixed")}>
                 <span class="l-changed" />
               </Show>
+              <span class={`l-stage-cursor ${at(s(), "look") && !at(s(), "fixed") ? "l-on" : ""}`} aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="18" height="18">
+                  <path d="M2 1l11 7-5 1-2 5z" />
+                </svg>
+              </span>
               <Show when={at(s(), "note") && !at(s(), "fixed")}>
                 <span class="l-note">The save button sits too close</span>
               </Show>
@@ -249,34 +223,6 @@ function Stage(props: { step: Step }) {
         <p class="l-next">{at(s(), "right") ? "next: all proof is in: ready to merge" : at(s(), "look") ? "next: a person looks at 1 changed screen" : "next: running"}</p>
       </div>
     </figure>
-  );
-}
-
-/** A settings screen of a made up app: the change adds a banner and moves its button; the
- * fix gives the button room. */
-function MockScreen(props: { after: boolean; fixed?: boolean }) {
-  const buttonY = () => (props.after ? (props.fixed ? 150 : 140) : 128);
-  return (
-    <svg viewBox="0 0 240 180" class="l-mock" role="presentation">
-      <rect width="240" height="180" class="m-bg" />
-      <rect width="240" height="22" class="m-bar" />
-      <circle cx="13" cy="11" r="5" class="m-accent" />
-      <rect x="24" y="8" width="38" height="6" rx="3" class="m-ink" />
-      <Show when={props.after}>
-        <rect x="20" y="32" width="200" height="16" rx="4" class="m-banner" />
-        <rect x="28" y="37" width="96" height="6" rx="3" class="m-ink m-soft" />
-      </Show>
-      <rect x="20" y={props.after ? 58 : 36} width="60" height="8" rx="4" class="m-ink" />
-      <For each={[0, 1, 2]}>
-        {(i) => (
-          <>
-            <rect x="20" y={(props.after ? 74 : 54) + i * 22} width="36" height="5" rx="2.5" class="m-ink m-soft" />
-            <rect x="20" y={(props.after ? 81 : 61) + i * 22} width="200" height="10" rx="3" class="m-field" />
-          </>
-        )}
-      </For>
-      <rect x="20" y={buttonY()} width="52" height="16" rx="4" class="m-accent" />
-    </svg>
   );
 }
 

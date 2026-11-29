@@ -3,7 +3,9 @@
    rail whose three parts light up as the stage plays them, then this site's own proof, live.
    The terminal is the one dark surface in both themes, since that is where an agent works; its
    words keep the meanings colour has everywhere else (green passed, red failed, indigo changed).
-   The stage's loop is the page's only motion of its own; reduced motion shows where it ends. */
+   Motion shows how each part works: the page arrives in one sequence, the stage plays a change
+   on a loop, and each demonstration plays only while it is in sight (`loop.ts`). Reduced
+   motion shows every one where it ends, and the page reads the same. */
 
 .l-page {
   --term: #0f1217;
@@ -13,14 +15,15 @@
   --term-ok: #5cc490;
   --term-bad: #ff7d6e;
   --term-look: #a39dff;
-  --display: clamp(40px, 5.2vw, 72px);
+  --display: clamp(40px, 4.4vw, 66px);
+  --panel: #171a21;
   display: flex;
   flex-direction: column;
   gap: 112px;
   padding-bottom: 32px;
 }
 @media (prefers-color-scheme: dark) {
-  .l-page { --term: #050608; --term-line: #22252d; }
+  .l-page { --term: #050608; --term-line: #22252d; --panel: #101218; }
 }
 
 /* The hero: what it does, then the stage that shows it. */
@@ -33,9 +36,9 @@
 }
 .l-pitch h1 {
   font-size: var(--display);
-  line-height: 0.98;
-  letter-spacing: -0.035em;
-  font-weight: 760;
+  line-height: 0.96;
+  letter-spacing: -0.045em;
+  font-weight: 800;
   margin: 0 0 24px;
   text-wrap: balance;
 }
@@ -217,14 +220,14 @@
 
 /* This site's own proof. */
 .l-live { display: flex; flex-direction: column; gap: 32px; }
-.l-live-head, .l-rules-head { max-width: 44em; }
-.l-live h2, .l-rules h2, .l-start h2 {
+.l-live-head, .l-rules-head, .l-band-head { max-width: 44em; }
+.l-live h2, .l-rules h2, .l-start h2, .l-band h2 {
   font-size: clamp(30px, 3.2vw, 44px);
   line-height: 1.05;
   letter-spacing: -0.03em;
   margin: 0 0 14px;
 }
-.l-live-head p, .l-rules-head p { margin: 0; font-size: 17px; color: var(--quiet); }
+.l-live-head p, .l-rules-head p, .l-band-head p { margin: 0; font-size: 17px; color: var(--quiet); }
 .l-live-head a { color: var(--ink); font-family: var(--mono); font-size: 15px; text-underline-offset: 3px; }
 .l-pulse {
   display: inline-block;
@@ -276,36 +279,6 @@
 .l-caught { color: var(--bad); font-weight: 600; }
 .l-clean { color: var(--quiet); }
 
-/* The rules, each with the line the terminal says it in. */
-.l-rules { display: flex; flex-direction: column; gap: 32px; }
-.l-rules dl {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
-}
-.l-rules dl > div {
-  display: flex;
-  flex-direction: column;
-  padding: 22px;
-  border-radius: var(--card);
-  background: var(--raised);
-  border: 1px solid var(--line);
-}
-.l-rules dt { font-size: 18px; font-weight: 700; margin: 18px 0 6px; }
-.l-rules dd { margin: 0; color: var(--quiet); }
-.l-rules dd.l-said {
-  order: -1;
-  padding: 12px 14px;
-  border-radius: var(--ctl);
-  background: var(--term);
-  color: var(--term-ink);
-  font: 13px/1.4 var(--mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* The way in: the one line to paste. */
 .l-start {
   display: flex;
@@ -331,7 +304,239 @@
 .l-copy { flex: none; background: var(--term-ink); color: var(--term); }
 .l-copy:hover { background: #ffffff; }
 
+
+/* The page arrives in one sequence: the words, then the stage's two windows. */
+@media (prefers-reduced-motion: no-preference) {
+  .l-pitch > * { animation: l-rise 0.8s var(--out) both; }
+  .l-pitch > :nth-child(2) { animation-delay: 0.08s; }
+  .l-pitch > :nth-child(3) { animation-delay: 0.16s; }
+  .l-pitch > :nth-child(4) { animation-delay: 0.24s; }
+  .l-review { animation: l-from-right 1s var(--out) 0.25s both; }
+  .l-term { animation: l-from-below 1s var(--out) 0.45s both; }
+  .l-rail { animation: l-rise 0.8s var(--out) 0.6s both; }
+}
+.l-review { transform: perspective(1800px) rotateY(-5deg) rotateX(2deg); transform-origin: left center; }
+
+/* The pointer on the stage that draws the note. */
+.l-stage-cursor {
+  position: absolute;
+  left: 70%;
+  top: 30%;
+  width: 18px;
+  height: 18px;
+  opacity: 0;
+  transition: left 0.9s var(--out), top 0.9s var(--out), opacity 0.3s var(--ease);
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
+}
+.l-stage-cursor.l-on { opacity: 1; left: 30%; top: 86%; }
+.l-stage-cursor path, .l-cursor path { fill: var(--ink); stroke: var(--page); stroke-width: 1.2; }
+
+/* What is shown from a step of a demonstration on. */
+.l-at { opacity: 0; transform: translateY(4px) scale(0.98); transition: opacity 0.35s var(--ease), transform 0.45s var(--out); }
+.l-at.l-on { opacity: 1; transform: none; }
+
+/* The dark band: what happens while the agent works. It runs the window's full width. */
+.l-band {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 88px;
+  padding: 104px 0;
+  background: var(--term);
+  color: var(--term-ink);
+  box-shadow: 0 0 0 100vmax var(--term);
+  clip-path: inset(0 -100vmax);
+}
+.l-band-head p { color: var(--term-dim); }
+.l-feature {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 64px;
+  align-items: center;
+}
+.l-feature.l-flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.l-feature.l-flip .l-feature-words { order: 2; }
+.l-feature h3 { margin: 0 0 14px; font-size: clamp(24px, 2.4vw, 32px); line-height: 1.12; letter-spacing: -0.025em; }
+.l-feature p { margin: 0; font-size: 17px; line-height: 1.6; color: var(--term-dim); max-width: 32em; }
+
+.l-demo {
+  margin: 0;
+  padding: 24px;
+  border-radius: calc(var(--card) + 4px);
+  background: var(--panel);
+  border: 1px solid var(--term-line);
+  font: 14px/1.5 var(--sans);
+  color: var(--term-ink);
+  min-height: 300px;
+}
+.l-demo-bar { font: 13px var(--mono); color: var(--term-dim); margin-bottom: 18px; }
+
+/* Checks settling. */
+.l-checks ul { list-style: none; margin: 0 0 22px; padding: 0; display: grid; gap: 12px; }
+.l-checks li { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 8.5em; align-items: center; gap: 14px; }
+.l-check-name { font: 600 14px var(--mono); }
+.l-track { display: block; height: 6px; border-radius: 3px; background: var(--term-line); overflow: hidden; }
+.l-track > span { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--term-ok); transition: width 0.7s var(--ease); }
+.l-track.l-full > span { width: 100%; }
+.l-track.l-skip > span { background: var(--term-dim); transition-duration: 0.25s; }
+.l-track.l-slow > span { transition-duration: 1.6s; }
+.l-badge { display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 3px 10px; border-radius: 999px; font: 650 12px var(--sans); white-space: nowrap; }
+.l-badge.l-ok { color: var(--term-ok); background: color-mix(in srgb, var(--term-ok) 14%, transparent); }
+.l-badge.l-quiet { color: var(--term-dim); background: color-mix(in srgb, var(--term-dim) 16%, transparent); }
+.l-badge.l-run { color: var(--term-look); background: color-mix(in srgb, var(--term-look) 16%, transparent); }
+.l-badge .icon[data-icon="spinner"], .l-badge.l-run .icon { animation: l-spin 0.9s linear infinite; }
+.l-checks li .l-at, .l-checks li > .l-badge { grid-column: 3; grid-row: 1; }
+.l-lanes { display: grid; gap: 8px; padding-top: 18px; border-top: 1px solid var(--term-line); }
+.l-lanes-title { font: 600 12px var(--sans); color: var(--term-dim); }
+.l-lane {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: var(--ctl);
+  background: color-mix(in srgb, var(--term-ink) 4%, transparent);
+  transition: background-color 0.4s var(--ease);
+}
+.l-lane.l-red { background: color-mix(in srgb, var(--term-bad) 12%, transparent); }
+.l-lane.l-green { background: color-mix(in srgb, var(--term-ok) 12%, transparent); }
+.l-mark { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.l-mark.l-bad { color: var(--term-bad); }
+.l-mark.l-ok { color: var(--term-ok); }
+.l-demo-next { display: block; margin-top: 18px; font: 600 13px var(--mono); }
+
+/* A screen compared with main. */
+.l-looks { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 22px; align-items: center; }
+.l-wipe { position: relative; line-height: 0; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--term-line); }
+.l-wipe .l-mock { border-radius: 0; }
+.l-wipe-after { position: absolute; inset: 0; clip-path: inset(0 0 0 100%); transition: clip-path 1s var(--out); }
+.l-wipe[data-step="1"] .l-wipe-after,
+.l-wipe[data-step="2"] .l-wipe-after,
+.l-wipe[data-step="3"] .l-wipe-after,
+.l-wipe[data-step="4"] .l-wipe-after,
+.l-wipe[data-step="5"] .l-wipe-after { clip-path: inset(0 0 0 0); }
+.l-wipe-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 2px;
+  background: var(--term-look);
+  box-shadow: 0 0 12px var(--term-look);
+  transition: left 1s var(--out), opacity 0.3s var(--ease) 0.9s;
+  opacity: 0;
+}
+.l-wipe[data-step="0"] .l-wipe-handle { left: 100%; opacity: 1; transition: none; }
+.l-wipe[data-step="1"] .l-wipe-handle { left: 0; opacity: 1; }
+.l-box { position: absolute; border-radius: 4px; outline: 2px solid var(--term-look); outline-offset: 2px; }
+.l-box-banner { left: 7%; top: 16%; width: 86%; height: 11%; }
+.l-box-button { left: 7%; top: 76%; width: 23%; height: 11%; }
+.l-box.l-on { animation: l-throb 1.6s ease-in-out infinite; }
+.l-looks-side { display: grid; gap: 18px; }
+.l-summary { display: block; padding: 12px 14px; border-radius: var(--ctl); background: color-mix(in srgb, var(--term-look) 12%, transparent); font-size: 14px; }
+.l-summary b { color: var(--term-look); }
+.l-films { display: grid; gap: 10px; }
+.l-films-title { font: 600 12px var(--sans); color: var(--term-dim); }
+.l-film { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: center; gap: 10px; font: 12px var(--mono); color: var(--term-dim); }
+.l-film-line { position: relative; height: 22px; border-radius: 5px; background: repeating-linear-gradient(90deg, var(--term-line) 0 14px, transparent 14px 16px); }
+.l-film-mark { position: absolute; top: -3px; bottom: -3px; left: 38%; width: 3px; border-radius: 2px; background: var(--term-look); transition: left 0.9s var(--out); }
+.l-film.l-later .l-film-mark { left: 62%; }
+.l-film.l-later.l-aligned .l-film-mark { left: 38%; }
+.l-film.l-later .l-film-line { transition: transform 0.9s var(--out); }
+.l-film-said { display: block; font: 600 12px var(--sans); color: var(--term-ok); }
+
+/* A note on a screen, read and settled. */
+.l-notes { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 22px; align-items: center; }
+.l-notes-screen { position: relative; line-height: 0; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--term-line); }
+.l-notes-screen .l-mock { border-radius: 0; }
+.l-region {
+  position: absolute;
+  left: 6%;
+  top: 74%;
+  width: 0;
+  height: 0;
+  border: 2px dashed var(--term-look);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--term-look) 14%, transparent);
+  opacity: 0;
+  transition: width 0.8s var(--out), height 0.8s var(--out), opacity 0.2s var(--ease), border-color 0.4s var(--ease), top 0.6s var(--out);
+}
+.l-region.l-on { width: 28%; height: 16%; opacity: 1; }
+.l-region.l-settled { border-color: var(--term-ok); border-style: solid; background: color-mix(in srgb, var(--term-ok) 12%, transparent); top: 79%; }
+.l-cursor { position: absolute; left: 60%; top: 30%; width: 16px; height: 16px; opacity: 0; transition: left 0.8s var(--out), top 0.8s var(--out), opacity 0.3s var(--ease); line-height: 0; }
+.l-cursor.l-on { opacity: 1; left: 6%; top: 74%; }
+.l-cursor.l-dragged { left: 33%; top: 89%; }
+.l-cursor.l-gone { opacity: 0; }
+.l-bubble {
+  position: absolute;
+  left: 37%;
+  top: 76%;
+  padding: 7px 11px;
+  border-radius: 10px 10px 10px 2px;
+  background: var(--term-ink);
+  color: var(--term);
+  font: 650 12px/1.3 var(--sans);
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+}
+.l-bubble.l-resolved { background: var(--term-ok); }
+.l-notes-side { display: grid; gap: 16px; justify-items: start; }
+.l-mini-term { display: grid; gap: 6px; width: 100%; font: 12.5px/1.5 var(--mono); }
+.l-mini-term .l-line { display: block; }
+.l-mini-term .l-dim { color: var(--term-dim); }
+
+/* The rules, each played on its card. */
+.l-rules { display: flex; flex-direction: column; gap: 36px; }
+.l-rule-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.l-rule-cards li { display: flex; flex-direction: column; padding: 14px 14px 22px; border-radius: calc(var(--card) + 2px); background: var(--raised); border: 1px solid var(--line); }
+.l-rule-cards h3 { margin: 20px 8px 6px; font-size: 17px; letter-spacing: -0.01em; }
+.l-rule-cards p { margin: 0 8px; color: var(--quiet); font-size: 15px; }
+.l-mini {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  height: 168px;
+  padding: 16px;
+  border-radius: var(--card);
+  background: var(--term);
+  color: var(--term-ink);
+  font: 12.5px/1.5 var(--mono);
+  overflow: hidden;
+}
+.l-code-line { display: flex; align-items: center; gap: 10px; white-space: nowrap; min-height: 19px; }
+.l-code-line.l-new {
+  max-height: 0;
+  min-height: 0;
+  opacity: 0;
+  margin: -4px -16px;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--term-ok) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--term-ok);
+  transition: max-height 0.5s var(--out), opacity 0.4s var(--ease), margin 0.5s var(--out);
+}
+.l-code-line.l-new.l-on { max-height: 24px; min-height: 22px; opacity: 1; margin: 0 -16px; }
+.l-code-line.l-bad-line { background: color-mix(in srgb, var(--term-bad) 12%, transparent); box-shadow: inset 2px 0 0 var(--term-bad); }
+.l-squiggle { text-decoration: underline wavy transparent; text-underline-offset: 4px; transition: text-decoration-color 0.4s var(--ease); }
+.l-squiggle.l-on { text-decoration-color: var(--term-bad); }
+.l-squiggle.l-old { text-decoration-color: color-mix(in srgb, var(--term-dim) 55%, transparent); }
+.l-gate { padding: 1px 7px; border-radius: 5px; background: var(--term-bad); color: var(--term); font: 700 11px var(--sans); }
+.l-zero-row, .l-reuse-row { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: center; gap: 10px; }
+.l-reuse-row { grid-template-columns: 4.5em auto; justify-content: space-between; }
+.l-zero-count { color: var(--term-dim); }
+.l-zero .l-track.l-failed > span { background: var(--term-bad); }
+.l-stamp { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 4px 10px; border-radius: 6px; font: 700 12px var(--sans); }
+.l-stamp.l-bad { color: var(--term-bad); box-shadow: inset 0 0 0 1.5px var(--term-bad); }
+.l-stamp.l-ok { color: var(--term-ok); box-shadow: inset 0 0 0 1.5px var(--term-ok); }
+.l-file { align-self: flex-start; padding: 2px 8px; border-radius: 5px; background: color-mix(in srgb, var(--term-dim) 18%, transparent); color: var(--term-ink); transition: background-color 0.3s var(--ease); }
+.l-file.l-code-file { background: color-mix(in srgb, var(--term-look) 20%, transparent); }
+.l-weaken-says { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; min-height: 26px; }
+
 @keyframes l-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes l-rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes l-from-right { from { opacity: 0; transform: perspective(1800px) rotateY(-14deg) rotateX(4deg) translateX(40px); } }
+@keyframes l-from-below { from { opacity: 0; transform: translateY(40px); } }
+@keyframes l-spin { to { transform: rotate(360deg); } }
+@keyframes l-throb { 50% { outline-color: transparent; } }
 @keyframes l-type { from { opacity: 0; transform: translateX(-4px); } }
 @keyframes l-breathe { 50% { opacity: 0.35; } }
 @keyframes l-ping { 70%, 100% { box-shadow: 0 0 0 8px transparent; } }
@@ -340,8 +545,14 @@
   .l-page *, .l-page *::after { animation: none !important; transition: none !important; }
 }
 
+@media (max-width: 1100px) {
+  .l-rule-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 1000px) {
   .l-page { gap: 80px; }
+  .l-feature, .l-feature.l-flip { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .l-feature.l-flip .l-feature-words { order: 0; }
+  .l-band { padding: 72px 0; gap: 64px; }
   .l-hero { grid-template-columns: minmax(0, 1fr); gap: 40px; padding-top: 8px; }
   .l-rail { margin-top: 0; }
 }
@@ -351,7 +562,11 @@
   .l-stage { padding-bottom: 0; display: flex; flex-direction: column; gap: 12px; }
   .l-review { margin-left: 0; }
   .l-term { position: static; width: 100%; min-height: 0; }
-  .l-rail, .l-rules dl { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .l-rail, .l-rule-cards { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .l-review { transform: none; }
+  .l-demo { padding: 16px; min-height: 0; }
+  .l-looks, .l-notes { grid-template-columns: minmax(0, 1fr); }
+  .l-checks li { grid-template-columns: 4.5em minmax(0, 1fr) auto; gap: 10px; }
   .l-branch { display: none; }
   .l-tick { right: 0; }
   .l-screens { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 16px; }
