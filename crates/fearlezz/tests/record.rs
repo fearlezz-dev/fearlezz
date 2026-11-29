@@ -627,11 +627,7 @@ fn a_recording_check_over_its_budget_is_stopped_and_fails() {
 /// the device is cleaned and ready first.
 #[cfg(target_os = "macos")]
 #[test]
-fn a_recording_check_on_a_stalled_simulator_is_stopped_at_its_budget() {
-    if !has_ios_simulator() {
-        skip_off_ci("no iOS simulator on this machine");
-        return;
-    }
+fn an_ios_simulator_that_stalls_still_has_its_recording_stopped_at_its_budget() {
     /// Lets every simulator's launchd go on, also when the test fails.
     struct Resume;
     impl Drop for Resume {
@@ -642,6 +638,10 @@ fn a_recording_check_on_a_stalled_simulator_is_stopped_at_its_budget() {
                     .status(),
             );
         }
+    }
+    if !has_ios_simulator() {
+        skip_off_ci("no iOS simulator on this machine");
+        return;
     }
     let resume = Resume;
     let repo = Repo::new(
