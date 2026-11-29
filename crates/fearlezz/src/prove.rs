@@ -284,6 +284,9 @@ struct Run<'a> {
     ctx: &'a Ctx,
     env: EnvCtx<'a>,
     mode: Mode,
+    /// A check this run leaves out showed, on its passing run against this base, its tests
+    /// failing on the base commit.
+    shown_before: bool,
     wt: Worktree,
     journal: Journal,
     stage: String,
@@ -344,10 +347,14 @@ pub(crate) fn run(
     if targets.is_empty() {
         return nothing_to_run(ctx, &before, mode, report, &floor).map(|s| proven_here && s);
     }
+    // A run of named checks judges red before green with what the others showed before.
+    let shown_before = !mode.whole
+        && crate::state::shows_fix(before.checks.iter().filter(|c| !ids.contains(&c.id)));
     let mut run = Run {
         ctx,
         env: ctx.env(),
         mode,
+        shown_before,
         wt,
         journal,
         stage,
@@ -556,8 +563,8 @@ impl Run<'_> {
         // In CI, and at the final stage of a journal so the agent learns it before CI. It
         // marks each run, so `fearlezz` and the hooks hold the work to the same verdict. A
         // leg never blocks on it: the gate judges it over every leg.
-        let red_blocks =
-            self.mode.last && red_before_green(ctx, &self.wt, &green, &self.stage, proof)?;
+        let red_blocks = self.mode.last
+            && red_before_green(ctx, &self.wt, &green, &self.stage, proof, self.shown_before)?;
         let not_run = if skipped > 0 {
             format!(", {skipped} not run")
         } else {
@@ -733,13 +740,15 @@ fn nothing_to_run(
 /// ([`proof::Proof::judge_red`]) and prints one line per check. True when the change is a fix
 /// no check shows: its tests pass on the base or could not run there, since what cannot be
 /// decided is not proven. A leg sees only its own checks, so it records what they showed and
-/// leaves the judging to the gate, which sees every leg.
+/// leaves the judging to the gate, which sees every leg. `shown_before`: a check this run
+/// leaves out showed the fix already.
 fn red_before_green(
     ctx: &Ctx,
     wt: &Worktree,
     green: &[(&Check, &RunResult)],
     stage: &str,
     proof: &mut proof::Proof,
+    shown_before: bool,
 ) -> Result<bool> {
     let mut compared = Vec::new();
     for &(check, head) in green {
@@ -779,9 +788,13 @@ fn red_before_green(
     let decided = red::is_fix_change(&wt.git, &wt.base)?;
     println!("{}", decided.line());
     let leg = proof.leg.is_some();
-    proof.judge_red(decided.is && !leg);
+    proof.judge_red(decided.is && !leg && !shown_before);
     for id in compared {
-        let red = proof.checks.iter().find(|c| c.id == id).and_then(|c| c.red.as_ref());
+        let red = proof
+            .checks
+            .iter()
+            .find(|c| c.id == id)
+            .and_then(|c| c.red.as_ref());
         for line in red.map(|r| r.lines(id)).unwrap_or_default() {
             println!("{line}");
         }

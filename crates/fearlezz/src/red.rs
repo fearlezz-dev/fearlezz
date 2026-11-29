@@ -188,9 +188,9 @@ pub(crate) struct Mark {
     /// Why the change's tests do not show what it does, when they do not.
     pub unshown: Option<Unshown>,
     /// They fail on the base commit and pass on the change, which shows a fix whatever the
-    /// other checks show.
+    /// other checks show. None in a mark kept before marks said it, which is compared again.
     #[serde(default)]
-    pub shows: bool,
+    pub shows: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -208,11 +208,11 @@ impl Mark {
         let unshown = match red.verdict {
             Verdict::NotRed => Some(Unshown::PassesOnBase),
             Verdict::DidNotRun => Some(Unshown::DidNotRun(red.why.clone().unwrap_or_default())),
-            _ => None,
+            Verdict::Red | Verdict::Unbuilt | Verdict::BaseFails | Verdict::New => None,
         };
         Mark {
             unshown,
-            shows: red.verdict.shows_fix(),
+            shows: Some(red.verdict.shows_fix()),
         }
     }
 

@@ -506,7 +506,11 @@ fn a_fix_one_check_shows_failing_on_the_base_is_proven_whatever_the_others_show(
         "{}",
         out.stdout
     );
-    assert!(!out.stdout.contains("  fix: change a test"), "{}", out.stdout);
+    assert!(
+        !out.stdout.contains("  fix: change a test"),
+        "{}",
+        out.stdout
+    );
     assert!(text.contains("**Proven**"), "{text}");
 
     let out = repo.fz(FINAL);
@@ -516,6 +520,28 @@ fn a_fix_one_check_shows_failing_on_the_base_is_proven_whatever_the_others_show(
         !status.stdout.contains("next: change a test"),
         "{}",
         status.stdout
+    );
+}
+
+#[test]
+fn a_run_of_one_check_counts_what_another_check_showed_before() {
+    let repo = two_checks();
+    change(&repo, SHOWS_IT, "fix: the value is two");
+    let out = repo.fz(FINAL);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let mut only = FINAL.to_vec();
+    only.push("skips");
+    let out = repo.fz(&only);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("not red before green skips"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains("  fix: change a test"),
+        "{}",
+        out.stdout
     );
 }
 
