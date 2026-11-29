@@ -1,6 +1,9 @@
-/* The proof host's pages. One flat canvas; what a person reads or acts on sits on white
-   surfaces with a hairline edge, and only what floats over the page (the share panel) casts a
-   shadow. Pictures sit on a plate a step darker than
+/* The proof host's pages. Soft clouds of colour sit behind the top of every page (`--aurora`),
+   and what a person reads or acts on sits on a panel whose edge is a thin gradient that catches
+   the light (`--glass`), never a shadow. A panel that stands somewhere glows in that colour from
+   its top edge (`--tone`: indigo waits, green passed, red failed), so the gradient always says
+   something. Lines inside a panel are translucent, so they read the same on any of them.
+   Pictures sit on a plate a step darker than
    the page, so their colours are judged true. One accent, indigo, marks what changed and the
    one action that answers it; green says only that something passed and red only that it
    failed or needs change. Everything else is ink and grey, so colour always means something.
@@ -17,8 +20,8 @@
   --ink: #0f1217;
   --quiet: #5b6472;
   --faint: #8b93a1;
-  --line: #e3e6eb;
-  --line-strong: #d1d5dc;
+  --line: rgb(15 18 23 / 0.075);
+  --line-strong: rgb(15 18 23 / 0.15);
   --plate: #eceef2;
   --on-plate: #5b6472;
   --accent: #4a40d4;
@@ -38,7 +41,14 @@
   --now: #e5f4eb;
   --now-mark: #bfe2cc;
   --float: 0 1px 2px rgb(15 18 23 / 0.06), 0 10px 30px rgb(15 18 23 / 0.12);
-  --card: 14px;
+  --glass: linear-gradient(180deg, #ffffff, #fafafd) padding-box,
+    linear-gradient(160deg, rgb(15 18 23 / 0.13), rgb(15 18 23 / 0.05) 45%, color-mix(in srgb, var(--accent) 30%, transparent)) border-box;
+  --glass-hot: linear-gradient(180deg, #ffffff, #fafafd) padding-box,
+    linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, transparent), rgb(15 18 23 / 0.08) 50%, color-mix(in srgb, var(--accent) 45%, transparent)) border-box;
+  --aurora: radial-gradient(38% 60% at 12% 0%, rgb(110 96 255 / 0.16), transparent 70%),
+    radial-gradient(30% 50% at 55% -10%, rgb(192 76 255 / 0.10), transparent 70%),
+    radial-gradient(34% 55% at 92% 8%, rgb(0 194 168 / 0.11), transparent 70%);
+  --card: 16px;
   --ctl: 9px;
   --sans: "Atkinson Hyperlegible Next Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
@@ -48,14 +58,14 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #0d0e12;
+    --page: #0a0b0f;
     --raised: #15171d;
     --sunk: #1d2027;
     --ink: #eceef2;
     --quiet: #9ba2af;
     --faint: #6c7381;
-    --line: #252831;
-    --line-strong: #323640;
+    --line: rgb(255 255 255 / 0.07);
+    --line-strong: rgb(255 255 255 / 0.13);
     --plate: #0a0b0e;
     --on-plate: #9ba2af;
     --accent: #a39dff;
@@ -72,13 +82,31 @@
     --now: #1b3125;
     --now-mark: #2b5a3e;
     --float: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
+    --glass: linear-gradient(180deg, #17181f, #121318) padding-box,
+      linear-gradient(160deg, rgb(255 255 255 / 0.17), rgb(255 255 255 / 0.05) 45%, color-mix(in srgb, var(--accent) 40%, transparent)) border-box;
+    --glass-hot: linear-gradient(180deg, #191a22, #13141a) padding-box,
+      linear-gradient(160deg, color-mix(in srgb, var(--accent) 70%, transparent), rgb(255 255 255 / 0.08) 50%, color-mix(in srgb, var(--accent) 55%, transparent)) border-box;
+    --aurora: radial-gradient(38% 60% at 12% 0%, rgb(91 76 255 / 0.30), transparent 70%),
+      radial-gradient(30% 50% at 55% -10%, rgb(192 76 255 / 0.16), transparent 70%),
+      radial-gradient(34% 55% at 92% 8%, rgb(0 194 168 / 0.14), transparent 70%);
   }
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* A panel: the page's surface with an edge of light. */
+.glass { border: 1px solid transparent; background: var(--glass); }
+/* What a panel stands for, as a glow from its top edge and a line of light along it. */
+[data-state="passed"], .is-good { --tone: var(--ok); }
+[data-state="failed"], .is-poor { --tone: var(--bad); }
+[data-state="waits"], [data-state="running"] { --tone: var(--accent); }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: absolute; inset: 0 0 auto; z-index: -1; height: 900px; background: var(--aurora); pointer-events: none; }
+body { position: relative; margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+/* What reaches past the window's sides (clouds, a full width band) is cut at the window, never
+   scrolled to. On the app's own element, since the body's overflow passes to the window as hidden,
+   which still widens what scrolls. */
+#app { overflow-x: clip; }
 h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; margin: 0; }
 p { margin: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }
@@ -138,12 +166,12 @@ a.meta-item:hover .icon { color: var(--accent); }
 .standing {
   --c: var(--ink); position: relative; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center;
   gap: 4px 12px; margin-top: 10px; padding: 14px 18px 14px 14px; border-radius: var(--card);
-  background: color-mix(in srgb, var(--c) 7%, var(--raised)); border: 1px solid color-mix(in srgb, var(--c) 24%, var(--line));
-  transition: background-color 0.4s, border-color 0.4s;
+  --tone: var(--c); border: 1px solid transparent; background: var(--glass);
 }
 .standing-icon {
   display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; flex: none;
-  background: var(--c); color: var(--on-accent); transition: background-color 0.4s;
+  background: linear-gradient(160deg, color-mix(in srgb, #fff 22%, var(--c)), var(--c)); color: var(--on-accent);
+  box-shadow: 0 0 16px -3px color-mix(in srgb, var(--c) 60%, transparent); transition: background-color 0.4s;
 }
 .standing .pill { font-weight: 750; font-size: 1.08rem; color: var(--c); letter-spacing: -0.01em; }
 .standing .detail { color: var(--ink); }
@@ -165,7 +193,7 @@ a.meta-item:hover .icon { color: var(--accent); }
 }
 .btn:hover:not(:disabled) { border-color: var(--faint); }
 .btn:active:not(:disabled) { transform: scale(0.97); }
-.btn.ok { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.ok { background: linear-gradient(180deg, color-mix(in srgb, #fff 14%, var(--accent)), var(--accent)); border-color: transparent; color: var(--on-accent); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2); }
 .btn.ok:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); border-color: transparent; }
 .btn.ok .icon { display: none; }
 .btn.ok[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
@@ -196,9 +224,9 @@ a.meta-item:hover .icon { color: var(--accent); }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--bad); margin: 0; }
 .tag.unproven {
-  font-size: 0.75rem; font-weight: 700; padding: 0 7px; border-radius: 99px; color: var(--timing);
-  border: 1px dashed currentColor; background: none; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 700; color: var(--timing); white-space: nowrap;
 }
+.tag.unproven::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px dashed currentColor; }
 
 /* Marks: a tick says looks right, a cross needs change. */
 .said { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; }
@@ -215,10 +243,19 @@ a.meta-item:hover .icon { color: var(--accent); }
 }
 .needs::after { transform: rotate(-45deg); }
 
-/* Surfaces: a white card with a hairline edge for each thing a person reads or acts on. */
-.failure, .weakenings, section.pictures, .run[data-shown="true"], .works {
-  background: var(--raised); border: 1px solid var(--line); border-radius: var(--card);
+/* Surfaces: a panel with an edge of light for each thing a person reads or acts on; a failed
+   check's glows red from its top edge, as every panel that stands somewhere does. */
+.failure, .weakenings, section.pictures, .run[data-shown="true"] {
+  border: 1px solid transparent; background: var(--glass); border-radius: var(--card);
 }
+.failure { --tone: var(--bad); }
+.failure, .standing { position: relative; overflow: hidden; isolation: isolate; }
+.failure::before, .standing::before, .failure::after, .standing::after { content: ""; position: absolute; z-index: -1; pointer-events: none; }
+.failure::before, .standing::before {
+  inset: 0 0 auto; height: 140px;
+  background: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--tone) 16%, transparent), transparent 75%);
+}
+.failure::after, .standing::after { top: 0; left: 12%; right: 12%; height: 1px; background: linear-gradient(90deg, transparent, var(--tone), transparent); }
 
 /* What the change weakens: one row a part, the change itself on request. */
 .weakenings { padding: 16px 18px; }
@@ -635,38 +672,6 @@ kbd {
 .share-list { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 2px; }
 .share-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.87rem; }
 
-/* The repository page: one card, a row a work, separated by hairlines. */
-.repository .hero .meta { font-size: 0.93rem; }
-.works { list-style: none; margin: 0; padding: 0; overflow: hidden; }
-.work-row + .work-row { border-top: 1px solid var(--line); }
-.work-row a {
-  display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 4px 18px; align-items: start;
-  padding: 16px 20px; text-decoration: none; transition: background-color 0.15s;
-}
-.work-row a:hover { background: color-mix(in srgb, var(--sunk) 60%, var(--raised)); }
-.work-row .dot { width: 9px; height: 9px; margin-top: 0.5em; }
-.work-row .dot.waits { background: var(--accent); }
-.work-row .dot.cancelled, .work-row .dot.none { background: var(--gone); }
-.work-row .what { min-width: 0; display: grid; gap: 5px; }
-.work-row .title { font-weight: 700; overflow-wrap: anywhere; }
-.work-row .title .branch { font-weight: 600; }
-.work-row .number { color: var(--faint); font-weight: 500; }
-.work-row .meta { font-size: 0.82rem; color: var(--quiet); }
-.work-row .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.work-row .sub:empty { display: none; }
-.wait {
-  font-size: 0.78rem; font-weight: 700; padding: 1px 9px; border-radius: 99px;
-  color: var(--changed); background: color-mix(in srgb, var(--changed) 11%, transparent);
-}
-.wait.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 11%, transparent); }
-.work-row .when { display: flex; flex-direction: column; align-items: end; text-align: right; font-size: 0.85rem; gap: 2px; }
-.work-row .when .word { font-weight: 700; cursor: inherit; }
-.work-row .when .word.failed { color: var(--bad); }
-.work-row .when .word.passed { color: var(--ok); }
-.work-row .when .word.waits, .work-row .when .word.running { color: var(--changed); }
-.work-row .when .word.cancelled, .work-row .when .word.none { color: var(--quiet); }
-.work-row .when .ago { color: var(--faint); font-size: 0.8rem; }
-
 /* Nothing to show: why, in a dashed frame where the content would be. */
 .empty {
   display: grid; justify-items: center; gap: 12px; padding: 64px 24px; text-align: center; color: var(--faint);
@@ -714,19 +719,6 @@ kbd {
   .group-by { margin-left: 0; }
   .frame img, .frame video { max-height: 60vh; }
   .frame.sized { width: min(100%, calc(60vh * var(--w) / var(--h))); }
-  /* A phone reads a work top down: where it stands and when, its title, then its branch and
-     what waits on it. The word says the state, so the dot goes. */
-  .work-row a { grid-template-columns: minmax(0, 1fr); grid-template-areas: "when" "what"; gap: 9px; padding: 16px 16px 18px; }
-  .work-row .dot { display: none; }
-  .work-row .what { grid-area: what; gap: 8px; }
-  .work-row .title { font-size: 1.02rem; line-height: 1.35; }
-  .work-row .when { grid-area: when; flex-direction: row; justify-content: space-between; align-items: center; text-align: left; }
-  .work-row .when .word {
-    display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 8px; border-radius: 99px;
-    font-size: 0.76rem; background: color-mix(in srgb, currentColor 11%, transparent);
-  }
-  .work-row .when .word::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .work-row .sub { gap: 6px 8px; }
   .findings li { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .step kbd, .step .keys-toggle { display: none; }
 }
@@ -747,7 +739,7 @@ kbd {
   :root { interpolate-size: allow-keywords; }
   /* Backwards, not both: a transform kept after it ends makes the column the box that the
      fixed board and full screen are placed in, instead of the window. */
-  .hero, .cols > .main, .cols > .runs, .works, .empty, .placeholder { animation: rise 0.55s var(--out) backwards; }
+  .hero, .cols > .main, .cols > .runs, .empty, .placeholder { animation: rise 0.55s var(--out) backwards; }
   .cols > .main { animation-delay: 70ms; }
   .cols > .runs { animation-delay: 140ms; }
   .standing-icon { animation: pop 0.5s var(--out) 0.15s both; }
@@ -860,11 +852,6 @@ kbd {
   .layers { padding: 12px; gap: 16px; }
   .layers figcaption { margin-bottom: 8px; }
   .verdict { padding-top: 18px; padding-bottom: 22px; }
-  .works { display: grid; gap: 12px; background: none; border: 0; overflow: visible; }
-  .work-row + .work-row { border-top: 0; }
-  .work-row { background: var(--raised); border: 1px solid var(--line); border-radius: var(--card); overflow: hidden; }
-  .work-row a { padding: 18px 18px 20px; gap: 12px; }
-  .work-row .what { gap: 10px; }
 }
 
 /* Look again: a picture that changed since a person said it looks right, or since its note. */
@@ -968,10 +955,9 @@ kbd {
 .reach-mini b.note { background: var(--bad); box-shadow: none; }
 .reach-mini b.lit { background: var(--ok); box-shadow: none; }
 .reach-mini b.here { outline: 1px solid var(--ink); outline-offset: 0.5px; }
-.reach-tally { margin: 0; display: flex; flex-wrap: wrap; gap: 5px; font-size: 0.8rem; }
-.reach-tally span { padding: 3px 9px; border-radius: 999px; background: var(--sunk); }
-.reach-tally .reach-marks { background: color-mix(in srgb, var(--ok) 18%, var(--sunk)); color: var(--ok); font-weight: 650; }
-.reach-tally .reach-notes { background: color-mix(in srgb, var(--bad) 14%, var(--sunk)); color: var(--bad); font-weight: 650; }
+.reach-tally { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; }
+.reach-tally .reach-marks { color: var(--ok); font-weight: 650; }
+.reach-tally .reach-notes { color: var(--bad); font-weight: 650; }
 .reach-tally .reach-none { color: var(--quiet); }
 /* Looks right at the bottom right, where the eye ends on the board. */
 .reach-side .btn { align-self: flex-end; margin-top: auto; }

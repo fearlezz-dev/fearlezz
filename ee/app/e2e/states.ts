@@ -7,6 +7,7 @@ import type {
   Live,
   Check,
   Comparison,
+  Health,
   Listed,
   Look,
   Marks,
@@ -22,7 +23,7 @@ import type {
   Viewer,
   Weakening,
 } from "../src/proof";
-import { NOW, type World } from "./host";
+import { type Files, NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
 const REPOSITORY = "seamlezz/fearlezz";
@@ -561,7 +562,9 @@ export const REPOSITORY_STATES: Record<string, World> = {
     live: {
       kind: "snapshot",
       repository: REPOSITORY,
+      main: "main",
       works: [
+        listed(0, "main", null),
         listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
         listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
           latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 1 },
@@ -576,10 +579,26 @@ export const REPOSITORY_STATES: Record<string, World> = {
         listed(7, "docs/roadmap", "docs: what comes next", {
           latest: { head: HEAD, source: ci("linux", 1207), state: "cancelled", failed: 0 },
         }),
+        listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
+        listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
       ],
     },
   },
   empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] } },
+};
+
+/** The Looks tab's states: the still's screen is `repository/looks/<name>`. */
+const MAIN = listed(0, "main", null);
+export const LOOKS_STATES: Record<string, World> = {
+  pictures: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    files: FILES,
+    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", looked(allPassed()))], { work: { repository: REPOSITORY, branch: "main" } })) },
+  },
+  none: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", allPassed())], { work: { repository: REPOSITORY, branch: "main" } })) },
+  },
 };
 
 // The strip of runs: a screen pushed three times, each run showing it differently. mara said
@@ -719,3 +738,148 @@ const alignedRun = (r: Run): Run => ({
   ),
 });
 export const ALIGNED: World = { ...STRIP.world, live: live({ ...stripLive, runs: [alignedRun(stripNow!), ...stripEarlier] }) };
+
+/** How the checks of a busy repository hold up over its newest 30 runs, the same every time:
+ * which runs fail, and how long each check takes, follow from the run's number alone. */
+const LANDING_HEALTH: Health = (() => {
+  const RUNS = 30;
+  const failing = (n: number, every: number, at: number) => n % every === at;
+  const checks = [
+    { id: "ee-page-look", median: 412, fails: (n: number) => failing(n, 9, 4) },
+    { id: "tests/ee", median: 236, fails: (n: number) => failing(n, 13, 7) },
+    { id: "tests", median: 128, fails: () => false },
+    { id: "clippy", median: 47, fails: (n: number) => failing(n, 11, 2) },
+    { id: "fmt", median: 3, fails: () => false },
+  ];
+  // Newest first, as the host sends them; every fifth run reuses tests and clippy.
+  const runs = Array.from({ length: RUNS }, (_, n) => n);
+  const seconds = (median: number, n: number) => Math.round(median * (0.85 + ((n * 7) % 10) / 30));
+  const trailOf = (c: (typeof checks)[number]): Health["checks"][number]["trail"] =>
+    runs.map((n) =>
+      n % 5 === 3 && (c.id === "tests" || c.id === "clippy")
+        ? { kind: "reused" }
+        : c.fails(n)
+          ? { kind: "failed", seconds: seconds(c.median, n) }
+          : { kind: "passed", seconds: seconds(c.median, n) },
+    );
+  const history = runs.map((n) => {
+    const failed = checks.filter((c) => c.fails(n)).map((c) => c.id);
+    return {
+      at: NOW - 3600 * (2 + n * 5),
+      took: 380 + ((n * 37) % 160) + (failed.length ? 60 : 0),
+      branch: n % 4 === 0 ? "main" : ["feat/profile-save", "fix/queue-slot", "feat/notes-on-films"][n % 3]!,
+      path: n % 4 === 0 ? `/${REPOSITORY}/work/main` : `/${REPOSITORY}/pull/${n + 1}`,
+      passed: failed.length === 0,
+      failed,
+      reused: n % 5 === 3 ? 2 : 0,
+    };
+  });
+  return {
+    runs: RUNS,
+    history,
+    checks: checks.map((c) => {
+      const trail = trailOf(c);
+      const ran = trail.filter((m) => m.kind === "passed" || m.kind === "failed");
+      return {
+        id: c.id,
+        ran: ran.length,
+        failed: trail.filter((m) => m.kind === "failed").length,
+        median: c.median,
+        slowest: Math.round(c.median * 1.6),
+        newest: c.id === "clippy" ? 78 : seconds(c.median, 0),
+        trail,
+      };
+    }),
+    flaky: [
+      { check: "tests/ee", name: "a_live_page_of_a_private_repository_ends_with_its_access", times: 3, last: NOW - 3600 },
+      { check: "ee-page-look", name: "films.look.ts > a film plays from its first mark", times: 1, last: NOW - 86400 * 2 },
+    ],
+    failing: [
+      { check: "ee-page-look", name: "pages.look.ts > repository page: works", times: 4, last: NOW - 3600 * 22 },
+      { check: "clippy", name: "ee/host/src/home.rs:110 unreachable_pub", times: 3, last: NOW - 3600 * 12 },
+    ],
+    reused: 12,
+    saved: 2100,
+  };
+})();
+
+/** The showcase pictures the landing page shows, as the host's files origin serves them. */
+const SHOWCASE = "fearlezz-dev/fearlezz";
+const SHOWCASE_FILES: Files = {
+  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/waits-for-you/light`]: FILES["looks/profile/light/after.svg"]!,
+  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/strip-of-runs/light`]: FILES["looks/team/after.svg"]!,
+  [`showcase/${SHOWCASE}/ee-page-look/desktop/repository/works/light`]: FILES["looks/billing/before.svg"]!,
+};
+
+/** The home page's states: the still's screen is `home/<name>`. */
+const other = (n: number, repository: string, branch: string, title: string, more: Partial<Listed> = {}): Listed => {
+  const l = listed(n, branch, title, more);
+  return { ...l, work: { ...l.work, repository }, path: `/${repository}/pull/${n}` };
+};
+export const HOME_STATES: Record<string, World> = {
+  "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH }, files: SHOWCASE_FILES },
+  "signed-out-quiet": { home: "signed-out" },
+  waits: {
+    home: {
+      login: "mara",
+      waits: [
+        listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
+        other(12, "seamlezz/site", "feat/pricing", "feat: a new pricing table", { notes: 1 }),
+        listed(3, "feat/tests-on-one-leg", "feat: tests run on one leg", { weakened: true }),
+      ],
+      mine: [
+        listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
+          latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 0 },
+        }),
+        listed(4, "spike/svg-thumbs", null, { latest: { head: HEAD, source: { kind: "local", login: "mara" }, state: "done", failed: 2 } }),
+      ],
+      repositories: [
+        { repository: REPOSITORY, main: listed(0, "main", null), waiting: 2, failing: 1, active: NOW - 600 },
+        {
+          repository: "seamlezz/site",
+          main: { ...listed(20, "main", null, { latest: { head: HEAD, source: ci("linux", 1220), state: "done", failed: 1 } }), work: { repository: "seamlezz/site", branch: "main" } },
+          waiting: 1,
+          failing: 0,
+          active: NOW - 7200,
+        },
+        { repository: "seamlezz/infra", waiting: 0, failing: 0, active: NOW - 86400 * 3 },
+      ],
+    },
+  },
+  calm: {
+    home: {
+      login: "mara",
+      waits: [],
+      mine: [],
+      repositories: [{ repository: REPOSITORY, main: listed(0, "main", null), waiting: 0, failing: 0, active: NOW - 600 }],
+    },
+  },
+};
+
+/** The Health tab's states: the still's screen is `repository/health/<name>`. */
+export const HEALTH_STATES: Record<string, World> = {
+  checks: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    health: LANDING_HEALTH,
+  },
+  steady: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    health: {
+      runs: 3,
+      history: [0, 1, 2].map((n) => ({ at: NOW - 3600 * (n + 1), took: 70 - n, branch: "main", path: `/${REPOSITORY}/work/main`, passed: true, failed: [], reused: 0 })),
+      checks: [{ id: "tests", ran: 3, failed: 0, median: 64, slowest: 70, newest: 61, trail: [{ kind: "passed", seconds: 61 }, { kind: "passed", seconds: 64 }, { kind: "passed", seconds: 70 }] }],
+      flaky: [],
+      failing: [],
+      reused: 0,
+      saved: 0,
+    },
+  },
+  none: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+    health: { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0 },
+  },
+  // The host could not answer: the tab says so instead of breaking.
+  unloaded: {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
+  },
+};

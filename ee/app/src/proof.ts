@@ -29,9 +29,195 @@ export type Listing = { "kind": "snapshot",
  */
 repository: string, 
 /**
+ * Its default branch, whose work the page shows apart; none when the host cannot tell.
+ */
+main?: string | null, 
+/**
  * Its works, newest activity first.
  */
 works: Array<Listed>, } | { "kind": "work" } & Listed;
+
+export type Home = { 
+/**
+ * Their GitHub login.
+ */
+login: string, 
+/**
+ * Open works whose pictures, notes or weakening wait for a person with their role: a
+ * look and notes for one who may give verdicts, a weakening for an admin. Newest first.
+ */
+waits: Array<Listed>, 
+/**
+ * Open works of theirs: their pull requests and their local runs. Newest first.
+ */
+mine: Array<Listed>, 
+/**
+ * The repositories they may see, newest activity first.
+ */
+repositories: Array<Watched>, };
+
+export type Watched = { 
+/**
+ * `owner/name` as GitHub spells it.
+ */
+repository: string, 
+/**
+ * Its default branch's work, when the host knows the branch and holds its work.
+ */
+main?: Listed | null, 
+/**
+ * How many of its other open works wait for a person.
+ */
+waiting: number, 
+/**
+ * How many of its other open works fail.
+ */
+failing: number, 
+/**
+ * When any of its works last changed, in seconds since the epoch.
+ */
+active: number, };
+
+export type Health = { 
+/**
+ * How many runs it counts.
+ */
+runs: number, 
+/**
+ * Each run it counts, newest first.
+ */
+history: Array<RunHealth>, 
+/**
+ * Each check that ran in them, slowest typical time first.
+ */
+checks: Array<CheckHealth>, 
+/**
+ * Each test that passed only when run again, most often first.
+ */
+flaky: Array<FlakyTest>, 
+/**
+ * Each test that failed, most often first and then most recent, at most ten.
+ */
+failing: Array<FailingTest>, 
+/**
+ * How many check entries in the runs were a pass reused from an earlier run.
+ */
+reused: number, 
+/**
+ * The seconds those reuses saved, each at its check's typical time; a check that never
+ * ran in these runs saves nothing it can count.
+ */
+saved: number, };
+
+export type CheckHealth = { 
+/**
+ * Its id.
+ */
+id: string, 
+/**
+ * The platform it ran on, in a project that names platforms: each times apart.
+ */
+platform?: string | null, 
+/**
+ * How many times it ran.
+ */
+ran: number, 
+/**
+ * How many of those it failed.
+ */
+failed: number, 
+/**
+ * Its typical time: the median of its times, in seconds.
+ */
+median: number, 
+/**
+ * Its longest time, in seconds.
+ */
+slowest: number, 
+/**
+ * Its time in the newest run it ran in, in seconds.
+ */
+newest: number, 
+/**
+ * What it did in each run, in the order of `history`.
+ */
+trail: Array<HealthMark>, };
+
+export type RunHealth = { 
+/**
+ * When it opened, in seconds since the epoch.
+ */
+at: number, 
+/**
+ * How long it took from opening to its last word, in seconds.
+ */
+took: number, 
+/**
+ * The branch it proved.
+ */
+branch: string, 
+/**
+ * The path of its work's page on the host.
+ */
+path: string, 
+/**
+ * Whether no check failed in it.
+ */
+passed: boolean, 
+/**
+ * The name of each check that failed in it, in the order it ran them.
+ */
+failed: Array<string>, 
+/**
+ * How many of its checks were a pass reused from an earlier run.
+ */
+reused: number, };
+
+export type HealthMark = { "kind": "passed", 
+/**
+ * Its time, in seconds.
+ */
+seconds: number, } | { "kind": "failed", 
+/**
+ * Its time, in seconds.
+ */
+seconds: number, } | { "kind": "reused" } | { "kind": "absent" };
+
+export type FlakyTest = { 
+/**
+ * The check that ran it.
+ */
+check: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * In how many runs it did.
+ */
+times: number, 
+/**
+ * When it last did, in seconds since the epoch.
+ */
+last: number, };
+
+export type FailingTest = { 
+/**
+ * The check that ran it.
+ */
+check: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * In how many runs it failed.
+ */
+times: number, 
+/**
+ * When it last failed, in seconds since the epoch.
+ */
+last: number, };
 
 export type Listed = { 
 /**
@@ -200,7 +386,11 @@ key: string, } | { "kind": "edited",
 /**
  * The notes as they are now.
  */
-notes: Array<Note>, } | { "kind": "review", 
+notes: Array<Note>, } | { "kind": "closed", 
+/**
+ * Whether it is closed now.
+ */
+closed: boolean, } | { "kind": "review", 
 /**
  * The review, none while the work has no head.
  */
@@ -566,7 +756,12 @@ branch: string,
 /**
  * Its pull request, once a run named one.
  */
-pull?: Pull | null, };
+pull?: Pull | null, 
+/**
+ * Whether its pull request is closed or merged: no review is asked of it any more, and its
+ * repository's page folds it away.
+ */
+closed?: boolean, };
 
 export type Pull = { 
 /**

@@ -4,7 +4,8 @@
 //!
 //! - `pull_request` (opened, synchronize, reopened): the pull request's head becomes its work's
 //!   head, so its check run says it waits for CI; closed: the app no longer comments on it and
-//!   only finishes the head's check run (`review::publish`). A pull request from a fork is
+//!   only finishes the head's check run (`review::publish`). Its work's pages hear that it closed
+//!   or opened again. A pull request from a fork is
 //!   passed over: its CI gets no OIDC token, so no hosted run comes.
 //! - `workflow_job`: what `jobs.rs` says, a queued job waiting on the page and a completed one
 //!   closing the run that never said done. A local run has no job; `api::close_silent` closes
@@ -40,6 +41,12 @@ struct Pull {
     title: String,
     html_url: Option<String>,
     head: Head,
+    user: Option<User>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +143,7 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
             .bind(&[repo.as_str().into(), number])?
             .run()
             .await?;
-            Ok(())
+            told_closed(env, &repo, pull.number).await
         }
         "opened" | "synchronize" | "reopened" => {
             db.prepare(
@@ -147,9 +154,10 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
             .await?;
             let id: Option<String> = db
                 .prepare(
-                    "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                    "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, author) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                      ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, pull = excluded.pull, \
-                     pull_title = excluded.pull_title, pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head \
+                     pull_title = excluded.pull_title, pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head, \
+                     author = COALESCE(excluded.author, works.author) \
                      RETURNING id",
                 )
                 .bind(&[
@@ -161,14 +169,19 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
                     pull.title.as_str().into(),
                     pull.html_url.as_deref().map_or(JsValue::NULL, JsValue::from),
                     pull.head.sha.as_str().into(),
+                    pull.user
+                        .as_ref()
+                        .map_or(JsValue::NULL, |u| u.login.as_str().into()),
                 ])?
                 .first(Some("id"))
                 .await?;
             match id {
                 Some(id) => {
+                    // An opening (of this pull request again, or of a new one on a branch whose
+                    // last one closed) tells its pages whether it is closed now, with the review.
                     let write = Write {
                         statements: Vec::new(),
-                        event: None,
+                        event: (event.action != "synchronize").then_some(Event::Closed),
                         derive: Derive::Review,
                     };
                     room::write(env, &id, &write).await
@@ -178,6 +191,25 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// Tells the pages of the work of pull request `number` of `repo` that it closed.
+async fn told_closed(env: &Env, repo: &str, number: u64) -> worker::Result<()> {
+    let db = env.d1("DB")?;
+    let id: Option<String> = db
+        .prepare("SELECT id FROM works WHERE repo = ?1 AND pull = ?2 ORDER BY rowid DESC")
+        .bind(&[repo.into(), (number as f64).into()])?
+        .first(Some("id"))
+        .await?;
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let write = Write {
+        statements: Vec::new(),
+        event: Some(Event::Closed),
+        derive: Derive::No,
+    };
+    room::write(env, &id, &write).await
 }
 
 async fn workflow_job(env: &Env, event: JobEvent) -> worker::Result<()> {

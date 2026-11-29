@@ -90,7 +90,14 @@ pub struct WorkRow {
     pub pull: Option<f64>,
     pub pull_title: Option<String>,
     pub pull_url: Option<String>,
+    /// Whether its pull request is closed, from `CLOSED` where a query reads it.
+    #[serde(default)]
+    pub(crate) closed: f64,
 }
+
+/// The column a query of `works` adds for `WorkRow::closed`: whether the pull request the
+/// webhook last told of is closed.
+pub(crate) const CLOSED: &str = "COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed";
 
 impl WorkRow {
     pub fn work(&self) -> Work {
@@ -102,6 +109,7 @@ impl WorkRow {
                 title: self.pull_title.clone().unwrap_or_default(),
                 url: self.pull_url.clone(),
             }),
+            closed: self.closed != 0.0,
         }
     }
 }
@@ -160,6 +168,9 @@ pub enum Event {
     Work(Box<WorkChange>),
     /// The CI jobs that wait for a runner, as they stand once the write is in.
     Waiting,
+    /// Whether its pull request is closed, as it stands once the write is in: settled from D1,
+    /// so a close and an opening that race end with pages told the state D1 holds.
+    Closed,
 }
 
 impl Event {
@@ -286,6 +297,19 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                 waiting: jobs::waiting(db, work).await?,
             }),
         },
+        Event::Closed => {
+            let closed: Option<f64> = db
+                .prepare(format!("SELECT {CLOSED} FROM works WHERE id = ?1"))
+                .bind(&[work.into()])?
+                .first(Some("closed"))
+                .await?;
+            Live::Work {
+                seq,
+                change: Box::new(WorkChange::Closed {
+                    closed: closed.is_some_and(|c| c != 0.0),
+                }),
+            }
+        }
     })
 }
 
@@ -598,7 +622,7 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
 pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snapshot>> {
     let mut statements = vec![
         db.prepare(
-            "SELECT id, repository, branch, pull, pull_title, pull_url, seq, review FROM works WHERE id = ?1",
+            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {CLOSED}, seq, review FROM works WHERE id = ?1"),
         )
         .bind(&[work.into()])?,
         db.prepare(VERDICTS).bind(&[work.into()])?,

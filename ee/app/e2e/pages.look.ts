@@ -4,7 +4,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { settled, show } from "./host";
-import { LONG_STRIP, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, WORK, WORK_PATH } from "./states";
+import { HEALTH_STATES, HOME_STATES, LONG_STRIP, LOOKS_STATES, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -42,6 +42,39 @@ for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
     await stills(page, `repository/${name}`);
   });
 }
+
+for (const [name, world] of Object.entries(HOME_STATES)) {
+  test(`home page: ${name}`, async ({ page }) => {
+    await show(page, "/", world);
+    await stills(page, `home/${name}`);
+  });
+}
+
+for (const [name, world] of Object.entries(LOOKS_STATES)) {
+  test(`repository page looks: ${name}`, async ({ page }) => {
+    await show(page, `${REPOSITORY_PATH}#looks`, world);
+    await page.locator(".looks, .empty").first().waitFor();
+    await settled(page, name === "pictures");
+    await stills(page, `repository/looks/${name}`);
+  });
+}
+
+for (const [name, world] of Object.entries(HEALTH_STATES)) {
+  test(`repository page health: ${name}`, async ({ page }) => {
+    await show(page, `${REPOSITORY_PATH}#health`, world);
+    await page.locator(".health, .empty").first().waitFor();
+    await stills(page, `repository/health/${name}`);
+  });
+}
+
+// Closed pull requests are folded away until asked for.
+test("repository page: closed unfolded", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
+  await expect(page.locator('[data-group="closed"] .r-row').first()).toBeHidden();
+  await page.getByRole("button", { name: "Closed" }).click();
+  await expect(page.locator('[data-group="closed"] .r-row')).toHaveCount(2);
+  await stills(page, "repository/closed-unfolded");
+});
 
 // A swatch sits on its viewport's line, a film's too (whose play mark once took the margin of
 // the film clock's class).

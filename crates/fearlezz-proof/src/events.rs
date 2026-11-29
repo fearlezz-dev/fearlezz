@@ -184,6 +184,10 @@ pub struct Work {
     /// Its pull request, once a run named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull: Option<Pull>,
+    /// Whether its pull request is closed or merged: no review is asked of it any more, and its
+    /// repository's page folds it away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 /// Whether a run still runs.
@@ -344,6 +348,11 @@ pub enum WorkChange {
     Edited {
         /// The notes as they are now.
         notes: Vec<Note>,
+    },
+    /// Its pull request was closed or merged, or opened again.
+    Closed {
+        /// Whether it is closed now.
+        closed: bool,
     },
     /// Where review of the newest head stands now.
     Review {
@@ -519,11 +528,48 @@ pub enum Listing {
     Snapshot {
         /// `owner/name` as GitHub spells it.
         repository: String,
+        /// Its default branch, whose work the page shows apart; none when the host cannot tell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        main: Option<String>,
         /// Its works, newest activity first.
         works: Vec<Listed>,
     },
     /// One work as it is now.
-    Work(Listed),
+    Work(Box<Listed>),
+}
+
+/// What the home page shows a signed in person: the works that wait for them, their own, and
+/// every repository of the host they may see.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Home {
+    /// Their GitHub login.
+    pub login: String,
+    /// Open works whose pictures, notes or weakening wait for a person with their role: a
+    /// look and notes for one who may give verdicts, a weakening for an admin. Newest first.
+    pub waits: Vec<Listed>,
+    /// Open works of theirs: their pull requests and their local runs. Newest first.
+    pub mine: Vec<Listed>,
+    /// The repositories they may see, newest activity first.
+    pub repositories: Vec<Watched>,
+}
+
+/// One repository on the home page: where its default branch stands and how many of its open
+/// works wait for a person or fail.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Watched {
+    /// `owner/name` as GitHub spells it.
+    pub repository: String,
+    /// Its default branch's work, when the host knows the branch and holds its work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main: Option<Listed>,
+    /// How many of its other open works wait for a person.
+    pub waiting: u32,
+    /// How many of its other open works fail.
+    pub failing: u32,
+    /// When any of its works last changed, in seconds since the epoch.
+    pub active: f64,
 }
 
 /// A live share link of a work, as the host lists it to a person with write access: who made

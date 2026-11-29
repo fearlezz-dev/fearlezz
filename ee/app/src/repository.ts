@@ -1,11 +1,45 @@
 // What a repository page knows: every work of the repository, newest activity first, from the
-// listing its live connection sends first, with each work replaced as it changes. The host
-// words where each stands and what waits on it.
+// listing its live connection sends first, with each work replaced as it changes, and how the
+// page groups them. The host words where each stands and what waits on it.
 
 import type { Listed, Listing } from "./proof";
 
-/** The works of a repository as its page shows them. */
-export type Works = { repository: string; works: Listed[] };
+/** The works of a repository as its page shows them, with its default branch when known. */
+export type Works = { repository: string; main?: string | null | undefined; works: Listed[] };
+
+/** What a group of works asks of a person, in the order the page shows them. */
+export type GroupKind = "waits" | "failing" | "running" | "passed" | "closed";
+
+/** One group of works, newest activity first. */
+export type Group = { kind: GroupKind; works: Listed[] };
+
+const ORDER: GroupKind[] = ["waits", "failing", "running", "passed", "closed"];
+
+/** Which group a work is in: a closed pull request's is done whatever its run said. */
+function groupOf(listed: Listed): GroupKind {
+  if (listed.work.closed) return "closed";
+  switch (listed.standing) {
+    case "waits":
+      return "waits";
+    case "failed":
+    case "cancelled":
+      return "failing";
+    case "running":
+      return "running";
+    case "passed":
+    case "none":
+      return "passed";
+  }
+}
+
+/** The works as the page lays them out: the default branch's work apart, then the others in
+ * groups by what they ask of a person, leaving out empty ones. */
+export function sections(state: Works): { main: Listed | undefined; groups: Group[] } {
+  const main = state.main == null ? undefined : state.works.find((w) => w.work.branch === state.main);
+  const rest = state.works.filter((w) => w !== main);
+  const groups = ORDER.map((kind) => ({ kind, works: rest.filter((w) => groupOf(w) === kind) })).filter((g) => g.works.length > 0);
+  return { main, groups };
+}
 
 /** The works with `listed` in place of the same work, newest activity first; the same works
  * when they hold that work's change already (by its sequence number). */
@@ -25,7 +59,7 @@ export class ListingFeed {
 
   take(message: Listing): Works | undefined {
     if (message.kind === "snapshot") {
-      this.state = this.early.reduce(upsert, { repository: message.repository, works: message.works });
+      this.state = this.early.reduce(upsert, { repository: message.repository, main: message.main, works: message.works });
       this.early = [];
     } else {
       const { kind: _, ...listed } = message;
@@ -34,4 +68,13 @@ export class ListingFeed {
     }
     return this.state;
   }
+}
+
+/** Which tab of the repository page shows: its works, the pictures of its default branch, or
+ * how its proof holds up. */
+export type Tab = "works" | "looks" | "health";
+
+/** The tab a page's hash names; any other hash shows the works. */
+export function tabOf(hash: string): Tab {
+  return hash === "#looks" ? "looks" : hash === "#health" ? "health" : "works";
 }

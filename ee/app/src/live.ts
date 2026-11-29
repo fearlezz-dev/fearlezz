@@ -82,6 +82,8 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
       return { ...next, review: change.review ?? null };
     case "waiting":
       return { ...next, waiting: change.waiting };
+    case "closed":
+      return { ...next, work: { ...state.work, closed: change.closed } };
   }
 }
 

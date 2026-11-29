@@ -99,7 +99,8 @@ request:
 
 | Path | Shows |
 | --- | --- |
-| `/<owner>/<repo>` | The repository page: every work of the repository (see below). |
+| `/` | The home page: what waits for a person signed in, their own work and their repositories; for anyone else what Fearlezz is and a way to sign in (see below). |
+| `/<owner>/<repo>` | The repository page: its default branch, its works, its pictures and its proof's health (see below). |
 | `/<owner>/<repo>/work/<branch>` | The work's page (a branch with slashes keeps them, each segment escaped). |
 | `/<owner>/<repo>/pull/<n>` | The same page, by its pull request. |
 | `/-/share/<token>` | The work's page through a share link: for anyone, view only (see Share links). A GitHub owner never starts with a dash, so `/-/` names no repository. |
@@ -153,17 +154,67 @@ A look reaches pages, in a snapshot or an event, only once every picture it name
 sends a check's end before the pictures the host lacks, so until then a page could only show
 them broken. The blob upload that completes a look sends it as a `finished` event of its check.
 
-**The repository page** lists every work of the repository, newest activity first (when the
-work last changed: `works.active`, set by every write that bumps its `seq`): its branch, its pull
-request's number and title when a run named one, where its newest run stands (running, passed,
-failed, stopped, and whether it is a local run, unproven, with who ran it), and what waits on
-it: pictures of its head without a verdict, open notes, and a weakening to accept. Each row
-leads to the work's page; the work page's repository name leads back. Who sees it is the work
-page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own Durable
-Object) sends `events::Listing`: first `{"kind": "snapshot", "repository", "works": [...]}`,
-then `{"kind": "work", ...}` with one work as it now stands each time that work changes; the
-page keeps the newest of each work by its `seq`. This replaces the old local overview page;
-`fearlezz --all` prints text.
+**The repository page** leads with its name and, beside it, where its default branch stands (the
+branch the app's installation names, `main` in the snapshot; without the app it lists with the
+other works), and has three tabs, named by the page's hash:
+
+- **Works** (no hash): a strip of how many open works stand where, then every other work grouped
+  by what it asks of a person: waits for a look, failing (failed or stopped), running, passed (or
+  no run yet), and closed, folded. Newest
+  activity first in each group (when the work last changed: `works.active`, set by every write
+  that bumps its `seq`). A row shows its branch, its pull request's number and title when a run
+  named one, where its newest run stands (and whether it is a local run, unproven, with who ran
+  it), and what waits on it: pictures of its head without a verdict, open notes, and a weakening
+  to accept. A pull request closed or merged (the `pull_request` webhook's `closed`) is
+  `work.closed`, sent to its pages as the work event `closed` and undone when it opens again.
+- **Looks** (`#looks`): every picture of the newest done CI run of the default branch that took
+  any, by check, from the branch's work snapshot (`GET /live/<owner>/<repo>/work/<branch>`),
+  loaded under that run's grant. Each leads to the branch's work page.
+- **Health** (`#health`): `GET /api/v2/health/<owner>/<repo>`, `fearlezz_proof::health::Health`
+  over the repository's newest 50 CI runs that ended with their proof, any branch: each check's
+  runs, failures, typical (median), longest and newest time (said as slower lately when the
+  newest took a quarter more and five seconds more), a pass reused from an earlier run not
+  counted, and each test that passed only when run again, with how often and when last. It also
+  carries every run (`history`: when, how long, its branch and work page, passed or the checks
+  that failed, how many it reused), each check's `trail` (passed, failed, reused or absent in
+  each run, newest first), the tests that failed most (`failing`), and how many checks reuse
+  spared and the seconds they took before (`reused`, `saved`). The tab leads with four numbers
+  (runs that passed, how long a push typically waits for its proof, what reuse saved, flaky
+  tests), then each run as a bar of its time leading to its work, then each check with its trail.
+
+Each row leads to the work's page; the work page's repository name leads back. Who sees it is
+the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
+Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository", "main",
+"works": [...]}`, then `{"kind": "work", ...}` with one work as it now stands each time that
+work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
+overview page; `fearlezz --all` prints text.
+
+**The home page** is the same app for anyone. Signed out it is the landing page: what Fearlezz
+does, played as a change proved and reviewed on a loop (its end without motion), then the host's
+own proof, live, from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the
+repository `SHOWCASE_REPOSITORY` names, whose newest showcase pictures of the host's pages it
+shows from the files origin, and its `health::Health` when anyone may read it (else `null`),
+cached five minutes. Between them, small loops show each part (checks running and reused, red
+before green, a screen wiped from main to the change, a note drawn and answered), each playing
+only while on the screen and holding its end without motion; the four rules of what counts as
+proof each sit beside what the CLI prints when a change breaks one. The host's own health is the
+Health tab's panel. Owners'
+avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
+`img-src` allows. It asks `GET /api/v2/home` (the session's person,
+`401` without one, then it shows the landing page) for `events::Home`: the open
+works that wait for this person (pictures or notes when they may give verdicts, a weakening when
+they are an admin), their own open works (pull requests the `pull_request` webhook names them
+the author of, `works.author`, and works whose newest run is their local run), and the
+repositories they may see, each with its default branch's work and how many open works wait or
+fail. Repositories are those the host holds works of (newest activity first, at most 200) that
+the person reads, at most 24, by what GitHub last said with their own token, kept per person in
+`readable` and written whenever any page asks GitHub whether they read a repository. A
+repository is shown only on a word as fresh as every page takes (five minutes), so each load
+asks again about those they read whose word is older; finding new ones is spread out: each load
+asks about six more at most, those with no word first (newest activity first), then the oldest
+of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
+no word. Their role is asked only where something waits.
+It is read once, not live.
 
 **Pictures.** The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a
@@ -290,6 +341,9 @@ ends with the newest review, and a GitHub that hangs or fails never fails or hol
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
+| `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
+| `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
+| `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
 
 Every write takes only a browser session: a request with an `Authorization` header is `403`

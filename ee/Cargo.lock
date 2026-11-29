@@ -271,6 +271,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "fearlezz-proof",
+ "futures-util",
  "hex",
  "js-sys",
  "percent-encoding",

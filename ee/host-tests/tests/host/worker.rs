@@ -75,6 +75,7 @@ impl Worker {
             ("SIGNING_KEY", SIGNING_KEY.to_owned()),
             ("WEBHOOK_SECRET", WEBHOOK_SECRET.to_owned()),
             ("CLI_MINIMUM", CLI_MINIMUM.to_owned()),
+            ("SHOWCASE_REPOSITORY", "owner/showcase".to_owned()),
         ];
         let mut cmd = wrangler(&host);
         cmd.args([

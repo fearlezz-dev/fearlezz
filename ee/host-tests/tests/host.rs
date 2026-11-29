@@ -12,6 +12,8 @@ mod access;
 mod browser;
 #[path = "host/github.rs"]
 mod github;
+#[path = "host/home.rs"]
+mod home;
 #[path = "host/local.rs"]
 mod local;
 #[path = "host/media.rs"]
@@ -594,6 +596,30 @@ fn main() {
             repository::a_private_repository_page_needs_a_reader,
         ),
         (
+            "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
+            home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
+        ),
+        (
+            "the_home_page_shows_what_waits_for_each_person_and_their_own_work",
+            home::the_home_page_shows_what_waits_for_each_person_and_their_own_work,
+        ),
+        (
+            "the_health_of_a_repository_counts_its_ci_runs",
+            home::the_health_of_a_repository_counts_its_ci_runs,
+        ),
+        (
+            "the_home_page_finds_a_persons_repositories_a_few_at_a_time",
+            home::the_home_page_finds_a_persons_repositories_a_few_at_a_time,
+        ),
+        (
+            "the_landing_page_shows_the_showcase_repository_to_anyone",
+            home::the_landing_page_shows_the_showcase_repository_to_anyone,
+        ),
+        (
+            "the_repository_page_names_its_default_branch_and_closed_pull_requests",
+            repository::the_repository_page_names_its_default_branch_and_closed_pull_requests,
+        ),
+        (
             "a_live_page_of_a_private_repository_ends_with_its_access",
             repository::a_live_page_of_a_private_repository_ends_with_its_access,
         ),
@@ -1087,6 +1113,11 @@ fn the_work_page_is_served_for_a_navigation() {
         ] {
             assert!(policy.contains(&directive), "{policy}");
         }
+        // Owners' avatars load from GitHub's avatar host, beside a repository's name.
+        assert!(
+            policy.contains("data: https://avatars.githubusercontent.com;"),
+            "{policy}"
+        );
     }
 }
 

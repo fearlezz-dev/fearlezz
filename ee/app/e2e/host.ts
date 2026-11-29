@@ -3,7 +3,8 @@
 // serves, and the clock stands still, so every still of a state comes out the same.
 
 import type { Page } from "@playwright/test";
-import type { Listing, Live, Viewer } from "../src/proof";
+import type { Showcase } from "../src/Landing";
+import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -16,6 +17,15 @@ export type Files = Record<string, { type: string; body: string | Buffer }>;
  * `files` for every run, or a run's own under `runFiles`, granted in a folder of its own. */
 export type World = {
   live?: Live | Listing;
+  /** Works a page reads once without its live connection, by their page's path. */
+  works?: Record<string, Live>;
+  /** What a repository page's Health tab is told. */
+  health?: Health;
+  /** What the home page is told: a signed in person's home, or nobody signed in. */
+  home?: Home | "signed-out";
+  /** What the landing page shows of the host's own proof; its pictures load from `files`
+   * under `showcase/` when its `files` is `/files`. None answers 404, as a host that shows nothing. */
+  landing?: Showcase;
   gone?: string;
   viewer?: Viewer;
   files?: Files;
@@ -35,7 +45,7 @@ export async function show(page: Page, path: string, world: World): Promise<void
 /** Whether a page shown `world` keeps waiting for the host on purpose: its live connection
  * sends nothing, so the page says it is connecting for as long as it is shown. */
 export function connecting(world: World): boolean {
-  return !world.live && !world.gone;
+  return !world.live && !world.gone && !world.home;
 }
 
 /** Answers `page` as a host that `world` describes, before it opens anything: the live
@@ -53,8 +63,20 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     open = socket;
     for (const text of waiting.splice(0)) socket.send(text);
   });
+  // A page reads a work once over HTTP at the same path its live connection would open.
+  await page.route("**/live/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice("/live".length);
+    const work = world.works?.[decodeURIComponent(path)];
+    return work ? route.fulfill({ json: work }) : route.fulfill({ status: 404, json: { error: "not in this world" } });
+  });
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/v2/home") {
+      if (!world.home || world.home === "signed-out") return route.fulfill({ status: 401, json: { error: "sign in to see what waits for you" } });
+      return route.fulfill({ json: world.home });
+    }
+    if (url.pathname === "/api/v2/landing") return world.landing ? route.fulfill({ json: world.landing }) : route.fulfill({ status: 404, json: { error: "not found" } });
+    if (url.pathname.startsWith("/api/v2/health/")) return world.health ? route.fulfill({ json: world.health }) : route.fulfill({ status: 404, json: { error: "not found" } });
     if (url.pathname.startsWith("/api/v2/viewer/")) return route.fulfill({ json: world.viewer ?? { login: null } });
     if (url.pathname.endsWith("/grant")) {
       const run = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
@@ -64,6 +86,13 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     // A verdict is taken; the page then waits for the live event that carries it.
     if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
+  });
+  // An owner's avatar, as GitHub would serve one: a square of a colour its login picks.
+  await page.route("https://avatars.githubusercontent.com/**", (route) => {
+    const owner = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));
+    const hue = [...owner].reduce((n, c) => n + c.charCodeAt(0), 0) % 360;
+    const body = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="hsl(${hue} 55% 45%)"/><circle cx="20" cy="16" r="7" fill="hsl(${hue} 60% 85%)"/><rect x="8" y="26" width="24" height="14" rx="7" fill="hsl(${hue} 60% 85%)"/></svg>`;
+    return route.fulfill({ contentType: "image/svg+xml", body });
   });
   await page.route("**/files/**", (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname.slice("/files/".length));

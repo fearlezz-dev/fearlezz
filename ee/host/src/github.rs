@@ -205,7 +205,13 @@ pub async fn sight(config: &Config, repo: &str, token: &str) -> Result<Sight> {
             _ => Sight::Nothing,
         },
         401 => Sight::BadToken,
-        _ => Sight::Nothing,
+        404 => Sight::Nothing,
+        // A rate limit or GitHub failing says nothing of who may read it.
+        status => {
+            return Err(worker::Error::RustError(format!(
+                "GitHub answered {status} for {repo}"
+            )));
+        }
     })
 }
 
