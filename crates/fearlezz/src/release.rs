@@ -5,7 +5,8 @@
 //! finished by running it again.
 //!
 //! The version is the one in the place's own file (Cargo.toml, package.json,
-//! pubspec.yaml), the file release-please bumps on its release pull request.
+//! pubspec.yaml, or an Apple app's Info.plist or .xcconfig), the file release-please bumps on
+//! its release pull request.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -625,12 +626,22 @@ fn package(place: &Place, root: &Path) -> Result<Package> {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let found = match file.as_str() {
-        "Cargo.toml" => cargo_package(&text, &path, root),
-        "package.json" => json_package(&text),
-        "pubspec.yaml" => pubspec_package(&text),
+    let extension = rel.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let found = match (file.as_str(), extension) {
+        ("Cargo.toml", _) => cargo_package(&text, &path, root),
+        ("package.json", _) => json_package(&text),
+        ("pubspec.yaml", _) => pubspec_package(&text),
+        (_, "plist") => plist_package(&text),
+        (_, "xcconfig") => xcconfig_package(&text, &rel),
+        (_, "pbxproj") => bail!(
+            "{}: Xcode keeps a version there per build configuration and rewrites the file, so \
+             release-please cannot bump it; move MARKETING_VERSION into an .xcconfig the \
+             project's build configurations are based on, and name that file with version",
+            rel.display()
+        ),
         _ => bail!(
-            "{}: Fearlezz reads a version from Cargo.toml, package.json or pubspec.yaml",
+            "{}: Fearlezz reads a version from Cargo.toml, package.json, pubspec.yaml, an Apple \
+             app's Info.plist or an .xcconfig",
             rel.display()
         ),
     };
@@ -716,6 +727,128 @@ fn pubspec_package(text: &str) -> Result<Package> {
     Ok(Package {
         name: field("name")?,
         version: field("version")?,
+    })
+}
+
+/// An Apple app's marketing version, as written in the file release-please bumps: a plain
+/// version, never a build setting it refers to or a placeholder a build script replaces.
+fn marketing_version(version: &str, key: &str) -> Result<String> {
+    if version.contains("$(") || version.contains("${") {
+        bail!(
+            "its {key} is {version}, a build setting; name the .xcconfig that sets \
+             MARKETING_VERSION with version in its [release] place"
+        );
+    }
+    if !version.starts_with(|c: char| c.is_ascii_digit()) {
+        bail!(
+            "its {key} {version} is not a version; keep the real version in the file, such as \
+             1.0.0, which release-please bumps"
+        );
+    }
+    Ok(version.to_string())
+}
+
+/// An Apple app's Info.plist: its name (`CFBundleName`, else `CFBundleExecutable`) and its
+/// marketing version (`CFBundleShortVersionString`), read from the top level dictionary.
+fn plist_package(text: &str) -> Result<Package> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(text);
+    let mut fields = BTreeMap::new();
+    // How deep in dictionaries and arrays the reader is: the app's own keys are at depth 1.
+    let mut depth = 0usize;
+    // The last key at depth 1 and the text of the element being read there.
+    let mut key: Option<String> = None;
+    let mut value = String::new();
+    loop {
+        match reader.read_event()? {
+            Event::Start(e) => match e.name().as_ref() {
+                "dict" | "array" => {
+                    depth += 1;
+                    if depth == 2 {
+                        key = None;
+                    }
+                }
+                _ => value.clear(),
+            },
+            Event::Text(t) => value.push_str(&t.xml_content(quick_xml::XmlVersion::Implicit1_0)),
+            Event::GeneralRef(r) => match r.resolve_char_ref()? {
+                Some(c) => value.push(c),
+                None => value.push(match r.as_ref() {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    _ => '\'',
+                }),
+            },
+            Event::End(e) if depth == 1 => match e.name().as_ref() {
+                "dict" | "array" => depth -= 1,
+                "key" => key = Some(value.trim().to_string()),
+                "string" => {
+                    if let Some(k) = key.take() {
+                        fields.entry(k).or_insert_with(|| value.trim().to_string());
+                    }
+                }
+                _ => key = None,
+            },
+            Event::End(e) => {
+                if matches!(e.name().as_ref(), "dict" | "array") {
+                    depth = depth.saturating_sub(1);
+                }
+            }
+            Event::Empty(_) if depth == 1 => key = None,
+            Event::Eof => break,
+            Event::Empty(_)
+            | Event::CData(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::PI(_)
+            | Event::DocType(_) => {}
+        }
+    }
+    let short = "CFBundleShortVersionString";
+    let version = fields
+        .get(short)
+        .with_context(|| format!("it has no {short}"))?;
+    let name = fields
+        .get("CFBundleName")
+        .or_else(|| fields.get("CFBundleExecutable"))
+        .context("it has no CFBundleName")?;
+    Ok(Package {
+        name: name.clone(),
+        version: marketing_version(version, short)?,
+    })
+}
+
+/// An .xcconfig: its marketing version (`MARKETING_VERSION`, the last one set for every
+/// configuration, as Xcode reads it) and its name (`PRODUCT_NAME`, else the file's own).
+fn xcconfig_package(text: &str, rel: &Path) -> Result<Package> {
+    let mut settings = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.split("//").next().unwrap_or_default();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        // A setting for some configurations only (`KEY[config=Debug]`) is not the release's.
+        let key = key.trim();
+        if key.contains('[') || key.starts_with('#') {
+            continue;
+        }
+        settings.insert(key.to_string(), value.trim().to_string());
+    }
+    let version = settings
+        .get("MARKETING_VERSION")
+        .filter(|v| !v.is_empty())
+        .context("it sets no MARKETING_VERSION")?;
+    let name = settings
+        .get("PRODUCT_NAME")
+        .filter(|n| !n.is_empty() && !n.contains("$("))
+        .cloned()
+        .or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    Ok(Package {
+        name,
+        version: marketing_version(version, "MARKETING_VERSION")?,
     })
 }
 

@@ -793,3 +793,123 @@ fn a_workspace_root_without_a_package_says_how_to_name_the_crate() {
     assert!(!out.ok, "{}", out.stdout);
     assert!(out.stdout.contains("with dir or version"), "{}", out.stdout);
 }
+
+/// An app's Info.plist, its marketing version and build number as given.
+fn info_plist(short: &str, build: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>widget</string>
+	<key>CFBundleName</key>
+	<string>Widget</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>CFBundleShortVersionString</key>
+		<string>9.9.9</string>
+	</dict>
+	<key>CFBundleShortVersionString</key>
+	<string>{short}</string>
+	<key>CFBundleVersion</key>
+	<string>{build}</string>
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// A place whose version comes from `file` and that has landed once it sees version 1.2.0.
+fn app_place(file: &str) -> String {
+    format!(
+        "[release.app]\nversion = \"{file}\"\npublish = \"false\"\nlanded = 'test \"$FEARLEZZ_VERSION\" = 1.2.0'\n"
+    )
+}
+
+#[test]
+fn an_app_takes_its_version_from_its_info_plist() {
+    let repo = Repo::new(
+        &app_place("Resources/Info.plist"),
+        &[("Resources/Info.plist", &info_plist("1.2.0", "42"))],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("app: Widget 1.2.0 is already there"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn an_xcode_app_takes_its_version_from_its_xcconfig() {
+    let repo = Repo::new(
+        &app_place("Config/Version.xcconfig"),
+        &[(
+            "Config/Version.xcconfig",
+            "// The app's version, which release-please bumps.\nPRODUCT_NAME = Widget\nMARKETING_VERSION[config=Debug] = 0.0.0\nMARKETING_VERSION = 1.2.0 // x-release-please-version\nCURRENT_PROJECT_VERSION = 42\n",
+        )],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("app: Widget 1.2.0 is already there"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn an_info_plist_that_takes_its_version_from_a_build_setting_says_where_to_look() {
+    let repo = Repo::new(
+        &app_place("Info.plist"),
+        &[(
+            "Info.plist",
+            &info_plist("$(MARKETING_VERSION)", "$(CURRENT_PROJECT_VERSION)"),
+        )],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("MARKETING_VERSION") && out.stdout.contains(".xcconfig"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn an_info_plist_holding_a_placeholder_asks_for_the_real_version() {
+    let repo = Repo::new(
+        &app_place("Info.plist"),
+        &[("Info.plist", &info_plist("__VERSION__", "__VERSION__"))],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("__VERSION__ is not a version"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn an_xcode_project_file_is_refused_for_an_xcconfig() {
+    let repo = Repo::new(
+        &app_place("Widget.xcodeproj/project.pbxproj"),
+        &[(
+            "Widget.xcodeproj/project.pbxproj",
+            "// !$*UTF8*$!\n{\n\tMARKETING_VERSION = 1.2.0;\n}\n",
+        )],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("move MARKETING_VERSION into an .xcconfig"),
+        "{}",
+        out.stdout
+    );
+}

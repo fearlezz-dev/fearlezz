@@ -6,6 +6,9 @@
 #   version = "Cargo.toml"
 #   files = ["dist/*.tar.gz", "dist/*.sha256"]
 #
+# An Apple app names its Info.plist (CFBundleShortVersionString) or, for an Xcode project, the
+# .xcconfig that sets MARKETING_VERSION.
+#
 # The tag is v{version}; set tag = "name-v{version}" when release-please puts the component in
 # it. The release has landed when every file is there with the same SHA-256 digest. gh needs
 # GH_TOKEN with contents: write.
