@@ -34,6 +34,31 @@ pieces:
         what: the Looks tab reads the default branch's work snapshot and shows the newest done CI run's pictures under its grant, no new endpoint
         state: picked
         evidence: [ee/app/src/looks.test.ts, ee/app/e2e/pages.look.ts]
+  - id: landing
+    status: done
+    tries:
+      - id: stage-and-live-proof
+        what: headline beside a stage where the agent's terminal sits over a proof page and plays a change proved and a note answered; a rail of the three parts lit as it plays; the host's own newest showcase screens and check health from GET /api/v2/landing; the rules said as the terminal says them; one paste to start
+        state: picked
+        evidence: [ee/host-tests/tests/host/home.rs, ee/app/e2e/pages.look.ts]
+      - id: centered-hero
+        what: centered headline, numbered steps, a row of big numbers and a tinted closing card
+        state: dropped
+        why: the template look the design bar rejects; a class shared with the review page (.mark) also drew boxes over the terminal
+  - id: design-pass
+    status: done
+    tries:
+      - id: gutter-groups
+        what: name beside the default branch's card, a strip of how many works stand where, each group's name, count and ask in a gutter beside one card of rows, standing as an icon of shape and colour, what waits as the only filled indigo; the same on the home page (headline counts what waits, repositories as cards), Looks and Health
+        state: picked
+        evidence: [ee/app/e2e/pages.look.ts]
+  - id: discovery
+    status: done
+    tries:
+      - id: kept-words
+        what: readable (login, repo, reads, checked) written whenever GitHub is asked; the home lists from it and asks about 6 repositories per load at most, unknown first, then words older than an hour; a word older than a day is not shown
+        state: picked
+        evidence: [ee/host-tests/tests/host/home.rs]
   - id: health
     status: done
     tries:
@@ -57,7 +82,7 @@ review:
   - fixed: health merged a check across platforms; now one row per platform
   - fixed: looks showed one run's pictures; now each check's newest pictures across runs
   - fixed: closed state could drift (a new pull request on a closed branch, or a race); now settled from D1 in the room
-  - open: the home page asks GitHub per repository (up to about 150 calls cold) over the host's 30 most active repositories, not the person's own
+  - fixed: the home page asked GitHub about up to 30 repositories each load; now at most 6, from kept words
 
 blocked:
   - the tests check fails on this machine: record::simulator test runs /usr/bin/perl, which NixOS has not (crates/fearlezz/src/record/simulator.rs:823)
@@ -84,5 +109,14 @@ slices:
   - id: health
     status: done
     commit: 811bdbf
+  - id: landing
+    status: done
+    commit: 591a59c
+  - id: design-pass
+    status: done
+    commit: adef7d9
+  - id: discovery
+    status: done
+    commit: ea25da6
 
-next: research landing page copy, design pass with the frontend design skill on the home (landing and signed in) and repository pages, then the spread out repository discovery
+next: the developer reviews the landing, the redesigned pages and the discovery; then a fresh review and a pull request
