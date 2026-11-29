@@ -43,6 +43,12 @@ pieces:
         evidence: [crates/fearlezz-proof/tests/health.rs, ee/host-tests/tests/host/home.rs]
 
 decided:
+  - id: home-repos-blend
+    what: "A blend between A and B, where we don't always ask all, but we spread it out so we can discover new ones and also check old ones but also have a cache"
+  - id: design-bar
+    what: "they look boring as fuck. Super bland, and not even close to what a professional, high-quality website would look like ... It's just a boring list"; "how can we make this the best version of this? How can we really design this well?"; same theme, use the frontend design skill
+  - id: landing
+    what: "a really good landing page, with animation showcasing how it works. Both an abstract version, but also maybe some proof and stuff that automatically gets updated ... Really good copy. Do some research on what makes good landing page copy"
   - id: full-dashboard
     what: "C. Full dashboard": a home inbox, a repository page grouped with main's state, a Looks tab of main's pictures, and health numbers (flaky tests, slow checks, scheduled proof)
 
@@ -58,8 +64,6 @@ blocked:
   - tests/ee fails in full parallel runs on main too (comment tests: one_comment_is_created_then_edited, a_closed_pull_request_keeps_its_check_run_but_not_its_comment, runs_opening_at_once_write_one_comment_and_one_check_run)
 
 open:
-  - id: home-cost
-    ask: how the home page finds a person's repositories without up to 150 GitHub calls
   - id: scheduled
     ask: scheduled proof is not shown apart, since a run does not say it was scheduled; worth adding to the proof?
   - id: home-live
@@ -81,4 +85,4 @@ slices:
     status: done
     commit: 811bdbf
 
-next: check in with the result, the two pre-existing blockers and the home cost question
+next: research landing page copy, design pass with the frontend design skill on the home (landing and signed in) and repository pages, then the spread out repository discovery
