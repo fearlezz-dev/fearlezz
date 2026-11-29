@@ -46,7 +46,20 @@ decided:
   - id: full-dashboard
     what: "C. Full dashboard": a home inbox, a repository page grouped with main's state, a Looks tab of main's pictures, and health numbers (flaky tests, slow checks, scheduled proof)
 
+review:
+  - fixed: health left gate runs in (counted split proofs twice); now left out
+  - fixed: health merged a check across platforms; now one row per platform
+  - fixed: looks showed one run's pictures; now each check's newest pictures across runs
+  - fixed: closed state could drift (a new pull request on a closed branch, or a race); now settled from D1 in the room
+  - open: the home page asks GitHub per repository (up to about 150 calls cold) over the host's 30 most active repositories, not the person's own
+
+blocked:
+  - the tests check fails on this machine: record::simulator test runs /usr/bin/perl, which NixOS has not (crates/fearlezz/src/record/simulator.rs:823)
+  - tests/ee fails in full parallel runs on main too (comment tests: one_comment_is_created_then_edited, a_closed_pull_request_keeps_its_check_run_but_not_its_comment, runs_opening_at_once_write_one_comment_and_one_check_run)
+
 open:
+  - id: home-cost
+    ask: how the home page finds a person's repositories without up to 150 GitHub calls
   - id: scheduled
     ask: scheduled proof is not shown apart, since a run does not say it was scheduled; worth adding to the proof?
   - id: home-live
@@ -68,4 +81,4 @@ slices:
     status: done
     commit: 811bdbf
 
-next: run the full proof (fearlezz), a fresh review of the whole change, then check in with the result
+next: check in with the result, the two pre-existing blockers and the home cost question
