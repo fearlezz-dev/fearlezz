@@ -1,8 +1,9 @@
-/* The proof host's pages. What a person reads or acts on sits on surfaces lifted off the page
-   by a soft layered shadow (`--lift`, and `--lift-up` when it answers a pointer) with a faint
-   light along its top edge (`--sheen`), not a hairline box; the page has a soft glow of the
-   accent at its top. Lines inside a surface are translucent, so they read the same on any of
-   them. Pictures sit on a plate a step darker than
+/* The proof host's pages. Soft clouds of colour sit behind the top of every page (`--aurora`),
+   and what a person reads or acts on sits on a panel whose edge is a thin gradient that catches
+   the light (`--glass`), never a shadow. A panel that stands somewhere glows in that colour from
+   its top edge (`--tone`: indigo waits, green passed, red failed), so the gradient always says
+   something. Lines inside a panel are translucent, so they read the same on any of them.
+   Pictures sit on a plate a step darker than
    the page, so their colours are judged true. One accent, indigo, marks what changed and the
    one action that answers it; green says only that something passed and red only that it
    failed or needs change. Everything else is ink and grey, so colour always means something.
@@ -40,10 +41,13 @@
   --now: #e5f4eb;
   --now-mark: #bfe2cc;
   --float: 0 1px 2px rgb(15 18 23 / 0.06), 0 10px 30px rgb(15 18 23 / 0.12);
-  --lift: 0 0 0 1px rgb(15 18 23 / 0.055), 0 1px 2px rgb(15 18 23 / 0.05), 0 8px 24px -10px rgb(15 18 23 / 0.14);
-  --lift-up: 0 0 0 1px rgb(15 18 23 / 0.07), 0 2px 4px rgb(15 18 23 / 0.05), 0 18px 40px -14px rgb(15 18 23 / 0.24);
-  --sheen: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0) 48px);
-  --glow: color-mix(in srgb, var(--accent) 9%, transparent);
+  --glass: linear-gradient(180deg, #ffffff, #fafafd) padding-box,
+    linear-gradient(160deg, rgb(15 18 23 / 0.13), rgb(15 18 23 / 0.05) 45%, color-mix(in srgb, var(--accent) 30%, transparent)) border-box;
+  --glass-hot: linear-gradient(180deg, #ffffff, #fafafd) padding-box,
+    linear-gradient(160deg, color-mix(in srgb, var(--accent) 55%, transparent), rgb(15 18 23 / 0.08) 50%, color-mix(in srgb, var(--accent) 45%, transparent)) border-box;
+  --aurora: radial-gradient(38% 60% at 12% 0%, rgb(110 96 255 / 0.16), transparent 70%),
+    radial-gradient(30% 50% at 55% -10%, rgb(192 76 255 / 0.10), transparent 70%),
+    radial-gradient(34% 55% at 92% 8%, rgb(0 194 168 / 0.11), transparent 70%);
   --card: 16px;
   --ctl: 9px;
   --sans: "Atkinson Hyperlegible Next Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -54,7 +58,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #0d0e12;
+    --page: #0a0b0f;
     --raised: #15171d;
     --sunk: #1d2027;
     --ink: #eceef2;
@@ -78,17 +82,27 @@
     --now: #1b3125;
     --now-mark: #2b5a3e;
     --float: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
-    --lift: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.065), 0 10px 30px -12px rgb(0 0 0 / 0.7);
-    --lift-up: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 1px rgb(255 255 255 / 0.1), 0 20px 44px -14px rgb(0 0 0 / 0.8);
-    --sheen: linear-gradient(180deg, rgb(255 255 255 / 0.035), rgb(255 255 255 / 0) 64px);
-    --glow: color-mix(in srgb, var(--accent) 12%, transparent);
+    --glass: linear-gradient(180deg, #17181f, #121318) padding-box,
+      linear-gradient(160deg, rgb(255 255 255 / 0.17), rgb(255 255 255 / 0.05) 45%, color-mix(in srgb, var(--accent) 40%, transparent)) border-box;
+    --glass-hot: linear-gradient(180deg, #191a22, #13141a) padding-box,
+      linear-gradient(160deg, color-mix(in srgb, var(--accent) 70%, transparent), rgb(255 255 255 / 0.08) 50%, color-mix(in srgb, var(--accent) 55%, transparent)) border-box;
+    --aurora: radial-gradient(38% 60% at 12% 0%, rgb(91 76 255 / 0.30), transparent 70%),
+      radial-gradient(30% 50% at 55% -10%, rgb(192 76 255 / 0.16), transparent 70%),
+      radial-gradient(34% 55% at 92% 8%, rgb(0 194 168 / 0.14), transparent 70%);
   }
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* A panel: the page's surface with an edge of light. */
+.glass { border: 1px solid transparent; background: var(--glass); }
+/* What a panel stands for, as a glow from its top edge and a line of light along it. */
+[data-state="passed"], .is-good { --tone: var(--ok); }
+[data-state="failed"], .is-poor { --tone: var(--bad); }
+[data-state="waits"], [data-state="running"] { --tone: var(--accent); }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: radial-gradient(1200px 480px at 50% -220px, var(--glow), transparent 72%) no-repeat, var(--page); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: absolute; inset: 0 0 auto; z-index: -1; height: 900px; background: var(--aurora); pointer-events: none; }
+body { position: relative; margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; margin: 0; }
 p { margin: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }

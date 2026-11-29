@@ -4,8 +4,9 @@
    runs down the names and the rows line up on one edge. A work's standing is an icon whose
    shape says it as well as its colour; what waits for a person is the only indigo fill, since
    it is the one thing to act on. Motion says what arrived or changed: rows rise in once, in
-   order; a row that changes while the page is open glows; a tab's underline moves to it. Owners'
-   avatars come from GitHub. Classes start with `r-`, apart from the review pages' own. */
+   order; a row that changes while the page is open glows; a tab's underline moves to it. Panels
+   take the page's glass and glow in their standing's colour (`page.css`). Owners' avatars come
+   from GitHub. Classes start with `r-`, apart from the review pages' own. */
 
 .r-page { --gutter: 248px; }
 
@@ -78,13 +79,15 @@
   margin-bottom: 20px;
   padding: 16px 18px;
   border-radius: var(--card);
-  background: var(--raised) var(--sheen);
-  box-shadow: var(--lift);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid transparent;
+  background: var(--glass);
   color: var(--ink);
   text-decoration: none;
-  transition: transform 0.3s var(--out), box-shadow 0.3s var(--out);
+  transition: transform 0.3s var(--out);
 }
-.r-main:hover { transform: translateY(-2px); box-shadow: var(--lift-up); }
+.r-main:hover { transform: translateY(-2px); background: var(--glass-hot); }
 .r-main:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .r-main-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .r-main-word { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
@@ -92,6 +95,28 @@
 .r-main.is-failed .r-main-word { color: var(--bad); }
 .r-main.is-waits .r-main-word, .r-main.is-running .r-main-word { color: var(--accent); }
 .r-main-more { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* A panel that stands somewhere glows in its colour from its top edge, with a line of light. */
+.r-main::before, .r-card a::before, .r-pulse::before,
+.r-main::after, .r-card a::after, .r-pulse::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.r-main::before, .r-card a::before, .r-pulse::before {
+  inset: 0 0 auto;
+  height: 140px;
+  background: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--tone, transparent) 16%, transparent), transparent 75%);
+}
+.r-main::after, .r-card a::after, .r-pulse::after {
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--tone, transparent), transparent);
+}
+.r-card[data-state] a { --tone: inherit; }
+.r-main > *, .r-card a > *, .r-pulse > * { position: relative; }
 
 /* A standing as an icon on a soft disc of its colour. */
 .r-state {
@@ -108,7 +133,7 @@
 .r-state.r-big { width: 38px; height: 38px; }
 .r-state.is-passed { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .r-state.is-failed { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
-.r-state.is-waits { color: var(--on-accent); background: linear-gradient(180deg, color-mix(in srgb, #fff 18%, var(--accent)), var(--accent)); box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent) 60%, transparent); }
+.r-state.is-waits { color: var(--on-accent); background: linear-gradient(160deg, var(--new), var(--accent)); box-shadow: 0 0 14px -2px color-mix(in srgb, var(--accent) 55%, transparent); }
 .r-state.is-running { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .r-state.is-running .icon { animation: r-spin 1s linear infinite; }
 
@@ -176,8 +201,8 @@
   margin: 0;
   padding: 0;
   border-radius: var(--card);
-  background: var(--raised) var(--sheen);
-  box-shadow: var(--lift);
+  border: 1px solid transparent;
+  background: var(--glass);
   overflow: hidden;
 }
 .r-list > li + li { box-shadow: inset 0 1px 0 var(--line); }
@@ -245,7 +270,7 @@
 .r-tag.is-bad { color: var(--bad); }
 .r-tag.is-again { color: var(--again); }
 .r-tag.is-bad::before, .r-tag.is-again::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.r-calm { display: flex; align-items: center; gap: 10px; margin: 0; padding: 18px 20px; border-radius: var(--card); background: color-mix(in srgb, var(--ok) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 16%, transparent); color: var(--quiet); }
+.r-calm { display: flex; align-items: center; gap: 10px; margin: 0; padding: 18px 20px; border-radius: var(--card); background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 10%, transparent), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 16%, transparent); color: var(--quiet); }
 .r-calm .icon { color: var(--ok); }
 .r-quiet { color: var(--faint); }
 .r-bad { color: var(--bad); font-weight: 700; }
@@ -258,13 +283,15 @@
   height: 100%;
   padding: 18px;
   border-radius: var(--card);
-  background: var(--raised) var(--sheen);
-  box-shadow: var(--lift);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid transparent;
+  background: var(--glass);
   color: var(--ink);
   text-decoration: none;
-  transition: transform 0.3s var(--out), box-shadow 0.3s var(--out);
+  transition: transform 0.3s var(--out);
 }
-.r-card a:hover { transform: translateY(-3px); box-shadow: var(--lift-up); }
+.r-card a:hover { transform: translateY(-3px); background: var(--glass-hot); }
 .r-card a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .r-card-name { font-size: 17px; font-weight: 720; }
 .r-card-main { display: flex; align-items: center; gap: 10px; font-size: 14px; }
@@ -301,7 +328,7 @@
 .r-shot-name b { color: var(--ink); font-weight: 700; }
 
 /* The Health tab. */
-.r-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; border-radius: var(--card); background: var(--raised) var(--sheen); box-shadow: var(--lift); overflow: hidden; }
+.r-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; border-radius: var(--card); border: 1px solid transparent; background: var(--glass); overflow: hidden; }
 .r-table th, .r-table td { padding: 14px 20px; text-align: left; vertical-align: middle; font-weight: 400; }
 .r-table thead th { padding-top: 12px; padding-bottom: 12px; font-size: 13px; font-weight: 650; color: var(--faint); background: color-mix(in srgb, var(--sunk) 45%, var(--raised)); }
 .r-table tbody tr > * { box-shadow: inset 0 1px 0 var(--line); }
@@ -313,7 +340,7 @@
 .r-time { display: grid; grid-template-columns: minmax(0, 1fr) 6.5em 8.5em; align-items: center; gap: 12px; }
 .r-time .r-tag { justify-self: start; }
 .r-bar { height: 8px; border-radius: 4px; background: var(--sunk); overflow: hidden; }
-.r-bar > span { display: block; height: 100%; border-radius: 4px; background: var(--accent); animation: r-grow 0.7s var(--out) both; transform-origin: left; }
+.r-bar > span { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--new), var(--accent)); animation: r-grow 0.7s var(--out) both; transform-origin: left; }
 .r-value { min-width: 6.5em; color: var(--ink); font-variant-numeric: tabular-nums; }
 
 
@@ -324,15 +351,17 @@
   gap: 28px;
   margin: 0 0 48px;
   padding: 28px 28px 20px;
+  position: relative;
+  overflow: hidden;
   border-radius: calc(var(--card) + 4px);
-  background: var(--raised) var(--sheen);
-  box-shadow: var(--lift);
+  border: 1px solid transparent;
+  background: var(--glass);
 }
 .r-pulse-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 24px 48px; }
 .r-verdict { display: flex; align-items: flex-end; gap: 16px; margin: 0; }
-.r-verdict-n { font-size: 64px; line-height: 0.9; font-weight: 800; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
-.r-verdict-n.is-good { color: var(--ok); }
-.r-verdict-n.is-poor { color: var(--bad); }
+.r-verdict-n { background: linear-gradient(180deg, var(--ink) 30%, color-mix(in srgb, var(--ink) 55%, transparent)); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 64px; line-height: 0.9; font-weight: 800; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+.r-verdict-n.is-good { background-image: linear-gradient(180deg, var(--ok) 30%, color-mix(in srgb, var(--ok) 50%, transparent)); }
+.r-verdict-n.is-poor { background-image: linear-gradient(180deg, var(--bad) 30%, color-mix(in srgb, var(--bad) 50%, transparent)); }
 .r-verdict-of { display: grid; gap: 2px; padding-bottom: 2px; font-size: 17px; font-weight: 650; line-height: 1.3; }
 .r-verdict-of .r-quiet { font-size: 14px; font-weight: 400; }
 .r-facts { display: grid; grid-template-columns: repeat(3, auto); gap: 0; margin: 0; }
@@ -376,8 +405,10 @@
 .r-runs-bars { list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-end; gap: 3px; height: 180px; border-bottom: 1px solid var(--line-strong); }
 .r-runs-bars li { flex: 1; min-width: 3px; height: 100%; display: flex; }
 .r-runs-bars a { position: relative; flex: 1; display: flex; align-items: flex-end; height: 100%; outline: none; }
-.r-runs-bar { width: 100%; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--ok) 80%, var(--raised)); transform-origin: bottom; transition: background-color 0.15s var(--ease); animation: r-rise 0.7s var(--out) both; animation-delay: calc(var(--i, 0) * 18ms); }
-.r-runs-bars a.is-failed .r-runs-bar { background: color-mix(in srgb, var(--bad) 85%, var(--raised)); }
+.r-runs-bar { width: 100%; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, var(--ok), color-mix(in srgb, var(--ok) 45%, var(--raised))); transform-origin: bottom; transition: background-color 0.15s var(--ease); animation: r-rise 0.7s var(--out) both; animation-delay: calc(var(--i, 0) * 18ms); }
+.r-runs-bars a.is-failed .r-runs-bar { background: linear-gradient(180deg, var(--bad), color-mix(in srgb, var(--bad) 45%, var(--raised))); }
+.r-runs-bars li:last-child .r-runs-bar { box-shadow: 0 0 16px -2px color-mix(in srgb, var(--ok) 70%, transparent); }
+.r-runs-bars li:last-child a.is-failed .r-runs-bar { box-shadow: 0 0 16px -2px color-mix(in srgb, var(--bad) 70%, transparent); }
 .r-runs-bars a:hover .r-runs-bar, .r-runs-bars a:focus-visible .r-runs-bar { background: var(--ok); }
 .r-runs-bars a.is-failed:hover .r-runs-bar, .r-runs-bars a.is-failed:focus-visible .r-runs-bar { background: var(--bad); }
 .r-runs-bars a:focus-visible .r-runs-bar { box-shadow: 0 0 0 2px var(--focus); }
@@ -461,7 +492,16 @@
      details one to a line, then what it asks under a hairline. */
   .r-list { display: grid; gap: 12px; background: none; box-shadow: none; border-radius: 0; overflow: visible; }
   .r-list > li + li { border-top: 0; }
-  .r-list > li, .r-list > li + li { background: var(--raised) var(--sheen); box-shadow: var(--lift); border-radius: var(--card); overflow: hidden; }
+  .r-list > li[data-state]::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 120px;
+    pointer-events: none;
+    background: radial-gradient(70% 100% at 50% 0%, color-mix(in srgb, var(--tone, transparent) 14%, transparent), transparent 75%);
+  }
+  .r-list > li[data-state] > a { position: relative; }
+  .r-list > li, .r-list > li + li { position: relative; border: 1px solid transparent; background: var(--glass); box-shadow: none; border-radius: var(--card); overflow: hidden; }
   .r-row a {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: "icon word ago" "what what what" "asks asks asks";
@@ -479,8 +519,8 @@
     margin: 4px -18px -18px;
     padding: 14px 44px 14px 18px;
     position: relative;
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 14%, transparent);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 4%, transparent));
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .r-row .r-asks::after {
     content: "";

@@ -28,6 +28,7 @@
 
 /* The hero: what it does, then the stage that shows it. */
 .l-hero {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   gap: 56px;
@@ -337,6 +338,39 @@
   clip-path: inset(0 -100vmax);
 }
 .l-band-head p { color: var(--term-dim); }
+/* Light behind the stage and in the band: clouds of the accent, violet and teal, drifting. */
+.l-hero::before, .l-band::before, .l-start::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.l-hero::before {
+  inset: -160px -20vw -80px 20%;
+  background:
+    radial-gradient(closest-side, rgb(110 96 255 / 0.32), transparent) 10% 20% / 55% 70% no-repeat,
+    radial-gradient(closest-side, rgb(192 76 255 / 0.20), transparent) 70% 0% / 45% 55% no-repeat,
+    radial-gradient(closest-side, rgb(0 194 168 / 0.20), transparent) 55% 100% / 50% 60% no-repeat;
+}
+.l-band { isolation: isolate; }
+.l-band::before {
+  inset: 0 -50vw;
+  background:
+    radial-gradient(30% 22% at 20% 8%, rgb(110 96 255 / 0.30), transparent 70%),
+    radial-gradient(28% 20% at 85% 45%, rgb(192 76 255 / 0.16), transparent 70%),
+    radial-gradient(30% 22% at 25% 90%, rgb(0 194 168 / 0.14), transparent 70%);
+}
+.l-start { position: relative; isolation: isolate; overflow: hidden; }
+.l-start::before {
+  inset: 0;
+  background:
+    radial-gradient(45% 80% at 100% 0%, rgb(110 96 255 / 0.45), transparent 70%),
+    radial-gradient(40% 70% at 70% 120%, rgb(0 194 168 / 0.25), transparent 70%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .l-hero::before { animation: l-drift 18s ease-in-out infinite alternate; }
+}
+@keyframes l-drift { to { transform: translate(-4%, 3%) scale(1.06); } }
 .l-feature {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
@@ -476,7 +510,7 @@
 /* The rules, as the agent meets them: its claim, Fearlezz's answer, the rule. Each row plays
    once as it comes into sight: the claim is said, the answer types, the stamp lands. */
 .l-rules { display: flex; flex-direction: column; gap: 40px; }
-.l-tries { list-style: none; margin: 0; padding: 8px 32px; border-radius: calc(var(--card) + 8px); background: var(--raised) var(--sheen); box-shadow: var(--lift); }
+.l-tries { list-style: none; margin: 0; padding: 8px 32px; border-radius: calc(var(--card) + 8px); border: 1px solid transparent; background: var(--glass); }
 .l-try {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1fr);
