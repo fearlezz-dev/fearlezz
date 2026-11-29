@@ -103,6 +103,10 @@
 html { -webkit-text-size-adjust: 100%; }
 body::before { content: ""; position: absolute; inset: 0 0 auto; z-index: -1; height: 900px; background: var(--aurora); pointer-events: none; }
 body { position: relative; margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+/* What reaches past the window's sides (clouds, a full width band) is cut at the window, never
+   scrolled to. On the app's own element, since the body's overflow passes to the window as hidden,
+   which still widens what scrolls. */
+#app { overflow-x: clip; }
 h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; margin: 0; }
 p { margin: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }

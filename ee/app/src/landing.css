@@ -8,9 +8,9 @@
    motion shows every one where it ends, and the page reads the same. */
 
 .l-page {
-  /* The clouds and the band reach past the page's sides; they never widen what scrolls. */
-  overflow-x: clip;
   --term: #0f1217;
+  /* The band between the hero and the rules: the terminal's dark in light, a step above the page in dark. */
+  --band: var(--term);
   --term-line: #262a33;
   --term-ink: #e6e8ec;
   --term-dim: #8b93a1;
@@ -25,7 +25,7 @@
   padding-bottom: 32px;
 }
 @media (prefers-color-scheme: dark) {
-  .l-page { --term: #050608; --term-line: #22252d; --panel: #101218; }
+  .l-page { --term: #050608; --term-line: #22252d; --panel: #101218; --band: #14161d; }
 }
 
 /* The hero: what it does, then the stage that shows it. */
@@ -334,9 +334,9 @@
   flex-direction: column;
   gap: 88px;
   padding: 104px 0;
-  background: var(--term);
+  background: var(--band);
   color: var(--term-ink);
-  box-shadow: 0 0 0 100vmax var(--term);
+  box-shadow: 0 0 0 100vmax var(--band);
   clip-path: inset(0 -100vmax);
 }
 .l-band-head p { color: var(--term-dim); }
