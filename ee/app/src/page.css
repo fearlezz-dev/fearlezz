@@ -162,12 +162,12 @@ a.meta-item:hover .icon { color: var(--accent); }
 .standing {
   --c: var(--ink); position: relative; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center;
   gap: 4px 12px; margin-top: 10px; padding: 14px 18px 14px 14px; border-radius: var(--card);
-  background: color-mix(in srgb, var(--c) 7%, var(--raised)); border: 1px solid color-mix(in srgb, var(--c) 24%, var(--line));
-  transition: background-color 0.4s, border-color 0.4s;
+  --tone: var(--c); border: 1px solid transparent; background: var(--glass);
 }
 .standing-icon {
   display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; flex: none;
-  background: var(--c); color: var(--on-accent); transition: background-color 0.4s;
+  background: linear-gradient(160deg, color-mix(in srgb, #fff 22%, var(--c)), var(--c)); color: var(--on-accent);
+  box-shadow: 0 0 16px -3px color-mix(in srgb, var(--c) 60%, transparent); transition: background-color 0.4s;
 }
 .standing .pill { font-weight: 750; font-size: 1.08rem; color: var(--c); letter-spacing: -0.01em; }
 .standing .detail { color: var(--ink); }
@@ -189,7 +189,7 @@ a.meta-item:hover .icon { color: var(--accent); }
 }
 .btn:hover:not(:disabled) { border-color: var(--faint); }
 .btn:active:not(:disabled) { transform: scale(0.97); }
-.btn.ok { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.ok { background: linear-gradient(180deg, color-mix(in srgb, #fff 14%, var(--accent)), var(--accent)); border-color: transparent; color: var(--on-accent); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2); }
 .btn.ok:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); border-color: transparent; }
 .btn.ok .icon { display: none; }
 .btn.ok[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
@@ -220,9 +220,9 @@ a.meta-item:hover .icon { color: var(--accent); }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--bad); margin: 0; }
 .tag.unproven {
-  font-size: 0.75rem; font-weight: 700; padding: 0 7px; border-radius: 99px; color: var(--timing);
-  border: 1px dashed currentColor; background: none; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 700; color: var(--timing); white-space: nowrap;
 }
+.tag.unproven::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px dashed currentColor; }
 
 /* Marks: a tick says looks right, a cross needs change. */
 .said { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; }
@@ -239,10 +239,19 @@ a.meta-item:hover .icon { color: var(--accent); }
 }
 .needs::after { transform: rotate(-45deg); }
 
-/* Surfaces: a white card with a hairline edge for each thing a person reads or acts on. */
+/* Surfaces: a panel with an edge of light for each thing a person reads or acts on; a failed
+   check's glows red from its top edge, as every panel that stands somewhere does. */
 .failure, .weakenings, section.pictures, .run[data-shown="true"] {
-  background: var(--raised); border: 1px solid var(--line); border-radius: var(--card);
+  border: 1px solid transparent; background: var(--glass); border-radius: var(--card);
 }
+.failure { --tone: var(--bad); }
+.failure, .standing { position: relative; overflow: hidden; isolation: isolate; }
+.failure::before, .standing::before, .failure::after, .standing::after { content: ""; position: absolute; z-index: -1; pointer-events: none; }
+.failure::before, .standing::before {
+  inset: 0 0 auto; height: 140px;
+  background: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--tone) 16%, transparent), transparent 75%);
+}
+.failure::after, .standing::after { top: 0; left: 12%; right: 12%; height: 1px; background: linear-gradient(90deg, transparent, var(--tone), transparent); }
 
 /* What the change weakens: one row a part, the change itself on request. */
 .weakenings { padding: 16px 18px; }
@@ -942,10 +951,9 @@ kbd {
 .reach-mini b.note { background: var(--bad); box-shadow: none; }
 .reach-mini b.lit { background: var(--ok); box-shadow: none; }
 .reach-mini b.here { outline: 1px solid var(--ink); outline-offset: 0.5px; }
-.reach-tally { margin: 0; display: flex; flex-wrap: wrap; gap: 5px; font-size: 0.8rem; }
-.reach-tally span { padding: 3px 9px; border-radius: 999px; background: var(--sunk); }
-.reach-tally .reach-marks { background: color-mix(in srgb, var(--ok) 18%, var(--sunk)); color: var(--ok); font-weight: 650; }
-.reach-tally .reach-notes { background: color-mix(in srgb, var(--bad) 14%, var(--sunk)); color: var(--bad); font-weight: 650; }
+.reach-tally { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; }
+.reach-tally .reach-marks { color: var(--ok); font-weight: 650; }
+.reach-tally .reach-notes { color: var(--bad); font-weight: 650; }
 .reach-tally .reach-none { color: var(--quiet); }
 /* Looks right at the bottom right, where the eye ends on the board. */
 .reach-side .btn { align-self: flex-end; margin-top: auto; }
