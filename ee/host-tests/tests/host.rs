@@ -594,6 +594,10 @@ fn main() {
             repository::a_private_repository_page_needs_a_reader,
         ),
         (
+            "the_repository_page_names_its_default_branch_and_closed_pull_requests",
+            repository::the_repository_page_names_its_default_branch_and_closed_pull_requests,
+        ),
+        (
             "a_live_page_of_a_private_repository_ends_with_its_access",
             repository::a_live_page_of_a_private_repository_ends_with_its_access,
         ),

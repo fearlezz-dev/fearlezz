@@ -184,6 +184,10 @@ pub struct Work {
     /// Its pull request, once a run named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull: Option<Pull>,
+    /// Whether its pull request is closed or merged: no review is asked of it any more, and its
+    /// repository's page folds it away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 /// Whether a run still runs.
@@ -344,6 +348,11 @@ pub enum WorkChange {
     Edited {
         /// The notes as they are now.
         notes: Vec<Note>,
+    },
+    /// Its pull request was closed or merged, or opened again.
+    Closed {
+        /// Whether it is closed now.
+        closed: bool,
     },
     /// Where review of the newest head stands now.
     Review {
@@ -519,6 +528,9 @@ pub enum Listing {
     Snapshot {
         /// `owner/name` as GitHub spells it.
         repository: String,
+        /// Its default branch, whose work the page shows apart; none when the host cannot tell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        main: Option<String>,
         /// Its works, newest activity first.
         works: Vec<Listed>,
     },

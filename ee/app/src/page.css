@@ -635,8 +635,34 @@ kbd {
 .share-list { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 2px; }
 .share-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.87rem; }
 
-/* The repository page: one card, a row a work, separated by hairlines. */
-.repository .hero .meta { font-size: 0.93rem; }
+/* The repository page: the default branch on one line, then a card a group, a row a work. */
+.main-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: -12px 0 28px;
+  width: fit-content; padding: 8px 14px; border-radius: 99px; text-decoration: none;
+  background: var(--raised); border: 1px solid var(--line); transition: border-color 0.15s;
+}
+.main-line:hover { border-color: var(--line-strong); }
+.main-line .branch { font: 600 0.9rem var(--mono); }
+.main-line .word { font-weight: 700; font-size: 0.92rem; }
+.main-line .word.failed { color: var(--bad); }
+.main-line .word.passed { color: var(--ok); }
+.main-line .word.waits, .main-line .word.running { color: var(--changed); }
+.main-line .word.cancelled, .main-line .word.none { color: var(--quiet); }
+.main-line .dot.waits { background: var(--accent); }
+.main-line .dot.cancelled, .main-line .dot.none { background: var(--gone); }
+.main-line .ago { color: var(--faint); font-size: 0.82rem; }
+.works-group { display: grid; gap: 10px; margin: 0 0 28px; }
+.works-group h2 { display: inline-flex; align-items: baseline; gap: 8px; font-size: 1rem; font-weight: 700; }
+.works-group h2 .count { color: var(--faint); font-weight: 600; font-size: 0.88rem; }
+details.works-group > summary { cursor: pointer; list-style: none; width: fit-content; }
+details.works-group > summary::-webkit-details-marker { display: none; }
+details.works-group > summary::marker { content: ""; }
+details.works-group > summary h2::before {
+  content: ""; width: 7px; height: 7px; margin-right: 2px; border: solid var(--faint);
+  border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(-45deg); transition: transform 0.15s;
+}
+details.works-group[open] > summary h2::before { transform: translateY(-4px) rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { details.works-group > summary h2::before { transition: none; } }
 .works { list-style: none; margin: 0; padding: 0; overflow: hidden; }
 .work-row + .work-row { border-top: 1px solid var(--line); }
 .work-row a {

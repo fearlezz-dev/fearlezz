@@ -15,6 +15,7 @@ fn listed(
             repository: "owner/repo".into(),
             branch: "a".into(),
             pull: None,
+            closed: false,
         },
         path: "/owner/repo/work/a".into(),
         seq: 1,

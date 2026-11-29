@@ -317,10 +317,12 @@ impl WorkRoom {
                 Some(snapshot) => Some(serde_json::to_string(&Live::Snapshot(snapshot))?),
                 None => None,
             },
-            "repo" => match repository::listing(&db, name).await? {
-                Some(listing) => Some(serde_json::to_string(&listing)?),
-                None => None,
-            },
+            "repo" => {
+                match repository::listing(&self.env, &Config::from(&self.env)?, name).await? {
+                    Some(listing) => Some(serde_json::to_string(&listing)?),
+                    None => None,
+                }
+            }
             _ => None,
         })
     }

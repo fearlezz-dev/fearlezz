@@ -4,7 +4,8 @@
 //!
 //! - `pull_request` (opened, synchronize, reopened): the pull request's head becomes its work's
 //!   head, so its check run says it waits for CI; closed: the app no longer comments on it and
-//!   only finishes the head's check run (`review::publish`). A pull request from a fork is
+//!   only finishes the head's check run (`review::publish`). Its work's pages hear that it closed
+//!   or opened again. A pull request from a fork is
 //!   passed over: its CI gets no OIDC token, so no hosted run comes.
 //! - `workflow_job`: what `jobs.rs` says, a queued job waiting on the page and a completed one
 //!   closing the run that never said done. A local run has no job; `api::close_silent` closes
@@ -14,7 +15,7 @@
 //!   plan made that opened no run never will, and a head no run of reached the host ended
 //!   without its proof. The review names what to run again; a person or an agent runs it.
 
-use fearlezz_proof::events::Source;
+use fearlezz_proof::events::{Source, WorkChange};
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
 use worker::{Env, Request, Response};
@@ -136,9 +137,14 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
             .bind(&[repo.as_str().into(), number])?
             .run()
             .await?;
-            Ok(())
+            told_closed(env, &repo, pull.number).await
         }
         "opened" | "synchronize" | "reopened" => {
+            let was_closed: Option<f64> = db
+                .prepare("SELECT closed FROM pulls WHERE repo = ?1 AND number = ?2")
+                .bind(&[repo.as_str().into(), number.clone()])?
+                .first(Some("closed"))
+                .await?;
             db.prepare(
                 "INSERT INTO pulls (repo, number) VALUES (?1, ?2) ON CONFLICT (repo, number) DO UPDATE SET closed = 0",
             )
@@ -166,9 +172,11 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
                 .await?;
             match id {
                 Some(id) => {
+                    // A pull request opened again tells its pages so, with the review.
+                    let reopened = was_closed.is_some_and(|c| c != 0.0);
                     let write = Write {
                         statements: Vec::new(),
-                        event: None,
+                        event: reopened.then(|| Event::work(WorkChange::Closed { closed: false })),
                         derive: Derive::Review,
                     };
                     room::write(env, &id, &write).await
@@ -178,6 +186,25 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// Tells the pages of the work of pull request `number` of `repo` that it closed.
+async fn told_closed(env: &Env, repo: &str, number: u64) -> worker::Result<()> {
+    let db = env.d1("DB")?;
+    let id: Option<String> = db
+        .prepare("SELECT id FROM works WHERE repo = ?1 AND pull = ?2 ORDER BY rowid DESC")
+        .bind(&[repo.into(), (number as f64).into()])?
+        .first(Some("id"))
+        .await?;
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let write = Write {
+        statements: Vec::new(),
+        event: Some(Event::work(WorkChange::Closed { closed: true })),
+        derive: Derive::No,
+    };
+    room::write(env, &id, &write).await
 }
 
 async fn workflow_job(env: &Env, event: JobEvent) -> worker::Result<()> {

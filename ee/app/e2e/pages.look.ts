@@ -43,6 +43,15 @@ for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
   });
 }
 
+// Closed pull requests are folded away until asked for.
+test("repository page: closed unfolded", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
+  await expect(page.locator('[data-group="closed"] .work-row').first()).toBeHidden();
+  await page.getByText("Closed").click();
+  await expect(page.locator('[data-group="closed"] .work-row')).toHaveCount(2);
+  await stills(page, "repository/closed-unfolded");
+});
+
 // A swatch sits on its viewport's line, a film's too (whose play mark once took the margin of
 // the film clock's class).
 test("every swatch sits centred on its viewport's line", async ({ page }) => {

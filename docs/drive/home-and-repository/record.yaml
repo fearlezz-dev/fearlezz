@@ -1,0 +1,33 @@
+# docs/drive/home-and-repository/record.yaml: the working state of one piece of work.
+goal: >
+  Improve the host's pages beyond review: "the page for a repo and the home page (which doesn't
+  exist) neither have tests or straight up don't exist." Drive what users want to quickly see and
+  do there, and what information and actions we expect them to take.
+
+found:
+  - the repository page exists (ee/app/src/RepositoryPage.tsx, ee/host/src/repository.rs): one live list of works, newest activity first, each with a dot, a word and what waits
+  - its tests are thin: two stills (ee/app/e2e/pages.look.ts:39, states works and empty) and two host tests (ee/host-tests/tests/host/repository.rs:25, :119)
+  - "/" has no route (ee/host/src/lib.rs:73): it answers 404
+  - closed pull requests are known (pulls.closed, ee/host/src/webhook.rs:132) but the listing never hides them; merged is not told apart
+  - the default branch's push runs are a work like any other branch, so the repository page can show the main line's state without new data
+  - showcase addresses already serve the newest picture of the default branch (ee/host/src/showcase.rs)
+
+pieces:
+  - id: home
+    status: figuring-out
+    open: what a person sees at "/" signed out and signed in
+    tries: []
+  - id: repository-page
+    status: figuring-out
+    open: what the page leads with, which works it shows, and what a person does there
+    tries: []
+
+decided:
+  - id: full-dashboard
+    what: "C. Full dashboard": a home inbox, a repository page grouped with main's state, a Looks tab of main's pictures, and health numbers (flaky tests, slow checks, scheduled proof)
+
+open: []
+
+slices: []
+
+next: read the page test harness, then build slice 1 (repository page grouped, main's state, closed folded) with failing stills and host tests first

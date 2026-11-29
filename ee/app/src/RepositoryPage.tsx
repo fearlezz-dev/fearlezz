@@ -1,5 +1,6 @@
-// A repository's page: every work of it, newest activity first, each with where its newest run
-// stands and what waits on it, live. Each row leads to the work's page.
+// A repository's page: where its default branch stands, then every other work grouped by what
+// it asks of a person (waits for a look, failing, running, passed, closed and folded), newest
+// activity first in each, live. Each row leads to the work's page.
 
 import { For, Match, Show, Switch, createSignal, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
@@ -8,7 +9,15 @@ import { Icon } from "./icons";
 import { TopBar } from "./Shell";
 import { type Status, connect } from "./live";
 import type { Listed } from "./proof";
-import { ListingFeed, type Works } from "./repository";
+import { type GroupKind, ListingFeed, type Works, sections } from "./repository";
+
+const HEADINGS: Record<GroupKind, string> = {
+  waits: "Waits for a look",
+  failing: "Failing",
+  running: "Running",
+  passed: "Passed",
+  closed: "Closed",
+};
 
 export function RepositoryPage(props: { repository: string }) {
   const [status, setStatus] = createSignal<Status["kind"]>("connecting");
@@ -30,18 +39,12 @@ export function RepositoryPage(props: { repository: string }) {
     clearInterval(tick);
   });
   document.title = `${props.repository} · Fearlezz`;
-  const count = () => list.state?.works.length ?? 0;
   return (
     <>
       <TopBar crumbs={[{ label: list.state?.repository ?? props.repository }]} status={status()} />
       <main class="repository">
         <header class="hero">
           <h1>{list.state?.repository ?? props.repository}</h1>
-          <Show when={list.state}>
-            <p class="meta">
-              {count()} {count() === 1 ? "work" : "works"}
-            </p>
-          </Show>
         </header>
         <Switch>
           <Match when={status() === "gone"}>
@@ -57,11 +60,46 @@ export function RepositoryPage(props: { repository: string }) {
             </div>
           </Match>
           <Match when={list.state}>
-            {(state) => (
-              <ol class="works" aria-label="Works, newest activity first">
-                <For each={state().works}>{(listed) => <Row listed={listed} now={now()} />}</For>
-              </ol>
-            )}
+            {(state) => {
+              const laid = () => sections(state());
+              return (
+                <>
+                  <Show when={laid().main}>{(main) => <Main listed={main()} now={now()} />}</Show>
+                  <For each={laid().groups}>
+                    {(group) => {
+                      const rows = () => (
+                        <ol class="works" aria-label={HEADINGS[group.kind]}>
+                          <For each={group.works}>{(listed) => <Row listed={listed} now={now()} />}</For>
+                        </ol>
+                      );
+                      const heading = () => (
+                        <>
+                          {HEADINGS[group.kind]} <span class="count">{group.works.length}</span>
+                        </>
+                      );
+                      return (
+                        <Show
+                          when={group.kind === "closed"}
+                          fallback={
+                            <section class="works-group" data-group={group.kind}>
+                              <h2>{heading()}</h2>
+                              {rows()}
+                            </section>
+                          }
+                        >
+                          <details class="works-group" data-group={group.kind}>
+                            <summary>
+                              <h2>{heading()}</h2>
+                            </summary>
+                            {rows()}
+                          </details>
+                        </Show>
+                      );
+                    }}
+                  </For>
+                </>
+              );
+            }}
           </Match>
           <Match when={true}>
             <div class="placeholder" aria-busy="true" aria-label="Connecting">
@@ -71,6 +109,23 @@ export function RepositoryPage(props: { repository: string }) {
         </Switch>
       </main>
     </>
+  );
+}
+
+/** Where the default branch stands: one line under the repository's name, leading to its page. */
+function Main(props: { listed: Listed; now: number }) {
+  const standing = () => props.listed.standing;
+  return (
+    <a class="main-line" href={props.listed.path} data-main data-state={standing()}>
+      <span class={`dot ${standing()}`} role="img" aria-label={props.listed.word} />
+      <span class="branch">{props.listed.work.branch}</span>
+      <span class={`word ${standing()}`}>{props.listed.word}</span>
+      <Show when={props.listed.latest && props.listed.latest.failed > 0}>
+        <span class="wait bad">{props.listed.latest!.failed} failed</span>
+      </Show>
+      <For each={props.listed.waits}>{(w) => <span class="wait">{w}</span>}</For>
+      <span class="ago">{ago(props.now - props.listed.active)}</span>
+    </a>
   );
 }
 

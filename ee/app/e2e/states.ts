@@ -561,7 +561,9 @@ export const REPOSITORY_STATES: Record<string, World> = {
     live: {
       kind: "snapshot",
       repository: REPOSITORY,
+      main: "main",
       works: [
+        listed(0, "main", null),
         listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
         listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
           latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 1 },
@@ -576,6 +578,8 @@ export const REPOSITORY_STATES: Record<string, World> = {
         listed(7, "docs/roadmap", "docs: what comes next", {
           latest: { head: HEAD, source: ci("linux", 1207), state: "cancelled", failed: 0 },
         }),
+        listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
+        listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
       ],
     },
   },

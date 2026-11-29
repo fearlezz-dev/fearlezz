@@ -29,6 +29,10 @@ export type Listing = { "kind": "snapshot",
  */
 repository: string, 
 /**
+ * Its default branch, whose work the page shows apart; none when the host cannot tell.
+ */
+main?: string | null, 
+/**
  * Its works, newest activity first.
  */
 works: Array<Listed>, } | { "kind": "work" } & Listed;
@@ -200,7 +204,11 @@ key: string, } | { "kind": "edited",
 /**
  * The notes as they are now.
  */
-notes: Array<Note>, } | { "kind": "review", 
+notes: Array<Note>, } | { "kind": "closed", 
+/**
+ * Whether it is closed now.
+ */
+closed: boolean, } | { "kind": "review", 
 /**
  * The review, none while the work has no head.
  */
@@ -566,7 +574,12 @@ branch: string,
 /**
  * Its pull request, once a run named one.
  */
-pull?: Pull | null, };
+pull?: Pull | null, 
+/**
+ * Whether its pull request is closed or merged: no review is asked of it any more, and its
+ * repository's page folds it away.
+ */
+closed?: boolean, };
 
 export type Pull = { 
 /**

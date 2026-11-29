@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
 import { placeOf, sharedBy } from "./place";
 import type { Listed } from "./proof";
-import { ListingFeed, upsert } from "./repository";
+import { ListingFeed, sections, upsert } from "./repository";
 import { maySignIn, onlyViews } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
@@ -27,6 +27,35 @@ describe("the repository page", () => {
     expect(upsert(moved, listed("a", 6, 40))).toBe(moved);
     const added = upsert(moved, listed("c", 1, 25));
     expect(added.works.map((w) => w.work.branch)).toEqual(["a", "c", "b"]);
+  });
+
+  test("works group by what they ask of a person, the default branch apart and closed ones last", () => {
+    const works = [
+      listed("main", 1, 90, { standing: "passed" }),
+      listed("run", 2, 80, { standing: "running" }),
+      listed("look", 3, 70, { standing: "waits" }),
+      listed("red", 4, 60, { standing: "failed" }),
+      listed("stop", 5, 50, { standing: "cancelled" }),
+      listed("green", 6, 40, { standing: "passed" }),
+      listed("new", 7, 30, { standing: "none" }),
+      listed("gone", 8, 20, { standing: "waits", work: { repository: "owner/repo", branch: "gone", closed: true } }),
+    ];
+    const s = sections({ repository: "owner/repo", main: "main", works });
+    expect(s.main?.work.branch).toBe("main");
+    expect(s.groups.map((g) => [g.kind, g.works.map((w) => w.work.branch)])).toEqual([
+      ["waits", ["look"]],
+      ["failing", ["red", "stop"]],
+      ["running", ["run"]],
+      ["passed", ["green", "new"]],
+      ["closed", ["gone"]],
+    ]);
+    // Without a default branch it lists with the others; an empty group is left out.
+    const plain = sections({ repository: "owner/repo", works: [works[0]!, works[1]!] });
+    expect(plain.main).toBeUndefined();
+    expect(plain.groups.map((g) => [g.kind, g.works.length])).toEqual([
+      ["running", 1],
+      ["passed", 1],
+    ]);
   });
 
   test("a work that changes before the listing arrives is kept until it comes", () => {

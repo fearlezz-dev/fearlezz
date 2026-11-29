@@ -17,11 +17,12 @@ use crate::work::{self, WorkRow};
 use crate::{Answer, Config, Refusal, not_found, pages, repo_key, room};
 
 /// Every column a listed work is read from; a `WHERE` on `w` follows.
-const LISTED: &str = "SELECT w.id, w.repo, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.seq, w.review, \
+const LISTED: &str = "SELECT w.id, COALESCE(p.closed, 0) AS closed, w.repo, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.seq, w.review, \
      COALESCE(w.active, 0) AS active, r.head AS run_head, r.source AS run_source, r.state AS run_state, \
      (SELECT COUNT(*) FROM checks c WHERE c.run = r.id AND json_extract(c.entry, '$.outcome') = 'failed') AS failed, \
      (SELECT COUNT(*) FROM notes n WHERE n.work = w.id AND n.state = 'open') AS notes \
-     FROM works w LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE work = w.id ORDER BY opened DESC, rowid DESC LIMIT 1)";
+     FROM works w LEFT JOIN pulls p ON p.repo = w.repo AND p.number = w.pull \
+     LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE work = w.id ORDER BY opened DESC, rowid DESC LIMIT 1)";
 
 #[derive(Deserialize)]
 struct Row {
@@ -76,9 +77,10 @@ impl Row {
     }
 }
 
-/// Every work of the repository `repo` (lowercased), newest activity first; none when the host
-/// holds no work of it.
-pub async fn listing(db: &D1Database, repo: &str) -> worker::Result<Option<Listing>> {
+/// Every work of the repository `repo` (lowercased), newest activity first, with its default
+/// branch when GitHub says it; none when the host holds no work of it.
+pub async fn listing(env: &Env, config: &Config, repo: &str) -> worker::Result<Option<Listing>> {
+    let db = env.d1("DB")?;
     let works = db
         .prepare(format!(
             "{LISTED} WHERE w.repo = ?1 ORDER BY w.active DESC, w.rowid DESC"
@@ -93,7 +95,17 @@ pub async fn listing(db: &D1Database, repo: &str) -> worker::Result<Option<Listi
     let Some(repository) = works.first().map(|w| w.work.repository.clone()) else {
         return Ok(None);
     };
-    Ok(Some(Listing::Snapshot { repository, works }))
+    // Without the app GitHub says nothing, and the page lists the default branch's work with
+    // the others.
+    let main = access::showcase_branch(env, config, repo)
+        .await
+        .ok()
+        .flatten();
+    Ok(Some(Listing::Snapshot {
+        repository,
+        main,
+        works,
+    }))
 }
 
 /// Sends the work `work` as it now stands to the open pages of its repository. Like every
@@ -148,7 +160,7 @@ pub async fn live(req: &Request, env: &Env, config: &Config, owner: &str, name: 
         })?;
     let db = env.d1("DB")?;
     if !pages::upgrades(req)? {
-        let listing = listing(&db, &repo).await?.ok_or_else(not_found)?;
+        let listing = listing(env, config, &repo).await?.ok_or_else(not_found)?;
         let headers = Headers::new();
         headers.set("Cache-Control", "no-store")?;
         return Ok(Response::from_json(&listing)?.with_headers(headers));

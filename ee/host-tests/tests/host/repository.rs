@@ -236,3 +236,68 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
         }
     }
 }
+
+/// The `pull_request` webhook of `action` for pull request `number` of `owner/listing`.
+fn listing_pull(action: &str, number: u64, branch: &str, head: &str) -> Value {
+    json!({
+        "action": action,
+        "number": number,
+        "pull_request": {
+            "number": number,
+            "title": format!("Pull request {number}"),
+            "html_url": format!("https://github.com/owner/listing/pull/{number}"),
+            "head": {"sha": head, "ref": branch, "repo": {"full_name": "owner/listing"}},
+            "base": {"ref": "main", "repo": {"full_name": "owner/listing"}},
+        },
+        "repository": {"full_name": "owner/listing"},
+        "installation": {"id": 9},
+    })
+}
+
+pub fn the_repository_page_names_its_default_branch_and_closed_pull_requests() {
+    Job::push("owner/listing", "main").open(&["tests"]);
+    let head = commit("l402");
+    let job = Job::pull("owner/listing", 402, "list/closing").at(&head, 402);
+    job.open(&["tests"]);
+    let reader = sign_in("reader-code", "/");
+
+    let before = listing(&reader);
+    assert_eq!(before["main"], "main", "{before:#}");
+    let open = listed(&before, "/owner/listing/pull/402");
+    assert!(open["work"].get("closed").is_none(), "{open:#}");
+
+    let answer = webhook(
+        "pull_request",
+        &listing_pull("closed", 402, "list/closing", &head),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    // The webhook's work ends after its answer.
+    let pull = eventually(|| {
+        let all = listing(&reader);
+        let pull = listed(&all, "/owner/listing/pull/402").clone();
+        (pull["work"]["closed"] == true)
+            .then_some(pull)
+            .ok_or(format!("{all:#}"))
+    });
+    assert!(
+        pull["seq"].as_u64() > open["seq"].as_u64(),
+        "the close is an event of the work"
+    );
+    let page = live("/owner/listing/pull/402", &[("Cookie", &reader)]);
+    assert_eq!(page.json()["work"]["closed"], true, "{}", page.text());
+
+    let answer = webhook(
+        "pull_request",
+        &listing_pull("reopened", 402, "list/closing", &head),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    eventually(|| {
+        let all = listing(&reader);
+        let pull = listed(&all, "/owner/listing/pull/402");
+        pull["work"]
+            .get("closed")
+            .is_none()
+            .then_some(())
+            .ok_or(format!("{all:#}"))
+    });
+}
