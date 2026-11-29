@@ -19,12 +19,12 @@ use crate::{Answer, Config, Refusal, pages, session};
 const REPOSITORIES: u32 = 30;
 
 /// The home page: the app, for anyone.
-pub async fn page(env: &Env, config: &Config) -> Answer {
+pub(crate) async fn page(env: &Env, config: &Config) -> Answer {
     pages::app(env, config, &Headers::new()).await
 }
 
 /// What the home page shows the person whose session the request holds; `401` without one.
-pub async fn data(req: &Request, env: &Env, config: &Config) -> Answer {
+pub(crate) async fn data(req: &Request, env: &Env, config: &Config) -> Answer {
     let person = session::read(req, env)
         .await?
         .ok_or_else(|| Refusal::new(401, "sign in to see what waits for you"))?;

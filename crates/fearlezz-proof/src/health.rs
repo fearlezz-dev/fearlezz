@@ -19,12 +19,16 @@ pub struct Health {
     pub flaky: Vec<FlakyTest>,
 }
 
-/// One check over the runs it ran in; a pass reused from an earlier run does not count.
+/// One check on one platform over the runs it ran in; a pass reused from an earlier run does
+/// not count.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CheckHealth {
     /// Its id.
     pub id: String,
+    /// The platform it ran on, in a project that names platforms: each times apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     /// How many times it ran.
     pub ran: u32,
     /// How many of those it failed.
@@ -56,14 +60,16 @@ impl Health {
     /// entries, newest first.
     #[must_use]
     pub fn of(runs: &[(f64, Vec<Check>)]) -> Health {
-        let mut checks: BTreeMap<&str, (u32, Vec<f64>)> = BTreeMap::new();
+        let mut checks: BTreeMap<(&str, Option<&str>), (u32, Vec<f64>)> = BTreeMap::new();
         let mut flaky: BTreeMap<(&str, &str), FlakyTest> = BTreeMap::new();
         for (opened, entries) in runs {
             for check in entries
                 .iter()
                 .filter(|c| c.reused.is_none() && c.outcome != Ran::NotRun)
             {
-                let (failed, times) = checks.entry(&check.id).or_default();
+                let (failed, times) = checks
+                    .entry((&check.id, check.platform.as_deref()))
+                    .or_default();
                 *failed += u32::from(check.outcome == Ran::Failed);
                 times.push(check.seconds);
                 for case in check.cases.iter().filter(|c| c.flaky) {
@@ -82,12 +88,13 @@ impl Health {
         }
         let mut checks: Vec<CheckHealth> = checks
             .into_iter()
-            .map(|(id, (failed, times))| {
+            .map(|((id, platform), (failed, times))| {
                 let newest = times.first().copied().unwrap_or_default();
                 let mut sorted = times.clone();
                 sorted.sort_by(f64::total_cmp);
                 CheckHealth {
                     id: id.to_owned(),
+                    platform: platform.map(str::to_owned),
                     ran: u32::try_from(times.len()).unwrap_or(u32::MAX),
                     failed,
                     median: sorted.get(sorted.len() / 2).copied().unwrap_or_default(),
@@ -96,7 +103,12 @@ impl Health {
                 }
             })
             .collect();
-        checks.sort_by(|a, b| b.median.total_cmp(&a.median).then_with(|| a.id.cmp(&b.id)));
+        checks.sort_by(|a, b| {
+            b.median
+                .total_cmp(&a.median)
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.platform.cmp(&b.platform))
+        });
         let mut flaky: Vec<FlakyTest> = flaky.into_values().collect();
         flaky.sort_by(|a, b| {
             b.times

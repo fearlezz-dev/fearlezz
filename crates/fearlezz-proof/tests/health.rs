@@ -61,6 +61,7 @@ fn checks_count_their_failures_and_times_and_flaky_tests_how_often() {
         vec![
             CheckHealth {
                 id: "tests".into(),
+                platform: None,
                 ran: 3,
                 failed: 1,
                 median: 50.0,
@@ -70,6 +71,7 @@ fn checks_count_their_failures_and_times_and_flaky_tests_how_often() {
             // The reused pass never ran, and a check that could not run here is not counted.
             CheckHealth {
                 id: "lint".into(),
+                platform: None,
                 ran: 1,
                 failed: 1,
                 median: 4.0,
@@ -95,4 +97,20 @@ fn checks_count_their_failures_and_times_and_flaky_tests_how_often() {
             },
         ]
     );
+}
+
+#[test]
+fn a_check_on_two_platforms_is_timed_on_each_apart() {
+    let on = |platform: &str, seconds: f64| {
+        let mut c = check("tests", Ran::Passed, seconds, &[], false);
+        c.platform = Some(platform.into());
+        c
+    };
+    let health = Health::of(&[(1.0, vec![on("linux", 30.0), on("macos", 300.0)])]);
+    let timed: Vec<(Option<&str>, f64)> = health
+        .checks
+        .iter()
+        .map(|c| (c.platform.as_deref(), c.median))
+        .collect();
+    assert_eq!(timed, [(Some("macos"), 300.0), (Some("linux"), 30.0)]);
 }

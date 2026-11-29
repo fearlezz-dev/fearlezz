@@ -92,12 +92,12 @@ pub struct WorkRow {
     pub pull_url: Option<String>,
     /// Whether its pull request is closed, from `CLOSED` where a query reads it.
     #[serde(default)]
-    pub closed: f64,
+    pub(crate) closed: f64,
 }
 
 /// The column a query of `works` adds for `WorkRow::closed`: whether the pull request the
 /// webhook last told of is closed.
-pub const CLOSED: &str = "COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed";
+pub(crate) const CLOSED: &str = "COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed";
 
 impl WorkRow {
     pub fn work(&self) -> Work {
@@ -168,6 +168,9 @@ pub enum Event {
     Work(Box<WorkChange>),
     /// The CI jobs that wait for a runner, as they stand once the write is in.
     Waiting,
+    /// Whether its pull request is closed, as it stands once the write is in: settled from D1,
+    /// so a close and an opening that race end with pages told the state D1 holds.
+    Closed,
 }
 
 impl Event {
@@ -294,6 +297,19 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                 waiting: jobs::waiting(db, work).await?,
             }),
         },
+        Event::Closed => {
+            let closed: Option<f64> = db
+                .prepare(format!("SELECT {CLOSED} FROM works WHERE id = ?1"))
+                .bind(&[work.into()])?
+                .first(Some("closed"))
+                .await?;
+            Live::Work {
+                seq,
+                change: Box::new(WorkChange::Closed {
+                    closed: closed.is_some_and(|c| c != 0.0),
+                }),
+            }
+        }
     })
 }
 

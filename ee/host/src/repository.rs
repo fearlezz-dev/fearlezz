@@ -43,8 +43,8 @@ struct Row {
 /// A listed work with who it is of: its pull request's author, or for a local run newest, the
 /// person who ran it.
 pub(crate) struct Owned {
-    pub listed: Listed,
-    pub author: Option<String>,
+    pub(crate) listed: Listed,
+    pub(crate) author: Option<String>,
 }
 
 impl Row {
@@ -103,7 +103,11 @@ impl Row {
 
 /// Every work of the repository `repo` (lowercased), newest activity first, with its default
 /// branch when GitHub says it; none when the host holds no work of it.
-pub async fn listing(env: &Env, config: &Config, repo: &str) -> worker::Result<Option<Listing>> {
+pub(crate) async fn listing(
+    env: &Env,
+    config: &Config,
+    repo: &str,
+) -> worker::Result<Option<Listing>> {
     let works: Vec<Listed> = owned(&env.d1("DB")?, repo)
         .await?
         .into_iter()
@@ -153,7 +157,7 @@ pub async fn changed(env: &Env, work: &str) {
             return Ok(());
         };
         let repo = row.repo.clone();
-        let text = serde_json::to_string(&Listing::Work(row.listed()?))?;
+        let text = serde_json::to_string(&Listing::Work(Box::new(row.listed()?)))?;
         room::send(env, &room::of_repository(&repo), &text).await
     };
     if let Err(error) = sent.await {

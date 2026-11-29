@@ -256,7 +256,7 @@ pub(crate) fn listing_pull(action: &str, number: u64, branch: &str, head: &str) 
     })
 }
 
-pub fn the_repository_page_names_its_default_branch_and_closed_pull_requests() {
+pub(crate) fn the_repository_page_names_its_default_branch_and_closed_pull_requests() {
     Job::push("owner/listing", "main").open(&["tests"]);
     let head = commit("l402");
     let job = Job::pull("owner/listing", 402, "list/closing").at(&head, 402);

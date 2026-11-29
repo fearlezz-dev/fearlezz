@@ -1,5 +1,5 @@
-// The Looks tab of a repository page: every picture its default branch shows now, from the
-// newest proven run of it, by check. Each leads to the branch's work page.
+// The Looks tab of a repository page: every picture its default branch shows now, by check,
+// each check's from the newest proven run that has them. Each leads to the branch's work page.
 
 import { For, Show, createResource } from "solid-js";
 import { fileUrl, grantOf } from "./grant";
@@ -13,7 +13,7 @@ async function snapshotOf(path: string) {
   const answer = await fetch(`/live${path}`, { credentials: "same-origin" });
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   const live = (await answer.json()) as Live;
-  return live.kind === "snapshot" ? looksOf(live) : undefined;
+  return live.kind === "snapshot" ? looksOf(live) : [];
 }
 
 export function Looks(props: { main: Listed | undefined }) {
@@ -38,7 +38,7 @@ export function Looks(props: { main: Listed | undefined }) {
       }
     >
       <Show
-        when={looks()}
+        when={looks()?.length}
         fallback={
           <div class="empty">
             <Icon name="eye" size={22} />
@@ -46,52 +46,51 @@ export function Looks(props: { main: Listed | undefined }) {
           </div>
         }
       >
-        {(shown) => {
-          const files = grantOf(() => shown().run.id);
-          return (
-            <div class="looks" data-run={shown().run.id}>
-              <For each={shown().shelves}>
-                {(shelf) => (
-                  <section class="works-group">
-                    <h2>
-                      {shelf.check} <span class="count">{shelf.pictures.length}</span>
-                    </h2>
-                    <ul class="shelf">
-                      <For each={shelf.pictures}>
-                        {(picture) => (
-                          <li class="look-tile" data-picture={picture.name}>
-                            <a href={props.main!.path}>
-                              <span class="look-shot">
-                                <Show when={!isText(picture) && files() && picture.after} fallback={<span class="text-thumb">{picture.summary}</span>}>
-                                  {(after) => (
-                                    <Show when={isFilm(picture)} fallback={<img src={fileUrl(files(), after())} alt="" loading="lazy" decoding="async" />}>
-                                      <video
-                                        src={fileUrl(files(), after())}
-                                        muted
-                                        playsinline
-                                        preload="metadata"
-                                        aria-hidden="true"
-                                        onLoadedMetadata={(e) => {
-                                          const v = e.currentTarget;
-                                          if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.05);
-                                        }}
-                                      />
-                                    </Show>
-                                  )}
-                                </Show>
-                              </span>
-                              <span class="name">{picture.name}</span>
-                            </a>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </section>
-                )}
-              </For>
-            </div>
-          );
-        }}
+        <div class="looks">
+          <For each={looks()}>
+            {(shelf) => {
+              const files = grantOf(() => shelf.run);
+              return (
+                <section class="works-group" data-run={shelf.run}>
+                  <h2>
+                    {shelf.check}
+                    <Show when={shelf.platform}>{(p) => <span class="platform">{p()}</span>}</Show> <span class="count">{shelf.pictures.length}</span>
+                  </h2>
+                  <ul class="shelf">
+                    <For each={shelf.pictures}>
+                      {(picture) => (
+                        <li class="look-tile" data-picture={picture.name}>
+                          <a href={props.main!.path}>
+                            <span class="look-shot">
+                              <Show when={!isText(picture) && files() && picture.after} fallback={<span class="text-thumb">{picture.summary}</span>}>
+                                {(after) => (
+                                  <Show when={isFilm(picture)} fallback={<img src={fileUrl(files(), after())} alt="" loading="lazy" decoding="async" />}>
+                                    <video
+                                      src={fileUrl(files(), after())}
+                                      muted
+                                      playsinline
+                                      preload="metadata"
+                                      aria-hidden="true"
+                                      onLoadedMetadata={(e) => {
+                                        const v = e.currentTarget;
+                                        if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.05);
+                                      }}
+                                    />
+                                  </Show>
+                                )}
+                              </Show>
+                            </span>
+                            <span class="name">{picture.name}</span>
+                          </a>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </section>
+              );
+            }}
+          </For>
+        </div>
       </Show>
     </Show>
   );

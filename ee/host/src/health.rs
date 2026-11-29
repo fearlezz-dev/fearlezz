@@ -1,6 +1,7 @@
 //! A repository's proof health, at `GET /api/v2/health/<owner>/<repo>`: each check's failures
 //! and time and the tests that passed only when run again, over its newest CI runs that ended
-//! with their proof, any branch. Who may read the repository may read it.
+//! with their proof, any branch. A gate run, which combines a split proof's legs, repeats
+//! their checks, so it is left out. Who may read the repository may read it.
 
 use fearlezz_proof::Check;
 use fearlezz_proof::health::Health;
@@ -21,7 +22,13 @@ struct Row {
     entry: String,
 }
 
-pub async fn health(req: &Request, env: &Env, config: &Config, owner: &str, name: &str) -> Answer {
+pub(crate) async fn health(
+    req: &Request,
+    env: &Env,
+    config: &Config,
+    owner: &str,
+    name: &str,
+) -> Answer {
     let repo = repo_key(owner, name);
     let person = session::read(req, env).await?;
     let read_it = Action::Read { work: None };
@@ -31,7 +38,7 @@ pub async fn health(req: &Request, env: &Env, config: &Config, owner: &str, name
         .prepare(
             "SELECT r.id AS run, r.opened, c.entry FROM checks c JOIN runs r ON r.id = c.run WHERE c.entry IS NOT NULL AND r.id IN \
              (SELECT r2.id FROM runs r2 JOIN works w ON w.id = r2.work WHERE w.repo = ?1 AND r2.state = 'done' \
-              AND json_extract(r2.source, '$.kind') = 'ci' ORDER BY r2.opened DESC, r2.rowid DESC LIMIT ?2) \
+              AND json_extract(r2.source, '$.kind') = 'ci' AND COALESCE(json_extract(r2.source, '$.gate'), 0) = 0 ORDER BY r2.opened DESC, r2.rowid DESC LIMIT ?2) \
              ORDER BY r.opened DESC, r.rowid DESC",
         )
         .bind(&[repo.as_str().into(), RUNS.into()])?

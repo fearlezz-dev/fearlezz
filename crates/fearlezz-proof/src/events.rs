@@ -535,7 +535,7 @@ pub enum Listing {
         works: Vec<Listed>,
     },
     /// One work as it is now.
-    Work(Listed),
+    Work(Box<Listed>),
 }
 
 /// What the home page shows a signed in person: the works that wait for them, their own, and

@@ -98,6 +98,10 @@ export type CheckHealth = {
  */
 id: string, 
 /**
+ * The platform it ran on, in a project that names platforms: each times apart.
+ */
+platform?: string | null, 
+/**
  * How many times it ran.
  */
 ran: number, 

@@ -64,7 +64,10 @@ export function HealthTab(props: { repository: string; now: number }) {
                     <For each={h().checks}>
                       {(c) => (
                         <tr data-check={c.id}>
-                          <th scope="row">{c.id}</th>
+                          <th scope="row">
+                            {c.id}
+                            <Show when={c.platform}>{(p) => <span class="platform">{p()}</span>}</Show>
+                          </th>
                           <td>
                             <span class="time" title={`${took(c.median)} typical, ${took(c.newest)} in the newest run`}>
                               <span class="bar" style={{ width: `${Math.max(2, (c.median / longest()) * 100)}%` }} />

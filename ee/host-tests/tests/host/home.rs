@@ -21,7 +21,7 @@ fn paths<'a>(home: &'a Value, section: &str) -> Vec<&'a str> {
         .collect()
 }
 
-pub fn the_home_page_is_for_anyone_and_its_data_needs_a_sign_in() {
+pub(crate) fn the_home_page_is_for_anyone_and_its_data_needs_a_sign_in() {
     let page = get("/", &[]);
     assert_eq!(page.status, 200, "{}", page.text());
     assert!(page.text().contains("id=\"app\""), "{}", page.text());
@@ -29,7 +29,7 @@ pub fn the_home_page_is_for_anyone_and_its_data_needs_a_sign_in() {
     assert_eq!(data.status, 401, "{}", data.text());
 }
 
-pub fn the_home_page_shows_what_waits_for_each_person_and_their_own_work() {
+pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work() {
     Job::push("owner/listing", "main").open(&["tests"]);
     // The writer's pull request, whose weakening waits for an admin.
     let head = commit("h404");
@@ -115,7 +115,7 @@ pub fn the_home_page_shows_what_waits_for_each_person_and_their_own_work() {
     );
 }
 
-pub fn the_health_of_a_repository_counts_its_ci_runs() {
+pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     let first = Job::push("owner/health", "main").at(&commit("e001"), 501);
     let run = first.open(&["tests", "fmt"]);
     let mut flaky = entry("tests", "passed");

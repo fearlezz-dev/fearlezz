@@ -15,7 +15,7 @@
 //!   plan made that opened no run never will, and a head no run of reached the host ended
 //!   without its proof. The review names what to run again; a person or an agent runs it.
 
-use fearlezz_proof::events::{Source, WorkChange};
+use fearlezz_proof::events::Source;
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
 use worker::{Env, Request, Response};
@@ -146,11 +146,6 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
             told_closed(env, &repo, pull.number).await
         }
         "opened" | "synchronize" | "reopened" => {
-            let was_closed: Option<f64> = db
-                .prepare("SELECT closed FROM pulls WHERE repo = ?1 AND number = ?2")
-                .bind(&[repo.as_str().into(), number.clone()])?
-                .first(Some("closed"))
-                .await?;
             db.prepare(
                 "INSERT INTO pulls (repo, number) VALUES (?1, ?2) ON CONFLICT (repo, number) DO UPDATE SET closed = 0",
             )
@@ -182,11 +177,11 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
                 .await?;
             match id {
                 Some(id) => {
-                    // A pull request opened again tells its pages so, with the review.
-                    let reopened = was_closed.is_some_and(|c| c != 0.0);
+                    // An opening (of this pull request again, or of a new one on a branch whose
+                    // last one closed) tells its pages whether it is closed now, with the review.
                     let write = Write {
                         statements: Vec::new(),
-                        event: reopened.then(|| Event::work(WorkChange::Closed { closed: false })),
+                        event: (event.action != "synchronize").then_some(Event::Closed),
                         derive: Derive::Review,
                     };
                     room::write(env, &id, &write).await
@@ -211,7 +206,7 @@ async fn told_closed(env: &Env, repo: &str, number: u64) -> worker::Result<()> {
     };
     let write = Write {
         statements: Vec::new(),
-        event: Some(Event::work(WorkChange::Closed { closed: true })),
+        event: Some(Event::Closed),
         derive: Derive::No,
     };
     room::write(env, &id, &write).await

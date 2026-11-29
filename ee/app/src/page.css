@@ -744,6 +744,8 @@ details.works-group[open] > summary h2::before { transform: translateY(-4px) rot
   .checks-table th, .checks-table td { padding: 10px 12px; }
 }
 
+span.platform { margin-left: 8px; font: 600 0.74rem var(--sans); color: var(--quiet); padding: 1px 7px; border-radius: 99px; background: var(--sunk); }
+
 /* The home page: a welcome for anyone signed out, what waits for a person signed in. */
 .welcome { display: grid; justify-items: start; gap: 16px; padding: 72px 0 24px; }
 .welcome h1 { font-size: clamp(2rem, 5vw, 3rem); max-width: 18ch; }
