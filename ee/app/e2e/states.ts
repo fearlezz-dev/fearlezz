@@ -7,6 +7,7 @@ import type {
   Live,
   Check,
   Comparison,
+  Health,
   Listed,
   Look,
   Marks,
@@ -22,7 +23,7 @@ import type {
   Viewer,
   Weakening,
 } from "../src/proof";
-import { NOW, type World } from "./host";
+import { type Files, NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
 const REPOSITORY = "seamlezz/fearlezz";
@@ -738,13 +739,38 @@ const alignedRun = (r: Run): Run => ({
 });
 export const ALIGNED: World = { ...STRIP.world, live: live({ ...stripLive, runs: [alignedRun(stripNow!), ...stripEarlier] }) };
 
+/** How the checks of a busy repository hold up over its newest 50 runs. */
+const LANDING_HEALTH: Health = {
+  runs: 50,
+  checks: [
+    { id: "ee-page-look", ran: 41, failed: 3, median: 412, slowest: 655, newest: 398 },
+    { id: "tests/ee", ran: 48, failed: 1, median: 236, slowest: 301, newest: 240 },
+    { id: "tests", ran: 50, failed: 0, median: 128, slowest: 190, newest: 122 },
+    { id: "clippy", ran: 50, failed: 2, median: 47, slowest: 80, newest: 44 },
+    { id: "fmt", ran: 50, failed: 0, median: 3, slowest: 6, newest: 2 },
+  ],
+  flaky: [
+    { check: "tests/ee", name: "a_live_page_of_a_private_repository_ends_with_its_access", times: 3, last: NOW - 3600 },
+    { check: "ee-page-look", name: "films.look.ts > a film plays from its first mark", times: 1, last: NOW - 86400 * 2 },
+  ],
+};
+
+/** The showcase pictures the landing page shows, as the host's files origin serves them. */
+const SHOWCASE = "fearlezz-dev/fearlezz";
+const SHOWCASE_FILES: Files = {
+  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/waits-for-you/light`]: FILES["looks/profile/light/after.svg"]!,
+  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/strip-of-runs/light`]: FILES["looks/team/after.svg"]!,
+  [`showcase/${SHOWCASE}/ee-page-look/desktop/repository/works/light`]: FILES["looks/billing/before.svg"]!,
+};
+
 /** The home page's states: the still's screen is `home/<name>`. */
 const other = (n: number, repository: string, branch: string, title: string, more: Partial<Listed> = {}): Listed => {
   const l = listed(n, branch, title, more);
   return { ...l, work: { ...l.work, repository }, path: `/${repository}/pull/${n}` };
 };
 export const HOME_STATES: Record<string, World> = {
-  "signed-out": { home: "signed-out" },
+  "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH }, files: SHOWCASE_FILES },
+  "signed-out-quiet": { home: "signed-out" },
   waits: {
     home: {
       login: "mara",
@@ -786,20 +812,7 @@ export const HOME_STATES: Record<string, World> = {
 export const HEALTH_STATES: Record<string, World> = {
   checks: {
     live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: {
-      runs: 50,
-      checks: [
-        { id: "ee-page-look", ran: 41, failed: 3, median: 412, slowest: 655, newest: 398 },
-        { id: "tests/ee", ran: 48, failed: 1, median: 236, slowest: 301, newest: 240 },
-        { id: "tests", ran: 50, failed: 0, median: 128, slowest: 190, newest: 122 },
-        { id: "clippy", ran: 50, failed: 2, median: 47, slowest: 80, newest: 44 },
-        { id: "fmt", ran: 50, failed: 0, median: 3, slowest: 6, newest: 2 },
-      ],
-      flaky: [
-        { check: "tests/ee", name: "a_live_page_of_a_private_repository_ends_with_its_access", times: 3, last: NOW - 3600 },
-        { check: "ee-page-look", name: "films.look.ts > a film plays from its first mark", times: 1, last: NOW - 86400 * 2 },
-      ],
-    },
+    health: LANDING_HEALTH,
   },
   steady: {
     live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },

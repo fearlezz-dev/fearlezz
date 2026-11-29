@@ -157,3 +157,20 @@ pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     let answer = get("/api/v2/health/owner/health", &[]);
     assert_ne!(answer.status, 200, "{}", answer.text());
 }
+
+/// The landing page shows the host's own public repository to anyone: where its showcase
+/// pictures load from and how its checks hold up.
+pub(crate) fn the_landing_page_shows_the_showcase_repository_to_anyone() {
+    let answer = get("/api/v2/landing", &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let landing = answer.json();
+    assert_eq!(landing["repository"], "owner/showcase", "{landing:#}");
+    assert!(
+        landing["files"].as_str().is_some_and(|f| f.starts_with("http")),
+        "the files origin: {landing:#}"
+    );
+    assert!(
+        landing["health"]["checks"].is_array(),
+        "a public repository's health: {landing:#}"
+    );
+}

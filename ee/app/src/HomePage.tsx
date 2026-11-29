@@ -5,6 +5,7 @@ import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { ago } from "./ago";
 import { type HomeState, homeOf } from "./home";
 import { Icon } from "./icons";
+import { Landing } from "./Landing";
 import type { Home, Watched } from "./proof";
 import { Row } from "./RepositoryPage";
 import { TopBar } from "./Shell";
@@ -47,15 +48,7 @@ export function HomePage() {
 }
 
 function SignedOut() {
-  return (
-    <section class="welcome">
-      <h1>Proof of your agent's work</h1>
-      <p>Tests, pictures and review of every change, live.</p>
-      <a class="btn ok" href="/login?next=%2F" data-sign-in>
-        Sign in with GitHub
-      </a>
-    </section>
-  );
+  return <Landing />;
 }
 
 function SignedIn(props: { home: Home; now: number }) {

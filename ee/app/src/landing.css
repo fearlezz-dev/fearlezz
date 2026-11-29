@@ -1,0 +1,368 @@
+/* The landing page. The same theme as the review pages, told as one change travelling through
+   Fearlezz: the headline beside a stage where a proof page sits behind the agent's terminal, a
+   rail whose three parts light up as the stage plays them, then this site's own proof, live.
+   The terminal is the one dark surface in both themes, since that is where an agent works; its
+   words keep the meanings colour has everywhere else (green passed, red failed, indigo changed).
+   The stage's loop is the page's only motion of its own; reduced motion shows where it ends. */
+
+.l-page {
+  --term: #0f1217;
+  --term-line: #262a33;
+  --term-ink: #e6e8ec;
+  --term-dim: #8b93a1;
+  --term-ok: #5cc490;
+  --term-bad: #ff7d6e;
+  --term-look: #a39dff;
+  --display: clamp(40px, 5.2vw, 72px);
+  display: flex;
+  flex-direction: column;
+  gap: 112px;
+  padding-bottom: 32px;
+}
+@media (prefers-color-scheme: dark) {
+  .l-page { --term: #050608; --term-line: #22252d; }
+}
+
+/* The hero: what it does, then the stage that shows it. */
+.l-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 56px;
+  align-items: center;
+  padding-top: 40px;
+}
+.l-pitch h1 {
+  font-size: var(--display);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  font-weight: 760;
+  margin: 0 0 24px;
+  text-wrap: balance;
+}
+.l-lede {
+  font-size: 19px;
+  line-height: 1.55;
+  color: var(--quiet);
+  margin: 0 0 32px;
+  max-width: 34em;
+}
+.l-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.l-fine { margin: 20px 0 0; font-size: 14px; color: var(--faint); }
+
+.l-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: var(--ctl);
+  font: 600 15px/1 var(--sans);
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+.l-button:active { transform: translateY(1px); }
+.l-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.l-primary { background: var(--accent); color: var(--on-accent); }
+.l-primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+.l-plain { background: var(--raised); color: var(--ink); border-color: var(--line-strong); }
+.l-plain:hover { background: var(--sunk); }
+
+/* The stage: a proof page in the back, the agent's terminal in front over its corner. */
+.l-stage {
+  position: relative;
+  margin: 0;
+  padding: 0 0 140px 0;
+}
+.l-review {
+  margin-left: 64px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--card);
+  box-shadow: var(--float);
+  overflow: hidden;
+}
+.l-review-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.l-review-title { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.l-branch { margin-left: auto; font: 13px var(--mono); color: var(--quiet); white-space: nowrap; }
+.l-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; transition: background-color 0.3s var(--ease); }
+.l-dot.l-run { background: var(--accent); animation: l-breathe 1.2s ease-in-out infinite; }
+.l-dot.l-wait { background: var(--accent); }
+.l-dot.l-ok { background: var(--ok); }
+
+.l-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  padding: 16px 18px 0;
+  background: var(--plate);
+}
+.l-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.l-side-name { font: 600 12px var(--sans); color: var(--on-plate); }
+.l-shot { position: relative; line-height: 0; }
+.l-mock { width: 100%; height: auto; border-radius: 8px 8px 0 0; display: block; }
+.l-mock .m-bg { fill: var(--page); }
+.l-mock .m-bar { fill: var(--raised); }
+.l-mock .m-ink { fill: var(--ink); opacity: 0.7; }
+.l-mock .m-soft { opacity: 0.3; }
+.l-mock .m-field { fill: var(--raised); stroke: var(--line-strong); stroke-width: 1; }
+.l-mock .m-accent { fill: var(--accent); transition: y 0.6s var(--out); }
+.l-mock .m-banner { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
+
+/* What changed, as the review page marks it, and the note a person drew there. */
+.l-changed {
+  position: absolute;
+  left: 6%;
+  top: 74%;
+  width: 26%;
+  height: 13%;
+  border-radius: 4px;
+  outline: 2px solid var(--changed);
+  outline-offset: 3px;
+  animation: l-in 0.4s var(--out) both;
+}
+.l-note {
+  position: absolute;
+  left: 36%;
+  top: 70%;
+  max-width: 60%;
+  padding: 7px 11px;
+  border-radius: 10px 10px 10px 2px;
+  background: var(--ink);
+  color: var(--page);
+  font: 600 12px/1.35 var(--sans);
+  box-shadow: var(--float);
+  animation: l-in 0.4s var(--out) both;
+}
+.l-verdict {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: 60px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+}
+.l-waiting { font-size: 14px; color: var(--quiet); }
+.l-looks-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--ctl);
+  background: var(--ok);
+  color: var(--page);
+  font: 650 14px var(--sans);
+  animation: l-in 0.4s var(--out) both;
+}
+
+.l-term {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: min(400px, 52%);
+  min-height: 268px;
+  padding: 18px 20px;
+  border-radius: var(--card);
+  background: var(--term);
+  border: 1px solid var(--term-line);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.12), 0 24px 48px rgb(15 18 23 / 0.28);
+  color: var(--term-ink);
+  font: 13px/1.6 var(--mono);
+  display: flex;
+  flex-direction: column;
+}
+.l-term p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: l-type 0.3s var(--out) both; }
+.l-term .l-gap { margin-top: 10px; }
+.l-term .l-next { margin-top: auto; padding-top: 14px; color: var(--term-ink); font-weight: 600; animation: none; }
+.l-prompt { color: var(--term-look); font-weight: 700; }
+.l-term .l-dim, .l-said .l-dim { color: var(--term-dim); }
+.l-w-ok { color: var(--term-ok); font-weight: 650; }
+.l-w-bad { color: var(--term-bad); font-weight: 650; }
+.l-w-look { color: var(--term-look); font-weight: 650; }
+
+/* The rail: the same story in three parts, the one the stage plays lit. */
+.l-rail {
+  list-style: none;
+  margin: -48px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+}
+.l-rail li { position: relative; padding-top: 28px; transition: opacity 0.4s var(--ease); }
+.l-rail li.l-later { opacity: 0.45; }
+.l-tick { position: absolute; top: 0; left: 0; right: -32px; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.l-rail li:last-child .l-tick { right: 0; }
+.l-tick::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 1.2s var(--ease);
+}
+.l-done .l-tick::after { transform: scaleX(1); }
+.l-now .l-tick::after { transform: scaleX(0.5); }
+.l-rail h2 { font-size: 19px; letter-spacing: -0.01em; margin: 0 0 8px; }
+.l-rail p { margin: 0; color: var(--quiet); max-width: 30em; }
+
+/* This site's own proof. */
+.l-live { display: flex; flex-direction: column; gap: 32px; }
+.l-live-head, .l-rules-head { max-width: 44em; }
+.l-live h2, .l-rules h2, .l-start h2 {
+  font-size: clamp(30px, 3.2vw, 44px);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  margin: 0 0 14px;
+}
+.l-live-head p, .l-rules-head p { margin: 0; font-size: 17px; color: var(--quiet); }
+.l-live-head a { color: var(--ink); font-family: var(--mono); font-size: 15px; text-underline-offset: 3px; }
+.l-pulse {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  vertical-align: 2px;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 50%, transparent);
+  animation: l-ping 2.4s ease-out infinite;
+}
+.l-screens {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  grid-template-rows: auto auto;
+  gap: 20px;
+  padding: 24px;
+  border-radius: calc(var(--card) + 6px);
+  background: var(--plate);
+}
+.l-screen { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.l-screen.l-lead { grid-row: span 2; }
+.l-frame {
+  flex: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(15 18 23 / 0.06);
+  line-height: 0;
+}
+.l-frame img { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; }
+.l-screen figcaption { font-size: 14px; font-weight: 600; color: var(--on-plate); }
+
+.l-health h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; font-size: 17px; margin: 0 0 12px; }
+.l-flaky { font-size: 14px; font-weight: 600; color: var(--again); }
+.l-health table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.l-health thead th { text-align: left; font-size: 13px; font-weight: 600; color: var(--faint); padding: 0 0 10px; }
+.l-health tbody th, .l-health td { padding: 12px 0; border-top: 1px solid var(--line); text-align: left; font-weight: 400; vertical-align: middle; }
+.l-health tbody th { width: 34%; }
+.l-health code { font: 600 14px var(--mono); }
+.l-health .l-dim { color: var(--faint); font-size: 13px; }
+.l-health td:nth-child(2) { display: flex; align-items: center; gap: 14px; }
+.l-bar { flex: 1; max-width: 420px; height: 8px; border-radius: 4px; background: var(--sunk); overflow: hidden; }
+.l-bar span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.l-time { min-width: 7em; font-variant-numeric: tabular-nums; color: var(--quiet); }
+.l-health td:last-child { width: 18%; text-align: right; font-variant-numeric: tabular-nums; }
+.l-health thead th:last-child { text-align: right; }
+.l-caught { color: var(--bad); font-weight: 600; }
+.l-clean { color: var(--quiet); }
+
+/* The rules, each with the line the terminal says it in. */
+.l-rules { display: flex; flex-direction: column; gap: 32px; }
+.l-rules dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+.l-rules dl > div {
+  display: flex;
+  flex-direction: column;
+  padding: 22px;
+  border-radius: var(--card);
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.l-rules dt { font-size: 18px; font-weight: 700; margin: 18px 0 6px; }
+.l-rules dd { margin: 0; color: var(--quiet); }
+.l-rules dd.l-said {
+  order: -1;
+  padding: 12px 14px;
+  border-radius: var(--ctl);
+  background: var(--term);
+  color: var(--term-ink);
+  font: 13px/1.4 var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The way in: the one line to paste. */
+.l-start {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 56px;
+  border-radius: calc(var(--card) + 10px);
+  background: var(--term);
+  color: var(--term-ink);
+}
+.l-start p { margin: 0 0 28px; max-width: 40em; font-size: 17px; color: var(--term-dim); }
+.l-setup {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 10px 10px 10px 20px;
+  border-radius: var(--card);
+  border: 1px solid var(--term-line);
+  background: color-mix(in srgb, var(--term-ink) 5%, transparent);
+}
+.l-setup code { flex: 1; font: 15px/1.5 var(--mono); }
+.l-copy { flex: none; background: var(--term-ink); color: var(--term); }
+.l-copy:hover { background: #ffffff; }
+
+@keyframes l-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes l-type { from { opacity: 0; transform: translateX(-4px); } }
+@keyframes l-breathe { 50% { opacity: 0.35; } }
+@keyframes l-ping { 70%, 100% { box-shadow: 0 0 0 8px transparent; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .l-page *, .l-page *::after { animation: none !important; transition: none !important; }
+}
+
+@media (max-width: 1000px) {
+  .l-page { gap: 80px; }
+  .l-hero { grid-template-columns: minmax(0, 1fr); gap: 40px; padding-top: 8px; }
+  .l-rail { margin-top: 0; }
+}
+@media (max-width: 720px) {
+  .l-page { gap: 64px; }
+  .l-lede { font-size: 17px; }
+  .l-stage { padding-bottom: 0; display: flex; flex-direction: column; gap: 12px; }
+  .l-review { margin-left: 0; }
+  .l-term { position: static; width: 100%; min-height: 0; }
+  .l-rail, .l-rules dl { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .l-branch { display: none; }
+  .l-tick { right: 0; }
+  .l-screens { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 16px; }
+  .l-screen.l-lead { grid-row: auto; }
+  .l-health tbody th { width: auto; }
+  .l-health thead { display: none; }
+  .l-health tr { display: grid; grid-template-columns: 1fr auto; padding: 12px 0; border-top: 1px solid var(--line); }
+  .l-health tbody th, .l-health td { border: 0; padding: 2px 0; width: auto; }
+  .l-health td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .l-health td:last-child { white-space: nowrap; }
+  .l-start { padding: 28px 20px; }
+  .l-setup { flex-direction: column; align-items: stretch; padding: 14px; }
+  .l-setup code { font-size: 13px; overflow-wrap: anywhere; }
+}

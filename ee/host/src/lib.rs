@@ -102,6 +102,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         }
         ("GET", ["api", "v2", "cli"]) => cli::versions(env, config).await,
         ("GET", ["api", "v2", "home"]) => home::data(&req, env, config).await,
+        ("GET", ["api", "v2", "landing"]) => health::landing(env, config).await,
         ("GET", ["api", "v2", "health", owner, repo]) => {
             health::health(&req, env, config, owner, repo).await
         }
@@ -233,6 +234,8 @@ pub struct Config {
     pub webhook_secret: String,
     /// The lowest version of the CLI whose runs the host takes.
     pub cli_minimum: String,
+    /// The repository whose proof the landing page shows, `owner/name`: the host's own.
+    pub showcase_repository: String,
 }
 
 /// Every setting but the secrets, which never reach a log.
@@ -249,6 +252,7 @@ impl std::fmt::Debug for Config {
             .field("client_id", &self.client_id)
             .field("install_url", &self.install_url)
             .field("cli_minimum", &self.cli_minimum)
+            .field("showcase_repository", &self.showcase_repository)
             .finish_non_exhaustive()
     }
 }
@@ -274,6 +278,7 @@ impl Config {
             signing_key: secret("SIGNING_KEY")?,
             webhook_secret: secret("WEBHOOK_SECRET")?,
             cli_minimum: var("CLI_MINIMUM")?,
+            showcase_repository: var("SHOWCASE_REPOSITORY")?,
         })
     }
 }

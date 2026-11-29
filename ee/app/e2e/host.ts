@@ -3,6 +3,7 @@
 // serves, and the clock stands still, so every still of a state comes out the same.
 
 import type { Page } from "@playwright/test";
+import type { Showcase } from "../src/Landing";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 
 /** The moment every page is shown at, in seconds since the epoch. */
@@ -22,6 +23,9 @@ export type World = {
   health?: Health;
   /** What the home page is told: a signed in person's home, or nobody signed in. */
   home?: Home | "signed-out";
+  /** What the landing page shows of the host's own proof; its pictures load from `files`
+   * under `showcase/` when its `files` is `/files`. None answers 404, as a host that shows nothing. */
+  landing?: Showcase;
   gone?: string;
   viewer?: Viewer;
   files?: Files;
@@ -71,6 +75,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
       if (!world.home || world.home === "signed-out") return route.fulfill({ status: 401, json: { error: "sign in to see what waits for you" } });
       return route.fulfill({ json: world.home });
     }
+    if (url.pathname === "/api/v2/landing") return world.landing ? route.fulfill({ json: world.landing }) : route.fulfill({ status: 404, json: { error: "not found" } });
     if (url.pathname.startsWith("/api/v2/health/")) return world.health ? route.fulfill({ json: world.health }) : route.fulfill({ status: 404, json: { error: "not found" } });
     if (url.pathname.startsWith("/api/v2/viewer/")) return route.fulfill({ json: world.viewer ?? { login: null } });
     if (url.pathname.endsWith("/grant")) {

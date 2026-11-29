@@ -608,6 +608,10 @@ fn main() {
             home::the_health_of_a_repository_counts_its_ci_runs,
         ),
         (
+            "the_landing_page_shows_the_showcase_repository_to_anyone",
+            home::the_landing_page_shows_the_showcase_repository_to_anyone,
+        ),
+        (
             "the_repository_page_names_its_default_branch_and_closed_pull_requests",
             repository::the_repository_page_names_its_default_branch_and_closed_pull_requests,
         ),

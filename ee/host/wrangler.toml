@@ -61,6 +61,8 @@ INSTALL_URL = "https://github.com/apps/fearlezz-dev/installations/new"
 # the protocol changes in a way older CLIs cannot follow; a CLI that names no version counts as
 # 0.0.0.
 CLI_MINIMUM = "0.0.0"
+# The repository whose proof the landing page shows: the host's own.
+SHOWCASE_REPOSITORY = "fearlezz-dev/fearlezz"
 
 [[r2_buckets]]
 binding = "BLOBS"

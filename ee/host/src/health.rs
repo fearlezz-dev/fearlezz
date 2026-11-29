@@ -2,6 +2,10 @@
 //! and time and the tests that passed only when run again, over its newest CI runs that ended
 //! with their proof, any branch. A gate run, which combines a split proof's legs, repeats
 //! their checks, so it is left out. Who may read the repository may read it.
+//!
+//! The landing page, at `GET /api/v2/landing`, shows the host's own repository the same way
+//! (`SHOWCASE_REPOSITORY`), with where its showcase pictures load from; its health only when
+//! anyone may read it.
 
 use fearlezz_proof::Check;
 use fearlezz_proof::health::Health;
@@ -33,6 +37,34 @@ pub(crate) async fn health(
     let person = session::read(req, env).await?;
     let read_it = Action::Read { work: None };
     access::can(env, config, Viewer::of(person.as_ref()), read_it, &repo).await?;
+    let health = of(env, &repo).await?;
+    let headers = Headers::new();
+    headers.set("Cache-Control", "no-store")?;
+    Ok(Response::from_json(&health)?.with_headers(headers))
+}
+
+/// What the landing page shows of the host's own repository, for anyone.
+pub(crate) async fn landing(env: &Env, config: &Config) -> Answer {
+    let repository = &config.showcase_repository;
+    let repo = repository.to_lowercase();
+    let read_it = Action::Read { work: None };
+    let health = match access::can(env, config, Viewer::Anonymous, read_it, &repo).await {
+        Ok(()) => Some(of(env, &repo).await?),
+        Err(_) => None,
+    };
+    let headers = Headers::new();
+    // The same for everyone, and a push changes it within minutes.
+    headers.set("Cache-Control", "public, max-age=300")?;
+    let body = serde_json::json!({
+        "repository": repository,
+        "files": config.files_origin,
+        "health": health,
+    });
+    Ok(Response::from_json(&body)?.with_headers(headers))
+}
+
+/// The health of the repository `repo` (lowercased) over its newest CI runs.
+async fn of(env: &Env, repo: &str) -> worker::Result<Health> {
     let rows = env
         .d1("DB")?
         .prepare(
@@ -41,7 +73,7 @@ pub(crate) async fn health(
               AND json_extract(r2.source, '$.kind') = 'ci' AND COALESCE(json_extract(r2.source, '$.gate'), 0) = 0 ORDER BY r2.opened DESC, r2.rowid DESC LIMIT ?2) \
              ORDER BY r.opened DESC, r.rowid DESC",
         )
-        .bind(&[repo.as_str().into(), RUNS.into()])?
+        .bind(&[repo.into(), RUNS.into()])?
         .all()
         .await?
         .results::<Row>()?;
@@ -54,7 +86,5 @@ pub(crate) async fn health(
         }
     }
     let runs: Vec<(f64, Vec<Check>)> = runs.into_iter().map(|(_, o, c)| (o, c)).collect();
-    let headers = Headers::new();
-    headers.set("Cache-Control", "no-store")?;
-    Ok(Response::from_json(&Health::of(&runs))?.with_headers(headers))
+    Ok(Health::of(&runs))
 }
