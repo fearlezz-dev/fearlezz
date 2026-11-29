@@ -84,13 +84,30 @@ export type Health = {
  */
 runs: number, 
 /**
+ * Each run it counts, newest first.
+ */
+history: Array<RunHealth>, 
+/**
  * Each check that ran in them, slowest typical time first.
  */
 checks: Array<CheckHealth>, 
 /**
  * Each test that passed only when run again, most often first.
  */
-flaky: Array<FlakyTest>, };
+flaky: Array<FlakyTest>, 
+/**
+ * Each test that failed, most often first and then most recent, at most ten.
+ */
+failing: Array<FailingTest>, 
+/**
+ * How many check entries in the runs were a pass reused from an earlier run.
+ */
+reused: number, 
+/**
+ * The seconds those reuses saved, each at its check's typical time; a check that never
+ * ran in these runs saves nothing it can count.
+ */
+saved: number, };
 
 export type CheckHealth = { 
 /**
@@ -120,7 +137,51 @@ slowest: number,
 /**
  * Its time in the newest run it ran in, in seconds.
  */
-newest: number, };
+newest: number, 
+/**
+ * What it did in each run, in the order of `history`.
+ */
+trail: Array<HealthMark>, };
+
+export type RunHealth = { 
+/**
+ * When it opened, in seconds since the epoch.
+ */
+at: number, 
+/**
+ * How long it took from opening to its last word, in seconds.
+ */
+took: number, 
+/**
+ * The branch it proved.
+ */
+branch: string, 
+/**
+ * The path of its work's page on the host.
+ */
+path: string, 
+/**
+ * Whether no check failed in it.
+ */
+passed: boolean, 
+/**
+ * The name of each check that failed in it, in the order it ran them.
+ */
+failed: Array<string>, 
+/**
+ * How many of its checks were a pass reused from an earlier run.
+ */
+reused: number, };
+
+export type HealthMark = { "kind": "passed", 
+/**
+ * Its time, in seconds.
+ */
+seconds: number, } | { "kind": "failed", 
+/**
+ * Its time, in seconds.
+ */
+seconds: number, } | { "kind": "reused" } | { "kind": "absent" };
 
 export type FlakyTest = { 
 /**
@@ -137,6 +198,24 @@ name: string,
 times: number, 
 /**
  * When it last did, in seconds since the epoch.
+ */
+last: number, };
+
+export type FailingTest = { 
+/**
+ * The check that ran it.
+ */
+check: string, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * In how many runs it failed.
+ */
+times: number, 
+/**
+ * When it last failed, in seconds since the epoch.
  */
 last: number, };
 

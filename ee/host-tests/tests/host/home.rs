@@ -149,6 +149,31 @@ pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     assert_eq!(health["checks"][0]["newest"], 90.0, "{health:#}");
     assert_eq!(health["flaky"][0]["name"], "a::b", "{health:#}");
     assert_eq!(health["flaky"][0]["times"], 1, "{health:#}");
+    assert_eq!(
+        health["history"].as_array().map(Vec::len),
+        Some(2),
+        "one per run: {health:#}"
+    );
+    assert_eq!(
+        health["history"][0]["passed"], false,
+        "newest first: {health:#}"
+    );
+    assert_eq!(
+        health["history"][0]["failed"],
+        json!(["tests"]),
+        "{health:#}"
+    );
+    assert_eq!(health["history"][0]["branch"], "main", "{health:#}");
+    assert_eq!(
+        health["history"][0]["path"], "/owner/health/work/main",
+        "{health:#}"
+    );
+    assert_eq!(health["history"][1]["passed"], true, "{health:#}");
+    assert_eq!(
+        health["checks"][0]["trail"].as_array().map(Vec::len),
+        Some(2),
+        "aligned with the runs: {health:#}"
+    );
 
     // A private repository's health is as hidden as its pages.
     let stranger = sign_in("stranger-code", "/");

@@ -14,3 +14,16 @@ export function took(seconds: number): string {
 export function slower(median: number, newest: number): boolean {
   return newest > median * 1.25 && newest - median >= 5;
 }
+
+/** The middle of `values`, or nothing when there are none. */
+export function median(values: number[]): number | undefined {
+  if (!values.length) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+/** How many of `runs` passed, and that as a whole percentage. */
+export function passRate(runs: { passed: boolean }[]): { passed: number; percent: number } {
+  const passed = runs.filter((r) => r.passed).length;
+  return { passed, percent: runs.length ? Math.round((passed / runs.length) * 100) : 0 };
+}
