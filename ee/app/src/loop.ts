@@ -42,3 +42,29 @@ export function loop(count: number, every: number, hold = 2): { step: Accessor<n
   });
   return { step, watch };
 }
+
+/** Whether `watch`'s element has come into sight once: a reveal that plays a single time. Without
+ * motion it is in sight from the start. */
+export function seen(): { shown: Accessor<boolean>; watch: (el: HTMLElement) => void } {
+  const calm = still();
+  const [shown, setShown] = createSignal(calm);
+  let seer: IntersectionObserver | undefined;
+  const watch = (el: HTMLElement) => {
+    if (calm) return;
+    if (typeof IntersectionObserver !== "function") {
+      setShown(true);
+      return;
+    }
+    seer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        setShown(true);
+        seer?.disconnect();
+      },
+      { threshold: 0.3 },
+    );
+    seer.observe(el);
+  };
+  onCleanup(() => seer?.disconnect());
+  return { shown, watch };
+}

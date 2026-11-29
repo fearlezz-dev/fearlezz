@@ -5,9 +5,10 @@
 // the review pages' own.
 
 import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
-import { took } from "./checks";
+import { ago } from "./ago";
 import { HowItWorks, MockScreen, Rules } from "./Demos";
-import { Icon } from "./icons";
+import { Overview } from "./HealthTab";
+import { Icon, Mark } from "./icons";
 import type { Health } from "./proof";
 import "./landing.css";
 
@@ -113,7 +114,40 @@ export function Landing() {
           <CopySetup compact />
         </div>
       </section>
+
+      <Foot showcase={showcase() ?? null} />
     </div>
+  );
+}
+
+/** The page's foot: what Fearlezz is in a line, where to go next, and how this site's own
+ * proof stands right now. */
+function Foot(props: { showcase: Showcase | null }) {
+  const newest = () => props.showcase?.health?.history[0];
+  return (
+    <footer class="l-foot">
+      <div class="l-foot-brand">
+        <span class="brand">
+          <Mark />
+          <span class="brand-name">Fearlezz</span>
+        </span>
+        <p>Proof for the work your coding agent does.</p>
+      </div>
+      <nav class="l-foot-links" aria-label="Fearlezz">
+        <a href="https://github.com/fearlezz-dev/fearlezz/blob/main/SETUP.md">Setup guide</a>
+        <a href="https://github.com/fearlezz-dev/fearlezz">Source on GitHub</a>
+        <a href="/login?next=%2F">Sign in</a>
+      </nav>
+      <Show when={props.showcase && newest()}>
+        {(run) => (
+          <a class="l-foot-live" href={`/${props.showcase!.repository}`}>
+            <span class={`l-foot-dot ${run().passed ? "l-ok" : "l-bad"}`} aria-hidden="true" />
+            This site's main {run().passed ? "passed" : "failed"} its proof {ago(Date.now() / 1000 - run().at)}
+          </a>
+        )}
+      </Show>
+      <p class="l-foot-fine">Open source under the MIT or Apache 2.0 license.</p>
+    </footer>
   );
 }
 
@@ -231,8 +265,6 @@ function Stage(props: { step: Step }) {
 function Live(props: { showcase: Showcase }) {
   const base = () => `${props.showcase.files}/showcase/${props.showcase.repository}/`;
   const health = () => props.showcase.health;
-  const checks = () => (health()?.checks ?? []).slice(0, 6);
-  const longest = () => Math.max(1, ...checks().map((c) => c.median));
   return (
     <section class="l-live" aria-labelledby="l-live-title">
       <div class="l-live-head">
@@ -255,48 +287,13 @@ function Live(props: { showcase: Showcase }) {
           )}
         </For>
       </div>
-      <Show when={health()?.runs && checks().length > 0}>
+      <Show when={health() && health()!.runs > 0}>
         <div class="l-health">
-          <h3>
-            Its checks over the last {health()!.runs} runs
-            <Show when={health()!.flaky.length > 0}>
-              <span class="l-flaky">
-                {health()!.flaky.length} flaky {health()!.flaky.length === 1 ? "test" : "tests"} found
-              </span>
-            </Show>
-          </h3>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Check</th>
-                <th scope="col">Typical time</th>
-                <th scope="col">Caught</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={checks()}>
-                {(check) => (
-                  <tr>
-                    <th scope="row">
-                      <code>{check.id}</code>
-                      <Show when={check.platform}>
-                        <span class="l-dim"> on {check.platform}</span>
-                      </Show>
-                    </th>
-                    <td>
-                      <span class="l-bar">
-                        <span style={{ width: `${(check.median / longest()) * 100}%` }} />
-                      </span>
-                      <span class="l-time">{took(check.median)}</span>
-                    </td>
-                    <td class={check.failed > 0 ? "l-caught" : "l-clean"}>
-                      {check.failed > 0 ? `${check.failed} of ${check.ran} failed` : `${check.ran} passed`}
-                    </td>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
+          <Overview health={health()!} now={Date.now() / 1000} />
+          <a class="l-health-more" href={`/${props.showcase.repository}#health`}>
+            Every check of its last {health()!.runs} runs
+            <Icon name="chevron" size={16} />
+          </a>
         </div>
       </Show>
     </section>

@@ -78,13 +78,13 @@
   margin-bottom: 20px;
   padding: 16px 18px;
   border-radius: var(--card);
-  background: var(--raised);
-  border: 1px solid var(--line);
+  background: var(--raised) var(--sheen);
+  box-shadow: var(--lift);
   color: var(--ink);
   text-decoration: none;
-  transition: border-color 0.15s var(--ease), transform 0.25s var(--out), box-shadow 0.25s var(--out);
+  transition: transform 0.3s var(--out), box-shadow 0.3s var(--out);
 }
-.r-main:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: var(--float); }
+.r-main:hover { transform: translateY(-2px); box-shadow: var(--lift-up); }
 .r-main:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .r-main-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .r-main-word { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
@@ -103,11 +103,12 @@
   border-radius: 50%;
   color: var(--quiet);
   background: var(--sunk);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
 }
 .r-state.r-big { width: 38px; height: 38px; }
 .r-state.is-passed { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .r-state.is-failed { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
-.r-state.is-waits { color: var(--on-accent); background: var(--accent); }
+.r-state.is-waits { color: var(--on-accent); background: linear-gradient(180deg, color-mix(in srgb, #fff 18%, var(--accent)), var(--accent)); box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent) 60%, transparent); }
 .r-state.is-running { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .r-state.is-running .icon { animation: r-spin 1s linear infinite; }
 
@@ -151,18 +152,7 @@
 .r-gutter { padding-top: 14px; }
 .r-gutter h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; font-weight: 720; letter-spacing: -0.005em; }
 .r-gutter p { margin: 6px 0 0; color: var(--quiet); font-size: 14px; line-height: 1.45; max-width: 22em; }
-.r-count {
-  margin-left: auto;
-  min-width: 26px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--sunk);
-  color: var(--quiet);
-  font-size: 13px;
-  font-weight: 700;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
+.r-count { margin-left: auto; color: var(--faint); font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .r-fold {
   display: inline-flex;
   align-items: center;
@@ -186,11 +176,11 @@
   margin: 0;
   padding: 0;
   border-radius: var(--card);
-  background: var(--raised);
-  border: 1px solid var(--line);
+  background: var(--raised) var(--sheen);
+  box-shadow: var(--lift);
   overflow: hidden;
 }
-.r-list > li + li { border-top: 1px solid var(--line); }
+.r-list > li + li { box-shadow: inset 0 1px 0 var(--line); }
 .r-row a, .r-flaky {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -228,33 +218,34 @@
 .r-word.is-failed { color: var(--bad); }
 .r-word.is-running, .r-word.is-waits { color: var(--accent); }
 
-/* What a person can act on, filled; facts about a work, outlined. */
+/* What a person can act on, in the accent with a dot; facts about a work, in words. No chips:
+   a row reads as a sentence, and on a phone its asks become the bar along the card's foot. */
 .r-ask {
   display: inline-flex;
   align-items: center;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 13px;
+  gap: 8px;
+  color: var(--accent);
+  font-size: 14px;
   font-weight: 700;
   white-space: nowrap;
 }
+.r-ask::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); }
+.r-asks .r-ask + .r-ask::before { display: none; }
+.r-asks .r-ask + .r-ask { padding-left: 2px; }
 .r-tag {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
+  gap: 6px;
   color: var(--quiet);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
 }
-.r-tag[data-unproven] { border-style: dashed; }
-.r-tag.is-bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
-.r-tag.is-again { color: var(--again); border-color: color-mix(in srgb, var(--again) 40%, transparent); }
-.r-calm { display: flex; align-items: center; gap: 10px; margin: 0; padding: 18px 20px; border-radius: var(--card); border: 1px dashed var(--line-strong); color: var(--quiet); }
+.r-tag[data-unproven]::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 1.5px dashed currentColor; }
+.r-tag.is-bad { color: var(--bad); }
+.r-tag.is-again { color: var(--again); }
+.r-tag.is-bad::before, .r-tag.is-again::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.r-calm { display: flex; align-items: center; gap: 10px; margin: 0; padding: 18px 20px; border-radius: var(--card); background: color-mix(in srgb, var(--ok) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 16%, transparent); color: var(--quiet); }
 .r-calm .icon { color: var(--ok); }
 .r-quiet { color: var(--faint); }
 .r-bad { color: var(--bad); font-weight: 700; }
@@ -267,13 +258,13 @@
   height: 100%;
   padding: 18px;
   border-radius: var(--card);
-  background: var(--raised);
-  border: 1px solid var(--line);
+  background: var(--raised) var(--sheen);
+  box-shadow: var(--lift);
   color: var(--ink);
   text-decoration: none;
-  transition: border-color 0.15s var(--ease), transform 0.25s var(--out), box-shadow 0.25s var(--out);
+  transition: transform 0.3s var(--out), box-shadow 0.3s var(--out);
 }
-.r-card a:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: var(--float); }
+.r-card a:hover { transform: translateY(-3px); box-shadow: var(--lift-up); }
 .r-card a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .r-card-name { font-size: 17px; font-weight: 720; }
 .r-card-main { display: flex; align-items: center; gap: 10px; font-size: 14px; }
@@ -310,10 +301,10 @@
 .r-shot-name b { color: var(--ink); font-weight: 700; }
 
 /* The Health tab. */
-.r-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; border-radius: var(--card); background: var(--raised); border: 1px solid var(--line); overflow: hidden; }
+.r-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; border-radius: var(--card); background: var(--raised) var(--sheen); box-shadow: var(--lift); overflow: hidden; }
 .r-table th, .r-table td { padding: 14px 20px; text-align: left; vertical-align: middle; font-weight: 400; }
 .r-table thead th { padding-top: 12px; padding-bottom: 12px; font-size: 13px; font-weight: 650; color: var(--faint); background: color-mix(in srgb, var(--sunk) 45%, var(--raised)); }
-.r-table tbody tr > * { border-top: 1px solid var(--line); }
+.r-table tbody tr > * { box-shadow: inset 0 1px 0 var(--line); }
 .r-table tbody th { font-weight: 650; overflow-wrap: anywhere; }
 .r-table .r-n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .r-table td:nth-child(2) { width: 26%; }
@@ -326,27 +317,60 @@
 .r-value { min-width: 6.5em; color: var(--ink); font-variant-numeric: tabular-nums; }
 
 
-/* What a person asks of a repository's health first. */
-.r-glance { list-style: none; margin: 0 0 40px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-.r-glance li { display: grid; align-content: start; gap: 4px; padding: 18px 20px; border-radius: var(--card); background: var(--raised); border: 1px solid var(--line); }
-.r-glance-label { font-size: 13px; font-weight: 650; color: var(--quiet); }
-.r-glance-value { font-size: 30px; line-height: 1.15; font-weight: 780; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.r-glance li.is-good .r-glance-value { color: var(--ok); }
-.r-glance li.is-poor .r-glance-value { color: var(--again); }
-.r-glance-of { font-size: 13px; color: var(--faint); }
-.r-meter { display: block; height: 6px; margin-top: 10px; border-radius: 3px; background: var(--sunk); overflow: hidden; }
-.r-meter > span { display: block; height: 100%; border-radius: 3px; background: var(--ok); animation: r-grow 0.9s var(--out) 0.15s both; transform-origin: left; }
+/* How the proof holds up: one panel, its headline how often a run passed, three facts beside
+   it on the same baseline, every run below. */
+.r-pulse {
+  display: grid;
+  gap: 28px;
+  margin: 0 0 48px;
+  padding: 28px 28px 20px;
+  border-radius: calc(var(--card) + 4px);
+  background: var(--raised) var(--sheen);
+  box-shadow: var(--lift);
+}
+.r-pulse-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 24px 48px; }
+.r-verdict { display: flex; align-items: flex-end; gap: 16px; margin: 0; }
+.r-verdict-n { font-size: 64px; line-height: 0.9; font-weight: 800; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+.r-verdict-n.is-good { color: var(--ok); }
+.r-verdict-n.is-poor { color: var(--bad); }
+.r-verdict-of { display: grid; gap: 2px; padding-bottom: 2px; font-size: 17px; font-weight: 650; line-height: 1.3; }
+.r-verdict-of .r-quiet { font-size: 14px; font-weight: 400; }
+.r-facts { display: grid; grid-template-columns: repeat(3, auto); gap: 0; margin: 0; }
+.r-facts > div { display: grid; align-content: end; gap: 2px; padding: 0 28px; border-left: 1px solid var(--line); }
+.r-facts > div:last-child { padding-right: 0; }
+.r-facts dt { font-size: 13px; font-weight: 650; color: var(--quiet); }
+.r-facts dd { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 760; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.r-facts dd.r-fact-of { font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--faint); }
+.r-facts .is-poor dd:not(.r-fact-of) { color: var(--again); }
 
-/* Every run as a bar of its time, oldest on the left. */
+/* Every run as a bar of its time, oldest on the left, the typical time a dashed line. */
 .r-runs {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: 180px auto;
   gap: 8px 12px;
-  padding: 22px 20px 16px;
-  border-radius: var(--card);
+}
+.r-runs-plot { position: relative; min-width: 0; }
+.r-typical {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 45%, transparent);
+  pointer-events: none;
+  animation: r-in 0.6s var(--out) 0.5s both;
+}
+.r-typical span {
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  padding: 1px 7px;
+  border-radius: 5px;
   background: var(--raised);
-  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
 }
 .r-runs-scale { display: flex; flex-direction: column; justify-content: space-between; font-size: 12px; color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
 .r-runs-bars { list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-end; gap: 3px; height: 180px; border-bottom: 1px solid var(--line-strong); }
@@ -403,10 +427,7 @@
   .r-card:nth-child(2) { animation-delay: 0.05s; }
   .r-card:nth-child(3) { animation-delay: 0.1s; }
   .r-card:nth-child(n + 4) { animation-delay: 0.15s; }
-  .r-glance li { animation: r-in 0.5s var(--out) both; }
-  .r-glance li:nth-child(2) { animation-delay: 0.05s; }
-  .r-glance li:nth-child(3) { animation-delay: 0.1s; }
-  .r-glance li:nth-child(4) { animation-delay: 0.15s; }
+  .r-pulse { animation: r-in 0.5s var(--out) both; }
 }
 
 @keyframes r-spin { to { transform: rotate(360deg); } }
@@ -438,9 +459,9 @@
   .r-tabs a { padding: 8px 10px 11px; }
   /* A phone gives each work a card of its own: standing and time on top, the title, its
      details one to a line, then what it asks under a hairline. */
-  .r-list { display: grid; gap: 12px; background: none; border: 0; border-radius: 0; overflow: visible; }
+  .r-list { display: grid; gap: 12px; background: none; box-shadow: none; border-radius: 0; overflow: visible; }
   .r-list > li + li { border-top: 0; }
-  .r-list > li { background: var(--raised); border: 1px solid var(--line); border-radius: var(--card); overflow: hidden; }
+  .r-list > li, .r-list > li + li { background: var(--raised) var(--sheen); box-shadow: var(--lift); border-radius: var(--card); overflow: hidden; }
   .r-row a {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: "icon word ago" "what what what" "asks asks asks";
@@ -452,18 +473,43 @@
   .r-row .r-what { gap: 10px; }
   .r-row .r-title { font-size: 17px; line-height: 1.4; }
   .r-row .r-sub { flex-direction: column; align-items: flex-start; gap: 8px; }
-  .r-row .r-asks { justify-content: flex-start; padding-top: 14px; border-top: 1px solid var(--line); }
+  .r-row .r-asks {
+    justify-content: flex-start;
+    gap: 4px 10px;
+    margin: 4px -18px -18px;
+    padding: 14px 44px 14px 18px;
+    position: relative;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .r-row .r-asks::after {
+    content: "";
+    position: absolute;
+    right: 20px;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    border-top: 2px solid var(--accent);
+    border-right: 2px solid var(--accent);
+    transform: translateY(-50%) rotate(45deg);
+  }
   .r-row .r-asks.r-no-asks { display: none; }
-  .r-row .r-ask { padding: 6px 12px; font-size: 14px; }
+  .r-row .r-ask { font-size: 15px; }
+  .r-row .r-ask::before { display: none; }
   .r-flaky { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px; }
   .r-flaky .r-side { justify-content: flex-start; }
   .r-ago { min-width: 0; }
   .r-cards { gap: 12px; }
   .r-card a { padding: 20px; gap: 16px; }
-  .r-glance { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 28px; }
-  .r-glance li { padding: 16px; }
-  .r-glance-value { font-size: 24px; }
-  .r-runs { grid-template-rows: 140px auto; padding: 16px 14px 12px; }
+  .r-pulse { padding: 20px 16px 14px; gap: 22px; margin-bottom: 32px; }
+  .r-pulse-head { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .r-verdict-n { font-size: 52px; }
+  .r-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 18px; border-top: 1px solid var(--line); }
+  .r-facts > div { padding: 0 10px; }
+  .r-facts > div:first-child { padding-left: 0; border-left: 0; }
+  .r-facts dd { font-size: 18px; white-space: normal; }
+  .r-facts dd.r-fact-of { font-size: 12px; }
+  .r-runs { grid-template-rows: 140px auto; }
   .r-runs-bars { height: 140px; gap: 2px; }
   .r-shelf { padding: 12px; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .r-table thead { display: none; }

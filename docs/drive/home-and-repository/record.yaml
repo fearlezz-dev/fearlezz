@@ -68,6 +68,8 @@ pieces:
         evidence: [crates/fearlezz-proof/tests/health.rs, ee/host-tests/tests/host/home.rs]
 
 decided:
+  - id: depth-not-flat
+    what: "The health tab cards are like the worst version of cards ... super AI slop cards ... Even the alignment and stuff like that isn't great"; on the landing page "What counts as proof ... looks boring and bland", and under "Start with one paste ... there's nothing underneath it"; "from the hero up until all of the black ... is great, and after that is less great"; on phones "I don't like the chips quite as much"; "it looks a little flat, which is not a modern style anymore. It's more like 2018 style ... it contains everything, but it's not nice. Which just counts for basically everything"
   - id: polish-and-motion
     what: "The landing page is better, but it could be 100x better. Add some motion graphics to it, such as small animations that demonstrate how things work"; the other pages "are much better. Make sure to polish them and add some nice motion"; on mobile "the cards are too busy ... Everything just feels cramped within the small cards"; "for the health we can show more useful stuff"; "get the repository icon thing from github and show it"
   - id: home-repos-blend
@@ -126,4 +128,4 @@ slices:
     status: done
     commit: ea25da6
 
-next: landing motion graphics and design, polish and motion on the app pages, roomier mobile cards, a richer Health tab, repository avatars from GitHub
+next: show the depth pass (lifted surfaces, no chips, one Health panel, the rules as an agent meets them, a footer) and carry it into the review pages once the direction is approved

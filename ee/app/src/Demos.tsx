@@ -1,11 +1,12 @@
 // The landing page's demonstrations: each part of Fearlezz played as a small loop that starts
 // when it scrolls into sight (`loop.ts`). What happens while the agent works, in three rows on
-// the terminal's dark band, then the rules of what counts as proof, each on a card that shows
-// it. Every loop rests on its last step without motion, which says the same in one picture.
+// the terminal's dark band, then the rules of what counts as proof, each an agent's claim that
+// Fearlezz answers once it scrolls into sight. Every loop rests on its last step without motion,
+// which says the same in one picture.
 
 import { For, type JSX, Show } from "solid-js";
 import { Icon } from "./icons";
-import { loop } from "./loop";
+import { loop, seen } from "./loop";
 
 /** A made up settings screen: `after` adds a banner and moves the button down; `fixed` gives
  * the button room. */
@@ -233,142 +234,87 @@ function NotesDemo() {
 }
 
 /** The rules every run is held to, each played on its card. */
+/** What an agent could say to look done without being done, what Fearlezz answers, and the rule
+ * behind it. */
+const TRIES = [
+  {
+    agent: "The file already had dozens of warnings. One more won't matter.",
+    word: "gate",
+    line: "src/save.rs:14 unused_must_use",
+    why: "on a line this change wrote",
+    stamp: "blocks",
+    rule: "Only new lines count",
+    body: "A finding blocks only on lines the change touched, so old code never holds new work.",
+  },
+  {
+    agent: "Tests pass.",
+    word: "fail",
+    line: "tests ran 0 tests",
+    why: "the filter matched nothing",
+    stamp: "fails",
+    rule: "Zero tests is a failure",
+    body: "A test run that found nothing to run fails, whatever its exit code says.",
+  },
+  {
+    agent: "Fixed the crash on empty input.",
+    word: "red",
+    line: "the new test passes on main too",
+    why: "it never showed the crash",
+    stamp: "not a fix",
+    rule: "A fix fails first",
+    body: "The change's tests also run on main. A test that passes there proves nothing about the fix.",
+  },
+  {
+    agent: "That check kept failing, so I turned it off.",
+    word: "weakens",
+    line: "check.tests off = true",
+    why: "an admin must accept exactly this",
+    stamp: "held",
+    rule: "Weakening needs an admin",
+    body: "Turning a check off or loosening a lint holds the change until an admin accepts that very change.",
+  },
+];
+
+/** The rules, as the agent meets them: each claim answered as it scrolls into sight. */
 export function Rules() {
   return (
     <section class="l-rules" aria-labelledby="l-rules-title">
       <div class="l-rules-head">
-        <h2 id="l-rules-title">What counts as proof</h2>
-        <p>Green means something here. Four rules every run is held to.</p>
+        <h2 id="l-rules-title">What an agent can't talk its way past</h2>
+        <p>Green means the work holds. Four ways a change could look done without being done, and what Fearlezz answers to each.</p>
       </div>
-      <ul class="l-rule-cards">
-        <li>
-          <LinesDemo />
-          <h3>Only new lines count</h3>
-          <p>A lint finding blocks only on lines the change touched, so old code never holds new work.</p>
-        </li>
-        <li>
-          <ZeroDemo />
-          <h3>Zero tests fails</h3>
-          <p>A test run that found nothing to run is a failure, not a pass.</p>
-        </li>
-        <li>
-          <ReuseDemo />
-          <h3>Nothing runs twice</h3>
-          <p>A result is kept by the files it read, across worktrees, so an edit to prose reruns nothing.</p>
-        </li>
-        <li>
-          <WeakenDemo />
-          <h3>Weakening needs an admin</h3>
-          <p>Turning a check off or loosening a lint fails the change until an admin accepts exactly that.</p>
-        </li>
-      </ul>
+      <ol class="l-tries">
+        <For each={TRIES}>{(t) => <Try {...t} />}</For>
+      </ol>
     </section>
   );
 }
 
-/** Old lines keep their findings quiet; a new line's finding blocks. */
-function LinesDemo() {
-  const { step, watch } = loop(4, 1000);
-  const s = step;
+function Try(props: (typeof TRIES)[number]) {
+  const { shown, watch } = seen();
   return (
-    <div class="l-mini l-code" ref={watch} aria-hidden="true">
-      <span class="l-code-line">
-        <span class="l-squiggle l-old">let x = parse(input)</span>
-      </span>
-      <span class="l-code-line">if x.ok() {"{"}</span>
-      <span class={`l-code-line l-new ${s() >= 1 ? "l-on" : ""}`}>
-        <span class={`l-squiggle ${s() >= 2 ? "l-on" : ""}`}>save(x);</span>
-        <At now={s()} at={3} class="l-gate">
-          gate
-        </At>
-      </span>
-      <span class="l-code-line">{"}"}</span>
-    </div>
-  );
-}
-
-/** A test run that ran nothing ends red. */
-function ZeroDemo() {
-  const { step, watch } = loop(4, 1000);
-  const s = step;
-  return (
-    <div class="l-mini l-zero" ref={watch} aria-hidden="true">
-      <span class="l-zero-row">
-        <span>tests</span>
-        <span class={`l-track ${s() >= 1 ? "l-full" : ""} ${s() >= 3 ? "l-failed" : ""}`}>
-          <span />
+    <li class={`l-try ${shown() ? "l-shown" : ""}`} ref={watch}>
+      <p class="l-said">
+        <span class="l-who" aria-hidden="true">
+          agent
         </span>
-      </span>
-      <At now={s()} at={2} class="l-zero-count">
-        ran 0 tests
-      </At>
-      <At now={s()} at={3} class="l-stamp l-bad">
-        <Icon name="cross" size={14} /> fail
-      </At>
-    </div>
-  );
-}
-
-/** An edit to prose reuses every check; an edit to code reruns the tests alone. */
-function ReuseDemo() {
-  const { step, watch } = loop(5, 1000);
-  const s = step;
-  const code = () => s() >= 2;
-  // Each edit's checks settle a step after it: reused at once, or the tests run again.
-  const settled = () => s() % 2 === 1 || s() >= 4;
-  return (
-    <div class="l-mini l-reuse" ref={watch} aria-hidden="true">
-      <span class={`l-file ${code() ? "l-code-file" : ""}`}>{code() ? "src/save.rs" : "README.md"} edited</span>
-      <For each={["fmt", "clippy", "tests"]}>
-        {(name) => {
-          const runs = () => code() && name === "tests";
-          return (
-            <span class="l-reuse-row">
-              <span>{name}</span>
-              <Show
-                when={runs()}
-                fallback={
-                  <At now={settled() ? 1 : 0} at={1} class="l-badge l-quiet">
-                    reused
-                  </At>
-                }
-              >
-                <Show
-                  when={s() >= 4}
-                  fallback={
-                    <span class="l-badge l-run">
-                      <Icon name="spinner" size={12} /> running
-                    </span>
-                  }
-                >
-                  <span class="l-badge l-ok">passed</span>
-                </Show>
-              </Show>
-            </span>
-          );
-        }}
-      </For>
-    </div>
-  );
-}
-
-/** Turning a check off fails the change until an admin accepts it. */
-function WeakenDemo() {
-  const { step, watch } = loop(4, 1000);
-  const s = step;
-  return (
-    <div class="l-mini l-weaken" ref={watch} aria-hidden="true">
-      <span class="l-code-line">[check.tests]</span>
-      <span class="l-code-line l-dim">run = "cargo test"</span>
-      <span class={`l-code-line l-new l-bad-line ${s() >= 1 ? "l-on" : ""}`}>off = true</span>
-      <span class="l-weaken-says">
-        <At now={s()} at={2} class="l-stamp l-bad">
-          weakens check.tests
-        </At>
-        <At now={s()} at={3} class="l-stamp l-ok">
-          <Icon name="shield" size={13} /> an admin accepted it
-        </At>
-      </span>
-    </div>
+        <span class="l-said-words">{props.agent}</span>
+      </p>
+      <div class="l-answer" aria-label={`Fearlezz: ${props.word} ${props.line}, ${props.why}`}>
+        <span class="l-answer-line" aria-hidden="true">
+          <span class="l-answer-word">{props.word}</span> {props.line}
+        </span>
+        <span class="l-answer-why" aria-hidden="true">
+          {props.why}
+        </span>
+        <span class="l-answer-stamp" aria-hidden="true">
+          <Icon name="cross" size={13} /> {props.stamp}
+        </span>
+      </div>
+      <div class="l-try-rule">
+        <h3>{props.rule}</h3>
+        <p>{props.body}</p>
+      </div>
+    </li>
   );
 }
