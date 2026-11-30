@@ -34,6 +34,14 @@ function groupOf(listed: Listed): GroupKind {
   }
 }
 
+/** How many checks of the newest run failed, for a row whose word does not say it: a run still
+ * going. A failed row says it already, and a conflicting head has no run of its own, so its
+ * newest run's failures are an older head's. */
+export function failedSoFar(listed: Listed): number {
+  if (listed.standing === "failed" || listed.standing === "conflict") return 0;
+  return listed.latest?.failed ?? 0;
+}
+
 /** The works as the page lays them out: the default branch's work apart, then the others in
  * groups by what they ask of a person, leaving out empty ones. */
 export function sections(state: Works): { main: Listed | undefined; groups: Group[] } {

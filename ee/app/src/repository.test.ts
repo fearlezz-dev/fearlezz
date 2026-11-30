@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
 import { placeOf, sharedBy } from "./place";
 import type { Listed } from "./proof";
-import { ListingFeed, sections, tabOf, upsert } from "./repository";
+import { failedSoFar, ListingFeed, sections, tabOf, upsert } from "./repository";
 import { maySignIn, onlyViews } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
@@ -57,6 +57,15 @@ describe("the repository page", () => {
       ["running", 1],
       ["passed", 1],
     ]);
+  });
+
+  test("a running run's failures so far show apart; a failed or conflicting row says nothing of them", () => {
+    const latest = (state: "running" | "done") => ({ head: "h", source: { kind: "local" as const, login: "dev" }, state, failed: 2 });
+    expect(failedSoFar(listed("run", 1, 1, { standing: "running", latest: latest("running") }))).toBe(2);
+    expect(failedSoFar(listed("red", 1, 1, { standing: "failed", latest: latest("done") }))).toBe(0);
+    // The newest run is of an older head: the conflicting head has none.
+    expect(failedSoFar(listed("clash", 1, 1, { standing: "conflict", conflict: "main", latest: latest("done") }))).toBe(0);
+    expect(failedSoFar(listed("new", 1, 1))).toBe(0);
   });
 
   test("the hash names the tab", () => {

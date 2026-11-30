@@ -63,6 +63,14 @@ pub(crate) fn a_conflicting_pull_request_says_so_once_its_ci_never_came() {
         "still waiting while GitHub computes"
     );
 
+    // An open repository page lists it as waiting for its first run.
+    let mut browser = browser::Browser::start();
+    browser.sign_in(&world().worker.url, &sign_in("reader-code", "/"));
+    browser.open(&format!("{}/owner/review", world().worker.url));
+    let shown = r#"document.querySelector('[data-listed="/owner/review/pull/192"]')"#;
+    browser.wait_for(&format!("{shown}?.dataset.state === 'none'"));
+    browser.eval("window.stayed = true");
+
     // GitHub says it conflicts: the review says so, and the required check fails.
     github.mergeable("owner/review", 192, &head, Some(false));
     sweep.run();
@@ -96,6 +104,13 @@ pub(crate) fn a_conflicting_pull_request_says_so_once_its_ci_never_came() {
     assert_eq!(row["standing"], "conflict", "{row:#}");
     assert_eq!(row["conflict"], "main", "{row:#}");
     assert_eq!(row["word"], "merge conflict with main", "{row:#}");
+    // The open page hears it live, without a reload.
+    browser.wait_for(&format!("{shown}?.dataset.state === 'conflict'"));
+    assert_eq!(
+        browser.eval("window.stayed === true"),
+        json!(true),
+        "no reload"
+    );
 
     // Said once: the schedule does not ask about it again.
     sweep.run();
