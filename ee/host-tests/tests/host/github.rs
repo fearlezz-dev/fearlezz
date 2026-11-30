@@ -213,6 +213,11 @@ impl FakeGitHub {
                             admins: set(&["admin"]),
                         },
                     ),
+                    // The app is installed but no proof ever reaches the host: it does not prove
+                    // with Fearlezz.
+                    ("owner/plain".to_owned(), reviewed(false, 15)),
+                    // Its first proof arrives after its pull request closed and opened again.
+                    ("owner/fresh".to_owned(), reviewed(false, 16)),
                     // Its check runs fail or hang when a test says so.
                     ("owner/stalled".to_owned(), reviewed(false, 11)),
                     // Showcase pictures: public with an admin who accepts weakenings, private with the

@@ -2,11 +2,11 @@
 //! secret (`X-Hub-Signature-256`); an unsigned or badly signed one is refused before anything
 //! in it is read.
 //!
-//! - `pull_request` (opened, synchronize, reopened): the pull request's head becomes its work's
-//!   head, so its check run says it waits for CI; closed: the app no longer comments on it and
-//!   only finishes the head's check run (`review::publish`). Its work's pages hear that it closed
-//!   or opened again. A pull request from a fork is
-//!   passed over: its CI gets no OIDC token, so no hosted run comes.
+//! - `pull_request` (opened, synchronize, reopened), in a repository a CI proof reached before:
+//!   the pull request's head becomes its work's head, so its check run says it waits for CI;
+//!   closed: the app no longer comments on it and only finishes the head's check run
+//!   (`review::publish`). Its work's pages hear that it closed or opened again. A pull request
+//!   from a fork is passed over: its CI gets no OIDC token, so no hosted run comes.
 //! - `workflow_job`: what `jobs.rs` says, a queued job waiting on the page and a completed one
 //!   closing the run that never said done. A local run has no job; `api::close_silent` closes
 //!   it once it said nothing for an hour.
@@ -18,7 +18,7 @@
 use fearlezz_proof::events::Source;
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
-use worker::{Env, Request, Response};
+use worker::{D1Database, Env, Request, Response};
 
 use crate::work::{Derive, Event, RUNS, RunRow, Write};
 use crate::{Answer, Config, Refusal, api, crypto, jobs, now, room};
@@ -152,6 +152,12 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
             .bind(&[repo.as_str().into(), number])?
             .run()
             .await?;
+            // A repository no CI proof ever reached does not prove with Fearlezz (the app can be
+            // installed on every repository of an owner), so its pull requests get no work and
+            // no check run that would wait for CI forever. Its first proof makes the work itself.
+            if !proven(&db, &repo).await? {
+                return Ok(());
+            }
             let id: Option<String> = db
                 .prepare(
                     "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, author) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
@@ -191,6 +197,19 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// Whether a CI run of `repo` ever reached the host: only then does it prove with Fearlezz.
+async fn proven(db: &D1Database, repo: &str) -> worker::Result<bool> {
+    let found: Option<f64> = db
+        .prepare(
+            "SELECT 1 AS found FROM runs r JOIN works w ON w.id = r.work \
+             WHERE w.repo = ?1 AND json_extract(r.source, '$.kind') = 'ci' LIMIT 1",
+        )
+        .bind(&[repo.into()])?
+        .first(Some("found"))
+        .await?;
+    Ok(found.is_some())
 }
 
 /// Tells the pages of the work of pull request `number` of `repo` that it closed.
