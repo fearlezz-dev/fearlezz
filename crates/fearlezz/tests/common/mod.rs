@@ -205,6 +205,21 @@ impl Drop for Worktree {
     }
 }
 
+/// A folder to use as PATH that holds only `tools`, linked from the test's own PATH: a machine
+/// with exactly these programs, whatever folders the real one keeps them in.
+pub(crate) fn bare_path(tools: &[&str]) -> TempDir {
+    let bin = tempfile::tempdir().unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    for tool in tools {
+        let real = std::env::split_paths(&path)
+            .map(|dir| dir.join(tool))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("{tool} is needed for this test"));
+        std::os::unix::fs::symlink(real, bin.path().join(tool)).unwrap();
+    }
+    bin
+}
+
 pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
     let out = StdCommand::new("git")
         .args(args)

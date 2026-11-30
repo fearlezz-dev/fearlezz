@@ -1407,14 +1407,7 @@ fn the_pinned_ffmpeg_is_used_only_when_the_shell_and_path_have_none() {
     // Already in the tool cache, so it is never downloaded here.
     fake_ffmpeg(&cache.path().join("fearlezz-ffmpeg/b6.1.1"));
     let cache = cache.path().to_str().unwrap();
-    let bare = tempfile::tempdir().unwrap();
-    for name in ["sh", "git", "env", "curl", "true"] {
-        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|d| d.join(name))
-            .find(|p| p.is_file())
-            .unwrap();
-        std::os::unix::fs::symlink(real, bare.path().join(name)).unwrap();
-    }
+    let bare = common::bare_path(&["sh", "git", "env", "curl", "true"]);
     let bare = bare.path().to_str().unwrap();
     let check = "[check.ui]\nrun = \"true\"\nstage = \"working\"\nfilms = \"films/*.webm\"\n";
 
