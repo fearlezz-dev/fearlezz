@@ -7,7 +7,8 @@
 //! says otherwise): more tests add little above it, and tests written only to reach a number
 //! prove nothing. At or above the target untested lines are hints. Under it, a change that
 //! tests the target's share of its lines gets flags; one that does not is blocked. A level in
-//! `[lints.coverage]` replaces this. Test files are never measured.
+//! `[lints.coverage]` replaces this. Test files are never measured, nor files any check
+//! generates: the check that writes them proves them.
 //!
 //! Three report formats cover every language piece: lcov (Rust through cargo-llvm-cov,
 //! Vitest, Bun, Flutter, coverage.py), JaCoCo XML (Kotlin through Kover) and Go's
@@ -20,6 +21,7 @@ use anyhow::{Context as _, Result, bail};
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
 
+use crate::config::Globs;
 use crate::findings::{Changed, Finding, Level};
 use crate::lints::{Lints, Tool};
 use crate::read::{Glob, Place, Run, Source};
@@ -27,12 +29,16 @@ use crate::read::{Glob, Place, Run, Source};
 /// The share of lines, in percent, past which more tests add little.
 const TARGET: u8 = 80;
 
-/// A check's coverage: where its report is, its target, and the `[lints.coverage]` table.
-#[derive(Clone, Debug)]
+/// A check's coverage: where its report is, its target, the `[lints.coverage]` table, and
+/// the files any check of the config generates.
+#[derive(Debug)]
 pub(crate) struct Coverage {
     pub read: Reader,
     pub target: u8,
     pub levels: Lints,
+    /// What each check's `generates` names, from the root, one list per check. A generated
+    /// file is proven by the check that writes it, not by tests, so coverage never counts it.
+    pub generated: Vec<Globs>,
 }
 
 /// Lines a test could run, and how many of them ran: of the project, and of the lines the
@@ -138,6 +144,7 @@ impl Coverage {
             read: Reader::parse(&read)?,
             target,
             levels: lints.only(&[Tool::Coverage]),
+            generated: Vec::new(),
         }))
     }
 
@@ -152,7 +159,9 @@ impl Coverage {
         code: &BTreeSet<String>,
     ) -> Result<Measuring, String> {
         let (mut hits, unplaced) = self.read.hits(run, code)?;
-        hits.retain(|file, _| code.contains(file));
+        hits.retain(|file, _| {
+            code.contains(file) && !self.generated.iter().any(|g| g.is_match(file))
+        });
         let measured = measure(&hits, changed);
         let (level, why) = measured.level(self.target);
         let mut found = findings(&hits, changed);

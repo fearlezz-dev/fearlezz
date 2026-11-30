@@ -738,3 +738,31 @@ fn coverage_fails_when_git_cannot_list_the_files() {
         out.stderr
     );
 }
+
+/// A file another check's `generates` names, from that check's folder, is proven by the check
+/// that writes it, not by tests: its untested lines are no finding, though the tests read it.
+#[test]
+fn files_a_check_generates_are_never_measured() {
+    let config = format!(
+        "{}\n[check.bridge]\nrun = \"true\"\nstage = \"working\"\ndir = \"app\"\n\
+         generates = [\"gen/**\"]\n",
+        flagged()
+            .replace("for f in src/*.txt;", "for f in src/*.txt app/gen/*.txt;")
+            .replace("inputs = [\"src/**\"]", "inputs = [\"src/**\", \"app/**\"]")
+    );
+    let repo = feature(
+        &config,
+        &[("src/a.txt", OLD), ("app/gen/bridge.txt", "one\n")],
+    );
+    repo.write("src/a.txt", &format!("{OLD}miss one\n"));
+    repo.write("app/gen/bridge.txt", "one\nmiss generated\n");
+    let out = repo.fz(&["run", "tests"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("flag src/a.txt:4  uncovered  this changed line ran in no test"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("app/gen/bridge.txt"), "{}", out.stdout);
+}
