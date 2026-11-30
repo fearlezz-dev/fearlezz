@@ -92,7 +92,7 @@
 .r-main-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .r-main-word { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
 .r-main.is-passed .r-main-word { color: var(--ok); }
-.r-main.is-failed .r-main-word { color: var(--bad); }
+.r-main.is-failed .r-main-word, .r-main.is-conflict .r-main-word { color: var(--bad); }
 .r-main.is-waits .r-main-word, .r-main.is-running .r-main-word { color: var(--accent); }
 .r-main-more { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -132,7 +132,7 @@
 }
 .r-state.r-big { width: 38px; height: 38px; }
 .r-state.is-passed { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
-.r-state.is-failed { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.r-state.is-failed, .r-state.is-conflict { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .r-state.is-waits { color: var(--on-accent); background: linear-gradient(160deg, var(--new), var(--accent)); box-shadow: 0 0 14px -2px color-mix(in srgb, var(--accent) 55%, transparent); }
 .r-state.is-running { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .r-state.is-running .icon { animation: r-spin 1s linear infinite; }
@@ -240,7 +240,7 @@
 .r-ago { min-width: 5.5em; color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
 .r-word { font-size: 14px; font-weight: 650; color: var(--quiet); }
 .r-word.is-passed { color: var(--ok); }
-.r-word.is-failed { color: var(--bad); }
+.r-word.is-failed, .r-word.is-conflict { color: var(--bad); }
 .r-word.is-running, .r-word.is-waits { color: var(--accent); }
 
 /* What a person can act on, in the accent with a dot; facts about a work, in words. No chips:

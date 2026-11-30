@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
 import { placeOf, sharedBy } from "./place";
 import type { Listed } from "./proof";
-import { ListingFeed, sections, tabOf, upsert } from "./repository";
+import { failedSoFar, ListingFeed, sections, tabOf, upsert } from "./repository";
 import { maySignIn, onlyViews } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
@@ -36,6 +36,7 @@ describe("the repository page", () => {
       listed("look", 3, 70, { standing: "waits" }),
       listed("red", 4, 60, { standing: "failed" }),
       listed("stop", 5, 50, { standing: "cancelled" }),
+      listed("clash", 5, 45, { standing: "conflict", conflict: "main", word: "merge conflict with main" }),
       listed("green", 6, 40, { standing: "passed" }),
       listed("new", 7, 30, { standing: "none" }),
       listed("gone", 8, 20, { standing: "waits", work: { repository: "owner/repo", branch: "gone", closed: true } }),
@@ -44,7 +45,7 @@ describe("the repository page", () => {
     expect(s.main?.work.branch).toBe("main");
     expect(s.groups.map((g) => [g.kind, g.works.map((w) => w.work.branch)])).toEqual([
       ["waits", ["look"]],
-      ["failing", ["red", "stop"]],
+      ["failing", ["red", "stop", "clash"]],
       ["running", ["run"]],
       ["passed", ["green", "new"]],
       ["closed", ["gone"]],
@@ -56,6 +57,15 @@ describe("the repository page", () => {
       ["running", 1],
       ["passed", 1],
     ]);
+  });
+
+  test("a running run's failures so far show apart; a failed or conflicting row says nothing of them", () => {
+    const latest = (state: "running" | "done") => ({ head: "h", source: { kind: "local" as const, login: "dev" }, state, failed: 2 });
+    expect(failedSoFar(listed("run", 1, 1, { standing: "running", latest: latest("running") }))).toBe(2);
+    expect(failedSoFar(listed("red", 1, 1, { standing: "failed", latest: latest("done") }))).toBe(0);
+    // The newest run is of an older head: the conflicting head has none.
+    expect(failedSoFar(listed("clash", 1, 1, { standing: "conflict", conflict: "main", latest: latest("done") }))).toBe(0);
+    expect(failedSoFar(listed("new", 1, 1))).toBe(0);
   });
 
   test("the hash names the tab", () => {

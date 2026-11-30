@@ -24,7 +24,7 @@ const TABS: { id: Tab; label: string; icon: IconName }[] = [
 /** What each group is called and what it asks of a person. */
 const GROUPS: Record<GroupKind, { title: string; ask: string; tone: ListedStanding | "closed" }> = {
   waits: { title: "Waits for a look", ask: "Pictures, notes or a weakening wait for a person.", tone: "waits" },
-  failing: { title: "Failing", ask: "The newest run failed or was stopped.", tone: "failed" },
+  failing: { title: "Failing", ask: "The newest run failed or was stopped, or the head conflicts with its base.", tone: "failed" },
   running: { title: "Running", ask: "CI proves the newest push now.", tone: "running" },
   passed: { title: "Passed", ask: "Proven, and nothing waits.", tone: "passed" },
   closed: { title: "Closed", ask: "Pull requests closed or merged, and deleted branches.", tone: "closed" },

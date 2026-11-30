@@ -203,7 +203,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
             }
             match listed.standing {
                 Standing::Waits => watched.waiting += 1,
-                Standing::Failed | Standing::Cancelled => watched.failing += 1,
+                Standing::Failed | Standing::Cancelled | Standing::Conflict => watched.failing += 1,
                 Standing::None | Standing::Running | Standing::Passed => {}
             }
             let theirs = author.is_some_and(|a| a.eq_ignore_ascii_case(&person.login));

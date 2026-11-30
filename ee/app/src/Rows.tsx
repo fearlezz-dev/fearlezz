@@ -7,6 +7,7 @@ import { For, type JSX, Show, createEffect, createSignal, on, onCleanup } from "
 import { ago } from "./ago";
 import { Icon, type IconName } from "./icons";
 import type { Listed, ListedStanding } from "./proof";
+import { failedSoFar } from "./repository";
 import "./groups.css";
 
 const ICONS: Record<ListedStanding, IconName> = {
@@ -15,6 +16,7 @@ const ICONS: Record<ListedStanding, IconName> = {
   waits: "eye",
   running: "spinner",
   cancelled: "stop",
+  conflict: "alert",
   none: "minus",
 };
 
@@ -115,7 +117,7 @@ export function Row(props: { listed: Listed; now: number; repository?: boolean |
   const standing = () => props.listed.standing;
   const pull = () => props.listed.work.pull;
   const local = () => (props.listed.latest?.source.kind === "local" ? props.listed.latest.source.login || "a developer" : "");
-  const failedSoFar = () => (props.listed.latest && props.listed.latest.failed > 0 && standing() !== "failed" ? props.listed.latest.failed : 0);
+  const failed = () => failedSoFar(props.listed);
   // A change that arrives while the page is open glows once, so the eye finds it.
   const [fresh, setFresh] = createSignal(false);
   let glow: ReturnType<typeof setTimeout> | undefined;
@@ -170,8 +172,8 @@ export function Row(props: { listed: Listed; now: number; repository?: boolean |
                 local run by {local()}
               </span>
             </Show>
-            <Show when={failedSoFar()}>
-              <span class="r-tag is-bad">{failedSoFar()} failed so far</span>
+            <Show when={failed()}>
+              <span class="r-tag is-bad">{failed()} failed so far</span>
             </Show>
           </span>
         </span>

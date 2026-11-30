@@ -15,7 +15,8 @@ export type Group = { kind: GroupKind; works: Listed[] };
 
 const ORDER: GroupKind[] = ["waits", "failing", "running", "passed", "closed"];
 
-/** Which group a work is in: a closed pull request's is done whatever its run said. */
+/** Which group a work is in: a closed pull request's is done whatever its run said, and a head
+ * that conflicts with its base fails, since no CI proves it until a push. */
 function groupOf(listed: Listed): GroupKind {
   if (listed.work.closed) return "closed";
   switch (listed.standing) {
@@ -23,6 +24,7 @@ function groupOf(listed: Listed): GroupKind {
       return "waits";
     case "failed":
     case "cancelled":
+    case "conflict":
       return "failing";
     case "running":
       return "running";
@@ -30,6 +32,14 @@ function groupOf(listed: Listed): GroupKind {
     case "none":
       return "passed";
   }
+}
+
+/** How many checks of the newest run failed, for a row whose word does not say it: a run still
+ * going. A failed row says it already, and a conflicting head has no run of its own, so its
+ * newest run's failures are an older head's. */
+export function failedSoFar(listed: Listed): number {
+  if (listed.standing === "failed" || listed.standing === "conflict") return 0;
+  return listed.latest?.failed ?? 0;
 }
 
 /** The works as the page lays them out: the default branch's work apart, then the others in

@@ -39,6 +39,7 @@ fn listed(
         pictures,
         notes,
         weakened,
+        conflict: None,
         standing: Standing::None,
         word: String::new(),
         waits: Vec::new(),
@@ -76,6 +77,23 @@ fn each_work_says_where_its_newest_run_stands() {
         (Standing::Waits, "waits for a person".into())
     );
     assert_eq!(standing(listed(done, 0, 2, 0, false)).0, Standing::Waits);
+}
+
+#[test]
+fn a_head_that_conflicts_with_its_base_says_so_whatever_its_newest_run_said() {
+    let conflicting = |latest: Option<RunState>| {
+        Listed {
+            conflict: Some("main".into()),
+            ..listed(latest, 0, 0, 1, false)
+        }
+        .worded()
+    };
+    for latest in [None, Some(RunState::Done), Some(RunState::Running)] {
+        let row = conflicting(latest);
+        assert_eq!(row.standing, Standing::Conflict);
+        assert_eq!(row.word, "merge conflict with main");
+        assert_eq!(row.waits, ["1 open note"]);
+    }
 }
 
 #[test]

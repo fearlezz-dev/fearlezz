@@ -535,7 +535,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * A listed work with its standing, word and waits as `Listed::worded`
- * (crates/fearlezz-proof/src/events.rs) derives them from its newest run and counts, so the
+ * (crates/fearlezz-proof/src/events.rs) derives them from its newest run, counts and conflict, so the
  * stills show only words the host sends.
  */
 function listed(n: number, branch: string, title: string | null, more: Partial<Listed> = {}): Listed {
@@ -559,18 +559,21 @@ function listed(n: number, branch: string, title: string | null, more: Partial<L
     ...(work.weakened ? ["a weakening to accept"] : []),
   ];
   const l = work.latest;
-  const standing: Listed["standing"] = !l
-    ? "none"
-    : l.state === "running"
-      ? "running"
-      : l.state === "cancelled"
-        ? "cancelled"
-        : l.failed > 0
-          ? "failed"
-          : waits.length
-            ? "waits"
-            : "passed";
-  const word = { none: "no run yet", running: "running", passed: "passed", waits: "waits for a person", failed: "failed", cancelled: "stopped" }[standing];
+  const standing: Listed["standing"] = work.conflict
+    ? "conflict"
+    : !l
+      ? "none"
+      : l.state === "running"
+        ? "running"
+        : l.state === "cancelled"
+          ? "cancelled"
+          : l.failed > 0
+            ? "failed"
+            : waits.length
+              ? "waits"
+              : "passed";
+  const words = { none: "no run yet", running: "running", passed: "passed", waits: "waits for a person", failed: "failed", cancelled: "stopped", conflict: "merge conflict" };
+  const word = work.conflict ? `${words.conflict} with ${work.conflict}` : words[standing];
   return { ...work, standing, word, waits };
 }
 
@@ -599,6 +602,7 @@ export const REPOSITORY_STATES: Record<string, World> = {
         }),
         listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
         listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
+        listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main" }),
       ],
     },
   },
