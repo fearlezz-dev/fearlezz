@@ -179,6 +179,38 @@ fn a_head_without_a_run_waits_for_ci() {
 }
 
 #[test]
+fn a_head_without_ci_that_conflicts_with_its_base_says_so_until_ci_comes() {
+    let conflicting = Actions {
+        conflict: Some("main".into()),
+        ..Actions::default()
+    };
+    let review = review::review("aaaaaaaaa", &[], &conflicting, &[], &[], None);
+    assert_eq!(review.state, State::Conflict);
+    assert_eq!(review.conflict.as_deref(), Some("main"));
+    assert_eq!(
+        review.title(),
+        "Merge conflict with main at aaaaaaa: rebase on main or merge it in"
+    );
+    assert!(review.summary().contains("no CI proves the head"));
+
+    // CI that runs anyway (a push workflow, or an attempt GitHub started) wins.
+    let runs = [run("r1", "aaaaaaaaa", RunState::Running, &[])];
+    let review = review::review("aaaaaaaaa", &runs, &conflicting, &[], &[], None);
+    assert_eq!(review.state, State::Running);
+    assert_eq!(review.conflict, None);
+    let attempted = Actions {
+        attempts: vec![Attempt {
+            run_id: 1,
+            run_attempt: 1,
+            ended: false,
+        }],
+        ..conflicting
+    };
+    let review = review::review("aaaaaaaaa", &[], &attempted, &[], &[], None);
+    assert_eq!(review.state, State::Ci);
+}
+
+#[test]
 fn a_running_run_of_the_head_is_running_and_another_heads_runs_do_not_count() {
     let runs = [
         run("r2", "bbb", RunState::Running, &[]),

@@ -699,11 +699,16 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
 pub struct OfHead {
     pub runs: Vec<(Run, Option<Proof>)>,
     /// The leg of each CI run GitHub named (`jobs::legs`), the attempts that ended and those
-    /// of a proof workflow (`jobs::ended`), and the names of each attempt's jobs
-    /// (`jobs::names`).
+    /// of a proof workflow (`jobs::ended`), the names of each attempt's jobs (`jobs::names`),
+    /// and the base GitHub said the head conflicts with (`review::ask_conflicts`).
     pub actions: Actions,
     pub verdicts: Vec<Verdict>,
     pub notes: Vec<Note>,
+}
+
+#[derive(Deserialize)]
+struct ConflictRow {
+    base: String,
 }
 
 pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<OfHead> {
@@ -713,6 +718,8 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         jobs::legs_statement(db, work, head)?,
         jobs::attempts_statement(db, work, head)?,
         jobs::jobs_statement(db, work, head)?,
+        db.prepare("SELECT base FROM works WHERE id = ?1 AND head = ?2 AND mergeable = 0")
+            .bind(&[work.into(), head.into()])?,
     ];
     // The head's runs, the runs open notes were made on, to tell whether a picture changed
     // since its note, and the runs verdicts were given on, whose inputs a verdict holds on.
@@ -723,7 +730,16 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         &[work.into(), head.into()],
     )?);
     let results = db.batch(statements).await?;
-    let [verdicts, notes, legs, attempts, head_jobs, runs @ ..] = results.as_slice() else {
+    let [
+        verdicts,
+        notes,
+        legs,
+        attempts,
+        head_jobs,
+        conflict,
+        runs @ ..,
+    ] = results.as_slice()
+    else {
         return Err(worker::Error::RustError(
             "D1 answered another number of results".into(),
         ));
@@ -739,6 +755,11 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
             legs: jobs::legs(legs)?,
             attempts: jobs::attempts(attempts)?,
             jobs: jobs::jobs(head_jobs)?,
+            conflict: conflict
+                .results::<ConflictRow>()?
+                .into_iter()
+                .next()
+                .map(|r| r.base),
         },
         verdicts,
         notes: notes_of(notes)?,

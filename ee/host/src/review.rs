@@ -9,8 +9,9 @@
 //! accept runs the proof job again, see `say.rs`), `cancelled` when a job of the head has no run
 //! that said done, a planned leg never reached the host or the proof workflow ended with no run
 //! of the head (the review names what a person or an agent runs again), `failure` too while an open note says a picture needs change (its summary lists the notes),
-//! `action_required` while a picture waits for a look,
-//! and `success` once nothing waits. `action_required` needs no requested actions: it
+//! `action_required` while a picture waits for a look, `failure` when no CI came because the
+//! pull request conflicts with its base (`ask_conflicts`, on the schedule), and `success` once
+//! nothing waits. `action_required` needs no requested actions: it
 //! completes the check run (so a required check blocks the merge), and GitHub sends people to
 //! its `details_url`, the work's page, which is where they act.
 
@@ -21,9 +22,9 @@ use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
 use worker::{D1Database, Env, Method};
 
-use crate::room::Pages;
-use crate::work::{self, Event, Statement};
-use crate::{Config, github};
+use crate::room::{self, Pages};
+use crate::work::{self, Derive, Event, Statement, Write};
+use crate::{Config, github, now};
 
 /// The check run's name on GitHub.
 pub const NAME: &str = "Fearlezz review";
@@ -154,7 +155,7 @@ fn status(state: State) -> (&'static str, Option<&'static str>) {
     match state {
         State::Ci => ("queued", None),
         State::Running => ("in_progress", None),
-        State::Failed | State::NeedsChange => ("completed", Some("failure")),
+        State::Failed | State::NeedsChange | State::Conflict => ("completed", Some("failure")),
         State::Cancelled => ("completed", Some("cancelled")),
         State::Waits => ("completed", Some("action_required")),
         State::Approved => ("completed", Some("success")),
@@ -163,8 +164,9 @@ fn status(state: State) -> (&'static str, Option<&'static str>) {
 
 /// Writes the review to its pull request as the app: the head's check run, created when the
 /// head has none or a completed one would go back to running, updated otherwise; and the
-/// comment, created only by a run's first word. Once the pull request is closed only its
-/// head's check run is still updated. Nothing unchanged is written again.
+/// comment, created only by a run's first word or by a conflict, which no run follows. Once the
+/// pull request is closed only its head's check run is still updated. Nothing unchanged is
+/// written again.
 async fn write(
     db: &D1Database,
     config: &Config,
@@ -234,7 +236,7 @@ async fn write(
             Method::Patch,
             format!("/repos/{}/issues/comments/{}", row.repository, id as u64),
         )),
-        None if first_run => Some((
+        None if first_run || review.state == State::Conflict => Some((
             Method::Post,
             format!("/repos/{}/issues/{pull}/comments", row.repository),
         )),
@@ -281,4 +283,118 @@ async fn write(
 fn was_completed(sent: Option<&str>) -> bool {
     sent.and_then(|s| serde_json::from_str::<Value>(s).ok())
         .is_some_and(|v| v["status"] == "completed")
+}
+
+/// How long a pull request's head waits for its CI before the schedule asks GitHub whether it
+/// conflicts with its base.
+const QUIET_SECONDS: i64 = 600;
+
+/// How long the schedule keeps asking about a head GitHub has not answered for: a day, after
+/// which the head waits for CI as before.
+const ASKED_FOR_SECONDS: i64 = 86_400;
+
+/// How many pull requests one run of the schedule asks GitHub about, newest head first, so a
+/// run's calls to GitHub stay bounded and a head GitHub keeps not answering never holds a newer
+/// one back; the rest wait for the next run.
+const ASKED_PER_RUN: f64 = 5.0;
+
+/// Asks GitHub, as the app, whether each open pull request whose head has had no CI run and no
+/// workflow attempt since its webhook brought it ten minutes ago merges into its base. GitHub
+/// runs no `pull_request` workflow for one that conflicts, so nothing else would end its wait:
+/// its review then says the conflict. What GitHub says is kept for the head, so it is asked
+/// once: a pull request that merges, that names another head (its own webhook brings that one)
+/// or that GitHub or the app no longer knows has nothing to say. While GitHub still computes it
+/// (`mergeable` null), or the call fails, it is asked again on the next run. A failure is
+/// logged per pull request, so one never holds the others.
+pub(crate) async fn ask_conflicts(env: &Env) -> worker::Result<()> {
+    #[derive(Deserialize)]
+    struct Quiet {
+        id: String,
+        repository: String,
+        pull: f64,
+        head: String,
+    }
+    let db = env.d1("DB")?;
+    let now = now();
+    let quiet = db
+        .prepare(
+            "SELECT w.id, w.repository, w.pull, w.head FROM works w \
+             JOIN pulls p ON p.repo = w.repo AND p.number = w.pull \
+             WHERE w.mergeable IS NULL AND w.head_at < ?1 AND w.head_at > ?2 AND p.closed = 0 \
+             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.work = w.id AND r.head = w.head \
+               AND json_extract(r.source, '$.kind') = 'ci') \
+             AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.repo = w.repo AND a.head = w.head) \
+             ORDER BY w.head_at DESC LIMIT ?3",
+        )
+        .bind(&[
+            ((now - QUIET_SECONDS) as f64).into(),
+            ((now - ASKED_FOR_SECONDS) as f64).into(),
+            ASKED_PER_RUN.into(),
+        ])?
+        .all()
+        .await?
+        .results::<Quiet>()?;
+    if quiet.is_empty() {
+        return Ok(());
+    }
+    let config = Config::from(env)?;
+    // One installation token per repository for the whole run.
+    let mut tokens: Vec<(String, Option<String>)> = Vec::new();
+    for pull in quiet {
+        let asked = async {
+            let token = match tokens.iter().find(|(r, _)| *r == pull.repository) {
+                Some((_, token)) => token.clone(),
+                None => {
+                    let token = github::installation_token(&config, &pull.repository).await?;
+                    tokens.push((pull.repository.clone(), token.clone()));
+                    token
+                }
+            };
+            let said = match token {
+                Some(token) => {
+                    github::merges(&token, &config, &pull.repository, pull.pull as u64).await?
+                }
+                None => None,
+            };
+            // A conflict of this head, or nothing to say of it; None to ask again.
+            let conflict = match said {
+                Some(m) if m.head != pull.head => Some(None),
+                Some(m) => match m.mergeable {
+                    Some(false) => Some(Some(m.base)),
+                    Some(true) => Some(None),
+                    None => None,
+                },
+                None => Some(None),
+            };
+            let Some(conflict) = conflict else {
+                return Ok(());
+            };
+            let write = Write {
+                derive: if conflict.is_some() {
+                    Derive::Review
+                } else {
+                    Derive::No
+                },
+                statements: vec![Statement::new(
+                    "UPDATE works SET mergeable = ?3, base = ?4 WHERE id = ?1 AND head = ?2",
+                    [
+                        pull.id.as_str().into(),
+                        pull.head.as_str().into(),
+                        if conflict.is_some() { 0.0 } else { 1.0 }.into(),
+                        conflict.map_or(Value::Null, Into::into),
+                    ],
+                )],
+                event: None,
+            };
+            room::write(env, &pull.id, &write).await
+        };
+        if let Err(error) = asked.await {
+            worker::console_error!(
+                "whether pull request {} of {} merges was not asked: {error}",
+                pull.pull,
+                pull.repository
+            );
+        }
+    }
+    Ok(())
 }

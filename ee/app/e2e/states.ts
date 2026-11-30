@@ -274,6 +274,18 @@ export const WORK: Record<string, { path?: string; world: World }> = {
   connecting: { world: {} },
   gone: { world: { gone: "This work is not here." } },
   "no-runs": { world: { live: live(snapshot([])), viewer: WRITER } },
+  // The newest push conflicts with the base, so no CI came for it: the line says so above the
+  // run of the head before.
+  "merge-conflict": {
+    world: {
+      viewer: WRITER,
+      live: live(
+        snapshot([earlierRun], {
+          review: review("conflict", "Merge conflict with main at 8f3c2a1: rebase on main or merge it in", { conflict: "main" }),
+        }),
+      ),
+    },
+  },
   running: {
     world: {
       viewer: SIGNED_OUT,

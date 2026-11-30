@@ -6,7 +6,9 @@
 //!   the pull request's head becomes its work's head, so its check run says it waits for CI;
 //!   closed: the app no longer comments on it and only finishes the head's check run
 //!   (`review::publish`). Its work's pages hear that it closed or opened again. A pull request
-//!   from a fork is passed over: its CI gets no OIDC token, so no hosted run comes.
+//!   from a fork is passed over: its CI gets no OIDC token, so no hosted run comes. Each opening
+//!   starts over whether it merges, which the schedule asks GitHub once its head had no CI for
+//!   ten minutes (`review::ask_conflicts`).
 //! - `delete` of a branch: its work is closed as a closed pull request's is, since a work
 //!   without one (a spike) has nothing else to close it; a run of the branch opens it again.
 //!   Branches deleted while no webhook said so are found by the schedule (`branches.rs`).
@@ -172,10 +174,10 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
             }
             let id: Option<String> = db
                 .prepare(
-                    "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, author) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                    "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, author, head_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
                      ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, pull = excluded.pull, \
                      pull_title = excluded.pull_title, pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head, \
-                     author = COALESCE(excluded.author, works.author), gone = NULL \
+                     author = COALESCE(excluded.author, works.author), gone = NULL, head_at = excluded.head_at, mergeable = NULL, base = NULL \
                      RETURNING id",
                 )
                 .bind(&[
@@ -190,6 +192,7 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
                     pull.user
                         .as_ref()
                         .map_or(JsValue::NULL, |u| u.login.as_str().into()),
+                    (now() as f64).into(),
                 ])?
                 .first(Some("id"))
                 .await?;

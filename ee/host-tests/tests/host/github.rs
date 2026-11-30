@@ -115,6 +115,10 @@ pub struct State {
     pub stalls: BTreeMap<String, Stall>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
+    /// What GitHub says of each pull request, by repository and number: its head, and of
+    /// merging it into its base, `Some(false)` conflicts and `None` while it still computes it.
+    /// One no test set merges, and names no head.
+    pub mergeable: BTreeMap<(String, u64), (String, Option<bool>)>,
 }
 
 /// How GitHub fails to write a repository's check runs.
@@ -266,6 +270,7 @@ impl FakeGitHub {
             reruns: Vec::new(),
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
+            mergeable: BTreeMap::new(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -423,6 +428,15 @@ impl FakeGitHub {
             Some(stall) => state.stalls.insert(repo.to_owned(), stall),
             None => state.stalls.remove(repo),
         };
+    }
+
+    /// Pull request `number` of `repo` is at `head`, and GitHub says of merging it into its
+    /// base what `mergeable` says: `Some(false)` conflicts, `None` while it computes it.
+    pub(crate) fn mergeable(&self, repo: &str, number: u64, head: &str, mergeable: Option<bool>) {
+        let mut state = self.state.lock().unwrap();
+        state
+            .mergeable
+            .insert((repo.to_owned(), number), (head.to_owned(), mergeable));
     }
 
     /// Publishes another Actions OIDC key, as GitHub does when it rotates them.
@@ -587,6 +601,34 @@ fn answer(
                     "private": repo.private,
                     "default_branch": "main",
                     "permissions": {"admin": false, "push": false, "pull": reads},
+                }),
+            )
+        }
+        ("GET", ["repos", owner, name, "pulls", number]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let number: u64 = number.parse().unwrap_or_default();
+            let (head, mergeable) = state
+                .mergeable
+                .get(&(repo, number))
+                .cloned()
+                .unwrap_or((String::new(), Some(true)));
+            let mergeable_state = match mergeable {
+                Some(true) => "clean",
+                Some(false) => "dirty",
+                None => "unknown",
+            };
+            (
+                200,
+                json!({
+                    "number": number,
+                    "state": "open",
+                    "mergeable": mergeable,
+                    "mergeable_state": mergeable_state,
+                    "head": {"sha": head},
+                    "base": {"ref": "main"},
                 }),
             )
         }

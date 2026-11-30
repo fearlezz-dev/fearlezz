@@ -1,7 +1,7 @@
 // The page of a work: its title, where the run it shows stands and what waits for the person
 // looking, what the change weakens, its pictures, and each run with its checks, live.
 
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { For, type JSX, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { type CheckState, Feed, type Status, connect, namedTests, stateOf } from "./live";
 import { PicturesPanel } from "./PicturesPanel";
@@ -13,7 +13,7 @@ import { ShareControl } from "./ShareControl";
 import { type Crumb, Placeholder, TopBar } from "./Shell";
 import { Icon, type IconName } from "./icons";
 import { hoped, seen } from "./hopes";
-import { headline } from "./standing";
+import { type Headline, conflictLine, headline } from "./standing";
 import { ago } from "./ago";
 import { short } from "./short";
 
@@ -138,7 +138,12 @@ export function App(props: { shared?: string | undefined }) {
                       </span>
                     </Show>
                   </div>
-                  <Show when={shown()}>{(run) => <Standing run={run()} review={review()} viewer={viewer()} />}</Show>
+                  <Show
+                    when={conflictLine(state().review, viewer())}
+                    fallback={<Show when={shown()}>{(run) => <Standing run={run()} review={review()} viewer={viewer()} />}</Show>}
+                  >
+                    {(line) => <Line line={line()} />}
+                  </Show>
                 </header>
                 <Show
                   when={state().runs.length > 0}
@@ -210,20 +215,28 @@ function title(state: Snapshot): string {
 
 /** Where the run shown stands, in one line, as `headline` words it; a bar while it runs. */
 function Standing(props: { run: Run; review: Review | undefined; viewer: Looker | undefined }) {
-  const line = () => headline(props.run, props.review, props.viewer);
   const ended = () => props.run.checks.filter((c) => c.entry).length;
   return (
-    <div class={`standing ${line().tone}`} data-standing={line().tone} title={line().title} role="status">
-      <span class="standing-icon">
-        <Icon name={line().icon} size={18} />
-      </span>
-      <span class="pill">{line().word}</span>
-      <span class="detail">{line().detail}</span>
+    <Line line={headline(props.run, props.review, props.viewer)}>
       <Show when={props.run.state === "running"}>
         <span class="progress" aria-hidden="true">
           <i style={{ width: `${(ended() / Math.max(1, props.run.checks.length)) * 100}%` }} />
         </span>
       </Show>
+    </Line>
+  );
+}
+
+/** One standing line: its icon, its word on a pill and the fact that makes it specific. */
+function Line(props: { line: Headline; children?: JSX.Element }) {
+  return (
+    <div class={`standing ${props.line.tone}`} data-standing={props.line.tone} title={props.line.title} role="status">
+      <span class="standing-icon">
+        <Icon name={props.line.icon} size={18} />
+      </span>
+      <span class="pill">{props.line.word}</span>
+      <span class="detail">{props.line.detail}</span>
+      {props.children}
     </div>
   );
 }

@@ -107,3 +107,12 @@ export function headline(run: Run, review: Review | undefined, viewer: Looker | 
   if (toLook) return { tone: "look", icon: "eye", word: "Pictures changed", detail: `${pictures(toLook)} changed`, title: `${pictures(toLook)} changed at ${head}` };
   return { tone: "ok", icon: "check", word: "Proved", detail: "Every check passed", title: `Proved ${head}` };
 }
+
+/** Where the work's head stands when no CI will run for it: GitHub says its pull request
+ * conflicts with its base, so it builds no merge commit and runs no pull request workflow. The
+ * page shows it whatever run it shows, since no run of that head comes until a push. */
+export function conflictLine(review: Review | null | undefined, viewer: Looker | undefined): Headline | undefined {
+  if (review?.state !== "conflict") return undefined;
+  const base = review.conflict ?? "its base";
+  return { tone: "bad", icon: "alert", word: "Merge conflict", detail: `Conflicts with ${base}, so no CI runs`, title: review.title[roleOf(viewer)] };
+}

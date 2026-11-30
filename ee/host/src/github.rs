@@ -1,7 +1,7 @@
 //! What the host asks GitHub and writes there: whether the app is installed on a repository,
 //! whether a repository is public or a person may read it, what a person may do on it, who
-//! signed in, and, as the app, its check runs and pull request comments, and running a failed
-//! Actions job again.
+//! signed in, and, as the app, its check runs and pull request comments, whether a pull request
+//! merges, and running a failed Actions job again.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -355,6 +355,46 @@ pub async fn jobs(
             })
         })
         .collect())
+}
+
+/// What GitHub says of merging a pull request into its base.
+pub(crate) struct Merges {
+    /// The head it says it of.
+    pub head: String,
+    /// Whether it merges: false when it conflicts, None while GitHub still computes it.
+    pub mergeable: Option<bool>,
+    /// The base branch it merges into.
+    pub base: String,
+}
+
+/// What GitHub says of merging pull request `number` of `repo` into its base, asked as the app
+/// (Pull requests read); None when GitHub knows no such pull request.
+pub(crate) async fn merges(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    number: u64,
+) -> Result<Option<Merges>> {
+    let url = format!("{}/repos/{repo}/pulls/{number}", config.github_api);
+    let reply = call(Method::Get, &url, Some(token), None).await?;
+    match reply.status {
+        200 => Ok(Some(Merges {
+            head: reply.body["head"]["sha"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            mergeable: reply.body["mergeable"].as_bool(),
+            base: reply.body["base"]["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        })),
+        404 => Ok(None),
+        status => Err(worker::Error::RustError(format!(
+            "GitHub answered {status} for pull request {number}: {}",
+            reply.body["message"].as_str().unwrap_or_default()
+        ))),
+    }
 }
 
 /// Runs Actions job `id` of `repo` again, as the app (Actions write).
