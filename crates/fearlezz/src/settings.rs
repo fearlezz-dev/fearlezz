@@ -65,7 +65,8 @@ enum Write {
     /// Field by field into a TOML file (under `[tool.<name>]` in pyproject.toml); the rest stays.
     Toml,
     /// Merged into a JSON file; the other keys stay. With `comments` the file may hold
-    /// comments; each of `owned`, a path of keys, is written whole from the settings.
+    /// comments; each of `owned`, a path of keys, is written whole from the settings once they
+    /// give it, so a key there they drop goes.
     Json {
         comments: bool,
         owned: &'static [&'static [&'static str]],
@@ -113,7 +114,7 @@ const TOOLS: [Row; 13] = {
         row(Tool::CargoLints, "cargo-lints", (&["Cargo.toml"], "Cargo.toml"), &[L::Clippy, L::Rustc], cargo_lint_table, Write::Cargo),
         row(Tool::DartAnalysis, "dart-analysis", (&["analysis_options.yaml"], "analysis_options.yaml"), &[L::Dart], dart_lint_table, Write::Whole),
         row(Tool::Clippy, "clippy", (&[".clippy.toml", "clippy.toml"], "clippy.toml"), &[], no_lints, Write::Toml),
-        row(Tool::Claude, "claude", (&[".claude/settings.json"], ".claude/settings.json"), &[], no_lints, json(false, &[])),
+        row(Tool::Claude, "claude", (&[".claude/settings.json"], ".claude/settings.json"), &[], no_lints, json(false, &[&["permissions"]])),
         row(Tool::Biome, "biome", (&["biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc"], "biome.json"), &[L::Biome], biome_lint_table, json(true, &[&["linter", "rules"]])),
         row(Tool::Eslint, "eslint", (&[ESLINT_FILE], ESLINT_FILE), &[L::Eslint], eslint_lint_table, Write::Eslint),
         row(Tool::Ruff, "ruff", (&[".ruff.toml", "ruff.toml", "pyproject.toml"], "ruff.toml"), &[L::Ruff], ruff_lint_table, Write::Toml),
@@ -125,6 +126,18 @@ const TOOLS: [Row; 13] = {
         row(Tool::Yamllint, "yamllint", (&[".yamllint", ".yamllint.yaml", ".yamllint.yml"], ".yamllint.yaml"), &[], no_lints, Write::Whole),
     ]
 };
+
+/// Whether the settings name the value at a path of keys.
+fn given(table: &Table, keys: &[&str]) -> bool {
+    let Some((first, rest)) = keys.split_first() else {
+        return false;
+    };
+    let mut value = table.get(*first);
+    for key in rest {
+        value = value.and_then(|v| v.get(*key));
+    }
+    value.is_some()
+}
 
 fn no_lints(_: &Lints) -> Table {
     Table::new()
@@ -500,14 +513,13 @@ impl Settings {
             }
             Write::Toml => vec![toml_file(root, &path, &table)?],
             Write::Json { comments, owned } => {
-                // A project's own Biome rules stay until a piece gives Biome its rules.
-                let given = table.get("linter").and_then(|l| l.get("rules")).is_some();
-                let owned = if tool == Tool::Biome && !given {
-                    &[]
-                } else {
-                    owned
-                };
-                vec![json_file(root, &path, &table, comments, owned)?]
+                // An owned key is the project's own until a piece gives it.
+                let owned: Vec<&[&str]> = owned
+                    .iter()
+                    .copied()
+                    .filter(|keys| given(&table, keys))
+                    .collect();
+                vec![json_file(root, &path, &table, comments, &owned)?]
             }
             Write::Whole => {
                 let ext = Path::new(&path)
