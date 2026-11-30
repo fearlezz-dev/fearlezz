@@ -20,13 +20,34 @@ async function stills(page: Page, screen: string, fullPage = true) {
   }
 }
 
-/** Shows the stage in full screen with its key, once the browser's full screen is in place: it
- * comes a moment after the key and moves the stage, so a still or a pinch aimed sooner catches
- * the stage on its way. */
+/** Shows the stage in full screen with its key, once the stage holds still: the browser's full
+ * screen comes a moment after the key, and then the pictures are fitted to the window in a few
+ * passes a frame or more apart (one moves them some 85 pixels down), so a still or a pinch aimed
+ * sooner catches the stage on its way, and a pinch aimed there lands beside the picture. */
 async function fullScreen(page: Page) {
   await page.keyboard.press("f");
   await page.waitForFunction(() => !document.fullscreenEnabled || document.fullscreenElement !== null);
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // Still: its frames in the same place for a few frames in a row.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let last = "";
+        let same = 0;
+        const look = () => {
+          const now = [...document.querySelectorAll("[data-stage] .frame")]
+            .map((f) => {
+              const r = f.getBoundingClientRect();
+              return [r.x, r.y, r.width, r.height].join();
+            })
+            .join(";");
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 5) done();
+          else requestAnimationFrame(look);
+        };
+        look();
+      }),
+  );
 }
 
 for (const [name, { path, world }] of Object.entries(WORK)) {
@@ -195,8 +216,10 @@ test("work page: full screen, zoomed in", async ({ page, isMobile }) => {
     for (const _ of [1, 2, 3]) await page.mouse.wheel(0, -100);
     await page.keyboard.up("Control");
   }
-  // Settled where the zoom eases to.
-  await page.waitForTimeout(300);
+  // The zoom took: three steps of 1.5 with the key, or three notches of the pinch (each e^0.5),
+  // so the still never shows the whole picture instead. Motion is off, so the picture is where
+  // the zoom puts it at once.
+  await expect(page.locator("[data-stage] [data-zoom=fit]")).toHaveText(isMobile ? "338%" : "448%");
   await stills(page, "work/zoomed", false);
 });
 
