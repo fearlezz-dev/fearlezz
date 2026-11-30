@@ -760,6 +760,13 @@ impl Config {
             let check = c.resolve(&around).with_context(|| format!("check {id}"))?;
             checks.push(Check { id, ..check });
         }
+        let generated: Vec<Vec<String>> = checks
+            .iter()
+            .filter_map(Check::generated_from_root)
+            .collect();
+        for coverage in checks.iter_mut().filter_map(|c| c.coverage.as_mut()) {
+            coverage.generated = generated.iter().map(globs).collect::<Result<_>>()?;
+        }
         let read: BTreeSet<lints::Tool> = checks
             .iter()
             .filter_map(|c| c.findings.as_ref())
@@ -1429,6 +1436,27 @@ impl Check {
                 .is_some_and(|p| self.generates.is_match(p)),
             None => self.generates.is_match(path),
         }
+    }
+
+    /// Its `generates` as globs from the root, its folder put in front of each; `None` when it
+    /// generates nothing.
+    fn generated_from_root(&self) -> Option<Vec<String>> {
+        let patterns = self.generates.patterns();
+        if patterns.is_empty() {
+            return None;
+        }
+        let Some(dir) = &self.command.dir else {
+            return Some(patterns.to_vec());
+        };
+        Some(
+            patterns
+                .iter()
+                .map(|p| match p.strip_prefix('!') {
+                    Some(p) => format!("!{dir}/{p}"),
+                    None => format!("{dir}/{p}"),
+                })
+                .collect(),
+        )
     }
 
     /// Whether `path` is one of its tests, by `test_files`.
