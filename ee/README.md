@@ -384,8 +384,10 @@ left as it was, but its head's check run is still finished, so one merged while 
 webhook secret before anything in it is read (`401` when the signature does not hold):
 
 - `pull_request` opened, synchronize or reopened: the pull request's head becomes its work's
-  head, so the check run says it waits for CI. A pull request from a fork is passed over: its
-  CI gets no OIDC token, so no hosted run comes. Closed: the comment is no longer edited, and
+  head, so the check run says it waits for CI. Only in a repository a CI proof reached before:
+  the app may be installed on every repository of an owner, and one that does not prove with
+  Fearlezz gets no check run waiting forever (its first proof makes the work itself). A pull
+  request from a fork is passed over: its CI gets no OIDC token, so no hosted run comes. Closed: the comment is no longer edited, and
   no check run is created; the head's own check run is still finished.
 - A local run has no job: one that said nothing for an hour (no start, end, blob upload or
   done) is closed as cancelled by the host's schedule (a cron trigger every 10 minutes). A blob

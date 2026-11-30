@@ -364,6 +364,14 @@ fn main() {
             a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted,
         ),
         (
+            "a_pull_request_of_a_repository_no_proof_reached_gets_no_review",
+            a_pull_request_of_a_repository_no_proof_reached_gets_no_review,
+        ),
+        (
+            "a_pull_request_reopened_before_the_first_proof_gets_its_review",
+            a_pull_request_reopened_before_the_first_proof_gets_its_review,
+        ),
+        (
             "the_check_run_follows_the_review_through_a_whole_flow",
             the_check_run_follows_the_review_through_a_whole_flow,
         ),
@@ -2430,6 +2438,18 @@ fn published(pull: u64) -> Value {
     })
 }
 
+/// Makes sure a CI proof of `owner/review` reached the host, once for every test: only a
+/// repository a proof reached gets a review on its pull requests before their own CI runs.
+fn review_proven() {
+    static PROVEN: std::sync::Once = std::sync::Once::new();
+    PROVEN.call_once(|| {
+        let job = Job::push("owner/review", "review/proven");
+        let run = job.open(&["tests"]);
+        let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    });
+}
+
 /// The latest check run the app wrote for `head` of `owner/review`.
 fn check_run(head: &str) -> github::CheckRun {
     let runs = world().github.check_runs("owner/review", head);
@@ -2985,7 +3005,48 @@ fn a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted() {
     assert_eq!(answer.status, 403, "{}", answer.text());
 }
 
+fn a_pull_request_of_a_repository_no_proof_reached_gets_no_review() {
+    // The app is installed on a repository that does not prove with Fearlezz.
+    let head = commit("a190");
+    let mut event = pull_request("opened", 190, "plain/feature", &head);
+    event["pull_request"]["head"]["repo"]["full_name"] = json!("owner/plain");
+    event["repository"]["full_name"] = json!("owner/plain");
+    let answer = webhook("pull_request", &event);
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    // A review would reach GitHub at once (the work room's alarm publishes it right away).
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(
+        world().github.check_runs("owner/plain", &head).is_empty(),
+        "no check run on a repository without Fearlezz"
+    );
+}
+
+fn a_pull_request_reopened_before_the_first_proof_gets_its_review() {
+    // Closed and opened again (to start CI again) before any proof of the repository.
+    let head = commit("a191");
+    for action in ["opened", "closed", "reopened"] {
+        let mut event = pull_request(action, 191, "fresh/feature", &head);
+        event["pull_request"]["head"]["repo"]["full_name"] = json!("owner/fresh");
+        event["repository"]["full_name"] = json!("owner/fresh");
+        let answer = webhook("pull_request", &event);
+        assert_eq!(answer.status, 202, "{}", answer.text());
+    }
+    // Its first proof makes the work, which is open: the check run and the comment come.
+    let job = Job::pull("owner/fresh", 191, "fresh/feature").at(&head, 1191);
+    job.open(&["tests"]);
+    let github = &world().github;
+    eventually(|| {
+        let runs = github.check_runs("owner/fresh", &head);
+        let comments = github.comments("owner/fresh", 191);
+        let state = runs.last().map(github::CheckRun::state);
+        (state.as_deref() == Some("in_progress") && comments.len() == 1)
+            .then_some(())
+            .ok_or(format!("{runs:?} {comments:?}"))
+    });
+}
+
 fn the_check_run_follows_the_review_through_a_whole_flow() {
+    review_proven();
     let page = format!("{}/owner/review/pull/107", world().worker.url);
     let first = commit("a107");
     // A push to the pull request: its head waits for CI.
@@ -3591,6 +3652,7 @@ fn a_cancelled_attempt_beside_a_queued_run_loses_nothing() {
 /// workflow ends for it: the host knows that workflow from the runs that came from it, so for
 /// a repository's first proof the review keeps waiting.
 fn a_proof_workflow_that_ends_without_a_run_cancels_the_review() {
+    review_proven();
     let first = ".github/workflows/proves-first.yml";
     let branch = "review/no-run";
     // The repository's first proof of this workflow: no run came from it yet.
