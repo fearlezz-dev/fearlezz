@@ -10,6 +10,8 @@
 mod access;
 #[path = "host/browser.rs"]
 mod browser;
+#[path = "host/conflicts.rs"]
+mod conflicts;
 #[path = "host/github.rs"]
 mod github;
 #[path = "host/home.rs"]
@@ -738,6 +740,14 @@ fn main() {
         (
             "a_run_from_a_cli_older_than_the_host_takes_is_refused",
             versions::a_run_from_a_cli_older_than_the_host_takes_is_refused,
+        ),
+        (
+            "a_conflicting_pull_request_says_so_once_its_ci_never_came",
+            conflicts::a_conflicting_pull_request_says_so_once_its_ci_never_came,
+        ),
+        (
+            "a_head_with_a_workflow_attempt_is_not_asked_about",
+            conflicts::a_head_with_a_workflow_attempt_is_not_asked_about,
         ),
     ];
     let mut trials: Vec<Trial> = tests
@@ -4212,7 +4222,7 @@ fn conclusion(state: &Value) -> &'static str {
     match state.as_str().unwrap() {
         "ci" => "queued",
         "running" => "in_progress",
-        "failed" | "needs_change" => "failure",
+        "failed" | "needs_change" | "conflict" => "failure",
         "cancelled" => "cancelled",
         "waits" => "action_required",
         "approved" => "success",

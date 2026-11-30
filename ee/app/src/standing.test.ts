@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Check, Review, ReviewPicture, Run, RunCheck } from "./proof";
-import { headline } from "./standing";
+import { conflictLine, headline } from "./standing";
 
 const passed = (id: string): RunCheck => ({ id, entry: { id, outcome: "passed", seconds: 1 } as Check });
 const failed = (id: string): RunCheck => ({ id, entry: { id, outcome: "failed", seconds: 1 } as Check });
@@ -82,5 +82,19 @@ describe("headline", () => {
 
   test("an approved head with nothing to review is proved", () => {
     expect(headline(run([passed("lint")]), review("approved"), writer)).toMatchObject({ tone: "ok", word: "Proved", detail: "Every check passed, nothing to review" });
+  });
+});
+
+describe("conflictLine", () => {
+  test("a head that conflicts with its base says so, with the host's line for the viewer", () => {
+    expect(conflictLine(review("conflict", { conflict: "main" }), writer)).toEqual({
+      tone: "bad",
+      icon: "alert",
+      word: "Merge conflict",
+      detail: "Conflicts with main, so no CI runs",
+      title: "write: conflict",
+    });
+    expect(conflictLine(review("ci"), writer)).toBeUndefined();
+    expect(conflictLine(undefined, writer)).toBeUndefined();
   });
 });

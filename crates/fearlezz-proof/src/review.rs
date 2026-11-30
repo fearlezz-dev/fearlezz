@@ -138,6 +138,9 @@ impl Accept {
 pub enum State {
     /// No CI run of the head has opened yet.
     Ci,
+    /// No CI ran for the head, and GitHub says it conflicts with its base: it cannot build the
+    /// merge commit, so it runs no pull request workflow until a push resolves it.
+    Conflict,
     /// A CI run of the head is running.
     Running,
     /// The proof of the head failed: a check, or what it weakens while no admin accepted it.
@@ -232,6 +235,9 @@ pub struct Review {
     /// What never reached the host, when that is why the review is cancelled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<Missing>,
+    /// The base branch the head conflicts with, when that is why no CI ran for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<String>,
     /// Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
     /// review stored before the host sent it, until [`Review::titled`].
     #[serde(default)]
@@ -474,7 +480,8 @@ fn looked_at(
     pictures
 }
 
-/// What GitHub Actions told the host of a head's CI, through its webhooks.
+/// What GitHub told the host of a head's CI: GitHub Actions through its webhooks, and whether
+/// its pull request merges, which the host asks once no CI came.
 #[derive(Clone, Debug, Default)]
 pub struct Actions {
     /// The display name GitHub gives each run's job, by run id (see [`Leg`]).
@@ -486,6 +493,9 @@ pub struct Actions {
     /// The head's jobs, as GitHub's `workflow_job` webhook named them, which name the job of a
     /// leg without its proof.
     pub jobs: Vec<ActionsJob>,
+    /// The base branch GitHub said the head's pull request conflicts with, so it runs no pull
+    /// request workflow for it.
+    pub conflict: Option<String>,
 }
 
 /// One attempt of a workflow run of a proof workflow.
@@ -651,7 +661,8 @@ fn attempt_of(run: &Run) -> Option<(u64, u32)> {
 /// nothing is taken as lost. Once none is, a leg without proof is [`Missing`] and keeps the
 /// review from approving: one whose every run was cancelled, one the newest attempt of a
 /// workflow run planned that opened no run, or, with no run of the head at all, the proof
-/// workflow that ended without reaching the host.
+/// workflow that ended without reaching the host. A head with no run and no attempt whose pull
+/// request GitHub says conflicts with its base is [`State::Conflict`]: no CI will come.
 pub fn review(
     head: &str,
     runs: &[(Run, Option<Proof>)],
@@ -788,7 +799,14 @@ pub fn review(
                 .as_ref()
                 .is_none_or(|p| failed(p, head, accept.as_ref()))
     });
-    let state = if seen.is_empty() && missing.is_empty() {
+    // GitHub ran nothing for the head, and says it conflicts: nothing will run until a push.
+    let conflict = actions
+        .conflict
+        .clone()
+        .filter(|_| seen.is_empty() && actions.attempts.is_empty());
+    let state = if conflict.is_some() {
+        State::Conflict
+    } else if seen.is_empty() && missing.is_empty() {
         State::Ci
     } else if going {
         State::Running
@@ -812,6 +830,7 @@ pub fn review(
         notes: open.into_iter().cloned().collect(),
         preview,
         missing,
+        conflict,
         title: Title::default(),
     }
     .titled()
@@ -933,6 +952,10 @@ impl Review {
         let head = short(&self.head);
         match self.state {
             State::Ci => format!("Waiting for CI to prove {head}"),
+            State::Conflict => {
+                let base = self.conflict.as_deref().unwrap_or("its base");
+                format!("Merge conflict with {base} at {head}: rebase on {base} or merge it in")
+            }
             State::Running => format!("CI is proving {head}"),
             State::Failed if self.weakenings_wait() => {
                 let whose = if role == Role::Admin {
@@ -1007,6 +1030,14 @@ impl Review {
     /// What waits and what is settled, in Markdown, as the check run's summary says it.
     pub fn summary(&self) -> String {
         let mut lines = vec![format!("{}.", self.title())];
+        if self.state == State::Conflict {
+            lines.push(
+                "\nGitHub cannot build the merge commit of a pull request that conflicts with \
+                 its base, so it runs no pull request workflow and no CI proves the head. A push \
+                 that resolves the conflict starts the proof again."
+                    .into(),
+            );
+        }
         if !self.missing.is_empty() {
             lines.push("\nWithout proof, for a person or an agent to run again:".into());
             lines.extend(self.missing.iter().map(Missing::line));

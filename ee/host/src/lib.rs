@@ -43,8 +43,9 @@ mod work;
 pub use room::WorkRoom;
 use worker::{Env, Request, Response, Result, event};
 
-/// The host's schedule (`wrangler.toml`): closes the local runs that went silent, and the works
-/// whose branch GitHub no longer has.
+/// The host's schedule (`wrangler.toml`): closes the local runs that went silent and the works
+/// whose branch GitHub no longer has, and asks GitHub whether a pull request whose CI never came
+/// conflicts with its base.
 #[event(scheduled)]
 async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::ScheduleContext) {
     let closed = api::close_silent(&env);
@@ -57,6 +58,9 @@ async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::Sched
     };
     if let Err(error) = swept.await {
         worker::console_error!("works of deleted branches were not closed: {error}");
+    }
+    if let Err(error) = review::ask_conflicts(&env).await {
+        worker::console_error!("quiet pull requests were not asked about: {error}");
     }
 }
 

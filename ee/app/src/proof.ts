@@ -440,12 +440,16 @@ preview?: string | null,
  */
 missing?: Array<ReviewMissing>, 
 /**
+ * The base branch the head conflicts with, when that is why no CI ran for it.
+ */
+conflict?: string | null, 
+/**
  * Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
  * review stored before the host sent it, until [`Review::titled`].
  */
 title: ReviewTitle, };
 
-export type ReviewState = "ci" | "running" | "failed" | "cancelled" | "needs_change" | "waits" | "approved";
+export type ReviewState = "ci" | "conflict" | "running" | "failed" | "cancelled" | "needs_change" | "waits" | "approved";
 
 export type ReviewTitle = { 
 /**

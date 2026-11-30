@@ -24,7 +24,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run |
-| **Pull requests** write | the one review comment on each pull request |
+| **Pull requests** write | the one review comment on each pull request, and whether a pull request whose CI never came conflicts with its base |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** read | the `delete` webhook, and asking whether a work's branch is still there, so a deleted branch closes its work |
 
@@ -369,6 +369,7 @@ permission, cached 5 minutes per login and repository.
 | Review | Check run | Title |
 | --- | --- | --- |
 | no CI run of the head yet | `queued` | Waiting for CI to prove `<head>` |
+| no CI run and no workflow attempt of the head, and GitHub says its pull request conflicts with its base | completed, `failure` | Merge conflict with `<base>` at `<head>`: rebase on `<base>` or merge it in |
 | a CI run is running | `in_progress` | CI is proving `<head>` |
 | the proof failed | completed, `failure` | The proof of `<head>` failed (and, when it weakens what no admin accepted, that it waits for an admin's accept) |
 | an open note says a picture needs change | completed, `failure` | "1 picture needs change at `<head>`" |
@@ -387,8 +388,8 @@ a required check in the branch's protection to hold merges to review. A check ru
 completed and goes back to running is created anew; otherwise it is edited, and an unchanged
 one is not sent again.
 
-**The comment.** One comment on the pull request, created on its first hosted run and edited
-afterwards: where review stands and a link to the page. A closed pull request's comment is
+**The comment.** One comment on the pull request, created on its first hosted run (or by a
+merge conflict, which no run follows) and edited afterwards: where review stands and a link to the page. A closed pull request's comment is
 left as it was, but its head's check run is still finished, so one merged while CI proves it
 (a release pull request) is never left `in_progress`.
 
@@ -401,6 +402,18 @@ webhook secret before anything in it is read (`401` when the signature does not 
   Fearlezz gets no check run waiting forever (its first proof makes the work itself). A pull
   request from a fork is passed over: its CI gets no OIDC token, so no hosted run comes. Closed: the comment is no longer edited, and
   no check run is created; the head's own check run is still finished.
+- A pull request that conflicts with its base runs no `pull_request` workflow (GitHub cannot
+  build its merge commit), so no CI run of its head would ever end the wait. The host's schedule
+  (every 10 minutes) asks GitHub as the app about each open pull request whose head the
+  `pull_request` webhook brought more than 10 minutes and less than a day ago, with no CI run
+  and no workflow attempt of it: `GET /repos/<repo>/pulls/<number>`, at most 5 per run, newest
+  head first. When GitHub names the same head and `mergeable` is false, the review says the
+  conflict (`conflict` with its base) on the check run, the comment and the work's page. When
+  it is true, GitHub names another head (its own webhook brings that one), or neither GitHub nor
+  the app knows the pull request, nothing changes and the head is not asked about again; while
+  `mergeable` is null (GitHub still computes it) or the call fails, it is asked again on the
+  next run. Each opening, synchronize or reopening
+  starts over, so a push that resolves the conflict waits for its CI as before.
 - A local run has no job: one that said nothing for an hour (no start, end, blob upload or
   done) is closed as cancelled by the host's schedule (a cron trigger every 10 minutes). A blob
   counts for each open run of its writer that names it, as its bytes start and once stored.
@@ -449,7 +462,8 @@ take wrangler's Cloudflare API token from the `deploy` profile of `secretspec.to
 pushed into the Worker); the
 deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema of protocol 2
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
-keeps the attempts of proof workflows the **Workflow run** event names. The deploy also applies the
+keeps the attempts of proof workflows the **Workflow run** event names, and
+`0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges. The deploy also applies the
 schedule (`[triggers]` in `wrangler.toml`). After that, every push to `main` whose proof passes
 deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
 environment `production`, whose secret `OP_DEPLOY_TOKEN` is a 1Password service account that
