@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.6.0...v0.6.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* coverage never measures a file any check generates ([f3b20aa](https://github.com/fearlezz-dev/fearlezz/commit/f3b20aaf690682aa200bf8aabeeb06dda053f3a7))
+* the flutter-look helper loads fonts with Future.syncValue, so current Dart lints pass ([#112](https://github.com/fearlezz-dev/fearlezz/issues/112)) ([3354740](https://github.com/fearlezz-dev/fearlezz/commit/33547407a7902429aa77d6018af1434268e16c21))
+
 ## [0.6.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.5.3...v0.6.0) (2026-11-30)
 
 
