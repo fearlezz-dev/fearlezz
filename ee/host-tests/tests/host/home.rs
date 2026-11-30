@@ -11,6 +11,24 @@ fn home(cookie: &str) -> Value {
     answer.json()
 }
 
+/// The home of the person signed in with `cookie` once `ready` holds for it: a load learns only
+/// a few repositories, and other tests add newer ones meanwhile.
+fn home_once(cookie: &str, ready: impl Fn(&Value) -> bool) -> Value {
+    eventually(|| {
+        let home = home(cookie);
+        ready(&home)
+            .then_some(home.clone())
+            .ok_or(format!("{home:#}"))
+    })
+}
+
+/// Whether `home` lists `repository`.
+fn lists(home: &Value, repository: &str) -> bool {
+    home["repositories"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|w| w["repository"] == repository))
+}
+
 /// The paths of the works in `section` of `home`.
 fn paths<'a>(home: &'a Value, section: &str) -> Vec<&'a str> {
     home[section]
@@ -67,15 +85,8 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
         assert_eq!(page.status, 200, "{}", page.text());
     }
     // The webhooks' work ends after their answers.
-    let mine = eventually(|| {
-        let home = home(&writer);
-        let mine: Vec<String> = paths(&home, "mine")
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        mine.contains(&"/owner/listing/pull/404".to_owned())
-            .then_some(home.clone())
-            .ok_or(format!("{home:#}"))
+    let mine = home_once(&writer, |home| {
+        paths(home, "mine").contains(&"/owner/listing/pull/404")
     });
     assert_eq!(mine["login"], "writer", "the home is of who signed in");
     assert!(
@@ -94,32 +105,29 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
         .unwrap_or_else(|| panic!("owner/listing is not listed: {mine:#}"));
     assert_eq!(listing["main"]["work"]["branch"], "main", "{listing:#}");
 
-    let admins = home(&admin);
-    assert!(
-        paths(&admins, "waits").contains(&"/owner/listing/pull/404"),
-        "{admins:#}"
-    );
+    let admins = home_once(&admin, |home| {
+        paths(home, "waits").contains(&"/owner/listing/pull/404")
+    });
     assert!(
         !paths(&admins, "mine").contains(&"/owner/listing/pull/404"),
         "{admins:#}"
     );
-    let readers = home(&reader);
+    // Once the reader's home lists the repository, what waits there is known.
+    let readers = home_once(&reader, |home| lists(home, "owner/listing"));
     assert!(
         !paths(&readers, "waits").contains(&"/owner/listing/pull/404"),
         "a reader says nothing, so nothing waits for them: {readers:#}"
     );
 
-    // Someone GitHub shows nothing of the repository never sees it here.
+    // Someone GitHub shows nothing of the repository never sees it here, also once the host
+    // has asked GitHub about it for them.
     let stranger = sign_in("stranger-code", "/");
+    home_once(&stranger, |_| {
+        world().github.asked_as("stranger", "/repos/owner/listing") > 0
+    });
+    // GitHub counts an ask as it arrives, before the host keeps the answer, so read once more.
     let strangers = home(&stranger);
-    assert!(
-        strangers["repositories"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["repository"] != "owner/listing"),
-        "{strangers:#}"
-    );
+    assert!(!lists(&strangers, "owner/listing"), "{strangers:#}");
 }
 
 pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
