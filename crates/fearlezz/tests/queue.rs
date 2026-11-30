@@ -165,14 +165,14 @@ impl Machine {
             .current_dir(dir)
             .env("XDG_CACHE_HOME", &self.repo.cache)
             .env("XDG_CONFIG_HOME", common::no_config())
-            .env(QUEUE.0, QUEUE.1)
             .env_remove("CI")
             .env_remove("FEARLEZZ_JOURNAL")
             .stdout(Stdio::piped())
             .stderr(File::create(&log).unwrap());
-        for name in common::ACTIONS_ENV {
+        for name in common::ACTIONS_ENV.iter().chain(common::QUEUE_ENV) {
             cmd.env_remove(name);
         }
+        cmd.env(QUEUE.0, QUEUE.1);
         let child = cmd.spawn().unwrap();
         (child, move || {
             std::fs::read_to_string(&log).unwrap_or_default()
@@ -335,13 +335,14 @@ fn a_tool_run_by_hand_queues_behind_heavy_work_and_exits_with_its_code() {
         "{}",
         out.stderr
     );
-    let code = std::process::Command::new(assert_cmd::cargo::cargo_bin!("fearlezz"))
+    let mut outside = std::process::Command::new(assert_cmd::cargo::cargo_bin!("fearlezz"));
+    outside
         .args(["run", "--", "sh", "-c", "exit 3"])
-        .current_dir(m.dir.path())
-        .env_remove("FEARLEZZ_QUEUE")
-        .status()
-        .unwrap()
-        .code();
+        .current_dir(m.dir.path());
+    for name in common::QUEUE_ENV {
+        outside.env_remove(name);
+    }
+    let code = outside.status().unwrap().code();
     assert_eq!(code, Some(3), "outside a repository too");
     assert!(!out.ok);
 }
