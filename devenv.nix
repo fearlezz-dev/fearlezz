@@ -9,7 +9,8 @@ let
   # secretspec takes its options after the subcommand.
   secretspecOptions = ''--provider "onepassword://Seamlezz Production" --profile production'';
   # The Cloudflare token wrangler deploys with lives in its own profile, so it never becomes
-  # one of the Worker's secrets.
+  # one of the Worker's secrets. The deploy workflow (.github/workflows/deploy-host.yml) reads
+  # it through a service account of its own.
   deployOptions = ''--provider "onepassword://Seamlezz Production" --profile deploy'';
   # The proof host uses worker 0.9, which needs worker-build 0.9; nixpkgs still has 0.8.7.
   # Drop this once nixpkgs has 0.9.
