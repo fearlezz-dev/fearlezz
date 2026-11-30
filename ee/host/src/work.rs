@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use fearlezz_proof::events::{
     Change, Keys, Live, Run, RunCheck, RunState, Snapshot, Source, Work, WorkChange,
 };
-use fearlezz_proof::look::Look;
+use fearlezz_proof::look::{Item, Look};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{self, Actions, Review, Verdict};
 use fearlezz_proof::{Check, Proof, Pull};
@@ -262,7 +262,8 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                     since,
                     ..
                 } => {
-                    let (look, keys) = shown(*look, &held(db, &run).await?).unzip();
+                    let held = held(db, &run, &look.items).await?;
+                    let (look, keys) = shown(*look, &held).unzip();
                     Change::Finished {
                         check,
                         look: look.map(Box::new),
@@ -271,7 +272,7 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                     }
                 }
                 Change::Done { checks, looks, .. } => {
-                    let held = held(db, &run).await?;
+                    let held = held(db, &run, looks.iter().flat_map(|look| &look.items)).await?;
                     let keys = looks
                         .iter()
                         .map(|look| (look.check.clone(), review::keys(&look.items, &held)))
@@ -386,11 +387,24 @@ struct HeldRow {
     sha256: String,
 }
 
-/// The files of a run whose bytes the host holds: their SHA-256 by path.
-pub async fn held(db: &D1Database, run: &str) -> worker::Result<Files> {
+/// The files of run `run` that `items` name as before or after and whose bytes the host holds:
+/// their SHA-256 by path, what looks need, read without the rest of the run's files. A run
+/// keeps a hundred files or more, and each picture it uploads asks this of every look naming it.
+pub(crate) async fn held<'a>(
+    db: &D1Database,
+    run: &str,
+    items: impl IntoIterator<Item = &'a Item>,
+) -> worker::Result<Files> {
+    let paths: Vec<&String> = items
+        .into_iter()
+        .flat_map(|item| [&item.before, &item.after])
+        .flatten()
+        .collect();
     Ok(db
-        .prepare(format!("{HELD} WHERE f.run = ?1"))
-        .bind(&[run.into()])?
+        .prepare(format!(
+            "{HELD} WHERE f.run = ?1 AND f.path IN (SELECT value FROM json_each(?2))"
+        ))
+        .bind(&[run.into(), serde_json::to_string(&paths)?.into()])?
         .all()
         .await?
         .results::<HeldRow>()?
