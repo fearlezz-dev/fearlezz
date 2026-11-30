@@ -113,6 +113,8 @@ pub struct State {
     pub failed_reruns: Vec<(String, u64, String)>,
     /// The repositories whose check runs GitHub cannot write, and how it fails them.
     pub stalls: BTreeMap<String, Stall>,
+    /// The branches deleted, by repository; every other branch a test names is there.
+    pub deleted: BTreeSet<(String, String)>,
 }
 
 /// How GitHub fails to write a repository's check runs.
@@ -260,6 +262,7 @@ impl FakeGitHub {
             devices: BTreeMap::new(),
             refreshes: BTreeMap::new(),
             jobs: Vec::new(),
+            deleted: BTreeSet::new(),
             reruns: Vec::new(),
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
@@ -370,6 +373,12 @@ impl FakeGitHub {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.tokens.remove(token);
+    }
+
+    /// The branch `branch` of `repo` is deleted.
+    pub(crate) fn delete_branch(&self, repo: &str, branch: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.deleted.insert((repo.to_owned(), branch.to_owned()));
     }
 
     /// `login` may no longer read `repo`.
@@ -599,6 +608,32 @@ fn answer(
                 "none"
             };
             (200, json!({"permission": permission}))
+        }
+        // Every ref whose name starts with the one asked; only the app may ask (Contents read).
+        (
+            "GET",
+            [
+                "repos",
+                owner,
+                name,
+                "git",
+                "matching-refs",
+                "heads",
+                branch @ ..,
+            ],
+        ) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (
+                    403,
+                    json!({"message": "Resource not accessible by integration"}),
+                );
+            }
+            let branch = branch.join("/");
+            if state.deleted.contains(&(repo, branch.clone())) {
+                return (200, json!([]));
+            }
+            (200, json!([{"ref": format!("refs/heads/{branch}")}]))
         }
         ("POST", ["repos", owner, name, "check-runs"]) => {
             let repo = format!("{owner}/{name}");

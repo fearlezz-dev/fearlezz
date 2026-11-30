@@ -27,7 +27,7 @@ const GROUPS: Record<GroupKind, { title: string; ask: string; tone: ListedStandi
   failing: { title: "Failing", ask: "The newest run failed or was stopped.", tone: "failed" },
   running: { title: "Running", ask: "CI proves the newest push now.", tone: "running" },
   passed: { title: "Passed", ask: "Proven, and nothing waits.", tone: "passed" },
-  closed: { title: "Closed", ask: "Pull requests closed or merged.", tone: "closed" },
+  closed: { title: "Closed", ask: "Pull requests closed or merged, and deleted branches.", tone: "closed" },
 };
 
 /** A group as the strip and its legend say it, by how many works are in it. */
@@ -169,7 +169,7 @@ function WorksTab(props: { state: Works; now: number }) {
                 )
               }
             >
-              <Show when={!closed || closedOpen()} fallback={<p class="r-folded">{group.works.length === 1 ? "1 pull request" : `${group.works.length} pull requests`}, folded.</p>}>
+              <Show when={!closed || closedOpen()} fallback={<p class="r-folded">{group.works.length === 1 ? "1 work" : `${group.works.length} works`}, folded.</p>}>
                 <Rows label={meta.title} works={group.works} now={props.now} />
               </Show>
             </Group>

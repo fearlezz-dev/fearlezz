@@ -7,6 +7,9 @@
 //!   closed: the app no longer comments on it and only finishes the head's check run
 //!   (`review::publish`). Its work's pages hear that it closed or opened again. A pull request
 //!   from a fork is passed over: its CI gets no OIDC token, so no hosted run comes.
+//! - `delete` of a branch: its work is closed as a closed pull request's is, since a work
+//!   without one (a spike) has nothing else to close it; a run of the branch opens it again.
+//!   Branches deleted while no webhook said so are found by the schedule (`branches.rs`).
 //! - `workflow_job`: what `jobs.rs` says, a queued job waiting on the page and a completed one
 //!   closing the run that never said done. A local run has no job; `api::close_silent` closes
 //!   it once it said nothing for an hour.
@@ -55,6 +58,14 @@ struct Head {
     #[serde(rename = "ref")]
     branch: String,
     repo: Option<Repository>,
+}
+
+#[derive(Deserialize)]
+struct DeleteEvent {
+    #[serde(rename = "ref")]
+    name: String,
+    ref_type: String,
+    repository: Repository,
 }
 
 #[derive(Deserialize)]
@@ -120,6 +131,7 @@ pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
         "pull_request" => pull_request(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "workflow_job" => workflow_job(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "workflow_run" => workflow_run(env, serde_json::from_slice(&body).map_err(bad)?).await?,
+        "delete" => delete(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         _ => {}
     }
     Ok(Response::empty()?.with_status(202))
@@ -163,7 +175,7 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
                     "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, author) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                      ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, pull = excluded.pull, \
                      pull_title = excluded.pull_title, pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head, \
-                     author = COALESCE(excluded.author, works.author) \
+                     author = COALESCE(excluded.author, works.author), gone = NULL \
                      RETURNING id",
                 )
                 .bind(&[
@@ -210,6 +222,15 @@ async fn proven(db: &D1Database, repo: &str) -> worker::Result<bool> {
         .first(Some("found"))
         .await?;
     Ok(found.is_some())
+}
+
+/// Closes the work of a deleted branch.
+async fn delete(env: &Env, event: DeleteEvent) -> worker::Result<()> {
+    if event.ref_type != "branch" {
+        return Ok(());
+    }
+    let repo = event.repository.full_name.to_lowercase();
+    crate::branches::gone(env, &repo, &event.name).await
 }
 
 /// Tells the pages of the work of pull request `number` of `repo` that it closed.

@@ -760,8 +760,8 @@ branch: string,
  */
 pull?: Pull | null, 
 /**
- * Whether its pull request is closed or merged: no review is asked of it any more, and its
- * repository's page folds it away.
+ * Whether its pull request is closed or merged, or its branch deleted: no review is asked
+ * of it any more, and its repository's page folds it away.
  */
 closed?: boolean, };
 

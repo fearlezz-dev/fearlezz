@@ -9,7 +9,9 @@
 //! load asks again about the ones they read whose word is older. Finding new ones is spread out:
 //! each load asks about a few repositories they have no word on, newest activity first, then
 //! the oldest of those they did not read.
-//! Closed pull requests are left out: nothing waits on them any more.
+//! Closed works (a pull request closed or merged, a branch deleted) are left out: nothing waits
+//! on them any more. Only a work with a pull request waits for a person: a look or an accept
+//! holds a merge, and a branch without one (a spike) has none to hold.
 
 use std::collections::HashMap;
 
@@ -205,8 +207,9 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
                 Standing::None | Standing::Running | Standing::Passed => {}
             }
             let theirs = author.is_some_and(|a| a.eq_ignore_ascii_case(&person.login));
-            let for_them = ((listed.pictures > 0 || listed.notes > 0) && role >= Role::Write)
-                || (listed.weakened && role == Role::Admin);
+            let for_them = listed.work.pull.is_some()
+                && (((listed.pictures > 0 || listed.notes > 0) && role >= Role::Write)
+                    || (listed.weakened && role == Role::Admin));
             if for_them {
                 home.waits.push(listed.clone());
             }

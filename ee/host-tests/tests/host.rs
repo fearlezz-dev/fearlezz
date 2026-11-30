@@ -640,6 +640,14 @@ fn main() {
             repository::the_repository_page_updates_live,
         ),
         (
+            "a_deleted_branch_closes_its_work",
+            repository::a_deleted_branch_closes_its_work,
+        ),
+        (
+            "the_schedule_closes_a_work_whose_branch_is_gone",
+            repository::the_schedule_closes_a_work_whose_branch_is_gone,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),

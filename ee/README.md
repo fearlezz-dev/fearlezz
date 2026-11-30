@@ -26,8 +26,9 @@ is installed on the repository it runs in. The app needs these repository permis
 | **Checks** write | the `Fearlezz review` check run |
 | **Pull requests** write | the one review comment on each pull request |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, and running a failed proof job again once an admin accepts what it weakens |
+| **Contents** read | the `delete` webhook, and asking whether a work's branch is still there, so a deleted branch closes its work |
 
-and subscribes to the webhook events **Pull request**, **Workflow job** and **Workflow run**, sent to
+and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
 `<APP_ORIGIN>/api/github/webhook` with the webhook secret.
 
 ### Protocol, version 2
@@ -165,8 +166,9 @@ other works), and has three tabs, named by the page's hash:
   that bumps its `seq`). A row shows its branch, its pull request's number and title when a run
   named one, where its newest run stands (and whether it is a local run, unproven, with who ran
   it), and what waits on it: pictures of its head without a verdict, open notes, and a weakening
-  to accept. A pull request closed or merged (the `pull_request` webhook's `closed`) is
-  `work.closed`, sent to its pages as the work event `closed` and undone when it opens again.
+  to accept. A pull request closed or merged (the `pull_request` webhook's `closed`), or a
+  branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and
+  undone when the pull request opens again or a run of the branch opens.
 - **Looks** (`#looks`): every picture of the newest done CI run of the default branch that took
   any, by check, from the branch's work snapshot (`GET /live/<owner>/<repo>/work/<branch>`),
   loaded under that run's grant. Each leads to the branch's work page.
@@ -202,8 +204,9 @@ Health tab's panel. Owners'
 avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
 `img-src` allows. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: the open
-works that wait for this person (pictures or notes when they may give verdicts, a weakening when
-they are an admin), their own open works (pull requests the `pull_request` webhook names them
+works with a pull request that wait for this person (pictures or notes when they may give
+verdicts, a weakening when they are an admin; a branch without a pull request has no merge for
+a look or an accept to hold, so it waits for no one), their own open works (pull requests the `pull_request` webhook names them
 the author of, `works.author`, and works whose newest run is their local run), and the
 repositories they may see, each with its default branch's work and how many open works wait or
 fail. Repositories are those the host holds works of (newest activity first, at most 200) that
@@ -392,6 +395,13 @@ webhook secret before anything in it is read (`401` when the signature does not 
 - A local run has no job: one that said nothing for an hour (no start, end, blob upload or
   done) is closed as cancelled by the host's schedule (a cron trigger every 10 minutes). A blob
   counts for each open run of its writer that names it, as its bytes start and once stored.
+- `delete` of a branch: its work closes, as a closed pull request's does, since a work without
+  one (a spike) has nothing else to close it. A run of the branch opens it again. The schedule
+  also asks GitHub (`git/matching-refs`, as the app) about the branch of each open work it has
+  not seen there for a day, 20 per run, and closes the work of one that is gone, so a branch
+  deleted before the app heard deletes, or while a delivery was lost, closes too
+  (`ee/host/src/branches.rs`). Without the Contents permission GitHub says nothing and nothing
+  closes.
 - `workflow_job`: a queued or waiting job whose name is the `GITHUB_JOB` of an earlier run of
   the repository, alone or with a matrix's values after it (`proof (macos-latest)`), shows on
   its branch's page as waiting for a runner. A completed one cancels its own run if that never

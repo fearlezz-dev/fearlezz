@@ -60,6 +60,12 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
     let run = job.open(&["tests"]);
     let answer = job.close_with(&run.id, &[entry("tests", "passed")], &[], &[], &weakened());
     assert_eq!(answer.status, 200, "{}", answer.text());
+    // A branch no pull request was opened for (a spike): its weakening has no merge to hold,
+    // so it waits for no one.
+    let spike = Job::push("owner/listing", "home/spike");
+    let run = spike.open(&["tests"]);
+    let answer = spike.close_with(&run.id, &[entry("tests", "passed")], &[], &[], &weakened());
+    assert_eq!(answer.status, 200, "{}", answer.text());
     // The writer's pull request that closed: nothing of it waits any more.
     let gone = commit("h405");
     Job::pull("owner/listing", 405, "home/closed")
@@ -111,6 +117,10 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
     assert!(
         !paths(&admins, "mine").contains(&"/owner/listing/pull/404"),
         "{admins:#}"
+    );
+    assert!(
+        !paths(&admins, "waits").contains(&"/owner/listing/work/home/spike"),
+        "only an open pull request waits for anyone: {admins:#}"
     );
     // Once the reader's home lists the repository, what waits there is known.
     let readers = home_once(&reader, |home| lists(home, "owner/listing"));

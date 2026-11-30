@@ -22,7 +22,7 @@ use worker::{Env, Headers, Request, Response};
 
 use crate::access::{self, Action, Person, Via, Viewer};
 use crate::github::{self, Device, UserToken};
-use crate::work::{self, CLOSED, NOTE_COLUMNS, NoteRow, Place, RunRow, WorkRow, read};
+use crate::work::{self, NOTE_COLUMNS, NoteRow, Place, RunRow, WorkRow, read};
 use crate::{Answer, Config, Refusal, cache, crypto, files, not_found, now, pages, repo_key};
 
 /// What every CLI token starts with, so a reader tells it from CI's OIDC token at a glance.
@@ -267,7 +267,7 @@ pub async fn feedback(
         review: Option<String>,
     }
     let row: Option<Row> = db
-        .prepare(format!("SELECT id, repository, branch, pull, pull_title, pull_url, {CLOSED}, review FROM works WHERE repo = ?1 AND branch = ?2"))
+        .prepare(format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, review FROM works WHERE repo = ?1 AND branch = ?2", work::closed_column("works")))
         .bind(&[repo.as_str().into(), branch.as_str().into()])?
         .first(None)
         .await?;

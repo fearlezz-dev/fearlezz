@@ -136,11 +136,12 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
     let local = matches!(writer, Writer::Local(_));
     let pull = open.pull.as_ref();
     // A work is one branch; the pull request it gets is kept once a run names one. A local run
-    // finds or makes the work and changes nothing of it: its head is what CI and GitHub say.
+    // finds or makes the work and changes nothing of it but this: its head is what CI and GitHub
+    // say. Any run of the branch opens its work again if GitHub said the branch was deleted.
     let statement = if local {
         db.prepare(
             "INSERT INTO works (id, repo, repository, branch) VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT (repo, branch) DO UPDATE SET seq = works.seq \
+             ON CONFLICT (repo, branch) DO UPDATE SET gone = NULL \
              RETURNING id, repository, branch, pull, pull_title, pull_url",
         )
         .bind(&[
@@ -154,7 +155,7 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
             "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
              ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, \
              pull = COALESCE(excluded.pull, works.pull), pull_title = COALESCE(excluded.pull_title, works.pull_title), \
-             pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head \
+             pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head, gone = NULL \
              RETURNING id, repository, branch, pull, pull_title, pull_url",
         )
         .bind(&[

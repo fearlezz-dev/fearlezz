@@ -17,12 +17,17 @@ use crate::work::{self, WorkRow};
 use crate::{Answer, Config, Refusal, not_found, pages, repo_key, room};
 
 /// Every column a listed work is read from; a `WHERE` on `w` follows.
-const LISTED: &str = "SELECT w.id, COALESCE(p.closed, 0) AS closed, w.author, w.repo, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.seq, w.review, \
+fn listed() -> String {
+    format!(
+        "SELECT w.id, {}, w.author, w.repo, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.seq, w.review, \
      COALESCE(w.active, 0) AS active, r.head AS run_head, r.source AS run_source, r.state AS run_state, \
      (SELECT COUNT(*) FROM checks c WHERE c.run = r.id AND json_extract(c.entry, '$.outcome') = 'failed') AS failed, \
      (SELECT COUNT(*) FROM notes n WHERE n.work = w.id AND n.state = 'open') AS notes \
-     FROM works w LEFT JOIN pulls p ON p.repo = w.repo AND p.number = w.pull \
-     LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE work = w.id ORDER BY opened DESC, rowid DESC LIMIT 1)";
+     FROM works w \
+     LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE work = w.id ORDER BY opened DESC, rowid DESC LIMIT 1)",
+        work::closed_column("w")
+    )
+}
 
 #[derive(Deserialize)]
 struct Row {
@@ -132,7 +137,8 @@ pub(crate) async fn listing(
 /// Every work of the repository `repo` (lowercased) with who it is of, newest activity first.
 pub(crate) async fn owned(db: &D1Database, repo: &str) -> worker::Result<Vec<Owned>> {
     db.prepare(format!(
-        "{LISTED} WHERE w.repo = ?1 ORDER BY w.active DESC, w.rowid DESC"
+        "{} WHERE w.repo = ?1 ORDER BY w.active DESC, w.rowid DESC",
+        listed()
     ))
     .bind(&[repo.into()])?
     .all()
@@ -149,7 +155,7 @@ pub async fn changed(env: &Env, work: &str) {
     let sent = async {
         let row: Option<Row> = env
             .d1("DB")?
-            .prepare(format!("{LISTED} WHERE w.id = ?1"))
+            .prepare(format!("{} WHERE w.id = ?1", listed()))
             .bind(&[work.into()])?
             .first(None)
             .await?;

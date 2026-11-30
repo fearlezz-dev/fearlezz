@@ -303,3 +303,79 @@ pub(crate) fn the_repository_page_names_its_default_branch_and_closed_pull_reque
             .ok_or(format!("{all:#}"))
     });
 }
+
+/// The `delete` webhook GitHub sends when `name`, a `kind` of ref of `owner/listing`, is deleted.
+fn deleted(kind: &str, name: &str) -> Value {
+    json!({
+        "ref": name,
+        "ref_type": kind,
+        "pusher_type": "user",
+        "repository": {"full_name": "owner/listing"},
+        "installation": {"id": 9},
+    })
+}
+
+/// A work without a pull request (a spike) has nothing else to close it: its branch deleted
+/// closes it, and a new run on the branch opens it again.
+pub(crate) fn a_deleted_branch_closes_its_work() {
+    let job = Job::push("owner/listing", "list/deleted");
+    job.open(&["tests"]);
+    let reader = sign_in("reader-code", "/");
+    let path = "/owner/listing/work/list/deleted";
+    let before = listing(&reader);
+    assert!(
+        listed(&before, path)["work"].get("closed").is_none(),
+        "{before:#}"
+    );
+
+    // A tag of the same name is no branch.
+    let answer = webhook("delete", &deleted("tag", "list/deleted"));
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let answer = webhook("delete", &deleted("branch", "list/deleted"));
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    // The webhook's work ends after its answer.
+    let work = eventually(|| {
+        let all = listing(&reader);
+        let work = listed(&all, path).clone();
+        (work["work"]["closed"] == true)
+            .then_some(work)
+            .ok_or(format!("{all:#}"))
+    });
+    assert!(
+        work["seq"].as_u64() > listed(&before, path)["seq"].as_u64(),
+        "the close is an event of the work"
+    );
+    let page = live(path, &[("Cookie", &reader)]);
+    assert_eq!(page.json()["work"]["closed"], true, "{}", page.text());
+
+    job.at(&commit("l403"), 403).open(&["tests"]);
+    let after = listing(&reader);
+    assert!(
+        listed(&after, path)["work"].get("closed").is_none(),
+        "a run on the branch again opens its work: {after:#}"
+    );
+}
+
+/// The host's schedule asks GitHub whether each open work's branch is still there, so a branch
+/// deleted while no webhook said so (before the app heard deletes) closes its work too.
+pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
+    Job::push("owner/listing", "list/swept").open(&["tests"]);
+    Job::push("owner/listing", "list/kept").open(&["tests"]);
+    world().github.delete_branch("owner/listing", "list/swept");
+    let reader = sign_in("reader-code", "/");
+    let sweep = Sweep::hold();
+    let all = eventually(|| {
+        let answer = sweep.run();
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let all = listing(&reader);
+        (listed(&all, "/owner/listing/work/list/swept")["work"]["closed"] == true)
+            .then_some(all.clone())
+            .ok_or(format!("{all:#}"))
+    });
+    assert!(
+        listed(&all, "/owner/listing/work/list/kept")["work"]
+            .get("closed")
+            .is_none(),
+        "a branch still there stays open: {all:#}"
+    );
+}
