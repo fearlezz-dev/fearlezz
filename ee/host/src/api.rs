@@ -351,10 +351,14 @@ async fn touch_naming(
     repo: &str,
     sha256: &str,
 ) -> worker::Result<()> {
+    // Starts from the runs that name these bytes (`files_by_blob`); CROSS JOIN keeps that
+    // order. Started from `state`, it read every running run of every repository.
     db.prepare(
-        "UPDATE runs SET touched = ?4 WHERE state = 'running' AND touched < ?4 - 60 AND git_ref = ?1 \
-         AND work IN (SELECT id FROM works WHERE repo = ?2) \
-         AND id IN (SELECT run FROM files WHERE sha256 = ?3)",
+        "UPDATE runs SET touched = ?4 WHERE id IN (SELECT r.id \
+         FROM (SELECT DISTINCT run FROM files WHERE sha256 = ?3) f \
+         CROSS JOIN runs r ON r.id = f.run \
+         CROSS JOIN works w ON w.id = r.work \
+         WHERE r.state = 'running' AND r.touched < ?4 - 60 AND r.git_ref = ?1 AND w.repo = ?2)",
     )
     .bind(&[
         writer.git_ref().as_str().into(),
@@ -787,9 +791,10 @@ async fn local_blob_repo(
     Ok((row.repo, row.repository))
 }
 
-/// Sends pages each look the blob `sha256` may have just completed: every look of a run of
-/// `repo` with a file of these bytes that now holds every file it names. Sending one that was
-/// complete before changes nothing on a page.
+/// Sends pages each look the blob `sha256` just completed: every look of a run of `repo` that
+/// names a file of these bytes and now holds every file it names. Its caller asks only for
+/// bytes held for the first time, so a look naming them was not complete before; the run's
+/// other looks are not sent again, each of which would write the work and derive its review.
 async fn show_completed_looks(
     env: &Env,
     db: &D1Database,
@@ -823,7 +828,9 @@ async fn show_completed_looks(
         .results::<Row>()?;
     for row in rows {
         let look: Look = work::read(&row.look)?;
-        if !work::complete(&look, &work::held_of(db, &row.run, &look.items).await?) {
+        let held = work::held(db, &row.run, &look.items).await?;
+        let names = held.values().any(|held| held == sha256);
+        if !names || !work::complete(&look, &held) {
             continue;
         }
         let change = Change::Finished {
