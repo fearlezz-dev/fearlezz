@@ -411,7 +411,8 @@ pub(crate) async fn held<'a>(
         .collect();
     Ok(db
         .prepare(format!(
-            "{HELD} WHERE f.run = ?1 AND f.path IN (SELECT value FROM json_each(?2))"
+            "{} WHERE f.path IN (SELECT value FROM json_each(?2)) ORDER BY f.rank",
+            held_of("r.id = ?1")
         ))
         .bind(&[run.into(), serde_json::to_string(&paths)?.into()])?
         .all()
@@ -425,8 +426,32 @@ pub(crate) async fn held<'a>(
 /// A run's held files, by path: what a look's pictures and their keys are read from.
 pub type Files = BTreeMap<String, String>;
 
-/// The files whose bytes the host holds, of the runs a `WHERE` after it picks.
-const HELD: &str = "SELECT f.run, f.path, f.sha256 FROM files f JOIN runs r ON r.id = f.run JOIN works w ON w.id = r.work JOIN blobs b ON b.repo = w.repo AND b.sha256 = f.sha256";
+/// The files of the runs `picks` chooses (a condition on runs `r`), a row each: `run`,
+/// `path`, `sha256`, `size` and `rank`. A run's files are those its checks named as they ended
+/// (`checks.files`) and those its done named (`runs.files`), each a JSON object by path; done's
+/// rank above, so read in rank order the later one wins at a path. A run keeps them on the rows
+/// it writes anyway, since D1 bills each row and index row a file of its own would cost.
+pub(crate) fn files_of(picks: &str) -> String {
+    let fields = "j.key AS path, json_extract(j.value, '$.sha256') AS sha256, \
+                  json_extract(j.value, '$.size') AS size";
+    format!(
+        "SELECT r.id AS run, {fields}, 0 AS rank FROM runs r JOIN checks c ON c.run = r.id, \
+         json_each(c.files) j WHERE {picks} \
+         UNION ALL SELECT r.id AS run, {fields}, 1 AS rank FROM runs r, json_each(r.files) j \
+         WHERE {picks}"
+    )
+}
+
+/// The files of the runs `picks` chooses whose bytes the host holds: `run`, `path` and
+/// `sha256`, for a `WHERE` on `f` and an `ORDER BY f.rank` after it.
+fn held_of(picks: &str) -> String {
+    format!(
+        "SELECT f.run, f.path, f.sha256 FROM ({}) f JOIN runs r ON r.id = f.run \
+         JOIN works w ON w.id = r.work \
+         JOIN blobs b ON b.repo = w.repo AND b.sha256 = f.sha256 AND b.held",
+        files_of(picks)
+    )
+}
 
 /// Whether every picture a look names is held: until then a page could only show it broken,
 /// so pages get a look only once its files are all in.
@@ -579,8 +604,11 @@ fn run_statements(
             "SELECT c.run, c.id, c.started, c.entry, c.look, c.since FROM checks c WHERE c.run IN ({ids}) ORDER BY c.position"
         ))
         .bind(binds)?,
-        db.prepare(format!("{HELD} WHERE f.run IN ({ids})"))
-            .bind(binds)?,
+        db.prepare(format!(
+            "{} ORDER BY f.rank",
+            held_of(&format!("r.id IN ({ids})"))
+        ))
+        .bind(binds)?,
     ])
 }
 

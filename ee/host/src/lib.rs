@@ -134,6 +134,8 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         }
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "sql"]) => test_hooks::sql(req, env).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "rows"]) => test_hooks::rows(req, env).await,
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
         ("GET", [""]) => home::page(env, config).await,
         ("GET", ["login"]) => session::login(&req, config).await,

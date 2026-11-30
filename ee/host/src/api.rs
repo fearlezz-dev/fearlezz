@@ -9,8 +9,6 @@
 //! write: a local run is the agent's word, so it never moves the work's head, its review, the
 //! GitHub check run or the pull request comment.
 
-use std::collections::BTreeSet;
-
 use fearlezz_proof::events::{
     Accepted, Change, Closed, Done, Files, Keys, Missing, Open, Opened, Run, RunCheck, RunState,
     Source, Step, Weakened,
@@ -342,7 +340,7 @@ fn touch(run: &str) -> Statement {
     )
 }
 
-/// Notes that the writer's open runs of `repo` that name the blob `sha256` just said
+/// Notes that the writer's open runs of `repo` whose checks name the blob `sha256` just said
 /// something: a run sending large films for an hour is busy, not silent. A run touched within
 /// the last minute is left as it is: an hour of silence is the rule, and each upload of a run's
 /// many pictures would otherwise write it twice.
@@ -352,20 +350,20 @@ async fn touch_naming(
     repo: &str,
     sha256: &str,
 ) -> worker::Result<()> {
-    // Starts from the runs that name these bytes (`files_by_blob`); CROSS JOIN keeps that
-    // order. Started from `state`, it read every running run of every repository.
+    // Starts from the runs still running and silent for a minute (`runs_by_state`), few at
+    // any time; CROSS JOIN keeps that order.
     db.prepare(
-        "UPDATE runs SET touched = ?4 WHERE id IN (SELECT r.id \
-         FROM (SELECT DISTINCT run FROM files WHERE sha256 = ?3) f \
-         CROSS JOIN runs r ON r.id = f.run \
+        "UPDATE runs SET touched = ?3 WHERE id IN (SELECT r.id FROM runs r \
          CROSS JOIN works w ON w.id = r.work \
-         WHERE r.state = 'running' AND r.touched < ?4 - 60 AND r.git_ref = ?1 AND w.repo = ?2)",
+         WHERE r.state = 'running' AND r.touched < ?3 - 60 AND r.git_ref = ?1 AND w.repo = ?2 \
+         AND EXISTS (SELECT 1 FROM checks c, json_each(c.files) j WHERE c.run = r.id \
+         AND json_extract(j.value, '$.sha256') = ?4))",
     )
     .bind(&[
         writer.git_ref().as_str().into(),
         repo.into(),
-        sha256.into(),
         (now() as f64).into(),
+        sha256.into(),
     ])?
     .run()
     .await?;
@@ -411,7 +409,8 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                     format!("the look is of {}, not of {}", look.check, check.id),
                 ));
             }
-            let mut statements = vec![entry(id, &check)?];
+            let mut statements = vec![finished(id, &check, &files)?];
+            statements.extend(want(&run.repo, &files)?);
             if let Some(look) = &look {
                 statements.push(record_look(id, look)?);
             }
@@ -425,7 +424,6 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                     ],
                 ));
             }
-            statements.extend(record_files(id, &files));
             let change = Change::Finished {
                 check: *check,
                 look,
@@ -544,40 +542,62 @@ fn record_look(run: &str, look: &Look) -> worker::Result<Statement> {
     ))
 }
 
-/// The statements that record a run's files, a later one replacing an earlier at its path.
-fn record_files(run: &str, files: &Files) -> Vec<Statement> {
-    files
-        .iter()
-        .map(|(path, file)| {
-            Statement::new(
-                "INSERT INTO files (run, path, sha256, size) VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256, size = excluded.size",
-                [
-                    run.into(),
-                    path.as_str().into(),
-                    file.sha256.as_str().into(),
-                    file.size.into(),
-                ],
-            )
-        })
-        .collect()
+/// The statement that records a check's entry and the files it made, adding the check when
+/// the run did not plan it. Its files are one JSON object on its row, which the entry writes
+/// anyway: a row per file cost D1 a write per file and per index, for every picture of every run.
+fn finished(run: &str, check: &Check, files: &Files) -> worker::Result<Statement> {
+    let place = "(SELECT COALESCE(MAX(position), -1) + 1 FROM checks WHERE run = ?1)";
+    Ok(Statement::new(
+        format!(
+            "INSERT INTO checks (run, id, position, entry, files) VALUES (?1, ?2, {place}, ?3, ?4) \
+             ON CONFLICT (run, id) DO UPDATE SET entry = excluded.entry, files = excluded.files"
+        ),
+        [
+            run.into(),
+            check.id.as_str().into(),
+            serde_json::to_string(check)?.into(),
+            serde_json::to_string(files)?.into(),
+        ],
+    ))
+}
+
+/// The statement that notes the blobs of `files` that `repo` has no row of yet, as not held,
+/// at the size named: what lets their bytes be sent. Bytes the repository holds or already
+/// waits for write nothing. None for no files.
+fn want(repo: &str, files: &Files) -> worker::Result<Option<Statement>> {
+    if files.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Statement::new(
+        "INSERT INTO blobs (repo, sha256, size, held) \
+         SELECT ?1, json_extract(value, '$.sha256'), json_extract(value, '$.size'), 0 \
+         FROM json_each(?2) WHERE true ON CONFLICT (repo, sha256) DO NOTHING",
+        [repo.into(), serde_json::to_string(files)?.into()],
+    )))
 }
 
 /// The blobs among `files` the repository does not hold yet, sorted, once each.
 async fn lacks(db: &D1Database, repo: &str, files: &Files) -> worker::Result<Vec<String>> {
-    let wanted: BTreeSet<&str> = files.values().map(|f| f.sha256.as_str()).collect();
-    let mut missing = Vec::new();
-    for sha in wanted {
-        let held: Option<f64> = db
-            .prepare("SELECT 1 AS held FROM blobs WHERE repo = ?1 AND sha256 = ?2")
-            .bind(&[repo.into(), sha.into()])?
-            .first(Some("held"))
-            .await?;
-        if held.is_none() {
-            missing.push(sha.to_owned());
-        }
+    #[derive(Deserialize)]
+    struct Row {
+        sha256: String,
     }
-    Ok(missing)
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(db
+        .prepare(
+            "SELECT DISTINCT json_extract(f.value, '$.sha256') AS sha256 FROM json_each(?2) f \
+             WHERE NOT EXISTS (SELECT 1 FROM blobs b WHERE b.repo = ?1 \
+             AND b.sha256 = json_extract(f.value, '$.sha256') AND b.held) ORDER BY 1",
+        )
+        .bind(&[repo.into(), serde_json::to_string(files)?.into()])?
+        .all()
+        .await?
+        .results::<Row>()?
+        .into_iter()
+        .map(|row| row.sha256)
+        .collect())
 }
 
 /// The version a `proof.json` says it is, read before the rest, which another version may
@@ -614,14 +634,10 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     {
         return Err(Refusal::new(403, "the proof is of another repository"));
     }
-    let recorded = record_files(id, &done.files)
-        .iter()
-        .map(|s| s.prepare(&db))
-        .collect::<worker::Result<Vec<_>>>()?;
-    if !recorded.is_empty() {
-        db.batch(recorded).await?;
+    if let Some(want) = want(&run.repo, &done.files)? {
+        want.prepare(&db)?.run().await?;
     }
-    let missing = run_lacks(&db, &run.repo, id).await?;
+    let missing = run_lacks(&db, &run.repo, id, &done.files).await?;
     if !missing.is_empty() {
         let answer = json!({
             "error": format!("{} files are still missing; send them, then done again", missing.len()),
@@ -630,8 +646,12 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         return Ok(Response::from_json(&answer)?.with_status(409));
     }
     let mut statements = vec![Statement::new(
-        "UPDATE runs SET state = 'done', proof = ?2 WHERE id = ?1",
-        [id.into(), serde_json::to_string(&done.proof)?.into()],
+        "UPDATE runs SET state = 'done', proof = ?2, files = ?3 WHERE id = ?1",
+        [
+            id.into(),
+            serde_json::to_string(&done.proof)?.into(),
+            serde_json::to_string(&done.files)?.into(),
+        ],
     )];
     // The proof's entries are the final word: red before green and instability come last.
     for check in &done.proof.checks {
@@ -665,17 +685,33 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     Ok(Response::from_json(&Closed { url })?)
 }
 
-/// Every blob a run's files name that the repository does not hold yet.
-async fn run_lacks(db: &D1Database, repo: &str, run: &str) -> worker::Result<Vec<String>> {
+/// Every blob the run's files name, `files` that done names and its checks' at the paths done
+/// does not name (done's word wins at a path), which the repository does not hold yet, sorted,
+/// once each.
+async fn run_lacks(
+    db: &D1Database,
+    repo: &str,
+    run: &str,
+    files: &Files,
+) -> worker::Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Row {
         sha256: String,
     }
     Ok(db
-        .prepare(
-            "SELECT DISTINCT f.sha256 FROM files f WHERE f.run = ?1 AND NOT EXISTS (SELECT 1 FROM blobs b WHERE b.repo = ?2 AND b.sha256 = f.sha256) ORDER BY f.sha256",
-        )
-        .bind(&[run.into(), repo.into()])?
+        .prepare(format!(
+            "SELECT DISTINCT n.sha256 FROM (SELECT json_extract(value, '$.sha256') AS sha256 \
+             FROM json_each(?3) UNION SELECT f.sha256 FROM ({}) f \
+             WHERE f.path NOT IN (SELECT key FROM json_each(?3))) n \
+             WHERE NOT EXISTS (SELECT 1 FROM blobs b WHERE b.repo = ?2 \
+             AND b.sha256 = n.sha256 AND b.held) ORDER BY n.sha256",
+            work::files_of("r.id = ?1")
+        ))
+        .bind(&[
+            run.into(),
+            repo.into(),
+            serde_json::to_string(files)?.into(),
+        ])?
         .all()
         .await?
         .results::<Row>()?
@@ -703,14 +739,25 @@ pub async fn blob(req: Request, env: &Env, config: &Config, sha256: &str) -> Ans
     };
     // Only a run of this repository makes room for a blob, so a token from a repository
     // without the app stores nothing.
-    let size: Option<f64> = db
+    #[derive(Deserialize)]
+    struct Wanted {
+        size: Option<f64>,
+        held: f64,
+    }
+    // The size from the `files` row of a run of the repository is for the deploy that brought
+    // `blobs.size`: a run the worker before named these bytes to has no `blobs` row of them.
+    // Remove it with the migration that drops `files`.
+    let wanted: Option<Wanted> = db
         .prepare(
-            "SELECT f.size FROM files f JOIN runs r ON r.id = f.run JOIN works w ON w.id = r.work WHERE w.repo = ?1 AND f.sha256 = ?2 LIMIT 1",
+            "SELECT COALESCE(b.size, (SELECT f.size FROM files f JOIN runs r ON r.id = f.run \
+             JOIN works w ON w.id = r.work WHERE w.repo = ?1 AND f.sha256 = ?2 LIMIT 1)) AS size, \
+             COALESCE(b.held, 0) AS held \
+             FROM (SELECT 1) LEFT JOIN blobs b ON b.repo = ?1 AND b.sha256 = ?2",
         )
         .bind(&[repo.as_str().into(), sha256.into()])?
-        .first(Some("size"))
+        .first(None)
         .await?;
-    let Some(size) = size else {
+    let Some((size, held)) = wanted.and_then(|w| Some((w.size?, w.held != 0.0))) else {
         return Err(Refusal::new(
             409,
             "no run of this repository names this blob",
@@ -751,17 +798,17 @@ pub async fn blob(req: Request, env: &Env, config: &Config, sha256: &str) -> Ans
         }
         return Err(error.into());
     }
-    let held: Option<f64> = db
-        .prepare("SELECT 1 AS held FROM blobs WHERE repo = ?1 AND sha256 = ?2")
-        .bind(&[repo.as_str().into(), sha256.into()])?
-        .first(Some("held"))
-        .await?;
-    db.prepare("INSERT OR IGNORE INTO blobs (repo, sha256) VALUES (?1, ?2)")
-        .bind(&[repo.as_str().into(), sha256.into()])?
+    if !held {
+        db.prepare(
+            "INSERT INTO blobs (repo, sha256, size, held) VALUES (?1, ?2, ?3, 1) \
+             ON CONFLICT (repo, sha256) DO UPDATE SET held = 1",
+        )
+        .bind(&[repo.as_str().into(), sha256.into(), size.into()])?
         .run()
         .await?;
+    }
     touch_naming(&db, &writer, &repo, sha256).await?;
-    if held.is_none() {
+    if !held {
         show_completed_looks(env, &db, &repo, sha256).await?;
     }
     Ok(Response::empty()?.with_status(204))
@@ -781,9 +828,9 @@ async fn local_blob_repo(
     }
     let row: Option<Row> = db
         .prepare(
-            "SELECT w.repo, w.repository FROM files f JOIN runs r ON r.id = f.run JOIN works w ON w.id = r.work \
-             WHERE r.git_ref = ?1 AND r.state = 'running' AND f.sha256 = ?2 \
-             ORDER BY EXISTS (SELECT 1 FROM blobs b WHERE b.repo = w.repo AND b.sha256 = f.sha256) LIMIT 1",
+            "SELECT w.repo, w.repository FROM runs r CROSS JOIN works w ON w.id = r.work \
+             CROSS JOIN blobs b ON b.repo = w.repo AND b.sha256 = ?2 \
+             WHERE r.state = 'running' AND r.git_ref = ?1 ORDER BY b.held LIMIT 1",
         )
         .bind(&[git_ref.into(), sha256.into()])?
         .first(None)
@@ -811,17 +858,18 @@ async fn show_completed_looks(
         look: String,
         since: Option<String>,
     }
-    // Starts from the runs that name these bytes (`files_by_blob`), so it reads only those runs
-    // and their checks. CROSS JOIN keeps that order: started from the repository instead, it
-    // read every check of every run the repository ever had.
+    // Starts from the runs still running (`runs_by_state`), the only ones still waiting for
+    // bytes, as done waits for every file; CROSS JOIN keeps that order: started from the
+    // repository instead, it read every check of every run the repository ever had.
     let rows = db
         .prepare(
-            "SELECT c.run, r.work, r.source, c.entry, c.look, c.since \
-             FROM (SELECT DISTINCT run FROM files WHERE sha256 = ?2) f \
-             CROSS JOIN runs r ON r.id = f.run \
+            "SELECT c.run, r.work, r.source, c.entry, c.look, c.since FROM runs r \
              CROSS JOIN works w ON w.id = r.work \
-             CROSS JOIN checks c ON c.run = f.run \
-             WHERE w.repo = ?1 AND c.look IS NOT NULL AND c.entry IS NOT NULL",
+             CROSS JOIN checks c ON c.run = r.id \
+             WHERE r.state = 'running' AND w.repo = ?1 \
+             AND c.look IS NOT NULL AND c.entry IS NOT NULL \
+             AND EXISTS (SELECT 1 FROM json_each(c.files) j \
+             WHERE json_extract(j.value, '$.sha256') = ?2)",
         )
         .bind(&[repo.into(), sha256.into()])?
         .all()

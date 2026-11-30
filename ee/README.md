@@ -130,6 +130,15 @@ strip, and that the page's comparison answers what the CLI answers for the same 
 `fearlezz run ee-page-look`, or with `bunx playwright test --update-snapshots=all` in
 `ee/app`; the stills land in `e2e/stills` and the films in `e2e/films`.
 
+**Records.** D1 bills every row written, each index row of it too, so a run's records grow with
+its checks, never with its files: a check's files are one JSON object on its `checks` row,
+written with its entry, and the files done names one on the run's row (a run's files are both,
+done's winning at a path). A blob a run named is a `blobs` row of its repository at once, with
+its size and `held` 0 until its bytes come, which is what lets them be uploaded. A run of
+pictures names hundreds of files, most of them the same bytes as the run before. The
+`files` table of a row per file is read only by an upload the worker before named, and a
+later migration drops it.
+
 **Live.** D1 is the one record; the Durable Object of a work (`WorkRoom`) holds the WebSockets
 of its open pages, which hibernate with it, and runs every write to the work, one at a time
 (`blockConcurrencyWhile`): the write and the bump of the work's `seq` in one D1 batch, then the
