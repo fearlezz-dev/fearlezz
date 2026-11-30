@@ -115,6 +115,8 @@ pub struct State {
     pub stalls: BTreeMap<String, Stall>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
+    /// The pull requests merged or closed, by repository and number; every other one is open.
+    pub closed: BTreeSet<(String, u64)>,
     /// What GitHub says of each pull request, by repository and number: its head, and of
     /// merging it into its base, `Some(false)` conflicts and `None` while it still computes it.
     /// One no test set merges, and names no head.
@@ -267,6 +269,7 @@ impl FakeGitHub {
             refreshes: BTreeMap::new(),
             jobs: Vec::new(),
             deleted: BTreeSet::new(),
+            closed: BTreeSet::new(),
             reruns: Vec::new(),
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
@@ -384,6 +387,12 @@ impl FakeGitHub {
     pub(crate) fn delete_branch(&self, repo: &str, branch: &str) {
         let mut state = self.state.lock().unwrap();
         state.deleted.insert((repo.to_owned(), branch.to_owned()));
+    }
+
+    /// Pull request `number` of `repo` merged or closed, while no webhook said so.
+    pub(crate) fn close_pull(&self, repo: &str, number: u64) {
+        let mut state = self.state.lock().unwrap();
+        state.closed.insert((repo.to_owned(), number));
     }
 
     /// `login` may no longer read `repo`.
@@ -610,6 +619,11 @@ fn answer(
                 return (404, json!({"message": "Not Found"}));
             }
             let number: u64 = number.parse().unwrap_or_default();
+            let open = if state.closed.contains(&(repo.clone(), number)) {
+                "closed"
+            } else {
+                "open"
+            };
             let (head, mergeable) = state
                 .mergeable
                 .get(&(repo, number))
@@ -624,7 +638,7 @@ fn answer(
                 200,
                 json!({
                     "number": number,
-                    "state": "open",
+                    "state": open,
                     "mergeable": mergeable,
                     "mergeable_state": mergeable_state,
                     "head": {"sha": head},

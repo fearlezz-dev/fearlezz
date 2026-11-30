@@ -357,8 +357,10 @@ pub async fn jobs(
         .collect())
 }
 
-/// What GitHub says of merging a pull request into its base.
-pub(crate) struct Merges {
+/// What GitHub says of a pull request: whether it is open, and of merging it into its base.
+pub(crate) struct Pull {
+    /// Whether it is open: false once it merged or closed.
+    pub open: bool,
     /// The head it says it of.
     pub head: String,
     /// Whether it merges: false when it conflicts, None while GitHub still computes it.
@@ -367,18 +369,19 @@ pub(crate) struct Merges {
     pub base: String,
 }
 
-/// What GitHub says of merging pull request `number` of `repo` into its base, asked as the app
-/// (Pull requests read); None when GitHub knows no such pull request.
-pub(crate) async fn merges(
+/// What GitHub says of pull request `number` of `repo`, asked as the app (Pull requests read);
+/// None when GitHub knows no such pull request.
+pub(crate) async fn pull(
     token: &str,
     config: &Config,
     repo: &str,
     number: u64,
-) -> Result<Option<Merges>> {
+) -> Result<Option<Pull>> {
     let url = format!("{}/repos/{repo}/pulls/{number}", config.github_api);
     let reply = call(Method::Get, &url, Some(token), None).await?;
     match reply.status {
-        200 => Ok(Some(Merges {
+        200 => Ok(Some(Pull {
+            open: reply.body["state"].as_str() == Some("open"),
             head: reply.body["head"]["sha"]
                 .as_str()
                 .unwrap_or_default()

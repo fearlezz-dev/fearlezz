@@ -352,7 +352,7 @@ pub(crate) async fn ask_conflicts(env: &Env) -> worker::Result<()> {
             };
             let said = match token {
                 Some(token) => {
-                    github::merges(&token, &config, &pull.repository, pull.pull as u64).await?
+                    github::pull(&token, &config, &pull.repository, pull.pull as u64).await?
                 }
                 None => None,
             };
