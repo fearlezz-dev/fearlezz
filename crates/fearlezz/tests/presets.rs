@@ -755,7 +755,10 @@ fn the_osv_scanner_piece_reads_what_osv_scanner_writes() {
 fn a_missing_scanner_is_named_with_how_to_install_it() {
     let repo = leaky("safety");
     repo.write("src/new.rs", "fn main() {}\n");
-    let out = repo.fz_env(&["run", "gitleaks"], &[("PATH", "/usr/bin:/bin")]);
+    // A machine with what Fearlezz itself runs, and no gitleaks.
+    let bin = common::bare_path(&["sh", "git", "env"]);
+    let path = bin.path().to_str().unwrap();
+    let out = repo.fz_env(&["run", "gitleaks"], &[("PATH", path)]);
     assert!(!out.ok, "{}", out.stdout);
     assert!(
         out.stdout.contains("gitleaks was not found"),

@@ -125,9 +125,12 @@ stage = "working"
 secrets = ["EVAL_API_KEY"]
 "#
     ));
+    // A machine without secretspec.
+    let bin = common::bare_path(&["sh", "git", "env"]);
+    let path = bin.path().to_str().unwrap();
     let out = repo.fz_env(
         &["run", "--stage", "working"],
-        &[("PATH", "/usr/bin:/bin"), ("EVAL_API_KEY", VALUE)],
+        &[("PATH", path), ("EVAL_API_KEY", VALUE)],
     );
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     never_kept(&repo);
@@ -193,9 +196,12 @@ stage = "working"
 secrets = ["EVAL_API_KEY"]
 "#,
     );
+    // A machine without secretspec.
+    let bin = common::bare_path(&["sh", "git", "env"]);
+    let path = bin.path().to_str().unwrap();
     let out = repo.fz_env(
         &["run", "--stage", "working"],
-        &[("PATH", "/usr/bin:/bin"), ("SECRETSPEC_PROVIDER", "env")],
+        &[("PATH", path), ("SECRETSPEC_PROVIDER", "env")],
     );
     assert!(!out.ok, "{}", out.stdout);
     assert!(
