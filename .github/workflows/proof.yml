@@ -17,6 +17,14 @@ permissions:
   # Lets the run prove itself to the proof host and send it the proof.
   id-token: write
 
+# A newer run of a pull request cancels the whole run before it, so the older one ends cancelled
+# instead of failing. An edit fires seconds after the push that opened or moved the pull
+# request, and with each job in a group of its own the edit's plan cancelled only the push's
+# plan, whose gate then ran without a build to download and failed the required check.
+concurrency:
+  group: proof-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 # Fearlezz proves itself through its own action, built from this commit, so the action and
 # `fearlezz run --ci` on GitHub Actions run on every pull request: the plan prints the legs of
 # fearlezz.toml (Linux, and macOS for the code only macOS builds), each leg runs its checks,
@@ -24,9 +32,6 @@ permissions:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    concurrency:
-      group: proof-plan-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
     outputs:
       legs: ${{ steps.plan.outputs.legs }}
     steps:
@@ -66,9 +71,6 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.legs) }}
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: ${{ matrix.timeout-minutes }}
-    concurrency:
-      group: proof-${{ matrix.leg }}-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v5
         with:
@@ -89,14 +91,13 @@ jobs:
           version: installed
           leg: ${{ toJSON(matrix) }}
 
-  # The required check.
+  # The required check: a leg that failed or never ran leaves it not proven. A run a newer one
+  # cancelled has nothing to judge, so its gate does not run; the newer run's gate judges the
+  # pull request, and until it ends the host's required review stays open.
   proof:
     needs: [plan, leg]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    concurrency:
-      group: proof-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v5
         with:
