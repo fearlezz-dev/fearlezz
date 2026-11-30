@@ -2381,8 +2381,10 @@ fn workflow_job(
 }
 
 /// The work's review once GitHub holds it: the work's room publishes it just after the write
-/// that moved it, so this waits until the check run of its head says its state and nothing more
-/// reaches GitHub for the pull request for a moment.
+/// that moved it, so this waits until the check run of its head says its state, the comment of
+/// an open pull request says its title once a run made one (a later publish can write it, so the
+/// check run alone does not say it is in), and nothing more reaches GitHub for the pull request
+/// for a moment.
 fn published(pull: u64) -> Value {
     let github = &world().github;
     let written = |head: &str| {
@@ -2399,13 +2401,26 @@ fn published(pull: u64) -> Value {
         (checks, comments)
     };
     eventually(|| {
-        let review = review_of(pull);
+        let snapshot = live(&format!("/owner/review/pull/{pull}"), &[]).json();
+        let review = snapshot["review"].clone();
         let head = review["head"].as_str().unwrap_or_default().to_owned();
         let before = written(&head);
         let runs = github.check_runs("owner/review", &head);
         let state = runs.last().map(github::CheckRun::state);
         if state.as_deref() != Some(conclusion(&review["state"])) {
             return Err(format!("{review:#} is {state:?} on GitHub"));
+        }
+        // A closed pull request's comment is left as it was; an open one's is created by a run
+        // and then follows the review.
+        let comments = github.comments("owner/review", pull);
+        let said = comments.first().and_then(|c| c.bodies.last());
+        let title = review["title"]["read"].as_str().unwrap_or_default();
+        let owed =
+            snapshot["work"]["closed"] != true && (said.is_some() || review["state"] != "ci");
+        if owed && !said.is_some_and(|b| b.contains(&format!(": {title}. "))) {
+            return Err(format!(
+                "{review:#} is not yet said by the comment {said:?}"
+            ));
         }
         std::thread::sleep(Duration::from_millis(300));
         if written(&head) != before || review_of(pull) != review {
