@@ -133,6 +133,7 @@ code, .branch, .id { font-family: var(--mono); font-size: 0.93em; }
 .appbar-in { max-width: 1280px; margin: 0 auto; padding: 0 24px; height: 56px; display: flex; align-items: center; gap: 10px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; color: var(--accent); flex: none; }
 .brand-name { color: var(--ink); font-weight: 750; letter-spacing: -0.01em; }
+a.brand { text-decoration: none; }
 .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 0.9rem; }
 .crumbs .sep { color: var(--line-strong); font-size: 1.1rem; }
 .crumb { color: var(--quiet); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
