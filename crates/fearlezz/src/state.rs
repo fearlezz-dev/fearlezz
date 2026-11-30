@@ -523,7 +523,7 @@ fn compared(
     };
     let wants_look = crate::look::has_media(run) || config.takes_pictures(check);
     let wants_red = at_final
-        && against.red.is_none()
+        && against.red.as_ref().is_none_or(|m| m.shows.is_none())
         && !crate::red::test_files(check, wt).is_empty()
         && match *fix {
             Some(fix) => fix,
@@ -538,10 +538,21 @@ fn compared(
     })
 }
 
+/// Whether the passing run of one of `checks` on these inputs showed, against this base, its
+/// tests failing on the base commit: one such check shows a fix for all.
+pub(crate) fn shows_fix<'a>(mut checks: impl Iterator<Item = &'a CheckView>) -> bool {
+    checks
+        .any(|c| c.state == CheckState::Ok && c.red.as_ref().is_some_and(|m| m.shows == Some(true)))
+}
+
 /// What holds a fix at the final stage: a check whose run on these inputs red before green
-/// marked, against this base commit, as not showing the fix. None when the change is no fix.
+/// marked, against this base commit, as not showing the fix, while no check's marks it as
+/// showing it (as [`crate::proof::Proof::judge_red`] judges). None when the change is no fix.
 /// A check not yet compared with this base is [`CheckState::Uncompared`], so it needs a run.
 fn red_hold(wt: &Worktree, checks: &[CheckView]) -> Result<Option<String>> {
+    if shows_fix(checks.iter()) {
+        return Ok(None);
+    }
     let held: Vec<(&str, &crate::red::Mark)> = checks
         .iter()
         .filter(|c| c.state == CheckState::Ok)
