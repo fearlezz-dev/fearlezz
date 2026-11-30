@@ -244,6 +244,10 @@ pub(crate) const ACTIONS_ENV: [&str; 20] = [
     "RUNNER_TOOL_CACHE",
 ];
 
+/// The heavy queue's variables: the developer's slots, and the mark of a command started under
+/// a slot (`queue::HELD`).
+pub(crate) const QUEUE_ENV: &[&str] = &["FEARLEZZ_QUEUE", "FEARLEZZ_QUEUE_HELD"];
+
 /// Runs `fearlezz` in a folder that need not be a repository, as a workflow without a checkout
 /// does.
 pub(crate) fn fz_at_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -277,6 +281,11 @@ fn fearlezz(dir: &Path, cache: Option<&Path>, args: &[&str], env: &[(&str, &str)
         .current_dir(dir)
         .env_remove("CI")
         .env_remove("FEARLEZZ_JOURNAL");
+    // Tests choose for themselves whether the heavy queue is on, and a Fearlezz that runs these
+    // tests as a check under its slot must not make every Fearlezz they start believe it holds one.
+    for name in QUEUE_ENV {
+        cmd.env_remove(name);
+    }
     // On GitHub's runners these say the run is a workflow's, which talks to GitHub.
     for name in ACTIONS_ENV {
         cmd.env_remove(name);

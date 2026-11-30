@@ -279,14 +279,16 @@ fn services_a_running_check_uses_are_left_alone() {
         ("FEARLEZZ_NOW", "2026-11-10T10:00:00Z"),
     ];
     wt.fz_env(&["run", "--stage", "working", "--no-run"], &env);
-    let mut check = std::process::Command::new(env!("CARGO_BIN_EXE_fearlezz"))
+    let mut check = std::process::Command::new(env!("CARGO_BIN_EXE_fearlezz"));
+    check
         .args(["run", "e2e"])
         .current_dir(&wt.root)
-        .envs(env)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+        .stderr(std::process::Stdio::null());
+    for name in common::QUEUE_ENV {
+        check.env_remove(name);
+    }
+    let mut check = check.envs(env).spawn().unwrap();
     let busy = std::path::PathBuf::from(format!("{}.busy", s.log));
     while !busy.exists() {
         std::thread::sleep(std::time::Duration::from_millis(50));
