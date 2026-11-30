@@ -450,7 +450,10 @@ webhook secret before anything in it is read (`401` when the signature does not 
   is dropped, as its pull requests are): the attempt (`id`, `run_attempt`,
   `head_sha`, its workflow file `path` and `status`) is kept in `attempts` when it is of a proof
   workflow (a file a CI run of the repository named as its `workflow`, or the workflow run of a
-  run that reached the host), and the review of its branch's work is derived again. Nothing of
+  run that reached the host), and the review of its branch's work is derived again. An attempt
+  has also ended once a newer attempt of its workflow run is known, since GitHub runs a
+  workflow again only once its attempt ended: one waiting for a person to approve it is said
+  only `requested`, and approving it runs the next attempt. Nothing of
   the head is lost while an attempt of it is not completed: a cancelled attempt beside a queued
   one waits for that one. Once every attempt completed, each leg without its proof is named
   with its cause in the review's `missing`, one list: a leg whose every run ended without done,

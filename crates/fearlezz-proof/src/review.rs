@@ -627,11 +627,15 @@ impl Actions {
         }
     }
 
-    /// Whether attempt `attempt` completed.
-    fn ended(&self, attempt: (u64, u32)) -> bool {
-        self.attempts
-            .iter()
-            .any(|a| (a.run_id, a.run_attempt) == attempt && a.ended)
+    /// Whether attempt `attempt` ended: GitHub said it completed, or a newer attempt of its
+    /// workflow run is known, since GitHub runs a workflow again only once its attempt ended.
+    /// An attempt that waits for a person to approve it is said only `requested`, and approving
+    /// it runs the next attempt, so no `completed` ever comes for it.
+    fn ended(&self, (run_id, run_attempt): (u64, u32)) -> bool {
+        self.attempts.iter().any(|a| {
+            a.run_id == run_id
+                && (a.run_attempt > run_attempt || a.run_attempt == run_attempt && a.ended)
+        })
     }
 }
 
@@ -727,7 +731,10 @@ pub fn review(
     }
     let live: Vec<&ProvenRun> = seen.iter().filter_map(|(.., chosen)| *chosen).collect();
     let going = unopened.iter().any(|(.., ended)| !ended)
-        || actions.attempts.iter().any(|a| !a.ended)
+        || actions
+            .attempts
+            .iter()
+            .any(|a| !actions.ended((a.run_id, a.run_attempt)))
         || live.iter().any(|(run, _)| run.state == RunState::Running);
     let mut missing: Vec<Missing> = Vec::new();
     if !going {

@@ -418,6 +418,10 @@ fn main() {
             a_cancelled_attempt_beside_a_queued_run_loses_nothing,
         ),
         (
+            "an_attempt_that_waited_for_approval_holds_nothing",
+            an_attempt_that_waited_for_approval_holds_nothing,
+        ),
+        (
             "a_proof_workflow_that_ends_without_a_run_cancels_the_review",
             a_proof_workflow_that_ends_without_a_run_cancels_the_review,
         ),
@@ -3532,11 +3536,11 @@ fn a_planned_leg_that_never_opens_ends_with_its_attempt() {
         "the macos leg is to come: {review:#}"
     );
 
-    // Another attempt of the workflow run ending, while this one runs, leaves it waiting.
+    // Another workflow run's attempt ending, while this one runs, leaves it waiting.
     send_run(&workflow_run(
         "completed",
-        1148,
-        2,
+        2148,
+        1,
         "review/unopened",
         &head,
     ));
@@ -3698,6 +3702,46 @@ fn a_cancelled_attempt_beside_a_queued_run_loses_nothing() {
     }
     send_run(&workflow_run("completed", 2154, 1, branch, &head));
     let review = published(154);
+    assert_eq!(review.get("state"), Some(&json!("approved")), "{review:#}");
+}
+
+/// An attempt that waits for a person to approve it holds the head waiting for CI, and ends
+/// once approving it runs the next attempt: GitHub says it only `requested` (the run already
+/// `completed` as `action_required`) and never sends a `completed` for it. Once the next
+/// attempt proves the head, nothing is left going.
+fn an_attempt_that_waited_for_approval_holds_nothing() {
+    // The host keeps attempts only of a workflow a run of the repository came from.
+    review_proven();
+    let head = commit("a159");
+    let branch = "review/approval";
+    webhook("pull_request", &pull_request("opened", 159, branch, &head));
+    let mut waits = workflow_run_ending(
+        PROOF_WORKFLOW,
+        "requested",
+        json!("action_required"),
+        (1159, 1),
+        branch,
+        &head,
+    );
+    waits["workflow_run"]["status"] = json!("completed");
+    send_run(&waits);
+    let review = published(159);
+    assert_eq!(review.get("state"), Some(&json!("ci")), "{review:#}");
+
+    let approved = Job::pull("owner/review", 159, branch)
+        .at(&head, 1159)
+        .again();
+    for (job, leg) in [
+        (approved.on("runner-linux"), "linux"),
+        (approved.on("runner-macos"), "macos"),
+    ] {
+        let job = job.leg(leg, &["linux", "macos"]);
+        let run = job.open(&["tests"]);
+        let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    send_run(&workflow_run("completed", 1159, 2, branch, &head));
+    let review = published(159);
     assert_eq!(review.get("state"), Some(&json!("approved")), "{review:#}");
 }
 
