@@ -76,6 +76,13 @@ test("repository page: closed unfolded", async ({ page }) => {
   await stills(page, "repository/closed-unfolded");
 });
 
+// Fearlezz in the bar on top leads home, as on most sites.
+test("the logo leads to the home page", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
+  await page.getByRole("link", { name: "Fearlezz home" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+});
+
 // A swatch sits on its viewport's line, a film's too (whose play mark once took the margin of
 // the film clock's class).
 test("every swatch sits centred on its viewport's line", async ({ page }) => {

@@ -13,10 +13,10 @@ export function TopBar(props: { crumbs: Crumb[]; status?: Status["kind"]; childr
   return (
     <header class="appbar">
       <div class="appbar-in">
-        <span class="brand">
+        <a class="brand" href="/" aria-label="Fearlezz home">
           <Mark />
           <span class="brand-name">Fearlezz</span>
-        </span>
+        </a>
         <nav class="crumbs" aria-label="Where this page is">
           <For each={props.crumbs}>
             {(crumb) => (
