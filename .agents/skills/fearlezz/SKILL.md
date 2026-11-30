@@ -290,7 +290,7 @@ uncovered = "flag"   # one level, whatever the coverage
 
 ## Red before green
 
-`test_files` names which files are a check's tests; the language pieces set them (Rust only for `tests` folders, since unit tests inside `src` cannot be split from the code). When the change touches some of them, the final stage and CI run the check again on the base commit with the change's test files laid over it:
+`test_files` names which files are a check's tests; the language pieces set them (Rust only for `tests` folders, since unit tests inside `src` cannot be split from the code). A check takes only those in the folder it runs in, and a copy of an `each` check leaves out the projects its other copies run, so the root's copy is never judged on a nested project's tests. When the change touches some of them, the final stage and CI run the check again on the base commit with the change's test files laid over it:
 
 - `red before green <check>`: it fails there and passes here. A check with a JUnit reader names the tests that failed there; a test that does not build there counts as failing, and says so.
 - `not red before green <check>`: it passes there too, naming the change's tests that passed on both.

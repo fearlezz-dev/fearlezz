@@ -848,6 +848,31 @@ impl Config {
         toml::to_string(&nested).ok()
     }
 
+    /// The folders of the other copies of `check`'s `each` check that lie inside its own
+    /// folder (any of them, for the root's copy): each runs its own project there, so
+    /// `check` does not. Empty for a check `each` did not make.
+    pub(crate) fn nested_copies(&self, check: &Check) -> Vec<&str> {
+        let dir = check.command.dir.as_deref().unwrap_or(".");
+        let template = if dir == "." {
+            Some(check.id.as_str())
+        } else {
+            check.id.strip_suffix(dir).and_then(|t| t.strip_suffix('/'))
+        };
+        let Some(folders) = template.and_then(|t| self.fanned.get(t)) else {
+            return Vec::new();
+        };
+        if !folders.iter().any(|f| f == dir) {
+            return Vec::new();
+        }
+        folders
+            .iter()
+            .filter(|f| {
+                *f != dir && (dir == "." || f.strip_prefix(dir).is_some_and(|r| r.starts_with('/')))
+            })
+            .map(String::as_str)
+            .collect()
+    }
+
     /// Whether a change to `path` needs proof: `no_proof` does not declare it.
     pub(crate) fn needs_proof(&self, path: &str) -> bool {
         !self.no_proof.is_match(path)

@@ -562,6 +562,48 @@ fn a_fix_no_check_shows_failing_on_the_base_is_held_on_each() {
 }
 
 #[test]
+fn a_check_in_each_project_is_judged_only_on_the_test_files_of_its_own_folder() {
+    // Like the core's tests and the proof host's in `ee/`: one check fanned out over a root
+    // project and a nested one. The root copy runs no test of the nested project, so a test
+    // there passes on the base commit under it, whatever the change does.
+    let checks = "[check.tests]\neach = \"Cargo.toml\"\n\
+                  run = \"for t in tests/*.sh; do sh \\\"$t\\\" || exit 1; done\"\n\
+                  stage = \"working\"\ntest_files = [\"**/tests/**\"]\n";
+    let repo = Repo::new(
+        checks,
+        &[
+            (".gitignore", ".runs/\n"),
+            ("Cargo.toml", "[package]\nname = \"root\"\n"),
+            ("value", "1\n"),
+            ("tests/old.sh", "test -e value\n"),
+            ("sub/Cargo.toml", "[package]\nname = \"sub\"\n"),
+            ("sub/value", "1\n"),
+            ("sub/tests/old.sh", "test -e value\n"),
+        ],
+    );
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("change");
+    repo.write("sub/value", "2\n");
+    repo.write("sub/tests/new.sh", "test \"$(cat value)\" = 2\n");
+    repo.commit("fix: the value of sub is two");
+    let (out, text) = ci(&repo);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("red before green tests/sub: sub/tests/new.sh fails on the base commit"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains("red before green tests:"),
+        "{}",
+        out.stdout
+    );
+    assert!(text.contains("**Proven**"), "{text}");
+    assert!(!text.contains("`tests` "), "{text}");
+}
+
+#[test]
 fn a_feature_whose_tests_pass_on_the_base_commit_is_only_shown_locally() {
     let repo = repo();
     change(&repo, PASSES_ANYWAY, "feat: a second value");
