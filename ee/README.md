@@ -395,10 +395,12 @@ webhook secret before anything in it is read (`401` when the signature does not 
 - A local run has no job: one that said nothing for an hour (no start, end, blob upload or
   done) is closed as cancelled by the host's schedule (a cron trigger every 10 minutes). A blob
   counts for each open run of its writer that names it, as its bytes start and once stored.
-- `delete` of a branch: its work closes, as a closed pull request's does, since a work without
-  one (a spike) has nothing else to close it. A run of the branch opens it again. The schedule
-  also asks GitHub (`git/matching-refs`, as the app) about the branch of each open work it has
-  not seen there for a day, 20 per run, and closes the work of one that is gone, so a branch
+- `delete` of a branch: the host asks GitHub (`git/matching-refs`, as the app) whether the
+  branch is gone, since webhooks come late and out of order, and if so closes its work as a
+  closed pull request's is: a work without one (a spike) has nothing else to close it. A run of
+  the branch opens it again, and one that opened after GitHub was asked keeps it open. The
+  schedule asks the same about each open work CI or a pull request made (a local run's branch
+  may never have been pushed) that it has not asked about for a day, 20 per run, so a branch
   deleted before the app heard deletes, or while a delivery was lost, closes too
   (`ee/host/src/branches.rs`). Without the Contents permission GitHub says nothing and nothing
   closes.

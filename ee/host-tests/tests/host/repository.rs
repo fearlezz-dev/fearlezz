@@ -316,10 +316,14 @@ fn deleted(kind: &str, name: &str) -> Value {
 }
 
 /// A work without a pull request (a spike) has nothing else to close it: its branch deleted
-/// closes it, and a new run on the branch opens it again.
+/// closes it, once GitHub says it is gone, and a new run on the branch opens it again.
 pub(crate) fn a_deleted_branch_closes_its_work() {
     let job = Job::push("owner/listing", "list/deleted");
     job.open(&["tests"]);
+    // A tag of a work's branch name is no branch.
+    Job::push("owner/listing", "list/tagged").open(&["tests"]);
+    // A delete that comes late, after the branch was pushed again: GitHub still has it.
+    Job::push("owner/listing", "list/pushed-again").open(&["tests"]);
     let reader = sign_in("reader-code", "/");
     let path = "/owner/listing/work/list/deleted";
     let before = listing(&reader);
@@ -328,23 +332,32 @@ pub(crate) fn a_deleted_branch_closes_its_work() {
         "{before:#}"
     );
 
-    // A tag of the same name is no branch.
-    let answer = webhook("delete", &deleted("tag", "list/deleted"));
-    assert_eq!(answer.status, 202, "{}", answer.text());
+    for answer in [
+        webhook("delete", &deleted("tag", "list/tagged")),
+        webhook("delete", &deleted("branch", "list/pushed-again")),
+    ] {
+        assert_eq!(answer.status, 202, "{}", answer.text());
+    }
+    world()
+        .github
+        .delete_branch("owner/listing", "list/deleted");
     let answer = webhook("delete", &deleted("branch", "list/deleted"));
     assert_eq!(answer.status, 202, "{}", answer.text());
     // The webhook's work ends after its answer.
-    let work = eventually(|| {
+    let all = eventually(|| {
         let all = listing(&reader);
-        let work = listed(&all, path).clone();
-        (work["work"]["closed"] == true)
-            .then_some(work)
+        (listed(&all, path)["work"]["closed"] == true)
+            .then_some(all.clone())
             .ok_or(format!("{all:#}"))
     });
     assert!(
-        work["seq"].as_u64() > listed(&before, path)["seq"].as_u64(),
+        listed(&all, path)["seq"].as_u64() > listed(&before, path)["seq"].as_u64(),
         "the close is an event of the work"
     );
+    for open in ["list/tagged", "list/pushed-again"] {
+        let work = listed(&all, &format!("/owner/listing/work/{open}"));
+        assert!(work["work"].get("closed").is_none(), "{open}: {all:#}");
+    }
     let page = live(path, &[("Cookie", &reader)]);
     assert_eq!(page.json()["work"]["closed"], true, "{}", page.text());
 
@@ -357,25 +370,37 @@ pub(crate) fn a_deleted_branch_closes_its_work() {
 }
 
 /// The host's schedule asks GitHub whether each open work's branch is still there, so a branch
-/// deleted while no webhook said so (before the app heard deletes) closes its work too.
+/// deleted while no webhook said so (before the app heard deletes) closes its work too. A work
+/// only a local run made is never asked about: its branch may never have been pushed.
 pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
     Job::push("owner/listing", "list/swept").open(&["tests"]);
     Job::push("owner/listing", "list/kept").open(&["tests"]);
+    Job::local("owner/listing", "list/unpushed", &cli_token("writer")).open(&["tests"]);
     world().github.delete_branch("owner/listing", "list/swept");
+    let asked = |branch: &str| {
+        world().github.asked(
+            "GET",
+            &format!("/repos/owner/listing/git/matching-refs/heads/{branch}"),
+        )
+    };
     let reader = sign_in("reader-code", "/");
     let sweep = Sweep::hold();
     let all = eventually(|| {
         let answer = sweep.run();
         assert_eq!(answer.status, 200, "{}", answer.text());
         let all = listing(&reader);
-        (listed(&all, "/owner/listing/work/list/swept")["work"]["closed"] == true)
+        let swept = listed(&all, "/owner/listing/work/list/swept")["work"]["closed"] == true;
+        (swept && asked("list/kept") > 0)
             .then_some(all.clone())
             .ok_or(format!("{all:#}"))
     });
-    assert!(
-        listed(&all, "/owner/listing/work/list/kept")["work"]
-            .get("closed")
-            .is_none(),
-        "a branch still there stays open: {all:#}"
+    for open in ["list/kept", "list/unpushed"] {
+        let work = listed(&all, &format!("/owner/listing/work/{open}"));
+        assert!(work["work"].get("closed").is_none(), "{open}: {all:#}");
+    }
+    assert_eq!(
+        asked("list/unpushed"),
+        0,
+        "a local run's branch is not asked about"
     );
 }

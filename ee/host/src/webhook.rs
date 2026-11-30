@@ -131,7 +131,7 @@ pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
         "pull_request" => pull_request(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "workflow_job" => workflow_job(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "workflow_run" => workflow_run(env, serde_json::from_slice(&body).map_err(bad)?).await?,
-        "delete" => delete(env, serde_json::from_slice(&body).map_err(bad)?).await?,
+        "delete" => delete(env, config, serde_json::from_slice(&body).map_err(bad)?).await?,
         _ => {}
     }
     Ok(Response::empty()?.with_status(202))
@@ -224,13 +224,13 @@ async fn proven(db: &D1Database, repo: &str) -> worker::Result<bool> {
     Ok(found.is_some())
 }
 
-/// Closes the work of a deleted branch.
-async fn delete(env: &Env, event: DeleteEvent) -> worker::Result<()> {
+/// Closes the work of a deleted branch, once GitHub says it is gone.
+async fn delete(env: &Env, config: &Config, event: DeleteEvent) -> worker::Result<()> {
     if event.ref_type != "branch" {
         return Ok(());
     }
     let repo = event.repository.full_name.to_lowercase();
-    crate::branches::gone(env, &repo, &event.name).await
+    crate::branches::deleted(env, config, &repo, &event.name).await
 }
 
 /// Tells the pages of the work of pull request `number` of `repo` that it closed.

@@ -630,10 +630,16 @@ fn answer(
                 );
             }
             let branch = branch.join("/");
+            // A longer branch of the same start is always there too, as GitHub matches refs by
+            // their start: only the one of the same name tells.
+            let longer = json!({"ref": format!("refs/heads/{branch}-2")});
             if state.deleted.contains(&(repo, branch.clone())) {
-                return (200, json!([]));
+                return (200, json!([longer]));
             }
-            (200, json!([{"ref": format!("refs/heads/{branch}")}]))
+            (
+                200,
+                json!([{"ref": format!("refs/heads/{branch}")}, longer]),
+            )
         }
         ("POST", ["repos", owner, name, "check-runs"]) => {
             let repo = format!("{owner}/{name}");
