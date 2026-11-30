@@ -904,6 +904,19 @@ fn the_flutter_look_helpers_follow_each_folder_and_stay_while_the_check_is_off()
     assert!(repo.fz(&["setup", "sync"]).ok);
     assert!(repo.path("app/look_test/fearlezz_look.dart").exists());
     assert!(!repo.path("look_test").exists());
+
+    // So an off check's folder is read too: one outside the repository is refused.
+    let repo = Repo::new(
+        "use = [\"flutter-look\"]\n[check.flutter-look]\ndir = \"../app\"\noff = true\n",
+        &[],
+    );
+    let out = repo.fz(&["setup", "sync"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("check flutter-look: dir"),
+        "{}",
+        out.stderr
+    );
 }
 
 /// Every development build says the same version, so the settings check's results are keyed on
