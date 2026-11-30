@@ -24,7 +24,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run |
-| **Pull requests** write | the one review comment on each pull request, and whether a pull request whose CI never came conflicts with its base |
+| **Pull requests** write | the one review comment on each pull request, whether a pull request whose CI never came conflicts with its base, and whether one is still open when its `closed` webhook never came |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** read | the `delete` webhook, and asking whether a work's branch is still there, so a deleted branch closes its work |
 
@@ -427,11 +427,14 @@ webhook secret before anything in it is read (`401` when the signature does not 
   branch is gone, since webhooks come late and out of order, and if so closes its work as a
   closed pull request's is: a work without one (a spike) has nothing else to close it. A run of
   the branch opens it again, and one that opened after GitHub was asked keeps it open. The
-  schedule asks the same about each open work CI or a pull request made (a local run's branch
-  may never have been pushed) that it has not asked about for a day, 20 per run, so a branch
-  deleted before the app heard deletes, or while a delivery was lost, closes too
-  (`ee/host/src/branches.rs`). Without the Contents permission GitHub says nothing and nothing
-  closes.
+  schedule asks about each open work CI or a pull request made (a local run's branch may never
+  have been pushed) that it has not asked about for a day, nor had its head brought by the
+  `pull_request` webhook in that day, 20 per run: a work with a pull request is asked whether
+  it is still open (`pulls/<n>`; GitHub closes one whose branch is deleted) and closed as its
+  `closed` webhook would, any other whether its branch is there. So a pull request merged or a
+  branch deleted while a delivery was lost, or before the app heard deletes, closes too
+  (`ee/host/src/branches.rs`). Without the Contents or Pull requests permission GitHub says
+  nothing and nothing closes.
 - `workflow_job`: a queued or waiting job whose name is the `GITHUB_JOB` of an earlier run of
   the repository, alone or with a matrix's values after it (`proof (macos-latest)`), shows on
   its branch's page as waiting for a runner. A completed one cancels its own run if that never

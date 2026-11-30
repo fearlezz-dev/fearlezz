@@ -404,3 +404,37 @@ pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
         "a local run's branch is not asked about"
     );
 }
+
+/// A pull request merged or closed while no `closed` webhook reached the host (a delivery
+/// lost) leaves its branch on GitHub, so no look at the branch closes its work. The schedule
+/// asks GitHub whether the pull request is still open instead, and closes the work of one that
+/// is not.
+pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
+    Job::pull("owner/listing", 406, "list/merged-unheard")
+        .at(&commit("l406"), 406)
+        .open(&["tests"]);
+    Job::pull("owner/listing", 407, "list/still-open")
+        .at(&commit("l407"), 407)
+        .open(&["tests"]);
+    world().github.close_pull("owner/listing", 406);
+    let asked = |number: u64| {
+        world()
+            .github
+            .asked("GET", &format!("/repos/owner/listing/pulls/{number}"))
+    };
+    let reader = sign_in("reader-code", "/");
+    let sweep = Sweep::hold();
+    let all = eventually(|| {
+        let answer = sweep.run();
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let all = listing(&reader);
+        let merged = listed(&all, "/owner/listing/pull/406")["work"]["closed"] == true;
+        (merged && asked(407) > 0)
+            .then_some(all.clone())
+            .ok_or(format!("{all:#}"))
+    });
+    let open = listed(&all, "/owner/listing/pull/407");
+    assert!(open["work"].get("closed").is_none(), "{all:#}");
+    let page = live("/owner/listing/pull/406", &[("Cookie", &reader)]);
+    assert_eq!(page.json()["work"]["closed"], true, "{}", page.text());
+}
