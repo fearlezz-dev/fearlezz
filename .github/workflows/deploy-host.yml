@@ -1,0 +1,54 @@
+name: deploy proof host
+
+# Deploys the proof host (ee/) once the proof of a push to main passes: the devenv task
+# host-deploy applies the D1 migrations and deploys the Worker, as a maintainer would by hand.
+# The Worker's own secrets stay a manual step (host-push-secrets).
+on:
+  workflow_run:
+    workflows: [proof]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One deploy at a time, and none cancelled halfway through its migrations.
+concurrency:
+  group: deploy-host
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Only a passing proof of a push: a pull request's proof never deploys.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    # The environment's secret is only given to main (its deployment branch policy).
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # A proof that ends after a newer push's leaves the deploy to that push, so an older
+      # commit never replaces a newer one.
+      - id: newest
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$(git rev-parse origin/main)" = "$SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main has moved past $SHA; its own proof deploys it."
+          fi
+      - if: steps.newest.outputs.deploy == 'true'
+        uses: ./.github/actions/devenv
+        with:
+          rust: restore
+          rust-key: leg-linux
+      # The deploy profile of secretspec.toml, read through a service account only this job is
+      # given.
+      - if: steps.newest.outputs.deploy == 'true'
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_DEPLOY_TOKEN }}
+        run: devenv shell -- host-deploy

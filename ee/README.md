@@ -441,7 +441,10 @@ pushed into the Worker); the
 deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema of protocol 2
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
 keeps the attempts of proof workflows the **Workflow run** event names. The deploy also applies the
-schedule (`[triggers]` in `wrangler.toml`).
+schedule (`[triggers]` in `wrangler.toml`). After that, every push to `main` whose proof passes
+deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
+environment `production`, whose secret `OP_DEPLOY_TOKEN` is a 1Password service account that
+reads the Seamlezz Production vault); the Worker's secrets stay a manual `host-push-secrets`.
 Existing installations
 must approve the new permissions (Actions write among them) before the host can write their
 check runs or run a proof job again. For
