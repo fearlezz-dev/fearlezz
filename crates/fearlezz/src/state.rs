@@ -524,7 +524,7 @@ fn compared(
     let wants_look = crate::look::has_media(run) || config.takes_pictures(check);
     let wants_red = at_final
         && against.red.as_ref().is_none_or(|m| m.shows.is_none())
-        && !crate::red::test_files(check, wt).is_empty()
+        && !crate::red::test_files(config, check, wt).is_empty()
         && match *fix {
             Some(fix) => fix,
             None => *fix.insert(crate::red::is_fix_change(&wt.git, &wt.base)?.is),

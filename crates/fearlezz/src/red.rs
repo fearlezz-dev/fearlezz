@@ -28,16 +28,19 @@ use crate::title::{NoTitle, Title};
 
 /// The change's test files for `check`, by `test_files` alone: its inputs only decide reuse.
 /// A check run in a folder (`each`, or `dir`) takes only those in that folder, the ones it
-/// can run: a test elsewhere passes on the base commit too, whatever the change does.
-pub(crate) fn test_files(check: &Check, wt: &Worktree) -> Vec<String> {
-    let inside = |p: &str| {
-        check.command.dir.as_deref().is_none_or(|dir| {
-            let dir = dir.trim_end_matches('/');
-            dir == "."
-                || p.strip_prefix(dir)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
+/// can run, and a copy of an `each` check leaves out the folders of its copies nested in its
+/// own (the root's copy, every other project): a test elsewhere passes on the base commit
+/// too, whatever the change does.
+pub(crate) fn test_files(config: &Config, check: &Check, wt: &Worktree) -> Vec<String> {
+    let within = |p: &str, dir: &str| {
+        let dir = dir.trim_end_matches('/');
+        dir == "."
+            || p.strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
     };
+    let nested = config.nested_copies(check);
+    let own = check.command.dir.as_deref().unwrap_or(".");
+    let inside = |p: &str| within(p, own) && !nested.iter().any(|dir| within(p, dir));
     wt.changed
         .iter()
         .filter(|p| inside(p) && check.is_test(p))
@@ -68,7 +71,7 @@ pub(crate) fn run(
         blocks: false,
         log,
     };
-    let files = test_files(check, wt);
+    let files = test_files(config, check, wt);
     if files.is_empty() {
         return Ok(None);
     }
