@@ -1,11 +1,12 @@
 //! iOS simulators of Fearlezz's own, kept booted and leased one run at a time: a device
 //! named `fearlezz <device type> <n>`, locked by its lease file in the user's cache
-//! folder. A run gets a free one (a busy pool grows by one), and the apps a run installed
-//! are removed and the keychain reset before and after it, so a look's two sides start
-//! alike. A device stays booted for the next run: a cold boot takes over a minute. Stills
-//! and films come from `simctl io`, which needs no Screen Recording, so this runs on CI's
-//! macOS runners too.
+//! folder. A run gets a free one (a busy pool grows by one), and before it every app ends,
+//! the apps a run installed are removed and the keychain reset, so a look's two sides start
+//! alike; after it the apps it started end, not the system's own it found running. A device
+//! stays booted for the next run: a cold boot takes over a minute. Stills and films come
+//! from `simctl io`, which needs no Screen Recording, so this runs on CI's macOS runners too.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -214,6 +215,11 @@ pub(crate) struct Simulator {
     name: String,
     /// `--display=<n>` for a device with more than one screen (a foldable): its primary.
     display: Option<String>,
+    /// The apps that ran once it was cleaned, by bundle id: the system's own, such as
+    /// Spotlight, which come back when ended, so only the apps a run started end after it.
+    idle: BTreeSet<String>,
+    /// The device's `launchd_sim` as last found; a device booted again has another.
+    launchd: std::cell::Cell<Option<i32>>,
     /// Held locked for the lease; closing it frees the device.
     _lease: Lease,
 }
@@ -227,6 +233,7 @@ impl Simulator {
         films: bool,
         log: &mut impl std::io::Write,
     ) -> Result<Self> {
+        let clock = std::time::Instant::now();
         // Listing, creating and locking happen under the pool's lock, so two runs never take
         // the same device or make two of one name.
         let pool = Lease::take(&locks()?.join("pool.lock"), Mode::Only)?;
@@ -263,6 +270,8 @@ impl Simulator {
             udid,
             name,
             display: None,
+            idle: BTreeSet::new(),
+            launchd: std::cell::Cell::new(None),
             _lease: lock,
         };
         if !booted {
@@ -288,7 +297,14 @@ impl Simulator {
         if films {
             sim.free_recorder(log)?;
         }
-        writeln!(log, "record: on the simulator {} ({})", sim.name, sim.udid)?;
+        sim.idle = sim.running()?.into_iter().map(|(_, app)| app).collect();
+        writeln!(
+            log,
+            "record: on the simulator {} ({}) in {:.0} s",
+            sim.name,
+            sim.udid,
+            clock.elapsed().as_secs_f64()
+        )?;
         Ok(sim)
     }
 
@@ -387,8 +403,18 @@ impl Simulator {
     }
 
     /// Ends every app that runs, removes every app a run installed and resets the keychain.
-    /// A recording a killed run left going is ended too: the device takes one at a time.
     fn clean(&self) -> Result<()> {
+        self.end_apps(&BTreeSet::new())?;
+        for bundle in self.installed()? {
+            simctl(&["uninstall", &self.udid, &bundle])?;
+        }
+        simctl(&["keychain", &self.udid, "reset"])?;
+        Ok(())
+    }
+
+    /// Ends every app that runs but those in `keep`. A recording a killed run left going is
+    /// ended too: the device takes one at a time.
+    fn end_apps(&self, keep: &BTreeSet<String>) -> Result<()> {
         drop(
             Command::new("pkill")
                 .args([
@@ -400,13 +426,11 @@ impl Simulator {
                 .stderr(Stdio::null())
                 .status(),
         );
-        for app in self.running()? {
-            drop(simctl(&["terminate", &self.udid, &app.1]));
+        for (_, app) in self.running()? {
+            if !keep.contains(&app) {
+                drop(simctl(&["terminate", &self.udid, &app]));
+            }
         }
-        for bundle in self.installed()? {
-            simctl(&["uninstall", &self.udid, &bundle])?;
-        }
-        simctl(&["keychain", &self.udid, "reset"])?;
         Ok(())
     }
 
@@ -434,10 +458,50 @@ impl Simulator {
             .collect())
     }
 
-    /// The apps running, as (pid, bundle id), from the device's launchd.
+    /// The apps running, as (pid, bundle id). The device's processes are this Mac's own,
+    /// started by the device's `launchd_sim`, and an app's names its launchd job
+    /// (`UIKitApplication:<bundle id>[...]`) in its XPC_SERVICE_NAME, so the kernel says
+    /// which run in milliseconds. `simctl spawn <udid> launchctl list` says the same by
+    /// starting a process inside the device: 0.4 s on an idle Mac, over 120 s on a loaded one
+    /// or when the device's launchd stalls, and the recorder asks this while it waits for the
+    /// app, where a check's budget could not stop it.
     fn running(&self) -> Result<Vec<(i32, String)>> {
-        let text = simctl(&["spawn", &self.udid, "launchctl", "list"])?;
-        Ok(text.lines().filter_map(running_app).collect())
+        let launchd = self.launchd().with_context(|| {
+            format!(
+                "the simulator {} has no launchd_sim running on this Mac",
+                self.name
+            )
+        })?;
+        Ok(super::children(launchd)
+            .into_iter()
+            .filter_map(|pid| {
+                let started = super::started_with(pid)?;
+                let job = started
+                    .env
+                    .iter()
+                    .find_map(|v| v.strip_prefix("XPC_SERVICE_NAME="))?;
+                Some((pid, app_of(job)?))
+            })
+            .collect())
+    }
+
+    /// The device's `launchd_sim`, started with the device's folder
+    /// (`launchd_sim <...>/Devices/<udid>/data/var/run/launchd_bootstrap.plist`): the one
+    /// found last while it still is, else looked for among every process, which takes about
+    /// 10 ms where the recorder lists apps every 10 ms.
+    fn launchd(&self) -> Option<i32> {
+        let folder = format!("/Devices/{}/", self.udid);
+        let ours = |pid: i32| {
+            super::process_path(pid).is_some_and(|p| p.ends_with("/launchd_sim"))
+                && super::started_with(pid)
+                    .is_some_and(|s| s.args.iter().any(|a| a.contains(&folder)))
+        };
+        if let Some(pid) = self.launchd.get().filter(|pid| ours(*pid)) {
+            return Some(pid);
+        }
+        let pid = super::processes().into_iter().find(|pid| ours(*pid));
+        self.launchd.set(pid);
+        pid
     }
 }
 
@@ -453,19 +517,20 @@ fn primary_in(message: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// An app in a line of `launchctl list`: `123  0  UIKitApplication:com.x.app[ab12][rb-legacy]`.
-fn running_app(line: &str) -> Option<(i32, String)> {
-    let mut cols = line.split_whitespace();
-    let pid = cols.next()?.parse().ok()?;
-    let label = cols.nth(1)?.strip_prefix("UIKitApplication:")?;
+/// The bundle id of an app's launchd job, `UIKitApplication:com.x.app[ab12][rb-legacy]`;
+/// None for any other job.
+fn app_of(job: &str) -> Option<String> {
+    let label = job.strip_prefix("UIKitApplication:")?;
     let bundle = label.split('[').next()?;
-    Some((pid, bundle.to_string()))
+    Some(bundle.to_string())
 }
 
 impl Drop for Simulator {
     fn drop(&mut self) {
-        // Left booted for the next run; a failed clean is redone when it is next leased.
-        drop(self.clean());
+        // Left booted for the next run, which ends every app, removes the apps and resets the
+        // keychain first; the apps this run started end now, so an idle device runs none of
+        // them.
+        drop(self.end_apps(&self.idle));
     }
 }
 
@@ -740,13 +805,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_app_is_read_from_launchctl_and_other_jobs_are_not() {
+    fn an_app_is_read_from_its_launchd_job_and_other_jobs_are_not() {
         assert_eq!(
-            running_app("4512\t0\tUIKitApplication:com.apple.Preferences[1d2c][rb-legacy]"),
-            Some((4512, "com.apple.Preferences".into()))
+            app_of("UIKitApplication:com.apple.Preferences[1d2c][rb-legacy]").as_deref(),
+            Some("com.apple.Preferences")
         );
-        assert_eq!(running_app("-\t0\tUIKitApplication:com.x.app[1][rb]"), None);
-        assert_eq!(running_app("120\t0\tcom.apple.backboardd"), None);
+        assert_eq!(app_of("com.apple.backboardd"), None);
     }
 
     #[test]

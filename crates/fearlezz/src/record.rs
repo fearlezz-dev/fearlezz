@@ -503,23 +503,120 @@ fn parent(pid: i32) -> Option<i32> {
 }
 
 /// Every process below `root`, and `root` itself.
-#[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "libproc has no safe wrapper in libc")]
 fn descendants(root: i32) -> BTreeSet<i32> {
     let mut all = BTreeSet::from([root]);
     let mut todo = vec![root];
     while let Some(pid) = todo.pop() {
-        let mut buf = vec![0_i32; 256];
-        let bytes = i32::try_from(buf.len() * size_of::<i32>()).unwrap_or(i32::MAX);
-        // SAFETY: the buffer holds as many bytes as passed.
-        let n = unsafe { libc::proc_listchildpids(pid, buf.as_mut_ptr().cast(), bytes) };
-        for child in buf.iter().take(usize::try_from(n).unwrap_or(0)) {
-            if *child > 0 && all.insert(*child) {
-                todo.push(*child);
+        for child in children(pid) {
+            if all.insert(child) {
+                todo.push(child);
             }
         }
     }
     all
+}
+
+/// The processes `pid` started, its children only.
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "libproc has no safe wrapper in libc")]
+fn children(pid: i32) -> Vec<i32> {
+    pids(|buf, bytes| {
+        // SAFETY: the buffer holds as many bytes as passed.
+        unsafe { libc::proc_listchildpids(pid, buf, bytes) }
+    })
+}
+
+/// Every process on this Mac.
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "libproc has no safe wrapper in libc")]
+fn processes() -> Vec<i32> {
+    pids(|buf, bytes| {
+        // SAFETY: the buffer holds as many bytes as passed.
+        unsafe { libc::proc_listallpids(buf, bytes) }
+    })
+}
+
+/// The pids a libproc listing writes into a buffer of the bytes it is given, returning how
+/// many it wrote; a buffer it fills is too small, so it is asked again with a larger one.
+#[cfg(target_os = "macos")]
+fn pids(list: impl Fn(*mut std::ffi::c_void, i32) -> i32) -> Vec<i32> {
+    let mut size = 1024;
+    loop {
+        let mut buf = vec![0_i32; size];
+        let bytes = i32::try_from(buf.len() * size_of::<i32>()).unwrap_or(i32::MAX);
+        let n = usize::try_from(list(buf.as_mut_ptr().cast(), bytes)).unwrap_or(0);
+        if n < size || size >= 1 << 20 {
+            buf.truncate(n);
+            buf.retain(|pid| *pid > 0);
+            return buf;
+        }
+        size *= 4;
+    }
+}
+
+/// What a process was started with, as the kernel keeps it.
+struct Started {
+    args: Vec<String>,
+    /// Its environment, each `NAME=value`.
+    env: Vec<String>,
+}
+
+#[cfg(target_os = "macos")]
+impl Started {
+    /// KERN_PROCARGS2's layout: the argument count as a native int, the executable's path, NUL
+    /// padding, then the arguments and the environment, each ending in NUL, the environment
+    /// until an empty one.
+    fn parse(bytes: &[u8]) -> Option<Started> {
+        let argc = usize::try_from(i32::from_ne_bytes(bytes.get(..4)?.try_into().ok()?)).ok()?;
+        let rest = bytes.get(4..)?;
+        let rest = rest.get(rest.iter().position(|b| *b == 0)?..)?;
+        let rest = rest.get(rest.iter().position(|b| *b != 0).unwrap_or(rest.len())..)?;
+        let mut strings = rest
+            .split(|b| *b == 0)
+            .map(|s| String::from_utf8_lossy(s).into_owned());
+        let args = strings.by_ref().take(argc).collect();
+        let env = strings.take_while(|s| !s.is_empty()).collect();
+        Some(Started { args, env })
+    }
+}
+
+/// What `pid` was started with; None for a process of another user or one that ended.
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "sysctl has no safe wrapper in libc")]
+fn started_with(pid: i32) -> Option<Started> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: a null buffer asks only for the size, written to `size`.
+    let asked = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if asked != 0 {
+        return None;
+    }
+    let mut buf = vec![0_u8; size];
+    // SAFETY: the buffer holds `size` bytes, and the kernel writes back how many it wrote.
+    let read = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if read != 0 {
+        return None;
+    }
+    buf.truncate(size);
+    Started::parse(&buf)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -533,8 +630,18 @@ fn parent(_pid: i32) -> Option<i32> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn descendants(root: i32) -> BTreeSet<i32> {
-    BTreeSet::from([root])
+fn children(_pid: i32) -> Vec<i32> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn processes() -> Vec<i32> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn started_with(_pid: i32) -> Option<Started> {
+    None
 }
 
 /// A still taken on request, for an agent looking at its running app.
@@ -1280,6 +1387,43 @@ mod tests {
             width: 800.0,
             height: 600.0,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_a_process_was_started_with_is_read_from_the_kernels_layout() {
+        let mut bytes = 2_i32.to_ne_bytes().to_vec();
+        bytes.extend(b"/bin/app\0\0\0\0app\0--flag\0A=1\0XPC_SERVICE_NAME=x\0\0padding");
+        let started = Started::parse(&bytes).unwrap();
+        assert_eq!(started.args, ["app", "--flag"]);
+        assert_eq!(started.env, ["A=1", "XPC_SERVICE_NAME=x"]);
+        assert!(Started::parse(&[1, 0]).is_none(), "too short");
+    }
+
+    /// The simulator's apps are read this way: a child of a process, and its environment.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_child_and_its_environment_are_read_from_the_kernel() {
+        let job = "UIKitApplication:com.x.app[1][rb]";
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .env("XPC_SERVICE_NAME", job)
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let me = i32::try_from(std::process::id()).unwrap();
+        let (mine, all, started) = (children(me), processes(), started_with(pid));
+        drop(child.kill());
+        drop(child.wait());
+        assert!(mine.contains(&pid), "{mine:?}");
+        assert!(all.contains(&pid) && all.contains(&me));
+        let started = started.unwrap();
+        assert_eq!(started.args, ["sleep", "30"]);
+        assert!(
+            started.env.contains(&format!("XPC_SERVICE_NAME={job}")),
+            "{:?}",
+            started.env
+        );
     }
 
     #[test]

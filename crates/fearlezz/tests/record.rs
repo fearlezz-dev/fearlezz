@@ -393,10 +393,11 @@ fn skip_off_ci(why: &str) {
     eprintln!("skipped: {why}");
 }
 
-/// How many seconds the recorder says making its screen took: booting a simulator.
+/// How many seconds the recorder says making its screen took: leasing a simulator, which
+/// boots a new one and cleans it.
 fn made_in(log: &str) -> u64 {
     log.lines()
-        .filter(|l| l.starts_with("record: ") && l.contains(" booted "))
+        .filter(|l| l.starts_with("record: on the simulator "))
         .filter_map(|l| {
             l.strip_suffix(" s")?
                 .rsplit(' ')
@@ -547,21 +548,33 @@ fn x_client() {
     ));
 }
 
+/// Whether this Mac has an iOS simulator runtime, not only simctl: Xcode can be there without
+/// one.
+fn has_ios_simulator() -> bool {
+    std::process::Command::new("/usr/bin/xcrun")
+        .args(["simctl", "list", "runtimes"])
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("iOS"))
+}
+
+/// The tests that lease an iOS simulator take turns, as one Fearlezz run proves its checks
+/// one at a time: run at once on a fresh CI runner, each made and cold booted a simulator of
+/// its own, and neither booted within its 5 minutes.
+fn one_simulator_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// On the iOS simulator Fearlezz leases, the app the command launches is recorded.
 #[cfg(target_os = "macos")]
 #[test]
 fn an_ios_simulator_records_the_app_the_command_launches() {
-    // An iOS runtime, not only simctl: Xcode can be there without one.
-    if std::process::Command::new("/usr/bin/xcrun")
-        .args(["simctl", "list", "runtimes"])
-        .output()
-        .map_or(true, |o| {
-            !o.status.success() || !String::from_utf8_lossy(&o.stdout).contains("iOS")
-        })
-    {
+    if !has_ios_simulator() {
         skip_off_ci("no iOS simulator on this machine");
         return;
     }
+    let _turn = one_simulator_at_a_time();
     let repo = Repo::new(
         "[check.app-look]\n\
          run = \"/usr/bin/xcrun simctl launch \\\"$FEARLEZZ_DEVICE\\\" com.apple.Preferences && sleep 3\"\n\
@@ -582,13 +595,7 @@ fn an_ios_simulator_records_the_app_the_command_launches() {
 #[test]
 fn a_recording_check_over_its_budget_is_stopped_and_fails() {
     let (screen, have) = if cfg!(target_os = "macos") {
-        let runtimes = std::process::Command::new("/usr/bin/xcrun")
-            .args(["simctl", "list", "runtimes"])
-            .output();
-        let have = runtimes.is_ok_and(|o| {
-            o.status.success() && String::from_utf8_lossy(&o.stdout).contains("iOS")
-        });
-        ("ios", have)
+        ("ios", has_ios_simulator())
     } else {
         let have = std::process::Command::new("Xvfb")
             .arg("-help")
@@ -600,6 +607,7 @@ fn a_recording_check_over_its_budget_is_stopped_and_fails() {
         skip_off_ci("no screen of Fearlezz's own on this machine");
         return;
     }
+    let _turn = one_simulator_at_a_time();
     let repo = Repo::new(
         &format!(
             "[check.app-look]\nrun = \"sleep 120\"\nstage = \"look\"\nneeds = [\"{screen}\"]\n\
@@ -621,5 +629,79 @@ fn a_recording_check_over_its_budget_is_stopped_and_fails() {
         "{}\n{}",
         out.stdout,
         recorder_log(&repo)
+    );
+}
+
+/// A simulator whose own launchd stops answering, as a loaded Mac makes it, still has its
+/// recording check stopped at its budget: watching for the app reads this Mac's processes
+/// rather than asking inside the device. The command stalls the device's launchd itself, so
+/// the device is cleaned and ready first.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ios_simulator_that_stalls_still_has_its_recording_stopped_at_its_budget() {
+    /// Lets the simulator's launchd go on, also when the test fails, by the device the
+    /// command wrote down: only that one, since another run of this test may hold another
+    /// stalled.
+    struct Resume(String);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            drop(
+                std::process::Command::new("/bin/sh")
+                    .args(["-c", &self.0])
+                    .status(),
+            );
+        }
+    }
+    if !has_ios_simulator() {
+        skip_off_ci("no iOS simulator on this machine");
+        return;
+    }
+    let _turn = one_simulator_at_a_time();
+    let marks = tempfile::tempdir().unwrap();
+    let device = marks.path().join("device");
+    let device = device.display();
+    let go_on = format!(
+        "d=$(cat \"{device}\" 2>/dev/null) && [ -n \"$d\" ] && \
+         /usr/bin/pkill -CONT -f \"launchd_sim .*/Devices/$d/\""
+    );
+    let resume = Resume(go_on.clone());
+    // A test killed before it unwinds (an interrupt, a budget) has it go on too: a job of a
+    // shell in a process group of its own, so what stops the test leaves it. Not before the
+    // simulator calls the stall would hold (twice simctl's 2 minutes), or it would end the
+    // stall the test is about.
+    let watchdog = std::os::unix::process::CommandExt::process_group(
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("(sleep 300; {go_on}) &")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+        0,
+    )
+    .status();
+    assert!(watchdog.is_ok_and(|s| s.success()));
+    let repo = Repo::new(
+        &format!(
+            "[check.app-look]\n\
+             run = 'echo \"$FEARLEZZ_DEVICE\" > \"{device}\"; \
+             /usr/bin/pkill -STOP -f \"launchd_sim .*/Devices/$FEARLEZZ_DEVICE/\"; sleep 120'\n\
+             stage = \"look\"\nneeds = [\"ios\"]\ntimeout = \"2s\"\n\
+             record = {{ film = \"home\", wait = 120 }}\n"
+        ),
+        &[],
+    );
+    let clock = std::time::Instant::now();
+    let out = repo.fz(&["run", "--ci", "--proof", "proof"]);
+    let took = clock.elapsed().as_secs();
+    drop(resume);
+    assert!(!out.ok, "{}", out.stdout);
+    let log = recorder_log(&repo);
+    assert!(
+        took < 100 + made_in(&log),
+        "it waited on the stalled simulator for {took} s\n{log}"
+    );
+    assert!(
+        out.stdout.contains("exceeded its 2s budget"),
+        "{}\n{log}",
+        out.stdout
     );
 }
