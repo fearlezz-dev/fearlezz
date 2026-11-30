@@ -427,7 +427,7 @@ films = "films/**/*.gif"
 const WRITE_MARKED_FILM: &str = r#"set -e
 mkdir -p "$FEARLEZZ_OUT/films/home"
 load=$(cat src/load.txt)
-ffmpeg -v error -nostdin -f lavfi -i "color=c=white:s=64x48:r=10:d=$(echo "$load + 1" | bc)" -vf "drawbox=x=5:y=10:w=20:h=20:color=blue:t=fill:enable='gte(t,$load)'" "$FEARLEZZ_OUT/films/home/video.gif"
+ffmpeg -v error -nostdin -f lavfi -i "color=c=white:s=64x48:r=10:d=$(awk "BEGIN{print $load + 1}")" -vf "drawbox=x=5:y=10:w=20:h=20:color=blue:t=fill:enable='gte(t,$load)'" "$FEARLEZZ_OUT/films/home/video.gif"
 if [ "$(cat src/mark.txt)" = yes ]; then
   echo "{\"kind\":\"mark\",\"film\":\"films/home/video.gif\",\"name\":\"loaded\",\"at\":$load}" >> "$FEARLEZZ_OUT/proof.jsonl"
 fi
