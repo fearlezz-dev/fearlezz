@@ -143,6 +143,20 @@ impl Worker {
         assert_eq!(status, 204, "{statement} failed: {said}");
     }
 
+    /// How many rows the database keeps for run `run`, over every table with a `run` column
+    /// (`test-hooks`).
+    pub(crate) fn rows(&self, run: &str) -> u64 {
+        let answer = crate::agent()
+            .post(&format!("{}/__test/rows", self.url))
+            .send(run)
+            .unwrap();
+        let status = answer.status().as_u16();
+        let said = answer.into_body().read_to_string().unwrap_or_default();
+        assert_eq!(status, 200, "counting the rows of {run} failed: {said}");
+        let counted: serde_json::Value = serde_json::from_str(&said).unwrap();
+        counted["rows"].as_u64().unwrap()
+    }
+
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.state.path().join("wrangler.log")).unwrap_or_default()
     }

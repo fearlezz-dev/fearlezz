@@ -185,6 +185,10 @@ fn main() {
             a_blob_no_run_names_is_refused,
         ),
         (
+            "a_run_keeps_a_row_per_check_not_per_file",
+            a_run_keeps_a_row_per_check_not_per_file,
+        ),
+        (
             "done_is_refused_while_a_file_is_missing",
             done_is_refused_while_a_file_is_missing,
         ),
@@ -1008,6 +1012,33 @@ fn a_blob_no_run_names_is_refused() {
     let job = Job::push("owner/repo", "feat/nobody");
     let answer = job.send(b"bytes nobody asked for");
     assert_eq!(answer.status, 409, "{}", answer.text());
+}
+
+fn a_run_keeps_a_row_per_check_not_per_file() {
+    // Many pictures of the same bytes, as a run of pictures that did not change has: D1 bills
+    // each row a run keeps per file as a write, every index of it too.
+    let picture: &[u8] = b"\x89PNG a picture that did not change";
+    let log: &[u8] = b"the output of screens";
+    let paths: Vec<String> = (0..40)
+        .map(|n| format!("looks/screens/after/{n}.png"))
+        .collect();
+    let mut files: Vec<(&str, &[u8])> = paths.iter().map(|p| (p.as_str(), picture)).collect();
+    files.push(("outputs/screens.log", log));
+    let job = Job::push("owner/repo", "feat/rows");
+    let run = job.open(&["screens", "tests"]);
+    let answer = job.finished(&run.id, &entry("screens", "passed"), &files);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(job.send(picture).status, 204, "the picture is taken");
+    assert_eq!(job.send(log).status, 204, "the log is taken");
+    job.finished(&run.id, &entry("tests", "passed"), &[]);
+    let checks = [entry("screens", "passed"), entry("tests", "passed")];
+    let answer = job.done(&run.id, &checks, &files);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        world().worker.rows(&run.id),
+        2,
+        "one row for each of the two checks, none for its 41 files"
+    );
 }
 
 fn done_is_refused_while_a_file_is_missing() {

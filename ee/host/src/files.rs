@@ -179,9 +179,12 @@ pub(crate) async fn stored(
     }
     let row: Option<Row> = env
         .d1("DB")?
-        .prepare(
-            "SELECT f.sha256, f.size FROM files f JOIN runs r ON r.id = f.run JOIN works w ON w.id = r.work WHERE r.id = ?1 AND w.repo = ?2 AND f.path = ?3",
-        )
+        .prepare(format!(
+            "SELECT f.sha256, f.size FROM ({}) f JOIN runs r ON r.id = f.run \
+             JOIN works w ON w.id = r.work WHERE w.repo = ?2 AND f.path = ?3 \
+             ORDER BY f.rank DESC LIMIT 1",
+            crate::work::files_of("r.id = ?1")
+        ))
         .bind(&[run.into(), repo.into(), path.into()])?
         .first(None)
         .await?;
