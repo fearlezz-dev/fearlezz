@@ -133,10 +133,18 @@ async fn look_pull(
     }
     let write = Write {
         statements: vec![
+            // A webhook that brought a head after GitHub was asked (the pull request opened
+            // again) said more than this answer, so it keeps the pull request open.
             Statement::new(
-                "INSERT INTO pulls (repo, number, closed) VALUES (?1, ?2, 1) \
+                "INSERT INTO pulls (repo, number, closed) SELECT ?1, ?2, 1 \
+                 WHERE NOT EXISTS (SELECT 1 FROM works WHERE id = ?3 AND head_at >= ?4) \
                  ON CONFLICT (repo, number) DO UPDATE SET closed = 1",
-                [work.repo.as_str().into(), (pull as f64).into()],
+                [
+                    work.repo.as_str().into(),
+                    (pull as f64).into(),
+                    work.id.as_str().into(),
+                    asked.into(),
+                ],
             ),
             Statement::new(
                 "UPDATE works SET seen = ?1 WHERE id = ?2",
