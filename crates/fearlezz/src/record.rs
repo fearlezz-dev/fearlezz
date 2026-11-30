@@ -6,9 +6,9 @@
 //!
 //! A check with `record` runs its command while Fearlezz waits for a window that appeared
 //! after the command started, takes the still, films until the command ends (or `seconds`
-//! pass, or the check's budget runs out, then stops the command), and lists what it recorded in `proof.jsonl`, so a check
-//! needs no script around the recorder. The command never runs longer than `wait` without a
-//! window to record. The decisions run against a [`Screen`], so tests script the windows.
+//! pass, or the check's budget runs out, then stops the command), and lists what it recorded
+//! in `proof.jsonl`, so a check needs no script around the recorder. The command never runs
+//! longer than `wait` without a window to record. The decisions run against a [`Screen`], so tests script the windows.
 
 use std::collections::BTreeSet;
 use std::io::Write;
