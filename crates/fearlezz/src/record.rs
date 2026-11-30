@@ -6,7 +6,7 @@
 //!
 //! A check with `record` runs its command while Fearlezz waits for a window that appeared
 //! after the command started, takes the still, films until the command ends (or `seconds`
-//! pass, then stops the command), and lists what it recorded in `proof.jsonl`, so a check
+//! pass, or the check's budget runs out, then stops the command), and lists what it recorded in `proof.jsonl`, so a check
 //! needs no script around the recorder. The command never runs longer than `wait` without a
 //! window to record. The decisions run against a [`Screen`], so tests script the windows.
 
@@ -834,6 +834,7 @@ impl<'a, S: Screen> Recorder<'a, S> {
             while child.try_wait()?.is_none()
                 && !film.ended()
                 && deadline.is_none_or(|d| Instant::now() < d)
+                && self.until.is_none_or(|u| Instant::now() < u)
             {
                 self.pause(POLL, log)?;
             }
@@ -1547,6 +1548,8 @@ mod tests {
         put_back_fails: Option<&'static str>,
         film_fails: Option<&'static str>,
         fronts: Vec<(f64, i32)>,
+        /// The check's budget, from when the recorder is made.
+        budget: Option<Duration>,
     }
 
     impl Default for Desk {
@@ -1561,6 +1564,7 @@ mod tests {
                 put_back_fails: None,
                 film_fails: None,
                 fronts: Vec::new(),
+                budget: None,
             }
         }
     }
@@ -1602,7 +1606,8 @@ mod tests {
             brought: None,
             events: Vec::new(),
         };
-        let mut recorder = Recorder::new(screen, &spec, desk.place, None)?;
+        let until = desk.budget.map(|b| Instant::now() + b);
+        let mut recorder = Recorder::new(screen, &spec, desk.place, until)?;
         let mut cmd = std::process::Command::new("sh");
         cmd.arg("-c").arg(command);
         #[cfg(unix)]
@@ -2113,6 +2118,28 @@ mod tests {
         assert!(run.recorded.passed());
         assert!(!run.left_running);
         assert!(run.out.path().join("home.mp4").exists());
+    }
+
+    #[test]
+    fn a_film_of_a_window_that_never_closes_stops_at_the_budget_and_fails() {
+        let run = at_desk(
+            "film = \"home\"",
+            vec![shown(7, CHILD, 0.1, 60.0)],
+            "sleep 30",
+            Desk {
+                budget: Some(Duration::from_secs(2)),
+                ..Desk::default()
+            },
+        );
+        assert!(
+            matches!(run.recorded.ended, Ended::OverBudget),
+            "{}",
+            run.log
+        );
+        assert!(!run.recorded.passed());
+        assert!(!run.left_running);
+        assert!(run.took < Duration::from_secs(5), "{:?}", run.took);
+        assert!(run.out.path().join("home.mp4").exists(), "the film is kept");
     }
 
     #[test]
