@@ -422,7 +422,11 @@ pub struct Listed {
     pub notes: u32,
     /// Whether what its head weakens waits for an admin's accept.
     pub weakened: bool,
-    /// Where its newest run stands, as [`Listed::worded`] derives it.
+    /// The base branch its head conflicts with, when the head's review says no CI runs for it
+    /// for that reason (`review::State::Conflict`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<String>,
+    /// Where its head stands, as [`Listed::worded`] derives it.
     #[serde(default)]
     pub standing: Standing,
     /// Where its newest run stands, in a few words.
@@ -436,7 +440,9 @@ pub struct Listed {
 impl Listed {
     /// The listed work with where it stands and what waits on it derived from its newest run
     /// and its counts: pictures without a verdict, open notes, and a weakening for an admin.
-    /// Passed checks with any of those open wait for a person, they are not done.
+    /// Passed checks with any of those open wait for a person, they are not done. A head that
+    /// conflicts with its base is a merge conflict whatever its newest run said: no CI proves
+    /// it until a push resolves it.
     pub fn worded(self) -> Listed {
         let mut waits = Vec::new();
         if self.pictures > 0 {
@@ -452,6 +458,7 @@ impl Listed {
             waits.push("a weakening to accept".to_owned());
         }
         let standing = match &self.latest {
+            _ if self.conflict.is_some() => Standing::Conflict,
             None => Standing::None,
             Some(l) if l.state == RunState::Running => Standing::Running,
             Some(l) if l.state == RunState::Cancelled => Standing::Cancelled,
@@ -459,16 +466,20 @@ impl Listed {
             Some(_) if !waits.is_empty() => Standing::Waits,
             Some(_) => Standing::Passed,
         };
+        let word = match &self.conflict {
+            Some(base) => format!("{} with {base}", standing.word()),
+            None => standing.word().to_owned(),
+        };
         Listed {
             standing,
-            word: standing.word().to_owned(),
+            word,
             waits,
             ..self
         }
     }
 }
 
-/// Where a listed work's newest run stands.
+/// Where a listed work stands: its newest run, or a head no CI runs for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "ListedStanding"))]
 #[serde(rename_all = "snake_case")]
@@ -486,6 +497,8 @@ pub enum Standing {
     Failed,
     /// It ended without its proof.
     Cancelled,
+    /// Its head conflicts with its base, so no CI runs for it.
+    Conflict,
 }
 
 impl Standing {
@@ -498,6 +511,7 @@ impl Standing {
             Standing::Waits => "waits for a person",
             Standing::Failed => "failed",
             Standing::Cancelled => "stopped",
+            Standing::Conflict => "merge conflict",
         }
     }
 }
@@ -564,7 +578,7 @@ pub struct Watched {
     pub main: Option<Listed>,
     /// How many of its other open works wait for a person.
     pub waiting: u32,
-    /// How many of its other open works fail.
+    /// How many of its other open works fail, or conflict with their base.
     pub failing: u32,
     /// When any of its works last changed, in seconds since the epoch.
     pub active: f64,

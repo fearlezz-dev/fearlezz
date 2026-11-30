@@ -1,12 +1,14 @@
 //! The repository page: `/<owner>/<repo>` lists every work of the repository, newest activity
 //! first, with where its newest run stands and what waits on it (pictures without a verdict,
-//! open notes, a weakening to accept), live. Who sees it is the work page's rule.
+//! open notes, a weakening to accept), live. A head whose review says it conflicts with its
+//! base lists as a merge conflict instead, whatever its newest run said. Who sees it is the
+//! work page's rule.
 //!
 //! The listing is derived from D1 when a page connects, and again for one work each time that
 //! work changes (`work::commit`), which the repository's room sends to its open pages.
 
 use fearlezz_proof::events::{Latest, Listed, Listing, Source, Standing};
-use fearlezz_proof::review::Review;
+use fearlezz_proof::review::{Review, State};
 use serde::Deserialize;
 use worker::{D1Database, Env, Headers, Request, Response};
 
@@ -98,6 +100,9 @@ impl Row {
             pictures: review.as_ref().map_or(0, |r| r.waiting().count() as u32),
             notes: self.notes as u32,
             weakened: review.as_ref().is_some_and(Review::weakenings_wait),
+            conflict: review
+                .filter(|r| r.state == State::Conflict)
+                .and_then(|r| r.conflict),
             standing: Standing::None,
             word: String::new(),
             waits: Vec::new(),

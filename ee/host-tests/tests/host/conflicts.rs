@@ -2,9 +2,23 @@
 //! `pull_request` workflow runs and no CI run of its head ever reaches the host. The host's
 //! schedule asks GitHub, as the app, whether a pull request merges once its head has had no
 //! CI run and no workflow attempt for ten minutes, and the review says the conflict until a
-//! push brings a new head.
+//! push brings a new head. The repository page lists it as a merge conflict too.
 
 use super::*;
+
+/// How pull request `number` of `owner/review` stands on its repository page's listing.
+fn listed(number: u64) -> Value {
+    let reader = sign_in("reader-code", "/");
+    let answer = live("/owner/review", &[("Cookie", &reader)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let listing = answer.json();
+    let path = format!("/owner/review/pull/{number}");
+    listing["works"]
+        .as_array()
+        .and_then(|w| w.iter().find(|w| w["path"] == path.as_str()))
+        .cloned()
+        .unwrap_or_else(|| panic!("{path} is not listed: {listing:#}"))
+}
 
 /// Ages the head of pull request `number` of `owner/review` as if it arrived 11 minutes ago:
 /// quiet, and newer than any other test's quiet head, so the schedule takes it first.
@@ -77,6 +91,12 @@ pub(crate) fn a_conflicting_pull_request_says_so_once_its_ci_never_came() {
         "{comments:?}"
     );
 
+    // Its repository page lists it as a merge conflict with its base, with the failing works.
+    let row = listed(192);
+    assert_eq!(row["standing"], "conflict", "{row:#}");
+    assert_eq!(row["conflict"], "main", "{row:#}");
+    assert_eq!(row["word"], "merge conflict with main", "{row:#}");
+
     // Said once: the schedule does not ask about it again.
     sweep.run();
     assert_eq!(github.asked("GET", asked), 2, "asked until GitHub knew");
@@ -95,6 +115,9 @@ pub(crate) fn a_conflicting_pull_request_says_so_once_its_ci_never_came() {
         "queued",
         "the new head waits for CI"
     );
+    let row = listed(192);
+    assert_eq!(row["standing"], "none", "{row:#}");
+    assert_eq!(row.get("conflict"), None, "{row:#}");
 }
 
 /// A head whose proof workflow GitHub started has CI: the schedule never asks about it.

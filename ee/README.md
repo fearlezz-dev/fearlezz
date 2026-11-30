@@ -169,13 +169,17 @@ branch the app's installation names, `main` in the snapshot; without the app it 
 other works), and has three tabs, named by the page's hash:
 
 - **Works** (no hash): a strip of how many open works stand where, then every other work grouped
-  by what it asks of a person: waits for a look, failing (failed or stopped), running, passed (or
-  no run yet), and closed, folded. Newest
+  by what it asks of a person: waits for a look, failing (failed, stopped, or a merge conflict),
+  running, passed (or no run yet), and closed, folded. Newest
   activity first in each group (when the work last changed: `works.active`, set by every write
   that bumps its `seq`). A row shows its branch, its pull request's number and title when a run
   named one, where its newest run stands (and whether it is a local run, unproven, with who ran
   it), and what waits on it: pictures of its head without a verdict, open notes, and a weakening
-  to accept. A pull request closed or merged (the `pull_request` webhook's `closed`), or a
+  to accept. A head whose review says it conflicts with its base (`State::Conflict`) reads
+  "merge conflict with `<base>`" (`events::Standing::Conflict`, the base in `conflict`) whatever
+  its newest run said, since no CI proves it until a push; the review is the one source, so the
+  listing and its live updates change when the review does. A pull request closed or merged
+  (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and
   undone when the pull request opens again or a run of the branch opens.
 - **Looks** (`#looks`): every picture of the newest done CI run of the default branch that took
@@ -218,7 +222,8 @@ verdicts, a weakening when they are an admin; a branch without a pull request ha
 a look or an accept to hold, so it waits for no one), their own open works (pull requests the `pull_request` webhook names them
 the author of, `works.author`, and works whose newest run is their local run), and the
 repositories they may see, each with its default branch's work and how many open works wait or
-fail. Repositories are those the host holds works of (newest activity first, at most 200) that
+fail (a merge conflict counts as failing). Repositories are those the host holds works of
+(newest activity first, at most 200) that
 the person reads, at most 24, by what GitHub last said with their own token, kept per person in
 `readable` and written whenever any page asks GitHub whether they read a repository. A
 repository is shown only on a word as fresh as every page takes (five minutes), so each load
@@ -408,7 +413,8 @@ webhook secret before anything in it is read (`401` when the signature does not 
   `pull_request` webhook brought more than 10 minutes and less than a day ago, with no CI run
   and no workflow attempt of it: `GET /repos/<repo>/pulls/<number>`, at most 5 per run, newest
   head first. When GitHub names the same head and `mergeable` is false, the review says the
-  conflict (`conflict` with its base) on the check run, the comment and the work's page. When
+  conflict (`conflict` with its base) on the check run, the comment, the work's page and its
+  row on the repository page, where it counts as failing, as it does on the home page. When
   it is true, GitHub names another head (its own webhook brings that one), or neither GitHub nor
   the app knows the pull request, nothing changes and the head is not asked about again; while
   `mergeable` is null (GitHub still computes it) or the call fails, it is asked again on the

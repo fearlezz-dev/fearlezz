@@ -15,7 +15,8 @@ export type Group = { kind: GroupKind; works: Listed[] };
 
 const ORDER: GroupKind[] = ["waits", "failing", "running", "passed", "closed"];
 
-/** Which group a work is in: a closed pull request's is done whatever its run said. */
+/** Which group a work is in: a closed pull request's is done whatever its run said, and a head
+ * that conflicts with its base fails, since no CI proves it until a push. */
 function groupOf(listed: Listed): GroupKind {
   if (listed.work.closed) return "closed";
   switch (listed.standing) {
@@ -23,6 +24,7 @@ function groupOf(listed: Listed): GroupKind {
       return "waits";
     case "failed":
     case "cancelled":
+    case "conflict":
       return "failing";
     case "running":
       return "running";

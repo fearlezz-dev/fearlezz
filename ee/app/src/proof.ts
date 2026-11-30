@@ -70,7 +70,7 @@ main?: Listed | null,
  */
 waiting: number, 
 /**
- * How many of its other open works fail.
+ * How many of its other open works fail, or conflict with their base.
  */
 failing: number, 
 /**
@@ -253,7 +253,12 @@ notes: number,
  */
 weakened: boolean, 
 /**
- * Where its newest run stands, as [`Listed::worded`] derives it.
+ * The base branch its head conflicts with, when the head's review says no CI runs for it
+ * for that reason (`review::State::Conflict`).
+ */
+conflict?: string | null, 
+/**
+ * Where its head stands, as [`Listed::worded`] derives it.
  */
 standing: ListedStanding, 
 /**
@@ -265,7 +270,7 @@ word: string,
  */
 waits: Array<string>, };
 
-export type ListedStanding = "none" | "running" | "passed" | "waits" | "failed" | "cancelled";
+export type ListedStanding = "none" | "running" | "passed" | "waits" | "failed" | "cancelled" | "conflict";
 
 export type Latest = { 
 /**

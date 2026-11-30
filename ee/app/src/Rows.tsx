@@ -15,6 +15,7 @@ const ICONS: Record<ListedStanding, IconName> = {
   waits: "eye",
   running: "spinner",
   cancelled: "stop",
+  conflict: "alert",
   none: "minus",
 };
 
