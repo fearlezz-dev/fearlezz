@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.6.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.5.3...v0.6.0) (2026-11-30)
+
+
+### Features
+
+* a looks right holds on the same inputs, and a film only a second late waits for nobody ([#87](https://github.com/fearlezz-dev/fearlezz/issues/87)) ([d6e4e40](https://github.com/fearlezz-dev/fearlezz/commit/d6e4e40fc637b9964b3b98bfb8b21674b2492f60))
+* a release reads an Apple app's version from its Info.plist or .xcconfig ([d6f6e4e](https://github.com/fearlezz-dev/fearlezz/commit/d6f6e4e26263eaa9c5e67e80370caa388dd614de))
+* fearlezz setup show prints what each piece and check sets ([#77](https://github.com/fearlezz-dev/fearlezz/issues/77)) ([9152f4d](https://github.com/fearlezz-dev/fearlezz/commit/9152f4d08943e0b18a5f30139f4e814d47843127))
+* the CLI says when a newer Fearlezz is out, and the host refuses ones too old ([#81](https://github.com/fearlezz-dev/fearlezz/issues/81)) ([b3a8d1a](https://github.com/fearlezz-dev/fearlezz/commit/b3a8d1a459b813defc31fec3eba3c704d8b7fff4))
+
+
+### Bug Fixes
+
+* a film stops when its check's budget runs out ([#99](https://github.com/fearlezz-dev/fearlezz/issues/99)) ([0c57de3](https://github.com/fearlezz-dev/fearlezz/commit/0c57de3eafd25d5dfc711fd9ab5326f073a9e11f))
+* a helper in an integration test crate may break the lints clippy allows in tests ([#84](https://github.com/fearlezz-dev/fearlezz/issues/84)) ([f62241d](https://github.com/fearlezz-dev/fearlezz/commit/f62241dd861e53d4c60d89491ffd8de1e288c67f))
+* a simulator's running apps are read from this Mac's processes, so a recording's budget holds on a loaded Mac ([#93](https://github.com/fearlezz-dev/fearlezz/issues/93)) ([cfc3407](https://github.com/fearlezz-dev/fearlezz/commit/cfc3407dcaccc9626d411b9730647c23abadac6f))
+* an Apple app's name skips build settings, and empty or inherited versions say what to do ([12cbf78](https://github.com/fearlezz-dev/fearlezz/commit/12cbf78a2dcb2a8ecc5b66d95d87802e982e1a8f))
+* ffmpeg refused the film reread's select expression past 100 states ([#82](https://github.com/fearlezz-dev/fearlezz/issues/82)) ([c32c366](https://github.com/fearlezz-dev/fearlezz/commit/c32c366a6460b0aa142d1d0e111e88d72fec276e))
+* red before green is judged once over every check, in the gate over every leg ([#98](https://github.com/fearlezz-dev/fearlezz/issues/98)) ([27870b1](https://github.com/fearlezz-dev/fearlezz/commit/27870b137c6227292849ff40a6738b12662dc429))
+* red before green judges a check only on the test files of its own folder ([#101](https://github.com/fearlezz-dev/fearlezz/issues/101)) ([e38996d](https://github.com/fearlezz-dev/fearlezz/commit/e38996d3d79d8fdcfd9d7ef7f75615781c1af9be))
+* setup init sees a Flutter app in a folder as Flutter, not as an Xcode app ([#78](https://github.com/fearlezz-dev/fearlezz/issues/78)) ([8324b69](https://github.com/fearlezz-dev/fearlezz/commit/8324b699fdd2acf795bc8f049442ed601a9f47b8))
+* the Dart piece turns on no conflicting lints, and dead_code_pub_in_binary spares library test builds ([#79](https://github.com/fearlezz-dev/fearlezz/issues/79)) ([31a0128](https://github.com/fearlezz-dev/fearlezz/commit/31a0128c788ec3e2a266f6411c27f1a09837596f))
+* the flutter-look helpers follow the check's folder, and an iOS simulator film joins the piece ([#102](https://github.com/fearlezz-dev/fearlezz/issues/102)) ([3ea49be](https://github.com/fearlezz-dev/fearlezz/commit/3ea49bed127e8db8c439cdcb99361f5cdee2400e))
+* the review check never hangs on a leg that never reached the host ([#85](https://github.com/fearlezz-dev/fearlezz/issues/85)) ([ae6cf53](https://github.com/fearlezz-dev/fearlezz/commit/ae6cf5315474427202a747f8342e42651156cca2))
+* the setup guide offers every opportunity, asks before loosening a lint, and signs in itself ([#76](https://github.com/fearlezz-dev/fearlezz/issues/76)) ([b65f222](https://github.com/fearlezz-dev/fearlezz/commit/b65f222e82e79791998866d2ce9f27b447af0959))
+
 ## [0.5.3](https://github.com/fearlezz-dev/fearlezz/compare/v0.5.2...v0.5.3) (2026-11-25)
 
 
