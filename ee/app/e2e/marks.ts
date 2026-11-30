@@ -1,7 +1,10 @@
 // What happens in a film of the host's pages, written to `proof.jsonl` for Fearlezz to time the
 // film from: a person's every key and pointer press as a mark, and as free spans the page loading
 // and settling (anything animating, or a part saying it is busy), and moving that no animation
-// shows: the pointer travelling or dragging, typing into a field, a scroll. Two runs of the same
+// shows: the pointer travelling or dragging, typing into a field, a scroll, films playing on the
+// stage (their clock runs on animation frames, read at another moment in each run), and the
+// browser switching to or from full screen (a blank or blended frame some runs catch). A film
+// playing and the switch to full screen are timed from the press that asked. Two runs of the same
 // film load, wait on answers, catch a fade and show any of those halfway at different times;
 // timed from what happened rather than from the film's start, and judged only where each
 // settles, they still look the same.
@@ -20,7 +23,17 @@ type Line = { kind: "mark"; name: string; wall: number } | { kind: "span"; name:
  * typed, the page scrolled), by its first and latest step. */
 type Moving = { name: "pointer" | "drag" | "typing" | "scroll"; start: number; last: number };
 
-type Film = { start: number; loaded?: number; settling?: number | undefined; moving?: Moving | undefined; lines: Line[] };
+/** `pressed` is the latest mark, the press that asked for what follows; `playing` is when the
+ * films on the stage began to play, from that press. */
+type Film = {
+  start: number;
+  loaded?: number;
+  settling?: number | undefined;
+  moving?: Moving | undefined;
+  pressed?: number;
+  playing?: number | undefined;
+  lines: Line[];
+};
 
 /** How long without a step ends a stretch of moving: a pointer held still, typing that stopped,
  * a scroll that came to rest. */
@@ -39,7 +52,17 @@ export async function noting(page: Page): Promise<void> {
   noted.set(page, film);
   await page.exposeBinding("fearlezzMark", (_, name: string) => {
     stopped(film);
-    film.lines.push({ kind: "mark", name, wall: Date.now() });
+    film.pressed = Date.now();
+    film.lines.push({ kind: "mark", name, wall: film.pressed });
+  });
+  await page.exposeBinding("fearlezzPlaying", (_, playing: boolean) => {
+    if (playing) film.playing ??= film.pressed ?? Date.now();
+    else played(film);
+  });
+  // Drawn at its new size: the switch is over.
+  await page.exposeBinding("fearlezzSwitched", () => {
+    const now = Date.now();
+    film.lines.push({ kind: "span", name: "full screen", wall_start: film.pressed ?? now, wall_end: now + SHOWS, timing: "free" });
   });
   await page.exposeBinding("fearlezzStepped", (_, name: Moving["name"]) => {
     const now = Date.now();
@@ -56,16 +79,29 @@ export async function noting(page: Page): Promise<void> {
     const stepped = (name: string) => (window as unknown as { fearlezzStepped: (name: string) => void }).fearlezzStepped(name);
     // Each frame, whether anything animates (a fade, a spinner, a transition) or a part says it is
     // busy; the page's own clock stands still, but its animation frames run.
+    // And whether the films on the stage play: their button offers Pause while their clock runs,
+    // also where a film with no footage there holds a frame.
     let moving = false;
+    let playing = false;
     const settling = () => {
       const now = document.getAnimations().some((a) => a.playState === "running") || document.querySelector('[aria-busy="true"]') !== null;
       if (now !== moving) {
         moving = now;
         (window as unknown as { fearlezzSettling: (moving: boolean) => void }).fearlezzSettling(now);
       }
+      const plays = document.querySelector("[data-stage] [data-play]")?.textContent?.trim() === "Pause";
+      if (plays !== playing) {
+        playing = plays;
+        (window as unknown as { fearlezzPlaying: (playing: boolean) => void }).fearlezzPlaying(plays);
+      }
       requestAnimationFrame(settling);
     };
     requestAnimationFrame(settling);
+    // The browser's switch to or from full screen is over once the page has drawn at its new
+    // size, two frames after it says it switched.
+    document.addEventListener("fullscreenchange", () =>
+      requestAnimationFrame(() => requestAnimationFrame(() => (window as unknown as { fearlezzSwitched: () => void }).fearlezzSwitched())),
+    );
     const typing = (target: EventTarget | null) =>
       target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement);
     addEventListener(
@@ -116,6 +152,14 @@ function settled(film: Film): void {
   film.settling = undefined;
 }
 
+/** Ends the stretch the films on the stage played in `film`, from the press that started them, as
+ * a free span, which its film shows a moment longer. */
+function played(film: Film): void {
+  if (film.playing === undefined) return;
+  film.lines.push({ kind: "span", name: "playing", wall_start: film.playing, wall_end: Date.now() + SHOWS, timing: "free" });
+  film.playing = undefined;
+}
+
 /** The page of `page`'s film has loaded: what came before may take longer or shorter. */
 export function loaded(page: Page): void {
   const film = noted.get(page);
@@ -128,6 +172,7 @@ export function write(page: Page, out: string, film: string): void {
   if (!f) return;
   settled(f);
   stopped(f);
+  played(f);
   const lines: object[] = [{ kind: "start", film, wall: f.start }];
   if (f.loaded !== undefined) lines.push({ kind: "span", film, name: "loading", wall_start: f.start, wall_end: f.loaded, timing: "free" });
   for (const line of f.lines) lines.push({ ...line, film });

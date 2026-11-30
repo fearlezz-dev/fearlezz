@@ -155,6 +155,9 @@ test("work page: a held Y in full screen", async ({ page }) => {
 test("work page: how far looks right reaches", async ({ page }) => {
   await show(page, WORK_PATH, WORK["no-before"]!.world);
   await page.locator('.variant[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  // The stage keeps the last picture's height until the new one loads, and the menu's button is
+  // scrolled to where that height puts it: opened sooner, the page behind it rests elsewhere.
+  await page.waitForFunction(() => (document.querySelector(".stage-hold") as HTMLElement).style.minHeight === "");
   await page.locator("[data-say-more]").click();
   await stills(page, "work/looks-right-menu", false);
 });

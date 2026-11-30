@@ -44,6 +44,15 @@ async function full(page: Page) {
   await pause(page, 700);
 }
 
+/** Waits while the films on the stage play, until their clock stops at its end. */
+async function playsThrough(page: Page) {
+  const play = page.locator("[data-stage] [data-play]");
+  await test.expect(play).toHaveText("Pause");
+  await test.expect(play).not.toHaveText("Pause", { timeout: 15_000 });
+  const clock = page.locator("[data-stage] [role=slider]");
+  await test.expect(clock).toHaveAttribute("aria-valuenow", (await clock.getAttribute("aria-valuemax"))!);
+}
+
 /** Answers verdicts and notes as the host does: taken, then streamed to the page. */
 async function answers(page: Page, socket: Socket, seq: { n: number }) {
   await page.route("**/api/v2/runs/*/verdicts", async (route) => {
@@ -366,13 +375,17 @@ test("film: comparing with earlier runs on the strip", async ({ page }, info) =>
   await pause(page, 1200);
   await press(page, page.locator("[data-compare-look]"));
   await pause(page, 1200);
-  // The film opens on your look too; both films play on one clock.
+  // The film opens on your look too; both films play on one clock, on their own once both can
+  // play through, and again at Play: a press while they play would pause them at another
+  // moment each run.
   await page.keyboard.press("j");
-  await pause(page, 500);
   await test.expect(said).toHaveAttribute("data-pair-says", "changed");
+  await playsThrough(page);
   await press(page, page.locator("[data-stage] [data-play]"));
-  await pause(page, 2600);
+  await playsThrough(page);
+  // The base's pair plays on its own too.
   await press(page, dot("base"));
-  await pause(page, 1400);
+  await playsThrough(page);
+  await pause(page, 600);
   await keep(page, info, "strip-of-runs");
 });
