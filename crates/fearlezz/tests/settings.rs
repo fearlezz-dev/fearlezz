@@ -827,6 +827,11 @@ fn the_flutter_look_piece_writes_its_test_helpers_and_catches_their_drift() {
         "{helper}"
     );
     assert!(helper.contains("Future<void> still(WidgetTester tester, String id)"));
+    // Current Dart lints flag `Future.value` of a synchronous value (`future_sync_value`), and
+    // adopters cannot fix a file sync overwrites.
+    let config = std::fs::read_to_string(repo.path("look_test/flutter_test_config.dart")).unwrap();
+    assert!(config.contains("Future.syncValue("), "{config}");
+    assert!(!config.contains("Future.value("), "{config}");
     repo.commit("synced");
     repo.branch("feat/x");
     repo.write("look_test/fearlezz_look.dart", "// mine now\n");

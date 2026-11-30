@@ -29,7 +29,9 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
       for (final f in dir.listSync().whereType<File>().where(
         (f) => f.path.contains('/Roboto-'),
       )) {
-        roboto.addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())));
+        roboto.addFont(
+          Future.syncValue(ByteData.sublistView(f.readAsBytesSync())),
+        );
       }
       await roboto.load();
     }

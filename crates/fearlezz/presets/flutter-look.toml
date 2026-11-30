@@ -3,8 +3,9 @@
 # flutter-look: widget tests in look_test/ render stills headlessly. No window, no simulator,
 # no Screen Recording, so it runs anywhere, CI included. `fearlezz setup sync` writes the
 # helpers into look_test/ of the folder the check runs in (real fonts, and
-# `still(tester, "home")` around a widget wrapped in `lookable(...)`). Text renders a little
-# differently per OS; a look only ever compares runs on the same machine.
+# `still(tester, "home")` around a widget wrapped in `lookable(...)`). The helpers need Dart 3.10
+# (Flutter 3.38) or newer, for `Future.syncValue`. Text renders a little differently per OS; a
+# look only ever compares runs on the same machine.
 #
 # flutter-film: integration_test/app_test.dart drives the macOS app while Fearlezz films its
 # window from outside (macOS with Screen Recording). A run records its first window only and
