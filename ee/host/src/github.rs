@@ -5,6 +5,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use worker::{AbortSignal, Fetch, Headers, Method, Request, RequestInit, Result};
@@ -152,6 +153,44 @@ async fn as_app(config: &Config, repo: &str) -> Result<Option<Value>> {
     let url = format!("{}/repos/{repo}", config.github_api);
     let reply = call(Method::Get, &url, Some(&token), None).await?;
     Ok((reply.status == 200).then_some(reply.body))
+}
+
+/// What a branch name's path segments must escape in a URL to GitHub: everything but letters,
+/// digits and `-`, `_`, `.`.
+const BRANCH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
+
+/// Whether the branch `branch` of `repo` is there, asked as the app with its installation
+/// `token` (Contents read). None when GitHub does not say (the permission not yet approved, a
+/// failure) or `branch` could not be a branch, which git never names `.`, `..` or empty.
+pub(crate) async fn branch_exists(
+    config: &Config,
+    repo: &str,
+    branch: &str,
+    token: &str,
+) -> Result<Option<bool>> {
+    let segments: Vec<&str> = branch.split('/').collect();
+    if !repository(repo) || segments.iter().any(|s| matches!(*s, "" | "." | "..")) {
+        return Ok(None);
+    }
+    let path: Vec<String> = segments
+        .iter()
+        .map(|s| utf8_percent_encode(s, BRANCH).to_string())
+        .collect();
+    // Every ref whose name starts with the one asked, so one of the same name is looked for.
+    let url = format!(
+        "{}/repos/{repo}/git/matching-refs/heads/{}",
+        config.github_api,
+        path.join("/")
+    );
+    let reply = call(Method::Get, &url, Some(token), None).await?;
+    if reply.status != 200 {
+        return Ok(None);
+    }
+    let wanted = format!("refs/heads/{branch}");
+    Ok(reply
+        .body
+        .as_array()
+        .map(|refs| refs.iter().any(|r| r["ref"].as_str() == Some(&wanted))))
 }
 
 /// A token of the app's installation on a repository, to ask GitHub as the app; None when the

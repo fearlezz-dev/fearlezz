@@ -90,14 +90,20 @@ pub struct WorkRow {
     pub pull: Option<f64>,
     pub pull_title: Option<String>,
     pub pull_url: Option<String>,
-    /// Whether its pull request is closed, from `CLOSED` where a query reads it.
+    /// Whether it is closed, from `closed_column` where a query reads it.
     #[serde(default)]
     pub(crate) closed: f64,
 }
 
-/// The column a query of `works` adds for `WorkRow::closed`: whether the pull request the
-/// webhook last told of is closed.
-pub(crate) const CLOSED: &str = "COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed";
+/// The column a query of `works` (named `works` in it, as `w` or the table itself) adds for
+/// `WorkRow::closed`: whether the pull request the webhook last told of is closed, or GitHub
+/// said its branch is deleted. Nothing waits on a closed work any more.
+pub(crate) fn closed_column(works: &str) -> String {
+    format!(
+        "(COALESCE((SELECT closed FROM pulls WHERE pulls.repo = {works}.repo AND pulls.number = {works}.pull), 0) \
+         OR {works}.gone IS NOT NULL) AS closed"
+    )
+}
 
 impl WorkRow {
     pub fn work(&self) -> Work {
@@ -300,7 +306,10 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
         },
         Event::Closed => {
             let closed: Option<f64> = db
-                .prepare(format!("SELECT {CLOSED} FROM works WHERE id = ?1"))
+                .prepare(format!(
+                    "SELECT {} FROM works WHERE id = ?1",
+                    closed_column("works")
+                ))
                 .bind(&[work.into()])?
                 .first(Some("closed"))
                 .await?;
@@ -636,7 +645,7 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
 pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snapshot>> {
     let mut statements = vec![
         db.prepare(
-            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {CLOSED}, seq, review FROM works WHERE id = ?1"),
+            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, seq, review FROM works WHERE id = ?1", closed_column("works")),
         )
         .bind(&[work.into()])?,
         db.prepare(VERDICTS).bind(&[work.into()])?,

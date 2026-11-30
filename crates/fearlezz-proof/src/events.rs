@@ -184,8 +184,8 @@ pub struct Work {
     /// Its pull request, once a run named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull: Option<Pull>,
-    /// Whether its pull request is closed or merged: no review is asked of it any more, and its
-    /// repository's page folds it away.
+    /// Whether its pull request is closed or merged, or its branch deleted: no review is asked
+    /// of it any more, and its repository's page folds it away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
 }

@@ -16,6 +16,7 @@
 
 mod access;
 mod api;
+mod branches;
 mod cache;
 mod cli;
 mod crypto;
@@ -42,12 +43,20 @@ mod work;
 pub use room::WorkRoom;
 use worker::{Env, Request, Response, Result, event};
 
-/// The host's schedule (`wrangler.toml`): closes the local runs that went silent.
+/// The host's schedule (`wrangler.toml`): closes the local runs that went silent, and the works
+/// whose branch GitHub no longer has.
 #[event(scheduled)]
 async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::ScheduleContext) {
     let closed = api::close_silent(&env);
     if let Err(error) = closed.await {
         worker::console_error!("silent local runs were not closed: {error}");
+    }
+    let swept = async {
+        let config = Config::from(&env)?;
+        branches::sweep(&env, &config).await
+    };
+    if let Err(error) = swept.await {
+        worker::console_error!("works of deleted branches were not closed: {error}");
     }
 }
 
