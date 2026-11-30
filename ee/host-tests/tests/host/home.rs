@@ -59,6 +59,13 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
     let admin = sign_in("admin-code", "/");
     let writer = sign_in("writer-code", "/");
     let reader = sign_in("reader-code", "/");
+    // Each has been on the repository's page, so the host holds GitHub's word that they read it.
+    // A load finds only a few repositories it holds no word on (`FINDS` in `home.rs`), and the
+    // tests running beside this one make newer ones.
+    for cookie in [&admin, &writer, &reader] {
+        let page = live("/owner/listing", &[("Cookie", cookie)]);
+        assert_eq!(page.status, 200, "{}", page.text());
+    }
     // The webhooks' work ends after their answers.
     let mine = eventually(|| {
         let home = home(&writer);
