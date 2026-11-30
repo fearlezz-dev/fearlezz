@@ -19,6 +19,8 @@
 //!   repository came from). While one is going the review waits; once it completed, a leg its
 //!   plan made that opened no run never will, and a head no run of reached the host ended
 //!   without its proof. The review names what to run again; a person or an agent runs it.
+//!   GitHub does not resend a delivery the host missed, so the schedule asks GitHub about an
+//!   attempt it has not heard completed for ten minutes (`review::ask_attempts`).
 
 use fearlezz_proof::events::Source;
 use serde::Deserialize;
@@ -26,7 +28,7 @@ use wasm_bindgen::JsValue;
 use worker::{D1Database, Env, Request, Response};
 
 use crate::work::{Derive, Event, RUNS, RunRow, Write};
-use crate::{Answer, Config, Refusal, api, crypto, jobs, now, room};
+use crate::{Answer, Config, Refusal, api, crypto, github, jobs, now, room};
 
 #[derive(Deserialize)]
 struct Repository {
@@ -92,7 +94,6 @@ struct WorkflowJob {
 
 #[derive(Deserialize)]
 struct RunEvent {
-    action: String,
     workflow_run: WorkflowRun,
     repository: Repository,
 }
@@ -101,6 +102,9 @@ struct RunEvent {
 struct WorkflowRun {
     id: u64,
     run_attempt: u32,
+    /// Where it stands, with its `conclusion` once completed, which `github::stands` reads.
+    status: String,
+    conclusion: Option<String>,
     head_sha: String,
     head_branch: Option<String>,
     /// The workflow file (`.github/workflows/proof.yml`).
@@ -307,8 +311,8 @@ async fn workflow_job(env: &Env, event: JobEvent) -> worker::Result<()> {
     Ok(())
 }
 
-/// Keeps where an attempt of a proof workflow stands (requested, in progress or completed), and
-/// derives the review of its branch's work again. Only an attempt of a workflow a CI run of the
+/// Keeps where an attempt of a proof workflow stands (`github::stands`) and when the host heard
+/// it, and derives the review of its branch's work again. Only an attempt of a workflow a CI run of the
 /// repository came from, or of a workflow run such a run names, is kept: every other workflow
 /// of the repository never moves a review, nor does a fork's run, as with its pull requests.
 async fn workflow_run(env: &Env, event: RunEvent) -> worker::Result<()> {
@@ -322,14 +326,15 @@ async fn workflow_run(env: &Env, event: RunEvent) -> worker::Result<()> {
     let db = env.d1("DB")?;
     let kept: Option<String> = db
         .prepare(
-            "INSERT INTO attempts (repo, workflow_run, run_attempt, head, path, status) \
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS ( \
+            "INSERT INTO attempts (repo, workflow_run, run_attempt, head, path, status, heard) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS ( \
                SELECT 1 FROM works w JOIN runs r ON r.work = w.id \
                WHERE w.repo = ?1 AND json_extract(r.source, '$.workflow') = ?5) \
              OR EXISTS ( \
                SELECT 1 FROM runs r JOIN works w ON w.id = r.work \
                WHERE json_extract(r.source, '$.run_id') = ?2 AND w.repo = ?1) \
-             ON CONFLICT (repo, workflow_run, run_attempt) DO UPDATE SET status = excluded.status \
+             ON CONFLICT (repo, workflow_run, run_attempt) \
+               DO UPDATE SET status = excluded.status, heard = excluded.heard \
                WHERE attempts.status != 'completed' \
              RETURNING status",
         )
@@ -339,7 +344,8 @@ async fn workflow_run(env: &Env, event: RunEvent) -> worker::Result<()> {
             f64::from(run.run_attempt).into(),
             run.head_sha.as_str().into(),
             run.path.as_str().into(),
-            event.action.as_str().into(),
+            github::stands(&run.status, run.conclusion.as_deref()).into(),
+            (now() as f64).into(),
         ])?
         .first(Some("status"))
         .await?;

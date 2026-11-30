@@ -25,7 +25,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run |
 | **Pull requests** write | the one review comment on each pull request, whether a pull request whose CI never came conflicts with its base, and whether one is still open when its `closed` webhook never came |
-| **Actions** write | the `workflow_job` and `workflow_run` webhooks, and running a failed proof job again once an admin accepts what it weakens |
+| **Actions** write | the `workflow_job` and `workflow_run` webhooks, asking where a workflow attempt stands that the schedule has not heard end, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** read | the `delete` webhook, and asking whether a work's branch is still there, so a deleted branch closes its work |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
@@ -448,12 +448,19 @@ webhook secret before anything in it is read (`401` when the signature does not 
   the review is derived again.
 - `workflow_run` (requested, in progress or completed) of the repository's own commits (a fork's
   is dropped, as its pull requests are): the attempt (`id`, `run_attempt`,
-  `head_sha`, its workflow file `path` and `status`) is kept in `attempts` when it is of a proof
-  workflow (a file a CI run of the repository named as its `workflow`, or the workflow run of a
-  run that reached the host), and the review of its branch's work is derived again. An attempt
-  has also ended once a newer attempt of its workflow run is known, since GitHub runs a
-  workflow again only once its attempt ended: one waiting for a person to approve it is said
-  only `requested`, and approving it runs the next attempt. Nothing of
+  `head_sha`, its workflow file `path`, its `status`, and when the host `heard` it) is kept in
+  `attempts` when it is of a proof workflow (a file a CI run of the repository named as its
+  `workflow`, or the workflow run of a run that reached the host), and the review of its
+  branch's work is derived again. The status is the run's own, except that an attempt waiting
+  for a person to approve it, which GitHub says is `completed` as `action_required`, is kept as
+  `action_required`: it has not ended. An attempt has also ended once a newer attempt of its
+  workflow run is known, since GitHub runs a workflow again only once its attempt ended, and
+  approving one runs the next attempt. GitHub does not resend a delivery the host missed, so
+  the schedule asks GitHub, as the app, where each attempt not completed stands that it has not
+  heard of for nine minutes, of the head of a work still open (five per run, least recently
+  heard first), and keeps the answer as the webhook does; an attempt GitHub no longer knows is
+  completed. One waiting for approval (a person moves it) or that a newer attempt of its
+  workflow run replaced (that ended it) is not asked about. Nothing of
   the head is lost while an attempt of it is not completed: a cancelled attempt beside a queued
   one waits for that one. Once every attempt completed, each leg without its proof is named
   with its cause in the review's `missing`, one list: a leg whose every run ended without done,

@@ -2,7 +2,7 @@
 //! installation on a repository and its installation tokens, a repository as a token sees it, a
 //! person's permission on it, the OAuth code exchange and the signed in user), kept in memory,
 //! and what the app writes (check runs and pull request comments), recorded with the token that
-//! wrote them, and the Actions jobs of workflow runs with the re-runs the app asks for. It checks the app's JWT with the app's public key, so a test proves the host signs
+//! wrote them, and the Actions jobs of workflow runs with the re-runs the app asks for and where their attempts stand. It checks the app's JWT with the app's public key, so a test proves the host signs
 //! it as GitHub expects. It also sends webhooks, signed as GitHub signs them.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,6 +121,9 @@ pub struct State {
     /// merging it into its base, `Some(false)` conflicts and `None` while it still computes it.
     /// One no test set merges, and names no head.
     pub mergeable: BTreeMap<(String, u64), (String, Option<bool>)>,
+    /// Where each attempt of a workflow run stands, by repository, run and attempt: its status
+    /// and its conclusion once completed. GitHub knows no other attempt.
+    pub attempts: BTreeMap<(String, u64, u32), (String, Option<String>)>,
 }
 
 /// How GitHub fails to write a repository's check runs.
@@ -274,6 +277,7 @@ impl FakeGitHub {
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
             mergeable: BTreeMap::new(),
+            attempts: BTreeMap::new(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -446,6 +450,21 @@ impl FakeGitHub {
         state
             .mergeable
             .insert((repo.to_owned(), number), (head.to_owned(), mergeable));
+    }
+
+    /// Says attempt `attempt` of workflow run `run` on `repo` stands at `status`, with its
+    /// `conclusion` once completed.
+    pub(crate) fn attempt(
+        &self,
+        (repo, run, attempt): (&str, u64, u32),
+        status: &str,
+        conclusion: Option<&str>,
+    ) {
+        let mut state = self.state.lock().unwrap();
+        state.attempts.insert(
+            (repo.to_owned(), run, attempt),
+            (status.to_owned(), conclusion.map(str::to_owned)),
+        );
     }
 
     /// Publishes another Actions OIDC key, as GitHub does when it rotates them.
@@ -767,6 +786,36 @@ fn answer(
                 .map(|j| json!({"id": j.id, "run_id": j.run, "run_attempt": 1, "name": j.name, "runner_name": j.runner, "status": "completed", "conclusion": j.conclusion}))
                 .collect();
             (200, json!({"total_count": jobs.len(), "jobs": jobs}))
+        }
+        (
+            "GET",
+            [
+                "repos",
+                owner,
+                name,
+                "actions",
+                "runs",
+                run,
+                "attempts",
+                attempt,
+            ],
+        ) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let key = (
+                repo,
+                run.parse().unwrap_or_default(),
+                attempt.parse().unwrap_or_default(),
+            );
+            match state.attempts.get(&key) {
+                Some((status, conclusion)) => (
+                    200,
+                    json!({"id": key.1, "run_attempt": key.2, "status": status, "conclusion": conclusion}),
+                ),
+                None => (404, json!({"message": "Not Found"})),
+            }
         }
         ("POST", ["repos", owner, name, "actions", "jobs", id, "rerun"]) => {
             let repo = format!("{owner}/{name}");

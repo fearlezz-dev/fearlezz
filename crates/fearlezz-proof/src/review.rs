@@ -487,8 +487,8 @@ pub struct Actions {
     /// The display name GitHub gives each run's job, by run id (see [`Leg`]).
     pub legs: BTreeMap<String, String>,
     /// The head's attempts of the repository's proof workflows, as GitHub's `workflow_run`
-    /// webhook said them: one still going keeps the review waiting, and one that ended ends
-    /// the legs its plan made.
+    /// webhook said them or GitHub answered the host's schedule: one still going keeps the
+    /// review waiting, and one that ended ends the legs its plan made.
     pub attempts: Vec<Attempt>,
     /// The head's jobs, as GitHub's `workflow_job` webhook named them, which name the job of a
     /// leg without its proof.
