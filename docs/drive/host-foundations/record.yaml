@@ -272,5 +272,5 @@ slices:
 
 next: >
   Wave 1 in parallel, each its own worktree and PR: slices 1 and 2 (outbox and reconcile, stacked
-  on PR 122), slice 3 (fast pages, one standing), and the throwaway DO SQLite spike. Meanwhile ask
-  sessions-private, then titles-leak-prompts, before slices 4 and 5.
+  on PR 122), slice 3 (fast pages, one standing), and the throwaway DO SQLite spike. Then ask
+  decay-defaults before slice 7; plan slice 4 from the spike result.
