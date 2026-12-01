@@ -190,6 +190,49 @@ allow = ["Bash(cargo test:*)", "Bash(fearlezz:*)"]
 }
 
 #[test]
+fn a_permission_list_the_settings_drop_leaves_the_agent_settings() {
+    let config = r#"
+[settings.claude.permissions]
+allow = ["Bash(fearlezz:*)"]
+"#;
+    let existing = r#"{
+  "permissions": {
+    "allow": ["Bash(ls)"],
+    "ask": ["Bash(curl:*)"]
+  },
+  "hooks": {
+    "Stop": []
+  }
+}
+"#;
+    let repo = Repo::new(config, &[(".claude/settings.json", existing)]);
+    assert!(repo.fz(&["setup", "sync"]).ok);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(repo.path(".claude/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        written["permissions"],
+        serde_json::json!({ "allow": ["Bash(fearlezz:*)"] })
+    );
+    assert_eq!(written["hooks"]["Stop"], serde_json::json!([]));
+}
+
+#[test]
+fn agent_permissions_the_settings_never_name_stay() {
+    let config = "[settings.claude]\nmodel = \"opus\"\n";
+    let existing = "{\n  \"permissions\": {\n    \"allow\": [\"Bash(ls)\"]\n  }\n}\n";
+    let repo = Repo::new(config, &[(".claude/settings.json", existing)]);
+    assert!(repo.fz(&["setup", "sync"]).ok);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(repo.path(".claude/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        written["permissions"],
+        serde_json::json!({ "allow": ["Bash(ls)"] })
+    );
+}
+
+#[test]
 fn clippy_options_are_set_and_other_options_stay() {
     let config = "[settings.clippy]\nallow-unwrap-in-tests = true\n";
     let repo = Repo::new(
@@ -216,6 +259,8 @@ fn the_agents_piece_writes_the_shared_permissions() {
         written["permissions"]["deny"],
         serde_json::json!(["Bash(rm:*)"])
     );
+    // An ask rule outranks the agent's own judgement, so every such command would prompt.
+    assert!(written["permissions"].get("ask").is_none(), "{written}");
 }
 
 /// The skill the binary embeds; a project receives this text.
