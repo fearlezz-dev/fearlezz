@@ -269,8 +269,8 @@ slices:
     tests: [throwaway; DO SQLite and alarms from workers-rs, Workflows and Queues bindings]
     status: done
   - id: s4-track-companion-space
-    tests: []
-    status: todo
+    tests: [signals keep no prompt or path, a resend is kept once, the board derives standings and quiet by time, only the person reads their space]
+    status: building (model PR 125; companion and space board stacked on it)
   - id: s5-waits-inbox-tree
     tests: []
     status: todo
