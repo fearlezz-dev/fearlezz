@@ -233,6 +233,10 @@ decided:
     what: >
       Chat titles are sent only to the person's own space; an organization sees the effort's
       title instead.
+  - id: closed-works-seven-days
+    what: >
+      A closed work is re-read from GitHub daily for 7 days after it closed, then stops; a
+      webhook wakes it again.
 
 open:
   - id: decay-defaults
@@ -281,9 +285,7 @@ slices:
     status: todo
 
 next: >
-  When slices 1 and 2 hand back, send that agent two follow ups: installation webhooks as hints
-  so installs show at once (PR 123 stores default branches from the 10 minute job), and the
-  flaky test an_attempt_whose_end_was_never_heard_is_asked_about, rewritten with its loop.
-  Wave 1 in parallel, each its own worktree and PR: slices 1 and 2 (outbox and reconcile, stacked
-  on PR 122), slice 3 (fast pages, one standing), and the throwaway DO SQLite spike. Then ask
-  decay-defaults before slice 7; plan slice 4 from the spike result.
+  The slices 1 and 2 agent is on its follow ups (closed works stop after 7 days, installation
+  webhooks as hints, the flaky attempt test, If-None-Match). PRs 122, 123 and 124 wait on CI and
+  the developer's merge. Then plan slice 4 (fearlezz-track, companion v0 hooks, Space store,
+  board) in Rust, and ask decay-defaults before slice 7.
