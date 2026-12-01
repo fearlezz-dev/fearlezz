@@ -61,6 +61,10 @@ UPDATE pulls SET closed_at = 0 WHERE closed != 0;
 -- is due now once, so the schedule wakes each room and each sets its own alarm.
 ALTER TABLE works ADD COLUMN due REAL;
 ALTER TABLE works ADD COLUMN due_step REAL;
+-- How many hints and run openings made it due: observing reads it before it asks GitHub, and
+-- stores its next due time only while it is unchanged, so a hint that came meanwhile is never
+-- lost. Clocks of the isolates differ, so a count decides, never a time.
+ALTER TABLE works ADD COLUMN hinted INTEGER NOT NULL DEFAULT 0;
 UPDATE works SET due = 0;
 CREATE INDEX works_due ON works (due) WHERE due IS NOT NULL;
 

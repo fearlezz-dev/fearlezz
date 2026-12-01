@@ -9,13 +9,16 @@
 //! from what GitHub said, and what it asks GitHub to show is owed (`outbox.rs`).
 //!
 //! When it is due next (`schedule`): half a minute after it last moved, doubling to ten minutes
-//! while its review waits on CI or a run still runs, or its pull request has no head the host
-//! knows yet; an hour once the review stands while its pull request is open; a day otherwise,
-//! but a closed work (its pull request closed or its branch gone) that owes GitHub nothing (each
-//! record confirmed, or refused for good) is left alone a week after it closed. A webhook is only a hint (`hint`): it makes its work due now and wakes its room, whose alarm
-//! observes it, so a webhook lost or late changes only how soon the host knows. Hints that come
-//! while the room observes fold into one more observing. A CI run opening makes its work due
-//! now too.
+//! while its review waits on CI or a run still runs, or its pull request has no head the host knows
+//! yet; an hour once the review stands while its pull request is open; a day otherwise, but a
+//! closed work (its pull request closed or its branch gone) that owes GitHub nothing (each record
+//! confirmed, or refused for good) is left alone a week after it closed. A webhook is only a hint
+//! (`hint`): it makes its work due now and wakes its room, whose alarm observes it, so a webhook
+//! lost or late changes only how soon the host knows. Hints that come while the room observes fold
+//! into one more observing: each counts up `works.hinted`, and the due time observing stores holds
+//! only while the count is the one it read before asking GitHub. What observing writes compares
+//! rows, never times, since each isolate has its own clock. A CI run opening makes its work due now
+//! too.
 //!
 //! The rooms' alarms run the observing; the schedule (`watchdog`) only wakes the rooms of works
 //! whose due time passed a while ago, as an alarm Cloudflare gave up on would leave them.
@@ -61,6 +64,8 @@ struct Watched {
     pull: Option<u64>,
     head: Option<String>,
     gone: Option<f64>,
+    /// The newest run of the work when observing began, by row.
+    last_run: Option<f64>,
     closed: f64,
     mergeable: Option<f64>,
     base: Option<String>,
@@ -123,6 +128,7 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
     let Some(watched) = db
         .prepare(
             "SELECT repo, repository, branch, pull, head, gone, mergeable, base, pull_title, pull_url, author, \
+             (SELECT MAX(rowid) FROM runs WHERE work = works.id) AS last_run, \
              COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed \
              FROM works WHERE id = ?1",
         )
@@ -161,8 +167,12 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
                 // A run of the branch that opened after GitHub was asked keeps it open.
                 statements.push(Statement::new(
                     "UPDATE works SET gone = ?2 WHERE id = ?1 AND gone IS NULL \
-                     AND NOT EXISTS (SELECT 1 FROM runs WHERE work = ?1 AND opened > ?2)",
-                    [work.into(), asked.into()],
+                     AND NOT EXISTS (SELECT 1 FROM runs WHERE work = ?1 AND rowid > COALESCE(?3, 0))",
+                    [
+                        work.into(),
+                        asked.into(),
+                        watched.last_run.map_or(Value::Null, Into::into),
+                    ],
                 ));
                 closed_moved = true;
             }
@@ -281,16 +291,18 @@ fn pull(
         None => (Value::Null, Value::Null),
     };
     if new_head || watched.gone.is_some() {
-        // A head a CI run brought after GitHub was asked is newer than this answer.
+        // A head a CI run brought after GitHub was asked is newer than this answer: the head
+        // moves only from the one observing read.
         statements.push(Statement::new(
             "UPDATE works SET head = ?2, head_at = ?3, mergeable = ?4, base = ?5, gone = NULL \
-             WHERE id = ?1 AND COALESCE(head_at, 0) <= ?3",
+             WHERE id = ?1 AND head IS ?6",
             [
                 work.into(),
                 said.head.as_str().into(),
                 asked.into(),
                 mergeable,
                 base,
+                watched.head.clone().map_or(Value::Null, Into::into),
             ],
         ));
     } else {
@@ -631,11 +643,11 @@ async fn ended(
 
 /// Stores when work `work` is due next from where it now stands, and answers it (seconds since
 /// the epoch; None when nothing is left to watch). A hint or a run that made it due again while
-/// it was observed, after `asked`, keeps its sooner time.
+/// it was observed (its `hinted` count moved from `hinted`) keeps the time it set.
 pub(crate) async fn schedule(
     db: &D1Database,
     work: &str,
-    asked: f64,
+    hinted: f64,
 ) -> worker::Result<Option<f64>> {
     #[derive(Deserialize)]
     struct Standing {
@@ -644,6 +656,7 @@ pub(crate) async fn schedule(
         review: Option<String>,
         due: Option<f64>,
         due_step: Option<f64>,
+        hinted: f64,
         closed: f64,
         closed_at: Option<f64>,
         owed: f64,
@@ -652,7 +665,7 @@ pub(crate) async fn schedule(
     }
     let Some(standing) = db
         .prepare(
-            "SELECT head, pull, review, due, due_step, \
+            "SELECT head, pull, review, due, due_step, hinted, \
              (COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) \
                OR gone IS NOT NULL) AS closed, \
              COALESCE((SELECT closed_at FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), gone) AS closed_at, \
@@ -669,7 +682,7 @@ pub(crate) async fn schedule(
     else {
         return Ok(None);
     };
-    if standing.due.is_some_and(|due| due > asked) {
+    if standing.hinted != hinted {
         return Ok(standing.due);
     }
     let now = now() as f64;
@@ -712,33 +725,41 @@ pub(crate) async fn schedule(
         (Some(due), Some(silent)) => Some(due.min(silent)),
         (due, _) => due,
     };
-    db.prepare(
-        "UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1 AND (due IS NULL OR due <= ?4)",
-    )
-    .bind(&[
-        work.into(),
-        due.map_or(wasm_bindgen::JsValue::NULL, Into::into),
-        step.into(),
-        asked.into(),
-    ])?
-    .run()
-    .await?;
-    Ok(due)
+    db.prepare("UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1 AND hinted = ?4")
+        .bind(&[
+            work.into(),
+            due.map_or(wasm_bindgen::JsValue::NULL, Into::into),
+            step.into(),
+            hinted.into(),
+        ])?
+        .run()
+        .await?;
+    // A hint that came between reading and storing keeps the time it set.
+    Ok(self::due(db, work).await?.0)
 }
 
-/// When work `work` is due, as stored.
-pub(crate) async fn due(db: &D1Database, work: &str) -> worker::Result<Option<f64>> {
-    db.prepare("SELECT due FROM works WHERE id = ?1")
+/// When work `work` is due, as stored, and how many hints and run openings made it due so far.
+pub(crate) async fn due(db: &D1Database, work: &str) -> worker::Result<(Option<f64>, f64)> {
+    #[derive(Deserialize)]
+    struct Due {
+        due: Option<f64>,
+        hinted: f64,
+    }
+    let due = db
+        .prepare("SELECT due, hinted FROM works WHERE id = ?1")
         .bind(&[work.into()])?
-        .first::<f64>(Some("due"))
-        .await
+        .first::<Due>(None)
+        .await?;
+    Ok(due.map_or((None, 0.0), |d| (d.due, d.hinted)))
 }
 
 /// The statement that makes work `work` due by `at` at the latest, its cadence starting over:
-/// a run opened, so GitHub has more to say soon.
+/// a run opened, so GitHub has more to say soon. It counts as a hint only when it makes the work
+/// due sooner (a local run's wake an hour on usually does not).
 pub(crate) fn wake_by(work: &str, at: f64) -> Statement {
     Statement::new(
-        "UPDATE works SET due = MIN(COALESCE(due, ?2), ?2), due_step = ?3 WHERE id = ?1",
+        "UPDATE works SET hinted = hinted + (due IS NULL OR ?2 < due), \
+         due = MIN(COALESCE(due, ?2), ?2), due_step = ?3 WHERE id = ?1",
         [work.into(), at.into(), FIRST_STEP.into()],
     )
 }
@@ -747,7 +768,7 @@ pub(crate) fn wake_by(work: &str, at: f64) -> Statement {
 /// observe it.
 pub(crate) async fn hint(env: &Env, work: &str) -> worker::Result<()> {
     env.d1("DB")?
-        .prepare("UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1")
+        .prepare("UPDATE works SET due = ?2, due_step = ?3, hinted = hinted + 1 WHERE id = ?1")
         .bind(&[work.into(), (now() as f64).into(), FIRST_STEP.into()])?
         .run()
         .await?;

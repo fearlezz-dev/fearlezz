@@ -281,7 +281,8 @@ pub(crate) fn a_publish_github_refuses_is_blocked_with_its_reason() {
     assert_eq!(
         github.stalled("owner/refused"),
         refused,
-        "a refused write is not tried again"
+        "a refused write is not tried again: {:#?}",
+        github.stalled_writes("owner/refused")
     );
 
     // The review moves and GitHub takes writes again: the newer review is written.

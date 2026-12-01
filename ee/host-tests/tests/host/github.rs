@@ -120,6 +120,8 @@ pub struct State {
     pub stalls: BTreeMap<String, Stall>,
     /// How many writes to each repository's check runs a stall failed.
     pub stalled: BTreeMap<String, usize>,
+    /// What each stalled write asked for, in order: its method, path and body.
+    pub(crate) stalled_writes: BTreeMap<String, Vec<String>>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
@@ -338,6 +340,7 @@ impl FakeGitHub {
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
             stalled: BTreeMap::new(),
+            stalled_writes: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             pulls: BTreeMap::new(),
@@ -683,6 +686,12 @@ impl FakeGitHub {
         };
     }
 
+    /// The writes to `repo`'s check runs a stall failed so far: method, path and body.
+    pub(crate) fn stalled_writes(&self, repo: &str) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        state.stalled_writes.get(repo).cloned().unwrap_or_default()
+    }
+
     /// How many writes to `repo`'s check runs a stall failed so far.
     pub(crate) fn stalled(&self, repo: &str) -> usize {
         let state = self.state.lock().unwrap();
@@ -761,7 +770,9 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
             let mut state = state.lock().unwrap();
             let stall = state.stalls.get(&repo).copied();
             if stall.is_some() {
-                *state.stalled.entry(repo).or_default() += 1;
+                *state.stalled.entry(repo.clone()).or_default() += 1;
+                let write = format!("{method} {path} {body}");
+                state.stalled_writes.entry(repo).or_default().push(write);
             }
             stall
         }

@@ -328,13 +328,13 @@ impl WorkRoom {
     /// to observe is logged and the work is due again on its cadence; one to send stays owed.
     async fn tend(&self, work: &str) -> Result<Option<f64>> {
         let db = self.env.d1("DB")?;
-        let asked = crate::now() as f64;
-        let due = match reconcile::due(&db, work).await? {
-            Some(due) if due <= asked => {
+        let (due, hinted) = reconcile::due(&db, work).await?;
+        let due = match due {
+            Some(due) if due <= crate::now() as f64 => {
                 if let Err(error) = self.observe(work).await {
                     worker::console_error!("work {work} was not observed: {error}");
                 }
-                reconcile::schedule(&db, work, asked).await?
+                reconcile::schedule(&db, work, hinted).await?
             }
             due => due,
         };

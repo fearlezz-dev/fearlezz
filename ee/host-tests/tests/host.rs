@@ -3083,13 +3083,14 @@ fn accept_needs_an_admin_and_runs_the_failed_proof_job_again() {
         (11063, "lint", "runner-lint", "failure"),
         (11064, "proof (windows)", "runner-windows", "failure"),
     ];
-    for (id, name, runner, conclusion) in jobs {
-        github.job_ended("owner/review", 1106, id, name, runner, conclusion);
-    }
     let (look, files) = one_still(b"accept before", b"accept before");
     let mut look = look;
     look["items"][0]["change"] = json!("same");
     let run = proven(&job, &look, &files, &weakened());
+    // Each job ends once the run inside it said done.
+    for (id, name, runner, conclusion) in jobs {
+        github.job_ended("owner/review", 1106, id, name, runner, conclusion);
+    }
     let review = review_of(106);
     assert_eq!(review["state"], "failed", "the job holds it: {review:#}");
     assert_eq!(review["weakened"][0]["check"], "tests", "{review:#}");
@@ -3117,7 +3118,9 @@ fn accept_needs_an_admin_and_runs_the_failed_proof_job_again() {
         "the host holds its own accept: {review:#}"
     );
 
-    // The job runs again: it asks, gets the accept, and its proof passes.
+    // The job runs again, in the workflow run's next attempt: it asks, gets the accept, and its
+    // proof passes.
+    let job = job.again();
     let rerun = job.open(&["screens"]);
     let answer = job.weakenings(&rerun.id, &weakenings());
     assert_eq!(answer.status, 200, "{}", answer.text());
@@ -3152,6 +3155,11 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
         .on("runner-linux")
         .leg("linux", &["linux"]);
     let github = &world().github;
+    let (look, files) = one_still(b"split before", b"split before");
+    let mut look = look;
+    look["items"][0]["change"] = json!("same");
+    let run = proven(&job, &look, &files, &weakened());
+    // The leg's job ends once its run said done, and the gate's job fails after it.
     github.job_ended(
         "owner/review",
         1147,
@@ -3168,10 +3176,6 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
         "runner-gate",
         "failure",
     );
-    let (look, files) = one_still(b"split before", b"split before");
-    let mut look = look;
-    look["items"][0]["change"] = json!("same");
-    let run = proven(&job, &look, &files, &weakened());
     let review = review_of(147);
     assert_eq!(review["state"], "failed", "{review:#}");
     let admin = sign_in("admin-code", "/");
@@ -3197,9 +3201,6 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
 fn a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted() {
     let head = commit("a114");
     let job = Job::pull("owner/review", 114, "review/asks").at(&head, 1114);
-    world()
-        .github
-        .job_ended("owner/review", 1114, 11141, "proof", RUNNER, "failure");
     let first = job.open(&["tests"]);
     let answer = job.weakenings(&first.id, &weakenings());
     assert_eq!(answer.status, 200, "{}", answer.text());
@@ -3211,10 +3212,14 @@ fn a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted() {
         &[],
         &weakened(),
     );
+    world()
+        .github
+        .job_ended("owner/review", 1114, 11141, "proof", RUNNER, "failure");
     let admin = sign_in("admin-code", "/");
     let answer = say(&first.id, "accept", Some(&admin), &[], &json!({}));
     assert_eq!(answer.status, 201, "{}", answer.text());
 
+    let job = job.again();
     let again = job.open(&["tests"]);
     let answer = job.weakenings(&again.id, &weakenings());
     assert_eq!(
