@@ -36,6 +36,10 @@ mod say;
 mod session;
 mod share;
 mod showcase;
+#[expect(
+    missing_docs,
+    reason = "the durable_object macro writes the space's public methods without docs"
+)]
 mod space;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
