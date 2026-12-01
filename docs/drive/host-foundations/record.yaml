@@ -215,12 +215,12 @@ decided:
   - id: send-everything
     what: >
       Send everything. Act as the coordinator and parallelize where possible.
+  - id: sessions-private
+    what: >
+      Sessions are private by default: they live in the person's own space and an organization
+      sees one only when it is attached to a shared effort.
 
 open:
-  - id: sessions-private
-    ask: >
-      Sessions live in the person's own space, shared only by attaching them to an effort in a
-      shared space (privacy default, costly to undo).
   - id: decay-defaults
     ask: >
       Proposed, not yet confirmed: Recent lasts 30 days; a finished child fades from its own
