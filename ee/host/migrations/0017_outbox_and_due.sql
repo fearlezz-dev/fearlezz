@@ -23,6 +23,10 @@ CREATE TABLE outbox (
   tries INTEGER NOT NULL DEFAULT 0,
   next_at REAL NOT NULL DEFAULT 0,
   blocked TEXT,
+  -- Whether the app's access refused it (no installation or token, or a `403` or `404` without
+  -- a wait): only such a refusal is owed again when the installation changes; a wrong body
+  -- stays refused.
+  blocked_by_access INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (repo, pull, kind)
 );
 CREATE INDEX outbox_by_work ON outbox (work);

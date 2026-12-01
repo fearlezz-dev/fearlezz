@@ -277,6 +277,15 @@ pub(crate) fn a_publish_github_refuses_is_blocked_with_its_reason() {
     });
     assert!(reason.contains("422"), "{reason}");
     let refused = github.stalled("owner/refused");
+    // The app's installation on the account coming back does not make a wrong body right.
+    let answer = webhook(
+        "installation",
+        &json!({
+            "action": "new_permissions_accepted",
+            "installation": {"id": 18, "account": {"login": "owner"}},
+        }),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(
         github.stalled("owner/refused"),

@@ -443,8 +443,10 @@ rate limit.
 - `installation` and `installation_repositories`, of any action: the repositories the app is
   installed on and their default branches are listed again at once, so an install or a
   removal shows without waiting for the schedule. When created, unsuspended, with new
-  permissions accepted, or with repositories added, what GitHub refused on the repositories it
-  names is also owed again, and their works are due now. A removal or suspension needs nothing
+  permissions accepted, or with repositories added, what GitHub refused over the app's access
+  (no installation or token, or a `403` or `404` without a wait) on the repositories it names
+  is also owed again, and their works are due now; a write refused for its body (a `422`)
+  stays refused. A removal or suspension needs nothing
   more: GitHub refuses the next token, and the write is blocked with its reason.
 
 - `pull_request` opened, synchronize or reopened: names its branch's work, made if new, and

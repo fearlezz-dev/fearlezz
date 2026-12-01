@@ -17,8 +17,10 @@
 //! - `installation` and `installation_repositories`, of any action: the stored repositories and
 //!   their default branches are listed again at once (`repository::store`). When created,
 //!   unsuspended, new permissions accepted or repositories added, the app may also write where
-//!   it could not, so what GitHub refused on those repositories is owed again
-//!   (`outbox::unblock`) and their works are due now. An installation removed or suspended needs
+//!   it could not, so what GitHub refused there over the app's access (no installation or
+//!   token, or a `403` or `404` without a wait) is owed again (`outbox::unblock`) and their
+//!   works are due now. A write GitHub refused for its body (a `422`) stays refused: access does
+//!   not make it right. An installation removed or suspended needs
 //!   nothing more: GitHub refuses the next write, which blocks it with GitHub's reason.
 
 use serde::Deserialize;
@@ -212,8 +214,8 @@ async fn listed(env: &Env, config: &Config) {
 }
 
 /// The app may write to the repositories `repos` names again (a repository, or `owner/%` for
-/// every one of an account): what GitHub refused there is owed again, and each work it was for
-/// is due now.
+/// every one of an account): what GitHub refused there over the app's access is owed again, and
+/// each work it was for is due now.
 async fn installed(env: &Env, repos: &str) -> worker::Result<()> {
     let db = env.d1("DB")?;
     for work in crate::outbox::unblock(&db, repos).await? {

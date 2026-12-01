@@ -213,7 +213,7 @@ fn upsert(
              VALUES (?1, ?2, ?3, ?4, NULLIF(?5, ''), ?6, ?7, ?8) \
              ON CONFLICT (repo, pull, kind) DO UPDATE SET work = excluded.work, head = excluded.head, \
              generation = excluded.generation, desired = excluded.desired, desired_hash = excluded.desired_hash, \
-             tries = 0, next_at = 0, blocked = NULL{reset}"
+             tries = 0, next_at = 0, blocked = NULL, blocked_by_access = 0{reset}"
         ),
         [
             of.repo.into(),
@@ -288,6 +288,7 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
             block(
                 &db,
                 row,
+                Access::Refused,
                 "the Fearlezz app is not installed on the repository, or its installation is suspended",
             )
             .await?;
@@ -322,7 +323,15 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
                     row.pull,
                     refused.error
                 );
-                block(&db, row, &refused.error.to_string()).await?;
+                // GitHub answers `404` for a private repository the token no longer reaches, so
+                // a `404` here (a write, or the search for a record) counts as access too. A
+                // `401` never comes here: it is retried.
+                let by = if matches!(refused.status, Some(403 | 404)) {
+                    Access::Refused
+                } else {
+                    Access::Given
+                };
+                block(&db, row, by, &refused.error.to_string()).await?;
             }
         }
     }
@@ -483,12 +492,25 @@ async fn failed_write(
     Ok(Some(at))
 }
 
-/// GitHub refused the write for good: blocked with `why` until the review asks for another body.
-async fn block(db: &D1Database, row: &Row, why: &str) -> worker::Result<()> {
+/// Whether GitHub refused a write over the app's access to the repository, which the
+/// installation coming back or gaining permissions changes, or over the write itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Refused,
+    Given,
+}
+
+/// GitHub refused the write for good: blocked with `why` until the review asks for another body,
+/// or, refused over the app's access (`by`), until its installation changes.
+async fn block(db: &D1Database, row: &Row, by: Access, why: &str) -> worker::Result<()> {
     let mut binds = key(row).to_vec();
-    binds.extend([row.desired_hash.as_str().into(), why.into()]);
+    binds.extend([
+        row.desired_hash.as_str().into(),
+        why.into(),
+        f64::from(u8::from(by == Access::Refused)).into(),
+    ]);
     db.prepare(format!(
-        "UPDATE outbox SET blocked = ?7 {WHERE_KEY} AND desired_hash = ?6"
+        "UPDATE outbox SET blocked = ?7, blocked_by_access = ?8 {WHERE_KEY} AND desired_hash = ?6"
     ))
     .bind(&binds)?
     .run()
@@ -496,9 +518,9 @@ async fn block(db: &D1Database, row: &Row, why: &str) -> worker::Result<()> {
     Ok(())
 }
 
-/// Every record blocked on the repositories `repos` names (a `LIKE` pattern of lowercase
-/// `owner/name`) is owed again, as the app's installation there changed: answers the works they
-/// are for.
+/// Every record the app's access got refused on the repositories `repos` names (a `LIKE`
+/// pattern of lowercase `owner/name`) is owed again, as the app's installation there changed:
+/// answers the works they are for. A body GitHub found wrong stays refused.
 pub(crate) async fn unblock(db: &D1Database, repos: &str) -> worker::Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Unblocked {
@@ -507,7 +529,8 @@ pub(crate) async fn unblock(db: &D1Database, repos: &str) -> worker::Result<Vec<
     let works = db
         .prepare(
             "UPDATE outbox SET blocked = NULL, tries = 0, next_at = 0 \
-             WHERE repo LIKE ?1 ESCAPE '\\' AND blocked IS NOT NULL RETURNING work",
+             WHERE repo LIKE ?1 ESCAPE '\\' AND blocked IS NOT NULL AND blocked_by_access = 1 \
+             RETURNING work",
         )
         .bind(&[repos.into()])?
         .all()
