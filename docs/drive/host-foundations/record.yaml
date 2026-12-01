@@ -86,7 +86,17 @@ pieces:
   - id: platform
     status: figuring-out
     open: Whether Workers, D1, Durable Objects (plus Queues or Workflows) carry the new model.
-    tries: []
+    tries:
+      - id: do-sqlite-from-rust
+        what: Durable Object SQLite, alarms, Queues and Workflows from workers-rs 0.9.0.
+        taught: >
+          The stores can be Rust: SQLite, alarms and Queues work; transactionSync needs a tiny
+          binding; Workflows need externs plus a JS class (wait for upstream). A failed alarm
+          keeps its writes and stops after 6 retries, so handlers re arm first and are safe to
+          run twice, with the cron watchdog behind them.
+        state: working
+        evidence:
+          - docs/drive/host-foundations/do-sqlite-spike.md
   - id: migration-path
     status: figuring-out
     open: How to get from today's host to the new one without breaking live repositories.
@@ -253,7 +263,7 @@ slices:
     status: building
   - id: spike-do-sqlite
     tests: [throwaway; DO SQLite and alarms from workers-rs, Workflows and Queues bindings]
-    status: building
+    status: done
   - id: s4-track-companion-space
     tests: []
     status: todo
