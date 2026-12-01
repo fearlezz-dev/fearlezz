@@ -257,7 +257,7 @@ slices:
     status: building
   - id: s1-2-outbox-and-reconcile
     tests: [a failed publish stays owed until GitHub confirms, each dropped webhook kind still ends the review, the four cron loops are gone]
-    status: building
+    status: built (PR 124 on PR 122, checks running)
   - id: s3-fast-pages
     tests: [no GitHub call on a page load, listings show the stored review's standing, bounded queries]
     status: built (PR 123, checks running)
