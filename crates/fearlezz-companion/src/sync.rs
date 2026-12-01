@@ -38,30 +38,45 @@ enum Answer {
     Accepted,
     /// The sign in does not hold.
     Refused,
+    /// It will never take this batch as it is (a 4xx other than 401, 408 and 429).
+    Rejected(u16),
 }
 
 /// Runs a sync.
 pub(crate) fn run(mode: Mode) -> Result<(), String> {
     let state = dirs::state().ok_or("HOME is not set, so there is no state folder")?;
-    let held =
-        journal::hold_sync(&state).map_err(|e| format!("cannot lock {}: {e}", state.display()))?;
-    let Some(_held) = held else {
-        return match mode {
-            Mode::Background => Ok(()),
-            Mode::Once => Err("another sync runs now; it sends the journal".into()),
-        };
-    };
     let host = dirs::host();
-    let sent = send(&state, &host, mode);
-    let trimmed = journal::trim(&state).map_err(|e| format!("trimming the journal: {e}"));
-    sent.and(trimmed)
+    loop {
+        let held = journal::hold_sync(&state)
+            .map_err(|e| format!("cannot lock {}: {e}", state.display()))?;
+        let Some(held) = held else {
+            return match mode {
+                Mode::Background => Ok(()),
+                Mode::Once => Err("another sync runs now; it sends the journal".into()),
+            };
+        };
+        let sent = send(&state, &host, mode);
+        let trimmed = journal::trim(&state).map_err(|e| format!("trimming the journal: {e}"));
+        drop(held);
+        let result = sent.and(trimmed);
+        // A hook that appended while this sync was ending saw it running and started none.
+        let more = mode == Mode::Background
+            && result.is_ok()
+            && dirs::login(&host).is_some()
+            && journal::unsent(&state, 1).is_ok_and(|u| !u.signals.is_empty());
+        if !more {
+            return result;
+        }
+    }
 }
 
 fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
     let mut progress = Instant::now();
     let mut backoff = Duration::from_secs(1);
+    let mut size = BATCH;
     loop {
         // Read each time, so signing in or out while it runs counts.
+        let stamp = dirs::login_stamp();
         let Some(login) = dirs::login(host) else {
             if mode == Mode::Once {
                 println!(
@@ -72,7 +87,7 @@ fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
             return Ok(());
         };
         let unsent =
-            journal::unsent(state, BATCH).map_err(|e| format!("reading the journal: {e}"))?;
+            journal::unsent(state, size).map_err(|e| format!("reading the journal: {e}"))?;
         if unsent.signals.is_empty() {
             if unsent.end > unsent.start {
                 // Only lines that are no signal: pass them over.
@@ -91,17 +106,31 @@ fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
         match post(state, host, &login.token, &batch) {
             Ok(Answer::Accepted) => {
                 journal::mark_sent(state, unsent.end).map_err(|e| e.to_string())?;
+                drop(journal::note_refused(state, None));
                 if mode == Mode::Once {
                     println!("sent {count} signals to {host}");
                 }
                 progress = Instant::now();
                 backoff = Duration::from_secs(1);
+                size = BATCH;
             }
             Ok(Answer::Refused) => {
+                // Hooks start no sync again until the sign in changes.
+                drop(journal::note_refused(state, stamp.as_deref()));
                 return Err(format!(
                     "{host} does not take the sign in of {}; the journal keeps every signal: run fearlezz setup login",
                     login.login
                 ));
+            }
+            // Halved until the one signal it will not take is found, which is passed over, so
+            // it never holds up the signals after it.
+            Ok(Answer::Rejected(_)) if count > 1 => size = count / 2,
+            Ok(Answer::Rejected(code)) => {
+                journal::mark_sent(state, unsent.end).map_err(|e| e.to_string())?;
+                if mode == Mode::Once {
+                    eprintln!("{host} answered {code} to a signal, so it was passed over");
+                }
+                size = BATCH;
             }
             Err(e) if mode == Mode::Once || progress.elapsed() >= IDLE => return Err(e),
             Err(_) => {
@@ -156,6 +185,7 @@ fn post(state: &Path, host: &str, token: &str, batch: &Batch) -> Result<Answer, 
     match code.trim().parse::<u16>() {
         Ok(200..=299) => Ok(Answer::Accepted),
         Ok(401) => Ok(Answer::Refused),
+        Ok(code @ 400..=499) if code != 408 && code != 429 => Ok(Answer::Rejected(code)),
         Ok(code) => Err(format!(
             "POST {url} answered {code}: {}",
             answer.chars().take(200).collect::<String>()

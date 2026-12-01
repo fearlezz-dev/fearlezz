@@ -154,11 +154,13 @@ impl Request {
 }
 
 /// A proof host on a local port that answers each request with the next status of its plan
-/// (200 once the plan is spent) and keeps what it received.
+/// (200 once the plan is spent), rejects with 422 a batch holding a signal of a session it was
+/// told to reject, and keeps what it received.
 pub(crate) struct Host {
     pub(crate) url: String,
     pub(crate) received: Arc<Mutex<Vec<Request>>>,
     pub(crate) plan: Arc<Mutex<Vec<u16>>>,
+    pub(crate) rejected: Arc<Mutex<Option<String>>>,
 }
 
 impl Host {
@@ -167,7 +169,12 @@ impl Host {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let received = Arc::new(Mutex::new(Vec::new()));
         let plan: Arc<Mutex<Vec<u16>>> = Arc::new(Mutex::new(Vec::new()));
-        let (r, p) = (Arc::clone(&received), Arc::clone(&plan));
+        let rejected: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let (r, p, x) = (
+            Arc::clone(&received),
+            Arc::clone(&plan),
+            Arc::clone(&rejected),
+        );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
@@ -202,9 +209,20 @@ impl Host {
                     headers,
                     body,
                 };
+                let bad = x.lock().unwrap().clone().is_some_and(|id| {
+                    request.json()["signals"]
+                        .as_array()
+                        .is_some_and(|ss| ss.iter().any(|s| s["session"]["id"] == id.as_str()))
+                });
                 let status = {
                     let mut plan = p.lock().unwrap();
-                    if plan.is_empty() { 200 } else { plan.remove(0) }
+                    if bad {
+                        422
+                    } else if plan.is_empty() {
+                        200
+                    } else {
+                        plan.remove(0)
+                    }
                 };
                 let answer = if status == 200 {
                     let n = request.json()["signals"].as_array().map_or(0, Vec::len);
@@ -224,11 +242,16 @@ impl Host {
             url,
             received,
             plan,
+            rejected,
         }
     }
 
     pub(crate) fn answer(&self, statuses: &[u16]) {
         self.plan.lock().unwrap().extend_from_slice(statuses);
+    }
+
+    pub(crate) fn reject_session(&self, id: &str) {
+        *self.rejected.lock().unwrap() = Some(id.to_owned());
     }
 
     pub(crate) fn requests(&self) -> Vec<Request> {

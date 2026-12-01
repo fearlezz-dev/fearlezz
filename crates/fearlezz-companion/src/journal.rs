@@ -7,9 +7,10 @@
 //! - `sessions/<agent>-<id>`: a session's last `n`, and its last kind and when, for heartbeats.
 //! - `journal.lock`: held to number a signal and append it, and to trim the journal.
 //! - `sync.lock`: held by the one `sync` of the machine.
+//! - `refused`: the stamp of a sign in the host refused, so hooks start no sync until it changes.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,6 +22,7 @@ const SENT: &str = "sent";
 const SESSIONS: &str = "sessions";
 const LOCK: &str = "journal.lock";
 const SYNC_LOCK: &str = "sync.lock";
+const REFUSED: &str = "refused";
 
 /// How often a session that keeps working or keeps asking the same says so again.
 const HEARTBEAT_MS: i64 = 60 * 1000;
@@ -35,40 +37,48 @@ const KEEP_COUNT: Duration = Duration::from_hours(90 * 24);
 /// How long a hook waits for the journal before it drops its signal.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
-/// A session's count: its last `n`, and its last kind and when.
+/// A session's count: its last `n`, and its last kind (as JSON, so a kind a newer companion
+/// wrote never makes it unreadable) and when.
 #[derive(Default, Serialize, Deserialize)]
 struct Count {
     n: u64,
-    last: Option<Kind>,
+    #[serde(default)]
+    last: Option<serde_json::Value>,
+    #[serde(default)]
     at: i64,
 }
 
-/// Numbers the moment `kind` of `session` and appends it to the journal in `state`, unless it
-/// repeats a working or asking moment of the last minute.
+/// Numbers the moment `kind` of `session` and appends it to the journal in `state`, placed by
+/// `place`, unless it repeats a working or asking moment of the last minute; whether it did.
 pub(crate) fn append(
     state: &Path,
     session: SessionKey,
     kind: Kind,
-    place: Option<Place>,
     parent: Option<SessionKey>,
-) -> io::Result<()> {
+    place: impl FnOnce() -> Option<Place>,
+) -> io::Result<bool> {
     let counts = state.join(SESSIONS);
     fs::create_dir_all(&counts)?;
     let file = counts.join(count_name(&session)?);
     let _lock = lock(state, LOCK_WAIT)?;
-    let mut count: Count = fs::read(&file)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut count = match fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Count::default()),
+        Err(_) => None,
+    }
+    // A count that cannot be read must never start again at 1: the host would take every
+    // later signal for one it has.
+    .map_or_else(|| recovered(state, &session), Ok)?;
     let at = now_ms();
+    let this = serde_json::to_value(kind)?;
     let repeats = matches!(kind, Kind::Working | Kind::Asked { .. })
-        && count.last == Some(kind)
+        && count.last.as_ref() == Some(&this)
         && at - count.at < HEARTBEAT_MS;
     if repeats {
-        return Ok(());
+        return Ok(false);
     }
     count.n += 1;
-    count.last = Some(kind);
+    count.last = Some(this);
     count.at = at;
     // The count first: a signal that then fails to append leaves a gap, never a reused n.
     write_whole(&file, &serde_json::to_vec(&count)?)?;
@@ -77,16 +87,51 @@ pub(crate) fn append(
         n: count.n,
         at,
         kind,
-        place,
+        place: place(),
         parent,
     };
     let mut line = serde_json::to_vec(&signal)?;
     line.push(b'\n');
-    OpenOptions::new()
+    let mut journal = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
-        .open(state.join(JOURNAL))?
-        .write_all(&line)
+        .open(state.join(JOURNAL))?;
+    // A line a full disk cut short would swallow this one: end it first.
+    if !ends_a_line(&mut journal)? {
+        line.insert(0, b'\n');
+    }
+    journal.write_all(&line)?;
+    Ok(true)
+}
+
+/// Whether `journal` is empty or ends with a newline.
+fn ends_a_line(journal: &mut File) -> io::Result<bool> {
+    let len = journal.metadata()?.len();
+    if len == 0 {
+        return Ok(true);
+    }
+    let mut last = [0];
+    journal.seek(SeekFrom::Start(len - 1))?;
+    journal.read_exact(&mut last)?;
+    Ok(last == *b"\n")
+}
+
+/// The count of `session` from the journal, for when its file cannot be read.
+fn recovered(state: &Path, session: &SessionKey) -> io::Result<Count> {
+    let bytes = read_journal(state)?;
+    let n = bytes
+        .split(|b| *b == b'\n')
+        .filter_map(|l| serde_json::from_slice::<Signal>(l).ok())
+        .filter(|s| s.session == *session)
+        .map(|s| s.n)
+        .max()
+        .unwrap_or(0);
+    Ok(Count {
+        n,
+        last: None,
+        at: 0,
+    })
 }
 
 /// The file of a session's count: the agent and its id, with anything but letters, digits,
@@ -143,6 +188,23 @@ pub(crate) fn hold_sync(state: &Path) -> io::Result<Option<File>> {
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(e),
     }
+}
+
+/// Notes that the host refused the sign in stamped `stamp` (see `dirs::login_stamp`), or with
+/// None that it took it.
+pub(crate) fn note_refused(state: &Path, stamp: Option<&str>) -> io::Result<()> {
+    match stamp {
+        Some(stamp) => write_whole(&state.join(REFUSED), stamp.as_bytes()),
+        None => match fs::remove_file(state.join(REFUSED)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Whether the host refused the sign in stamped `stamp`: then nothing is sent until it changes.
+pub(crate) fn refused(state: &Path, stamp: &str) -> bool {
+    fs::read_to_string(state.join(REFUSED)).is_ok_and(|s| s == stamp)
 }
 
 /// Whether a sync runs now, or this cannot tell.

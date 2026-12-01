@@ -20,7 +20,7 @@ const CLAUDE_EVENTS: [&str; 11] = [
     "SessionEnd",
 ];
 
-const CODEX_EVENTS: [&str; 10] = [
+const CODEX_EVENTS: [&str; 11] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
@@ -29,6 +29,7 @@ const CODEX_EVENTS: [&str; 10] = [
     "PermissionRequest",
     "Stop",
     "SubagentStart",
+    "SubagentStop",
     "SessionEnd",
     "Interrupt",
 ];

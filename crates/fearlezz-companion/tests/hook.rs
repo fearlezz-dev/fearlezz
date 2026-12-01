@@ -183,6 +183,10 @@ fn codex_hooks_become_the_moments_of_a_session() {
         "SubagentStart",
         json!({ "turn_id": "t2", "agent_id": "thread-9", "agent_type": "worker" }),
     );
+    codex(
+        "SubagentStop",
+        json!({ "turn_id": "t2", "agent_id": "thread-9", "last_assistant_message": "done" }),
+    );
     codex("SessionEnd", json!({ "reason": "other" }));
 
     let journal = m.journal();
@@ -211,8 +215,9 @@ fn codex_hooks_become_the_moments_of_a_session() {
         .iter()
         .filter(|s| s["session"]["id"] == "thread-9")
         .collect();
-    assert_eq!(child.len(), 1);
+    assert_eq!(child.len(), 2);
     assert_eq!(child[0]["kind"], "started");
+    assert_eq!(child[1]["kind"], "ended");
     assert_eq!(
         child[0]["parent"],
         json!({ "agent": "codex", "id": SESSION })
@@ -378,4 +383,50 @@ fn sessions_count_apart() {
         .collect();
     assert_eq!(ns, [1, 1, 1]);
     assert_eq!(m.journal()[1]["session"]["id"], "other/../../session");
+}
+
+#[test]
+fn the_home_folder_is_never_named() {
+    let m = Machine::new();
+    m.hook("claude-code", &event("SessionStart", &m.home(), json!({})));
+    let journal = m.journal();
+    assert!(journal[0].get("place").is_none(), "{}", journal[0]);
+}
+
+#[test]
+fn a_count_that_cannot_be_read_never_starts_again_at_one() {
+    let m = Machine::new();
+    let repo = m.repo("git@github.com:acme/widgets.git");
+    m.hook("claude-code", &event("SessionStart", &repo, json!({})));
+    m.hook("claude-code", &event("UserPromptSubmit", &repo, json!({})));
+    let count = m.state().join(format!("sessions/claude_code-{SESSION}"));
+    assert!(count.exists());
+    std::fs::write(&count, "").unwrap();
+    m.hook("claude-code", &event("Stop", &repo, json!({})));
+    let ns: Vec<u64> = m
+        .journal()
+        .iter()
+        .map(|s| s["n"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ns, [1, 2, 3]);
+}
+
+#[test]
+fn a_line_cut_short_never_swallows_the_next_signal() {
+    let m = Machine::new();
+    let repo = m.repo("git@github.com:acme/widgets.git");
+    m.hook("claude-code", &event("SessionStart", &repo, json!({})));
+    let journal = m.state().join("journal.jsonl");
+    let mut text = std::fs::read_to_string(&journal).unwrap();
+    text.push_str("{\"session\":{\"agent\":\"cla");
+    std::fs::write(&journal, text).unwrap();
+    m.hook("claude-code", &event("UserPromptSubmit", &repo, json!({})));
+    let text = std::fs::read_to_string(&journal).unwrap();
+    let signals: Vec<Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    assert_eq!(signals.len(), 2);
+    assert_eq!(signals[1]["kind"], "prompted");
+    assert_eq!(signals[1]["n"], 2);
 }

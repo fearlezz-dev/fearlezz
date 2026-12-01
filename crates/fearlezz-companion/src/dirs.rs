@@ -72,3 +72,15 @@ pub(crate) fn login(host: &str) -> Option<Login> {
         .or_else(|| all.remove(&format!("{host}/")))
         .filter(|l| !l.token.is_empty())
 }
+
+/// What tells one state of the sign ins from another (their size and when they changed),
+/// never the token itself; None without sign ins.
+pub(crate) fn login_stamp() -> Option<String> {
+    let meta = std::fs::metadata(logins_file()?).ok()?;
+    let changed = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{} {}", meta.len(), changed.as_nanos()))
+}

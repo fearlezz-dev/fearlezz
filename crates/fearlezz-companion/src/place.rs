@@ -7,31 +7,36 @@ use std::process::{Command, Stdio};
 
 use fearlezz_track::Place;
 
-/// The place of a session working in `cwd`. Parts git cannot tell (no git, no repository, no
-/// `origin` on GitHub, a detached head) are left out.
-pub(crate) fn of(cwd: &Path) -> Place {
-    let top = git(cwd, &["rev-parse", "--show-toplevel"]);
-    let root = top.as_deref().map(|t| Path::new(t.trim_end_matches('\n')));
-    let folder = root
-        .unwrap_or(cwd)
-        .file_name()
+/// The place of a session working in `cwd`, or None when nothing can be told. Parts git
+/// cannot tell (no git, no repository, no `origin` on GitHub, a detached head) are left out,
+/// and so is the name of the home folder, which is often the person's user name.
+pub(crate) fn of(cwd: &Path) -> Option<Place> {
+    // Two programs at most: a hook runs on every tool call.
+    let found = git(cwd, &["rev-parse", "--show-toplevel", "--git-path", "HEAD"]);
+    let mut lines = found.as_deref().unwrap_or_default().lines();
+    let root = lines.next().map(Path::new);
+    let folder = Some(root.unwrap_or(cwd))
+        .filter(|dir| crate::dirs::home().as_deref() != Some(*dir))
+        .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().into_owned());
-    let (branch, repository) = if root.is_some() {
-        // A branch with no commits yet is still a branch; a detached head is none.
-        let branch = git(cwd, &["symbolic-ref", "-q", "--short", "HEAD"])
-            .map(|b| b.trim().to_owned())
-            .filter(|b| !b.is_empty());
-        let repository =
-            git(cwd, &["config", "--get", "remote.origin.url"]).and_then(|url| github(url.trim()));
-        (branch, repository)
-    } else {
-        (None, None)
-    };
-    Place {
+    // A branch with no commits yet is still a branch; a detached head is none.
+    let branch = lines
+        .next()
+        .and_then(|head| std::fs::read_to_string(cwd.join(head)).ok())
+        .and_then(|head| {
+            head.trim()
+                .strip_prefix("ref: refs/heads/")
+                .map(str::to_owned)
+        });
+    let repository = root
+        .and_then(|_| git(cwd, &["config", "--get", "remote.origin.url"]))
+        .and_then(|url| github(url.trim()));
+    let place = Place {
         repository,
         branch,
         folder,
-    }
+    };
+    (place != Place::default()).then_some(place)
 }
 
 /// What `git <args>` printed in `cwd`, if it ran and succeeded. The agent's own `GIT_*`

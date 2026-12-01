@@ -59,6 +59,7 @@ const TOOLS: [Tool; 2] = [
             "PermissionRequest",
             "Stop",
             "SubagentStart",
+            "SubagentStop",
             "SessionEnd",
             "Interrupt",
         ],
@@ -186,16 +187,20 @@ fn merge(tool: &Tool, path: &Path) -> Result<usize, String> {
     Ok(added)
 }
 
-/// Writes `path` whole through a file beside it, with the mode the file had.
+/// Writes `path` whole through a file beside it, made with the mode the file had, so private
+/// settings are never readable by others for a moment.
 fn write_keeping_mode(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let mut tmp = PathBuf::from(path);
     tmp.as_mut_os_string().push(".fearlezz-companion.tmp");
-    fs::write(&tmp, text)?;
-    if let Ok(meta) = fs::metadata(path) {
-        fs::set_permissions(&tmp, meta.permissions())?;
-    }
+    let mode = fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true).mode(mode);
+    drop(fs::remove_file(&tmp));
+    options.open(&tmp)?.write_all(text.as_bytes())?;
     fs::rename(&tmp, path)
 }

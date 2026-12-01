@@ -74,11 +74,9 @@ fn a_failed_send_is_sent_again_and_nothing_twice() {
     m.sign_in(&host.url, "tok");
     assert!(sync_once(&m, &host).status.success());
 
-    // Signed in, a hook would start a sync of its own: sign out to add signals.
-    std::fs::remove_file(m.dir.path().join("config/fearlezz/logins.json")).unwrap();
+    // These hooks name no host, so they start no sync of their own.
     prompt(&m, "a");
     prompt(&m, "b");
-    m.sign_in(&host.url, "tok");
     host.answer(&[500]);
     let failed = sync_once(&m, &host);
     assert!(!failed.status.success());
@@ -134,10 +132,76 @@ fn a_sign_in_the_host_refuses_keeps_every_signal_unsent() {
     let out = sync_once(&m, &host);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("fearlezz setup login"));
-    assert!(sync_once(&m, &host).status.success());
+
+    // Until the sign in changes, hooks start no sync that would be refused again.
+    let started = Instant::now();
+    hook_naming(&m, &host, "a");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(host.requests().len(), 1);
+
+    m.sign_in(&host.url, "fresh");
+    hook_naming(&m, &host, "a");
+    while host.requests().len() < 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no sync started"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let requests = host.requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].json()["signals"].as_array().unwrap().len(), 1);
+    assert_eq!(requests[1].header("authorization"), Some("Bearer fresh"));
+    assert_eq!(requests[1].json()["signals"].as_array().unwrap().len(), 3);
+    sign_out(&m);
+}
+
+/// A hook that names the fake host, so it starts a sync when signed in.
+fn hook_naming(m: &Machine, host: &Host, session: &str) {
+    let dir = m.dir.path().join("plain");
+    std::fs::create_dir_all(&dir).unwrap();
+    let payload =
+        json!({ "session_id": session, "cwd": dir, "hook_event_name": "UserPromptSubmit" });
+    let out = m.hook_with("codex", payload.to_string().as_bytes(), |c| {
+        c.env("FEARLEZZ_HOST", &host.url);
+    });
+    common::assert_quiet(&out);
+}
+
+/// Signs out, which ends a background sync at its next look.
+fn sign_out(m: &Machine) {
+    std::fs::remove_file(m.dir.path().join("config/fearlezz/logins.json")).unwrap();
+}
+
+#[test]
+fn a_signal_the_host_rejects_is_passed_over_and_holds_up_nothing() {
+    let m = Machine::new();
+    let host = Host::start();
+    prompt(&m, "a");
+    prompt(&m, "bad");
+    prompt(&m, "c");
+    m.sign_in(&host.url, "tok");
+    host.reject_session("bad");
+    let out = sync_once(&m, &host);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut kept = Vec::new();
+    for r in host.requests() {
+        let ids: Vec<String> = r.json()["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["session"]["id"].as_str().unwrap().to_owned())
+            .collect();
+        if !ids.iter().any(|id| id == "bad") {
+            kept.extend(ids);
+        }
+    }
+    assert_eq!(kept, ["a", "c"]);
+    let calls = host.requests().len();
+    assert!(sync_once(&m, &host).status.success());
+    assert_eq!(host.requests().len(), calls, "nothing left to send");
 }
 
 #[test]
@@ -179,17 +243,11 @@ fn sent_signals_older_than_a_week_are_trimmed() {
     assert_eq!(left[0]["session"]["id"], "recent");
 
     // What was trimmed stays sent; what comes after still goes.
-    prompt_signed_out(&m, &host);
+    prompt(&m, "z");
     assert!(sync_once(&m, &host).status.success());
     let last = host.requests().last().unwrap().json();
     assert_eq!(last["signals"].as_array().unwrap().len(), 1);
     assert_eq!(last["signals"][0]["session"]["id"], "z");
-}
-
-fn prompt_signed_out(m: &Machine, host: &Host) {
-    std::fs::remove_file(m.dir.path().join("config/fearlezz/logins.json")).unwrap();
-    prompt(m, "z");
-    m.sign_in(&host.url, "tok");
 }
 
 #[test]
@@ -220,4 +278,5 @@ fn a_hook_starts_a_sync_when_signed_in() {
         host.requests()[0].json()["signals"][0]["session"]["id"],
         "s"
     );
+    sign_out(&m);
 }

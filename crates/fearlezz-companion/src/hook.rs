@@ -53,10 +53,12 @@ fn keep(agent: Agent) -> Option<()> {
         .ok()?;
     let payload: Value = serde_json::from_slice(&input).ok()?;
     let moment = moment(agent, &payload)?;
-    let place = moment.cwd.as_deref().map(place::of);
     let state = dirs::state()?;
-    journal::append(&state, moment.session, moment.kind, place, moment.parent).ok()?;
-    start_sync(&state);
+    let cwd = moment.cwd;
+    let placed = || cwd.as_deref().and_then(place::of);
+    if journal::append(&state, moment.session, moment.kind, moment.parent, placed).ok()? {
+        start_sync(&state);
+    }
     Some(())
 }
 
@@ -116,10 +118,16 @@ pub(crate) fn moment(agent: Agent, payload: &Value) -> Option<Moment> {
     })
 }
 
-/// Starts a `sync` apart from the agent when the person is signed in and none runs, without
-/// waiting for it; it outlives this hook.
+/// Starts a `sync` apart from the agent when the person is signed in, the host did not refuse
+/// that sign in and none runs, without waiting for it; it outlives this hook.
 fn start_sync(state: &std::path::Path) {
-    if dirs::login(&dirs::host()).is_none() || journal::syncing(state) {
+    let Some(stamp) = dirs::login_stamp() else {
+        return;
+    };
+    if journal::refused(state, &stamp)
+        || dirs::login(&dirs::host()).is_none()
+        || journal::syncing(state)
+    {
         return;
     }
     let Ok(me) = std::env::current_exe() else {
