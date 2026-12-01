@@ -91,23 +91,54 @@ async fn row(db: &D1Database, work: &str) -> worker::Result<Option<Row>> {
 /// said once a CI run opened, which creates the pull request's comment when it has none;
 /// otherwise it only edits it. Only the work room's alarm calls it, which never runs twice at
 /// once and runs again after every write that can move the review, so two never write one
-/// comment or check run twice and GitHub ends with the newest review. GitHub failing is logged:
-/// the write that moved the review is in, and the next one publishes again.
-pub async fn publish(env: &Env, work: &str, first_run: bool) {
-    let published = async {
-        let db = env.d1("DB")?;
-        let Some(row) = row(&db, work).await? else {
-            return Ok(());
-        };
-        let (Some(pull), Some(review)) = (row.pull, &row.review) else {
-            return Ok(());
-        };
-        let review: Review = serde_json::from_str(review)?;
-        let config = Config::from(env)?;
-        write(&db, &config, &row, pull as u64, &review, first_run).await
+/// comment or check run twice and GitHub ends with the newest review. A failure that may pass
+/// later is the room's to try again: the write that moved the review is in, and nothing
+/// unchanged is written twice.
+pub(crate) async fn publish(env: &Env, work: &str, first_run: bool) -> Result<(), Unpublished> {
+    let db = env.d1("DB")?;
+    let Some(row) = row(&db, work).await? else {
+        return Ok(());
     };
-    if let Err(error) = published.await {
-        worker::console_error!("the review of work {work} did not reach GitHub: {error}");
+    let (Some(pull), Some(review)) = (row.pull, &row.review) else {
+        return Ok(());
+    };
+    let review: Review = serde_json::from_str(review).map_err(|e| Unpublished::never(e.into()))?;
+    let config = Config::from(env).map_err(Unpublished::never)?;
+    write(&db, &config, &row, pull as u64, &review, first_run).await
+}
+
+/// Why a review did not reach GitHub, and whether trying the same publish again may pass:
+/// D1, GitHub not answering, failing or limiting the rate may; a review that does not read,
+/// an app no longer installed or a write GitHub refused never does.
+pub(crate) struct Unpublished {
+    pub(crate) error: worker::Error,
+    pub(crate) passing: bool,
+}
+
+impl Unpublished {
+    fn never(error: worker::Error) -> Unpublished {
+        Unpublished {
+            error,
+            passing: false,
+        }
+    }
+}
+
+impl From<worker::Error> for Unpublished {
+    fn from(error: worker::Error) -> Unpublished {
+        Unpublished {
+            error,
+            passing: true,
+        }
+    }
+}
+
+impl From<github::Unwritten> for Unpublished {
+    fn from(unwritten: github::Unwritten) -> Unpublished {
+        Unpublished {
+            passing: unwritten.passing(),
+            error: unwritten.error,
+        }
     }
 }
 
@@ -174,7 +205,7 @@ async fn write(
     pull: u64,
     review: &Review,
     first_run: bool,
-) -> worker::Result<()> {
+) -> Result<(), Unpublished> {
     let number = (pull as f64).into();
     let repo: JsValue = row.repo.as_str().into();
     db.prepare("INSERT OR IGNORE INTO pulls (repo, number) VALUES (?1, ?2)")
@@ -246,7 +277,9 @@ async fn write(
         return Ok(());
     }
     let Some(token) = github::installation_token(config, &row.repository).await? else {
-        return Err(worker::Error::RustError("the app is not installed".into()));
+        return Err(Unpublished::never(worker::Error::RustError(
+            "the app is not installed".into(),
+        )));
     };
     if let Some((method, path)) = check_write {
         let mut payload = check.clone();

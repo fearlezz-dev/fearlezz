@@ -239,6 +239,10 @@ fn main() {
             "sign_in_refuses_a_state_it_did_not_give",
             sign_in_refuses_a_state_it_did_not_give,
         ),
+        (
+            "sign_in_never_sends_anyone_to_another_site",
+            sign_in_never_sends_anyone_to_another_site,
+        ),
         ("logout_ends_the_session", logout_ends_the_session),
         (
             "the_session_cookie_holds_only_a_random_id",
@@ -1313,6 +1317,35 @@ fn sign_in_refuses_a_state_it_did_not_give() {
     );
     assert_eq!(answer.status, 400, "{}", answer.text());
     assert!(cookie_set(&answer, "session").is_none());
+}
+
+fn sign_in_never_sends_anyone_to_another_site() {
+    // Browsers drop tabs and line breaks from a URL, so `/\t/evil.example` would lead to
+    // `//evil.example`, another site; a backslash reads as a slash.
+    for next in [
+        "%2F%09%2Fevil.example",
+        "%2F%0A%2Fevil.example",
+        "%2F%0D%2Fevil.example",
+        "%2F%2Fevil.example",
+        "%2F%5Cevil.example",
+        "https%3A%2F%2Fevil.example",
+    ] {
+        let answer = get(&format!("/login?next={next}"), &[]);
+        assert_eq!(answer.status, 302, "{next}: {}", answer.text());
+        let authorize = answer.header("location").unwrap();
+        let state = authorize
+            .split(['?', '&'])
+            .find_map(|pair| pair.strip_prefix("state="))
+            .unwrap()
+            .to_owned();
+        let signin = cookie(&answer, "signin").unwrap();
+        let answer = get(
+            &format!("/callback?code=reader-code&state={state}"),
+            &[("Cookie", &signin)],
+        );
+        assert_eq!(answer.status, 302, "{next}: {}", answer.text());
+        assert_eq!(answer.header("location").unwrap(), "/", "{next}");
+    }
 }
 
 fn logout_ends_the_session() {
@@ -4419,25 +4452,43 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
         browser.eval("window.socket.close()");
     }
 
-    // Once GitHub writes again, the next write publishes the newest review.
+    // A publish GitHub failed stays owed: the host asks again while it keeps failing. Three
+    // more failed writes than at the last write: the publish that write asked for, one the
+    // hanging round may still have been making, and at least one more.
+    let failed = github.stalled("owner/stalled");
+    eventually_within(Duration::from_secs(60), || {
+        let now = github.stalled("owner/stalled");
+        (now >= failed + 3)
+            .then_some(())
+            .ok_or(format!("{now} failed writes, {failed} at the last write"))
+    });
+    // Once GitHub writes again, the review it was owed reaches it with no other write: the
+    // check run, and the comment the run's first word asked for.
     github.stall("owner/stalled", None);
-    let again = job.again().on("runner-again");
-    let run = again.open(&["tests"]);
-    let answer = again.done(&run.id, &[entry("tests", "passed")], &[]);
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    eventually(|| {
+    eventually_within(Duration::from_secs(60), || {
         let runs = github.check_runs("owner/stalled", &head);
         let state = runs.last().map(github::CheckRun::state);
         (state.as_deref() == Some("success"))
             .then_some(())
             .ok_or(format!("{runs:?}"))
     });
+    eventually(|| {
+        let comments = github.comments("owner/stalled", 139);
+        (comments.len() == 1)
+            .then_some(())
+            .ok_or(format!("{comments:?}"))
+    });
 }
 
 /// What `what` gives once it gives it, asked again for up to 20 seconds: GitHub hears of a
 /// review just after the write that moved it.
 fn eventually<T>(what: impl Fn() -> Result<T, String>) -> T {
-    let until = Instant::now() + Duration::from_secs(20);
+    eventually_within(Duration::from_secs(20), what)
+}
+
+/// What `what` gives once it gives it, asked again for up to `wait`.
+fn eventually_within<T>(wait: Duration, what: impl Fn() -> Result<T, String>) -> T {
+    let until = Instant::now() + wait;
     loop {
         match what() {
             Ok(value) => return value,

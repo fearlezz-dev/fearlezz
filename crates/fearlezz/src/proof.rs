@@ -80,11 +80,21 @@ impl Away {
     }
 }
 
-/// The entry of a check that did not run here: not run with why, or failed with its item when
-/// nothing proved it.
+/// The entry of a check that did not run here: not run with why when it need not, or failed
+/// with its item when it should have run here or nothing proved it, so the proof blocks on it
+/// wherever it is judged (the gate of a split proof reads only the legs' bundles).
 pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) -> Check {
     let (outcome, not_run, failure) = match away {
-        Away::Skipped(why) | Away::Cannot { why, .. } => (Ran::NotRun, Some(why.clone()), None),
+        Away::Skipped(why) => (Ran::NotRun, Some(why.clone()), None),
+        Away::Cannot { why, fix, .. } => (
+            Ran::Failed,
+            None,
+            Some(Item {
+                what: format!("check `{}` could not run", check.id),
+                why: why.clone(),
+                fix: fix.clone(),
+            }),
+        ),
         Away::Unproven(item) => (Ran::Failed, None, Some(item.clone())),
     };
     Check {
