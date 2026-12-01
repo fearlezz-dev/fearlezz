@@ -1,0 +1,28 @@
+[package]
+name = "fearlezz-track"
+version = "0.1.0"
+edition = "2024"
+description = "What the Fearlezz companion says about agent sessions, and where each session stands."
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its behaviour is tested through its public API, in tests/.
+[lib]
+test = false
+bench = false
+
+# Only serde: the proof host builds this to wasm, where every dependency costs worker size.
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+# Off by default: only the generator of the host page's TypeScript types turns it on.
+ts-rs = { version = "12.0.1", optional = true }
+
+[features]
+# TypeScript declarations of what the host's board page reads.
+ts = ["dep:ts-rs"]
+
+[dev-dependencies]
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
