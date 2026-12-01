@@ -296,6 +296,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fearlezz-companion"
+version = "0.1.0"
+dependencies = [
+ "fearlezz-track",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fearlezz-compare"
 version = "0.1.0"
 dependencies = [
