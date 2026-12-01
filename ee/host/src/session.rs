@@ -36,10 +36,11 @@ pub(crate) async fn find(env: &Env, id: &str) -> worker::Result<Option<Person>> 
     struct Row {
         login: String,
         token: String,
+        user_id: Option<f64>,
     }
     let row: Option<Row> = env
         .d1("DB")?
-        .prepare("SELECT login, token FROM sessions WHERE id = ?1 AND expires > ?2")
+        .prepare("SELECT login, token, user_id FROM sessions WHERE id = ?1 AND expires > ?2")
         .bind(&[id.into(), (now() as f64).into()])?
         .first(None)
         .await?;
@@ -47,6 +48,7 @@ pub(crate) async fn find(env: &Env, id: &str) -> worker::Result<Option<Person>> 
         login: row.login,
         token: row.token,
         via: Via::Session(id.to_owned()),
+        id: row.user_id.map(|id| id as u64),
     }))
 }
 
@@ -94,7 +96,7 @@ pub async fn callback(req: &Request, env: &Env, config: &Config) -> Answer {
     let token = github::exchange(config, &code, &callback_url(config))
         .await?
         .ok_or_else(|| Refusal::new(400, "GitHub refused the sign in; sign in again"))?;
-    let login = github::login(config, &token)
+    let user = github::user(config, &token)
         .await?
         .ok_or_else(|| Refusal::new(400, "GitHub did not say who signed in"))?;
 
@@ -105,15 +107,18 @@ pub async fn callback(req: &Request, env: &Env, config: &Config) -> Answer {
         .bind(&[(now() as f64).into()])?
         .run()
         .await?;
-    db.prepare("INSERT INTO sessions (id, login, token, expires) VALUES (?1, ?2, ?3, ?4)")
-        .bind(&[
-            id.as_str().into(),
-            login.into(),
-            token.into(),
-            ((now() + SESSION_SECONDS) as f64).into(),
-        ])?
-        .run()
-        .await?;
+    db.prepare(
+        "INSERT INTO sessions (id, login, token, expires, user_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(&[
+        id.as_str().into(),
+        user.login.into(),
+        token.into(),
+        ((now() + SESSION_SECONDS) as f64).into(),
+        (user.id as f64).into(),
+    ])?
+    .run()
+    .await?;
     let cookies = [
         set_cookie(SESSION, &id, SESSION_SECONDS),
         set_cookie(SIGNIN, "", 0),

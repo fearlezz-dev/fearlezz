@@ -47,14 +47,16 @@ pub(crate) struct Person {
     pub login: String,
     pub token: String,
     pub via: Via,
+    /// Their GitHub user id, when the row they came in by holds it (`Person::id` learns it).
+    pub id: Option<u64>,
 }
 
 /// How a person came in.
 pub(crate) enum Via {
     /// A browser's session: the id of its row, which the cookie holds.
     Session(String),
-    /// The CLI's own token.
-    Cli,
+    /// The CLI's own token: the hash of it the host keeps.
+    Cli(String),
 }
 
 impl Person {
@@ -62,8 +64,36 @@ impl Person {
     pub(crate) fn session(&self) -> Option<&str> {
         match &self.via {
             Via::Session(id) => Some(id),
-            Via::Cli => None,
+            Via::Cli(_) => None,
         }
+    }
+
+    /// Their GitHub user id, which names their space. A session or token made before the host
+    /// kept it asks GitHub once and keeps the answer in its row; `401` when GitHub no longer
+    /// takes their token.
+    pub(crate) async fn id(&self, env: &Env, config: &Config) -> Result<u64, Refusal> {
+        if let Some(id) = self.id {
+            return Ok(id);
+        }
+        let user = github::user(config, &self.token).await?.ok_or_else(|| {
+            Refusal::new(
+                401,
+                match self.via {
+                    Via::Session(_) => "sign in again",
+                    Via::Cli(_) => cli::SIGN_IN,
+                },
+            )
+        })?;
+        let (table, key, value) = match &self.via {
+            Via::Session(id) => ("sessions", "id", id),
+            Via::Cli(hash) => ("cli_tokens", "hash", hash),
+        };
+        env.d1("DB")?
+            .prepare(format!("UPDATE {table} SET user_id = ?2 WHERE {key} = ?1"))
+            .bind(&[value.as_str().into(), (user.id as f64).into()])?
+            .run()
+            .await?;
+        Ok(user.id)
     }
 }
 
@@ -183,7 +213,7 @@ pub(crate) async fn sees(
         match word(env, config, Question::Reads(person), repo, asking).await? {
             Word::Is(reads) if reads == "yes" => return Ok(Some(true)),
             Word::Is(_) => return Err(not_found()),
-            Word::BadToken if matches!(person.via, Via::Cli) => {
+            Word::BadToken if matches!(person.via, Via::Cli(_)) => {
                 return Err(Refusal::new(401, cli::SIGN_IN));
             }
             Word::BadToken | Word::Unknown => {}

@@ -301,7 +301,7 @@ pub async fn close(env: &Env, room: &str, tag: &str, why: &str) -> Result<()> {
 /// Where a room is made: beside the D1 database, as `placement` in wrangler.toml puts the
 /// Worker, since a write queries it many times one after another. A room stays where it was
 /// first made.
-const REGION: &str = "weur";
+pub(crate) const REGION: &str = "weur";
 
 async fn fetch(env: &Env, room: &str, url: &str, init: &RequestInit) -> Result<Response> {
     let stub = env

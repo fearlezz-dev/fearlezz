@@ -8,7 +8,8 @@ say what), so both always read one shape.
 ## Proof host
 
 A Cloudflare Worker written in Rust (`workers-rs`), with R2 for files, D1 for records and one
-Durable Object per piece of work, and per repository, for its open pages. CI streams a run to it
+Durable Object per piece of work, and per repository, for its open pages, and one per person for
+their own space of agent sessions. CI streams a run to it
 while the run goes (`fearlezz run --ci`), and so does a signed in developer's `fearlezz run`; the
 host draws the work's page itself, live, for the people who may read the repository, who
 review it there, and for anyone a writer gave a share link.
@@ -586,6 +587,50 @@ resolve or accept refuses any `Authorization` header.
 CLI is signed in and the branch is on GitHub, waiting at most two seconds; `fearlezz --notes`
 prints each open note and saves its pictures with the region drawn (ffmpeg, in the CLI) into
 the user cache folder, and a noted text as it is (a note on a text is about the whole text); the stop hook holds the agent once while notes are open.
+
+### A person's space and the board
+
+Each person has a space of their own on the host: the agent sessions on their machines, as the
+companion (`crates/fearlezz-companion`, installed once per machine with `fearlezz-companion
+setup`) reports them. The companion turns an agent tool's hooks into signals
+(`fearlezz_track::Signal`: which agent and session, its place `n` in the session, when, a kind of
+moment, where as a GitHub repository, branch and folder name, and a parent session) and sends
+them in batches. The space keeps every signal once and derives where each session stands when
+asked (`Session::derive` at that moment), so a session goes quiet by time alone; nothing derived
+is stored.
+
+- **One Durable Object per person** (`SpaceRoom`, `space.rs`), with its own SQLite
+  (`space/store.rs`, the space's only SQL): signals keyed by session (agent and id) and `n`,
+  each batch in one transaction, and per session the time of its newest signal.
+- **Named by the GitHub user id**, which never changes, not the login, which can. A browser
+  session and a CLI token keep their person's id beside them (`sessions.user_id`,
+  `cli_tokens.user_id`); one made before the column asks GitHub (`GET /user`) once and keeps it.
+- **Private.** The worker finds the space by the id of the person the CLI token or browser session
+  speaks for; nothing a request names reaches another person's space. Signals are written only
+  with a CLI token (a browser session is refused), and the board is read only with a browser
+  session (a token is refused). Titles and anything an organization could see come with slice 5.
+- **The board** is "what is happening now": the person's sessions, newest activity first, at
+  most 200, those ended or quiet for over 7 days left out (and any session silent for 8 days).
+  A session whose repository and branch the host holds a work of names that work's page, only
+  when the person may read the repository (`access::can`, GitHub's word kept 5 minutes).
+- **Live.** `/live/board` hands the page's WebSocket to the person's space, which sends the
+  board, then each session a batch changed, and on an alarm each session that went quiet with
+  no new signal (set for the next moment time alone moves a session, while a board is open). A
+  board whose sign in ended is closed with `1008` at the next change.
+
+Track protocol, version 1. The companion names itself in `User-Agent` as
+`fearlezz-companion/<version>`.
+
+| Call | Does |
+| --- | --- |
+| `POST /api/track/v1/signals` | With a CLI token (`Authorization: Bearer fzh_…`), body `fearlezz_track::Batch` (`{"signals": [...]}`, oldest first). `200 {"new", "known"}` (`Accepted`): every signal is kept either way, so the companion may drop them. `401` with what to do when the token does not hold; `413` for more than 500 signals or a body over 1 MiB; `400` for a body that is no batch, an `n` of 0, a time beyond a JavaScript number, or a session id, repository, branch or folder name over 256 characters. A refused batch keeps nothing. |
+| `GET /api/track/v1/board` | With a browser session: `{"now", "sessions": [Session & {"work"?}]}`, `now` and every time in milliseconds since the epoch, `work` the path of the session's work. `401` without a session. |
+| `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions"}`, then `{"kind": "sessions", "now", "sessions"}` with each session that changed. Without upgrading, the board as JSON. |
+
+`/board` is the page (`ee/app/src/BoardPage.tsx`), linked from the home page's bar for a signed
+in person; anyone else signs in first. It groups the sessions as Needs you (permission, an answer
+or the person's turn, longest waiting first), Working, Quiet and Ended today. The page's types of
+the track model are generated into `ee/app/src/track.ts` (`host-tests/tests/types.rs`).
 
 ### Two origins
 

@@ -107,6 +107,9 @@ pub struct State {
     pub devices: BTreeMap<String, (String, Option<String>)>,
     /// Refresh tokens of user tokens and their login; each renews once.
     pub refreshes: BTreeMap<String, String>,
+    /// Logins a person renamed themselves to, and the login they first had, which keeps their
+    /// user id (`user_id`).
+    pub renamed: BTreeMap<String, String>,
     /// The Actions jobs of workflow runs, as GitHub lists them.
     pub jobs: Vec<ActionsJob>,
     /// Every job the app asked to run again: its repository, id and the token that asked.
@@ -299,6 +302,13 @@ impl FakeGitHub {
                     ("owner/removed".to_owned(), repo(false, Some(35), &[])),
                     // Its installation stays while others are removed and suspended.
                     ("owner/staying".to_owned(), repo(false, Some(36), &[])),
+                    // The space tests: `tracker` reads the first and nobody the second, and each
+                    // holds a work whose branch the tracker's sessions name.
+                    (
+                        "owner/space-mine".to_owned(),
+                        repo(true, Some(37), &["tracker"]),
+                    ),
+                    ("owner/space-theirs".to_owned(), repo(true, Some(38), &[])),
                     // The local run tests: each CLI test signs in as a login of its own.
                     (
                         "owner/local".to_owned(),
@@ -324,6 +334,9 @@ impl FakeGitHub {
                 ("lapsed-notes-code".to_owned(), "lapsed-notes".to_owned()),
                 ("finder-code".to_owned(), "finder".to_owned()),
                 ("quick-code".to_owned(), "quick".to_owned()),
+                ("tracker-code".to_owned(), "tracker".to_owned()),
+                ("nosy-code".to_owned(), "nosy".to_owned()),
+                ("renamer-code".to_owned(), "renamer".to_owned()),
             ]),
             tokens: BTreeMap::new(),
             oidc_keys: vec![(KID.to_owned(), oidc)],
@@ -335,6 +348,7 @@ impl FakeGitHub {
             next_id: 1000,
             devices: BTreeMap::new(),
             refreshes: BTreeMap::new(),
+            renamed: BTreeMap::new(),
             jobs: Vec::new(),
             deleted: BTreeSet::new(),
             closed: BTreeSet::new(),
@@ -452,6 +466,24 @@ impl FakeGitHub {
             .find(|(code, _)| code == user_code)
             .unwrap_or_else(|| panic!("no device flow shows {user_code}"));
         device.1 = Some(login.to_owned());
+    }
+
+    /// The person signed in as `old` renames their GitHub account to `new`: their tokens and
+    /// sign in code now name `new`, and their user id stays.
+    pub fn rename(&self, old: &str, new: &str) {
+        let mut state = self.state.lock().unwrap();
+        let first = state
+            .renamed
+            .get(old)
+            .cloned()
+            .unwrap_or_else(|| old.to_owned());
+        state.renamed.insert(new.to_owned(), first);
+        let state = &mut *state;
+        for login in state.tokens.values_mut().chain(state.codes.values_mut()) {
+            if login == old {
+                new.clone_into(login);
+            }
+        }
     }
 
     /// Every user token `login` got through the device flow or a refresh expires, as GitHub's
@@ -1394,7 +1426,7 @@ fn answer(
             (200, json!({"access_token": token, "token_type": "bearer"}))
         }
         ("GET", ["user"]) => match state.tokens.get(token) {
-            Some(login) => (200, json!({"login": login})),
+            Some(login) => (200, json!({"login": login, "id": user_id(state, login)})),
             None => (401, json!({"message": "Bad credentials"})),
         },
         _ => (404, json!({"message": "Not Found"})),
@@ -1403,6 +1435,16 @@ fn answer(
 
 /// Whether `token` is the app's installation token on `repo`: only the app writes check runs
 /// and its own comments.
+/// The GitHub user id of `login`: a number from the login it first had, so a rename keeps it.
+fn user_id(state: &State, login: &str) -> u64 {
+    let first = state.renamed.get(login).map_or(login, String::as_str);
+    // FNV-1a, kept below 2^40 so it reads exactly as a JavaScript number.
+    let hash = first.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    hash >> 24
+}
+
 /// A new expiring user token for `login` with its refresh token, as GitHub answers it.
 fn user_token(state: &mut State, login: &str) -> Value {
     state.next_id += 1;

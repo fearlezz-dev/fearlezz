@@ -1,7 +1,8 @@
-//! The page's TypeScript types (`ee/app/src/proof.ts`) are generated from the proof model in
-//! `crates/fearlezz-proof`, so the page and the host read one shape. This fails when the file
-//! drifts from the model; `FEARLEZZ_WRITE_TYPES=1 cargo test --manifest-path ee/Cargo.toml
-//! --test types` writes it again.
+//! The page's TypeScript types are generated from the models the host reads: `ee/app/src/proof.ts`
+//! from the proof model in `crates/fearlezz-proof`, and `ee/app/src/track.ts` from the track
+//! model in `crates/fearlezz-track`, so the page and the host read one shape. This fails when a
+//! file drifts from its model; `FEARLEZZ_WRITE_TYPES=1 cargo test --manifest-path ee/Cargo.toml
+//! --test types` writes them again.
 
 use std::path::Path;
 
@@ -25,6 +26,7 @@ use fearlezz_proof::review::{
     Verdict as PictureVerdict, Viewer,
 };
 use fearlezz_proof::{Case, Check, Item, Pull, Ran, Red, Verdict};
+use fearlezz_track as track;
 use ts_rs::{Config, TS};
 
 /// Every type the page reads, each declared once, those it uses after it.
@@ -109,19 +111,54 @@ fn declarations() -> String {
     text
 }
 
-#[test]
-fn the_pages_types_are_the_proof_model() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/proof.ts");
-    let wanted = declarations();
+/// Every type of the track model the board page reads, each declared once.
+fn track_declarations() -> String {
+    let cfg = Config::new().with_large_int("number");
+    let decls = [
+        track::Session::decl(&cfg),
+        track::Standing::decl(&cfg),
+        track::Need::decl(&cfg),
+        track::SessionKey::decl(&cfg),
+        track::Agent::decl(&cfg),
+        track::Place::decl(&cfg),
+    ];
+    let mut text = String::from(
+        "// Generated from crates/fearlezz-track by ee/host-tests/tests/types.rs; do not edit.\n\
+         // FEARLEZZ_WRITE_TYPES=1 cargo test --manifest-path ee/Cargo.toml --test types\n",
+    );
+    for decl in decls {
+        text.push_str("\nexport ");
+        text.push_str(&decl);
+        text.push('\n');
+    }
+    text
+}
+
+/// Fails when the page's file `name` is not `wanted`, the declarations of `model`; writes it
+/// instead with `FEARLEZZ_WRITE_TYPES` set.
+fn written(name: &str, wanted: &str, model: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../app/src")
+        .join(name);
     if std::env::var_os("FEARLEZZ_WRITE_TYPES").is_some() {
-        std::fs::write(&path, &wanted).unwrap();
+        std::fs::write(&path, wanted).unwrap();
         return;
     }
     let found = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         found == wanted,
-        "{} drifted from the proof model; write it again with FEARLEZZ_WRITE_TYPES=1 cargo test \
+        "{} drifted from the {model}; write it again with FEARLEZZ_WRITE_TYPES=1 cargo test \
          --manifest-path ee/Cargo.toml --test types",
         path.display()
     );
+}
+
+#[test]
+fn the_pages_types_are_the_proof_model() {
+    written("proof.ts", &declarations(), "proof model");
+}
+
+#[test]
+fn the_board_pages_types_are_the_track_model() {
+    written("track.ts", &track_declarations(), "track model");
 }
