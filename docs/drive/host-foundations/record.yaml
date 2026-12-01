@@ -219,6 +219,10 @@ decided:
     what: >
       Sessions are private by default: they live in the person's own space and an organization
       sees one only when it is attached to a shared effort.
+  - id: titles-personal-only
+    what: >
+      Chat titles are sent only to the person's own space; an organization sees the effort's
+      title instead.
 
 open:
   - id: decay-defaults
@@ -226,8 +230,6 @@ open:
       Proposed, not yet confirmed: Recent lasts 30 days; a finished child fades from its own
       close date; the host suggests replaces and caused by and a person confirms. Five tiers
       (live, recent, log to 1 year, archive 1 to 3 years, core forever) per Fable's table.
-  - id: titles-leak-prompts
-    ask: Agent tools write chat titles from the first prompt; may titles be sent?
 
 evidence:
   - review: /tmp/claude-scratch/review/merged.yaml (82 findings, 10 reviewers, at c3eaa27)
