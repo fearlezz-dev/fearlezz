@@ -398,3 +398,120 @@ pub(crate) async fn ask_conflicts(env: &Env) -> worker::Result<()> {
     }
     Ok(())
 }
+
+/// How long the host goes without hearing where an attempt not completed stands before the
+/// schedule asks GitHub, and between two asks of one: a little under the schedule's ten
+/// minutes, so each run takes what went quiet since the one before.
+const UNHEARD_SECONDS: i64 = 540;
+
+/// How many attempts one run of the schedule asks GitHub about, least recently heard first, so
+/// a run's calls to GitHub stay bounded and none is passed over for long.
+const ATTEMPTS_PER_RUN: f64 = 5.0;
+
+/// Asks GitHub, as the app, where each attempt of a proof workflow stands that the host has not
+/// heard end for ten minutes, of the head of a work still open. GitHub does not resend a
+/// `workflow_run` delivery the host missed, and an attempt it never heard end keeps its head's
+/// review waiting. One waiting for a person to approve it is not asked about, since a person
+/// moves it, nor is one a newer attempt of its workflow run replaced, since that ended it. What
+/// GitHub says is kept as the webhook keeps it (`github::stands`), and when that ends the
+/// attempt the review is derived again. A failure is logged, and the attempt counts as heard
+/// all the same, so one GitHub keeps refusing never holds the others.
+pub(crate) async fn ask_attempts(env: &Env) -> worker::Result<()> {
+    #[derive(Deserialize)]
+    struct Unheard {
+        work: String,
+        repo: String,
+        repository: String,
+        workflow_run: f64,
+        run_attempt: f64,
+        status: String,
+    }
+    let db = env.d1("DB")?;
+    let now = now();
+    let unheard = db
+        .prepare(
+            "SELECT w.id AS work, a.repo, w.repository, a.workflow_run, a.run_attempt, a.status \
+             FROM attempts a JOIN works w ON w.repo = a.repo AND w.head = a.head \
+             WHERE a.status NOT IN ('completed', 'action_required') \
+             AND (a.heard IS NULL OR a.heard < ?1) AND w.gone IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM attempts n WHERE n.repo = a.repo \
+               AND n.workflow_run = a.workflow_run AND n.run_attempt > a.run_attempt) \
+             AND NOT EXISTS (SELECT 1 FROM pulls p \
+               WHERE p.repo = w.repo AND p.number = w.pull AND p.closed = 1) \
+             ORDER BY a.heard LIMIT ?2",
+        )
+        .bind(&[
+            ((now - UNHEARD_SECONDS) as f64).into(),
+            ATTEMPTS_PER_RUN.into(),
+        ])?
+        .all()
+        .await?
+        .results::<Unheard>()?;
+    if unheard.is_empty() {
+        return Ok(());
+    }
+    let config = Config::from(env)?;
+    // One installation token per repository for the whole run.
+    let mut tokens: Vec<(String, Option<String>)> = Vec::new();
+    for attempt in unheard {
+        let (run, number) = (attempt.workflow_run as u64, attempt.run_attempt as u32);
+        let asked = async {
+            let token = match tokens.iter().find(|(r, _)| *r == attempt.repository) {
+                Some((_, token)) => token.clone(),
+                None => {
+                    let token = github::installation_token(&config, &attempt.repository).await?;
+                    tokens.push((attempt.repository.clone(), token.clone()));
+                    token
+                }
+            };
+            // Without the app GitHub tells nothing: it is asked again once quiet again.
+            match token {
+                Some(token) => {
+                    github::attempt(&token, &config, &attempt.repository, run, number).await
+                }
+                None => Ok(attempt.status.clone()),
+            }
+        };
+        let status = match asked.await {
+            Ok(status) => status,
+            Err(error) => {
+                worker::console_error!(
+                    "attempt {number} of workflow run {run} of {} was not asked: {error}",
+                    attempt.repository
+                );
+                attempt.status.clone()
+            }
+        };
+        let kept = async {
+            let write = Write {
+                derive: if status == "completed" {
+                    Derive::Review
+                } else {
+                    Derive::No
+                },
+                statements: vec![Statement::new(
+                    "UPDATE attempts SET status = ?4, heard = ?5 \
+                     WHERE repo = ?1 AND workflow_run = ?2 AND run_attempt = ?3 \
+                     AND status != 'completed'",
+                    [
+                        attempt.repo.as_str().into(),
+                        attempt.workflow_run.into(),
+                        attempt.run_attempt.into(),
+                        status.into(),
+                        (now as f64).into(),
+                    ],
+                )],
+                event: None,
+            };
+            room::write(env, &attempt.work, &write).await
+        };
+        if let Err(error) = kept.await {
+            worker::console_error!(
+                "what GitHub said of attempt {number} of workflow run {run} of {} was not kept: \
+                 {error}",
+                attempt.repository
+            );
+        }
+    }
+    Ok(())
+}

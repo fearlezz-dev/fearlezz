@@ -813,8 +813,8 @@ fn a_planned_leg_that_never_opened_ends_with_its_attempt() {
         "{}",
         review.summary()
     );
-    // Another attempt ending leaves this one's legs to come.
-    let other = attempts(&[(1, 2), (2, 1)], &[]);
+    // Another workflow run's attempt ending leaves this one's legs to come.
+    let other = attempts(&[(2, 1)], &[]);
     assert_eq!(
         review::review("aaa", &one, &other, &[], &[], None).state,
         State::Running
@@ -838,6 +838,30 @@ fn nothing_is_lost_while_another_attempt_of_the_head_runs() {
     // With no run of the head at all, the head still waits for CI.
     let review = review::review("aaa", &[], &attempts(&[(1, 1)], &[(2, 1)]), &[], &[], None);
     assert_eq!(review.state, State::Ci);
+}
+
+/// An attempt GitHub never said completed has ended once a newer attempt of its workflow run
+/// is known, since GitHub runs a workflow again only once its attempt ended: an attempt that
+/// waited for a person to approve it is said only `requested`, and approving it runs the next
+/// attempt. While it is the newest, the head waits for CI.
+#[test]
+fn an_attempt_a_newer_one_of_its_workflow_run_replaced_has_ended() {
+    let review = review::review("aaa", &[], &attempts(&[], &[(1, 1)]), &[], &[], None);
+    assert_eq!(review.state, State::Ci, "{review:#?}");
+
+    let both = [
+        leg_run_of("r1", "linux", &["linux", "mac"], 1, 2),
+        leg_run_of("r2", "mac", &["linux", "mac"], 1, 2),
+    ];
+    let review = review::review(
+        "aaa",
+        &both,
+        &attempts(&[(1, 2)], &[(1, 1)]),
+        &[],
+        &[],
+        None,
+    );
+    assert_eq!(review.state, State::Approved, "{review:#?}");
 }
 
 /// Several legs that never reached the host are each named, with their jobs.

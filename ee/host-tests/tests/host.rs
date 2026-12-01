@@ -418,6 +418,14 @@ fn main() {
             a_cancelled_attempt_beside_a_queued_run_loses_nothing,
         ),
         (
+            "an_attempt_that_waited_for_approval_holds_nothing",
+            an_attempt_that_waited_for_approval_holds_nothing,
+        ),
+        (
+            "an_attempt_whose_end_was_never_heard_is_asked_about",
+            an_attempt_whose_end_was_never_heard_is_asked_about,
+        ),
+        (
             "a_proof_workflow_that_ends_without_a_run_cancels_the_review",
             a_proof_workflow_that_ends_without_a_run_cancels_the_review,
         ),
@@ -3532,11 +3540,11 @@ fn a_planned_leg_that_never_opens_ends_with_its_attempt() {
         "the macos leg is to come: {review:#}"
     );
 
-    // Another attempt of the workflow run ending, while this one runs, leaves it waiting.
+    // Another workflow run's attempt ending, while this one runs, leaves it waiting.
     send_run(&workflow_run(
         "completed",
-        1148,
-        2,
+        2148,
+        1,
         "review/unopened",
         &head,
     ));
@@ -3699,6 +3707,136 @@ fn a_cancelled_attempt_beside_a_queued_run_loses_nothing() {
     send_run(&workflow_run("completed", 2154, 1, branch, &head));
     let review = published(154);
     assert_eq!(review.get("state"), Some(&json!("approved")), "{review:#}");
+}
+
+/// An attempt that waits for a person to approve it holds the head waiting for CI, and ends
+/// once approving it runs the next attempt: GitHub says it only `requested` (the run already
+/// `completed` as `action_required`) and never sends a `completed` for it. Once the next
+/// attempt proves the head, nothing is left going.
+fn an_attempt_that_waited_for_approval_holds_nothing() {
+    // The host keeps attempts only of a workflow a run of the repository came from.
+    review_proven();
+    let head = commit("a159");
+    let branch = "review/approval";
+    webhook("pull_request", &pull_request("opened", 159, branch, &head));
+    let mut waits = workflow_run_ending(
+        PROOF_WORKFLOW,
+        "requested",
+        json!("action_required"),
+        (1159, 1),
+        branch,
+        &head,
+    );
+    waits["workflow_run"]["status"] = json!("completed");
+    send_run(&waits);
+    let review = published(159);
+    assert_eq!(review.get("state"), Some(&json!("ci")), "{review:#}");
+
+    let approved = Job::pull("owner/review", 159, branch)
+        .at(&head, 1159)
+        .again();
+    for (job, leg) in [
+        (approved.on("runner-linux"), "linux"),
+        (approved.on("runner-macos"), "macos"),
+    ] {
+        let job = job.leg(leg, &["linux", "macos"]);
+        let run = job.open(&["tests"]);
+        let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    send_run(&workflow_run("completed", 1159, 2, branch, &head));
+    let review = published(159);
+    assert_eq!(review.get("state"), Some(&json!("approved")), "{review:#}");
+}
+
+/// Takes attempt `attempt` of workflow run `run` of `owner/review` as last heard of long ago,
+/// before every other attempt, so the schedule asks about it first.
+fn unheard(run: u64, attempt: u32) {
+    world().worker.sql(&format!(
+        "UPDATE attempts SET heard = 1 WHERE repo = 'owner/review' \
+         AND workflow_run = {run} AND run_attempt = {attempt}"
+    ));
+}
+
+/// An attempt whose `completed` webhook never came holds its head's review only until the
+/// schedule asks GitHub: once the host has not heard of it for ten minutes, it asks where it
+/// stands and keeps what GitHub says. An attempt GitHub says waits for approval has not ended,
+/// so the head still waits for CI, and it is not asked about again: a person moves it.
+fn an_attempt_whose_end_was_never_heard_is_asked_about() {
+    review_proven();
+    let github = &world().github;
+    let branch = "review/unheard";
+    let head = commit("a160");
+    webhook("pull_request", &pull_request("opened", 160, branch, &head));
+    let job = Job::pull("owner/review", 160, branch).at(&head, 1160);
+    for (job, leg) in [
+        (job.on("runner-linux"), "linux"),
+        (job.on("runner-macos"), "macos"),
+    ] {
+        let job = job.leg(leg, &["linux", "macos"]);
+        let run = job.open(&["tests"]);
+        let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    // The attempt's `completed` delivery is lost.
+    send_run(&workflow_run("in_progress", 1160, 1, branch, &head));
+    let review = published(160);
+    assert_eq!(review["state"], "running", "{review:#}");
+
+    // An attempt just heard of is not asked about.
+    let asked = "/repos/owner/review/actions/runs/1160/attempts/1";
+    let sweep = Sweep::hold();
+    sweep.run();
+    assert_eq!(github.asked("GET", asked), 0, "heard of just now");
+
+    // Quiet for ten minutes, and GitHub says it still runs: nothing changes.
+    github.attempt(("owner/review", 1160, 1), "in_progress", None);
+    unheard(1160, 1);
+    sweep.run();
+    assert_eq!(github.asked("GET", asked), 1, "asked once quiet");
+    assert_eq!(
+        review_of(160)["state"],
+        "running",
+        "GitHub says it still runs"
+    );
+    sweep.run();
+    assert_eq!(github.asked("GET", asked), 1, "heard of again when asked");
+
+    // GitHub says it completed: the review is derived again.
+    github.attempt(("owner/review", 1160, 1), "completed", Some("success"));
+    unheard(1160, 1);
+    sweep.run();
+    let review = published(160);
+    assert_eq!(review["state"], "approved", "{review:#}");
+
+    // An attempt GitHub says waits for approval keeps its head waiting for CI.
+    let waiting = commit("a161");
+    webhook(
+        "pull_request",
+        &pull_request("opened", 161, "review/unheard-approval", &waiting),
+    );
+    send_run(&workflow_run(
+        "requested",
+        1161,
+        1,
+        "review/unheard-approval",
+        &waiting,
+    ));
+    github.attempt(
+        ("owner/review", 1161, 1),
+        "completed",
+        Some("action_required"),
+    );
+    unheard(1161, 1);
+    sweep.run();
+    let waits = "/repos/owner/review/actions/runs/1161/attempts/1";
+    assert_eq!(github.asked("GET", waits), 1, "asked once quiet");
+    let review = published(161);
+    assert_eq!(review["state"], "ci", "{review:#}");
+    // A person moves it, not GitHub: it is not asked about again.
+    unheard(1161, 1);
+    sweep.run();
+    assert_eq!(github.asked("GET", waits), 1, "waits for a person");
 }
 
 /// A head no run of reached the host waits for CI until a run of the repository's proof

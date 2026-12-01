@@ -357,6 +357,46 @@ pub async fn jobs(
         .collect())
 }
 
+/// Where an attempt of a workflow run stands as the host keeps it, from GitHub's `status` and
+/// `conclusion` of it: GitHub's status, except that an attempt waiting for a person to approve
+/// it, which GitHub says is `completed` as `action_required`, is `action_required`. It has not
+/// ended: approving it runs the next attempt, and until then the head waits for CI.
+pub(crate) fn stands<'a>(status: &'a str, conclusion: Option<&str>) -> &'a str {
+    match (status, conclusion) {
+        ("completed", Some("action_required")) => "action_required",
+        _ => status,
+    }
+}
+
+/// Where attempt `attempt` of workflow run `run` on `repo` stands (`stands`), asked as the app
+/// (Actions read); `completed` when GitHub knows no such attempt, since nothing more will come
+/// of it.
+pub(crate) async fn attempt(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    run: u64,
+    attempt: u32,
+) -> Result<String> {
+    let url = format!(
+        "{}/repos/{repo}/actions/runs/{run}/attempts/{attempt}",
+        config.github_api
+    );
+    let reply = call(Method::Get, &url, Some(token), None).await?;
+    match reply.status {
+        200 => Ok(stands(
+            reply.body["status"].as_str().unwrap_or_default(),
+            reply.body["conclusion"].as_str(),
+        )
+        .to_owned()),
+        404 => Ok("completed".to_owned()),
+        status => Err(worker::Error::RustError(format!(
+            "GitHub answered {status} for attempt {attempt} of workflow run {run}: {}",
+            reply.body["message"].as_str().unwrap_or_default()
+        ))),
+    }
+}
+
 /// What GitHub says of a pull request: whether it is open, and of merging it into its base.
 pub(crate) struct Pull {
     /// Whether it is open: false once it merged or closed.

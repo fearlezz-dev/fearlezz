@@ -45,7 +45,7 @@ use worker::{Env, Request, Response, Result, event};
 
 /// The host's schedule (`wrangler.toml`): closes the local runs that went silent and the works
 /// whose branch GitHub no longer has, and asks GitHub whether a pull request whose CI never came
-/// conflicts with its base.
+/// conflicts with its base and where each workflow attempt it never heard end stands.
 #[event(scheduled)]
 async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::ScheduleContext) {
     let closed = api::close_silent(&env);
@@ -61,6 +61,9 @@ async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::Sched
     }
     if let Err(error) = review::ask_conflicts(&env).await {
         worker::console_error!("quiet pull requests were not asked about: {error}");
+    }
+    if let Err(error) = review::ask_attempts(&env).await {
+        worker::console_error!("unheard workflow attempts were not asked about: {error}");
     }
 }
 
