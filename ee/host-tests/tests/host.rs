@@ -841,6 +841,18 @@ fn main() {
             "a_person_s_comment_quoting_the_marker_is_never_taken",
             reconcile::a_person_s_comment_quoting_the_marker_is_never_taken,
         ),
+        (
+            "a_work_closed_over_a_week_ago_is_observed_only_when_a_hint_names_it",
+            reconcile::a_work_closed_over_a_week_ago_is_observed_only_when_a_hint_names_it,
+        ),
+        (
+            "an_installation_given_back_sends_what_was_refused_meanwhile",
+            reconcile::an_installation_given_back_sends_what_was_refused_meanwhile,
+        ),
+        (
+            "observing_an_unchanged_pull_request_asks_with_its_etag",
+            reconcile::observing_an_unchanged_pull_request_asks_with_its_etag,
+        ),
     ];
     let mut trials: Vec<Trial> = tests
         .iter()

@@ -14,6 +14,11 @@
 //!   be installed on every repository of an owner), so its pull requests get no work and no check
 //!   run that would wait for CI forever. Its first proof makes the work itself.
 //! - `delete` of a branch, `workflow_job` and `workflow_run`: name the work of their branch.
+//! - `installation` (created, unsuspended, new permissions accepted) and
+//!   `installation_repositories` (added): the app may write where it could not, so what GitHub
+//!   refused on those repositories is owed again (`outbox::unblock`) and their works are due now.
+//!   An installation removed or suspended needs nothing: GitHub refuses the next write, which
+//!   blocks it with GitHub's reason.
 
 use serde::Deserialize;
 use worker::{D1Database, Env, Request, Response};
@@ -51,6 +56,29 @@ struct DeleteEvent {
     name: String,
     ref_type: String,
     repository: Repository,
+}
+
+#[derive(Deserialize)]
+struct InstallationEvent {
+    action: String,
+    installation: Installation,
+}
+
+#[derive(Deserialize)]
+struct Installation {
+    account: Account,
+}
+
+#[derive(Deserialize)]
+struct Account {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct InstallationRepositoriesEvent {
+    action: String,
+    #[serde(default)]
+    repositories_added: Vec<Repository>,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +130,25 @@ pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
         "workflow_job" => workflow_job(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "workflow_run" => workflow_run(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "delete" => delete(env, serde_json::from_slice(&body).map_err(bad)?).await?,
+        "installation" => {
+            let event: InstallationEvent = serde_json::from_slice(&body).map_err(bad)?;
+            let given = ["created", "unsuspend", "new_permissions_accepted"];
+            // The event may not list its repositories (an installation on all of them), so every
+            // repository of its account counts.
+            if given.contains(&event.action.as_str()) {
+                let owner = event.installation.account.login.to_lowercase();
+                installed(env, &format!("{}/%", literal(&owner))).await?;
+            }
+        }
+        "installation_repositories" => {
+            let event: InstallationRepositoriesEvent =
+                serde_json::from_slice(&body).map_err(bad)?;
+            if event.action == "added" {
+                for repository in &event.repositories_added {
+                    installed(env, &literal(&repository.full_name.to_lowercase())).await?;
+                }
+            }
+        }
         _ => {}
     }
     Ok(Response::empty()?.with_status(202))
@@ -144,6 +191,24 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
         Some(id) => reconcile::hint(env, &id).await,
         None => Ok(()),
     }
+}
+
+/// `name` as a `LIKE` pattern that matches only itself (`\` escapes).
+fn literal(name: &str) -> String {
+    name.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// The app may write to the repositories `repos` names again (a repository, or `owner/%` for
+/// every one of an account): what GitHub refused there is owed again, and each work it was for
+/// is due now.
+async fn installed(env: &Env, repos: &str) -> worker::Result<()> {
+    let db = env.d1("DB")?;
+    for work in crate::outbox::unblock(&db, repos).await? {
+        reconcile::hint(env, &work).await?;
+    }
+    Ok(())
 }
 
 /// Whether a CI run of `repo` ever reached the host: only then does it prove with Fearlezz.

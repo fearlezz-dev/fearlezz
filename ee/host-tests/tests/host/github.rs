@@ -17,7 +17,7 @@ use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier as _;
 use rsa::traits::PublicKeyParts as _;
 use serde_json::{Value, json};
-use sha2::Sha256;
+use sha2::{Digest as _, Sha256};
 
 /// The GitHub App's client id, which also names it in its JWTs.
 pub const CLIENT_ID: &str = "Iv1.fearlezz";
@@ -94,6 +94,10 @@ pub struct State {
     pub oidc_keys: Vec<(String, RsaPublicKey)>,
     /// Every request asked, as method and path, so a test can count what the host asks.
     pub asked: Vec<(String, String)>,
+    /// The GETs answered `304 Not Modified`, by path without its query: they cost no rate limit.
+    pub(crate) unchanged: Vec<String>,
+    /// The installations suspended, by repository, to give back when unsuspended.
+    pub(crate) suspended: BTreeMap<String, u64>,
     /// The login of each person token that asked, by the path it asked, so a test can count
     /// what the host asks for one person.
     pub asked_as: Vec<(String, String)>,
@@ -277,6 +281,8 @@ impl FakeGitHub {
                     // other's.
                     ("owner/lost".to_owned(), reviewed(false, 17)),
                     ("owner/refused".to_owned(), reviewed(false, 18)),
+                    // A repository whose installation is suspended, then given back.
+                    ("owner/suspended".to_owned(), reviewed(false, 20)),
                     // Showcase pictures: public with an admin who accepts weakenings, private with the
                     // app so they are served all the same, and private without it so they are not.
                     ("owner/showcase".to_owned(), reviewed(false, 13)),
@@ -318,6 +324,8 @@ impl FakeGitHub {
             tokens: BTreeMap::new(),
             oidc_keys: vec![(KID.to_owned(), oidc)],
             asked: Vec::new(),
+            unchanged: Vec::new(),
+            suspended: BTreeMap::new(),
             asked_as: Vec::new(),
             check_runs: Vec::new(),
             comments: Vec::new(),
@@ -369,6 +377,36 @@ impl FakeGitHub {
             .iter()
             .filter(|(m, p)| m == method && p == path)
             .count()
+    }
+
+    /// How many GETs of `path` GitHub answered `304 Not Modified`, as an `If-None-Match` asked.
+    pub(crate) fn unchanged(&self, path: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state.unchanged.iter().filter(|p| *p == path).count()
+    }
+
+    /// Suspends the app's installation on `repo`: GitHub refuses its tokens there until
+    /// `unsuspend`.
+    pub(crate) fn suspend(&self, repo: &str) {
+        let mut state = self.state.lock().unwrap();
+        let Some(kept) = state
+            .repos
+            .get_mut(repo)
+            .and_then(|r| r.installation.take())
+        else {
+            return;
+        };
+        state.suspended.insert(repo.to_owned(), kept);
+    }
+
+    /// Gives the app's installation on `repo` back, with the same id.
+    pub(crate) fn unsuspend(&self, repo: &str) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(id) = state.suspended.remove(repo)
+            && let Some(kept) = state.repos.get_mut(repo)
+        {
+            kept.installation = Some(id);
+        }
     }
 
     /// The check runs the app wrote on a repository for a commit, oldest first.
@@ -709,6 +747,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
     let path = parts.next().unwrap_or_default().to_owned();
     let mut length = 0;
     let mut auth = String::new();
+    let mut if_none_match = String::new();
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).unwrap();
@@ -720,6 +759,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         match name.to_ascii_lowercase().as_str() {
             "content-length" => length = value.trim().parse().unwrap(),
             "authorization" => value.trim().clone_into(&mut auth),
+            "if-none-match" => value.trim().clone_into(&mut if_none_match),
             _ => {}
         }
     }
@@ -788,12 +828,27 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         return;
     }
     let answer = answer.to_string();
+    // A GET answers with its body's ETag, and `304` with no body when the asker holds it.
+    let etag = (method == "GET" && status == 200)
+        .then(|| format!("\"{:x}\"", Sha256::digest(answer.as_bytes())));
     let mut stream = stream;
-    let _ = write!(
+    if let Some(etag) = etag.as_ref().filter(|e| **e == if_none_match) {
+        let bare = path.split_once('?').map_or(path.as_str(), |(p, _)| p);
+        state.lock().unwrap().unchanged.push(bare.to_owned());
+        write!(
+            stream,
+            "HTTP/1.1 304 X\r\nETag: {etag}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+        return;
+    }
+    let etag = etag.map(|e| format!("ETag: {e}\r\n")).unwrap_or_default();
+    write!(
         stream,
-        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{etag}Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
         answer.len()
-    );
+    )
+    .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
 }
 
 fn answer(

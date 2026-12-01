@@ -348,3 +348,129 @@ pub(crate) fn a_person_s_comment_quoting_the_marker_is_never_taken() {
         "{ours:?}"
     );
 }
+
+/// A closed work is observed daily for a week after it closed, then no more: the schedule
+/// leaves it alone. A webhook that names it (the pull request opened again, a push) wakes it.
+pub(crate) fn a_work_closed_over_a_week_ago_is_observed_only_when_a_hint_names_it() {
+    let github = &world().github;
+    let head = commit("a310");
+    let branch = "review/aged";
+    let job = Job::pull("owner/review", 310, branch).at(&head, 1310);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    published(310);
+    webhook("pull_request", &pull_request("closed", 310, branch, &head));
+    eventually(|| {
+        let closed = rows(
+            "SELECT 1 FROM pulls WHERE repo = 'owner/review' AND number = 310 AND closed != 0",
+        );
+        (!closed.is_empty()).then_some(()).ok_or("open".to_owned())
+    });
+
+    let closed_at = rows(
+        "SELECT closed_at FROM pulls WHERE repo = 'owner/review' AND number = 310 \
+         AND closed_at IS NOT NULL",
+    );
+    assert!(!closed_at.is_empty(), "observing keeps when it closed");
+
+    // A week and a day on, its last daily observing finds nothing more to watch.
+    let sweep = Sweep::hold();
+    world().worker.sql(
+        "UPDATE pulls SET closed_at = unixepoch() - 8 * 86400 \
+         WHERE repo = 'owner/review' AND number = 310",
+    );
+    overdue(&sweep, 310);
+    eventually(|| {
+        let left = rows(
+            "SELECT due FROM works WHERE repo = 'owner/review' AND pull = 310 AND due IS NULL",
+        );
+        (!left.is_empty())
+            .then_some(())
+            .ok_or("still due".to_owned())
+    });
+    let pull = "/repos/owner/review/pulls/310";
+    let asked = github.asked("GET", pull);
+    let answer = sweep.run();
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        github.asked("GET", pull),
+        asked,
+        "the schedule leaves it alone"
+    );
+    drop(sweep);
+
+    // Opened again: the webhook makes it due and its room observes it.
+    webhook(
+        "pull_request",
+        &pull_request("reopened", 310, branch, &head),
+    );
+    assert!(github.asked("GET", pull) > asked, "a hint wakes it");
+    let open = rows(
+        "SELECT 1 FROM pulls WHERE repo = 'owner/review' AND number = 310 AND closed = 0 \
+         AND closed_at IS NULL",
+    );
+    assert!(!open.is_empty(), "observed open again");
+}
+
+/// GitHub's installation webhooks are hints too: once the app's installation on a repository
+/// is back, what GitHub refused while it was suspended is sent again at once.
+pub(crate) fn an_installation_given_back_sends_what_was_refused_meanwhile() {
+    let github = &world().github;
+    let head = commit("a311");
+    let job = Job::pull("owner/suspended", 311, "suspended/work").at(&head, 1311);
+    let run = job.open(&["tests"]);
+    github.suspend("owner/suspended");
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let blocked = || {
+        rows(
+            "SELECT o.kind FROM outbox o JOIN works w ON w.id = o.work \
+             WHERE w.repo = 'owner/suspended' AND o.blocked IS NOT NULL",
+        )
+    };
+    eventually(|| {
+        let now = blocked();
+        (!now.is_empty())
+            .then_some(())
+            .ok_or("not blocked".to_owned())
+    });
+
+    github.unsuspend("owner/suspended");
+    let answer = webhook(
+        "installation",
+        &json!({
+            "action": "unsuspend",
+            "installation": {"id": 20, "account": {"login": "owner"}},
+        }),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    eventually(|| {
+        let runs = github.check_runs("owner/suspended", &head);
+        let done = runs.last().is_some_and(|r| r.state() == "success");
+        (done && blocked().is_empty())
+            .then_some(())
+            .ok_or(format!("{runs:?}"))
+    });
+}
+
+/// Observing an unchanged pull request costs no rate limit: the host asks with the ETag of
+/// GitHub's last answer, and GitHub answers `304 Not Modified`.
+pub(crate) fn observing_an_unchanged_pull_request_asks_with_its_etag() {
+    let github = &world().github;
+    let head = commit("a312");
+    let job = Job::pull("owner/review", 312, "review/etag").at(&head, 1312);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    published(312);
+    let pull = "/repos/owner/review/pulls/312";
+    let before = github.unchanged(pull);
+    let sweep = Sweep::hold();
+    overdue(&sweep, 312);
+    eventually(|| {
+        let now = github.unchanged(pull);
+        (now > before).then_some(()).ok_or(format!("{now}"))
+    });
+}

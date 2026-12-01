@@ -29,7 +29,8 @@ is installed on the repository it runs in. The app needs these repository permis
 | **Contents** read | the `delete` webhook, and asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
-`<APP_ORIGIN>/api/github/webhook` with the webhook secret.
+`<APP_ORIGIN>/api/github/webhook` with the webhook secret. GitHub also sends every app the
+**Installation** and **Installation repositories** events without a subscription.
 
 ### Protocol, version 2
 
@@ -431,8 +432,18 @@ webhook is only a hint: it makes the work it names due now, and the work's room 
 where it stands (`ee/host/src/reconcile.rs`). Each room also observes its work on its own
 cadence, half a minute after it moved doubling to ten minutes while its review waits on CI,
 hourly while its pull request is open, daily otherwise, so a delivery lost or late changes
-only how soon the host knows. The rooms' alarms observe; a cron trigger every 10 minutes only
-wakes a room whose observing is overdue.
+only how soon the host knows. A closed work (its pull request closed or its branch gone) is
+observed daily for a week after it closed, then, once it owes GitHub nothing (its check run
+and comment confirmed, or refused for good), only when a webhook names it again. The rooms' alarms observe; a cron
+trigger every 10 minutes only wakes a room whose observing is overdue. Each GET an observing
+makes asks with the ETag of GitHub's last answer to it (`If-None-Match`, kept in the isolate's
+memory), so an unchanged pull request, run list, attempt or job list is a `304` that costs no
+rate limit.
+
+- `installation` created, unsuspended or with new permissions accepted, and
+  `installation_repositories` added: what GitHub refused on the repositories it names is owed
+  again, and their works are due now. A removal or suspension needs nothing: the next write is
+  refused and blocked with GitHub's reason.
 
 - `pull_request` opened, synchronize or reopened: names its branch's work, made if new, and
   its room reads the pull request's head, so the check run says it waits for CI. Only in a repository a CI proof reached before:

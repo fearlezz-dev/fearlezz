@@ -496,6 +496,29 @@ async fn block(db: &D1Database, row: &Row, why: &str) -> worker::Result<()> {
     Ok(())
 }
 
+/// Every record blocked on the repositories `repos` names (a `LIKE` pattern of lowercase
+/// `owner/name`) is owed again, as the app's installation there changed: answers the works they
+/// are for.
+pub(crate) async fn unblock(db: &D1Database, repos: &str) -> worker::Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Unblocked {
+        work: String,
+    }
+    let works = db
+        .prepare(
+            "UPDATE outbox SET blocked = NULL, tries = 0, next_at = 0 \
+             WHERE repo LIKE ?1 ESCAPE '\\' AND blocked IS NOT NULL RETURNING work",
+        )
+        .bind(&[repos.into()])?
+        .all()
+        .await?
+        .results::<Unblocked>()?;
+    let mut works: Vec<String> = works.into_iter().map(|u| u.work).collect();
+    works.sort();
+    works.dedup();
+    Ok(works)
+}
+
 /// GitHub no longer holds the record the host wrote: the next send makes it again.
 async fn forget(db: &D1Database, row: &Row) -> worker::Result<()> {
     db.prepare(format!(

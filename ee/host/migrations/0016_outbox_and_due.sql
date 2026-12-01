@@ -49,6 +49,11 @@ ALTER TABLE pulls DROP COLUMN sent;
 ALTER TABLE pulls DROP COLUMN comment;
 ALTER TABLE pulls DROP COLUMN comment_body;
 
+-- When a pull request closed, as observing saw it: a closed work is observed daily for a week
+-- after, then only when a webhook names it. One closed before is as good as closed long ago.
+ALTER TABLE pulls ADD COLUMN closed_at REAL;
+UPDATE pulls SET closed_at = 0 WHERE closed != 0;
+
 -- When each work's room next observes it (`reconcile.rs`), reading its pull request, workflow
 -- runs, attempts and jobs again from GitHub, and the step its cadence is at: half a minute
 -- doubling to ten while its review waits on CI, an hour once it stands while its pull request

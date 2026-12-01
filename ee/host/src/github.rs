@@ -20,6 +20,10 @@ struct Reply {
     status: u16,
     body: Value,
     retry_after: Option<u64>,
+    /// The ETag of the body, to ask with again (`kept`).
+    etag: Option<String>,
+    /// How many bytes the body was as GitHub sent it.
+    size: usize,
 }
 
 /// What every call to GitHub carries: it gives up after 10 seconds, so a GitHub that hangs
@@ -34,7 +38,71 @@ async fn call(
     auth: Option<&str>,
     body: Option<&Value>,
 ) -> Result<Reply> {
+    send(method, url, auth, body, None).await
+}
+
+thread_local! {
+    /// GitHub's last answer to each GET `kept` made, by token and URL, with its ETag, kept in
+    /// memory only, and how many bytes the kept answers were as sent: asked again with
+    /// `If-None-Match`, an unchanged one is a `304`, which costs no rate limit. Past
+    /// `KEPT_BYTES` the isolate starts over, which also drops answers kept for tokens no longer
+    /// used.
+    static KEPT: std::cell::RefCell<(std::collections::HashMap<(String, String), (String, Value, usize)>, usize)> =
+        std::cell::RefCell::default();
+}
+
+/// How many bytes of GitHub's answers, as sent, an isolate keeps for `kept`.
+const KEPT_BYTES: usize = 4 * 1024 * 1024;
+
+/// `GET url` as the app with installation token `token`, asking with the ETag of the answer
+/// kept from before: an unchanged object comes back from memory, at no rate limit cost.
+async fn kept(url: &str, token: &str) -> Result<Reply> {
+    let key = (token.to_owned(), url.to_owned());
+    let held = KEPT.with(|kept| kept.borrow().0.get(&key).cloned());
+    let etag = held.as_ref().map(|(etag, _, _)| etag.as_str());
+    let reply = send(Method::Get, url, Some(token), None, etag).await?;
+    match (reply.status, held) {
+        (304, Some((etag, body, _))) => Ok(Reply {
+            status: 200,
+            body,
+            retry_after: None,
+            etag: Some(etag),
+            size: 0,
+        }),
+        (200, _) => {
+            if let Some(etag) = &reply.etag
+                && reply.size <= KEPT_BYTES / 8
+            {
+                KEPT.with(|kept| {
+                    let (answers, bytes) = &mut *kept.borrow_mut();
+                    if *bytes + reply.size > KEPT_BYTES {
+                        answers.clear();
+                        *bytes = 0;
+                    }
+                    *bytes += reply.size;
+                    let kept = (etag.clone(), reply.body.clone(), reply.size);
+                    if let Some((_, _, replaced)) = answers.insert(key, kept) {
+                        *bytes -= replaced;
+                    }
+                });
+            }
+            Ok(reply)
+        }
+        _ => Ok(reply),
+    }
+}
+
+async fn send(
+    method: Method,
+    url: &str,
+    auth: Option<&str>,
+    body: Option<&Value>,
+    if_none_match: Option<&str>,
+) -> Result<Reply> {
     let headers = Headers::new();
+    if let Some(etag) = if_none_match {
+        headers.set("If-None-Match", etag)?;
+    }
     headers.set("Accept", "application/json")?;
     headers.set("User-Agent", "fearlezz-host")?;
     headers.set("X-GitHub-Api-Version", "2022-11-28")?;
@@ -69,11 +137,15 @@ async fn call(
     {
         TOKENS.with(|tokens| tokens.borrow_mut().retain(|_, (token, _)| token != auth));
     }
-    let body = response.json().await.unwrap_or(Value::Null);
+    let etag = response.headers().get("ETag").ok().flatten();
+    let text = response.text().await.unwrap_or_default();
+    let body = serde_json::from_str(&text).unwrap_or(Value::Null);
     Ok(Reply {
         status,
         body,
         retry_after,
+        etag,
+        size: text.len(),
     })
 }
 
@@ -301,7 +373,7 @@ pub(crate) async fn branch_exists(
         config.github_api,
         path.join("/")
     );
-    let reply = call(Method::Get, &url, Some(token), None).await?;
+    let reply = kept(&url, token).await?;
     if reply.status != 200 {
         return Ok(None);
     }
@@ -588,8 +660,15 @@ pub(crate) async fn workflow_runs(
     branch: &str,
 ) -> Result<Vec<WorkflowRun>> {
     let branch: String = utf8_percent_encode(branch, BRANCH).to_string();
-    let path = format!("/repos/{repo}/actions/runs?branch={branch}&per_page=30");
-    let body = read(token, config, &path).await.map_err(|u| u.error)?;
+    let url = format!(
+        "{}/repos/{repo}/actions/runs?branch={branch}&per_page=30",
+        config.github_api
+    );
+    let reply = kept(&url, token).await?;
+    if reply.status != 200 {
+        return Err(Unwritten::of(&reply, &url).error);
+    }
+    let body = reply.body;
     Ok(body
         .get("workflow_runs")
         .and_then(Value::as_array)
@@ -637,7 +716,7 @@ pub async fn jobs(
         "{}/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100",
         config.github_api
     );
-    let reply = call(Method::Get, &url, Some(token), None).await?;
+    let reply = kept(&url, token).await?;
     if reply.status != 200 {
         return Err(worker::Error::RustError(format!(
             "GitHub answered {} for the jobs of workflow run {run}: {}",
@@ -692,7 +771,7 @@ pub(crate) async fn attempt(
         "{}/repos/{repo}/actions/runs/{run}/attempts/{attempt}",
         config.github_api
     );
-    let reply = call(Method::Get, &url, Some(token), None).await?;
+    let reply = kept(&url, token).await?;
     match reply.status {
         200 => Ok(stands(
             text(&reply.body, "/status").unwrap_or_default(),
@@ -737,7 +816,7 @@ pub(crate) async fn pull(
     number: u64,
 ) -> Result<Option<Pull>> {
     let url = format!("{}/repos/{repo}/pulls/{number}", config.github_api);
-    let reply = call(Method::Get, &url, Some(token), None).await?;
+    let reply = kept(&url, token).await?;
     match reply.status {
         200 => {
             let body = &reply.body;

@@ -10,8 +10,9 @@
 //!
 //! When it is due next (`schedule`): half a minute after it last moved, doubling to ten minutes
 //! while its review waits on CI or a run still runs, or its pull request has no head the host
-//! knows yet; an hour once the review stands while its pull request is open; a day otherwise.
-//! A webhook is only a hint (`hint`): it makes its work due now and wakes its room, whose alarm
+//! knows yet; an hour once the review stands while its pull request is open; a day otherwise,
+//! but a closed work (its pull request closed or its branch gone) that owes GitHub nothing (each
+//! record confirmed, or refused for good) is left alone a week after it closed. A webhook is only a hint (`hint`): it makes its work due now and wakes its room, whose alarm
 //! observes it, so a webhook lost or late changes only how soon the host knows. Hints that come
 //! while the room observes fold into one more observing. A CI run opening makes its work due
 //! now too.
@@ -39,6 +40,9 @@ const FIRST_STEP: f64 = 30.0;
 const LONGEST_STEP: f64 = 600.0;
 const HOURLY: f64 = 3600.0;
 const DAILY: f64 = 86_400.0;
+
+/// How long a closed work is still observed, daily, after it closed: a week, in seconds.
+const CLOSED_WATCH: f64 = 7.0 * DAILY;
 
 /// How long a local run may stay silent before it is closed as cancelled, in seconds.
 pub(crate) const SILENT_SECONDS: f64 = 3600.0;
@@ -238,12 +242,13 @@ fn pull(
     let moved = closed != (watched.closed != 0.0);
     if moved {
         statements.push(Statement::new(
-            "INSERT INTO pulls (repo, number, closed) VALUES (?1, ?2, ?3) \
-             ON CONFLICT (repo, number) DO UPDATE SET closed = excluded.closed",
+            "INSERT INTO pulls (repo, number, closed, closed_at) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (repo, number) DO UPDATE SET closed = excluded.closed, closed_at = excluded.closed_at",
             [
                 watched.repo.as_str().into(),
                 (number as f64).into(),
                 f64::from(u8::from(closed)).into(),
+                if closed { asked.into() } else { Value::Null },
             ],
         ));
     }
@@ -640,6 +645,8 @@ pub(crate) async fn schedule(
         due: Option<f64>,
         due_step: Option<f64>,
         closed: f64,
+        closed_at: Option<f64>,
+        owed: f64,
         running: f64,
         silent_at: Option<f64>,
     }
@@ -648,6 +655,9 @@ pub(crate) async fn schedule(
             "SELECT head, pull, review, due, due_step, \
              (COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) \
                OR gone IS NOT NULL) AS closed, \
+             COALESCE((SELECT closed_at FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), gone) AS closed_at, \
+             EXISTS (SELECT 1 FROM outbox WHERE work = works.id AND blocked IS NULL AND desired != '' \
+               AND (sent_hash IS NULL OR sent_hash != desired_hash)) AS owed, \
              EXISTS (SELECT 1 FROM runs WHERE work = works.id AND state = 'running') AS running, \
              (SELECT MIN(touched) FROM runs WHERE work = works.id AND state = 'running' \
                AND json_extract(source, '$.kind') = 'local') AS silent_at \
@@ -676,6 +686,10 @@ pub(crate) async fn schedule(
     // watch. One whose pull request GitHub has not yet told its head of is watched as one
     // waiting on CI, so a first observing that failed is tried again soon.
     let open = standing.closed == 0.0;
+    // Nothing it still owes GitHub: every record confirmed, or refused for good. A week after
+    // it closed no CI job of it still runs (GitHub stops one within days), so a review still
+    // waiting on CI then waits on nothing, as one whose pull request closed before CI ran does.
+    let settled = standing.owed == 0.0;
     let due = if standing.head.is_none() && standing.pull.is_none() {
         silent
     } else if (waits_on_ci || standing.head.is_none()) && open {
@@ -683,6 +697,14 @@ pub(crate) async fn schedule(
         Some(now + step)
     } else if standing.pull.is_some() && open {
         Some(now + HOURLY)
+    } else if !open
+        && settled
+        && standing
+            .closed_at
+            .is_some_and(|at| at + CLOSED_WATCH <= now)
+    {
+        // Closed a week ago, its review final and GitHub told: only a hint wakes it again.
+        None
     } else {
         Some(now + DAILY)
     };
