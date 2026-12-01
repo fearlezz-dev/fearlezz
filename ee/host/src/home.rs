@@ -12,6 +12,11 @@
 //! Closed works (a pull request closed or merged, a branch deleted) are left out: nothing waits
 //! on them any more. Only a work with a pull request waits for a person: a look or an accept
 //! holds a merge, and a branch without one (a spike) has none to hold.
+//!
+//! A load asks GitHub only who may read and what role a person has, all at once and only where
+//! the word kept is older than `GITHUB_SECONDS`; each repository's default branch is what the
+//! schedule stored (`repository::mains`), so the page never waits for GitHub one repository
+//! after another.
 
 use std::collections::HashMap;
 
@@ -19,14 +24,34 @@ use fearlezz_proof::events::{Home, Listed, Standing, Watched};
 use fearlezz_proof::review::Role;
 use futures_util::future::join_all;
 use serde::Deserialize;
+use serde_json::json;
 use worker::{Env, Headers, Request, Response};
 
 use crate::access::{self, Asking, Person, Viewer};
-use crate::repository::{self, Owned};
+use crate::repository::{self, Owned, Works};
 use crate::{Answer, Config, Refusal, pages, session};
 
 /// How many repositories the home page considers, newest activity first.
 const REPOSITORIES: u32 = 200;
+/// How many of the most recently active works the repositories are found among.
+const RECENT: u32 = 2_000;
+/// The repositories of the `RECENT` works most recently active (`works_by_active` serves it), at
+/// most `REPOSITORIES`, newest activity first. A repository whose newest work is older than all
+/// of those is quiet, and not on the home page.
+const REPOSITORIES_QUERY: &str = "SELECT repo FROM \
+     (SELECT repo, active FROM works ORDER BY active DESC LIMIT ?1) \
+     GROUP BY repo ORDER BY MAX(COALESCE(active, 0)) DESC LIMIT ?2";
+/// What a person's word is on each of the candidates: the primary key (login, repo) serves it,
+/// and the candidates bound it.
+const READABLE_QUERY: &str = "SELECT repo, reads, checked FROM readable \
+     WHERE login = ?1 AND repo IN (SELECT value FROM json_each(?2))";
+
+/// Every query the home page reads besides the listings', for the plans the tests check
+/// (`test_hooks::plans`).
+#[cfg(feature = "test-hooks")]
+pub(crate) fn queries() -> Vec<String> {
+    vec![REPOSITORIES_QUERY.to_owned(), READABLE_QUERY.to_owned()]
+}
 /// How many repositories a person reads the home page shows at most, newest activity first.
 const SHOWN: usize = 24;
 /// How many repositories a load asks GitHub about to find new ones: those with no word, then
@@ -35,9 +60,23 @@ const FINDS: usize = 6;
 /// How old a word that a person did not read a repository may be before it is asked again.
 const STALE: f64 = 3_600.0;
 
-/// The home page: the app, for anyone.
-pub(crate) async fn page(env: &Env, config: &Config) -> Answer {
-    pages::app(env, config, &Headers::new()).await
+/// The home page: the app, for anyone, with what it shows inline: the person's home, or that
+/// nobody is signed in. When the home cannot be read, the page asks for it itself (`data`).
+/// While a word on what the person reads is older than `GITHUB_SECONDS`, the page waits for
+/// those access questions, as `data` would.
+pub(crate) async fn page(req: &Request, env: &Env, config: &Config) -> Answer {
+    let shown = match session::read(req, env).await {
+        Ok(Some(person)) => home(env, config, &person)
+            .await
+            .ok()
+            .map(|home| json!({"kind": "home", "home": home})),
+        Ok(None) => Some(json!({"kind": "signed-out"})),
+        Err(_) => None,
+    };
+    match shown {
+        Some(shown) => pages::app_with(env, config, &shown).await,
+        None => pages::app(env, config, &Headers::new()).await,
+    }
 }
 
 /// What the home page shows the person whose session the request holds; `401` without one.
@@ -98,8 +137,11 @@ async fn readable(
 ) -> Result<Vec<String>, Refusal> {
     let kept: HashMap<String, (bool, f64)> = env
         .d1("DB")?
-        .prepare("SELECT repo, reads, checked FROM readable WHERE login = ?1")
-        .bind(&[person.login.to_lowercase().into()])?
+        .prepare(READABLE_QUERY)
+        .bind(&[
+            person.login.to_lowercase().into(),
+            serde_json::to_string(&candidates)?.into(),
+        ])?
         .all()
         .await?
         .results::<Remembered>()?
@@ -148,10 +190,8 @@ async fn readable(
 async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refusal> {
     let db = env.d1("DB")?;
     let repos = db
-        .prepare(
-            "SELECT repo FROM works GROUP BY repo ORDER BY MAX(COALESCE(active, 0)) DESC LIMIT ?1",
-        )
-        .bind(&[REPOSITORIES.into()])?
+        .prepare(REPOSITORIES_QUERY)
+        .bind(&[RECENT.into(), REPOSITORIES.into()])?
         .all()
         .await?
         .results::<RepoRow>()?;
@@ -168,25 +208,24 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         mine: Vec::new(),
         repositories: Vec::new(),
     };
-    for repo in repos {
-        let works = repository::owned(&db, &repo).await?;
-        let main = access::showcase_branch(env, config, &repo)
-            .await
-            .ok()
-            .flatten();
-        let open: Vec<Owned> = works
-            .into_iter()
-            .filter(|h| !h.listed.work.closed)
-            .collect();
-        let asks = |l: &Listed| l.pictures > 0 || l.notes > 0 || l.weakened;
-        // Their role is asked only of a repository where something waits.
+    let mains = repository::mains(&db, &repos).await?;
+    let asks = |l: &Listed| l.pictures > 0 || l.notes > 0 || l.weakened;
+    // Every repository at once: its open works, and the person's role where something waits.
+    let read = join_all(repos.iter().map(async |repo| {
+        let open = repository::owned(&db, repo, Works::Open).await?;
         let role = if open.iter().any(|h| asks(&h.listed)) {
-            access::role(env, config, person, &repo)
+            access::role(env, config, person, repo)
                 .await
                 .unwrap_or(Role::Less)
         } else {
             Role::Less
         };
+        Ok::<_, Refusal>((repo, open, role))
+    }))
+    .await;
+    for read in read {
+        let (repo, open, role) = read?;
+        let main = mains.get(repo.as_str());
         let mut watched = Watched {
             repository: open
                 .first()
@@ -197,7 +236,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
             active: open.first().map_or(0.0, |h| h.listed.active),
         };
         for Owned { listed, author } in open {
-            if main.as_deref() == Some(listed.work.branch.as_str()) {
+            if main.map(String::as_str) == Some(listed.work.branch.as_str()) {
                 watched.main = Some(listed);
                 continue;
             }

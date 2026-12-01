@@ -55,6 +55,27 @@ describe("headline", () => {
     expect(headline(run([passed("lint")]), r, writer)).toMatchObject({ tone: "look", word: "Waits for an admin" });
   });
 
+  test("a run that passed while CI has not opened a run of the head pushed since waits for CI", () => {
+    const pushed = review("ci", { head: "77aa11bbbb" });
+    expect(headline(run([passed("lint")]), pushed, writer)).toEqual({
+      tone: "run",
+      icon: "spinner",
+      word: "Waits for CI",
+      detail: "No CI run of 77aa11b yet",
+      title: "write: ci",
+    });
+  });
+
+  test("a leg that passed while another still runs is still proving", () => {
+    expect(headline(run([passed("lint")]), review("running"), writer)).toEqual({
+      tone: "run",
+      icon: "spinner",
+      word: "Proving",
+      detail: "Another CI job still runs",
+      title: "write: running",
+    });
+  });
+
   test("a local run is unproven and waits for no one", () => {
     const local = run([passed("lint")], { source: { kind: "local", login: "claude" } });
     expect(headline(local, review("waits", { pictures: [waiting] }), writer)).toMatchObject({

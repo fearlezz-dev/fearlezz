@@ -10,7 +10,8 @@ import { Group, RepoName, Rows, StateIcon } from "./Rows";
 import { Icon, type IconName } from "./icons";
 import { TopBar } from "./Shell";
 import { type Status, connect } from "./live";
-import type { Listed, ListedStanding } from "./proof";
+import { inlined } from "./inline";
+import type { Listed, ListedStanding, Listing } from "./proof";
 import { HealthTab } from "./HealthTab";
 import { Looks } from "./LooksTab";
 import { type GroupKind, ListingFeed, type Tab, type Works, sections, tabOf } from "./repository";
@@ -45,6 +46,10 @@ export function RepositoryPage(props: { repository: string }) {
   const [list, setList] = createStore<{ state?: Works }>({});
   const [now, setNow] = createSignal(Date.now() / 1000);
   const tick = setInterval(() => setNow(Date.now() / 1000), 30_000);
+  // The listing the host put in the page draws it at once; the live connection follows.
+  const first = inlined<Listing>();
+  const drawn = first?.kind === "snapshot" ? new ListingFeed().take(first) : undefined;
+  if (drawn) setList("state", drawn);
   const stop = connect(
     location.pathname,
     () => new ListingFeed(),

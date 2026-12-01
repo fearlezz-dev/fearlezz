@@ -121,6 +121,24 @@ fn world() -> &'static World {
                 world.worker.log()
             );
         }
+        // Stores the repositories the app is installed on, as the schedule does every ten
+        // minutes, so pages know each one's default branch from the first test.
+        let answer = request_to(
+            &world.worker.url,
+            "GET",
+            "/__scheduled?cron=*/10+*+*+*+*",
+            &[],
+            None,
+        );
+        if answer.status != 200 {
+            world.worker.stop();
+            panic!(
+                "the first schedule answered {}: {}\nwrangler dev said:\n{}",
+                answer.status,
+                answer.text(),
+                world.worker.log()
+            );
+        }
         world
     })
 }
@@ -640,6 +658,30 @@ fn main() {
         (
             "the_home_page_finds_a_persons_repositories_a_few_at_a_time",
             home::the_home_page_finds_a_persons_repositories_a_few_at_a_time,
+        ),
+        (
+            "a_home_page_load_asks_github_nothing_while_its_word_is_fresh",
+            home::a_home_page_load_asks_github_nothing_while_its_word_is_fresh,
+        ),
+        (
+            "the_default_branch_follows_the_apps_installations",
+            home::the_default_branch_follows_the_apps_installations,
+        ),
+        (
+            "listing_queries_are_bounded_and_indexed",
+            home::listing_queries_are_bounded_and_indexed,
+        ),
+        (
+            "a_listed_work_stands_where_its_review_says",
+            repository::a_listed_work_stands_where_its_review_says,
+        ),
+        (
+            "the_repository_page_draws_with_its_listing_inline",
+            repository::the_repository_page_draws_with_its_listing_inline,
+        ),
+        (
+            "the_home_page_draws_with_its_data_inline",
+            home::the_home_page_draws_with_its_data_inline,
         ),
         (
             "the_landing_page_shows_the_showcase_repository_to_anyone",

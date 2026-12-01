@@ -166,18 +166,32 @@ them broken. The blob upload that completes a look sends it as a `finished` even
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the
-other works), and has three tabs, named by the page's hash:
+other works), and has three tabs, named by the page's hash. No page waits for GitHub to learn the
+default branch: the schedule lists the app's installations and their repositories every ten
+minutes (`GET /app/installations`, then each installation's `GET /installation/repositories`,
+every installation at once, a suspended one listing nothing) and stores each repository's
+default branch in `repositories`, dropping one GitHub no longer lists, so a repository the app
+was removed from loses it within ten minutes; a listing GitHub fails changes nothing, and pages
+take a row older than thirty minutes as not installed, so a refresh that keeps failing fails
+closed. Showcase media read the same rows. The page
+holds its listing inline (a `<script type="application/json" id="data">` block, `<`, `>` and `&`
+escaped), so it draws before its live connection opens.
 
 - **Works** (no hash): a strip of how many open works stand where, then every other work grouped
   by what it asks of a person: waits for a look, failing (failed, stopped, or a merge conflict),
   running, passed (or no run yet), and closed, folded. Newest
   activity first in each group (when the work last changed: `works.active`, set by every write
-  that bumps its `seq`). A row shows its branch, its pull request's number and title when a run
-  named one, where its newest run stands (and whether it is a local run, unproven, with who ran
-  it), and what waits on it: pictures of its head without a verdict, open notes, and a weakening
-  to accept. A head whose review says it conflicts with its base (`State::Conflict`) reads
-  "merge conflict with `<base>`" (`events::Standing::Conflict`, the base in `conflict`) whatever
-  its newest run said, since no CI proves it until a push; the review is the one source, so the
+  that bumps its `seq`), at most 200. A row shows its branch, its pull request's number and
+  title when a run named one, where it stands, and what waits on it: pictures of its head
+  without a verdict, open notes, and a weakening to accept. Where it stands is where the stored
+  review of its head says (`Listed::worded`), the same review the work page shows, so the home
+  page, the repository page and the work page never disagree: no CI run of a new head yet reads
+  "waits for CI" and a leg still running "running" (both `Standing::Running`), a weakening that
+  waits for an accept waits for a person, a note asking for change reads "needs change"
+  (`Standing::Failed`), and a head that conflicts with its base (`State::Conflict`) reads "merge
+  conflict with `<base>`" (`events::Standing::Conflict`, the base in `conflict`), since no CI
+  proves it until a push. A work whose newest run is a local run (unproven, with who ran it),
+  which never moves the review, or one with no review yet, stands where its newest run does. The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and
@@ -230,8 +244,12 @@ repository is shown only on a word as fresh as every page takes (five minutes), 
 asks again about those they read whose word is older; finding new ones is spread out: each load
 asks about six more at most, those with no word first (newest activity first), then the oldest
 of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
-no word. Their role is asked only where something waits.
-It is read once, not live.
+no word. Their role is asked only where something waits. Those are the only questions a load
+asks GitHub, all at once, and none while every word is fresh: each repository's default branch
+is what the schedule stored, and the repositories are found among the 2000 most recently active
+works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
+`GET /api/v2/home` again; while a word is older than five minutes, that page waits for those
+access questions as the API did. It is read once, not live.
 
 **Pictures.** The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a

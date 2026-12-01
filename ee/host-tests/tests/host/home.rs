@@ -289,3 +289,143 @@ pub(crate) fn the_home_page_finds_a_persons_repositories_a_few_at_a_time() {
         "a repository it knows of is not asked again so soon"
     );
 }
+
+/// A home page load asks GitHub nothing while the person's word on what they read is fresh:
+/// each repository's default branch is what the schedule stored, never a question per load, so
+/// the page does not wait for GitHub one repository after another.
+pub(crate) fn a_home_page_load_asks_github_nothing_while_its_word_is_fresh() {
+    Job::push("owner/quick", "main")
+        .at(&commit("q001"), 9701)
+        .open(&["tests"]);
+    let quick = sign_in("quick-code", "/");
+    // Being on the repository's page gives the host GitHub's word that they read it.
+    let page = live("/owner/quick", &[("Cookie", &quick)]);
+    assert_eq!(page.status, 200, "{}", page.text());
+    home_once(&quick, |home| lists(home, "owner/quick"));
+    // Whatever the host kept of GitHub's word on the default branch is gone, as five minutes
+    // after it asked.
+    world()
+        .worker
+        .sql("DELETE FROM cache WHERE key LIKE 'showcase:%'");
+
+    let github = &world().github;
+    let before = github.asked_about("owner/quick");
+    let loaded = home(&quick);
+    let listing = live("/owner/quick", &[("Cookie", &quick)]);
+    assert_eq!(listing.status, 200, "{}", listing.text());
+    assert_eq!(
+        github.asked_about("owner/quick") - before,
+        0,
+        "a load asks GitHub nothing about a repository whose word is fresh"
+    );
+    let quick = loaded["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["repository"] == "owner/quick")
+        .unwrap_or_else(|| panic!("owner/quick is not listed: {loaded:#}"));
+    assert_eq!(quick["main"]["work"]["branch"], "main", "{quick:#}");
+    assert_eq!(
+        listing.json()["main"],
+        "main",
+        "the repository page names the stored default branch"
+    );
+}
+
+/// The default branch a page shows apart is what the app's installations say: once the app is
+/// removed from a repository or its installation is suspended, the next schedule forgets it,
+/// and the others stay.
+pub(crate) fn the_default_branch_follows_the_apps_installations() {
+    for (repo, run) in [("owner/leaving", 9702), ("owner/paused", 9703)] {
+        Job::push(repo, "main")
+            .at(&commit(&format!("v{run}")), run)
+            .open(&["tests"]);
+    }
+    let listing = live("/owner/leaving", &[]);
+    assert_eq!(listing.status, 200, "{}", listing.text());
+    assert_eq!(
+        listing.json()["main"],
+        "main",
+        "the default branch while the app is installed"
+    );
+
+    world().github.uninstall("owner/leaving");
+    world().github.suspend("owner/paused");
+    let sweep = Sweep::hold();
+    // Ten minutes pass, so the schedule lists the installations again.
+    world()
+        .worker
+        .sql("UPDATE repositories SET seen = seen - 600");
+    let answer = sweep.run();
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let listing = live("/owner/leaving", &[]);
+    assert_eq!(listing.status, 200, "{}", listing.text());
+    let listing = listing.json();
+    assert!(listing.get("main").is_none(), "{listing:#}");
+    let paused = live("/owner/paused", &[]).json();
+    assert!(paused.get("main").is_none(), "{paused:#}");
+    Job::push("owner/quick", "main")
+        .at(&commit("v9704"), 9704)
+        .open(&["tests"]);
+    let quick = sign_in("quick-code", "/");
+    let kept = live("/owner/quick", &[("Cookie", &quick)]);
+    assert_eq!(kept.status, 200, "{}", kept.text());
+    let kept = kept.json();
+    assert_eq!(kept["main"], "main", "other installations stay: {kept:#}");
+}
+
+/// Every query a listing or the home page reads is bounded and served by an index: no plan
+/// scans a whole table, and each reads at most a limit or the rows its keys name.
+pub(crate) fn listing_queries_are_bounded_and_indexed() {
+    let answer = get("/__test/plans", &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let plans = answer.json();
+    let plans = plans.as_array().unwrap();
+    assert_ne!(plans.len(), 0, "the host names the queries it reads");
+    for plan in plans {
+        let query = plan["query"].as_str().unwrap();
+        let steps: Vec<&str> = plan["plan"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for step in &steps {
+            let whole = step.starts_with("SCAN ")
+                && !step.contains("INDEX")
+                && !step.contains("VIRTUAL TABLE")
+                && !step.contains("SUBQUERY")
+                && !step.starts_with("SCAN (subquery");
+            assert!(!whole, "{query}\nscans a whole table: {steps:#?}");
+        }
+        let keyed = query.contains("json_each") || query.contains("w.id = ?1");
+        assert!(
+            query.contains("LIMIT ?") || keyed,
+            "{query}\nhas no limit: {steps:#?}"
+        );
+    }
+}
+
+/// The home page holds what it shows inline: the person's home, or that nobody is signed in.
+pub(crate) fn the_home_page_draws_with_its_data_inline() {
+    let anyone = get("/", &[]);
+    assert_eq!(anyone.status, 200, "{}", anyone.text());
+    assert!(
+        anyone.text().contains(
+            r#"<script type="application/json" id="data">{"kind":"signed-out"}</script>"#
+        ),
+        "{}",
+        anyone.text()
+    );
+    let reader = sign_in("reader-code", "/");
+    let page = get("/", &[("Cookie", &reader)]);
+    assert_eq!(page.status, 200, "{}", page.text());
+    let text = page.text();
+    let (_, data) = text
+        .split_once(r#"<script type="application/json" id="data">"#)
+        .unwrap_or_else(|| panic!("no data in the page: {text}"));
+    let (data, _) = data.split_once("</script>").unwrap();
+    let data: Value = serde_json::from_str(data).unwrap();
+    assert_eq!(data["kind"], "home", "{data:#}");
+    assert_eq!(data["home"]["login"], "reader", "{data:#}");
+}

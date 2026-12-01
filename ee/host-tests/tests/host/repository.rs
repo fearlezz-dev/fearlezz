@@ -438,3 +438,73 @@ pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
     let page = live("/owner/listing/pull/406", &[("Cookie", &reader)]);
     assert_eq!(page.json()["work"]["closed"], true, "{}", page.text());
 }
+
+/// A listed work stands where the stored review of its head says, as its own page does: a push
+/// no CI has opened a run of yet waits for CI, though the newest run, of the head before, passed.
+pub(crate) fn a_listed_work_stands_where_its_review_says() {
+    let head = commit("l406");
+    let answer = webhook(
+        "pull_request",
+        &listing_pull("opened", 406, "list/standing", &head),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let job = Job::pull("owner/listing", 406, "list/standing").at(&head, 406);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let reader = sign_in("reader-code", "/");
+    eventually(|| {
+        let all = listing(&reader);
+        let pull = listed(&all, "/owner/listing/pull/406").clone();
+        (pull["standing"] == "passed")
+            .then_some(())
+            .ok_or(format!("{pull:#}"))
+    });
+
+    let next = commit("l407");
+    let answer = webhook(
+        "pull_request",
+        &listing_pull("synchronize", 406, "list/standing", &next),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    // The webhook's work ends after its answer.
+    let pull = eventually(|| {
+        let all = listing(&reader);
+        let pull = listed(&all, "/owner/listing/pull/406").clone();
+        (pull["word"] == "waits for CI")
+            .then_some(pull.clone())
+            .ok_or(format!("{pull:#}"))
+    });
+    assert_eq!(pull["standing"], "running", "{pull:#}");
+    assert_eq!(pull["latest"]["state"], "done", "{pull:#}");
+    assert_eq!(pull["latest"]["head"], head.as_str(), "{pull:#}");
+}
+
+/// The repository page holds its listing inline, so it draws without asking the host again; a
+/// pull request's title is anyone's words, so nothing in it ends the block or opens a tag.
+pub(crate) fn the_repository_page_draws_with_its_listing_inline() {
+    let head = commit("l408");
+    Job::pull("owner/listing", 408, "list/inline")
+        .at(&head, 408)
+        .open(&["tests"]);
+    let mut reopened = listing_pull("reopened", 408, "list/inline", &head);
+    reopened["pull_request"]["title"] = json!("</script><b id=x>&");
+    let answer = webhook("pull_request", &reopened);
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let reader = sign_in("reader-code", "/");
+    // The webhook's work ends after its answer.
+    let page = eventually(|| {
+        let page = navigate("/owner/listing", &[("Cookie", &reader)]);
+        let text = page.text();
+        text.contains("id=x").then_some(text.clone()).ok_or(text)
+    });
+    assert!(
+        page.contains(r#"<script type="application/json" id="data">{"kind":"snapshot""#),
+        "{page}"
+    );
+    assert!(!page.contains("<b id=x>"), "{page}");
+    assert!(
+        page.contains(r"\u003c/script\u003e\u003cb id=x\u003e\u0026"),
+        "{page}"
+    );
+}
