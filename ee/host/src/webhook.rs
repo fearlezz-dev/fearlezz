@@ -14,11 +14,12 @@
 //!   be installed on every repository of an owner), so its pull requests get no work and no check
 //!   run that would wait for CI forever. Its first proof makes the work itself.
 //! - `delete` of a branch, `workflow_job` and `workflow_run`: name the work of their branch.
-//! - `installation` (created, unsuspended, new permissions accepted) and
-//!   `installation_repositories` (added): the app may write where it could not, so what GitHub
-//!   refused on those repositories is owed again (`outbox::unblock`) and their works are due now.
-//!   An installation removed or suspended needs nothing: GitHub refuses the next write, which
-//!   blocks it with GitHub's reason.
+//! - `installation` and `installation_repositories`, of any action: the stored repositories and
+//!   their default branches are listed again at once (`repository::store`). When created,
+//!   unsuspended, new permissions accepted or repositories added, the app may also write where
+//!   it could not, so what GitHub refused on those repositories is owed again
+//!   (`outbox::unblock`) and their works are due now. An installation removed or suspended needs
+//!   nothing more: GitHub refuses the next write, which blocks it with GitHub's reason.
 
 use serde::Deserialize;
 use worker::{D1Database, Env, Request, Response};
@@ -139,6 +140,7 @@ pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
                 let owner = event.installation.account.login.to_lowercase();
                 installed(env, &format!("{}/%", literal(&owner))).await?;
             }
+            listed(env, config).await;
         }
         "installation_repositories" => {
             let event: InstallationRepositoriesEvent =
@@ -148,6 +150,7 @@ pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
                     installed(env, &literal(&repository.full_name.to_lowercase())).await?;
                 }
             }
+            listed(env, config).await;
         }
         _ => {}
     }
@@ -198,6 +201,14 @@ fn literal(name: &str) -> String {
     name.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+/// Lists the app's installations again for an installation webhook. A listing GitHub fails is
+/// logged, not refused: the schedule lists them again within ten minutes.
+async fn listed(env: &Env, config: &Config) {
+    if let Err(error) = crate::repository::store(env, config).await {
+        worker::console_error!("the installed repositories were not listed again: {error}");
+    }
 }
 
 /// The app may write to the repositories `repos` names again (a repository, or `owner/%` for

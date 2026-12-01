@@ -237,36 +237,40 @@ const STORED_SECONDS: i64 = 540;
 /// default branch without asking GitHub. A listing GitHub fails changes nothing, and the next
 /// run lists again; one younger than `STORED_SECONDS` is not listed again.
 pub(crate) async fn refresh(env: &Env, config: &Config) -> worker::Result<()> {
-    let db = env.d1("DB")?;
-    let newest: Option<f64> = db
+    let newest: Option<f64> = env
+        .d1("DB")?
         .prepare("SELECT MAX(seen) AS newest FROM repositories")
         .first(Some("newest"))
         .await?;
     if newest.is_some_and(|at| at > (now() - STORED_SECONDS) as f64) {
         return Ok(());
     }
+    store(env, config).await
+}
+
+/// Lists the app's installations now and stores what they say, however fresh the stored list
+/// is: an installation webhook runs it, so an install or a removal shows at once.
+pub(crate) async fn store(env: &Env, config: &Config) -> worker::Result<()> {
+    let db = env.d1("DB")?;
     let installed = github::installed(config).await?;
     let seen = now() as f64;
-    let mut statements = installed
-        .iter()
-        .map(|i| {
+    // One batch is one transaction: the list is replaced whole, so a repository GitHub no
+    // longer lists goes even when it was stored within the same second.
+    let mut statements = vec![db.prepare("DELETE FROM repositories")];
+    for i in &installed {
+        statements.push(
             db.prepare(
-                "INSERT INTO repositories (repo, installation, default_branch, seen) VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT (repo) DO UPDATE SET installation = excluded.installation, \
-                 default_branch = excluded.default_branch, seen = excluded.seen",
+                "INSERT INTO repositories (repo, installation, default_branch, seen) \
+                 VALUES (?1, ?2, ?3, ?4)",
             )
             .bind(&[
                 i.repo.as_str().into(),
                 (i.installation as f64).into(),
                 i.default_branch.as_str().into(),
                 seen.into(),
-            ])
-        })
-        .collect::<worker::Result<Vec<_>>>()?;
-    statements.push(
-        db.prepare("DELETE FROM repositories WHERE seen < ?1")
-            .bind(&[seen.into()])?,
-    );
+            ])?,
+        );
+    }
     db.batch(statements).await?;
     Ok(())
 }

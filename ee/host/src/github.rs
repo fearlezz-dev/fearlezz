@@ -288,8 +288,9 @@ async fn repositories(config: &Config, jwt: &str, installation: u64) -> Result<V
         config.github_api
     );
     let reply = call(Method::Post, &url, Some(jwt), Some(&json!({}))).await?;
-    // Removed or suspended since it was listed: nothing of it is installed any more.
-    if matches!(reply.status, 403 | 404) {
+    // Removed or suspended since it was listed: nothing of it is installed any more. A `403`
+    // that asks to wait is a rate limit, which fails the listing so nothing stored is dropped.
+    if reply.status == 404 || (reply.status == 403 && reply.retry_after.is_none()) {
         return Ok(Vec::new());
     }
     let Some(token) = reply.body["token"].as_str() else {
@@ -396,7 +397,8 @@ thread_local! {
 }
 
 /// A token of the app's installation on a repository, to ask GitHub as the app; None when the
-/// app is not installed there. A token is kept for most of its hour.
+/// app is not installed there or its installation is suspended (GitHub refuses the token with
+/// `403`). A token is kept for most of its hour.
 pub async fn installation_token(config: &Config, repo: &str) -> Result<Option<String>> {
     let now = now();
     let kept = TOKENS.with(|tokens| {
@@ -425,6 +427,8 @@ pub async fn installation_token(config: &Config, repo: &str) -> Result<Option<St
             });
             Ok(Some(token.to_owned()))
         }
+        // A suspended installation; a `403` that asks to wait is a rate limit, an error.
+        None if reply.status == 403 && reply.retry_after.is_none() => Ok(None),
         None => Err(worker::Error::RustError(format!(
             "GitHub answered {} for an installation token",
             reply.status

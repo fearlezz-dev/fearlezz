@@ -374,6 +374,35 @@ pub(crate) fn the_default_branch_follows_the_apps_installations() {
     assert_eq!(kept["main"], "main", "other installations stay: {kept:#}");
 }
 
+/// GitHub's installation webhooks are hints for the stored repositories too: once the app is
+/// removed from a repository, its webhook makes the host list the installations again at once,
+/// without waiting for the schedule.
+pub(crate) fn an_installation_webhook_lists_the_installations_at_once() {
+    Job::push("owner/removed", "main")
+        .at(&commit("v9705"), 9705)
+        .open(&["tests"]);
+    let listing = live("/owner/removed", &[]);
+    assert_eq!(listing.status, 200, "{}", listing.text());
+    assert_eq!(listing.json()["main"], "main", "while the app is installed");
+
+    world().github.uninstall("owner/removed");
+    let answer = webhook(
+        "installation_repositories",
+        &json!({
+            "action": "removed",
+            "installation": {"id": 20, "account": {"login": "owner"}},
+            "repositories_added": [],
+            "repositories_removed": [{"full_name": "owner/removed"}],
+        }),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let listing = live("/owner/removed", &[]).json();
+    assert!(
+        listing.get("main").is_none(),
+        "the removal shows without the schedule: {listing:#}"
+    );
+}
+
 /// Every query a listing or the home page reads is bounded and served by an index: no plan
 /// scans a whole table, and each reads at most a limit or the rows its keys name.
 pub(crate) fn listing_queries_are_bounded_and_indexed() {

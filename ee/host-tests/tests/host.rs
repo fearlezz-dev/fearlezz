@@ -670,6 +670,10 @@ fn main() {
             home::the_default_branch_follows_the_apps_installations,
         ),
         (
+            "an_installation_webhook_lists_the_installations_at_once",
+            home::an_installation_webhook_lists_the_installations_at_once,
+        ),
+        (
             "listing_queries_are_bounded_and_indexed",
             home::listing_queries_are_bounded_and_indexed,
         ),

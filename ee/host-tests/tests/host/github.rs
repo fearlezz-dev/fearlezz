@@ -96,8 +96,6 @@ pub struct State {
     pub asked: Vec<(String, String)>,
     /// The GETs answered `304 Not Modified`, by path without its query: they cost no rate limit.
     pub(crate) unchanged: Vec<String>,
-    /// The installations suspended, by repository, to give back when unsuspended.
-    pub(crate) suspended: BTreeMap<String, u64>,
     /// The login of each person token that asked, by the path it asked, so a test can count
     /// what the host asks for one person.
     pub asked_as: Vec<(String, String)>,
@@ -295,6 +293,8 @@ impl FakeGitHub {
                     ("owner/leaving".to_owned(), repo(false, Some(33), &[])),
                     // Its installation is suspended while the tests run.
                     ("owner/paused".to_owned(), repo(false, Some(34), &[])),
+                    // The app is removed from it while the tests run, and its webhook says so.
+                    ("owner/removed".to_owned(), repo(false, Some(35), &[])),
                     // The local run tests: each CLI test signs in as a login of its own.
                     (
                         "owner/local".to_owned(),
@@ -325,7 +325,6 @@ impl FakeGitHub {
             oidc_keys: vec![(KID.to_owned(), oidc)],
             asked: Vec::new(),
             unchanged: Vec::new(),
-            suspended: BTreeMap::new(),
             asked_as: Vec::new(),
             check_runs: Vec::new(),
             comments: Vec::new(),
@@ -385,27 +384,11 @@ impl FakeGitHub {
         state.unchanged.iter().filter(|p| *p == path).count()
     }
 
-    /// Suspends the app's installation on `repo`: GitHub refuses its tokens there until
-    /// `unsuspend`.
-    pub(crate) fn suspend(&self, repo: &str) {
-        let mut state = self.state.lock().unwrap();
-        let Some(kept) = state
-            .repos
-            .get_mut(repo)
-            .and_then(|r| r.installation.take())
-        else {
-            return;
-        };
-        state.suspended.insert(repo.to_owned(), kept);
-    }
-
-    /// Gives the app's installation on `repo` back, with the same id.
+    /// Gives the app's suspended installation on `repo` back.
     pub(crate) fn unsuspend(&self, repo: &str) {
         let mut state = self.state.lock().unwrap();
-        if let Some(id) = state.suspended.remove(repo)
-            && let Some(kept) = state.repos.get_mut(repo)
-        {
-            kept.installation = Some(id);
+        if let Some(id) = state.repos[repo].installation {
+            state.suspended.remove(&id);
         }
     }
 
@@ -637,7 +620,8 @@ impl FakeGitHub {
         state.repos.get_mut(repo).unwrap().installation = None;
     }
 
-    /// The app's installation on `repo` is suspended.
+    /// The app's installation on `repo` is suspended: GitHub lists it as suspended and refuses
+    /// its tokens until `unsuspend`.
     pub(crate) fn suspend(&self, repo: &str) {
         let mut state = self.state.lock().unwrap();
         let id = state.repos[repo].installation.unwrap();

@@ -440,10 +440,12 @@ makes asks with the ETag of GitHub's last answer to it (`If-None-Match`, kept in
 memory), so an unchanged pull request, run list, attempt or job list is a `304` that costs no
 rate limit.
 
-- `installation` created, unsuspended or with new permissions accepted, and
-  `installation_repositories` added: what GitHub refused on the repositories it names is owed
-  again, and their works are due now. A removal or suspension needs nothing: the next write is
-  refused and blocked with GitHub's reason.
+- `installation` and `installation_repositories`, of any action: the repositories the app is
+  installed on and their default branches are listed again at once, so an install or a
+  removal shows without waiting for the schedule. When created, unsuspended, with new
+  permissions accepted, or with repositories added, what GitHub refused on the repositories it
+  names is also owed again, and their works are due now. A removal or suspension needs nothing
+  more: GitHub refuses the next token, and the write is blocked with its reason.
 
 - `pull_request` opened, synchronize or reopened: names its branch's work, made if new, and
   its room reads the pull request's head, so the check run says it waits for CI. Only in a repository a CI proof reached before:
@@ -513,7 +515,7 @@ deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
 keeps the attempts of proof workflows the **Workflow run** event names, and
 `0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges. The deploy also applies the
-watchdog schedule (`[triggers]` in `wrangler.toml`), and `0016_outbox_and_due.sql`, which moves
+watchdog schedule (`[triggers]` in `wrangler.toml`), and `0017_outbox_and_due.sql`, which moves
 the records the app wrote into the outbox and makes every work due once. After that, every push to `main` whose proof passes
 deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
 environment `production`, whose secret `OP_DEPLOY_TOKEN` is a 1Password service account that

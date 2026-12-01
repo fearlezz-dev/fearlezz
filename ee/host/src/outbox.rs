@@ -288,7 +288,7 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
             block(
                 &db,
                 row,
-                "the Fearlezz app is not installed on the repository",
+                "the Fearlezz app is not installed on the repository, or its installation is suspended",
             )
             .await?;
             continue;
