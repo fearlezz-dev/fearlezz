@@ -281,6 +281,9 @@ slices:
     status: todo
 
 next: >
+  When slices 1 and 2 hand back, send that agent two follow ups: installation webhooks as hints
+  so installs show at once (PR 123 stores default branches from the 10 minute job), and the
+  flaky test an_attempt_whose_end_was_never_heard_is_asked_about, rewritten with its loop.
   Wave 1 in parallel, each its own worktree and PR: slices 1 and 2 (outbox and reconcile, stacked
   on PR 122), slice 3 (fast pages, one standing), and the throwaway DO SQLite spike. Then ask
   decay-defaults before slice 7; plan slice 4 from the spike result.
