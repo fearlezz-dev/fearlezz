@@ -298,7 +298,12 @@ accept, a push to the pull request) derives it again in the work's room, after t
 before it; when it changed, open pages get it live. GitHub gets it as the check run and the
 comment right after, from the room's alarm, which never runs twice at once and publishes the
 review last stored, so runs that open at once still make one comment and one check run, GitHub
-ends with the newest review, and a GitHub that hangs or fails never fails or holds a write.
+ends with the newest review, and a GitHub that hangs or fails never fails or holds a write. A
+publish GitHub did not answer, failed or limited stays owed, with the comment a run's first word
+asked for: the alarm tries it again after 4 seconds, doubling each time up to 5 minutes, for
+about a day, and a write that moves the review meanwhile owes its newer one instead. One that
+fails the same way every time (the app no longer installed, or GitHub answering `400`, `404`,
+`410` or `422`) is only logged, and the next write publishes again.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is

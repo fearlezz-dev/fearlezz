@@ -9,7 +9,8 @@
 //! Nothing a write runs waits for GitHub. A write that can move the review asks the room's
 //! alarm to publish it, right after: the alarm never runs twice at once and reads the review
 //! last stored, so the pull request gets one check run and one comment and always the newest
-//! review, and a GitHub that hangs or fails only delays it.
+//! review, and a GitHub that hangs or fails only delays it: a publish that failed stays owed and
+//! the alarm tries it again, a little later each time, until a write owes a newer one.
 //!
 //! A page stays open only while its viewer may still see it, the rule every page follows
 //! (`access::sees`, GitHub's word cached 5 minutes): before each event the room asks the cache
@@ -76,13 +77,27 @@ const ACCESS_ENDED: &str = "Your access to this page ended; sign in again to see
 /// The review publish the room's alarm owes GitHub, kept in its storage.
 const PUBLISH: &str = "publish";
 
-/// A publish the alarm owes: the work's newest review, and whether a CI run opened since the
-/// last one, which creates the pull request's comment when it has none.
+/// A publish the alarm owes: the work's newest review, whether a CI run opened since the
+/// last one, which creates the pull request's comment when it has none, and how many times
+/// GitHub failed it.
 #[derive(Serialize, Deserialize)]
 struct Publish {
     work: String,
     first_run: bool,
+    #[serde(default)]
+    failed: u32,
 }
+
+/// The wait before trying a publish GitHub failed `failed` times again: four seconds after the
+/// first failure, doubled each time, at most the five minutes the alarm asks GitHub about access at.
+fn retry_after(failed: u32) -> Duration {
+    let seconds = 2u64.saturating_mul(1 << failed.min(16));
+    Duration::from_secs(seconds.min(GITHUB_SECONDS as u64))
+}
+
+/// How many times a publish is tried before it is dropped: about a day at five minutes each.
+/// A write that moves the review owes it again.
+const PUBLISH_TRIES: u32 = 300;
 
 /// The room's own state, owned, so a write the room runs holds it.
 fn own(state: &State) -> State {
@@ -93,6 +108,16 @@ fn own(state: &State) -> State {
 /// Has the room's alarm run now, before the 5 minute one it may have set.
 async fn alarm_now(state: &State) -> Result<()> {
     state.storage().set_alarm(Duration::ZERO).await
+}
+
+/// Has the room's alarm run within `wait`, keeping one already set sooner.
+async fn alarm_within(state: &State, wait: Duration) -> Result<()> {
+    let storage = state.storage();
+    let at = js_sys::Date::now() + wait.as_millis() as f64;
+    match storage.get_alarm().await? {
+        Some(set) if (set as f64) <= at => Ok(()),
+        _ => storage.set_alarm(wait).await,
+    }
 }
 
 /// The pages open in a room, owned, so a write the room runs holds them.
@@ -286,7 +311,16 @@ async fn owe(state: &State, work: String, first_run: bool) -> Result<()> {
     let storage = state.storage();
     let owed = storage.get::<Publish>(PUBLISH).await?;
     let first_run = first_run || owed.is_some_and(|p| p.first_run);
-    storage.put(PUBLISH, Publish { work, first_run }).await?;
+    storage
+        .put(
+            PUBLISH,
+            Publish {
+                work,
+                first_run,
+                failed: 0,
+            },
+        )
+        .await?;
     alarm_now(state).await
 }
 
@@ -299,13 +333,31 @@ pub struct WorkRoom {
 impl WorkRoom {
     /// Makes sure the alarm that asks again about people's access is set.
     async fn watch(&self) -> Result<()> {
+        alarm_within(&self.state, Duration::from_secs(GITHUB_SECONDS as u64)).await
+    }
+
+    /// Owes again a publish GitHub failed, unless a write meanwhile owes a newer one, which
+    /// keeps the comment this one would have created; tried again a little later each time.
+    async fn owe_again(&self, publish: Publish) -> Result<()> {
         let storage = self.state.storage();
-        if storage.get_alarm().await?.is_none() {
-            storage
-                .set_alarm(Duration::from_secs(GITHUB_SECONDS as u64))
-                .await?;
+        if let Some(newer) = storage.get::<Publish>(PUBLISH).await? {
+            if publish.first_run && !newer.first_run {
+                let first_run = true;
+                storage.put(PUBLISH, Publish { first_run, ..newer }).await?;
+            }
+            return Ok(());
         }
-        Ok(())
+        let failed = publish.failed + 1;
+        if failed >= PUBLISH_TRIES {
+            worker::console_error!(
+                "the review of work {} did not reach GitHub in {failed} tries; the next write \
+                 publishes it",
+                publish.work
+            );
+            return Ok(());
+        }
+        storage.put(PUBLISH, Publish { failed, ..publish }).await?;
+        alarm_within(&self.state, retry_after(failed)).await
     }
 
     /// What a page gets first: the work's snapshot or the repository's listing, as JSON; none
@@ -434,7 +486,22 @@ impl DurableObject for WorkRoom {
         if let Some(publish) = storage.get::<Publish>(PUBLISH).await? {
             // Taken before it runs: a write meanwhile owes the next one, with its newer review.
             storage.delete(PUBLISH).await?;
-            review::publish(&self.env, &publish.work, publish.first_run).await;
+            if let Err(failed) = review::publish(&self.env, &publish.work, publish.first_run).await
+            {
+                let again = if failed.passing {
+                    "; it is tried again"
+                } else {
+                    "; the next write publishes it"
+                };
+                worker::console_error!(
+                    "the review of work {} did not reach GitHub: {}{again}",
+                    publish.work,
+                    failed.error
+                );
+                if failed.passing {
+                    self.owe_again(publish).await?;
+                }
+            }
         }
         let pages = Pages::of(&self.state, &self.env);
         pages.admitted(Asking::GitHub).await;

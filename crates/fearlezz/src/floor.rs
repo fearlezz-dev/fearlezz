@@ -267,7 +267,8 @@ fn check_weakenings(
 }
 
 /// How the head's check reports findings less than the base's: not at all, read another way,
-/// without a lints table's levels, or only on changed lines.
+/// without a lints table's levels, only on changed lines, or at a lower level (or none) where
+/// the check gives every finding one, as a secret scan's `level = "gate"` does.
 fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
     let mut found = Vec::new();
     match (&b.findings, &h.findings) {
@@ -291,6 +292,21 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
             }
             if bf.on == Scope::Everywhere && hf.on == Scope::Changed {
                 found.push("its findings count only on changed lines".into());
+            }
+            match (bf.level, hf.level) {
+                (Some(was), Some(now)) if now < was => found.push(Change::Lowered {
+                    how: "its findings level goes".into(),
+                    from: was.name().into(),
+                    to: now.name().into(),
+                }),
+                (Some(was), None) => found.push(
+                    format!(
+                        "its findings no longer all get one level (was {})",
+                        was.name()
+                    )
+                    .into(),
+                ),
+                _ => {}
             }
         }
         (None, _) => {}

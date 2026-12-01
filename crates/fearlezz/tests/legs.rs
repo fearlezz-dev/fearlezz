@@ -308,6 +308,35 @@ fn the_gate_fails_when_a_leg_failed() {
     assert!(text.contains("| tests on mac | failed |"), "{text}");
 }
 
+#[test]
+fn the_gate_fails_when_a_check_could_not_run_in_its_leg() {
+    // A screen this machine never has: its leg cannot run the check, so it fails, and the
+    // bundle it uploads must hold the gate too.
+    let screen = if cfg!(target_os = "macos") {
+        "linux"
+    } else {
+        "ios"
+    };
+    let repo = repo_with(&format!(
+        "[platform.anywhere]\nruns-on = \"ubuntu-latest\"\ndefault = true\n\n\
+         [check.unit]\nrun = \"true\"\nstage = \"working\"\n\n\
+         [check.app-look]\nrun = \"true\"\nstage = \"look\"\nneeds = [\"{screen}\"]\n"
+    ));
+    let out = run_leg(&repo, "anywhere", &[], &[]);
+    assert!(!out.ok, "{}", out.stdout);
+    let (out, text, proof) = gate(&repo, &[], &[]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(text.contains("**Not proven**"), "{text}");
+    assert!(text.contains("check `app-look` could not run"), "{text}");
+    let look = proof["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "app-look")
+        .unwrap_or_else(|| panic!("{proof}"));
+    assert!(look["failure"].is_object(), "{proof}");
+}
+
 // Red before green over the legs
 
 /// `tests` runs on linux and passes whatever its test files say, like a test only another OS

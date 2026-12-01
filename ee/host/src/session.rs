@@ -152,9 +152,14 @@ fn callback_url(config: &Config) -> String {
     format!("{}/callback", config.app_origin)
 }
 
-/// Only a path on this host, so sign in cannot send anyone elsewhere.
+/// Only a path on this host, so sign in cannot send anyone elsewhere: printable ASCII with no
+/// space, since browsers drop tabs and line breaks from a URL (`/<tab>/evil.example` would
+/// become `//evil.example`, another site), and no backslash, which they read as a slash. A
+/// path the host sends here comes percent encoded, so it passes whole.
 fn is_local(next: &str) -> bool {
-    next.starts_with('/') && !next.starts_with("//") && !next.contains('\\')
+    next.starts_with('/')
+        && !next.starts_with("//")
+        && next.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
 }
 
 fn set_cookie(name: &str, value: &str, max_age: i64) -> String {

@@ -294,23 +294,50 @@ pub async fn permission(
     })
 }
 
+/// Why GitHub did not take a write: what it answered, when it answered, and the error.
+pub(crate) struct Unwritten {
+    pub(crate) status: Option<u16>,
+    pub(crate) error: worker::Error,
+}
+
+impl Unwritten {
+    /// Whether the same write may go through later: GitHub did not answer, failed itself or
+    /// limited the rate. A request it refused (`400`, `404`, `410`, `422`: the repository or
+    /// record is gone, or the write is wrong) fails the same way every time.
+    pub(crate) fn passing(&self) -> bool {
+        !matches!(self.status, Some(400 | 404 | 410 | 422))
+    }
+}
+
 /// Writes as the app with an installation token: creates (POST to `path`) or updates (PATCH)
 /// one of its records on `repo`, answering the record's id.
-pub async fn write(
+pub(crate) async fn write(
     token: &str,
     config: &Config,
     method: Method,
     path: &str,
     body: &Value,
-) -> Result<u64> {
+) -> std::result::Result<u64, Unwritten> {
     let url = format!("{}{path}", config.github_api);
-    let reply = call(method, &url, Some(token), Some(body)).await?;
+    let reply = call(method, &url, Some(token), Some(body))
+        .await
+        .map_err(|error| Unwritten {
+            status: None,
+            error,
+        })?;
     match (reply.status, reply.body["id"].as_u64()) {
         (200 | 201, Some(id)) => Ok(id),
-        (status, _) => Err(worker::Error::RustError(format!(
-            "GitHub answered {status} to {path}: {}",
-            reply.body["message"].as_str().unwrap_or_default()
-        ))),
+        (status, _) => Err(Unwritten {
+            status: Some(status),
+            error: worker::Error::RustError(format!(
+                "GitHub answered {status} to {path}: {}",
+                reply
+                    .body
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            )),
+        }),
     }
 }
 

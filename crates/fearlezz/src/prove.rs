@@ -322,7 +322,6 @@ pub(crate) fn run(
         last: stage == final_stage,
     };
     let (leg, targets, left_out) = take_on(ctx, &before, ids, mode, out.as_ref())?;
-    let proven_here = left_out.is_empty();
     let floor = if mode.floor() {
         floor::Floor::read(&ctx.config, &wt, &ctx.bases)?
     } else {
@@ -345,7 +344,8 @@ pub(crate) fn run(
     };
     report.proof.checks.extend(left_out);
     if targets.is_empty() {
-        return nothing_to_run(ctx, &before, mode, report, &floor).map(|s| proven_here && s);
+        let report_ok = report.proof.to_fix() == 0;
+        return nothing_to_run(ctx, &before, mode, report, &floor).map(|s| report_ok && s);
     }
     // A run of named checks judges red before green with what the others showed before.
     let shown_before = !mode.whole
@@ -373,7 +373,11 @@ pub(crate) fn run(
         run.report.add(check, stages.name(check.stage), &one);
         came.push((*check, one));
     }
-    let passed = run.end(&came)?;
+    run.end(&came)?;
+    // The proof is the one judge of whether the run proved what it took on: each failed
+    // check, one that could not run where it must, unstable ones, those left out and red
+    // before green are its blockers. What the change weakens is the floor's, below.
+    let proven = run.report.proof.to_fix() == 0;
     let Run {
         mut wt,
         journal,
@@ -403,7 +407,7 @@ pub(crate) fn run(
         mode.next(&after, floor_holds)
     };
     println!("next: {next}");
-    Ok(proven_here && passed && mode.settled(&after, floor_holds))
+    Ok(proven && mode.settled(&after, floor_holds))
 }
 
 impl Run<'_> {
@@ -512,9 +516,8 @@ impl Run<'_> {
 
     /// Says what the checks came to beyond their own lines (unstable ones, failures, failed
     /// and flaky tests, findings, the counts) and completes the proof with the looks, the
-    /// preview and red before green. Whether every check passed and red before green holds
-    /// nothing.
-    fn end(&mut self, came: &[(&Check, Came)]) -> Result<bool> {
+    /// preview and red before green. The proof then holds every blocker.
+    fn end(&mut self, came: &[(&Check, Came)]) -> Result<()> {
         let ctx = self.ctx;
         let proof = &mut self.report.proof;
         let (mut failures, mut green, mut unstable) = (Vec::new(), Vec::new(), Vec::new());
@@ -563,8 +566,9 @@ impl Run<'_> {
         // In CI, and at the final stage of a journal so the agent learns it before CI. It
         // marks each run, so `fearlezz` and the hooks hold the work to the same verdict. A
         // leg never blocks on it: the gate judges it over every leg.
-        let red_blocks = self.mode.last
-            && red_before_green(ctx, &self.wt, &green, &self.stage, proof, self.shown_before)?;
+        if self.mode.last {
+            red_before_green(ctx, &self.wt, &green, &self.stage, proof, self.shown_before)?;
+        }
         let not_run = if skipped > 0 {
             format!(", {skipped} not run")
         } else {
@@ -577,7 +581,7 @@ impl Run<'_> {
             failures.len() + cannot,
             self.started.elapsed().as_secs_f64()
         );
-        Ok(failures.is_empty() && cannot == 0 && !red_blocks)
+        Ok(())
     }
 }
 
@@ -737,9 +741,9 @@ fn nothing_to_run(
 
 /// Runs each green check that reads changed test files on the base commit with those files,
 /// notes what each showed in the proof and marks each run with it, then judges them together
-/// ([`proof::Proof::judge_red`]) and prints one line per check. True when the change is a fix
-/// no check shows: its tests pass on the base or could not run there, since what cannot be
-/// decided is not proven. A leg sees only its own checks, so it records what they showed and
+/// ([`proof::Proof::judge_red`]) and prints one line per check. A change that is a fix no
+/// check shows blocks: its tests pass on the base or could not run there, since what cannot
+/// be decided is not proven. A leg sees only its own checks, so it records what they showed and
 /// leaves the judging to the gate, which sees every leg. `shown_before`: a check this run
 /// leaves out showed the fix already.
 fn red_before_green(
@@ -749,7 +753,7 @@ fn red_before_green(
     stage: &str,
     proof: &mut proof::Proof,
     shown_before: bool,
-) -> Result<bool> {
+) -> Result<()> {
     let mut compared = Vec::new();
     for &(check, head) in green {
         let ran = red::run(
@@ -782,7 +786,7 @@ fn red_before_green(
         compared.push(check.id.as_str());
     }
     if compared.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     // Said once, before the first check's verdict, so a fix shows what made it one.
     let decided = red::is_fix_change(&wt.git, &wt.base)?;
@@ -803,7 +807,7 @@ fn red_before_green(
     if leg && decided.is && !reds().any(|r| r.verdict.shows_fix()) {
         println!("the gate judges red before green over every leg");
     }
-    Ok(reds().any(|r| r.blocks))
+    Ok(())
 }
 
 /// Compares the stills and films of a green check with the base commit, says what it found,

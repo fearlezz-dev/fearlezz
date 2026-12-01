@@ -113,6 +113,8 @@ pub struct State {
     pub failed_reruns: Vec<(String, u64, String)>,
     /// The repositories whose check runs GitHub cannot write, and how it fails them.
     pub stalls: BTreeMap<String, Stall>,
+    /// How many writes to each repository's check runs a stall failed.
+    pub stalled: BTreeMap<String, usize>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
@@ -276,6 +278,7 @@ impl FakeGitHub {
             reruns: Vec::new(),
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
+            stalled: BTreeMap::new(),
             mergeable: BTreeMap::new(),
             attempts: BTreeMap::new(),
         };
@@ -443,6 +446,12 @@ impl FakeGitHub {
         };
     }
 
+    /// How many writes to `repo`'s check runs a stall failed so far.
+    pub(crate) fn stalled(&self, repo: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state.stalled.get(repo).copied().unwrap_or_default()
+    }
+
     /// Pull request `number` of `repo` is at `head`, and GitHub says of merging it into its
     /// base what `mergeable` says: `Some(false)` conflicts, `None` while it computes it.
     pub(crate) fn mergeable(&self, repo: &str, number: u64, head: &str, mergeable: Option<bool>) {
@@ -507,8 +516,13 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         .as_slice()
     {
         ["repos", owner, name, "check-runs", ..] if method != "GET" => {
-            let stalls = &state.lock().unwrap().stalls;
-            stalls.get(&format!("{owner}/{name}")).copied()
+            let repo = format!("{owner}/{name}");
+            let mut state = state.lock().unwrap();
+            let stall = state.stalls.get(&repo).copied();
+            if stall.is_some() {
+                *state.stalled.entry(repo).or_default() += 1;
+            }
+            stall
         }
         _ => None,
     };
