@@ -260,7 +260,7 @@ slices:
     status: building
   - id: s3-fast-pages
     tests: [no GitHub call on a page load, listings show the stored review's standing, bounded queries]
-    status: building
+    status: built (PR 123, checks running)
   - id: spike-do-sqlite
     tests: [throwaway; DO SQLite and alarms from workers-rs, Workflows and Queues bindings]
     status: done
