@@ -258,13 +258,13 @@ evidence:
 slices:
   - id: s0-urgent-four
     tests: [PR 122]
-    status: building
+    status: done (PR 122, merged c038820)
   - id: s1-2-outbox-and-reconcile
     tests: [a failed publish stays owed until GitHub confirms, each dropped webhook kind still ends the review, the four cron loops are gone]
-    status: built (PR 124 on PR 122, checks running)
+    status: done (PR 124, merged 012f446)
   - id: s3-fast-pages
     tests: [no GitHub call on a page load, listings show the stored review's standing, bounded queries]
-    status: built (PR 123, checks running)
+    status: done (PR 123, merged f24c52d)
   - id: spike-do-sqlite
     tests: [throwaway; DO SQLite and alarms from workers-rs, Workflows and Queues bindings]
     status: done
@@ -285,7 +285,8 @@ slices:
     status: todo
 
 next: >
-  Merge order: 122, then 123 (needs a person's looks right on its page pictures), then 124 rebased
-  with its migration renumbered after 123's 0016 and its installation hint calling
-  repository::refresh (send to the slices 1 and 2 agent). Then plan slice 4 in Rust, and ask
-  decay-defaults before slice 7.
+  Wave 1 merged. Follow ups noted, not started: a stale listing can overwrite a newer one
+  (repository::store racing the schedule), the installation listing could move to wait_until,
+  the blocked reason is stored but no page shows it, no test hits a 403 or 404 write, the work
+  page films still record differently run to run. Next: plan slice 4 (fearlezz-track,
+  companion v0 hooks, Space store, board) in Rust; ask decay-defaults before slice 7.
