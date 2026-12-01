@@ -43,11 +43,19 @@ mod work;
 pub use room::WorkRoom;
 use worker::{Env, Request, Response, Result, event};
 
-/// The host's schedule (`wrangler.toml`): closes the local runs that went silent and the works
-/// whose branch GitHub no longer has, and asks GitHub whether a pull request whose CI never came
-/// conflicts with its base and where each workflow attempt it never heard end stands.
+/// The host's schedule (`wrangler.toml`): stores the repositories the app is installed on with
+/// their default branches, closes the local runs that went silent and the works whose branch
+/// GitHub no longer has, and asks GitHub whether a pull request whose CI never came conflicts
+/// with its base and where each workflow attempt it never heard end stands.
 #[event(scheduled)]
 async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::ScheduleContext) {
+    let stored = async {
+        let config = Config::from(&env)?;
+        repository::refresh(&env, &config).await
+    };
+    if let Err(error) = stored.await {
+        worker::console_error!("the installed repositories were not stored: {error}");
+    }
     let closed = api::close_silent(&env);
     if let Err(error) = closed.await {
         worker::console_error!("silent local runs were not closed: {error}");
@@ -143,8 +151,10 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["__test", "sql"]) => test_hooks::sql(req, env).await,
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "rows"]) => test_hooks::rows(req, env).await,
+        #[cfg(feature = "test-hooks")]
+        ("GET", ["__test", "plans"]) => test_hooks::plans(env).await,
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
-        ("GET", [""]) => home::page(env, config).await,
+        ("GET", [""]) => home::page(&req, env, config).await,
         ("GET", ["login"]) => session::login(&req, config).await,
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,

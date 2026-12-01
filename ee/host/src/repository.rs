@@ -1,11 +1,15 @@
-//! The repository page: `/<owner>/<repo>` lists every work of the repository, newest activity
-//! first, with where its newest run stands and what waits on it (pictures without a verdict,
-//! open notes, a weakening to accept), live. A head whose review says it conflicts with its
-//! base lists as a merge conflict instead, whatever its newest run said. Who sees it is the
-//! work page's rule.
+//! The repository page: `/<owner>/<repo>` lists the works of the repository, newest activity
+//! first and at most `LISTED`, with where each stands and what waits on it (pictures without a
+//! verdict, open notes, a weakening to accept), live. Where a work stands is where the stored
+//! review of its head says (`Listed::worded`), so the home page, this page and the work's own
+//! page never disagree. Who sees it is the work page's rule.
 //!
 //! The listing is derived from D1 when a page connects, and again for one work each time that
-//! work changes (`work::commit`), which the repository's room sends to its open pages.
+//! work changes (`work::commit`), which the repository's room sends to its open pages. Nothing
+//! in it waits for GitHub: the default branch, whose work the page shows apart, is what the
+//! schedule last stored of the app's installations (`refresh`).
+
+use std::collections::HashMap;
 
 use fearlezz_proof::events::{Latest, Listed, Listing, Source, Standing};
 use fearlezz_proof::review::{Review, State};
@@ -16,7 +20,10 @@ use crate::access::{self, Action, Viewer};
 use crate::room::Held;
 use crate::session;
 use crate::work::{self, WorkRow};
-use crate::{Answer, Config, Refusal, not_found, pages, repo_key, room};
+use crate::{Answer, Config, Refusal, github, not_found, now, pages, repo_key, room};
+
+/// How many works the repository page lists at most, newest activity first.
+const LISTED: u32 = 200;
 
 /// Every column a listed work is read from; a `WHERE` on `w` follows.
 fn listed() -> String {
@@ -101,24 +108,27 @@ impl Row {
             notes: self.notes as u32,
             weakened: review.as_ref().is_some_and(Review::weakenings_wait),
             conflict: review
+                .as_ref()
                 .filter(|r| r.state == State::Conflict)
-                .and_then(|r| r.conflict),
+                .and_then(|r| r.conflict.clone()),
             standing: Standing::None,
             word: String::new(),
             waits: Vec::new(),
         }
-        .worded())
+        .worded(review.as_ref()))
     }
 }
 
-/// Every work of the repository `repo` (lowercased), newest activity first, with its default
-/// branch when GitHub says it; none when the host holds no work of it.
+/// The works of the repository `repo` (lowercased), newest activity first, with its default
+/// branch as the schedule stored it; none when the host holds no work of it. It needs no
+/// config: the parameter stays only while the repository's room (`room.rs`) passes one.
 pub(crate) async fn listing(
     env: &Env,
-    config: &Config,
+    _config: &Config,
     repo: &str,
 ) -> worker::Result<Option<Listing>> {
-    let works: Vec<Listed> = owned(&env.d1("DB")?, repo)
+    let db = env.d1("DB")?;
+    let works: Vec<Listed> = owned(&db, repo, Works::All)
         .await?
         .into_iter()
         .map(|h| h.listed)
@@ -126,12 +136,9 @@ pub(crate) async fn listing(
     let Some(repository) = works.first().map(|w| w.work.repository.clone()) else {
         return Ok(None);
     };
-    // Without the app GitHub says nothing, and the page lists the default branch's work with
-    // the others.
-    let main = access::showcase_branch(env, config, repo)
-        .await
-        .ok()
-        .flatten();
+    // Without the app nothing is stored, and the page lists the default branch's work with the
+    // others.
+    let main = mains(&db, &[repo.to_owned()]).await?.remove(repo);
     Ok(Some(Listing::Snapshot {
         repository,
         main,
@@ -139,19 +146,129 @@ pub(crate) async fn listing(
     }))
 }
 
-/// Every work of the repository `repo` (lowercased) with who it is of, newest activity first.
-pub(crate) async fn owned(db: &D1Database, repo: &str) -> worker::Result<Vec<Owned>> {
-    db.prepare(format!(
-        "{} WHERE w.repo = ?1 ORDER BY w.active DESC, w.rowid DESC",
+/// Which works of a repository to read.
+#[derive(Clone, Copy)]
+pub(crate) enum Works {
+    /// Every one, closed too: the repository page.
+    All,
+    /// Only those still open: the home page, where nothing waits on a closed one.
+    Open,
+}
+
+/// The query of `owned`: `works_by_activity` serves its order and its limit.
+fn owned_query(which: Works) -> String {
+    let open = match which {
+        Works::All => "",
+        Works::Open => {
+            " AND w.gone IS NULL AND NOT COALESCE((SELECT closed FROM pulls p WHERE p.repo = w.repo AND p.number = w.pull), 0)"
+        }
+    };
+    format!(
+        "{} WHERE w.repo = ?1{open} ORDER BY w.active DESC, w.rowid DESC LIMIT ?2",
         listed()
-    ))
-    .bind(&[repo.into()])?
-    .all()
-    .await?
-    .results::<Row>()?
-    .into_iter()
-    .map(Row::owned)
-    .collect()
+    )
+}
+
+/// The works of the repository `repo` (lowercased) with who each is of, newest activity first,
+/// at most `LISTED`.
+pub(crate) async fn owned(db: &D1Database, repo: &str, which: Works) -> worker::Result<Vec<Owned>> {
+    db.prepare(owned_query(which))
+        .bind(&[repo.into(), LISTED.into()])?
+        .all()
+        .await?
+        .results::<Row>()?
+        .into_iter()
+        .map(Row::owned)
+        .collect()
+}
+
+/// The query of `mains`, by primary key, as many rows as it names, none older than `?2`.
+const MAINS: &str = "SELECT repo, default_branch FROM repositories \
+     WHERE repo IN (SELECT value FROM json_each(?1)) AND default_branch != '' AND seen > ?2";
+
+/// How old a stored repository may be before pages take it as not installed: a refresh that
+/// keeps failing (a GitHub outage) then fails closed, and a showcase of a repository the app
+/// left stops within this long whatever the schedule does.
+const TRUSTED_SECONDS: i64 = 1_800;
+
+/// Every query a listing reads, for the plans the tests check (`test_hooks::plans`).
+#[cfg(feature = "test-hooks")]
+pub(crate) fn queries() -> Vec<String> {
+    vec![
+        owned_query(Works::All),
+        owned_query(Works::Open),
+        MAINS.to_owned(),
+        format!("{} WHERE w.id = ?1", listed()),
+    ]
+}
+
+/// The default branch of each repository of `repos` (lowercased) the app is installed on, as
+/// the schedule last stored it (`refresh`) within `TRUSTED_SECONDS`; one GitHub names none of
+/// is left out. Never asks GitHub, so a page never waits for it.
+pub(crate) async fn mains(
+    db: &D1Database,
+    repos: &[String],
+) -> worker::Result<HashMap<String, String>> {
+    #[derive(Deserialize)]
+    struct Main {
+        repo: String,
+        default_branch: String,
+    }
+    Ok(db
+        .prepare(MAINS)
+        .bind(&[
+            serde_json::to_string(repos)?.into(),
+            ((now() - TRUSTED_SECONDS) as f64).into(),
+        ])?
+        .all()
+        .await?
+        .results::<Main>()?
+        .into_iter()
+        .map(|m| (m.repo, m.default_branch))
+        .collect())
+}
+
+/// How old the stored repositories may be before the schedule lists them again: a little less
+/// than the schedule's ten minutes, so each run lists them and a run soon after one skips it.
+const STORED_SECONDS: i64 = 540;
+
+/// Stores every repository the app is installed on with its default branch, as GitHub lists
+/// them now, and drops each one GitHub no longer lists: the schedule runs it, so pages read the
+/// default branch without asking GitHub. A listing GitHub fails changes nothing, and the next
+/// run lists again; one younger than `STORED_SECONDS` is not listed again.
+pub(crate) async fn refresh(env: &Env, config: &Config) -> worker::Result<()> {
+    let db = env.d1("DB")?;
+    let newest: Option<f64> = db
+        .prepare("SELECT MAX(seen) AS newest FROM repositories")
+        .first(Some("newest"))
+        .await?;
+    if newest.is_some_and(|at| at > (now() - STORED_SECONDS) as f64) {
+        return Ok(());
+    }
+    let installed = github::installed(config).await?;
+    let seen = now() as f64;
+    let mut statements = installed
+        .iter()
+        .map(|i| {
+            db.prepare(
+                "INSERT INTO repositories (repo, installation, default_branch, seen) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (repo) DO UPDATE SET installation = excluded.installation, \
+                 default_branch = excluded.default_branch, seen = excluded.seen",
+            )
+            .bind(&[
+                i.repo.as_str().into(),
+                (i.installation as f64).into(),
+                i.default_branch.as_str().into(),
+                seen.into(),
+            ])
+        })
+        .collect::<worker::Result<Vec<_>>>()?;
+    statements.push(
+        db.prepare("DELETE FROM repositories WHERE seen < ?1")
+            .bind(&[seen.into()])?,
+    );
+    db.batch(statements).await?;
+    Ok(())
 }
 
 /// Sends the work `work` as it now stands to the open pages of its repository. Like every
@@ -176,18 +293,17 @@ pub async fn changed(env: &Env, work: &str) {
     }
 }
 
-/// The repository page: the app, which lists the works from its live connection. Someone who
-/// may not see the repository yet is sent to sign in first; a repository the host holds no
-/// work of is `404`.
+/// The repository page: the app with the listing inline, which then follows its live
+/// connection. Someone who may not see the repository yet is sent to sign in first; a
+/// repository the host holds no work of is `404`.
 pub async fn page(req: &Request, env: &Env, config: &Config, owner: &str, name: &str) -> Answer {
     let repo = repo_key(owner, name);
     if let Some(answer) = pages::barred(req, env, config, &repo).await? {
         return answer;
     }
-    if !holds(&env.d1("DB")?, &repo).await? {
-        return Err(not_found());
-    }
-    pages::app(env, config, &Headers::new()).await
+    // Its listing inline, so the page draws before its live connection opens.
+    let listing = listing(env, config, &repo).await?.ok_or_else(not_found)?;
+    pages::app_with(env, config, &listing).await
 }
 
 /// The repository page's live connection, at `/live/<owner>/<repo>`: a WebSocket that gets the

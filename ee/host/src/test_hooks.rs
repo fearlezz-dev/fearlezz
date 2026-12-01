@@ -53,3 +53,33 @@ pub(crate) async fn rows(mut req: Request, env: &Env) -> Answer {
     }
     Ok(Response::from_json(&serde_json::json!({ "rows": rows }))?)
 }
+
+/// The query plan SQLite makes for every query a listing or the home page reads: how a test sees
+/// that each is served by an index and bounded, not a scan of a whole table.
+pub(crate) async fn plans(env: &Env) -> Answer {
+    #[derive(serde::Deserialize)]
+    struct Step {
+        detail: String,
+    }
+    let db = env.d1("DB")?;
+    let mut plans = Vec::new();
+    for query in crate::repository::queries()
+        .into_iter()
+        .chain(crate::home::queries())
+    {
+        // D1 takes a query only with each of its parameters bound: `?1` to `?n`.
+        let params = (1..=9)
+            .take_while(|n| query.contains(&format!("?{n}")))
+            .map(|_| wasm_bindgen::JsValue::from("x"))
+            .collect::<Vec<_>>();
+        let steps = db
+            .prepare(format!("EXPLAIN QUERY PLAN {query}"))
+            .bind(&params)?
+            .all()
+            .await?
+            .results::<Step>()?;
+        let steps: Vec<String> = steps.into_iter().map(|s| s.detail).collect();
+        plans.push(serde_json::json!({ "query": query, "plan": steps }));
+    }
+    Ok(Response::from_json(&plans)?)
+}

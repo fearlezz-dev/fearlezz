@@ -133,15 +133,110 @@ pub async fn public(config: &Config, repo: &str) -> Result<bool> {
         .is_some_and(|body| body["private"] == false))
 }
 
-/// The default branch of a repository the app is installed on, public or private (empty if
-/// GitHub names none); None for one the app is not installed on.
-pub(crate) async fn default_branch(config: &Config, repo: &str) -> Result<Option<String>> {
-    Ok(as_app(config, repo).await?.map(|body| {
-        body["default_branch"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
-    }))
+/// A repository the app is installed on, as GitHub lists it to the app.
+pub(crate) struct Installed {
+    /// `owner/name` in lower case, as the host keys it.
+    pub repo: String,
+    pub installation: u64,
+    /// Empty when GitHub names none.
+    pub default_branch: String,
+}
+
+/// How many items GitHub lists on one page, at most.
+const PAGE: usize = 100;
+
+/// Every repository the app is installed on: each installation that is not suspended, then each
+/// one's repositories, page by page. An installation removed while it is listed has none. One
+/// installation GitHub otherwise fails to list fails the whole, so a caller never takes a
+/// partial list for what is installed.
+pub(crate) async fn installed(config: &Config) -> Result<Vec<Installed>> {
+    let jwt = app_jwt(config).await?;
+    let mut installations = Vec::new();
+    for page in 1.. {
+        let url = format!(
+            "{}/app/installations?per_page={PAGE}&page={page}",
+            config.github_api
+        );
+        let listed = listing(&url, &jwt, None).await?;
+        let full = listed.len() == PAGE;
+        // A suspended installation gets no token, and shows nothing of its repositories.
+        installations.extend(
+            listed
+                .iter()
+                .filter(|i| i.get("suspended_at").is_none_or(Value::is_null))
+                .filter_map(|i| i["id"].as_u64()),
+        );
+        if !full {
+            break;
+        }
+    }
+    // Every installation at once: a schedule never waits for them one after another.
+    let listed = futures_util::future::join_all(
+        installations
+            .into_iter()
+            .map(async |installation| repositories(config, &jwt, installation).await),
+    )
+    .await;
+    let mut repos = Vec::new();
+    for listed in listed {
+        repos.extend(listed?);
+    }
+    Ok(repos)
+}
+
+/// Every repository of the app's installation `installation`, asked with a token of it, page
+/// by page.
+async fn repositories(config: &Config, jwt: &str, installation: u64) -> Result<Vec<Installed>> {
+    let url = format!(
+        "{}/app/installations/{installation}/access_tokens",
+        config.github_api
+    );
+    let reply = call(Method::Post, &url, Some(jwt), Some(&json!({}))).await?;
+    // Removed or suspended since it was listed: nothing of it is installed any more.
+    if matches!(reply.status, 403 | 404) {
+        return Ok(Vec::new());
+    }
+    let Some(token) = reply.body["token"].as_str() else {
+        return Err(worker::Error::RustError(format!(
+            "GitHub answered {} for a token of installation {installation}",
+            reply.status
+        )));
+    };
+    let mut repos = Vec::new();
+    for page in 1.. {
+        let url = format!(
+            "{}/installation/repositories?per_page={PAGE}&page={page}",
+            config.github_api
+        );
+        let listed = listing(&url, token, Some("repositories")).await?;
+        let full = listed.len() == PAGE;
+        repos.extend(listed.iter().filter_map(|r| {
+            Some(Installed {
+                repo: r["full_name"].as_str()?.to_lowercase(),
+                installation,
+                default_branch: r["default_branch"].as_str().unwrap_or_default().to_owned(),
+            })
+        }));
+        if !full {
+            break;
+        }
+    }
+    Ok(repos)
+}
+
+/// One page of a GitHub listing: the body, or its field `field` when GitHub wraps the list.
+async fn listing(url: &str, auth: &str, field: Option<&str>) -> Result<Vec<Value>> {
+    let reply = call(Method::Get, url, Some(auth), None).await?;
+    let list = match field {
+        Some(field) => reply.body.get(field),
+        None => Some(&reply.body),
+    };
+    match (reply.status, list.and_then(Value::as_array)) {
+        (200, Some(list)) => Ok(list.clone()),
+        (status, _) => Err(worker::Error::RustError(format!(
+            "GitHub answered {status} for {url}"
+        ))),
+    }
 }
 
 /// GitHub's answer on a repository, as the app sees it; None when the app is not installed

@@ -258,11 +258,11 @@ weakened: boolean,
  */
 conflict?: string | null, 
 /**
- * Where its head stands, as [`Listed::worded`] derives it.
+ * Where its head stands, as [`Listed::worded`] derives it from the stored review.
  */
 standing: ListedStanding, 
 /**
- * Where its newest run stands, in a few words.
+ * Where it stands, in a few words.
  */
 word: string, 
 /**

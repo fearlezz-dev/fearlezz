@@ -111,6 +111,8 @@ pub struct State {
     /// Every workflow run whose failed jobs the app asked to run again: its repository, id and
     /// the token that asked.
     pub failed_reruns: Vec<(String, u64, String)>,
+    /// The installations suspended, which GitHub lists with `suspended_at` and gives no token.
+    pub suspended: BTreeSet<u64>,
     /// The repositories whose check runs GitHub cannot write, and how it fails them.
     pub stalls: BTreeMap<String, Stall>,
     /// How many writes to each repository's check runs a stall failed.
@@ -238,6 +240,13 @@ impl FakeGitHub {
                     ("owner/showcase".to_owned(), reviewed(false, 13)),
                     ("owner/unseen".to_owned(), repo(true, Some(14), &[])),
                     ("owner/hidden".to_owned(), repo(true, None, &[])),
+                    // The home page's GitHub calls: only `quick` reads it, and no other test
+                    // touches it, so a test can count every call about it.
+                    ("owner/quick".to_owned(), repo(true, Some(32), &["quick"])),
+                    // The app is removed from it while the tests run.
+                    ("owner/leaving".to_owned(), repo(false, Some(33), &[])),
+                    // Its installation is suspended while the tests run.
+                    ("owner/paused".to_owned(), repo(false, Some(34), &[])),
                     // The local run tests: each CLI test signs in as a login of its own.
                     (
                         "owner/local".to_owned(),
@@ -262,6 +271,7 @@ impl FakeGitHub {
                 ("lapsed-say-code".to_owned(), "lapsed-say".to_owned()),
                 ("lapsed-notes-code".to_owned(), "lapsed-notes".to_owned()),
                 ("finder-code".to_owned(), "finder".to_owned()),
+                ("quick-code".to_owned(), "quick".to_owned()),
             ]),
             tokens: BTreeMap::new(),
             oidc_keys: vec![(KID.to_owned(), oidc)],
@@ -279,6 +289,7 @@ impl FakeGitHub {
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
             stalled: BTreeMap::new(),
+            suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             attempts: BTreeMap::new(),
         };
@@ -400,6 +411,30 @@ impl FakeGitHub {
     pub(crate) fn close_pull(&self, repo: &str, number: u64) {
         let mut state = self.state.lock().unwrap();
         state.closed.insert((repo.to_owned(), number));
+    }
+
+    /// The app is removed from `repo`.
+    pub(crate) fn uninstall(&self, repo: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.repos.get_mut(repo).unwrap().installation = None;
+    }
+
+    /// The app's installation on `repo` is suspended.
+    pub(crate) fn suspend(&self, repo: &str) {
+        let mut state = self.state.lock().unwrap();
+        let id = state.repos[repo].installation.unwrap();
+        state.suspended.insert(id);
+    }
+
+    /// How many requests the host made about `repo`: as the app, a person or anyone.
+    pub(crate) fn asked_about(&self, repo: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        let prefix = format!("/repos/{repo}");
+        state
+            .asked
+            .iter()
+            .filter(|(_, p)| *p == prefix || p.starts_with(&format!("{prefix}/")))
+            .count()
     }
 
     /// `login` may no longer read `repo`.
@@ -603,11 +638,63 @@ fn answer(
                 None => (404, json!({"message": "Not Found"})),
             }
         }
+        // Every installation of the app; the tests' installations fit on one page.
+        ("GET", ["app", "installations"]) => {
+            if !app_jwt_valid(token, &keys.app) {
+                return (
+                    401,
+                    json!({"message": "A JSON web token could not be decoded"}),
+                );
+            }
+            let ids: BTreeSet<u64> = state
+                .repos
+                .values()
+                .filter_map(|r| r.installation)
+                .collect();
+            let listed: Vec<Value> = ids
+                .into_iter()
+                .map(|id| {
+                    let suspended = state.suspended.contains(&id);
+                    json!({"id": id, "suspended_at": suspended.then_some("2026-12-01T00:00:00Z")})
+                })
+                .collect();
+            (200, json!(listed))
+        }
+        // The repositories of the installation whose token asks.
+        ("GET", ["installation", "repositories"]) => {
+            let Some(id) = token
+                .strip_prefix("installation-")
+                .and_then(|id| id.parse::<u64>().ok())
+            else {
+                return (401, json!({"message": "Bad credentials"}));
+            };
+            let listed: Vec<Value> = state
+                .repos
+                .iter()
+                .filter(|(_, r)| r.installation == Some(id))
+                .map(|(name, r)| {
+                    json!({"full_name": name, "private": r.private, "default_branch": "main"})
+                })
+                .collect();
+            (
+                200,
+                json!({"total_count": listed.len(), "repositories": listed}),
+            )
+        }
         ("POST", ["app", "installations", id, "access_tokens"]) => {
             if !app_jwt_valid(token, &keys.app) {
                 return (
                     401,
                     json!({"message": "A JSON web token could not be decoded"}),
+                );
+            }
+            if id
+                .parse()
+                .is_ok_and(|id: u64| state.suspended.contains(&id))
+            {
+                return (
+                    403,
+                    json!({"message": "This installation has been suspended"}),
                 );
             }
             (201, json!({"token": format!("installation-{id}")}))

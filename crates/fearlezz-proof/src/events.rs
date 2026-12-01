@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::floor::Weakening;
 use crate::look::Look;
 use crate::notes::Note;
-use crate::review::{Accept, Job, Review, Since, Verdict};
+use crate::review::{Accept, Job, Review, Since, State as ReviewState, Verdict};
 use crate::{Check, Proof, Pull};
 
 /// The content keys of a look's pictures (`review::key`), by picture name.
@@ -426,10 +426,10 @@ pub struct Listed {
     /// for that reason (`review::State::Conflict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<String>,
-    /// Where its head stands, as [`Listed::worded`] derives it.
+    /// Where its head stands, as [`Listed::worded`] derives it from the stored review.
     #[serde(default)]
     pub standing: Standing,
-    /// Where its newest run stands, in a few words.
+    /// Where it stands, in a few words.
     #[serde(default)]
     pub word: String,
     /// What waits on it, each as a short phrase.
@@ -438,12 +438,17 @@ pub struct Listed {
 }
 
 impl Listed {
-    /// The listed work with where it stands and what waits on it derived from its newest run
-    /// and its counts: pictures without a verdict, open notes, and a weakening for an admin.
-    /// Passed checks with any of those open wait for a person, they are not done. A head that
-    /// conflicts with its base is a merge conflict whatever its newest run said: no CI proves
-    /// it until a push resolves it.
-    pub fn worded(self) -> Listed {
+    /// The listed work with where it stands and what waits on it. What waits comes from its
+    /// counts: pictures without a verdict, open notes, and a weakening for an admin. Where it
+    /// stands is, as on the work's own page, its newest run while that runs, stops or fails,
+    /// and otherwise where `review`, the stored review of its head, says, so a listing never
+    /// disagrees with that page: CI not yet started on a new head and a leg still
+    /// running both run, and a weakening that waits for an accept waits for a person. A head
+    /// that conflicts with its base is a merge conflict whatever its newest run said: no CI
+    /// proves it until a push resolves it. A local run newest, which never moves the review, or
+    /// a work with no review yet, stands where its newest run does, passed checks with anything
+    /// open waiting for a person.
+    pub fn worded(self, review: Option<&Review>) -> Listed {
         let mut waits = Vec::new();
         if self.pictures > 0 {
             waits.push(format!(
@@ -457,18 +462,48 @@ impl Listed {
         if self.weakened {
             waits.push("a weakening to accept".to_owned());
         }
-        let standing = match &self.latest {
+        let local = matches!(
+            &self.latest,
+            Some(Latest {
+                source: Source::Local { .. },
+                ..
+            })
+        );
+        let reviewed = review.filter(|_| !local);
+        // A word other than the standing's own, where the review says more.
+        let mut said = None;
+        // In the work page's order (`ee/app/src/standing.ts`): its newest run while it runs,
+        // stops or fails, and only then what the review says.
+        let standing = match (&self.latest, reviewed) {
             _ if self.conflict.is_some() => Standing::Conflict,
-            None => Standing::None,
-            Some(l) if l.state == RunState::Running => Standing::Running,
-            Some(l) if l.state == RunState::Cancelled => Standing::Cancelled,
-            Some(l) if l.failed > 0 => Standing::Failed,
-            Some(_) if !waits.is_empty() => Standing::Waits,
-            Some(_) => Standing::Passed,
+            (None, _) => Standing::None,
+            (Some(l), _) if l.state == RunState::Running => Standing::Running,
+            (Some(l), _) if l.state == RunState::Cancelled => Standing::Cancelled,
+            (Some(l), _) if l.failed > 0 => Standing::Failed,
+            (Some(_), Some(review)) => match review.state {
+                ReviewState::Ci => {
+                    said = Some("waits for CI");
+                    Standing::Running
+                }
+                ReviewState::Running => Standing::Running,
+                ReviewState::Conflict => Standing::Conflict,
+                ReviewState::Failed if review.weakenings_wait() => Standing::Waits,
+                ReviewState::Failed => Standing::Failed,
+                ReviewState::Cancelled => Standing::Cancelled,
+                ReviewState::NeedsChange => {
+                    said = Some("needs change");
+                    Standing::Failed
+                }
+                ReviewState::Waits => Standing::Waits,
+                ReviewState::Approved => Standing::Passed,
+            },
+            (Some(_), None) if !waits.is_empty() => Standing::Waits,
+            (Some(_), None) => Standing::Passed,
         };
+        let word = said.unwrap_or(standing.word());
         let word = match &self.conflict {
-            Some(base) => format!("{} with {base}", standing.word()),
-            None => standing.word().to_owned(),
+            Some(base) => format!("{word} with {base}"),
+            None => word.to_owned(),
         };
         Listed {
             standing,

@@ -52,6 +52,29 @@ pub async fn page(
 /// The app from the static assets, the same for every page, which draws itself from its live
 /// connection, with `extra` headers over the ones every page gets.
 pub async fn app(env: &Env, config: &Config, extra: &Headers) -> Answer {
+    with_data(env, config, extra, None).await
+}
+
+/// The app with what its first paint shows inline (`data`, JSON in a block the page reads
+/// before it asks the host anything: `ee/app/src/inline.ts`), so the page draws without a
+/// second round trip.
+pub(crate) async fn app_with(env: &Env, config: &Config, data: &impl serde::Serialize) -> Answer {
+    with_data(env, config, &Headers::new(), Some(inline(data)?)).await
+}
+
+/// `data` as a JSON block in a page. A pull request's title is anyone's words, so `<`, `>` and
+/// `&` are escaped as JSON escapes: no text in it ends the block or opens a tag.
+fn inline(data: &impl serde::Serialize) -> worker::Result<String> {
+    let json = serde_json::to_string(data)?
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    Ok(format!(
+        "<script type=\"application/json\" id=\"data\">{json}</script>"
+    ))
+}
+
+async fn with_data(env: &Env, config: &Config, extra: &Headers, data: Option<String>) -> Answer {
     let mut index = env
         .assets("ASSETS")?
         .fetch("https://assets.local/index.html", None)
@@ -82,7 +105,12 @@ pub async fn app(env: &Env, config: &Config, extra: &Headers) -> Answer {
     for (name, value) in extra.entries() {
         headers.set(&name, &value)?;
     }
-    Ok(Response::ok(index.text().await?)?.with_headers(headers))
+    let mut page = index.text().await?;
+    if let Some(data) = data {
+        let end = page.rfind("</body>").unwrap_or(page.len());
+        page.insert_str(end, &data);
+    }
+    Ok(Response::ok(page)?.with_headers(headers))
 }
 
 /// Whether a live connection asks to upgrade to a WebSocket; otherwise it gets its snapshot as
