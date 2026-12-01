@@ -490,7 +490,7 @@ pub async fn exchange(config: &Config, code: &str, redirect_uri: &str) -> Result
 }
 
 /// The person a token belongs to; None when GitHub does not say.
-pub async fn user(config: &Config, token: &str) -> Result<Option<User>> {
+pub(crate) async fn user(config: &Config, token: &str) -> Result<Option<User>> {
     let url = format!("{}/user", config.github_api);
     let reply = call(Method::Get, &url, Some(token), None).await?;
     let login = reply.body["login"].as_str().map(str::to_owned);
@@ -499,9 +499,9 @@ pub async fn user(config: &Config, token: &str) -> Result<Option<User>> {
 }
 
 /// A GitHub user: their login, which they may change, and their id, which never changes.
-pub struct User {
-    pub login: String,
-    pub id: u64,
+pub(crate) struct User {
+    pub(crate) login: String,
+    pub(crate) id: u64,
 }
 
 /// What a person may do on a repository, as GitHub's collaborator permission says it with

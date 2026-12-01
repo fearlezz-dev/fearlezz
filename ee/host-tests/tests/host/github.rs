@@ -470,7 +470,7 @@ impl FakeGitHub {
 
     /// The person signed in as `old` renames their GitHub account to `new`: their tokens and
     /// sign in code now name `new`, and their user id stays.
-    pub fn rename(&self, old: &str, new: &str) {
+    pub(crate) fn rename(&self, old: &str, new: &str) {
         let mut state = self.state.lock().unwrap();
         let first = state
             .renamed

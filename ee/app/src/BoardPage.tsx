@@ -37,7 +37,7 @@ export function BoardPage() {
     clearInterval(tick);
   });
   document.title = "Board · Fearlezz";
-  const groups = () => grouped(board()?.sessions ?? [], startOfDay(now()));
+  const groups = () => grouped(board()?.sessions ?? [], startOfDay(now()), now());
   const count = (kind: GroupKind) => groups().find((g) => g.kind === kind)?.sessions.length ?? 0;
   return (
     <>
@@ -50,7 +50,7 @@ export function BoardPage() {
               <p class="note">{gone()}</p>
             </div>
           </Match>
-          <Match when={board() && groups().length === 0}>
+          <Match when={board()?.sessions.length === 0}>
             <Empty />
           </Match>
           <Match when={board()}>

@@ -48,6 +48,9 @@ const SAFE: u64 = (1 << 53) - 1;
 /// The most sessions the board shows.
 const MOST_SESSIONS: usize = 200;
 
+/// A day, in milliseconds.
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// How long a session that ended or went quiet stays on the board.
 const SHOWN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -115,10 +118,12 @@ fn bounded(batch: &Batch) -> Result<(), Refusal> {
         return Err(too_large());
     }
     for signal in &batch.signals {
-        if signal.n == 0 || signal.n > SAFE || signal.at.unsigned_abs() > SAFE {
+        // A clock a day ahead would pin a session on top of the board and set its alarm far out.
+        let ahead = signal.at > now_ms() + DAY_MS;
+        if signal.n == 0 || signal.n > SAFE || signal.at.unsigned_abs() > SAFE || ahead {
             return Err(Refusal::new(
                 400,
-                "a signal's n counts from 1 and its at is milliseconds since the epoch",
+                "a signal's n counts from 1 and its at is milliseconds since the epoch, not ahead of now",
             ));
         }
         let place = signal.place.iter().flat_map(|p| {
@@ -172,6 +177,15 @@ pub(crate) async fn page(req: &Request, env: &Env, config: &Config) -> Answer {
 /// the board and then each session as it changes (`Live`).
 pub(crate) async fn live(req: &Request, env: &Env, config: &Config) -> Answer {
     let person = signed_in(req, env).await?;
+    // The board is the person's alone: only the app's own page may open its socket, never
+    // another site the cookie would go along to.
+    let origin = req.headers().get("Origin")?;
+    if origin.is_some_and(|o| o != config.app_origin) {
+        return Err(Refusal::new(
+            403,
+            "the board opens only from the app's own page",
+        ));
+    }
     if !pages::upgrades(req)? {
         return board(req, env, config).await;
     }
@@ -324,7 +338,12 @@ struct Held {
     session: String,
 }
 
+/// A person's space: their signals in its SQLite, and the live connections of their boards.
 #[durable_object]
+#[expect(
+    missing_debug_implementations,
+    reason = "its state and env have no Debug; nothing prints it"
+)]
 pub struct SpaceRoom {
     state: State,
     env: Env,
@@ -403,10 +422,15 @@ impl SpaceRoom {
         Ok(())
     }
 
+    /// Whether a board is open on the space.
+    fn watched(&self) -> bool {
+        !self.state.get_websockets().is_empty()
+    }
+
     /// Has the alarm run when time alone next moves a session on the board, while a board is
     /// open; none is needed when nobody looks, since a board reads the time it opens at.
     async fn arm(&self, sessions: &[Session], now: i64) -> Result<()> {
-        if self.state.get_websockets().is_empty() {
+        if !self.watched() {
             return Ok(());
         }
         let Some(next) = sessions
@@ -448,7 +472,10 @@ impl DurableObject for SpaceRoom {
                 if let Err(error) = self.push(now, changed).await {
                     worker::console_error!("the boards were not told of new signals: {error}");
                 }
-                self.arm(&Self::read(&store, now)?, now).await?;
+                // The board is read again only for a board that is open.
+                if self.watched() {
+                    self.arm(&Self::read(&store, now)?, now).await?;
+                }
                 Response::from_json(&accepted)
             }
             "/board" => {
@@ -485,7 +512,11 @@ impl DurableObject for SpaceRoom {
                         now,
                         sessions: &shown,
                     })?)?;
-                store.put(SETTLED, now).await?;
+                // A mark already kept stays: moving it would lose a quiet session the alarm has
+                // yet to tell the boards already open.
+                if store.get(SETTLED).await?.is_none() {
+                    store.put(SETTLED, now).await?;
+                }
                 self.arm(&sessions, now).await?;
                 Response::from_websocket(pair.client)
             }
@@ -512,6 +543,10 @@ impl DurableObject for SpaceRoom {
     }
 
     /// Boards only listen; what they send is ignored.
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the trait's signature is async"
+    )]
     async fn websocket_message(
         &self,
         _socket: WebSocket,
@@ -520,6 +555,10 @@ impl DurableObject for SpaceRoom {
         Ok(())
     }
 
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the trait's signature is async"
+    )]
     async fn websocket_close(
         &self,
         socket: WebSocket,

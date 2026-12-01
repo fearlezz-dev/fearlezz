@@ -28,7 +28,7 @@ describe("the board", () => {
       session("ended-before", { standing: "ended", since: today - MIN, last: today - MIN }),
       session("work-newer", { standing: "working", last: NOW - MIN }),
     ];
-    const groups = grouped(sessions, today);
+    const groups = grouped(sessions, today, NOW);
     expect(groups.map((g) => [g.kind, g.sessions.map((s) => s.key.id)])).toEqual([
       ["needs", ["asks-old", "turn-new"]],
       ["working", ["work-newer", "work"]],
@@ -38,8 +38,14 @@ describe("the board", () => {
   });
 
   test("an empty group is left out", () => {
-    expect(grouped([session("w", { standing: "working" })], startOfDay(NOW)).map((g) => g.kind)).toEqual(["working"]);
-    expect(grouped([], startOfDay(NOW))).toEqual([]);
+    expect(grouped([session("w", { standing: "working" })], startOfDay(NOW), NOW).map((g) => g.kind)).toEqual(["working"]);
+    expect(grouped([], startOfDay(NOW), NOW)).toEqual([]);
+  });
+
+  test("a session quiet for over a week leaves an open board", () => {
+    const week = 7 * 24 * 60 * MIN;
+    const sessions = [session("old", { standing: "quiet", since: NOW - week - MIN }), session("recent", { standing: "quiet", since: NOW - week + MIN })];
+    expect(grouped(sessions, startOfDay(NOW), NOW).flatMap((g) => g.sessions.map((s) => s.key.id))).toEqual(["recent"]);
   });
 
   test("the live connection's board replaces the page's, and a changed session replaces its row", () => {

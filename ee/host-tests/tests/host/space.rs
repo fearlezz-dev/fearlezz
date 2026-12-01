@@ -71,14 +71,13 @@ fn board(cookie: &str) -> Value {
 /// The session `id` as the board shows it, if it does.
 fn on_board(board: &Value, id: &str) -> Option<Value> {
     board["sessions"]
-        .as_array()
-        .unwrap()
+        .as_array()?
         .iter()
         .find(|s| s["key"]["id"] == id)
         .cloned()
 }
 
-pub fn a_batch_is_kept_once_however_often_it_is_sent() {
+pub(crate) fn a_batch_is_kept_once_however_often_it_is_sent() {
     let token = cli_token("tracker");
     let at = now_ms() - MINUTE;
     let batch = [
@@ -86,7 +85,11 @@ pub fn a_batch_is_kept_once_however_often_it_is_sent() {
         signal("once-1", 2, at + 1000, kind("prompted")),
         signal("once-1", 3, at + 2000, kind("working")),
     ];
-    assert_eq!(sent(&token, &batch), json!({"new": 3, "known": 0}));
+    assert_eq!(
+        sent(&token, &batch),
+        json!({"new": 3, "known": 0}),
+        "every signal of a first batch is new"
+    );
     assert_eq!(
         sent(&token, &batch),
         json!({"new": 0, "known": 3}),
@@ -103,12 +106,22 @@ pub fn a_batch_is_kept_once_however_often_it_is_sent() {
 
     let session = on_board(&board(&sign_in("tracker-code", "/")), "once-1").expect("on the board");
     assert_eq!(session["turns"], 2, "each prompt counted once: {session:#}");
-    assert_eq!(session["standing"], "working");
-    assert_eq!(session["started"], at);
-    assert_eq!(session["last"], at + 3000);
+    assert_eq!(
+        session["standing"], "working",
+        "a prompt starts the agent at work"
+    );
+    assert_eq!(
+        session["started"], at,
+        "the first signal says when it started"
+    );
+    assert_eq!(
+        session["last"],
+        at + 3000,
+        "the newest signal says when it was last heard"
+    );
 }
 
-pub fn another_persons_token_or_session_never_reaches_this_space() {
+pub(crate) fn another_persons_token_or_session_never_reaches_this_space() {
     let tracker = cli_token("tracker");
     let nosy = cli_token("nosy");
     let at = now_ms() - MINUTE;
@@ -129,7 +142,11 @@ pub fn another_persons_token_or_session_never_reaches_this_space() {
         "working",
         "another person's signal never lands in this space"
     );
-    assert_eq!(on_board(&theirs, "private-1").unwrap()["standing"], "ended");
+    assert_eq!(
+        on_board(&theirs, "private-1").unwrap()["standing"],
+        "ended",
+        "the other person's own session stands as their signal says"
+    );
     assert!(
         theirs["sessions"]
             .as_array()
@@ -164,12 +181,26 @@ pub fn another_persons_token_or_session_never_reaches_this_space() {
         &[signal("private-2", 1, at, kind("started"))],
     );
     assert_eq!(answer.status, 401, "{}", answer.text());
-    assert!(on_board(&board(&cookie), "private-2").is_none());
+    assert!(
+        on_board(&board(&cookie), "private-2").is_none(),
+        "a refused token keeps nothing"
+    );
     let answer = get("/live/board", &[]);
     assert_eq!(answer.status, 401, "the live board needs a session");
+    let elsewhere = [
+        ("Cookie", cookie.as_str()),
+        ("Origin", "https://elsewhere.test"),
+    ];
+    let answer = get("/live/board", &elsewhere);
+    assert_eq!(
+        answer.status,
+        403,
+        "another site never opens the board: {}",
+        answer.text()
+    );
 }
 
-pub fn the_board_derives_where_each_session_stands_by_time() {
+pub(crate) fn the_board_derives_where_each_session_stands_by_time() {
     let token = cli_token("tracker");
     let now = now_ms();
     sent(
@@ -201,26 +232,37 @@ pub fn the_board_derives_where_each_session_stands_by_time() {
     };
     assert_eq!(
         standing("time-silent"),
-        (json!("quiet"), Value::Null, json!(now - 10 * MINUTE))
+        (json!("quiet"), Value::Null, json!(now - 10 * MINUTE)),
+        "working with no word for half an hour goes quiet then"
     );
     assert_eq!(
         standing("time-asks"),
-        (json!("needs_you"), json!("permission"), json!(now - MINUTE))
+        (json!("needs_you"), json!("permission"), json!(now - MINUTE)),
+        "a session asking mid turn needs the person"
     );
     assert_eq!(
         standing("time-turn"),
-        (json!("needs_you"), json!("turn"), json!(now - 2 * HOUR))
+        (json!("needs_you"), json!("turn"), json!(now - 2 * HOUR)),
+        "a turn just ended is the person's"
     );
     assert_eq!(
         standing("time-untaken"),
-        (json!("quiet"), Value::Null, json!(now - HOUR))
+        (json!("quiet"), Value::Null, json!(now - HOUR)),
+        "a turn untaken for a day goes quiet"
     );
     assert_eq!(
         standing("time-ended"),
-        (json!("ended"), Value::Null, json!(now - HOUR))
+        (json!("ended"), Value::Null, json!(now - HOUR)),
+        "an ended session ended when it said"
     );
-    assert!(on_board(&board, "time-old-end").is_none());
-    assert!(on_board(&board, "time-old-quiet").is_none());
+    assert!(
+        on_board(&board, "time-old-end").is_none(),
+        "ended over a week ago: off the board"
+    );
+    assert!(
+        on_board(&board, "time-old-quiet").is_none(),
+        "quiet over a week: off the board"
+    );
 
     // Newest activity first.
     let order: Vec<&str> = board["sessions"]
@@ -238,11 +280,12 @@ pub fn the_board_derives_where_each_session_stands_by_time() {
             "time-ended",
             "time-turn",
             "time-untaken"
-        ]
+        ],
+        "newest activity first"
     );
 }
 
-pub fn a_session_links_to_its_work_only_for_a_person_who_may_read_it() {
+pub(crate) fn a_session_links_to_its_work_only_for_a_person_who_may_read_it() {
     Job::push("owner/space-mine", "space/linked").open(&["tests"]);
     Job::push("owner/space-theirs", "space/hidden").open(&["tests"]);
     let at = now_ms() - MINUTE;
@@ -288,26 +331,37 @@ pub fn a_session_links_to_its_work_only_for_a_person_who_may_read_it() {
     let work = |id: &str| on_board(&board, id).unwrap()["work"].clone();
     assert_eq!(
         work("link-mine"),
-        json!("/owner/space-mine/work/space/linked")
+        json!("/owner/space-mine/work/space/linked"),
+        "a work of a repository the person reads is named"
     );
     assert_eq!(
         work("link-case"),
-        json!("/owner/space-mine/work/space/linked")
+        json!("/owner/space-mine/work/space/linked"),
+        "the repository's case does not matter"
     );
     assert_eq!(
         work("link-theirs"),
         Value::Null,
         "a work of a repository the person may not read is not named"
     );
-    assert_eq!(work("link-none"), Value::Null);
-    assert_eq!(work("link-folder"), Value::Null);
+    assert_eq!(
+        work("link-none"),
+        Value::Null,
+        "a branch without a work names none"
+    );
+    assert_eq!(
+        work("link-folder"),
+        Value::Null,
+        "a folder without a repository names none"
+    );
     assert_eq!(
         on_board(&board, "link-folder").unwrap()["place"],
-        json!({"folder": "notes"})
+        json!({"folder": "notes"}),
+        "a folder alone is where it works"
     );
 }
 
-pub fn a_batch_beyond_its_bounds_is_refused() {
+pub(crate) fn a_batch_beyond_its_bounds_is_refused() {
     let token = cli_token("tracker");
     let at = now_ms() - MINUTE;
     let many: Vec<Value> = (1..=501)
@@ -337,6 +391,9 @@ pub fn a_batch_beyond_its_bounds_is_refused() {
     assert_eq!(answer.status, 400, "{}", answer.text());
     let answer = send(&token, &[signal("bounds-zero", 0, at, kind("started"))]);
     assert_eq!(answer.status, 400, "n counts from 1: {}", answer.text());
+    let ahead = now_ms() + 2 * DAY;
+    let answer = send(&token, &[signal("bounds-ahead", 1, ahead, kind("started"))]);
+    assert_eq!(answer.status, 400, "a clock days ahead: {}", answer.text());
     let auth = format!("Bearer {token}");
     let answer = request(
         "POST",
@@ -347,16 +404,24 @@ pub fn a_batch_beyond_its_bounds_is_refused() {
     assert_eq!(answer.status, 400, "{}", answer.text());
 
     let board = board(&sign_in("tracker-code", "/"));
-    for id in ["bounds-kept-not", "bounds-branch", "bounds-zero"] {
+    for id in [
+        "bounds-kept-not",
+        "bounds-branch",
+        "bounds-zero",
+        "bounds-ahead",
+    ] {
         assert!(
             on_board(&board, id).is_none(),
             "nothing of a refused batch is kept: {id}"
         );
     }
-    assert!(on_board(&board, "bounds-many").is_some());
+    assert!(
+        on_board(&board, "bounds-many").is_some(),
+        "500 signals fit in a batch"
+    );
 }
 
-pub fn the_space_stays_with_its_person_when_they_rename_themselves() {
+pub(crate) fn the_space_stays_with_its_person_when_they_rename_themselves() {
     let token = cli_token("renamer");
     let at = now_ms() - MINUTE;
     sent(&token, &[signal("rename-1", 1, at, kind("started"))]);
@@ -368,7 +433,7 @@ pub fn the_space_stays_with_its_person_when_they_rename_themselves() {
     assert_eq!(session["why"], "turn", "{session:#}");
 }
 
-pub fn a_sign_in_from_before_user_ids_learns_its_id_once() {
+pub(crate) fn a_sign_in_from_before_user_ids_learns_its_id_once() {
     let token = cli_token("tracker");
     let at = now_ms() - MINUTE;
     sent(&token, &[signal("elder-1", 1, at, kind("started"))]);
@@ -379,8 +444,14 @@ pub fn a_sign_in_from_before_user_ids_learns_its_id_once() {
     ));
     let github = &world().github;
     let before = github.asked_as("tracker", "/user");
-    assert!(on_board(&board(&cookie), "elder-1").is_some());
-    assert!(on_board(&board(&cookie), "elder-1").is_some());
+    assert!(
+        on_board(&board(&cookie), "elder-1").is_some(),
+        "the space is found with the id GitHub gave"
+    );
+    assert!(
+        on_board(&board(&cookie), "elder-1").is_some(),
+        "the space is found with the id kept"
+    );
     assert_eq!(
         github.asked_as("tracker", "/user") - before,
         1,
@@ -388,7 +459,7 @@ pub fn a_sign_in_from_before_user_ids_learns_its_id_once() {
     );
 }
 
-pub fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
+pub(crate) fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
     let token = cli_token("tracker");
     let cookie = sign_in("tracker-code", "/");
     let mut browser = browser::Browser::start();
@@ -403,7 +474,11 @@ pub fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
          window.socket.onopen = () => done(true); })",
     );
     browser.wait_for("window.seen.length >= 1");
-    assert_eq!(browser.eval("window.seen[0].kind"), json!("board"));
+    assert_eq!(
+        browser.eval("window.seen[0].kind"),
+        json!("board"),
+        "the board comes first"
+    );
 
     // At work, with its last word three seconds short of the half hour that makes it quiet.
     let at = now_ms() - 30 * MINUTE + 3000;
@@ -414,11 +489,15 @@ pub fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
     browser.wait_for(&format!("window.seen.some({of}'quiet'))"));
     sent(&token, &[signal("live-1", 2, now_ms(), kind("ended"))]);
     browser.wait_for(&format!("window.seen.some({of}'ended'))"));
-    assert_eq!(browser.eval("window.socket.readyState"), json!(1));
+    assert_eq!(
+        browser.eval("window.socket.readyState"),
+        json!(1),
+        "the board stays open"
+    );
 
     // Logged out, the board closes at the next change.
     let answer = get("/logout", &[("Cookie", &cookie)]);
-    assert_eq!(answer.status, 302);
+    assert_eq!(answer.status, 302, "logging out sends the person on");
     sent(&token, &[signal("live-2", 1, now_ms(), kind("started"))]);
     browser.wait_for("window.socket.readyState === 3");
 }

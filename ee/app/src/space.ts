@@ -44,11 +44,16 @@ export type GroupKind = "needs" | "working" | "quiet" | "ended";
 
 export type SessionGroup = { kind: GroupKind; sessions: Shown[] };
 
-/** The board's sessions in their groups, empty ones left out: those that need the person,
- * longest waiting first; those at work and those gone quiet, newest activity first; and those
- * that ended since `today` (the page's midnight, in milliseconds), most recent first. */
-export function grouped(sessions: readonly Shown[], today: number): SessionGroup[] {
-  const of = (kind: GroupKind) => sessions.filter((s) => groupOf(s, today) === kind);
+/** How long a session that went quiet stays on the board, in milliseconds, as the host keeps it:
+ * an open board leaves it out on its own clock. */
+const QUIET_SHOWN = 7 * 24 * 60 * 60 * 1000;
+
+/** The board's sessions in their groups at `now`, empty ones left out: those that need the
+ * person, longest waiting first; those at work and those gone quiet (for at most a week), newest
+ * activity first; and those that ended since `today` (the page's midnight), most recent first.
+ * Times are milliseconds since the epoch. */
+export function grouped(sessions: readonly Shown[], today: number, now: number): SessionGroup[] {
+  const of = (kind: GroupKind) => sessions.filter((s) => groupOf(s, today, now) === kind);
   const groups: SessionGroup[] = [
     { kind: "needs", sessions: of("needs").sort((a, b) => a.since - b.since || newest(a, b)) },
     { kind: "working", sessions: of("working").sort(newest) },
@@ -58,15 +63,16 @@ export function grouped(sessions: readonly Shown[], today: number): SessionGroup
   return groups.filter((g) => g.sessions.length > 0);
 }
 
-/** The group a session is in; none for one that ended before `today`. */
-function groupOf(s: Shown, today: number): GroupKind | undefined {
+/** The group a session is in; none for one that ended before `today` or went quiet over a week
+ * before `now`. */
+function groupOf(s: Shown, today: number, now: number): GroupKind | undefined {
   switch (s.standing) {
     case "needs_you":
       return "needs";
     case "working":
       return "working";
     case "quiet":
-      return "quiet";
+      return s.since > now - QUIET_SHOWN ? "quiet" : undefined;
     case "ended":
       return s.since >= today ? "ended" : undefined;
   }
