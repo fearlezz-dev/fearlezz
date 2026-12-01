@@ -14,6 +14,19 @@ pub async fn sql(mut req: Request, env: &Env) -> Answer {
     Ok(Response::empty()?.with_status(204))
 }
 
+/// The rows of the body, one SQL query, on the worker's own D1, as a JSON list of objects: how
+/// a test reads a record no page shows (what the host owes GitHub, a job as it holds it).
+pub(crate) async fn query(mut req: Request, env: &Env) -> Answer {
+    let statement = req.text().await?;
+    let rows = env
+        .d1("DB")?
+        .prepare(&statement)
+        .all()
+        .await?
+        .results::<serde_json::Value>()?;
+    Ok(Response::from_json(&rows)?)
+}
+
 /// The rows the database keeps for one run, the body, over every table with a `run` column:
 /// how a test sees that a run's records grow with its checks, not with its files, which D1
 /// bills a write each, every index too.

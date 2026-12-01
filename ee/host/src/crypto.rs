@@ -1,5 +1,6 @@
 //! Web Crypto, the runtime's own: RS256 to check OIDC tokens and sign the app's JWTs, HMAC for
-//! the sign in cookie and the grants of the files origin, and random ids. No crypto crate is compiled into the worker.
+//! the sign in cookie and the grants of the files origin, SHA-256 for what the host owes GitHub,
+//! and random ids. No crypto crate is compiled into the worker.
 
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -97,6 +98,14 @@ pub async fn hmac_sign(secret: &str, data: &[u8]) -> Result<Vec<u8>> {
     let key = hmac_key(secret).await?;
     let promise = subtle()?.sign_with_object_and_u8_array(&hmac()?, &key, data)?;
     Ok(Uint8Array::new(&JsFuture::from(promise).await?).to_vec())
+}
+
+/// The SHA-256 of `data`, as lowercase hex.
+pub(crate) async fn sha256_hex(data: &[u8]) -> Result<String> {
+    let promise = subtle()?.digest_with_str_and_u8_array("SHA-256", data)?;
+    Ok(hex::encode(
+        Uint8Array::new(&JsFuture::from(promise).await?).to_vec(),
+    ))
 }
 
 /// Whether `mac` is the HMAC of `data`, compared in constant time.

@@ -369,9 +369,10 @@ pub(crate) fn a_deleted_branch_closes_its_work() {
     );
 }
 
-/// The host's schedule asks GitHub whether each open work's branch is still there, so a branch
-/// deleted while no webhook said so (before the app heard deletes) closes its work too. A work
-/// only a local run made is never asked about: its branch may never have been pushed.
+/// Each open work is observed on its own cadence, which asks GitHub whether its branch is still
+/// there, so a branch deleted while no webhook said so (before the app heard deletes) closes its
+/// work too. A work only a local run made is never asked about: its branch may never have been
+/// pushed.
 pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
     Job::push("owner/listing", "list/swept").open(&["tests"]);
     Job::push("owner/listing", "list/kept").open(&["tests"]);
@@ -386,6 +387,9 @@ pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
     let reader = sign_in("reader-code", "/");
     let sweep = Sweep::hold();
     let all = eventually(|| {
+        world()
+            .worker
+            .sql("UPDATE works SET due = 1 WHERE repo = 'owner/listing' AND due > 1");
         let answer = sweep.run();
         assert_eq!(answer.status, 200, "{}", answer.text());
         let all = listing(&reader);
@@ -406,9 +410,9 @@ pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
 }
 
 /// A pull request merged or closed while no `closed` webhook reached the host (a delivery
-/// lost) leaves its branch on GitHub, so no look at the branch closes its work. The schedule
-/// asks GitHub whether the pull request is still open instead, and closes the work of one that
-/// is not.
+/// lost) leaves its branch on GitHub, so no look at the branch closes its work. Observing the
+/// work asks GitHub whether the pull request is still open instead, and closes the work of one
+/// that is not.
 pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
     Job::pull("owner/listing", 406, "list/merged-unheard")
         .at(&commit("l406"), 406)
@@ -425,6 +429,9 @@ pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
     let reader = sign_in("reader-code", "/");
     let sweep = Sweep::hold();
     let all = eventually(|| {
+        world()
+            .worker
+            .sql("UPDATE works SET due = 1 WHERE repo = 'owner/listing' AND due > 1");
         let answer = sweep.run();
         assert_eq!(answer.status, 200, "{}", answer.text());
         let all = listing(&reader);
@@ -442,35 +449,35 @@ pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
 /// A listed work stands where the stored review of its head says, as its own page does: a push
 /// no CI has opened a run of yet waits for CI, though the newest run, of the head before, passed.
 pub(crate) fn a_listed_work_stands_where_its_review_says() {
-    let head = commit("l406");
+    let head = commit("l409");
     let answer = webhook(
         "pull_request",
-        &listing_pull("opened", 406, "list/standing", &head),
+        &listing_pull("opened", 409, "list/standing", &head),
     );
     assert_eq!(answer.status, 202, "{}", answer.text());
-    let job = Job::pull("owner/listing", 406, "list/standing").at(&head, 406);
+    let job = Job::pull("owner/listing", 409, "list/standing").at(&head, 409);
     let run = job.open(&["tests"]);
     let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     let reader = sign_in("reader-code", "/");
     eventually(|| {
         let all = listing(&reader);
-        let pull = listed(&all, "/owner/listing/pull/406").clone();
+        let pull = listed(&all, "/owner/listing/pull/409").clone();
         (pull["standing"] == "passed")
             .then_some(())
             .ok_or(format!("{pull:#}"))
     });
 
-    let next = commit("l407");
+    let next = commit("m409");
     let answer = webhook(
         "pull_request",
-        &listing_pull("synchronize", 406, "list/standing", &next),
+        &listing_pull("synchronize", 409, "list/standing", &next),
     );
     assert_eq!(answer.status, 202, "{}", answer.text());
     // The webhook's work ends after its answer.
     let pull = eventually(|| {
         let all = listing(&reader);
-        let pull = listed(&all, "/owner/listing/pull/406").clone();
+        let pull = listed(&all, "/owner/listing/pull/409").clone();
         (pull["word"] == "waits for CI")
             .then_some(pull.clone())
             .ok_or(format!("{pull:#}"))

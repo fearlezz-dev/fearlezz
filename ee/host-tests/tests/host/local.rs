@@ -213,13 +213,18 @@ pub fn a_silent_local_run_is_cancelled_after_an_hour() {
         "UPDATE runs SET touched = touched - 1800 WHERE id = '{}'",
         quiet_run.id
     ));
+    // Their works are due: the schedule wakes their rooms, which close what went silent.
+    world().worker.sql(
+        "UPDATE works SET due = 1 WHERE repo = 'owner/review' \
+         AND branch IN ('local/silent', 'local/quiet', 'local/ci-silent')",
+    );
     let answer = sweep.run();
     assert_eq!(answer.status, 200, "{}", answer.text());
     let state = |path: &str, id: &str| run_on(path, id)["state"].clone();
-    assert_eq!(
-        state("/owner/review/work/local/silent", &silent_run.id),
-        "cancelled"
-    );
+    eventually(|| {
+        let now = state("/owner/review/work/local/silent", &silent_run.id);
+        (now == "cancelled").then_some(()).ok_or(format!("{now}"))
+    });
     assert_eq!(
         state("/owner/review/work/local/quiet", &quiet_run.id),
         "running"
@@ -251,7 +256,11 @@ pub fn a_local_run_uploading_its_files_is_not_silent() {
     ));
     let answer = job.send(film);
     assert_eq!(answer.status, 204, "{}", answer.text());
+    world()
+        .worker
+        .sql("UPDATE works SET due = 1 WHERE repo = 'owner/review' AND branch = 'local/uploading'");
     let answer = sweep.run();
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(
         run_on("/owner/review/work/local/uploading", &run.id)["state"],
