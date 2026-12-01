@@ -23,10 +23,10 @@ is installed on the repository it runs in. The app needs these repository permis
 | Permission | For |
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
-| **Checks** write | the `Fearlezz review` check run |
-| **Pull requests** write | the one review comment on each pull request, whether a pull request whose CI never came conflicts with its base, and whether one is still open when its `closed` webhook never came |
-| **Actions** write | the `workflow_job` and `workflow_run` webhooks, asking where a workflow attempt stands that the schedule has not heard end, and running a failed proof job again once an admin accepts what it weakens |
-| **Contents** read | the `delete` webhook, and asking whether a work's branch is still there, so a deleted branch closes its work |
+| **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
+| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, and reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base) |
+| **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
+| **Contents** read | the `delete` webhook, and asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
 `<APP_ORIGIN>/api/github/webhook` with the webhook secret.
@@ -313,15 +313,19 @@ out; a run that ended without done replaces nothing, so the leg's older run keep
 and pictures in review, and a leg with no run that said done keeps the review from approving; so does a leg a split proof's plan made that opened no run before the `workflow_run` webhook said every attempt that planned it completed, while until then the review waits for it; the newest attempt of each workflow run plans its legs, since running every job again plans anew and may reuse a leg's pass from the base commit, and a leg's run or the gate's names a plan, the gate's also when it is empty, so a run again that reuses every pass proves the head with its gate alone; the gate's run, told apart by its `gate`, failing beside a leg without its proof leaves that leg named instead of failing the head), the work's verdicts and the head's accept, and stored in `works.review` only to tell when it changed.
 Every write that can move it (a run opening, a look arriving, done, a cancel, a verdict, an
 accept, a push to the pull request) derives it again in the work's room, after the writes
-before it; when it changed, open pages get it live. GitHub gets it as the check run and the
-comment right after, from the room's alarm, which never runs twice at once and publishes the
-review last stored, so runs that open at once still make one comment and one check run, GitHub
-ends with the newest review, and a GitHub that hangs or fails never fails or holds a write. A
-publish GitHub did not answer, failed or limited stays owed, with the comment a run's first word
-asked for: the alarm tries it again after 4 seconds, doubling each time up to 5 minutes, for
-about a day, and a write that moves the review meanwhile owes its newer one instead. One that
-fails the same way every time (the app no longer installed, or GitHub answering `400`, `404`,
-`410` or `422`) is only logged, and the next write publishes again.
+before it; when it changed, open pages get it live. What GitHub should show of it, the check
+run and the comment, is stored in the same commit as a desired state with its hash, in the
+`outbox` table (`ee/host/src/outbox.rs`): a record is owed while its desired hash differs from
+the hash GitHub last confirmed. The room's alarm, which never runs twice at once, sends what is
+owed right after, so runs that open at once still make one comment and one check run, GitHub
+ends with the newest review, and a GitHub that hangs or fails never fails or holds a write.
+Before it creates a record it looks for one it made already (a check run by its `external_id`,
+the work, head and generation; the comment by its marker), so a write whose answer was lost
+never makes a second. A write GitHub did not answer, failed or limited stays owed until GitHub
+confirms one: the alarm tries it again after 5 seconds, doubling each time up to an hour, or
+after GitHub's `Retry-After` or rate limit reset. One GitHub refuses for good (the app no
+longer installed, or GitHub answering `400`, `404` when it creates, `410` or `422`) is
+`blocked` with its reason, until the review asks for another body.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is
@@ -422,42 +426,36 @@ left as it was, but its head's check run is still finished, so one merged while 
 (a release pull request) is never left `in_progress`.
 
 **Webhooks** (`POST /api/github/webhook`), each checked against `X-Hub-Signature-256` with the
-webhook secret before anything in it is read (`401` when the signature does not hold):
+webhook secret before anything in it is read (`401` when the signature does not hold). A
+webhook is only a hint: it makes the work it names due now, and the work's room asks GitHub
+where it stands (`ee/host/src/reconcile.rs`). Each room also observes its work on its own
+cadence, half a minute after it moved doubling to ten minutes while its review waits on CI,
+hourly while its pull request is open, daily otherwise, so a delivery lost or late changes
+only how soon the host knows. The rooms' alarms observe; a cron trigger every 10 minutes only
+wakes a room whose observing is overdue.
 
-- `pull_request` opened, synchronize or reopened: the pull request's head becomes its work's
-  head, so the check run says it waits for CI. Only in a repository a CI proof reached before:
+- `pull_request` opened, synchronize or reopened: names its branch's work, made if new, and
+  its room reads the pull request's head, so the check run says it waits for CI. Only in a repository a CI proof reached before:
   the app may be installed on every repository of an owner, and one that does not prove with
   Fearlezz gets no check run waiting forever (its first proof makes the work itself). A pull
   request from a fork is passed over: its CI gets no OIDC token, so no hosted run comes. Closed: the comment is no longer edited, and
   no check run is created; the head's own check run is still finished.
 - A pull request that conflicts with its base runs no `pull_request` workflow (GitHub cannot
-  build its merge commit), so no CI run of its head would ever end the wait. The host's schedule
-  (every 10 minutes) asks GitHub as the app about each open pull request whose head the
-  `pull_request` webhook brought more than 10 minutes and less than a day ago, with no CI run
-  and no workflow attempt of it: `GET /repos/<repo>/pulls/<number>`, at most 5 per run, newest
-  head first. When GitHub names the same head and `mergeable` is false, the review says the
-  conflict (`conflict` with its base) on the check run, the comment, the work's page and its
-  row on the repository page, where it counts as failing, as it does on the home page. When
-  it is true, GitHub names another head (its own webhook brings that one), or neither GitHub nor
-  the app knows the pull request, nothing changes and the head is not asked about again; while
-  `mergeable` is null (GitHub still computes it) or the call fails, it is asked again on the
-  next run. Each opening, synchronize or reopening
-  starts over, so a push that resolves the conflict waits for its CI as before.
+  build its merge commit), so no CI run of its head would ever end the wait. Each time its
+  room observes it, the host reads `mergeable` with the pull request: when GitHub names the
+  work's head and `mergeable` is false while no CI run or workflow attempt of that head came,
+  the review says the conflict (`conflict` with its base) on the check run, the comment, the
+  work's page and its row on the repository page, where it counts as failing, as it does on
+  the home page. A push that resolves the conflict waits for its CI as before.
 - A local run has no job: one that said nothing for an hour (no start, end, blob upload or
-  done) is closed as cancelled by the host's schedule (a cron trigger every 10 minutes). A blob
-  counts for each open run of its writer that names it, as its bytes start and once stored.
-- `delete` of a branch: the host asks GitHub (`git/matching-refs`, as the app) whether the
-  branch is gone, since webhooks come late and out of order, and if so closes its work as a
-  closed pull request's is: a work without one (a spike) has nothing else to close it. A run of
-  the branch opens it again, and one that opened after GitHub was asked keeps it open. The
-  schedule asks about each open work CI or a pull request made (a local run's branch may never
-  have been pushed) that it has not asked about for a day, nor had its head brought by the
-  `pull_request` webhook in that day, 20 per run: a work with a pull request is asked whether
-  it is still open (`pulls/<n>`; GitHub closes one whose branch is deleted) and closed as its
-  `closed` webhook would, any other whether its branch is there. So a pull request merged or a
-  branch deleted while a delivery was lost, or before the app heard deletes, closes too
-  (`ee/host/src/branches.rs`). Without the Contents or Pull requests permission GitHub says
-  nothing and nothing closes.
+  done) is closed as cancelled when its room next observes the work, which its opening makes
+  due an hour on. A blob counts for each open run of its writer that names it, as its bytes
+  start and once stored.
+- `delete` of a branch, `closed` of a pull request: each makes its work due now. A work with a
+  pull request closes once GitHub says it is closed (GitHub closes one whose branch is
+  deleted); a work without one (a spike) closes once GitHub (`git/matching-refs`, as the app)
+  says its branch is gone. A run of the branch opens it again. Without the Contents or Pull
+  requests permission GitHub says nothing and nothing closes.
 - `workflow_job`: a queued or waiting job whose name is the `GITHUB_JOB` of an earlier run of
   the repository, alone or with a matrix's values after it (`proof (macos-latest)`), shows on
   its branch's page as waiting for a runner. A completed one cancels its own run if that never
@@ -479,11 +477,9 @@ webhook secret before anything in it is read (`401` when the signature does not 
   `action_required`: it has not ended. An attempt has also ended once a newer attempt of its
   workflow run is known, since GitHub runs a workflow again only once its attempt ended, and
   approving one runs the next attempt. GitHub does not resend a delivery the host missed, so
-  the schedule asks GitHub, as the app, where each attempt not completed stands that it has not
-  heard of for nine minutes, of the head of a work still open (five per run, least recently
-  heard first), and keeps the answer as the webhook does; an attempt GitHub no longer knows is
-  completed. One waiting for approval (a person moves it) or that a newer attempt of its
-  workflow run replaced (that ended it) is not asked about. Nothing of
+  each observing lists the workflow runs of the branch again, and asks GitHub by itself about
+  an attempt of the work's head it no longer lists; an attempt GitHub no longer knows is
+  completed, and a completed one is never moved back. Nothing of
   the head is lost while an attempt of it is not completed: a cancelled attempt beside a queued
   one waits for that one. Once every attempt completed, each leg without its proof is named
   with its cause in the review's `missing`, one list: a leg whose every run ended without done,
@@ -506,7 +502,8 @@ deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
 keeps the attempts of proof workflows the **Workflow run** event names, and
 `0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges. The deploy also applies the
-schedule (`[triggers]` in `wrangler.toml`). After that, every push to `main` whose proof passes
+watchdog schedule (`[triggers]` in `wrangler.toml`), and `0016_outbox_and_due.sql`, which moves
+the records the app wrote into the outbox and makes every work due once. After that, every push to `main` whose proof passes
 deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
 environment `production`, whose secret `OP_DEPLOY_TOKEN` is a 1Password service account that
 reads the Seamlezz Production vault); the Worker's secrets stay a manual `host-push-secrets`.

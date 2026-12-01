@@ -22,6 +22,8 @@ mod local;
 mod media;
 #[path = "host/notes.rs"]
 mod notes;
+#[path = "host/reconcile.rs"]
+mod reconcile;
 #[path = "host/repository.rs"]
 mod repository;
 #[path = "host/share.rs"]
@@ -444,8 +446,8 @@ fn main() {
             an_attempt_that_waited_for_approval_holds_nothing,
         ),
         (
-            "an_attempt_whose_end_was_never_heard_is_asked_about",
-            an_attempt_whose_end_was_never_heard_is_asked_about,
+            "an_attempt_waiting_for_approval_keeps_its_head_waiting",
+            reconcile::an_attempt_waiting_for_approval_keeps_its_head_waiting,
         ),
         (
             "a_proof_workflow_that_ends_without_a_run_cancels_the_review",
@@ -806,6 +808,38 @@ fn main() {
         (
             "a_head_with_a_workflow_attempt_is_not_asked_about",
             conflicts::a_head_with_a_workflow_attempt_is_not_asked_about,
+        ),
+        (
+            "a_closed_pull_request_whose_webhook_never_came_closes_its_work",
+            reconcile::a_closed_pull_request_whose_webhook_never_came_closes_its_work,
+        ),
+        (
+            "a_workflow_run_whose_end_never_came_ends_the_review",
+            reconcile::a_workflow_run_whose_end_never_came_ends_the_review,
+        ),
+        (
+            "a_job_whose_end_never_came_cancels_its_run",
+            reconcile::a_job_whose_end_never_came_cancels_its_run,
+        ),
+        (
+            "the_schedule_wakes_only_works_that_are_due",
+            reconcile::the_schedule_wakes_only_works_that_are_due,
+        ),
+        (
+            "an_older_job_state_never_overwrites_a_newer_one",
+            reconcile::an_older_job_state_never_overwrites_a_newer_one,
+        ),
+        (
+            "a_publish_whose_answer_was_lost_stays_owed_and_writes_once",
+            reconcile::a_publish_whose_answer_was_lost_stays_owed_and_writes_once,
+        ),
+        (
+            "a_publish_github_refuses_is_blocked_with_its_reason",
+            reconcile::a_publish_github_refuses_is_blocked_with_its_reason,
+        ),
+        (
+            "a_person_s_comment_quoting_the_marker_is_never_taken",
+            reconcile::a_person_s_comment_quoting_the_marker_is_never_taken,
         ),
     ];
     let mut trials: Vec<Trial> = tests
@@ -1438,6 +1472,8 @@ fn a_second_view_does_not_ask_github_who_may_read() {
 
 fn a_second_view_does_not_ask_github_whether_public() {
     Job::push("owner/open", "feat/open").open(&["tests"]);
+    // Its room observes the work as the run opens, which asks GitHub as the app too.
+    observed_work("owner/open", "feat/open");
     let path = "/owner/open/work/feat/open";
     let github = &world().github;
     let installation = "/repos/owner/open/installation";
@@ -1449,7 +1485,11 @@ fn a_second_view_does_not_ask_github_whether_public() {
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(live(path, &[]).status, 200);
     assert_eq!(github.asked("GET", "/repos/owner/open"), repo + 1);
-    assert_eq!(github.asked("GET", installation), install + 1);
+    // At most once: the app's installation token may already be kept from observing the work.
+    assert!(
+        github.asked("GET", installation) <= install + 1,
+        "the installation is asked for at most once more"
+    );
 }
 
 fn an_unknown_key_id_refetches_the_jwks_once() {
@@ -2393,8 +2433,10 @@ fn proven(job: &Job, look: &Value, files: &[(&str, Vec<u8>)], extra: &Value) -> 
     run.id
 }
 
-/// The work's review as its page gets it.
+/// The work's review as its page gets it, once its room observed what a run's opening or a
+/// webhook made due.
 fn review_of(pull: u64) -> Value {
+    observed_pull(pull);
     live(&format!("/owner/review/pull/{pull}"), &[]).json()["review"].clone()
 }
 
@@ -2464,8 +2506,10 @@ fn weakened_and_accepted(accept: &Value) -> Value {
     json!({ "weakened": weakenings(), "accepted": accept })
 }
 
-/// Sends a GitHub webhook of `event`, signed with the app's webhook secret.
+/// Sends a GitHub webhook of `event`, signed with the app's webhook secret, once GitHub's state
+/// moved as it says, as GitHub changes its state before it tells of the change.
 fn webhook(event: &str, payload: &Value) -> Answer {
+    world().github.saw(event, payload);
     let body = payload.to_string().into_bytes();
     let signature = github::signature(WEBHOOK_SECRET, &body);
     let headers = [
@@ -2473,7 +2517,58 @@ fn webhook(event: &str, payload: &Value) -> Answer {
         ("X-Hub-Signature-256", signature.as_str()),
         ("Content-Type", "application/json"),
     ];
-    request("POST", "/api/github/webhook", &headers, Some(body))
+    let answer = request("POST", "/api/github/webhook", &headers, Some(body));
+    if answer.status == 202 {
+        observed(payload);
+    }
+    answer
+}
+
+/// Waits until the work of the branch a webhook named was observed after it: the webhook only
+/// made it due now, and its room asks GitHub, then sets when it is due next.
+fn observed(payload: &Value) {
+    let repo = payload["repository"]["full_name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase();
+    let branch = [
+        &payload["pull_request"]["head"]["ref"],
+        &payload["workflow_run"]["head_branch"],
+        &payload["workflow_job"]["head_branch"],
+        &payload["ref"],
+    ]
+    .into_iter()
+    .find_map(Value::as_str)
+    .unwrap_or_default()
+    .to_owned();
+    observed_work(&repo, &branch);
+}
+
+/// Waits until the work of branch `branch` of `repo` (lowercased) was observed since it was last
+/// made due, if there is such a work.
+fn observed_work(repo: &str, branch: &str) {
+    let branch = branch.replace('\'', "''");
+    observed_where(&format!("repo = '{repo}' AND branch = '{branch}'"));
+}
+
+/// Waits until the room of pull request `pull` of `owner/review` observed it.
+fn observed_pull(pull: u64) {
+    observed_where(&format!("repo = 'owner/review' AND pull = {pull}"));
+}
+
+/// Waits until no work `which` names is due: its room observed it and set when it looks again.
+fn observed_where(which: &str) {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let due = world().worker.query(&format!(
+            "SELECT due FROM works WHERE {which} AND due IS NOT NULL AND due <= unixepoch() + 1"
+        ));
+        if due.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < until, "{which} is never observed: {due:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// The `pull_request` webhook of `action` for pull request `number` of `owner/review` at `head`.
@@ -3213,9 +3308,6 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
 
     // Done, with a changed picture and a weakening: the proof fails on the weakening, and its
     // summary says it waits for an admin's accept besides the picture.
-    world()
-        .github
-        .job_ended("owner/review", 1107, 11071, "proof", RUNNER, "failure");
     let (look, files) = one_still(b"flow before", b"flow after");
     let listed: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
     job.finished_with_look(&run.id, &entry("screens", "passed"), &listed, &look);
@@ -3230,6 +3322,10 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
         &weakened(),
     );
     assert_eq!(answer.status, 200, "{}", answer.text());
+    // The job fails once its run said done.
+    world()
+        .github
+        .job_ended("owner/review", 1107, 11071, "proof", RUNNER, "failure");
     published(107);
     let check = check_run(&first);
     assert_eq!(check.state(), "failure", "{:?}", check.writes);
@@ -3265,6 +3361,8 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
             .map(|r| r.0),
         Some(11071)
     );
+    // GitHub runs the job again as the workflow run's next attempt.
+    let job = job.again();
     let rerun = job.open(&["screens"]);
     published(107);
     assert_eq!(check_run(&first).state(), "in_progress");
@@ -3824,96 +3922,6 @@ fn an_attempt_that_waited_for_approval_holds_nothing() {
     assert_eq!(review.get("state"), Some(&json!("approved")), "{review:#}");
 }
 
-/// Takes attempt `attempt` of workflow run `run` of `owner/review` as last heard of long ago,
-/// before every other attempt, so the schedule asks about it first.
-fn unheard(run: u64, attempt: u32) {
-    world().worker.sql(&format!(
-        "UPDATE attempts SET heard = 1 WHERE repo = 'owner/review' \
-         AND workflow_run = {run} AND run_attempt = {attempt}"
-    ));
-}
-
-/// An attempt whose `completed` webhook never came holds its head's review only until the
-/// schedule asks GitHub: once the host has not heard of it for ten minutes, it asks where it
-/// stands and keeps what GitHub says. An attempt GitHub says waits for approval has not ended,
-/// so the head still waits for CI, and it is not asked about again: a person moves it.
-fn an_attempt_whose_end_was_never_heard_is_asked_about() {
-    review_proven();
-    let github = &world().github;
-    let branch = "review/unheard";
-    let head = commit("a160");
-    webhook("pull_request", &pull_request("opened", 160, branch, &head));
-    let job = Job::pull("owner/review", 160, branch).at(&head, 1160);
-    for (job, leg) in [
-        (job.on("runner-linux"), "linux"),
-        (job.on("runner-macos"), "macos"),
-    ] {
-        let job = job.leg(leg, &["linux", "macos"]);
-        let run = job.open(&["tests"]);
-        let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
-        assert_eq!(answer.status, 200, "{}", answer.text());
-    }
-    // The attempt's `completed` delivery is lost.
-    send_run(&workflow_run("in_progress", 1160, 1, branch, &head));
-    let review = published(160);
-    assert_eq!(review["state"], "running", "{review:#}");
-
-    // An attempt just heard of is not asked about.
-    let asked = "/repos/owner/review/actions/runs/1160/attempts/1";
-    let sweep = Sweep::hold();
-    sweep.run();
-    assert_eq!(github.asked("GET", asked), 0, "heard of just now");
-
-    // Quiet for ten minutes, and GitHub says it still runs: nothing changes.
-    github.attempt(("owner/review", 1160, 1), "in_progress", None);
-    unheard(1160, 1);
-    sweep.run();
-    assert_eq!(github.asked("GET", asked), 1, "asked once quiet");
-    assert_eq!(
-        review_of(160)["state"],
-        "running",
-        "GitHub says it still runs"
-    );
-    sweep.run();
-    assert_eq!(github.asked("GET", asked), 1, "heard of again when asked");
-
-    // GitHub says it completed: the review is derived again.
-    github.attempt(("owner/review", 1160, 1), "completed", Some("success"));
-    unheard(1160, 1);
-    sweep.run();
-    let review = published(160);
-    assert_eq!(review["state"], "approved", "{review:#}");
-
-    // An attempt GitHub says waits for approval keeps its head waiting for CI.
-    let waiting = commit("a161");
-    webhook(
-        "pull_request",
-        &pull_request("opened", 161, "review/unheard-approval", &waiting),
-    );
-    send_run(&workflow_run(
-        "requested",
-        1161,
-        1,
-        "review/unheard-approval",
-        &waiting,
-    ));
-    github.attempt(
-        ("owner/review", 1161, 1),
-        "completed",
-        Some("action_required"),
-    );
-    unheard(1161, 1);
-    sweep.run();
-    let waits = "/repos/owner/review/actions/runs/1161/attempts/1";
-    assert_eq!(github.asked("GET", waits), 1, "asked once quiet");
-    let review = published(161);
-    assert_eq!(review["state"], "ci", "{review:#}");
-    // A person moves it, not GitHub: it is not asked about again.
-    unheard(1161, 1);
-    sweep.run();
-    assert_eq!(github.asked("GET", waits), 1, "waits for a person");
-}
-
 /// A head no run of reached the host waits for CI until a run of the repository's proof
 /// workflow ends for it: the host knows that workflow from the runs that came from it, so for
 /// a repository's first proof the review keeps waiting.
@@ -4251,6 +4259,14 @@ fn a_partial_rerun_replaces_only_the_legs_it_ran() {
         .on("runner-linux");
     let macos = linux.on("runner-macos");
     let github = &world().github;
+    linux.picked_up("proof (linux)");
+    macos.picked_up("proof (macos-latest)");
+    let (linux_look, linux_files) = one_still(b"rerun before", b"rerun after on linux");
+    let (macos_look, macos_files) = one_still(b"rerun before", b"rerun after on macos");
+    let linux_run = proven(&linux, &linux_look, &linux_files, &weakened());
+    let linux_key = keys(&review_of(135)).remove(0);
+    proven(&macos, &macos_look, &macos_files, &weakened());
+    // Each leg's job fails once its run said done: the proof weakens what it requires.
     github.job_ended(
         "owner/review",
         1135,
@@ -4267,13 +4283,6 @@ fn a_partial_rerun_replaces_only_the_legs_it_ran() {
         "runner-macos",
         "failure",
     );
-    linux.picked_up("proof (linux)");
-    macos.picked_up("proof (macos-latest)");
-    let (linux_look, linux_files) = one_still(b"rerun before", b"rerun after on linux");
-    let (macos_look, macos_files) = one_still(b"rerun before", b"rerun after on macos");
-    let linux_run = proven(&linux, &linux_look, &linux_files, &weakened());
-    let linux_key = keys(&review_of(135)).remove(0);
-    proven(&macos, &macos_look, &macos_files, &weakened());
     let first = keys(&review_of(135));
     assert_eq!(first.len(), 2, "{first:?}");
     let macos_key = first.iter().find(|k| **k != linux_key).unwrap().clone();
@@ -4617,6 +4626,8 @@ fn a_queued_job_shows_as_waiting_for_a_runner() {
     job.done(&run.id, &[entry("tests", "passed")], &[]);
     let head = commit("b111");
     let page = "/owner/review/pull/111";
+    // GitHub starts the workflow run before it queues its jobs.
+    send_run(&workflow_run("queued", 2111, 1, "review/queued", &head));
     webhook(
         "workflow_job",
         &workflow_job("queued", 2111, "proof", None, "review/queued", &head),
@@ -5269,6 +5280,12 @@ impl Job {
     }
 
     fn open_answer(&self, body: &Value) -> Answer {
+        // CI proves the head its pull request is at on GitHub.
+        if let (None, Some(number)) = (&self.cli, self.pull) {
+            world()
+                .github
+                .proving(self.repository, number, &self.branch, &self.head);
+        }
         api(
             "POST",
             "/api/v2/runs",

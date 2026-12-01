@@ -1,0 +1,508 @@
+//! What the host tells GitHub, kept as a desired state beside what GitHub confirmed: the review
+//! of a work's head as its pull request's check run, `Fearlezz review`, and as its one comment.
+//!
+//! Deriving a review (`review::refresh`) stores what it asks GitHub to show (`desire`), each
+//! record with the hash of its body; nothing waits for GitHub there. A record is owed while its
+//! desired hash differs from the hash GitHub last confirmed, and only GitHub's answer moves the
+//! confirmed hash, so a write that failed stays owed however often it fails. The work's room
+//! sends what is owed (`send`) on its alarm, which never runs twice at once: GitHub always ends
+//! with the newest body, and nothing unchanged is written again.
+//!
+//! Before creating a record the host looks for the one it may have made already, whose answer
+//! was lost: a check run by its `external_id` (the work, head and generation), the comment by the
+//! marker its body carries. A write that failed is tried again five seconds later, doubling to
+//! an hour, or when GitHub's `Retry-After` says; one GitHub refused for good (a `422`, the app no
+//! longer installed) is blocked with its reason, kept to show, until the review asks for another
+//! body. A completed check run that goes back to running is a new one (GitHub keeps a completed
+//! one completed): its generation counts up. Once the pull request is closed only its head's
+//! check run is still updated, and the review asks for no other comment; one it asked for before
+//! is still sent.
+//!
+//! Every query of the outbox is here, so the store under it can move.
+
+use fearlezz_proof::review::{Review, State};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use worker::{D1Database, Env, Method};
+
+use crate::work::Statement;
+use crate::{Config, crypto, github, now, review, work};
+
+/// What a comment's body carries so the host finds it again among a pull request's comments.
+const MARKER: &str = "<!-- fearlezz-review -->";
+
+/// The first wait before trying a failed write again, and the longest.
+const FIRST_WAIT: f64 = 5.0;
+const LONGEST_WAIT: f64 = 3600.0;
+
+/// A record the app keeps on a pull request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    CheckRun,
+    Comment,
+}
+
+impl Kind {
+    fn word(self) -> &'static str {
+        match self {
+            Kind::CheckRun => "check_run",
+            Kind::Comment => "comment",
+        }
+    }
+}
+
+/// A row of the outbox, as stored.
+#[derive(Deserialize)]
+struct Row {
+    repo: String,
+    pull: u64,
+    kind: String,
+    head: Option<String>,
+    generation: u32,
+    desired: String,
+    desired_hash: String,
+    sent_status: Option<String>,
+    external: Option<u64>,
+    tries: u32,
+    next_at: f64,
+}
+
+/// What the work a review is of says, which `desire` reads.
+pub(crate) struct Of<'a> {
+    pub work: &'a str,
+    pub repo: &'a str,
+    pub repository: &'a str,
+    pub branch: &'a str,
+    pub pull: u64,
+}
+
+/// The statements that store what `review` asks GitHub to show on the pull request of `of`,
+/// changing only the records whose body moved. Run while no other write to the work runs.
+pub(crate) async fn desire(
+    db: &D1Database,
+    config: &Config,
+    of: &Of<'_>,
+    review: &Review,
+) -> worker::Result<Vec<Statement>> {
+    #[derive(Deserialize)]
+    struct Facts {
+        closed: u8,
+        ran: u8,
+    }
+    let pull = of.pull as f64;
+    let results = db
+        .batch(vec![
+            db.prepare(
+                "SELECT COALESCE((SELECT closed FROM pulls WHERE repo = ?1 AND number = ?2), 0) AS closed, \
+                 EXISTS (SELECT 1 FROM runs WHERE work = ?3 AND json_extract(source, '$.kind') = 'ci') AS ran",
+            )
+            .bind(&[of.repo.into(), pull.into(), of.work.into()])?,
+            db.prepare(
+                "SELECT repo, pull, kind, head, generation, desired, desired_hash, sent_status, external, tries, next_at \
+                 FROM outbox WHERE repo = ?1 AND pull = ?2",
+            )
+            .bind(&[of.repo.into(), pull.into()])?,
+        ])
+        .await?;
+    let [facts, rows] = results.as_slice() else {
+        return Err(worker::Error::RustError(
+            "D1 answered another number of results".into(),
+        ));
+    };
+    let facts = facts
+        .results::<Facts>()?
+        .into_iter()
+        .next()
+        .unwrap_or(Facts { closed: 0, ran: 0 });
+    let rows = rows.results::<Row>()?;
+    let row = |kind: Kind| rows.iter().find(|r| r.kind == kind.word());
+    let closed = facts.closed != 0;
+    let page = work::page_url(config, of.repository, of.branch, Some(of.pull));
+    let mut statements = Vec::new();
+
+    // The check run of the head: a new one for a new head, or once a completed one would run
+    // again; none once the pull request is closed but its head's own.
+    let (status, conclusion) = review::status(review.state);
+    let mut check = json!({
+        "name": review::NAME,
+        "details_url": page,
+        "status": status,
+        "output": {"title": review.title(), "summary": review.summary()},
+    });
+    if let (Some(conclusion), Some(check)) = (conclusion, check.as_object_mut()) {
+        check.insert("conclusion".to_owned(), json!(conclusion));
+    }
+    let last = row(Kind::CheckRun);
+    let same_head = last.is_some_and(|r| r.head.as_deref() == Some(review.head.as_str()));
+    let (generation, fresh) = match last {
+        Some(r) if same_head => {
+            let reopened = r.sent_status.as_deref() == Some("completed") && conclusion.is_none();
+            if reopened {
+                (r.generation + 1, true)
+            } else {
+                (r.generation, false)
+            }
+        }
+        _ => (0, true),
+    };
+    if !closed || same_head {
+        let body = check.to_string();
+        let hash = hash(&[&review.head, &generation.to_string(), &body]).await?;
+        if fresh || last.is_some_and(|r| r.desired_hash != hash) {
+            statements.push(upsert(
+                of,
+                Kind::CheckRun,
+                &review.head,
+                generation,
+                fresh,
+                &body,
+                &hash,
+            ));
+        }
+    }
+
+    // The comment: made once a CI run of the work opened, or by a conflict, which no run
+    // follows; left as it is once the pull request is closed.
+    let preview = review
+        .preview
+        .as_ref()
+        .map(|url| format!(" Preview: {url}"))
+        .unwrap_or_default();
+    let body = format!(
+        "**{}**: {}. See [the work's page]({page}).{preview} {MARKER}",
+        review::NAME,
+        review.title()
+    );
+    let last = row(Kind::Comment);
+    let wanted = last.is_some() || facts.ran != 0 || review.state == State::Conflict;
+    if !closed && wanted {
+        let desired = json!({ "body": body }).to_string();
+        let hash = hash(&[&desired]).await?;
+        if last.is_none_or(|r| r.desired_hash != hash) {
+            statements.push(upsert(of, Kind::Comment, "", 0, false, &desired, &hash));
+        }
+    }
+    Ok(statements)
+}
+
+/// The SHA-256 of `parts`, each on a line of its own.
+async fn hash(parts: &[&str]) -> worker::Result<String> {
+    crypto::sha256_hex(parts.join("\n").as_bytes()).await
+}
+
+/// Stores `desired` as the body of the record `kind` of the pull request of `of`, owed at once
+/// and unblocked. A `fresh` check run (of a new head or generation) is a record GitHub does not
+/// hold yet, so what was confirmed of the one before is dropped.
+fn upsert(
+    of: &Of<'_>,
+    kind: Kind,
+    head: &str,
+    generation: u32,
+    fresh: bool,
+    desired: &str,
+    hash: &str,
+) -> Statement {
+    let reset = if fresh {
+        ", sent_hash = NULL, sent_status = NULL, external = NULL"
+    } else {
+        ""
+    };
+    Statement::new(
+        format!(
+            "INSERT INTO outbox (repo, pull, kind, work, head, generation, desired, desired_hash) \
+             VALUES (?1, ?2, ?3, ?4, NULLIF(?5, ''), ?6, ?7, ?8) \
+             ON CONFLICT (repo, pull, kind) DO UPDATE SET work = excluded.work, head = excluded.head, \
+             generation = excluded.generation, desired = excluded.desired, desired_hash = excluded.desired_hash, \
+             tries = 0, next_at = 0, blocked = NULL{reset}"
+        ),
+        [
+            of.repo.into(),
+            (of.pull as f64).into(),
+            kind.word().into(),
+            of.work.into(),
+            head.into(),
+            f64::from(generation).into(),
+            desired.into(),
+            hash.into(),
+        ],
+    )
+}
+
+/// Sends what work `work` owes GitHub and is due, and answers when the next owed record is due
+/// (seconds since the epoch), None when nothing is owed. Only the work's room calls it, on its
+/// alarm, which never runs twice at once. A failure is the record's: it stays owed or becomes
+/// blocked, and the others are still sent.
+pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
+    #[derive(Deserialize)]
+    struct Owed {
+        repository: String,
+    }
+    let db = env.d1("DB")?;
+    let results = db
+        .batch(vec![
+            db.prepare(
+                "SELECT repo, pull, kind, head, generation, desired, desired_hash, sent_status, external, tries, next_at \
+                 FROM outbox WHERE work = ?1 AND blocked IS NULL AND desired != '' \
+                 AND (sent_hash IS NULL OR sent_hash != desired_hash)",
+            )
+            .bind(&[work.into()])?,
+            db.prepare("SELECT repository FROM works WHERE id = ?1")
+                .bind(&[work.into()])?,
+        ])
+        .await?;
+    let [owed, repository] = results.as_slice() else {
+        return Err(worker::Error::RustError(
+            "D1 answered another number of results".into(),
+        ));
+    };
+    let owed = owed.results::<Row>()?;
+    let Some(repository) = repository
+        .results::<Owed>()?
+        .into_iter()
+        .next()
+        .map(|o| o.repository)
+    else {
+        return Ok(None);
+    };
+    let now = now() as f64;
+    let (due, later): (Vec<Row>, Vec<Row>) = owed.into_iter().partition(|r| r.next_at <= now);
+    let mut next = later.iter().map(|r| r.next_at).reduce(f64::min);
+    if due.is_empty() {
+        return Ok(next);
+    }
+    let config = Config::from(env)?;
+    let token = match github::installation_token(&config, &repository).await {
+        Ok(Some(token)) => Some(token),
+        Ok(None) => None,
+        Err(error) => {
+            // GitHub did not hand out a token: every record waits as a failed write does.
+            for row in &due {
+                let failed = github::Unwritten::from(worker::Error::RustError(error.to_string()));
+                next = min(next, failed_write(&db, row, &failed).await?);
+            }
+            return Ok(next);
+        }
+    };
+    for row in &due {
+        let Some(token) = &token else {
+            block(
+                &db,
+                row,
+                "the Fearlezz app is not installed on the repository",
+            )
+            .await?;
+            continue;
+        };
+        let sent = match kind(row) {
+            Some(Kind::CheckRun) => send_check_run(&config, token, &repository, work, row).await,
+            Some(Kind::Comment) => send_comment(&config, token, &repository, row).await,
+            None => continue,
+        };
+        match sent {
+            Ok(id) => confirm(&db, row, id).await?,
+            Err(Unsent::Gone) => {
+                // The record GitHub held is gone (a person deleted the comment): made again.
+                forget(&db, row).await?;
+                next = min(next, Some(now));
+            }
+            Err(Unsent::Failed(failed)) if failed.passing() => {
+                worker::console_error!(
+                    "the {} of pull request {} of {repository} did not reach GitHub: {}; it is \
+                     tried again",
+                    row.kind,
+                    row.pull,
+                    failed.error
+                );
+                next = min(next, failed_write(&db, row, &failed).await?);
+            }
+            Err(Unsent::Failed(refused)) => {
+                worker::console_error!(
+                    "GitHub refused the {} of pull request {} of {repository}: {}",
+                    row.kind,
+                    row.pull,
+                    refused.error
+                );
+                block(&db, row, &refused.error.to_string()).await?;
+            }
+        }
+    }
+    Ok(next)
+}
+
+fn min(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+fn kind(row: &Row) -> Option<Kind> {
+    match row.kind.as_str() {
+        "check_run" => Some(Kind::CheckRun),
+        "comment" => Some(Kind::Comment),
+        _ => None,
+    }
+}
+
+/// Why a record did not reach GitHub.
+enum Unsent {
+    /// GitHub no longer holds the record the host wrote to.
+    Gone,
+    Failed(github::Unwritten),
+}
+
+impl From<github::Unwritten> for Unsent {
+    fn from(unwritten: github::Unwritten) -> Unsent {
+        Unsent::Failed(unwritten)
+    }
+}
+
+/// Writes the check run `row` desires: to the one it knows, else to the one a lost answer made,
+/// else a new one. Answers GitHub's id of it.
+async fn send_check_run(
+    config: &Config,
+    token: &str,
+    repository: &str,
+    work: &str,
+    row: &Row,
+) -> Result<u64, Unsent> {
+    let head = row.head.as_deref().unwrap_or_default();
+    let external_id = format!("{work}:{head}:{}", row.generation);
+    let mut body: serde_json::Map<String, Value> = serde_json::from_str(&row.desired)
+        .map_err(|e| Unsent::Failed(worker::Error::from(e).into()))?;
+    body.insert("external_id".to_owned(), json!(external_id));
+    let known = if let Some(id) = row.external {
+        Some(id)
+    } else {
+        github::find_check_run(token, config, repository, head, review::NAME, &external_id).await?
+    };
+    if let Some(id) = known {
+        let path = format!("/repos/{repository}/check-runs/{id}");
+        patched(github::write(token, config, Method::Patch, &path, &Value::Object(body)).await)
+    } else {
+        body.insert("head_sha".to_owned(), json!(head));
+        let path = format!("/repos/{repository}/check-runs");
+        Ok(github::write(token, config, Method::Post, &path, &Value::Object(body)).await?)
+    }
+}
+
+/// Writes the comment `row` desires: to the one it knows, else to the one a lost answer made,
+/// else a new one. Answers GitHub's id of it.
+async fn send_comment(
+    config: &Config,
+    token: &str,
+    repository: &str,
+    row: &Row,
+) -> Result<u64, Unsent> {
+    let body: Value = serde_json::from_str(&row.desired)
+        .map_err(|e| Unsent::Failed(worker::Error::from(e).into()))?;
+    let pull = row.pull;
+    let known = if let Some(id) = row.external {
+        Some(id)
+    } else {
+        github::find_comment(token, config, repository, pull, MARKER).await?
+    };
+    if let Some(id) = known {
+        let path = format!("/repos/{repository}/issues/comments/{id}");
+        patched(github::write(token, config, Method::Patch, &path, &body).await)
+    } else {
+        let path = format!("/repos/{repository}/issues/{pull}/comments");
+        Ok(github::write(token, config, Method::Post, &path, &body).await?)
+    }
+}
+
+/// An update's answer: a record GitHub no longer holds is gone, to be made again.
+fn patched(answer: Result<u64, github::Unwritten>) -> Result<u64, Unsent> {
+    match answer {
+        Ok(id) => Ok(id),
+        Err(unwritten) if unwritten.status == Some(404) => Err(Unsent::Gone),
+        Err(unwritten) => Err(Unsent::Failed(unwritten)),
+    }
+}
+
+/// The statement's key binds: the record, at the head and generation it was sent for, so an
+/// answer for a record a newer review replaced lands nowhere.
+fn key(row: &Row) -> [wasm_bindgen::JsValue; 5] {
+    [
+        row.repo.as_str().into(),
+        (row.pull as f64).into(),
+        row.kind.as_str().into(),
+        row.head.as_deref().unwrap_or_default().into(),
+        f64::from(row.generation).into(),
+    ]
+}
+
+const WHERE_KEY: &str =
+    "WHERE repo = ?1 AND pull = ?2 AND kind = ?3 AND COALESCE(head, '') = ?4 AND generation = ?5";
+
+/// GitHub confirmed the body `row` desired, as record `id`.
+async fn confirm(db: &D1Database, row: &Row, id: u64) -> worker::Result<()> {
+    let status = serde_json::from_str::<Value>(&row.desired)
+        .ok()
+        .and_then(|v| v.get("status")?.as_str().map(str::to_owned));
+    let mut binds = key(row).to_vec();
+    binds.extend([
+        row.desired_hash.as_str().into(),
+        status
+            .as_deref()
+            .map_or(wasm_bindgen::JsValue::NULL, Into::into),
+        (id as f64).into(),
+    ]);
+    db.prepare(format!(
+        "UPDATE outbox SET sent_hash = ?6, sent_status = COALESCE(?7, sent_status), external = ?8, \
+         tries = 0, next_at = 0 {WHERE_KEY}"
+    ))
+    .bind(&binds)?
+    .run()
+    .await?;
+    Ok(())
+}
+
+/// A write failed in a way that may pass: tried again after the wait GitHub asked for, else five
+/// seconds doubling with each failure, never sooner than five seconds nor later than an hour.
+/// Answers when. A body the review asked for meanwhile is owed at once, so it keeps its own time.
+async fn failed_write(
+    db: &D1Database,
+    row: &Row,
+    failed: &github::Unwritten,
+) -> worker::Result<Option<f64>> {
+    let backoff = FIRST_WAIT * 2f64.powf(f64::from(row.tries.min(20)));
+    let wait = failed
+        .retry_after
+        .map_or(backoff, |seconds| seconds as f64)
+        .clamp(FIRST_WAIT, LONGEST_WAIT);
+    let at = now() as f64 + wait;
+    let mut binds = key(row).to_vec();
+    binds.extend([row.desired_hash.as_str().into(), at.into()]);
+    db.prepare(format!(
+        "UPDATE outbox SET tries = tries + 1, next_at = ?7 {WHERE_KEY} AND desired_hash = ?6"
+    ))
+    .bind(&binds)?
+    .run()
+    .await?;
+    Ok(Some(at))
+}
+
+/// GitHub refused the write for good: blocked with `why` until the review asks for another body.
+async fn block(db: &D1Database, row: &Row, why: &str) -> worker::Result<()> {
+    let mut binds = key(row).to_vec();
+    binds.extend([row.desired_hash.as_str().into(), why.into()]);
+    db.prepare(format!(
+        "UPDATE outbox SET blocked = ?7 {WHERE_KEY} AND desired_hash = ?6"
+    ))
+    .bind(&binds)?
+    .run()
+    .await?;
+    Ok(())
+}
+
+/// GitHub no longer holds the record the host wrote: the next send makes it again.
+async fn forget(db: &D1Database, row: &Row) -> worker::Result<()> {
+    db.prepare(format!(
+        "UPDATE outbox SET external = NULL, sent_hash = NULL, sent_status = NULL {WHERE_KEY}"
+    ))
+    .bind(&key(row))?
+    .run()
+    .await?;
+    Ok(())
+}

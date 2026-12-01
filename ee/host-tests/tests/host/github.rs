@@ -73,7 +73,7 @@ impl CheckRun {
     }
 }
 
-/// A comment as the app wrote it on a pull request, and every body it had.
+/// A comment on a pull request, and every body it had: the app's, or a person's (`by`).
 #[derive(Clone, Debug)]
 pub struct Comment {
     pub id: u64,
@@ -81,6 +81,7 @@ pub struct Comment {
     pub issue: u64,
     pub bodies: Vec<String>,
     pub tokens: Vec<String>,
+    pub(crate) by: Option<String>,
 }
 
 pub struct State {
@@ -123,11 +124,38 @@ pub struct State {
     pub closed: BTreeSet<(String, u64)>,
     /// What GitHub says of each pull request, by repository and number: its head, and of
     /// merging it into its base, `Some(false)` conflicts and `None` while it still computes it.
-    /// One no test set merges, and names no head.
+    /// One no test set merges, and names the head its webhook brought.
     pub mergeable: BTreeMap<(String, u64), (String, Option<bool>)>,
-    /// Where each attempt of a workflow run stands, by repository, run and attempt: its status
-    /// and its conclusion once completed. GitHub knows no other attempt.
-    pub attempts: BTreeMap<(String, u64, u32), (String, Option<String>)>,
+    /// The pull requests the webhooks a test sent brought, by repository and number.
+    pub pulls: BTreeMap<(String, u64), Pull>,
+    /// Where each attempt of a workflow run stands, by repository, run and attempt. GitHub
+    /// knows no other attempt, but those its jobs name (`runs`).
+    pub attempts: BTreeMap<(String, u64, u32), Attempt>,
+}
+
+/// A pull request as GitHub holds it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Pull {
+    pub(crate) head: String,
+    pub(crate) branch: String,
+    pub(crate) title: String,
+    pub(crate) url: Option<String>,
+    pub(crate) user: Option<String>,
+    /// The repository its head is from: a fork's for a pull request from one.
+    pub(crate) from: String,
+}
+
+/// An attempt of a workflow run as GitHub holds it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Attempt {
+    pub(crate) status: String,
+    pub(crate) conclusion: Option<String>,
+    pub(crate) head: String,
+    pub(crate) branch: String,
+    /// The workflow file.
+    pub(crate) path: String,
+    /// The repository its commit is from.
+    pub(crate) from: String,
 }
 
 /// How GitHub fails to write a repository's check runs.
@@ -135,20 +163,30 @@ pub struct State {
 pub enum Stall {
     /// It answers nothing for half a minute, then drops the connection.
     Hang,
-    /// It answers `500` at once.
+    /// It answers `500` at once, asking to be tried again in a second (`Retry-After`).
     Fail,
+    /// It makes the write, then answers `500` as if it had not: the answer is lost.
+    Lose,
+    /// It refuses the write with `422`, as it does one that is wrong.
+    Refuse,
 }
 
 /// An Actions job of a workflow run.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ActionsJob {
     pub repo: String,
     pub run: u64,
+    pub attempt: u32,
     pub id: u64,
     pub name: String,
-    /// The runner that took it.
-    pub runner: String,
-    pub conclusion: String,
+    /// The runner that took it; none while it is queued.
+    pub runner: Option<String>,
+    /// queued, waiting, in_progress or completed.
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub head: String,
+    pub branch: String,
+    pub url: Option<String>,
 }
 
 pub struct FakeGitHub {
@@ -235,6 +273,10 @@ impl FakeGitHub {
                     ("owner/fresh".to_owned(), reviewed(false, 16)),
                     // Its check runs fail or hang when a test says so.
                     ("owner/stalled".to_owned(), reviewed(false, 11)),
+                    // The outbox tests: GitHub loses the answers of one's writes, refuses the
+                    // other's.
+                    ("owner/lost".to_owned(), reviewed(false, 17)),
+                    ("owner/refused".to_owned(), reviewed(false, 18)),
                     // Showcase pictures: public with an admin who accepts weakenings, private with the
                     // app so they are served all the same, and private without it so they are not.
                     ("owner/showcase".to_owned(), reviewed(false, 13)),
@@ -291,6 +333,7 @@ impl FakeGitHub {
             stalled: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
+            pulls: BTreeMap::new(),
             attempts: BTreeMap::new(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -341,6 +384,14 @@ impl FakeGitHub {
 
     /// The comments the app wrote on a pull request, oldest first.
     pub fn comments(&self, repo: &str, issue: u64) -> Vec<Comment> {
+        self.all_comments(repo, issue)
+            .into_iter()
+            .filter(|c| c.by.is_none())
+            .collect()
+    }
+
+    /// Every comment on a pull request, the app's and people's, oldest first.
+    pub(crate) fn all_comments(&self, repo: &str, issue: u64) -> Vec<Comment> {
         let state = self.state.lock().unwrap();
         state
             .comments
@@ -348,6 +399,21 @@ impl FakeGitHub {
             .filter(|c| c.repo == repo && c.issue == issue)
             .cloned()
             .collect()
+    }
+
+    /// `login` comments `body` on pull request `issue` of `repo`.
+    pub(crate) fn commented(&self, repo: &str, issue: u64, login: &str, body: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.next_id += 1;
+        let id = state.next_id;
+        state.comments.push(Comment {
+            id,
+            repo: repo.to_owned(),
+            issue,
+            bodies: vec![body.to_owned()],
+            tokens: Vec::new(),
+            by: Some(login.to_owned()),
+        });
     }
 
     /// A person enters `user_code` on GitHub's device page and approves the app, signed in as
@@ -382,14 +448,128 @@ impl FakeGitHub {
         conclusion: &str,
     ) {
         let mut state = self.state.lock().unwrap();
-        state.jobs.push(ActionsJob {
+        let job = ActionsJob {
             repo: repo.to_owned(),
             run,
+            attempt: 1,
             id,
             name: name.to_owned(),
-            runner: runner.to_owned(),
-            conclusion: conclusion.to_owned(),
+            runner: Some(runner.to_owned()),
+            status: "completed".to_owned(),
+            conclusion: Some(conclusion.to_owned()),
+            ..ActionsJob::default()
+        };
+        keep_job(&mut state, job);
+    }
+
+    /// GitHub's state moves as the webhook of `event` with `payload` says it did, as GitHub
+    /// changes it before it sends the webhook: a pull request's head and whether it is open, an
+    /// attempt of a workflow run, a job.
+    pub(crate) fn saw(&self, event: &str, payload: &Value) {
+        let mut state = self.state.lock().unwrap();
+        let repo = payload["repository"]["full_name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        match event {
+            "pull_request" => {
+                let pull = &payload["pull_request"];
+                let number = pull["number"].as_u64().unwrap_or_default();
+                let key = (repo, number);
+                match payload["action"].as_str() {
+                    Some("closed") => {
+                        state.closed.insert(key.clone());
+                    }
+                    Some("opened" | "reopened") => {
+                        state.closed.remove(&key);
+                    }
+                    _ => {}
+                }
+                // A new head is computed afresh.
+                let head = text(&pull["head"]["sha"]);
+                if state.mergeable.get(&key).is_some_and(|(h, _)| *h != head) {
+                    state.mergeable.remove(&key);
+                }
+                state.pulls.insert(
+                    key,
+                    Pull {
+                        head: text(&pull["head"]["sha"]),
+                        branch: text(&pull["head"]["ref"]),
+                        title: text(&pull["title"]),
+                        url: pull["html_url"].as_str().map(str::to_owned),
+                        user: pull["user"]["login"].as_str().map(str::to_owned),
+                        from: text(&pull["head"]["repo"]["full_name"]),
+                    },
+                );
+            }
+            "workflow_run" => {
+                let run = &payload["workflow_run"];
+                let key = (
+                    repo,
+                    run["id"].as_u64().unwrap_or_default(),
+                    u32::try_from(run["run_attempt"].as_u64().unwrap_or(1)).unwrap_or(1),
+                );
+                state.attempts.insert(
+                    key,
+                    Attempt {
+                        status: text(&run["status"]),
+                        conclusion: run["conclusion"].as_str().map(str::to_owned),
+                        head: text(&run["head_sha"]),
+                        branch: text(&run["head_branch"]),
+                        path: text(&run["path"]),
+                        from: text(&run["head_repository"]["full_name"]),
+                    },
+                );
+            }
+            "workflow_job" => {
+                let job = &payload["workflow_job"];
+                let job = ActionsJob {
+                    repo,
+                    run: job["run_id"].as_u64().unwrap_or_default(),
+                    attempt: u32::try_from(job["run_attempt"].as_u64().unwrap_or(1)).unwrap_or(1),
+                    id: job["id"].as_u64().unwrap_or_default(),
+                    name: text(&job["name"]),
+                    runner: job["runner_name"].as_str().map(str::to_owned),
+                    status: text(&job["status"]),
+                    conclusion: job["conclusion"].as_str().map(str::to_owned),
+                    head: text(&job["head_sha"]),
+                    branch: text(&job["head_branch"]),
+                    url: job["html_url"].as_str().map(str::to_owned),
+                };
+                keep_job(&mut state, job);
+            }
+            _ => {}
+        }
+    }
+
+    /// Pull request `number` of `repo`, of branch `branch`, is at `head`, as CI proves it.
+    pub(crate) fn proving(&self, repo: &str, number: u64, branch: &str, head: &str) {
+        let mut state = self.state.lock().unwrap();
+        let key = (repo.to_owned(), number);
+        if state.mergeable.get(&key).is_some_and(|(h, _)| h != head) {
+            state.mergeable.remove(&key);
+        }
+        let pull = state.pulls.entry(key).or_insert_with(|| Pull {
+            title: format!("Pull request {number}"),
+            from: repo.to_owned(),
+            ..Pull::default()
         });
+        head.clone_into(&mut pull.head);
+        branch.clone_into(&mut pull.branch);
+    }
+
+    /// Job `id` of `repo` stands at `status` (ending with `conclusion` once completed), while no
+    /// webhook said so.
+    pub(crate) fn job_moved(&self, repo: &str, id: u64, status: &str, conclusion: Option<&str>) {
+        let mut state = self.state.lock().unwrap();
+        let job = state
+            .jobs
+            .iter_mut()
+            .find(|j| j.repo == repo && j.id == id)
+            .unwrap_or_else(|| panic!("GitHub knows no job {id} of {repo}"));
+        status.clone_into(&mut job.status);
+        job.conclusion = conclusion.map(str::to_owned);
     }
 
     /// GitHub no longer takes the person token `token`, as when its person revokes it.
@@ -497,7 +677,7 @@ impl FakeGitHub {
     }
 
     /// Says attempt `attempt` of workflow run `run` on `repo` stands at `status`, with its
-    /// `conclusion` once completed.
+    /// `conclusion` once completed, while no webhook said so.
     pub(crate) fn attempt(
         &self,
         (repo, run, attempt): (&str, u64, u32),
@@ -505,10 +685,12 @@ impl FakeGitHub {
         conclusion: Option<&str>,
     ) {
         let mut state = self.state.lock().unwrap();
-        state.attempts.insert(
-            (repo.to_owned(), run, attempt),
-            (status.to_owned(), conclusion.map(str::to_owned)),
-        );
+        let kept = state
+            .attempts
+            .entry((repo.to_owned(), run, attempt))
+            .or_default();
+        status.clone_into(&mut kept.status);
+        kept.conclusion = conclusion.map(str::to_owned);
     }
 
     /// Publishes another Actions OIDC key, as GitHub does when it rotates them.
@@ -561,22 +743,33 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         }
         _ => None,
     };
+    let refuse = |stream: TcpStream, status: u16, answer: &str| {
+        let mut stream = stream;
+        write!(
+            stream,
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        )
+        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+    };
     match stall {
         Some(Stall::Hang) => {
             std::thread::sleep(std::time::Duration::from_secs(30));
             return;
         }
         Some(Stall::Fail) => {
-            let mut stream = stream;
-            let answer = r#"{"message":"Server Error"}"#;
-            let _ = write!(
+            refuse(stream, 500, r#"{"message":"Server Error"}"#);
+            return;
+        }
+        Some(Stall::Refuse) => {
+            refuse(
                 stream,
-                "HTTP/1.1 500 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
-                answer.len()
+                422,
+                r#"{"message":"Invalid request: the check run is wrong"}"#,
             );
             return;
         }
-        None => {}
+        Some(Stall::Lose) | None => {}
     }
     let token = auth
         .strip_prefix("Bearer ")
@@ -590,6 +783,10 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         token,
         &body,
     );
+    if matches!(stall, Some(Stall::Lose)) {
+        refuse(stream, 500, r#"{"message":"Server Error"}"#);
+        return;
+    }
     let answer = answer.to_string();
     let mut stream = stream;
     let _ = write!(
@@ -607,7 +804,13 @@ fn answer(
     token: &str,
     body: &Value,
 ) -> (u16, Value) {
-    let path = path.split('?').next().unwrap_or_default();
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let param = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .map(|value| value.replace("%2F", "/"))
+    };
     state.asked.push((method.to_owned(), path.to_owned()));
     if let Some(login) = state.tokens.get(token) {
         state.asked_as.push((login.clone(), path.to_owned()));
@@ -744,11 +947,16 @@ fn answer(
             } else {
                 "open"
             };
+            let pull = state
+                .pulls
+                .get(&(repo.clone(), number))
+                .cloned()
+                .unwrap_or_default();
             let (head, mergeable) = state
                 .mergeable
                 .get(&(repo, number))
                 .cloned()
-                .unwrap_or((String::new(), Some(true)));
+                .unwrap_or((pull.head.clone(), Some(true)));
             let mergeable_state = match mergeable {
                 Some(true) => "clean",
                 Some(false) => "dirty",
@@ -761,7 +969,10 @@ fn answer(
                     "state": open,
                     "mergeable": mergeable,
                     "mergeable_state": mergeable_state,
-                    "head": {"sha": head},
+                    "title": pull.title,
+                    "html_url": pull.url,
+                    "user": pull.user.map(|login| json!({"login": login})),
+                    "head": {"sha": head, "ref": pull.branch, "repo": {"full_name": pull.from}},
                     "base": {"ref": "main"},
                 }),
             )
@@ -868,7 +1079,7 @@ fn answer(
                 "runs",
                 run,
                 "attempts",
-                "1",
+                attempt,
                 "jobs",
             ],
         ) => {
@@ -880,13 +1091,79 @@ fn answer(
                 );
             }
             let run: u64 = run.parse().unwrap_or_default();
+            let attempt: u32 = attempt.parse().unwrap_or_default();
             let jobs: Vec<Value> = state
                 .jobs
                 .iter()
-                .filter(|j| j.repo == repo && j.run == run)
-                .map(|j| json!({"id": j.id, "run_id": j.run, "run_attempt": 1, "name": j.name, "runner_name": j.runner, "status": "completed", "conclusion": j.conclusion}))
+                .filter(|j| j.repo == repo && j.run == run && j.attempt == attempt)
+                .map(|j| json!({"id": j.id, "run_id": j.run, "run_attempt": j.attempt, "name": j.name, "runner_name": j.runner, "status": j.status, "conclusion": j.conclusion, "head_sha": j.head, "head_branch": j.branch, "html_url": j.url}))
                 .collect();
             (200, json!({"total_count": jobs.len(), "jobs": jobs}))
+        }
+        // The newest attempt of each workflow run of a branch, newest run first.
+        ("GET", ["repos", owner, name, "actions", "runs"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let branch = param("branch");
+            let mut runs: BTreeMap<u64, (u32, Attempt)> = BTreeMap::new();
+            for ((r, run, attempt), kept) in &runs_of(state) {
+                if *r == repo && branch.as_deref().is_none_or(|b| b == kept.branch) {
+                    let newest = runs.get(run).is_none_or(|(a, _)| a < attempt);
+                    if newest {
+                        runs.insert(*run, (*attempt, kept.clone()));
+                    }
+                }
+            }
+            let runs: Vec<Value> = runs
+                .into_iter()
+                .rev()
+                .map(|(id, (attempt, kept))| json!({
+                    "id": id, "run_attempt": attempt, "status": kept.status,
+                    "conclusion": kept.conclusion, "head_sha": kept.head, "head_branch": kept.branch,
+                    "path": kept.path, "head_repository": {"full_name": kept.from},
+                }))
+                .collect();
+            (
+                200,
+                json!({"total_count": runs.len(), "workflow_runs": runs}),
+            )
+        }
+        // The check runs of a commit, with the external id the app gave each.
+        ("GET", ["repos", owner, name, "commits", sha, "check-runs"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let runs: Vec<Value> = state
+                .check_runs
+                .iter()
+                .filter(|c| c.repo == repo && c.head_sha == *sha)
+                .map(|c| json!({"id": c.id, "name": c.field("name"), "external_id": c.field("external_id"), "status": c.field("status")}))
+                .collect();
+            (200, json!({"total_count": runs.len(), "check_runs": runs}))
+        }
+        // The comments of a pull request, oldest first.
+        ("GET", ["repos", owner, name, "issues", issue, "comments"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let issue: u64 = issue.parse().unwrap_or_default();
+            let comments: Vec<Value> = state
+                .comments
+                .iter()
+                .filter(|c| c.repo == repo && c.issue == issue)
+                .map(|c| {
+                    let user = match &c.by {
+                        Some(login) => json!({"login": login, "type": "User"}),
+                        None => json!({"login": "fearlezz[bot]", "type": "Bot"}),
+                    };
+                    json!({"id": c.id, "body": c.bodies.last(), "user": user})
+                })
+                .collect();
+            (200, json!(comments))
         }
         (
             "GET",
@@ -910,10 +1187,10 @@ fn answer(
                 run.parse().unwrap_or_default(),
                 attempt.parse().unwrap_or_default(),
             );
-            match state.attempts.get(&key) {
-                Some((status, conclusion)) => (
+            match runs_of(state).get(&key) {
+                Some(kept) => (
                     200,
-                    json!({"id": key.1, "run_attempt": key.2, "status": status, "conclusion": conclusion}),
+                    json!({"id": key.1, "run_attempt": key.2, "status": kept.status, "conclusion": kept.conclusion}),
                 ),
                 None => (404, json!({"message": "Not Found"})),
             }
@@ -972,6 +1249,7 @@ fn answer(
                 issue: issue.parse().unwrap_or_default(),
                 bodies: vec![body["body"].as_str().unwrap_or_default().to_owned()],
                 tokens: vec![token.to_owned()],
+                by: None,
             });
             (
                 201,
@@ -992,6 +1270,11 @@ fn answer(
                 .iter_mut()
                 .find(|c| c.id == id && c.repo == repo)
             {
+                // An app edits only its own comments.
+                Some(comment) if comment.by.is_some() => (
+                    403,
+                    json!({"message": "Resource not accessible by integration"}),
+                ),
                 Some(comment) => {
                     comment
                         .bodies
@@ -1079,6 +1362,47 @@ fn user_token(state: &mut State, login: &str) -> Value {
         "access_token": token, "token_type": "bearer", "expires_in": 28800,
         "refresh_token": refresh, "refresh_token_expires_in": 15_897_600,
     })
+}
+
+/// Every attempt GitHub knows: those a test or a `workflow_run` webhook said.
+fn runs_of(state: &State) -> BTreeMap<(String, u64, u32), Attempt> {
+    state.attempts.clone()
+}
+
+/// Keeps `job` as GitHub would: a job it knows changes in place, never back to a state it
+/// passed. A job is known by its id, or by its attempt, runner and name, as tests name one job
+/// under two ids.
+fn keep_job(state: &mut State, job: ActionsJob) {
+    let rank = |status: &str| match status {
+        "completed" => 3,
+        "in_progress" => 2,
+        "waiting" => 1,
+        _ => 0,
+    };
+    let same = |j: &ActionsJob| {
+        j.repo == job.repo
+            && (j.id == job.id
+                || (j.run, j.attempt, &j.name) == (job.run, job.attempt, &job.name)
+                    && j.runner.is_some()
+                    && j.runner == job.runner)
+    };
+    match state.jobs.iter_mut().find(|j| same(j)) {
+        Some(kept) => {
+            if rank(&job.status) >= rank(&kept.status) {
+                kept.status.clone_from(&job.status);
+                kept.conclusion.clone_from(&job.conclusion);
+            }
+            kept.runner = job.runner.clone().or(kept.runner.take());
+            kept.url = job.url.clone().or(kept.url.take());
+            if !job.head.is_empty() {
+                kept.head.clone_from(&job.head);
+            }
+            if !job.branch.is_empty() {
+                kept.branch.clone_from(&job.branch);
+            }
+        }
+        None => state.jobs.push(job),
+    }
 }
 
 fn writes_as_app(state: &State, repo: &str, token: &str) -> bool {

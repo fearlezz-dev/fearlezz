@@ -76,6 +76,7 @@ database_name = "fearlezz-proofs"
 database_id = "ac62746a-bf66-4e97-8ae5-af025298186d"
 migrations_dir = "migrations"
 
-# Closes the local runs that said nothing for an hour (`api::close_silent`).
+# The watchdog (`reconcile::watchdog`): wakes the rooms of works whose observing is overdue, as
+# an alarm Cloudflare gave up on would leave them. Each room's own alarm does the observing.
 [triggers]
 crons = ["*/10 * * * *"]

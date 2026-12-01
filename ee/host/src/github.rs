@@ -14,10 +14,12 @@ use fearlezz_proof::review::Role;
 
 use crate::{Config, crypto, now};
 
-/// GitHub's answer: its status and JSON body.
+/// GitHub's answer: its status, JSON body, and how many seconds it asks to wait before the
+/// same call again (`Retry-After`, or the reset of a spent rate limit).
 struct Reply {
     status: u16,
     body: Value,
+    retry_after: Option<u64>,
 }
 
 /// What every call to GitHub carries: it gives up after 10 seconds, so a GitHub that hangs
@@ -49,8 +51,30 @@ async fn call(
         .send_with_signal(&timeout())
         .await?;
     let status = response.status_code();
+    let header =
+        |name: &str| -> Option<i64> { response.headers().get(name).ok()??.trim().parse().ok() };
+    let retry_after = match (
+        header("Retry-After"),
+        header("X-RateLimit-Remaining"),
+        header("X-RateLimit-Reset"),
+    ) {
+        (Some(seconds), _, _) => Some(u64::try_from(seconds).unwrap_or(0)),
+        (None, Some(0), Some(reset)) => Some(u64::try_from(reset - now()).unwrap_or(0)),
+        _ => None,
+    };
+    // An installation token GitHub no longer takes (the app was suspended or reinstalled) is
+    // not kept, so the next call asks for a new one.
+    if status == 401
+        && let Some(auth) = auth
+    {
+        TOKENS.with(|tokens| tokens.borrow_mut().retain(|_, (token, _)| token != auth));
+    }
     let body = response.json().await.unwrap_or(Value::Null);
-    Ok(Reply { status, body })
+    Ok(Reply {
+        status,
+        body,
+        retry_after,
+    })
 }
 
 /// A JWT the app signs to speak as itself: short lived, backdated a minute for clock drift, as
@@ -288,9 +312,29 @@ pub(crate) async fn branch_exists(
         .map(|refs| refs.iter().any(|r| r["ref"].as_str() == Some(&wanted))))
 }
 
+/// How long the isolate keeps a repository's installation token: GitHub's last an hour.
+const TOKEN_SECONDS: i64 = 50 * 60;
+
+thread_local! {
+    /// The installation token of each repository and when the isolate stops using it, kept in
+    /// memory only: every room observing its work asks for one, and each costs GitHub two calls
+    /// and two signatures.
+    static TOKENS: std::cell::RefCell<std::collections::HashMap<String, (String, i64)>> =
+        std::cell::RefCell::default();
+}
+
 /// A token of the app's installation on a repository, to ask GitHub as the app; None when the
-/// app is not installed there.
+/// app is not installed there. A token is kept for most of its hour.
 pub async fn installation_token(config: &Config, repo: &str) -> Result<Option<String>> {
+    let now = now();
+    let kept = TOKENS.with(|tokens| {
+        let mut tokens = tokens.borrow_mut();
+        tokens.retain(|_, (_, until)| *until > now);
+        tokens.get(repo).map(|(token, _)| token.clone())
+    });
+    if let Some(token) = kept {
+        return Ok(Some(token));
+    }
     let Some(installation) = installation(config, repo).await? else {
         return Ok(None);
     };
@@ -301,7 +345,14 @@ pub async fn installation_token(config: &Config, repo: &str) -> Result<Option<St
     );
     let reply = call(Method::Post, &url, Some(&jwt), Some(&json!({}))).await?;
     match reply.body["token"].as_str() {
-        Some(token) => Ok(Some(token.to_owned())),
+        Some(token) => {
+            TOKENS.with(|tokens| {
+                tokens
+                    .borrow_mut()
+                    .insert(repo.to_owned(), (token.to_owned(), now + TOKEN_SECONDS));
+            });
+            Ok(Some(token.to_owned()))
+        }
         None => Err(worker::Error::RustError(format!(
             "GitHub answered {} for an installation token",
             reply.status
@@ -389,18 +440,51 @@ pub async fn permission(
     })
 }
 
-/// Why GitHub did not take a write: what it answered, when it answered, and the error.
+/// Why GitHub did not take a write, or answer what the write needs to know: what it answered,
+/// when it answered, how long it asked to wait, and the error.
 pub(crate) struct Unwritten {
     pub(crate) status: Option<u16>,
+    pub(crate) retry_after: Option<u64>,
     pub(crate) error: worker::Error,
 }
 
 impl Unwritten {
     /// Whether the same write may go through later: GitHub did not answer, failed itself or
-    /// limited the rate. A request it refused (`400`, `404`, `410`, `422`: the repository or
-    /// record is gone, or the write is wrong) fails the same way every time.
+    /// limited the rate (`429`, or `403` with a wait). Any other refusal (`400`, `403`, `404`,
+    /// `410`, `422`: the app may not, the record is gone, or the write is wrong) fails the same
+    /// way every time.
     pub(crate) fn passing(&self) -> bool {
-        !matches!(self.status, Some(400 | 404 | 410 | 422))
+        match self.status {
+            None | Some(401 | 429) => true,
+            Some(403) => self.retry_after.is_some(),
+            Some(status) => !(400..500).contains(&status),
+        }
+    }
+
+    fn of(reply: &Reply, path: &str) -> Unwritten {
+        Unwritten {
+            status: Some(reply.status),
+            retry_after: reply.retry_after,
+            error: worker::Error::RustError(format!(
+                "GitHub answered {} to {path}: {}",
+                reply.status,
+                reply
+                    .body
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            )),
+        }
+    }
+}
+
+impl From<worker::Error> for Unwritten {
+    fn from(error: worker::Error) -> Unwritten {
+        Unwritten {
+            status: None,
+            retry_after: None,
+            error,
+        }
     }
 }
 
@@ -414,34 +498,131 @@ pub(crate) async fn write(
     body: &Value,
 ) -> std::result::Result<u64, Unwritten> {
     let url = format!("{}{path}", config.github_api);
-    let reply = call(method, &url, Some(token), Some(body))
-        .await
-        .map_err(|error| Unwritten {
-            status: None,
-            error,
-        })?;
+    let reply = call(method, &url, Some(token), Some(body)).await?;
     match (reply.status, reply.body["id"].as_u64()) {
         (200 | 201, Some(id)) => Ok(id),
-        (status, _) => Err(Unwritten {
-            status: Some(status),
-            error: worker::Error::RustError(format!(
-                "GitHub answered {status} to {path}: {}",
-                reply
-                    .body
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            )),
-        }),
+        _ => Err(Unwritten::of(&reply, path)),
     }
 }
 
-/// An Actions job: its id, its name, the runner that took it and how it ended.
+/// Reads as the app with an installation token: GitHub's answer to `GET path` when it is `200`.
+async fn read(token: &str, config: &Config, path: &str) -> std::result::Result<Value, Unwritten> {
+    let url = format!("{}{path}", config.github_api);
+    let reply = call(Method::Get, &url, Some(token), None).await?;
+    match reply.status {
+        200 => Ok(reply.body),
+        _ => Err(Unwritten::of(&reply, path)),
+    }
+}
+
+/// The app's check run named `name` of commit `head` on `repo` whose `external_id` is
+/// `external`, if GitHub holds one: a create whose answer was lost made it.
+pub(crate) async fn find_check_run(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    head: &str,
+    name: &str,
+    external: &str,
+) -> std::result::Result<Option<u64>, Unwritten> {
+    let name: String = utf8_percent_encode(name, BRANCH).to_string();
+    let path = format!(
+        "/repos/{repo}/commits/{head}/check-runs?check_name={name}&filter=all&per_page=100"
+    );
+    let body = read(token, config, &path).await?;
+    Ok(body
+        .get("check_runs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|run| run.get("external_id").and_then(Value::as_str) == Some(external))
+        .and_then(|run| run.get("id")?.as_u64()))
+}
+
+/// The comment an app wrote on pull request `pull` of `repo` whose body holds `marker`, if GitHub
+/// holds one: a create whose answer was lost made it. A person's comment is never taken, even one
+/// that quotes the marker. Only the first hundred comments are read, where the app's comment is,
+/// as the first run of the pull request made it.
+pub(crate) async fn find_comment(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    pull: u64,
+    marker: &str,
+) -> std::result::Result<Option<u64>, Unwritten> {
+    let path = format!("/repos/{repo}/issues/{pull}/comments?per_page=100");
+    let body = read(token, config, &path).await?;
+    Ok(body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|comment| {
+            comment.pointer("/user/type").and_then(Value::as_str) == Some("Bot")
+                && comment
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .is_some_and(|body| body.contains(marker))
+        })
+        .and_then(|comment| comment.get("id")?.as_u64()))
+}
+
+/// The newest attempt of a workflow run, as GitHub lists the runs of a branch.
+pub(crate) struct WorkflowRun {
+    pub id: u64,
+    pub run_attempt: u32,
+    /// Where it stands, as the host keeps it (`stands`).
+    pub status: String,
+    pub head: String,
+    /// The workflow file (`.github/workflows/proof.yml`).
+    pub path: String,
+    /// The repository its commit is from: a fork's for a pull request from one.
+    pub from: Option<String>,
+}
+
+/// The newest workflow runs of branch `branch` of `repo`, newest first, each at its newest
+/// attempt, asked as the app (Actions read).
+pub(crate) async fn workflow_runs(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    branch: &str,
+) -> Result<Vec<WorkflowRun>> {
+    let branch: String = utf8_percent_encode(branch, BRANCH).to_string();
+    let path = format!("/repos/{repo}/actions/runs?branch={branch}&per_page=30");
+    let body = read(token, config, &path).await.map_err(|u| u.error)?;
+    Ok(body
+        .get("workflow_runs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|run| {
+            let attempt = run.get("run_attempt").and_then(Value::as_u64).unwrap_or(1);
+            let status = text(run, "/status")?;
+            let conclusion = text(run, "/conclusion");
+            Some(WorkflowRun {
+                id: run.get("id")?.as_u64()?,
+                run_attempt: u32::try_from(attempt).ok()?,
+                status: stands(status, conclusion).to_owned(),
+                head: text(run, "/head_sha")?.to_owned(),
+                path: text(run, "/path").unwrap_or_default().to_owned(),
+                from: text(run, "/head_repository/full_name").map(str::to_owned),
+            })
+        })
+        .collect())
+}
+
+/// An Actions job: its id, its name, the runner that took it, where it stands and how it
+/// ended, the commit and branch it runs on and its page.
 pub struct ActionsJob {
     pub id: u64,
     pub name: String,
     pub runner: Option<String>,
+    /// queued, waiting, in_progress or completed.
+    pub status: String,
     pub conclusion: Option<String>,
+    pub head: String,
+    pub branch: Option<String>,
+    pub url: Option<String>,
 }
 
 /// The jobs of attempt `attempt` of workflow run `run` on `repo`.
@@ -472,8 +653,15 @@ pub async fn jobs(
             Some(ActionsJob {
                 id: job["id"].as_u64()?,
                 name: job["name"].as_str()?.to_owned(),
-                runner: job["runner_name"].as_str().map(str::to_owned),
+                runner: job["runner_name"]
+                    .as_str()
+                    .filter(|r| !r.is_empty())
+                    .map(str::to_owned),
+                status: job["status"].as_str().unwrap_or_default().to_owned(),
                 conclusion: job["conclusion"].as_str().map(str::to_owned),
+                head: job["head_sha"].as_str().unwrap_or_default().to_owned(),
+                branch: job["head_branch"].as_str().map(str::to_owned),
+                url: job["html_url"].as_str().map(str::to_owned),
             })
         })
         .collect())
@@ -507,24 +695,33 @@ pub(crate) async fn attempt(
     let reply = call(Method::Get, &url, Some(token), None).await?;
     match reply.status {
         200 => Ok(stands(
-            reply.body["status"].as_str().unwrap_or_default(),
-            reply.body["conclusion"].as_str(),
+            text(&reply.body, "/status").unwrap_or_default(),
+            text(&reply.body, "/conclusion"),
         )
         .to_owned()),
         404 => Ok("completed".to_owned()),
         status => Err(worker::Error::RustError(format!(
             "GitHub answered {status} for attempt {attempt} of workflow run {run}: {}",
-            reply.body["message"].as_str().unwrap_or_default()
+            text(&reply.body, "/message").unwrap_or_default()
         ))),
     }
 }
 
-/// What GitHub says of a pull request: whether it is open, and of merging it into its base.
+/// The text at JSON pointer `at` of a GitHub answer, if it is one.
+fn text<'a>(body: &'a Value, at: &str) -> Option<&'a str> {
+    body.pointer(at).and_then(Value::as_str)
+}
+
+/// What GitHub says of a pull request: whether it is open, its head, title and author, and of
+/// merging it into its base.
 pub(crate) struct Pull {
     /// Whether it is open: false once it merged or closed.
     pub open: bool,
     /// The head it says it of.
     pub head: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub author: Option<String>,
     /// Whether it merges: false when it conflicts, None while GitHub still computes it.
     pub mergeable: Option<bool>,
     /// The base branch it merges into.
@@ -542,22 +739,23 @@ pub(crate) async fn pull(
     let url = format!("{}/repos/{repo}/pulls/{number}", config.github_api);
     let reply = call(Method::Get, &url, Some(token), None).await?;
     match reply.status {
-        200 => Ok(Some(Pull {
-            open: reply.body["state"].as_str() == Some("open"),
-            head: reply.body["head"]["sha"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            mergeable: reply.body["mergeable"].as_bool(),
-            base: reply.body["base"]["ref"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        })),
+        200 => {
+            let body = &reply.body;
+            let owned = |at: &str| text(body, at).map(str::to_owned);
+            Ok(Some(Pull {
+                open: text(body, "/state") == Some("open"),
+                head: owned("/head/sha").unwrap_or_default(),
+                title: owned("/title").unwrap_or_default(),
+                url: owned("/html_url"),
+                author: owned("/user/login"),
+                mergeable: body.get("mergeable").and_then(Value::as_bool),
+                base: owned("/base/ref").unwrap_or_default(),
+            }))
+        }
         404 => Ok(None),
         status => Err(worker::Error::RustError(format!(
             "GitHub answered {status} for pull request {number}: {}",
-            reply.body["message"].as_str().unwrap_or_default()
+            text(&reply.body, "/message").unwrap_or_default()
         ))),
     }
 }

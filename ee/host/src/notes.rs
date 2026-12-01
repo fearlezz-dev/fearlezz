@@ -186,6 +186,7 @@ pub(crate) async fn resolve(mut req: Request, env: &Env, config: &Config, id: &s
         event: Some(Event::work(WorkChange::Resolved {
             notes: notes.clone(),
         })),
+        wake: None,
         derive: Derive::Review,
     };
     room::write(env, &work_id, &write).await?;
@@ -231,6 +232,7 @@ pub(crate) async fn edit(mut req: Request, env: &Env, config: &Config, id: &str)
         event: Some(Event::work(WorkChange::Edited {
             notes: notes.clone(),
         })),
+        wake: None,
         derive: Derive::Review,
     };
     room::write(env, &work_id, &write).await?;
@@ -314,6 +316,7 @@ async fn changed(
     let write = Write {
         statements,
         event: Some(Event::work(WorkChange::Note { note: note.clone() })),
+        wake: None,
         derive: Derive::Review,
     };
     room::write(env, work, &write).await?;

@@ -16,7 +16,6 @@
 
 mod access;
 mod api;
-mod branches;
 mod cache;
 mod cli;
 mod crypto;
@@ -27,7 +26,9 @@ mod home;
 mod jobs;
 mod notes;
 mod oidc;
+mod outbox;
 mod pages;
+mod reconcile;
 mod repository;
 mod review;
 mod room;
@@ -44,9 +45,9 @@ pub use room::WorkRoom;
 use worker::{Env, Request, Response, Result, event};
 
 /// The host's schedule (`wrangler.toml`): stores the repositories the app is installed on with
-/// their default branches, closes the local runs that went silent and the works whose branch
-/// GitHub no longer has, and asks GitHub whether a pull request whose CI never came conflicts
-/// with its base and where each workflow attempt it never heard end stands.
+/// their default branches, and a watchdog that wakes the rooms of works whose due time passed
+/// while their alarm never ran (`reconcile::watchdog`). Everything else the host asks GitHub,
+/// each work's room asks on its own alarm.
 #[event(scheduled)]
 async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::ScheduleContext) {
     let stored = async {
@@ -56,22 +57,8 @@ async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::Sched
     if let Err(error) = stored.await {
         worker::console_error!("the installed repositories were not stored: {error}");
     }
-    let closed = api::close_silent(&env);
-    if let Err(error) = closed.await {
-        worker::console_error!("silent local runs were not closed: {error}");
-    }
-    let swept = async {
-        let config = Config::from(&env)?;
-        branches::sweep(&env, &config).await
-    };
-    if let Err(error) = swept.await {
-        worker::console_error!("works of deleted branches were not closed: {error}");
-    }
-    if let Err(error) = review::ask_conflicts(&env).await {
-        worker::console_error!("quiet pull requests were not asked about: {error}");
-    }
-    if let Err(error) = review::ask_attempts(&env).await {
-        worker::console_error!("unheard workflow attempts were not asked about: {error}");
+    if let Err(error) = reconcile::watchdog(&env).await {
+        worker::console_error!("the rooms of overdue works were not woken: {error}");
     }
 }
 
@@ -153,6 +140,8 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["__test", "rows"]) => test_hooks::rows(req, env).await,
         #[cfg(feature = "test-hooks")]
         ("GET", ["__test", "plans"]) => test_hooks::plans(env).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "query"]) => test_hooks::query(req, env).await,
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
         ("GET", [""]) => home::page(&req, env, config).await,
         ("GET", ["login"]) => session::login(&req, config).await,

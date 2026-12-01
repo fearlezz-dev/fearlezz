@@ -157,6 +157,18 @@ impl Worker {
         counted["rows"].as_u64().unwrap()
     }
 
+    /// The rows of one SQL query on the worker's local D1, as JSON objects (`test-hooks`).
+    pub(crate) fn query(&self, statement: &str) -> Vec<serde_json::Value> {
+        let answer = crate::agent()
+            .post(&format!("{}/__test/query", self.url))
+            .send(statement)
+            .unwrap();
+        let status = answer.status().as_u16();
+        let said = answer.into_body().read_to_string().unwrap_or_default();
+        assert_eq!(status, 200, "{statement} failed: {said}");
+        serde_json::from_str(&said).unwrap()
+    }
+
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.state.path().join("wrangler.log")).unwrap_or_default()
     }

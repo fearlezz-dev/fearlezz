@@ -136,6 +136,7 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
             verdict: verdict.clone(),
             resolved: resolved.clone(),
         })),
+        wake: None,
         derive: Derive::Review,
     };
     room::write(env, &run.work, &write).await?;
@@ -199,6 +200,7 @@ pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &
             check: ask.check,
             picture: ask.picture,
         })),
+        wake: None,
         derive: Derive::Review,
     };
     room::write(env, &run.work, &write).await?;
@@ -254,6 +256,7 @@ pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answe
             ],
         )],
         event: None,
+        wake: None,
         derive: Derive::Review,
     };
     room::write(env, &run.work, &write).await?;

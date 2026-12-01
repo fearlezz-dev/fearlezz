@@ -162,6 +162,10 @@ pub struct Write {
     pub event: Option<Event>,
     /// Whether it can move the work's review.
     pub derive: Derive,
+    /// When the work should be observed by at the latest (seconds since the epoch), its cadence
+    /// starting over: a run opened, so GitHub has more to say (`reconcile.rs`).
+    #[serde(default)]
+    pub wake: Option<f64>,
 }
 
 /// What a write tells the work's pages, settled from D1 once it is committed.
@@ -197,15 +201,13 @@ impl Event {
 pub enum Derive {
     No,
     Review,
-    /// A CI run opened: the review, and the pull request's comment when it has none.
-    FirstRun,
 }
 
 /// Runs `write` on work `work` and sends what it changed to `pages`, the work's open pages,
 /// and to the repository's page. Only the work's room calls it, one write at a time, so pages
 /// get events in the order of their sequence numbers and a review is derived from the state
-/// the writes before it left. It never asks GitHub: the room publishes the review after it
-/// (`room.rs`). A review that cannot be derived is logged: the write is in.
+/// the writes before it left. It never asks GitHub: the room sends what the review asks of
+/// GitHub after it (`outbox.rs`). A review that cannot be derived is logged: the write is in.
 pub async fn apply(env: &Env, pages: &Pages, work: &str, write: Write) -> worker::Result<()> {
     let db = env.d1("DB")?;
     commit(env, &db, pages, work, write.statements, write.event).await?;
@@ -728,7 +730,7 @@ pub struct OfHead {
     pub runs: Vec<(Run, Option<Proof>)>,
     /// The leg of each CI run GitHub named (`jobs::legs`), the attempts that ended and those
     /// of a proof workflow (`jobs::ended`), the names of each attempt's jobs (`jobs::names`),
-    /// and the base GitHub said the head conflicts with (`review::ask_conflicts`).
+    /// and the base GitHub said the head conflicts with (`reconcile::observe`).
     pub actions: Actions,
     pub verdicts: Vec<Verdict>,
     pub notes: Vec<Note>,
