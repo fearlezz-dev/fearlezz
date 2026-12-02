@@ -33,10 +33,52 @@ const names = (run: Run, by: Parameters<typeof grouped>[1], filter: PictureChang
 
 describe("parts", () => {
   test("a name splits into its screen, viewport and theme", () => {
-    expect(parts("checkout/mobile/dark.png")).toEqual({ screen: "checkout", viewport: "mobile", theme: "dark" });
-    expect(parts("home/1280x720/light.png")).toEqual({ screen: "home", viewport: "1280x720", theme: "light" });
-    expect(parts("settings.png")).toEqual({ screen: "settings", viewport: "", theme: "" });
-    expect(parts("dark.png")).toEqual({ screen: "dark", viewport: "", theme: "dark" });
+    expect(parts("checkout/mobile/dark.png")).toEqual({ screen: "checkout", state: "", viewport: "mobile", theme: "dark" });
+    expect(parts("home/1280x720/light.png")).toEqual({ screen: "home", state: "", viewport: "1280x720", theme: "light" });
+    expect(parts("settings.png")).toEqual({ screen: "settings", state: "", viewport: "", theme: "" });
+    expect(parts("dark.png")).toEqual({ screen: "dark", state: "", viewport: "", theme: "dark" });
+  });
+
+  test("the parts the check's names pattern gave win over the guess", () => {
+    const given = { screen: "home", state: "empty", theme: "dark", viewport: "mobile" };
+    expect(parts("home/empty/dark-mobile", given)).toEqual(given);
+    expect(parts("light/desktop", { theme: "light", viewport: "desktop" })).toEqual({
+      screen: "",
+      state: "",
+      viewport: "desktop",
+      theme: "light",
+    });
+  });
+
+  test("a pattern without a screen makes the check's pictures variants of one screen", () => {
+    const shown = picturesOf(
+      run([
+        look("screens", [
+          picture("light/desktop", "changed", { parts: { theme: "light", viewport: "desktop" } }),
+          picture("dark/desktop", "changed", { parts: { theme: "dark", viewport: "desktop" } }),
+        ]),
+      ]),
+    );
+    expect(screensOf(shown).map((s) => [s.label, s.variants.length])).toEqual([["screens", 2]]);
+  });
+
+  test("pictures of one screen in two states are two screens", () => {
+    const named = (name: string, screen: string, state: string, theme: string) =>
+      picture(name, "changed", { parts: { screen, state, theme, viewport: "mobile" } });
+    const shown = picturesOf(
+      run([
+        look("screens", [
+          named("home/empty/light", "home", "empty", "light"),
+          named("home/empty/dark", "home", "empty", "dark"),
+          named("home/full/light", "home", "full", "light"),
+        ]),
+      ]),
+    );
+    expect(screensOf(shown).map((s) => [s.label, s.variants.map((p) => p.parts.theme)])).toEqual([
+      ["home / empty", ["light", "dark"]],
+      ["home / full", ["light"]],
+    ]);
+    expect(groupings(shown)).toEqual(["change", "state", "theme"]);
   });
 });
 

@@ -281,6 +281,8 @@ pub(crate) struct Pictures {
     /// Pictures (ids or globs, as written) that are compared and shown but never wait for a
     /// person's look.
     pub flaky: Globs,
+    /// How its picture names split into screen, state, theme and viewport.
+    pub names: Option<crate::look::Names>,
 }
 
 impl Pictures {
@@ -305,20 +307,29 @@ impl Pictures {
             .collect()
     }
 
+    /// The parts of the still or film `p`, when `names` fits it.
+    pub(crate) fn parts(&self, p: &crate::look::MediaProof) -> Option<crate::look::Parts> {
+        self.names.as_ref()?.split(p)
+    }
+
     /// Whether the picture named `name` is flaky, by `flaky`.
     pub(crate) fn is_flaky(&self, name: &str) -> bool {
         self.flaky.is_match(name)
     }
 
-    /// Which pictures a run takes, part of the check's inputs. `flaky` is not: it decides how
-    /// pictures are judged, never what a run records.
+    /// Which pictures a run takes, part of the check's inputs, with `names` and its level,
+    /// which its findings follow. `flaky` is not: it decides how pictures are judged, never
+    /// what a run records or finds.
     pub(crate) fn taken(&self) -> Option<impl fmt::Debug + '_> {
-        self.named().then(|| {
+        (self.named() || self.names.is_some()).then(|| {
             (
                 self.stills.as_ref().map(MediaGlob::glob),
                 self.films.as_ref().map(MediaGlob::glob),
                 self.record.as_ref().map(crate::record::Spec::fingerprint),
                 self.texts.as_ref().map(MediaGlob::glob),
+                self.names
+                    .as_ref()
+                    .map(|n| (n.written(), n.level().map(Level::name))),
             )
         })
     }
@@ -355,8 +366,38 @@ impl Pictures {
             }
         }
         found.extend(head.flaky.widened(&self.flaky, "pictures"));
+        let level = |p: &Pictures| p.names.as_ref().and_then(crate::look::Names::level);
+        if let Some(was) = level(self)
+            && level(head) < Some(was)
+        {
+            found.push(Change::Lowered {
+                how: "a picture name that does not fit names goes".into(),
+                from: was.name().into(),
+                to: level(head).map_or("off", Level::name).into(),
+            });
+        }
+        // While a name that does not fit fails the check, another pattern can let any name
+        // through; a flag or hint never held anything, so changing it weakens nothing.
+        if level(self) == Some(Level::Gate)
+            && let Some(was) = written(self)
+        {
+            match written(head) {
+                None => found.push(format!("it no longer names its pictures by {was}").into()),
+                Some(now) if now != was => found.push(Change::replaced(
+                    "it names its pictures by another pattern",
+                    was,
+                    now,
+                )),
+                Some(_) => {}
+            }
+        }
         found
     }
+}
+
+/// The `names` pattern of `p`, as written.
+fn written(p: &Pictures) -> Option<&str> {
+    p.names.as_ref().map(crate::look::Names::written)
 }
 
 /// How the recording `h` records less than `b`: a still or film gone or renamed, another
@@ -650,6 +691,7 @@ struct RawCheck {
     texts: Option<String>,
     #[serde(default)]
     flaky: Vec<String>,
+    names: Option<String>,
     #[serde(default)]
     flaky_tests: Vec<String>,
     #[serde(default)]
@@ -1050,6 +1092,11 @@ impl RawCheck {
                 texts: media("text", self.texts)?,
                 record,
                 flaky: globs(&self.flaky).context("flaky")?,
+                names: self
+                    .names
+                    .as_deref()
+                    .map(|n| crate::look::Names::parse(n, at.lints))
+                    .transpose()?,
             },
             flaky_tests: globs(&self.flaky_tests).context("flaky_tests")?,
             generates: globs(&self.generates).context("generates")?,

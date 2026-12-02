@@ -379,6 +379,55 @@ stage = "look"
 inputs = ["src/**", "record.sh"]
 "#;
 
+/// Writes `home/empty/dark-mobile` and `about` into `stills/`.
+const NAMED_STILLS: &str = r#"set -e
+still() {
+  mkdir -p "$(dirname "$FEARLEZZ_OUT/stills/$1")"
+  ffmpeg -v error -nostdin -f lavfi -i "color=c=$2:s=64x48" -frames:v 1 "$FEARLEZZ_OUT/stills/$1.png"
+}
+still home/empty/dark-mobile "$(cat src/color.txt)"
+still about white
+"#;
+
+#[test]
+fn the_bundle_names_each_pictures_parts_by_its_checks_pattern() {
+    let repo = repo(
+        r#"
+[check.screens]
+run = "sh record.sh"
+stage = "look"
+inputs = ["src/**", "record.sh"]
+stills = "stills/**/*.png"
+names = "{screen}/{state}/{theme}-{viewport}"
+"#,
+        &[("record.sh", NAMED_STILLS), ("src/color.txt", "red")],
+    );
+    repo.branch("feat/look");
+    repo.write("src/color.txt", "blue");
+    repo.commit("color");
+    let (out, _, proof) = prove(&repo, &[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let items = proof["looks"][0]["items"].as_array().unwrap();
+    let item = |name: &str| {
+        items
+            .iter()
+            .find(|i| i["name"] == name)
+            .unwrap_or_else(|| panic!("no picture {name} in {proof:#}"))
+    };
+    assert_eq!(
+        item("home/empty/dark-mobile")["parts"],
+        serde_json::json!({
+            "screen": "home",
+            "state": "empty",
+            "theme": "dark",
+            "viewport": "mobile",
+        }),
+        "{proof:#}"
+    );
+    // A name that does not fit has no parts; the page guesses them.
+    assert!(item("about").get("parts").is_none(), "{proof:#}");
+}
+
 #[test]
 fn the_bundle_holds_every_picture_with_its_media() {
     let repo = repo(SCREENS, &[("record.sh", RECORD), ("src/color.txt", "red")]);
