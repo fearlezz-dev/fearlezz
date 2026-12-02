@@ -11,18 +11,19 @@
    and check ids. Motion shows what changed (a check that settles, a run that fills, a panel
    that opens) and never runs for its own sake; reduced motion turns it off.
 
-   The pages move to the drawing style (docs/drive/host-foundations/visual-style.md) one by
-   one: a blueprint in dark, a whiteprint in light, its parts in src/parts. Its tokens below
-   (grid, band, sheet, sheet2, soft, pen, chalk, code) sit beside the glass and aurora ones,
-   which go once no page uses them; page, ink and ok already carry the drawing's values. */
+   The pages move to the drawing style (docs/drive/host-foundations/visual-style.md) one at a
+   time: a blueprint in dark, a whiteprint in light, its parts in src/parts. Until a page moves
+   it keeps every value here; the drawing's tokens sit on .bp-drawing (src/parts/drawing.css),
+   which a page puts on its root when it moves. The glass and aurora tokens go once no page
+   uses them. */
 @import "@fontsource-variable/atkinson-hyperlegible-next";
 @import "@fontsource-variable/atkinson-hyperlegible-mono";
 
 :root {
-  --page: #eef3fa;
+  --page: #f5f6f8;
   --raised: #ffffff;
   --sunk: #eef0f3;
-  --ink: #12357a;
+  --ink: #0f1217;
   --quiet: #5b6472;
   --faint: #8b93a1;
   --line: rgb(15 18 23 / 0.075);
@@ -35,7 +36,7 @@
   --timing: #858b97;
   --gone: #858b97;
   --same: #a3a8b2;
-  --ok: #137a4b;
+  --ok: #1b7a4e;
   --bad: #c8372d;
   --again: #b45309;
   --run: var(--accent);
@@ -53,20 +54,6 @@
   --aurora: radial-gradient(38% 60% at 12% 0%, rgb(110 96 255 / 0.16), transparent 70%),
     radial-gradient(30% 50% at 55% -10%, rgb(192 76 255 / 0.10), transparent 70%),
     radial-gradient(34% 55% at 92% 8%, rgb(0 194 168 / 0.11), transparent 70%);
-  /* The drawing (the whiteprint): blue ink on white sheets on a pale blue page. */
-  --grid: rgb(18 53 122 / 0.07);
-  --band: #dce6f4;
-  --band-ink: #12357a;
-  --band-soft: #4d689e;
-  --sheet: #ffffff;
-  --sheet2: #f1f5fb;
-  --soft: #4d689e;
-  --pen: #d11f68;
-  --on-pen: #ffffff;
-  --chalk: #c98a00;
-  --code: #9a5b00;
-  --on-ink: #ffffff;
-  --hatch: rgb(18 53 122 / 0.13);
   --card: 16px;
   --ctl: 9px;
   --sans: "Atkinson Hyperlegible Next Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -77,24 +64,10 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    /* The drawing (the blueprint): white ink on blue sheets on a navy page. */
-    --grid: rgb(170 205 255 / 0.055);
-    --band: #051530;
-    --band-ink: #f2f7ff;
-    --band-soft: #a9c4e8;
-    --sheet: #10305c;
-    --sheet2: #163a6b;
-    --soft: #a9c4e8;
-    --pen: #ff8cbe;
-    --on-pen: #2a0717;
-    --chalk: #ffe27a;
-    --code: #ffe27a;
-    --on-ink: #0a2347;
-    --hatch: rgb(170 205 255 / 0.14);
-    --page: #0a2347;
+    --page: #0a0b0f;
     --raised: #15171d;
     --sunk: #1d2027;
-    --ink: #f2f7ff;
+    --ink: #eceef2;
     --quiet: #9ba2af;
     --faint: #6c7381;
     --line: rgb(255 255 255 / 0.07);
@@ -107,7 +80,7 @@
     --timing: #757b88;
     --gone: #757b88;
     --same: #5b606c;
-    --ok: #7de3b1;
+    --ok: #5cc490;
     --bad: #ff7d6e;
     --on-accent: #0d0e12;
     --was: #3a2225;
