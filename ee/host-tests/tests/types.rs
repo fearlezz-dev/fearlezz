@@ -17,7 +17,8 @@ use fearlezz_proof::health::{
 };
 use fearlezz_proof::look::{Change as PictureChange, DiffLine, Item as Picture, Look};
 use fearlezz_proof::media::{
-    Comparison, Footage, Mark, Marks, Moment, Pair, Section, Span, Timing, Verdict as Likeness,
+    Comparison, Footage, Key as ChangeKey, Mark, Marks, Moment, Pair, Part as ChangePart, Section,
+    Span, Timing, Verdict as Likeness,
 };
 use fearlezz_proof::notes::{Edit as NoteEdit, Note, NoteState, Region, Side as NoteSide};
 use fearlezz_proof::review::{
@@ -88,6 +89,8 @@ fn declarations() -> String {
         Timing::decl(&cfg),
         Moment::decl(&cfg),
         Pair::decl(&cfg),
+        ChangePart::decl(&cfg),
+        ChangeKey::decl(&cfg),
         Section::decl(&cfg),
         Footage::decl(&cfg),
         Check::decl(&cfg),

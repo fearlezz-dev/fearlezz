@@ -27,13 +27,30 @@ pub(crate) fn saved(dir: &Path) -> Option<Look> {
 }
 
 /// What a person reviews of `look`: each picture or text that is not the same as on the base,
-/// with the summary of its comparison and the before and after files to open, one per line,
-/// and for a text the start of its diff.
+/// with the summary of its comparison, the stills that show the same change, and the before
+/// and after files to open, one per line, and for a text the start of its diff.
 pub(crate) fn lines(look: &Look) -> Vec<String> {
     let mut lines = Vec::new();
-    for item in look.items.iter().filter(|i| i.change != Change::Same) {
+    let comparisons: Vec<_> = look.items.iter().map(|i| i.comparison.as_ref()).collect();
+    let groups = fearlezz_proof::media::same_change(&comparisons);
+    for (at, item) in look.items.iter().enumerate() {
+        if item.change == Change::Same {
+            continue;
+        }
         let flaky = if item.flaky { " (flaky)" } else { "" };
-        lines.push(format!("  {}{flaky}: {}", item.name, item.summary));
+        let same = groups
+            .iter()
+            .find(|g| g.contains(&at))
+            .map(|g| {
+                let others: Vec<&str> = g
+                    .iter()
+                    .filter(|&&o| o != at)
+                    .filter_map(|&o| look.items.get(o).map(|i| i.name.as_str()))
+                    .collect();
+                format!("; the same change as {}", names(&others))
+            })
+            .unwrap_or_default();
+        lines.push(format!("  {}{flaky}: {}{same}", item.name, item.summary));
         for (side, rel) in [("before", &item.before), ("after", &item.after)] {
             if let Some(rel) = rel {
                 lines.push(format!("    {side}: {}", look.dir.join(rel).display()));
@@ -51,6 +68,28 @@ pub(crate) fn lines(look: &Look) -> Vec<String> {
         }
     }
     lines
+}
+
+/// How many other pictures a line names before it counts the rest.
+const NAMED: usize = 3;
+
+/// `a.png`, `a.png and b.png`, `a.png, b.png and c.png`, or past [`NAMED`] the first ones and
+/// how many more.
+fn names(all: &[&str]) -> String {
+    match all {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        _ if all.len() > NAMED => format!(
+            "{} and {} more",
+            all.iter()
+                .take(NAMED)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", "),
+            all.len() - NAMED
+        ),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// The kind of a text in a look.
