@@ -1,0 +1,9 @@
+/* The drawing a page is on: the page colour with a 20px grid. The grid never shows behind
+   text: text sits on a sheet or the band. */
+.bp-drawing {
+  color: var(--ink);
+  background-color: var(--page);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.bp-drawing code { font-family: var(--mono); color: var(--code); font-weight: 600; }

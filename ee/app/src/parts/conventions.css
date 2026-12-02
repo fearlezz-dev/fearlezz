@@ -1,0 +1,63 @@
+/* The conventions of a technical drawing, for structure: measure lines, title blocks, break
+   lines, scale bars, revisions, tolerances, stamps, check boxes and change marks. */
+
+/* Measure line: the words between two lines ending in short stops. */
+.bp-measure { display: flex; align-items: center; gap: 6px; color: var(--soft); font-size: 12px; font-weight: 700; }
+.bp-measure span { flex: 1; height: 1px; background: var(--soft); position: relative; }
+.bp-measure span::before, .bp-measure span::after { content: ""; position: absolute; top: -4px; height: 9px; width: 1px; background: var(--soft); }
+.bp-measure span::before { left: 0; }
+.bp-measure span::after { right: 0; }
+
+/* Title block cells with gaps for counts. */
+.bp-cells { display: flex; gap: 4px; flex-wrap: wrap; }
+.bp-cells div { background: var(--sheet); padding: 7px 14px; font-size: 12.5px; font-weight: 600; color: var(--soft); }
+.bp-cells b { display: block; font-size: 22px; color: var(--ink); line-height: 1.1; font-variant-numeric: tabular-nums; }
+/* The title block every page ends with. */
+.bp-footer { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 3px; font-size: 12px; }
+.bp-footer div { background: var(--band); padding: 6px 10px; color: var(--band-soft); min-width: 0; }
+.bp-footer b { display: block; color: var(--band-ink); font-size: 13px; overflow-wrap: anywhere; }
+.bp-footer b.ok { color: var(--ok); }
+
+/* Break line where a long list is folded. */
+.bp-break { display: flex; align-items: center; gap: 12px; }
+.bp-break-line { position: relative; flex: 1; height: 18px; }
+.bp-break-label { color: var(--soft); font-size: 13px; font-weight: 700; white-space: nowrap; }
+
+/* Scale bar on a timeline. */
+.bp-scale { position: relative; height: 34px; }
+.bp-scale-step { position: absolute; top: 18px; transform: translateX(-50%); font-size: 11px; font-weight: 700; color: var(--soft); white-space: nowrap; }
+
+/* Revision triangle. */
+.bp-rev { position: relative; display: inline-block; width: 24px; height: 20px; vertical-align: middle; }
+.bp-rev b { position: absolute; inset: 6px 0 0; text-align: center; font-size: 10px; line-height: 1; color: var(--chalk); }
+/* Revision table: its own sheet, a header on the band colour, ruled rows. */
+.bp-revisions { position: relative; background: var(--sheet); }
+.bp-revisions table { position: relative; z-index: 1; width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.bp-revisions th { background: var(--band); color: var(--band-soft); text-align: left; padding: 7px 10px; font-size: 12px; font-weight: 700; }
+.bp-revisions th.rev { width: 44px; }
+.bp-revisions th.by { width: 110px; }
+.bp-revisions th.time { width: 60px; }
+.bp-revisions td { padding: 8px 10px; vertical-align: middle; }
+.bp-revisions td.quiet { color: var(--soft); white-space: nowrap; }
+
+/* Tolerance: a timing, marked only outside its usual range. */
+.bp-tolerance { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 18px; font-size: 15px; }
+.bp-tolerance-name { font-weight: 700; line-height: 1.25; }
+.bp-tolerance-name small { display: block; font: 400 12px var(--mono); color: var(--soft); }
+.bp-tolerance-value { font-size: 13.5px; font-weight: 800; padding: 2px 5px; color: var(--soft); }
+.bp-tolerance-way { font-size: 13px; color: var(--soft); white-space: nowrap; }
+
+/* Approval stamp: a double box, tilted. */
+.bp-stamp { position: relative; display: inline-block; padding: 6px 14px; font-weight: 800; font-size: 15px; color: var(--ok); transform: rotate(-4deg); }
+
+/* Drawn check box over a real input. */
+.bp-check { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+.bp-check input { position: absolute; opacity: 0; width: 16px; height: 16px; margin: 0; }
+.bp-check input:disabled + .bp-check-box { cursor: default; }
+.bp-check-box { position: relative; width: 16px; height: 16px; flex: none; }
+.bp-check-box .tick, .bp-check-box .focus { opacity: 0; }
+.bp-check input:checked + .bp-check-box .tick { opacity: 1; }
+.bp-check input:focus-visible + .bp-check-box .focus { opacity: 1; }
+
+/* Change mark on a picture. */
+.bp-change { position: absolute; pointer-events: none; }

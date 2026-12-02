@@ -1,0 +1,14 @@
+/* Square corners everywhere; no stacked sheets, no crop marks. */
+.bp-card { position: relative; background: var(--sheet); padding: 10px 6px 6px; }
+.bp-card > :not(svg) { position: relative; z-index: 1; }
+.bp-card-title { margin: 0 0 4px; padding: 0 10px; font-size: 14px; font-weight: 800; display: flex; justify-content: space-between; gap: 12px; }
+.bp-card-count { color: var(--soft); font-weight: 600; }
+/* Most: the pencil frame crosses at the corners, so the card keeps room around it. */
+.bp-card-needs { margin: 8px; }
+/* Normal: the heading on the band colour. */
+.bp-card-normal { padding: 0 0 6px; }
+.bp-card-normal .bp-card-title { background: var(--band); color: var(--band-ink); padding: 8px 10px; }
+.bp-card-normal .bp-card-count { color: var(--band-soft); }
+/* Less: the sheet inside a hatched margin, like a section cut. */
+.bp-hatched { padding: 8px; background: repeating-linear-gradient(-45deg, var(--hatch) 0 1.2px, transparent 1.2px 7px); }
+.bp-inner { background: var(--sheet2); margin: 6px 10px; padding: 12px 14px; }

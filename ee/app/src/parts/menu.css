@@ -1,0 +1,29 @@
+/* The menu sits on a solid band, so the grid never shows behind it. */
+.bp-band { display: flex; align-items: center; gap: 20px; padding: 12px 16px; background: var(--band); color: var(--band-ink); }
+.bp-brand { font-weight: 800; font-size: 16px; }
+.bp-menu { display: flex; gap: 14px; flex-wrap: wrap; }
+.bp-menu-item {
+  position: relative; padding: 5px 10px; font-size: 14px; font-weight: 700; color: var(--band-soft); text-decoration: none; transition: color 0.15s;
+}
+.bp-menu-item:hover, .bp-menu-item.is-hover, .bp-menu-item.is-current { color: var(--band-ink); }
+/* Focus from the keyboard: a chalk pencil box, as on a button. */
+.bp-menu-item:focus-visible { outline: none; }
+.bp-menu-item .focus { opacity: 0; }
+.bp-menu-item:focus-visible .focus { opacity: 1; }
+.bp-menu-item .fill, .bp-menu-item .fill2 { opacity: 0.28; }
+/* Leaving takes 140 to 180ms. */
+.bp-menu-item .box path.d { transition: stroke-dashoffset 0.18s ease-in; }
+.bp-menu-item .fill path.d, .bp-menu-item .fill2 path.d { transition: stroke-dashoffset 0.14s ease-in; }
+/* Hover draws the box in (340ms) and the shading quickly (90ms per stroke, 9ms apart). */
+.bp-menu-item:hover .box path.d, .bp-menu-item.is-hover .box path.d, .bp-menu-item.is-current .box path.d {
+  stroke-dashoffset: 0; transition: stroke-dashoffset 0.34s ease-out;
+}
+.bp-menu-item:hover .fill path.d, .bp-menu-item.is-hover .fill path.d, .bp-menu-item.is-current .fill path.d {
+  stroke-dashoffset: 0; transition: stroke-dashoffset 0.09s ease-out calc(var(--i) * 9ms);
+}
+/* Hovering the current page shades it once more, from the other direction. */
+.bp-menu-item.is-current:hover .fill2 path.d, .bp-menu-item.is-current.is-hover .fill2 path.d {
+  stroke-dashoffset: 0; transition: stroke-dashoffset 0.09s ease-out calc(var(--i) * 9ms);
+}
+.bp-live { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--band-soft); display: flex; align-items: center; gap: 7px; }
+.bp-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
