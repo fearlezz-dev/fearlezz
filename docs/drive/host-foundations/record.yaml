@@ -101,6 +101,42 @@ pieces:
     status: figuring-out
     open: How to get from today's host to the new one without breaking live repositories.
     tries: []
+  - id: visual-style
+    status: figuring-out
+    open: >
+      Building the style into ee/app, after slice 4 (PRs 125 to 127) merges. Dark and light (the
+      whiteprint) are settled (docs/drive/host-foundations/visual-style.md). The developer also
+      wants some screens overhauled: layout, organization, interaction, tools for the person,
+      keyboard use and other UX.
+    tries:
+      - id: glass-and-glow
+        what: Today's look, indigo glow clouds and glass panels.
+        state: dropped
+        why: The developer called it AI slop.
+      - id: pass-lanes-desk
+        what: Layouts first (tickets on a rail, lanes through time, inbox cards).
+        state: dropped
+        why: The developer wanted the style settled before the layout.
+      - id: six-styles
+        what: Signage, soft clay, blueprint, workshop, night glass, beside today.
+        taught: Soft clay, blueprint and night glass appealed; each needs light and dark.
+        state: dropped
+      - id: light-table-drafting-soft
+        what: Light table (grease pencil), drafting table, soft signal.
+        taught: Light table colours were awful but its hand drawn rings were liked; drafting table had the most promise.
+        state: dropped
+      - id: green-mat-orange-template
+        what: Drafting table on a green cutting mat, orange template menu, acrylic 3D buttons.
+        state: dropped
+        why: Worst colours, away from the blueprint feel, 3D buttons disliked.
+      - id: blueprint-hand-drawn
+        what: >
+          Dark blueprint with hand drawn pencil marks, chosen part by part over rounds 4 to 9
+          (cards, marks, buttons, menu, loading, drawing conventions).
+        state: working
+        evidence:
+          - docs/drive/host-foundations/visual-style.md
+          - /tmp/fearlezz-overhaul/round7.html, round8.html, round9.html (mockups)
 
 decided:
   - id: urgent-fixes-apart
