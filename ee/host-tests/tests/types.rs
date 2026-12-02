@@ -15,7 +15,9 @@ use fearlezz_proof::floor::Weakening;
 use fearlezz_proof::health::{
     CheckHealth, FailingTest, FlakyTest, Health, Mark as HealthMark, RunHealth,
 };
-use fearlezz_proof::look::{Change as PictureChange, DiffLine, Item as Picture, Look};
+use fearlezz_proof::look::{
+    Change as PictureChange, DiffLine, Item as Picture, Look, Parts as PictureParts,
+};
 use fearlezz_proof::media::{
     Comparison, Footage, Key as ChangeKey, Mark, Marks, Moment, Pair, Part as ChangePart, Section,
     Span, Timing, Verdict as Likeness,
@@ -80,6 +82,7 @@ fn declarations() -> String {
         Look::decl(&cfg),
         Picture::decl(&cfg),
         PictureChange::decl(&cfg),
+        PictureParts::decl(&cfg),
         DiffLine::decl(&cfg),
         Comparison::decl(&cfg),
         Likeness::decl(&cfg),

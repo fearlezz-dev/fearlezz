@@ -976,9 +976,32 @@ marks?: Marks | null,
 /**
  * What the check said happened in its before film, on the base commit.
  */
-before_marks?: Marks | null, };
+before_marks?: Marks | null, 
+/**
+ * Its name in parts, when its check's `names` pattern fits it. None when the check has
+ * no pattern or the name does not fit, and in a bundle from a CLI that did not write it.
+ */
+parts?: PictureParts | null, };
 
 export type PictureChange = "changed" | "timing" | "new" | "gone" | "unreadable" | "same";
+
+export type PictureParts = { 
+/**
+ * The screen or page, such as `checkout`.
+ */
+screen?: string, 
+/**
+ * The state the screen is in, such as `empty`.
+ */
+state?: string, 
+/**
+ * The theme, such as `dark`.
+ */
+theme?: string, 
+/**
+ * The viewport or device, such as `mobile`.
+ */
+viewport?: string, };
 
 export type DiffLine = { "kind": "same", 
 /**

@@ -78,8 +78,9 @@ pub(crate) enum Tool {
     Oxlint,
     /// Fearlezz's own reading of a coverage report: the rule `uncovered`.
     Coverage,
-    /// What a project could prove but does not yet (`grow`): `pictures`, `texts`,
-    /// `readme-media`, hints of the settings check, only ever off or a hint.
+    /// Fearlezz's own rules: what a project could prove but does not yet (`grow`):
+    /// `pictures`, `texts`, `readme-media`, hints of the settings check, only ever off or a
+    /// hint; and `names`, a picture whose name does not fit its check's `names` pattern.
     Fearlezz,
 }
 

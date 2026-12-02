@@ -61,6 +61,21 @@ fn config_rejects_a_check_with_an_unknown_stage() {
 }
 
 #[test]
+fn config_rejects_a_names_pattern_with_an_unknown_placeholder() {
+    let repo = Repo::new(
+        "[check.a]\nrun = \"true\"\nstage = \"look\"\ninputs = [\"**\"]\nstills = \
+         \"*.png\"\nnames = \"{screen}/{mode}\"\n",
+        &[],
+    );
+    let out = repo.fz(&["--plan"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stderr.contains("{mode}"), "stderr: {}", out.stderr);
+    for known in ["screen", "state", "theme", "viewport"] {
+        assert!(out.stderr.contains(known), "{known}: {}", out.stderr);
+    }
+}
+
+#[test]
 fn projects_can_add_their_own_stages() {
     let repo = Repo::new(
         "[stages]\norder = [\"working\", \"qa\", \"merge\"]\n\n[check.a]\nrun = \"true\"\nstage = \"qa\"\ninputs = [\"**\"]\n",

@@ -2,7 +2,7 @@
 // order that directs attention (what changed first, what stayed the same folded last), grouped
 // by the parts of their names, and what a film's lanes and outlines show at a time.
 
-import type { Comparison, Footage, Look, Marks, Pair, Picture, PictureChange, Run, Section } from "./proof";
+import type { Comparison, Footage, Look, Marks, Pair, Picture, PictureChange, PictureParts, Run, Section } from "./proof";
 
 /** One picture of a run, by the check that took it. */
 export type Shown = {
@@ -15,8 +15,8 @@ export type Shown = {
   parts: Parts;
 };
 
-/** A picture's name in parts: the viewport and theme it names, and the screen (the rest). */
-export type Parts = { screen: string; viewport: string; theme: string };
+/** A picture's name in parts: the screen, the state it is in, and the viewport and theme. */
+export type Parts = { screen: string; state: string; viewport: string; theme: string };
 
 /** The kinds of change in the order they are shown. */
 export const ORDER: PictureChange[] = ["changed", "unreadable", "new", "gone", "timing", "same"];
@@ -45,12 +45,23 @@ const VIEWPORTS = new Set([
 ]);
 const THEMES = new Set(["light", "dark", "high-contrast", "contrast"]);
 
-export function parts(name: string): Parts {
+/** The parts of the picture called `name`: those its check's `names` pattern gave when there
+ * are any, otherwise guessed from its segments (known viewports and themes, the rest the
+ * screen). A pattern without a screen leaves the whole name as the screen. */
+export function parts(name: string, given?: PictureParts | null): Parts {
   // A file name shows without its extension.
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? name.slice(dot + 1) : "";
   const bare = ext && !ext.includes("/") && ext.length <= 4 ? name.slice(0, dot) : name;
-  const out: Parts = { screen: "", viewport: "", theme: "" };
+  if (given) {
+    return {
+      screen: given.screen || bare,
+      state: given.state ?? "",
+      viewport: given.viewport ?? "",
+      theme: given.theme ?? "",
+    };
+  }
+  const out: Parts = { screen: "", state: "", viewport: "", theme: "" };
   const rest: string[] = [];
   for (const segment of bare.split("/")) {
     const lower = segment.toLowerCase();
@@ -74,7 +85,7 @@ export function picturesOf(run: Run): Shown[] {
           check: id,
           look,
           picture,
-          parts: parts(picture.name),
+          parts: parts(picture.name, picture.parts),
         }))
       : [],
   );
@@ -89,6 +100,7 @@ export const GROUP_WORDS: Record<GroupBy, string> = {
   change: "Change",
   check: "Check",
   screen: "Screen",
+  state: "State",
   viewport: "Viewport",
   theme: "Theme",
 };
@@ -98,7 +110,7 @@ export function groupings(pictures: Shown[]): GroupBy[] {
   const differs = (of: (p: Shown) => string) => new Set(pictures.map(of).filter(Boolean)).size > 1;
   const out: GroupBy[] = ["change"];
   if (differs((p) => p.check)) out.push("check");
-  for (const part of ["screen", "viewport", "theme"] as const) {
+  for (const part of ["screen", "state", "viewport", "theme"] as const) {
     if (differs((p) => p.parts[part])) out.push(part);
   }
   return out;
@@ -145,8 +157,8 @@ export function grouped(pictures: Shown[], by: GroupBy, filter: PictureChange | 
   return same.length ? [...out, unchanged] : out;
 }
 
-/** One screen of a check: its pictures that differ only in viewport and theme, its films
- * among them, since they show the same screen. */
+/** One screen of a check in one state: its pictures that differ only in viewport and theme,
+ * its films among them, since they show the same screen. */
 export type Screen = {
   /** Check and screen. */
   key: string;
@@ -166,7 +178,7 @@ const variantRank = (p: Shown) => (isFilm(p.picture) ? 0 : 3) + themeRank(p.part
 export function screensOf(pictures: Shown[]): Screen[] {
   const byKey = new Map<string, Shown[]>();
   for (const p of pictures) {
-    const key = `${p.check}/${p.parts.screen}`;
+    const key = `${p.check}/${p.parts.screen}${p.parts.state ? `\0${p.parts.state}` : ""}`;
     byKey.set(key, [...(byKey.get(key) ?? []), p]);
   }
   return [...byKey].map(([key, list]) => {
@@ -177,7 +189,9 @@ export function screensOf(pictures: Shown[]): Screen[] {
       else viewports.push({ viewport: p.parts.viewport, variants: [p] });
     }
     for (const v of viewports) v.variants.sort((a, b) => variantRank(a) - variantRank(b));
-    return { key, label: list[0]!.parts.screen, variants: viewports.flatMap((v) => v.variants), viewports };
+    const { screen, state } = list[0]!.parts;
+    const label = state ? `${screen} / ${state}` : screen;
+    return { key, label, variants: viewports.flatMap((v) => v.variants), viewports };
   });
 }
 
@@ -286,7 +300,7 @@ export const isText = (picture: Picture): boolean => picture.kind === "text";
 
 /** A picture's name as a person reads it: its parts, without the extension. */
 export function title(p: Parts): string {
-  return [p.screen, p.viewport, p.theme].filter(Boolean).join(" / ");
+  return [p.screen, p.state, p.viewport, p.theme].filter(Boolean).join(" / ");
 }
 
 /** The comparison in plain words. */

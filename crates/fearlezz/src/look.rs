@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 use crate::base::{Base, Checkout};
 use crate::config::Check;
@@ -13,7 +13,9 @@ use crate::media::{self, Verdict};
 use crate::prove::{Reuse, Site, prove};
 use crate::store::{Outcome, RunResult, Store};
 
-pub(crate) use fearlezz_proof::look::{Change, DiffLine, Item, Look};
+pub(crate) use fearlezz_proof::look::{Change, DiffLine, Item, Look, Parts};
+
+use crate::findings::Finding;
 
 /// The look saved in the folder `dir`, if any. Its pictures are relative to that folder,
 /// wherever it was when the look was written.
@@ -211,6 +213,159 @@ impl MediaGlob {
             .map(|rel| {
                 let id = self.glob.id(&rel);
                 serde_json::json!({ "kind": self.kind, "file": rel, "id": id })
+            })
+            .collect()
+    }
+}
+
+/// One part a `names` pattern can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Screen,
+    State,
+    Theme,
+    Viewport,
+}
+
+impl crate::names::Named for Part {
+    const NAMES: &'static [(&'static str, Part)] = &[
+        ("screen", Part::Screen),
+        ("state", Part::State),
+        ("theme", Part::Theme),
+        ("viewport", Part::Viewport),
+    ];
+}
+
+/// `names = "<pattern>"`: how a check's picture names split into screen, state, theme and
+/// viewport, such as `{screen}/{state}/{theme}-{viewport}`. Each part is optional and the rest
+/// is literal text. It is matched against the whole name without its extension; `{screen}` may
+/// span folders, every other part stays within one.
+pub(crate) struct Names {
+    written: String,
+    parts: Vec<Part>,
+    matcher: regex::Regex,
+    /// What a picture whose name does not fit means, by `[lints.fearlezz] names`; None when off.
+    level: Option<crate::findings::Level>,
+}
+
+/// The rule of `[lints.fearlezz]` a picture whose name does not fit its check's `names` is
+/// judged by.
+pub(crate) const NAMES_RULE: &str = "names";
+
+impl Names {
+    pub(crate) fn parse(written: &str, lints: &crate::lints::Lints) -> Result<Names> {
+        use crate::names::Named as _;
+        let mut parts: Vec<Part> = Vec::new();
+        let mut pattern = String::from("^");
+        let mut rest = written;
+        // Two parts side by side could split a name either way.
+        let mut after_part = false;
+        while let Some(open) = rest.find('{') {
+            let literal = &rest[..open];
+            let Some(close) = rest[open..].find('}') else {
+                bail!("names \"{written}\": a {{ is never closed");
+            };
+            let word = &rest[open + 1..open + close];
+            let part = Part::named(word).map_err(|known| {
+                anyhow::anyhow!("names \"{written}\": no part {{{word}}}; parts are {known}")
+            })?;
+            if parts.contains(&part) {
+                bail!("names \"{written}\": {{{word}}} is named twice");
+            }
+            if after_part && literal.is_empty() {
+                bail!(
+                    "names \"{written}\": put text between {{{}}} and {{{word}}}",
+                    parts[parts.len() - 1].name()
+                );
+            }
+            pattern.push_str(&regex::escape(literal));
+            pattern.push_str(if part == Part::Screen {
+                "(.+)"
+            } else {
+                "([^/]+)"
+            });
+            parts.push(part);
+            after_part = true;
+            rest = &rest[open + close + 1..];
+        }
+        if parts.is_empty() {
+            bail!(
+                "names \"{written}\" names no part; use {{screen}}, {{state}}, {{theme}} or \
+                 {{viewport}}"
+            );
+        }
+        pattern.push_str(&regex::escape(rest));
+        pattern.push('$');
+        let level = lints
+            .of(crate::lints::Tool::Fearlezz)
+            .and_then(|rules| rules.get(NAMES_RULE))
+            .map_or(Some(crate::findings::Level::Flag), |l| l.finding());
+        Ok(Names {
+            written: written.to_string(),
+            parts,
+            matcher: regex::Regex::new(&pattern)?,
+            level,
+        })
+    }
+
+    /// The pattern as written.
+    pub(crate) fn written(&self) -> &str {
+        &self.written
+    }
+
+    /// What a picture whose name does not fit means; None when the rule is off.
+    pub(crate) fn level(&self) -> Option<crate::findings::Level> {
+        self.level
+    }
+
+    /// The parts of the picture called `name`, when its name without extension fits.
+    pub(crate) fn split(&self, name: &str) -> Option<Parts> {
+        let (bare, _) = fearlezz_proof::look::extension(name);
+        let found = self.matcher.captures(bare)?;
+        let mut parts = Parts::default();
+        for (part, text) in self.parts.iter().zip(found.iter().skip(1)) {
+            let text = text.map_or(String::new(), |m| m.as_str().to_string());
+            match part {
+                Part::Screen => parts.screen = text,
+                Part::State => parts.state = text,
+                Part::Theme => parts.theme = text,
+                Part::Viewport => parts.viewport = text,
+            }
+        }
+        Some(parts)
+    }
+
+    /// A finding for each picture of `proofs`, the lines a run of `check` wrote, whose name
+    /// does not fit; none while the rule is off.
+    pub(crate) fn misfits(&self, check: &str, proofs: &[serde_json::Value]) -> Vec<Finding> {
+        let Some(level) = self.level else {
+            return Vec::new();
+        };
+        media_of(proofs)
+            .into_iter()
+            .filter(|p| self.split(&p.name).is_none())
+            .map(|p| Finding {
+                fix: Some(format!(
+                    "rename the picture so its name fits, or change names on check {check} to \
+                     fit how its pictures are named; [lints.fearlezz] {NAMES_RULE} sets how \
+                     much this matters"
+                )),
+                why: Some(
+                    "a review lists pictures by screen, state and variant, the parts of their \
+                     names"
+                        .into(),
+                ),
+                anywhere: true,
+                ..Finding::new(
+                    crate::config::FILE,
+                    0,
+                    level,
+                    NAMES_RULE,
+                    format!(
+                        "picture {} of check {check} does not fit names = \"{}\"",
+                        p.name, self.written
+                    ),
+                )
             })
             .collect()
     }
@@ -454,6 +609,7 @@ fn build(
             webp: None,
             marks: marks_of(&after.proofs, &a.file),
             before_marks: b.and_then(|(run, b)| marks_of(&run.proofs, &b.file)),
+            parts: check.pictures.parts(&a.name),
         };
         let copies = (
             b.map(|(run, b)| copy("before", run, b)).transpose(),
@@ -495,6 +651,7 @@ fn build(
                 webp: None,
                 marks: None,
                 before_marks: before.and_then(|run| marks_of(&run.proofs, &b.file)),
+                parts: check.pictures.parts(&b.name),
             },
             None,
         ));

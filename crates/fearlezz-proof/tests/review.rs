@@ -27,6 +27,7 @@ fn still(name: &str, change: Change) -> Item {
         webp: None,
         marks: None,
         before_marks: None,
+        parts: None,
     }
 }
 
@@ -77,6 +78,7 @@ fn film(changed: &[usize]) -> Item {
         webp: None,
         marks: None,
         before_marks: None,
+        parts: None,
     }
 }
 

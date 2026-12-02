@@ -112,7 +112,7 @@ export function elsewhere(state: Snapshot, here: Picture, variants: Picture[]): 
   for (const p of variants.filter((v) => v.key !== here.key)) {
     const other = sizeOf(p);
     const place = size && other ? size[0] === other[0] && size[1] === other[1] : p.parts.viewport === here.parts.viewport;
-    const where = title({ screen: "", viewport: p.parts.viewport, theme: p.parts.theme }) || p.picture.name;
+    const where = title({ screen: "", state: "", viewport: p.parts.viewport, theme: p.parts.theme }) || p.picture.name;
     for (const note of open(p).filter((n) => !said.has(n.words))) {
       const side: NoteSide = both ? note.side : here.picture.after != null ? "after" : "before";
       const known = byWords.get(note.words);
