@@ -369,6 +369,15 @@ pub(crate) fn a_deleted_branch_closes_its_work() {
     );
 }
 
+/// Has the schedule find the works `which` names overdue and waits until their rooms observed
+/// each again, so each read what GitHub says now.
+fn swept(sweep: &Sweep, which: &str) {
+    overdue_where(which);
+    let answer = sweep.run();
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    observed_where(which);
+}
+
 /// Each open work is observed on its own cadence, which asks GitHub whether its branch is still
 /// there, so a branch deleted while no webhook said so (before the app heard deletes) closes its
 /// work too. A work only a local run made is never asked about: its branch may never have been
@@ -386,18 +395,18 @@ pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
     };
     let reader = sign_in("reader-code", "/");
     let sweep = Sweep::hold();
-    let all = eventually(|| {
-        world()
-            .worker
-            .sql("UPDATE works SET due = 1 WHERE repo = 'owner/listing' AND due > 1");
-        let answer = sweep.run();
-        assert_eq!(answer.status, 200, "{}", answer.text());
-        let all = listing(&reader);
-        let swept = listed(&all, "/owner/listing/work/list/swept")["work"]["closed"] == true;
-        (swept && asked("list/kept") > 0)
-            .then_some(all.clone())
-            .ok_or(format!("{all:#}"))
-    });
+    swept(
+        &sweep,
+        "repo = 'owner/listing' AND branch IN ('list/swept', 'list/kept', 'list/unpushed')",
+    );
+    let all = listing(&reader);
+    let gone = listed(&all, "/owner/listing/work/list/swept");
+    assert_eq!(gone["work"]["closed"], true, "{all:#}");
+    assert_ne!(
+        asked("list/kept"),
+        0,
+        "an open work's branch is asked about"
+    );
     for open in ["list/kept", "list/unpushed"] {
         let work = listed(&all, &format!("/owner/listing/work/{open}"));
         assert!(work["work"].get("closed").is_none(), "{open}: {all:#}");
@@ -428,18 +437,11 @@ pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
     };
     let reader = sign_in("reader-code", "/");
     let sweep = Sweep::hold();
-    let all = eventually(|| {
-        world()
-            .worker
-            .sql("UPDATE works SET due = 1 WHERE repo = 'owner/listing' AND due > 1");
-        let answer = sweep.run();
-        assert_eq!(answer.status, 200, "{}", answer.text());
-        let all = listing(&reader);
-        let merged = listed(&all, "/owner/listing/pull/406")["work"]["closed"] == true;
-        (merged && asked(407) > 0)
-            .then_some(all.clone())
-            .ok_or(format!("{all:#}"))
-    });
+    swept(&sweep, "repo = 'owner/listing' AND pull IN (406, 407)");
+    let all = listing(&reader);
+    let merged = listed(&all, "/owner/listing/pull/406");
+    assert_eq!(merged["work"]["closed"], true, "{all:#}");
+    assert_ne!(asked(407), 0, "an open pull request is asked about");
     let open = listed(&all, "/owner/listing/pull/407");
     assert!(open["work"].get("closed").is_none(), "{all:#}");
     let page = live("/owner/listing/pull/406", &[("Cookie", &reader)]);

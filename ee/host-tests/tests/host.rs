@@ -2606,6 +2606,16 @@ fn observed_pull(pull: u64) {
     observed_where(&format!("repo = 'owner/review' AND pull = {pull}"));
 }
 
+/// Makes the works `which` names due long ago, as if their rooms' alarms never ran, so the
+/// schedule wakes their rooms. It counts as a hint (`works.hinted`), as everything that makes a
+/// work due does: a room observing one of them meanwhile then keeps this due time instead of
+/// storing its own over it, and observes it again.
+fn overdue_where(which: &str) {
+    world().worker.sql(&format!(
+        "UPDATE works SET due = 1, hinted = hinted + 1 WHERE {which}"
+    ));
+}
+
 /// Waits until no work `which` names is due: its room observed it and set when it looks again.
 fn observed_where(which: &str) {
     let until = Instant::now() + Duration::from_secs(60);
@@ -4519,24 +4529,31 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
     // A page of the host's origin, which opens the work's live connection once a run made it.
     browser.open(&format!("{}/", world().worker.url));
     browser.wait_for("document.readyState === 'complete'");
+    // A write that waited for GitHub would answer only once the host gave up on a hanging
+    // write it made after the call came: no such write may end between the call and its answer.
+    // How long the call took says nothing, as a busy machine makes any call slow.
+    let unwaited = |what: &str, sent: Instant, stall: github::Stall| {
+        let answered = Instant::now();
+        let waited: Vec<_> = github
+            .given_up("owner/stalled")
+            .into_iter()
+            .filter(|(came, gone)| *came >= sent && *gone <= answered)
+            .collect();
+        assert!(
+            waited.is_empty(),
+            "{what} answered only after the host gave up on GitHub ({stall:?}): {waited:?}"
+        );
+    };
     for stall in [github::Stall::Hang, github::Stall::Fail] {
         github.stall("owner/stalled", Some(stall));
-        let quick = |what: &str, answer: Answer, at: Instant| {
+        let quick = |what: &str, answer: Answer, sent: Instant| {
             assert_eq!(answer.status, 200, "{what}: {}", answer.text());
-            assert!(
-                at.elapsed() < Duration::from_secs(5),
-                "{what} waited {:?} for GitHub ({stall:?})",
-                at.elapsed()
-            );
+            unwaited(what, sent, stall);
         };
-        let at = Instant::now();
+        let sent = Instant::now();
         let answer = job.open_answer(&job.opening(&["tests"]));
         assert_eq!(answer.status, 201, "{}", answer.text());
-        assert!(
-            at.elapsed() < Duration::from_secs(5),
-            "open waited {:?} for GitHub ({stall:?})",
-            at.elapsed()
-        );
+        unwaited("open", sent, stall);
         let run = answer.json()["run"].as_str().unwrap().to_owned();
         browser.eval(
             "new Promise((done) => { window.seen = []; window.socket = new WebSocket(\
@@ -4545,10 +4562,14 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
              window.socket.onopen = () => done(true); })",
         );
         browser.wait_for("window.seen.length === 1");
-        let at = Instant::now();
-        quick("started", job.started(&run, "tests"), at);
-        let at = Instant::now();
-        quick("done", job.done(&run, &[entry("tests", "passed")], &[]), at);
+        let sent = Instant::now();
+        quick("started", job.started(&run, "tests"), sent);
+        let sent = Instant::now();
+        quick(
+            "done",
+            job.done(&run, &[entry("tests", "passed")], &[]),
+            sent,
+        );
         browser.wait_for("window.seen.some((m) => m.kind === 'event' && m.change.kind === 'done')");
         assert_eq!(
             browser.eval("window.socket.readyState"),

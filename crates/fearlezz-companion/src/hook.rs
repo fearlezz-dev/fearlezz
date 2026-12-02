@@ -31,10 +31,26 @@ pub(crate) fn run(agent: &str) {
     // A panic must neither print nor fail the agent's hook.
     std::panic::set_hook(Box::new(|_| {}));
     drop(std::panic::catch_unwind(|| {
-        if let Some(agent) = agent_named(agent) {
-            keep(agent);
+        // The payload is read whole before anything else, whatever the agent: a hook that
+        // exits before its agent tool has written the payload breaks the tool's pipe.
+        let payload = read_payload();
+        if let (Some(agent), Some(payload)) = (agent_named(agent), payload) {
+            keep(agent, &payload);
         }
     }));
+}
+
+/// The payload on stdin, read to its end; None when it is no JSON.
+fn read_payload() -> Option<Value> {
+    let mut input = Vec::new();
+    let mut stdin = std::io::stdin().lock();
+    (&mut stdin)
+        .take(MAX_PAYLOAD)
+        .read_to_end(&mut input)
+        .ok()?;
+    // What is past the most read is drained unread, so the tool's write still ends.
+    std::io::copy(&mut stdin, &mut std::io::sink()).ok()?;
+    serde_json::from_slice(&input).ok()
 }
 
 fn agent_named(name: &str) -> Option<Agent> {
@@ -45,14 +61,8 @@ fn agent_named(name: &str) -> Option<Agent> {
     }
 }
 
-fn keep(agent: Agent) -> Option<()> {
-    let mut input = Vec::new();
-    std::io::stdin()
-        .take(MAX_PAYLOAD)
-        .read_to_end(&mut input)
-        .ok()?;
-    let payload: Value = serde_json::from_slice(&input).ok()?;
-    let moment = moment(agent, &payload)?;
+fn keep(agent: Agent, payload: &Value) -> Option<()> {
+    let moment = moment(agent, payload)?;
     let state = dirs::state()?;
     let cwd = moment.cwd;
     let placed = || cwd.as_deref().and_then(place::of);

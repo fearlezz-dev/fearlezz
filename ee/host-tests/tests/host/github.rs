@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -125,6 +126,9 @@ pub struct State {
     pub stalled: BTreeMap<String, usize>,
     /// What each stalled write asked for, in order: its method, path and body.
     pub(crate) stalled_writes: BTreeMap<String, Vec<String>>,
+    /// Each hanging write the host gave up on, by repository: when it came and when the host
+    /// closed its connection.
+    pub(crate) given_up: BTreeMap<String, Vec<(Instant, Instant)>>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
@@ -168,7 +172,8 @@ pub(crate) struct Attempt {
 /// How GitHub fails to write a repository's check runs.
 #[derive(Clone, Copy, Debug)]
 pub enum Stall {
-    /// It answers nothing for half a minute, then drops the connection.
+    /// It answers nothing until the host gives up and closes the connection, or until the stall
+    /// is lifted or changed, when it drops the connection.
     Hang,
     /// It answers `500` at once, asking to be tried again in a second (`Retry-After`).
     Fail,
@@ -359,6 +364,7 @@ impl FakeGitHub {
             stalls: BTreeMap::new(),
             stalled: BTreeMap::new(),
             stalled_writes: BTreeMap::new(),
+            given_up: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             pulls: BTreeMap::new(),
@@ -667,15 +673,17 @@ impl FakeGitHub {
         state.suspended.insert(id);
     }
 
-    /// How many requests the host made about `repo`: as the app, a person or anyone.
-    pub(crate) fn asked_about(&self, repo: &str) -> usize {
+    /// The requests the host made about `repo`, in order, each as its method and path: as the
+    /// app, a person or anyone.
+    pub(crate) fn asked_about(&self, repo: &str) -> Vec<String> {
         let state = self.state.lock().unwrap();
         let prefix = format!("/repos/{repo}");
         state
             .asked
             .iter()
             .filter(|(_, p)| *p == prefix || p.starts_with(&format!("{prefix}/")))
-            .count()
+            .map(|(m, p)| format!("{m} {p}"))
+            .collect()
     }
 
     /// `login` may no longer read `repo`.
@@ -728,6 +736,13 @@ impl FakeGitHub {
         state.stalled_writes.get(repo).cloned().unwrap_or_default()
     }
 
+    /// The hanging writes to `repo`'s check runs the host gave up on so far: when each came and
+    /// when the host closed its connection.
+    pub(crate) fn given_up(&self, repo: &str) -> Vec<(Instant, Instant)> {
+        let state = self.state.lock().unwrap();
+        state.given_up.get(repo).cloned().unwrap_or_default()
+    }
+
     /// How many writes to `repo`'s check runs a stall failed so far.
     pub(crate) fn stalled(&self, repo: &str) -> usize {
         let state = self.state.lock().unwrap();
@@ -767,6 +782,40 @@ impl FakeGitHub {
     }
 }
 
+/// Holds a write to `repo`'s check runs unanswered until the host closes its connection, which
+/// it does once it gives up on it (kept in `given_up`), or until the stall on `repo` is lifted or
+/// changed.
+fn hang(mut stream: TcpStream, state: &Mutex<State>, repo: &str) {
+    let came = Instant::now();
+    // Short reads, only to notice the stall lifted: the host sends nothing more on the
+    // connection, so a read ends only when it closes it.
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut byte = [0; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                let hangs = matches!(state.lock().unwrap().stalls.get(repo), Some(Stall::Hang));
+                if !hangs {
+                    return;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let mut state = state.lock().unwrap();
+    let given_up = state.given_up.entry(repo.to_owned()).or_default();
+    given_up.push((came, Instant::now()));
+}
+
 fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
@@ -795,7 +844,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let stall = match path
+    let (stall, stalled_repo) = match path
         .trim_matches('/')
         .split('/')
         .collect::<Vec<_>>()
@@ -808,11 +857,15 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
             if stall.is_some() {
                 *state.stalled.entry(repo.clone()).or_default() += 1;
                 let write = format!("{method} {path} {body}");
-                state.stalled_writes.entry(repo).or_default().push(write);
+                state
+                    .stalled_writes
+                    .entry(repo.clone())
+                    .or_default()
+                    .push(write);
             }
-            stall
+            (stall, repo)
         }
-        _ => None,
+        _ => (None, String::new()),
     };
     let refuse = |stream: TcpStream, status: u16, answer: &str| {
         let mut stream = stream;
@@ -825,7 +878,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
     };
     match stall {
         Some(Stall::Hang) => {
-            std::thread::sleep(std::time::Duration::from_secs(30));
+            hang(stream, state, &stalled_repo);
             return;
         }
         Some(Stall::Fail) => {

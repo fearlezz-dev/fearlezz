@@ -14,9 +14,7 @@ use super::*;
 /// Makes the work of pull request `number` of `owner/review` due long ago, as if its room's
 /// alarm never ran, and runs the schedule, which wakes its room.
 fn overdue(sweep: &Sweep, number: u64) {
-    world().worker.sql(&format!(
-        "UPDATE works SET due = 1 WHERE repo = 'owner/review' AND pull = {number}"
-    ));
+    overdue_where(&format!("repo = 'owner/review' AND pull = {number}"));
     let answer = sweep.run();
     assert_eq!(answer.status, 200, "{}", answer.text());
 }

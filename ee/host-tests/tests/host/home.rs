@@ -321,8 +321,8 @@ pub(crate) fn a_home_page_load_asks_github_nothing_while_its_word_is_fresh() {
     let listing = live("/owner/quick", &[("Cookie", &quick)]);
     assert_eq!(listing.status, 200, "{}", listing.text());
     assert_eq!(
-        github.asked_about("owner/quick") - before,
-        0,
+        github.asked_about("owner/quick")[before.len()..],
+        [] as [String; 0],
         "a load asks GitHub nothing about a repository whose word is fresh"
     );
     let quick = loaded["repositories"]
