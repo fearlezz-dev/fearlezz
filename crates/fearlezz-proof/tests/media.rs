@@ -89,8 +89,8 @@ fn a_still_without_keys_never_joins() {
     same.verdict = Verdict::Same;
     let bare = still(None, &[]);
     let all = [film.clone(), film, same.clone(), same, bare.clone(), bare];
-    assert!(grouped(&all).is_empty());
-    assert!(same_change(&[None, None]).is_empty());
+    assert_eq!(grouped(&all), Vec::<Vec<usize>>::new());
+    assert_eq!(same_change(&[None, None]), Vec::<Vec<usize>>::new());
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn a_key_is_six_hex_digits_one_per_channel_level() {
         assert!(bad.parse::<Key>().is_err(), "{bad}");
     }
     assert_eq!(serde_json::to_string(&k).unwrap(), "\"c0000c\"");
-    assert!(serde_json::from_str::<Key>("\"xyz\"").is_err());
+    serde_json::from_str::<Key>("\"xyz\"").unwrap_err();
 }
 
 /// A bundle written before stills were keyed still reads, with no tint and no parts, and a
