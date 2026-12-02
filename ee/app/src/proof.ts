@@ -1062,7 +1062,20 @@ marks_changed?: boolean,
  * in order. States are only matched within one section, and a page plays the films on it,
  * so what plays side by side is what was compared. Empty for stills.
  */
-timeline?: Array<Section>, };
+timeline?: Array<Section>, 
+/**
+ * The slow change under a changed still's background, such as a theme's tint, keyed by its
+ * most common before and after colour: split off so the change on top of it is keyed apart.
+ * None for a film, a still without one, and from a CLI that did not write it.
+ */
+tint?: Key | null, 
+/**
+ * What a changed still's change is made of once its tint is split off: each box of it with
+ * its key. Stills whose tint and keys are all the same show the same change
+ * ([`same_change`]). Empty for a film, a still of another size, and from a CLI that did not
+ * write it.
+ */
+parts?: Array<ChangePart>, };
 
 export type Likeness = "same" | "timing" | "changed";
 
@@ -1161,6 +1174,18 @@ px: number,
  * Where they differ.
  */
 boxes: Array<[number, number, number, number]>, };
+
+export type ChangePart = { 
+/**
+ * Where it is.
+ */
+box: [number, number, number, number], 
+/**
+ * What it changes.
+ */
+key: Key, };
+
+export type Key = string;
 
 export type Section = { 
 /**

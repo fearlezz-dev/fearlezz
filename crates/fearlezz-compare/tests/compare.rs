@@ -322,6 +322,108 @@ fn a_change_of_fewer_than_30_pixels_in_a_still_is_the_same() {
     assert_eq!(c.verdict, Verdict::Changed, "36 pixels: {c:?}");
 }
 
+/// A changed still's parts: each box of its change with its key, the most common before and
+/// after colour of the pixels it changed, 16 levels a channel.
+fn keys(c: &Comparison) -> Vec<String> {
+    c.parts.iter().map(|p| p.key.to_string()).collect()
+}
+
+/// Two buttons on a light page: one at `x` in `colour`, and one more at the bottom in `other`.
+fn page(x: usize, colour: [u8; 3], other: [u8; 3]) -> Frames {
+    still(240, 160, [250, 250, 250], move |px, w| {
+        fill(px, w, (x, x + 40), (20, 40), colour);
+        fill(px, w, (20, 60), (120, 140), other);
+    })
+}
+
+#[test]
+fn a_changed_still_keys_each_box_by_its_most_common_colour_change() {
+    let c = compared(
+        &page(20, [200, 0, 0], [0, 0, 0]),
+        &page(20, [0, 0, 200], [0, 0, 0]),
+    );
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert_eq!(c.tint, None, "{c:?}");
+    assert_eq!(keys(&c), ["c0000c"], "{c:?}");
+    let area = c.parts[0].area;
+    assert!(
+        area[0] <= 20 && area[2] >= 60 && area[1] <= 20 && area[3] >= 40,
+        "{area:?}"
+    );
+}
+
+#[test]
+fn the_same_change_elsewhere_has_the_same_key_and_another_change_another() {
+    let red = page(20, [200, 0, 0], [0, 0, 0]);
+    let here = compared(&red, &page(20, [0, 0, 200], [0, 0, 0]));
+    let there = compared(
+        &page(140, [200, 0, 0], [0, 0, 0]),
+        &page(140, [0, 0, 200], [0, 0, 0]),
+    );
+    assert_eq!(keys(&here), keys(&there));
+    // A strong change in one place is no tint, however far a blur spreads it.
+    assert_eq!(there.tint, None, "{there:?}");
+    let green = compared(&red, &page(20, [0, 200, 0], [0, 0, 0]));
+    assert_ne!(keys(&here), keys(&green));
+    let both = compared(&red, &page(20, [0, 0, 200], [0, 160, 0]));
+    assert_eq!(keys(&both), ["c0000c", "0000a0"], "{both:?}");
+}
+
+/// A tint over the whole page, as a theme's background change gives, is split off as one key
+/// of its own: the boxes the rest of the change makes are keyed apart from it.
+#[test]
+fn a_background_tint_is_split_off_from_the_boxes() {
+    let at = |bg: [u8; 3], colour: [u8; 3]| {
+        still(240, 160, bg, move |px, w| {
+            fill(px, w, (20, 60), (20, 40), colour);
+        })
+    };
+    let tinted = compared(&at([250, 250, 250], [0; 3]), &at([235, 235, 250], [0; 3]));
+    assert_eq!(tinted.verdict, Verdict::Changed, "{tinted:?}");
+    assert_eq!(
+        tinted.tint.map(|k| k.to_string()).as_deref(),
+        Some("fffeef")
+    );
+    assert!(tinted.parts.is_empty(), "{tinted:?}");
+    let both = compared(
+        &at([250, 250, 250], [200, 0, 0]),
+        &at([235, 235, 250], [0, 0, 200]),
+    );
+    assert!(both.tint.is_some(), "{both:?}");
+    assert_eq!(keys(&both), ["c0000c"], "{both:?}");
+}
+
+/// Under a strong tint every pixel of a box changes, its background too; a box is keyed by the
+/// pixels whose own detail changed, so two different edits under one tint stay apart.
+#[test]
+fn different_edits_under_one_strong_tint_have_different_keys() {
+    let at = |bg: [u8; 3], colour: [u8; 3]| {
+        still(240, 160, bg, move |px, w| {
+            fill(px, w, (20, 60), (20, 40), colour);
+        })
+    };
+    let (light, grey) = ([250, 250, 250], [190, 190, 200]);
+    let blue = compared(&at(light, [200, 0, 0]), &at(grey, [0, 0, 200]));
+    let yellow = compared(&at(light, [0, 160, 0]), &at(grey, [220, 220, 0]));
+    assert_eq!(blue.tint, yellow.tint, "{blue:?}\n{yellow:?}");
+    assert!(blue.tint.is_some(), "{blue:?}");
+    assert_eq!(keys(&blue), ["c0000c"], "{blue:?}");
+    assert_eq!(keys(&yellow), ["0a0dd0"], "{yellow:?}");
+}
+
+#[test]
+fn an_unchanged_still_and_a_film_have_no_parts() {
+    let red = page(20, [200, 0, 0], [0, 0, 0]);
+    let same = compared(&red, &red);
+    assert!(same.parts.is_empty() && same.tint.is_none(), "{same:?}");
+    let film = compared(
+        &Frames::boxed(64, 48, 20, 10, 10),
+        &Frames::boxed(64, 48, 20, 30, 10),
+    );
+    assert_eq!(film.verdict, Verdict::Changed);
+    assert!(film.parts.is_empty() && film.tint.is_none(), "{film:?}");
+}
+
 /// Marks at `at` seconds, named in order.
 fn marks(at: &[(&str, f64)]) -> Marks {
     Marks {

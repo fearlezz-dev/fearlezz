@@ -1140,3 +1140,61 @@ stills = "stills/*"
         out.stdout
     );
 }
+
+/// Three stills of buttons: `one` and `two` with a button at other places, `three` with one
+/// more button below it. The change recolours every button and, in `three`, the button below
+/// too.
+const BUTTONS: &str = r#"set -e
+button() {
+  ffmpeg -v error -nostdin -f lavfi -i "color=c=white:s=200x120,drawbox=x=$2:y=20:w=40:h=20:color=$3:t=fill$4" \
+    -frames:v 1 "$FEARLEZZ_OUT/$1.png"
+  echo "{\"kind\":\"still\",\"file\":\"$1.png\"}" >> "$FEARLEZZ_OUT/proof.jsonl"
+}
+c="$(cat src/button.txt)"
+below="$(cat src/below.txt)"
+button one 20 "$c" ""
+button two 130 "$c" ""
+button three 20 "$c" ",drawbox=x=20:y=80:w=40:h=20:color=$below:t=fill"
+"#;
+
+/// Stills that show exactly the same change are named together, so a person judges it once;
+/// a still with a change more stays apart.
+#[test]
+fn stills_with_the_same_change_are_named_together() {
+    let repo = Repo::new(
+        "[check.screens]\nrun = \"sh buttons.sh\"\nstage = \"look\"\n",
+        &[
+            ("buttons.sh", BUTTONS),
+            ("src/button.txt", "red"),
+            ("src/below.txt", "black"),
+        ],
+    );
+    repo.branch("feat/blue");
+    repo.write("src/button.txt", "blue");
+    repo.write("src/below.txt", "green");
+    repo.fz(&["run", "--stage", "look", "--no-run"]);
+    let out = repo.fz(&["run"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("look screens: 3 changed"),
+        "{}",
+        out.stdout
+    );
+    let line = |name: &str| {
+        out.lines()
+            .into_iter()
+            .find(|l| l.trim_start().starts_with(&format!("{name}:")))
+            .unwrap_or_else(|| panic!("no line for {name}: {}", out.stdout))
+    };
+    assert!(
+        line("one.png").ends_with("; the same change as two.png"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        line("two.png").ends_with("; the same change as one.png"),
+        "{}",
+        out.stdout
+    );
+    assert!(!line("three.png").contains("same change"), "{}", out.stdout);
+}

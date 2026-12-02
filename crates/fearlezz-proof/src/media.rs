@@ -96,6 +96,106 @@ pub struct Comparison {
     /// so what plays side by side is what was compared. Empty for stills.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timeline: Vec<Section>,
+    /// The slow change under a changed still's background, such as a theme's tint, keyed by its
+    /// most common before and after colour: split off so the change on top of it is keyed apart.
+    /// None for a film, a still without one, and from a CLI that did not write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<Key>,
+    /// What a changed still's change is made of once its tint is split off: each box of it with
+    /// its key. Stills whose tint and keys are all the same show the same change
+    /// ([`same_change`]). Empty for a film, a still of another size, and from a CLI that did not
+    /// write it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+}
+
+/// One box of a still's change and its key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "ChangePart"))]
+pub struct Part {
+    /// Where it is.
+    #[serde(rename = "box")]
+    pub area: Box4,
+    /// What it changes.
+    pub key: Key,
+}
+
+/// What one part of a change changes: the most common colour of its changed pixels before and
+/// after, each channel cut to 16 levels (red, green, blue before, then after). Written as six hex
+/// digits, one per channel, such as `c0000c` for red turned blue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
+pub struct Key(pub [u8; 6]);
+
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.iter().try_for_each(|v| write!(f, "{v:x}"))
+    }
+}
+
+impl std::str::FromStr for Key {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let bad = || format!("a change key is six lowercase hex digits, not {s:?}");
+        let digits: Vec<u8> = s
+            .chars()
+            .map(|c| match c {
+                '0'..='9' | 'a'..='f' => c.to_digit(16).and_then(|d| u8::try_from(d).ok()),
+                _ => None,
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(bad)?;
+        Ok(Key(digits.try_into().map_err(|_| bad())?))
+    }
+}
+
+impl Serialize for Key {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+/// Which pictures show the same change, so a person judges it once: changed stills whose tint
+/// and part keys are exactly the same set. A still with a key more or less stays apart, since
+/// a wrong merge would hide a change where a missed one only costs time; one without keys (a
+/// film, a still of another size, one that is not changed or was not keyed) joins nothing.
+/// Each group has two members or more, as indexes into `comparisons` in order, groups in the
+/// order of their first member.
+#[must_use]
+pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<(std::collections::BTreeSet<(bool, Key)>, Vec<usize>)> = Vec::new();
+    for (i, c) in comparisons.iter().enumerate() {
+        let Some(c) = c.filter(|c| c.still && c.verdict == Verdict::Changed) else {
+            continue;
+        };
+        let keys: std::collections::BTreeSet<(bool, Key)> = c
+            .tint
+            .map(|t| (true, t))
+            .into_iter()
+            .chain(c.parts.iter().map(|p| (false, p.key)))
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        match groups.iter_mut().find(|(k, _)| *k == keys) {
+            Some((_, members)) => members.push(i),
+            None => groups.push((keys, vec![i])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(_, members)| members)
+        .filter(|members| members.len() > 1)
+        .collect()
 }
 
 /// How late a film with the same pictures may come, in seconds, before a person looks at it:
