@@ -1513,11 +1513,18 @@ fn a_second_view_does_not_ask_github_who_may_read() {
     let path = "/owner/cached/work/feat/cached";
     let session = sign_in("reader-code", path);
     let github = &world().github;
-    let before = github.asked("GET", "/repos/owner/cached");
+    // Only what this reader's views ask counts: another person's home page may ask about the
+    // repository with their own token meanwhile.
+    let asked = || github.asked_for("GET", "/repos/owner/cached", Some("reader"));
+    let before = asked();
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(live(path, &[("Cookie", &session)]).status, 200);
-    assert_eq!(github.asked("GET", "/repos/owner/cached"), before + 1);
+    assert_eq!(
+        asked(),
+        before + 1,
+        "the reader's word is asked once, then kept"
+    );
 }
 
 fn a_second_view_does_not_ask_github_whether_public() {
@@ -1527,14 +1534,18 @@ fn a_second_view_does_not_ask_github_whether_public() {
     let path = "/owner/open/work/feat/open";
     let github = &world().github;
     let installation = "/repos/owner/open/installation";
-    let (repo, install) = (
-        github.asked("GET", "/repos/owner/open"),
-        github.asked("GET", installation),
-    );
+    // Only what these anonymous views ask counts: another person's home page may ask about the
+    // repository with their own token meanwhile.
+    let asked = || github.asked_for("GET", "/repos/owner/open", None);
+    let (repo, install) = (asked(), github.asked("GET", installation));
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(live(path, &[]).status, 200);
-    assert_eq!(github.asked("GET", "/repos/owner/open"), repo + 1);
+    assert_eq!(
+        asked(),
+        repo + 1,
+        "whether it is public is asked once, then kept"
+    );
     // At most once: the app's installation token may already be kept from observing the work.
     assert!(
         github.asked("GET", installation) <= install + 1,
@@ -2604,6 +2615,16 @@ fn observed_work(repo: &str, branch: &str) {
 /// Waits until the room of pull request `pull` of `owner/review` observed it.
 fn observed_pull(pull: u64) {
     observed_where(&format!("repo = 'owner/review' AND pull = {pull}"));
+}
+
+/// Makes the works `which` names due long ago, as if their rooms' alarms never ran, so the
+/// schedule wakes their rooms. It counts as a hint (`works.hinted`), as everything that makes a
+/// work due does: a room observing one of them meanwhile then keeps this due time instead of
+/// storing its own over it, and observes it again.
+fn overdue_where(which: &str) {
+    world().worker.sql(&format!(
+        "UPDATE works SET due = 1, hinted = hinted + 1 WHERE {which}"
+    ));
 }
 
 /// Waits until no work `which` names is due: its room observed it and set when it looks again.
@@ -4519,24 +4540,32 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
     // A page of the host's origin, which opens the work's live connection once a run made it.
     browser.open(&format!("{}/", world().worker.url));
     browser.wait_for("document.readyState === 'complete'");
+    // A write that waited for GitHub would answer only once the host gave up on a hanging
+    // write it made after the call came: no such write may end between the call and its answer.
+    // How long the call took says nothing, as a busy machine makes any call slow. A failing
+    // GitHub answers at once, so only a hanging one could hold a call.
+    let unwaited = |what: &str, sent: Instant, stall: github::Stall| {
+        let answered = Instant::now();
+        let waited: Vec<_> = github
+            .given_up("owner/stalled")
+            .into_iter()
+            .filter(|(came, gone)| *came >= sent && *gone <= answered)
+            .collect();
+        assert!(
+            waited.is_empty(),
+            "{what} answered only after the host gave up on GitHub ({stall:?}): {waited:?}"
+        );
+    };
     for stall in [github::Stall::Hang, github::Stall::Fail] {
         github.stall("owner/stalled", Some(stall));
-        let quick = |what: &str, answer: Answer, at: Instant| {
+        let quick = |what: &str, answer: Answer, sent: Instant| {
             assert_eq!(answer.status, 200, "{what}: {}", answer.text());
-            assert!(
-                at.elapsed() < Duration::from_secs(5),
-                "{what} waited {:?} for GitHub ({stall:?})",
-                at.elapsed()
-            );
+            unwaited(what, sent, stall);
         };
-        let at = Instant::now();
+        let sent = Instant::now();
         let answer = job.open_answer(&job.opening(&["tests"]));
         assert_eq!(answer.status, 201, "{}", answer.text());
-        assert!(
-            at.elapsed() < Duration::from_secs(5),
-            "open waited {:?} for GitHub ({stall:?})",
-            at.elapsed()
-        );
+        unwaited("open", sent, stall);
         let run = answer.json()["run"].as_str().unwrap().to_owned();
         browser.eval(
             "new Promise((done) => { window.seen = []; window.socket = new WebSocket(\
@@ -4545,10 +4574,14 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
              window.socket.onopen = () => done(true); })",
         );
         browser.wait_for("window.seen.length === 1");
-        let at = Instant::now();
-        quick("started", job.started(&run, "tests"), at);
-        let at = Instant::now();
-        quick("done", job.done(&run, &[entry("tests", "passed")], &[]), at);
+        let sent = Instant::now();
+        quick("started", job.started(&run, "tests"), sent);
+        let sent = Instant::now();
+        quick(
+            "done",
+            job.done(&run, &[entry("tests", "passed")], &[]),
+            sent,
+        );
         browser.wait_for("window.seen.some((m) => m.kind === 'event' && m.change.kind === 'done')");
         assert_eq!(
             browser.eval("window.socket.readyState"),
@@ -4556,6 +4589,17 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
             "the page stays open ({stall:?})"
         );
         browser.eval("window.socket.close()");
+        if matches!(stall, github::Stall::Hang) {
+            // The host gives up on a hanging write, which the fake sees: what the check above
+            // looks for does happen.
+            eventually_within(Duration::from_secs(60), || {
+                let given_up = github.given_up("owner/stalled");
+                (!given_up.is_empty()).then_some(()).ok_or(format!(
+                    "no hanging write given up of {}",
+                    github.stalled("owner/stalled")
+                ))
+            });
+        }
     }
 
     // A publish GitHub failed stays owed: the host asks again while it keeps failing. Three

@@ -301,6 +301,26 @@ fn a_folder_outside_git_is_named_by_its_folder_alone() {
     assert_eq!(m.journal()[0]["place"], json!({ "folder": "plain-folder" }));
 }
 
+/// A hook reads its payload to the end whatever it makes of it, so the agent tool's write of a
+/// payload larger than a pipe holds never breaks on a hook that already exited.
+#[test]
+fn every_hook_reads_its_whole_payload() {
+    let m = Machine::new();
+    let repo = m.repo("git@github.com:acme/widgets.git");
+    let large = event(
+        "SessionStart",
+        &repo,
+        json!({ "tool_input": "x".repeat(4 * 1024 * 1024) }),
+    )
+    .to_string();
+    for agent in ["an-agent-nobody-knows", "claude-code"] {
+        assert_quiet(&m.hook_raw(agent, large.as_bytes()));
+    }
+    // Past the most a hook reads, the rest is drained.
+    let not_json = vec![b'x'; 17 * 1024 * 1024];
+    assert_quiet(&m.hook_raw("claude-code", &not_json));
+}
+
 #[test]
 fn bad_input_says_nothing_and_exits_zero() {
     let m = Machine::new();

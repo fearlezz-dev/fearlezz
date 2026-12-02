@@ -23,9 +23,7 @@ fn listed(number: u64) -> Value {
 /// Makes the work of pull request `number` of `owner/review` due long ago, as if its room's
 /// alarm never ran, so the schedule wakes its room and it is observed; waits until it was.
 fn age(sweep: &Sweep, number: u64) {
-    world().worker.sql(&format!(
-        "UPDATE works SET due = 1 WHERE repo = 'owner/review' AND pull = {number}"
-    ));
+    overdue_where(&format!("repo = 'owner/review' AND pull = {number}"));
     let answer = sweep.run();
     assert_eq!(answer.status, 200, "{}", answer.text());
     eventually(|| {

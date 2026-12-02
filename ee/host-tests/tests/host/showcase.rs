@@ -301,10 +301,12 @@ pub(crate) fn a_showcase_picture_counts_a_weakening_only_once_an_admin_accepted_
         &json!({}),
     );
     let job = main.at(&commit("w2"), 9802);
+    let run = took_all(&job, &pictures(b"showcase weakened"), "passed", &weakened());
+    // The job fails once its run said done: a job that ended before closes its run as
+    // cancelled when its work is observed first.
     world()
         .github
         .job_ended("owner/showcase", 9802, 98021, "proof", RUNNER, "failure");
-    let run = took_all(&job, &pictures(b"showcase weakened"), "passed", &weakened());
     assert_eq!(
         shows("weak-before", "home.png").as_deref(),
         Ok(&b"showcase strong"[..]),

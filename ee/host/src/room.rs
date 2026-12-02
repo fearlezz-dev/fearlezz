@@ -323,22 +323,26 @@ impl WorkRoom {
         alarm_within(&self.state, Duration::from_secs(GITHUB_SECONDS as u64)).await
     }
 
-    /// The alarm's work for work `work`: observes it when it is due, then sends what it owes
-    /// GitHub. Answers when the alarm is next needed for it (seconds since the epoch). A failure
-    /// to observe is logged and the work is due again on its cadence; one to send stays owed.
+    /// The alarm's work for work `work`: observes it when it is due, sends what it owes GitHub,
+    /// and only then stores when it is due next, from what it still owes once sent; a stored due
+    /// time thus says this round asked GitHub all it had to. Answers when the alarm is next needed
+    /// for it (seconds since the epoch). A failure to observe is logged and the work is due again
+    /// on its cadence; one to send stays owed.
     async fn tend(&self, work: &str) -> Result<Option<f64>> {
         let db = self.env.d1("DB")?;
         let (due, hinted) = reconcile::due(&db, work).await?;
-        let due = match due {
-            Some(due) if due <= crate::now() as f64 => {
-                if let Err(error) = self.observe(work).await {
-                    worker::console_error!("work {work} was not observed: {error}");
-                }
-                reconcile::schedule(&db, work, hinted).await?
-            }
-            due => due,
+        let observing = due.is_some_and(|due| due <= crate::now() as f64);
+        if observing && let Err(error) = self.observe(work).await {
+            worker::console_error!("work {work} was not observed: {error}");
+        }
+        // Stored even when sending failed, so a failed send never makes the work observed again.
+        let owed = outbox::send(&self.env, work).await;
+        let due = if observing {
+            reconcile::schedule(&db, work, hinted).await?
+        } else {
+            due
         };
-        let owed = outbox::send(&self.env, work).await?;
+        let owed = owed?;
         Ok(match (due, owed) {
             (Some(due), Some(owed)) => Some(due.min(owed)),
             (due, owed) => due.or(owed),
