@@ -1,0 +1,195 @@
+//! `sync`: sends the journal's unsent signals to the person's space on the proof host, one
+//! process per machine. A hook starts it when none runs; it ends after a minute with nothing
+//! sent. The host keeps each signal once by its session and `n`, so sending again is safe.
+
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use fearlezz_track::Batch;
+
+use crate::{VERSION, dirs, journal};
+
+/// The most signals in one call.
+const BATCH: usize = 200;
+
+/// How long a background sync runs on without sending anything.
+const IDLE: Duration = Duration::from_secs(60);
+
+/// How often a background sync looks for new signals.
+const POLL: Duration = Duration::from_secs(1);
+
+/// The longest wait before trying the host again.
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// How a sync runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Started by a hook: sends as signals come, until a minute passes without sending.
+    Background,
+    /// Sends what is unsent now and ends, failing on the first error.
+    Once,
+}
+
+/// What the host said of a batch.
+enum Answer {
+    /// It keeps every signal of the batch.
+    Accepted,
+    /// The sign in does not hold.
+    Refused,
+    /// It will never take this batch as it is (a 4xx other than 401, 408 and 429).
+    Rejected(u16),
+}
+
+/// Runs a sync.
+pub(crate) fn run(mode: Mode) -> Result<(), String> {
+    let state = dirs::state().ok_or("HOME is not set, so there is no state folder")?;
+    let host = dirs::host();
+    loop {
+        let held = journal::hold_sync(&state)
+            .map_err(|e| format!("cannot lock {}: {e}", state.display()))?;
+        let Some(held) = held else {
+            return match mode {
+                Mode::Background => Ok(()),
+                Mode::Once => Err("another sync runs now; it sends the journal".into()),
+            };
+        };
+        let sent = send(&state, &host, mode);
+        let trimmed = journal::trim(&state).map_err(|e| format!("trimming the journal: {e}"));
+        drop(held);
+        let result = sent.and(trimmed);
+        // A hook that appended while this sync was ending saw it running and started none.
+        let more = mode == Mode::Background
+            && result.is_ok()
+            && dirs::login(&host).is_some()
+            && journal::unsent(&state, 1).is_ok_and(|u| !u.signals.is_empty());
+        if !more {
+            return result;
+        }
+    }
+}
+
+fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
+    let mut progress = Instant::now();
+    let mut backoff = Duration::from_secs(1);
+    let mut size = BATCH;
+    loop {
+        // Read each time, so signing in or out while it runs counts.
+        let stamp = dirs::login_stamp();
+        let Some(login) = dirs::login(host) else {
+            if mode == Mode::Once {
+                println!(
+                    "not signed in to {host}, so nothing was sent; the journal keeps every signal"
+                );
+                println!("next: fearlezz setup login");
+            }
+            return Ok(());
+        };
+        let unsent =
+            journal::unsent(state, size).map_err(|e| format!("reading the journal: {e}"))?;
+        if unsent.signals.is_empty() {
+            if unsent.end > unsent.start {
+                // Only lines that are no signal: pass them over.
+                journal::mark_sent(state, unsent.end).map_err(|e| e.to_string())?;
+            }
+            if mode == Mode::Once || progress.elapsed() >= IDLE {
+                return Ok(());
+            }
+            std::thread::sleep(POLL);
+            continue;
+        }
+        let count = unsent.signals.len();
+        let batch = Batch {
+            signals: unsent.signals,
+        };
+        match post(state, host, &login.token, &batch) {
+            Ok(Answer::Accepted) => {
+                journal::mark_sent(state, unsent.end).map_err(|e| e.to_string())?;
+                drop(journal::note_refused(state, None));
+                if mode == Mode::Once {
+                    println!("sent {count} signals to {host}");
+                }
+                progress = Instant::now();
+                backoff = Duration::from_secs(1);
+                size = BATCH;
+            }
+            Ok(Answer::Refused) => {
+                // Hooks start no sync again until the sign in changes.
+                drop(journal::note_refused(state, stamp.as_deref()));
+                return Err(format!(
+                    "{host} does not take the sign in of {}; the journal keeps every signal: run fearlezz setup login",
+                    login.login
+                ));
+            }
+            // Halved until the one signal it will not take is found, which is passed over, so
+            // it never holds up the signals after it.
+            Ok(Answer::Rejected(_)) if count > 1 => size = count / 2,
+            Ok(Answer::Rejected(code)) => {
+                journal::mark_sent(state, unsent.end).map_err(|e| e.to_string())?;
+                if mode == Mode::Once {
+                    eprintln!("{host} answered {code} to a signal, so it was passed over");
+                }
+                size = BATCH;
+            }
+            Err(e) if mode == Mode::Once || progress.elapsed() >= IDLE => return Err(e),
+            Err(_) => {
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+            }
+        }
+    }
+}
+
+/// Sends `batch` to `host` with `token`, through curl: the token goes in curl's config on its
+/// stdin, never in its arguments.
+fn post(state: &Path, host: &str, token: &str, batch: &Batch) -> Result<Answer, String> {
+    if token.contains(['\n', '\r']) {
+        return Err("the sign in's token is not one line: run fearlezz setup login".into());
+    }
+    let body = state.join("batch.json");
+    let json = serde_json::to_vec(batch).map_err(|e| e.to_string())?;
+    std::fs::write(&body, json).map_err(|e| format!("writing {}: {e}", body.display()))?;
+    let url = format!("{host}/api/track/v1/signals");
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sS", "-K", "-", "-X", "POST", "-w", "\n%{http_code}"])
+        .args(["--connect-timeout", "10", "--max-time", "60"])
+        .args(["-H", &format!("User-Agent: fearlezz-companion/{VERSION}")])
+        .args(["-H", "Expect:", "-H", "Content-Type: application/json"])
+        .arg("--data-binary")
+        .arg(format!("@{}", body.display()))
+        .arg(&url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("sending to the proof host needs curl: {e}"))?;
+    let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
+    if let Some(mut stdin) = child.stdin.take() {
+        drop(writeln!(
+            stdin,
+            "header = \"Authorization: Bearer {escaped}\""
+        ));
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    drop(std::fs::remove_file(&body));
+    if !out.status.success() {
+        return Err(format!(
+            "POST {url} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (answer, code) = text.rsplit_once('\n').unwrap_or(("", &text));
+    match code.trim().parse::<u16>() {
+        Ok(200..=299) => Ok(Answer::Accepted),
+        Ok(401) => Ok(Answer::Refused),
+        Ok(code @ 400..=499) if code != 408 && code != 429 => Ok(Answer::Rejected(code)),
+        Ok(code) => Err(format!(
+            "POST {url} answered {code}: {}",
+            answer.chars().take(200).collect::<String>()
+        )),
+        Err(_) => Err(format!("POST {url} gave no status code")),
+    }
+}
