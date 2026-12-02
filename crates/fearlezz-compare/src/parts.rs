@@ -57,7 +57,7 @@ pub(crate) fn parts(before: &Image, after: &Image) -> (Option<Key>, Vec<Part>) {
         .into_iter()
         .filter_map(|area| {
             Some(Part {
-                key: key(before, after, area)?,
+                key: key(before, after, tint, area)?,
                 area,
             })
         })
@@ -67,8 +67,6 @@ pub(crate) fn parts(before: &Image, after: &Image) -> (Option<Key>, Vec<Part>) {
 
 /// A still blurred at sigma about 24: one sample per [`CELL`] square of it.
 struct Background {
-    /// The still's width.
-    w: usize,
     /// Samples across.
     cw: usize,
     /// Each sample's red, green and blue, row by row.
@@ -109,17 +107,11 @@ impl Background {
         let px = (0..cw * ch)
             .map(|i| std::array::from_fn(|c| ((planes[c][i] + scale / 2) / scale).min(255) as u8))
             .collect();
-        Background {
-            w: img.w,
-            cw,
-            px,
-            cells,
-        }
+        Background { cw, px, cells }
     }
 
     /// The background at pixel `(x, y)` of the still.
     fn at(&self, x: usize, y: usize) -> [u8; 3] {
-        debug_assert!(x < self.w);
         self.px[(y / CELL) * self.cw + x / CELL]
     }
 }
@@ -175,9 +167,11 @@ fn tint(before: &Background, after: &Background) -> Option<Key> {
 }
 
 /// The key of the box `area` of a change: the most common before and after colour among its
-/// pixels that differ more than a film's frames may, or else among those that differ at all.
-/// None when none do, a box the background's change alone made.
-fn key(before: &Image, after: &Image, area: Box4) -> Option<Key> {
+/// pixels that differ more than a film's frames may, or else among those that differ at all,
+/// leaving out those that only show the `tint`: under a strong tint every pixel of a box
+/// changes, its background too, which would key every box alike. None when none are left, a
+/// box the background's change alone made.
+fn key(before: &Image, after: &Image, tint: Option<Key>, area: Box4) -> Option<Key> {
     let w = before.w;
     let pairs = |far: i16| {
         (area[1] as usize..area[3] as usize)
@@ -185,7 +179,8 @@ fn key(before: &Image, after: &Image, area: Box4) -> Option<Key> {
             .filter_map(|i| {
                 let (b, a) = (&before.px[i..i + 3], &after.px[i..i + 3]);
                 let most = (0..3).map(|c| i16::from(b[c].abs_diff(a[c]))).max()?;
-                (most > far).then(|| ([b[0], b[1], b[2]], [a[0], a[1], a[2]]))
+                let pair = ([b[0], b[1], b[2]], [a[0], a[1], a[2]]);
+                (most > far && Some(quantised(pair)) != tint).then_some(pair)
             })
             .collect::<Vec<_>>()
     };
@@ -193,24 +188,27 @@ fn key(before: &Image, after: &Image, area: Box4) -> Option<Key> {
     most_common(if far.is_empty() { pairs(0) } else { far })
 }
 
+/// A pair of colours at 16 levels a channel.
+fn quantised((b, a): ([u8; 3], [u8; 3])) -> Key {
+    Key([
+        b[0] >> 4,
+        b[1] >> 4,
+        b[2] >> 4,
+        a[0] >> 4,
+        a[1] >> 4,
+        a[2] >> 4,
+    ])
+}
+
 /// The most common of `pairs` of colours at 16 levels a channel, the lowest key of those as
 /// common; None for none.
 fn most_common(pairs: impl IntoIterator<Item = ([u8; 3], [u8; 3])>) -> Option<Key> {
-    let mut counts: HashMap<[u8; 6], usize> = HashMap::new();
-    for (b, a) in pairs {
-        *counts
-            .entry([
-                b[0] >> 4,
-                b[1] >> 4,
-                b[2] >> 4,
-                a[0] >> 4,
-                a[1] >> 4,
-                a[2] >> 4,
-            ])
-            .or_default() += 1;
+    let mut counts: HashMap<Key, usize> = HashMap::new();
+    for pair in pairs {
+        *counts.entry(quantised(pair)).or_default() += 1;
     }
     counts
         .into_iter()
         .max_by(|x, y| x.1.cmp(&y.1).then(y.0.cmp(&x.0)))
-        .map(|(k, _)| Key(k))
+        .map(|(k, _)| k)
 }

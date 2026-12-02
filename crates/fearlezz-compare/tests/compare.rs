@@ -393,6 +393,24 @@ fn a_background_tint_is_split_off_from_the_boxes() {
     assert_eq!(keys(&both), ["c0000c"], "{both:?}");
 }
 
+/// Under a strong tint every pixel of a box changes, its background too; a box is keyed by the
+/// pixels whose own detail changed, so two different edits under one tint stay apart.
+#[test]
+fn different_edits_under_one_strong_tint_have_different_keys() {
+    let at = |bg: [u8; 3], colour: [u8; 3]| {
+        still(240, 160, bg, move |px, w| {
+            fill(px, w, (20, 60), (20, 40), colour);
+        })
+    };
+    let (light, grey) = ([250, 250, 250], [190, 190, 200]);
+    let blue = compared(&at(light, [200, 0, 0]), &at(grey, [0, 0, 200]));
+    let yellow = compared(&at(light, [0, 160, 0]), &at(grey, [220, 220, 0]));
+    assert_eq!(blue.tint, yellow.tint, "{blue:?}\n{yellow:?}");
+    assert!(blue.tint.is_some(), "{blue:?}");
+    assert_eq!(keys(&blue), ["c0000c"], "{blue:?}");
+    assert_eq!(keys(&yellow), ["0a0dd0"], "{yellow:?}");
+}
+
 #[test]
 fn an_unchanged_still_and_a_film_have_no_parts() {
     let red = page(20, [200, 0, 0], [0, 0, 0]);
