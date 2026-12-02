@@ -378,9 +378,6 @@ impl Pictures {
         }
         // While a name that does not fit fails the check, another pattern can let any name
         // through; a flag or hint never held anything, so changing it weakens nothing.
-        fn written(p: &Pictures) -> Option<&str> {
-            p.names.as_ref().map(crate::look::Names::written)
-        }
         if level(self) == Some(Level::Gate)
             && let Some(was) = written(self)
         {
@@ -396,6 +393,11 @@ impl Pictures {
         }
         found
     }
+}
+
+/// The `names` pattern of `p`, as written.
+fn written(p: &Pictures) -> Option<&str> {
+    p.names.as_ref().map(crate::look::Names::written)
 }
 
 /// How the recording `h` records less than `b`: a still or film gone or renamed, another

@@ -260,24 +260,21 @@ impl Names {
         let mut parts: Vec<Part> = Vec::new();
         let mut pattern = String::from("^");
         let mut rest = written;
-        // Two parts side by side could split a name either way.
-        let mut after_part = false;
-        while let Some(open) = rest.find('{') {
-            let literal = &rest[..open];
-            let Some(close) = rest[open..].find('}') else {
+        while let Some((literal, after)) = rest.split_once('{') {
+            let Some((word, next)) = after.split_once('}') else {
                 bail!("names \"{written}\": a {{ is never closed");
             };
-            let word = &rest[open + 1..open + close];
             let part = Part::named(word).map_err(|known| {
                 anyhow::anyhow!("names \"{written}\": no part {{{word}}}; parts are {known}")
             })?;
             if parts.contains(&part) {
                 bail!("names \"{written}\": {{{word}}} is named twice");
             }
-            if after_part && literal.is_empty() {
+            // Two parts side by side could split a name either way.
+            if let Some(last) = parts.last().filter(|_| literal.is_empty()) {
                 bail!(
                     "names \"{written}\": put text between {{{}}} and {{{word}}}",
-                    parts[parts.len() - 1].name()
+                    last.name()
                 );
             }
             pattern.push_str(&regex::escape(literal));
@@ -287,8 +284,7 @@ impl Names {
                 "([^/]+)"
             });
             parts.push(part);
-            after_part = true;
-            rest = &rest[open + close + 1..];
+            rest = next;
         }
         if parts.is_empty() {
             bail!(
