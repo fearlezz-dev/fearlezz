@@ -23,6 +23,7 @@ import type {
   Viewer,
   Weakening,
 } from "../src/proof";
+import type { Shown } from "../src/space";
 import { type Files, NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
@@ -926,3 +927,62 @@ export const UNSTABLE_WORLD: World = {
     ),
   ),
 };
+
+/** The board's states: the still's screen is `board/<name>`. Times are in milliseconds, as the
+ * track model keeps them. */
+const MS = NOW * 1000;
+const MINUTE = 60_000;
+const session = (id: string, more: Partial<Shown> & Pick<Shown, "standing">): Shown =>
+  ({
+    key: { agent: "claude_code", id },
+    place: { repository: REPOSITORY, branch: "feat/profile-save", folder: "fearlezz" },
+    started: MS - 90 * MINUTE,
+    last: MS - 2 * MINUTE,
+    since: MS - 2 * MINUTE,
+    turns: 3,
+    ...more,
+  }) as Shown;
+const board = (sessions: Shown[]): World => ({ live: { kind: "board", now: MS, sessions } });
+
+const ASKS = session("asks", { standing: "needs_you", why: "permission", since: MS - 14 * MINUTE, last: MS - 14 * MINUTE, work: WORK_PATH });
+const TURN = session("turn", {
+  standing: "needs_you",
+  why: "turn",
+  place: { repository: "seamlezz/site", branch: "feat/pricing", folder: "site" },
+  since: MS - 3 * MINUTE,
+  last: MS - 3 * MINUTE,
+  turns: 7,
+});
+const INPUT = session("input", { standing: "needs_you", why: "input", key: { agent: "codex", id: "input" }, place: { folder: "notes" }, since: MS - MINUTE, last: MS - MINUTE, turns: 1 });
+
+export const BOARD_STATES: Record<string, World> = {
+  empty: board([]),
+  "needs-you": board([ASKS, TURN, INPUT]),
+  mixed: board([
+    INPUT,
+    session("lead", { standing: "working", last: MS - 30_000, since: MS - 40 * MINUTE, work: WORK_PATH }),
+    session("helper", {
+      standing: "working",
+      parent: { agent: "claude_code", id: "lead" },
+      started: MS - 20 * MINUTE,
+      last: MS - MINUTE,
+      since: MS - 20 * MINUTE,
+      turns: 1,
+    }),
+    TURN,
+    session("idle", { standing: "quiet", key: { agent: "cursor", id: "idle" }, place: { repository: "seamlezz/infra", branch: "chore/pins" }, last: MS - 3 * 60 * MINUTE, since: MS - 150 * MINUTE }),
+    session("done", { standing: "ended", place: { repository: REPOSITORY, branch: "fix/queue-slot" }, last: MS - 50 * MINUTE, since: MS - 50 * MINUTE, turns: 4 }),
+    ASKS,
+  ]),
+};
+
+/** A session that asks for permission while the board is open, pushed as the host pushes it. */
+export const BOARD_ARRIVAL: Shown = session("arrives", {
+  standing: "needs_you",
+  why: "permission",
+  key: { agent: "codex", id: "arrives" },
+  place: { repository: "seamlezz/site", branch: "fix/footer", folder: "site" },
+  since: MS,
+  last: MS,
+  turns: 2,
+});

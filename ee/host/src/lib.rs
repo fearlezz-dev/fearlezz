@@ -36,12 +36,18 @@ mod say;
 mod session;
 mod share;
 mod showcase;
+#[expect(
+    missing_docs,
+    reason = "the durable_object macro writes the space's public methods without docs"
+)]
+mod space;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod webhook;
 mod work;
 
 pub use room::WorkRoom;
+pub use space::SpaceRoom;
 use worker::{Env, Request, Response, Result, event};
 
 /// The host's schedule (`wrangler.toml`): stores the repositories the app is installed on with
@@ -142,11 +148,15 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["__test", "plans"]) => test_hooks::plans(env).await,
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "query"]) => test_hooks::query(req, env).await,
+        ("POST", ["api", "track", "v1", "signals"]) => space::signals(req, env, config).await,
+        ("GET", ["api", "track", "v1", "board"]) => space::board(&req, env, config).await,
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
         ("GET", [""]) => home::page(&req, env, config).await,
         ("GET", ["login"]) => session::login(&req, config).await,
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,
+        ("GET", ["board"]) => space::page(&req, env, config).await,
+        ("GET", ["live", "board"]) => space::live(&req, env, config).await,
         // A GitHub owner never starts with a dash, so `/-/` names no repository.
         ("GET", ["-", "share", token]) => share::page(env, config, token).await,
         ("GET", ["live", "-", "share", token]) => share::live(&req, env, config, token).await,

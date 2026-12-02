@@ -1,5 +1,6 @@
 // The home page: for a signed in person what waits for them, their own works and the
-// repositories they may see; for anyone else what Fearlezz is and a way to sign in.
+// repositories they may see, and a way to their board of agent sessions; for anyone else what
+// Fearlezz is and a way to sign in.
 
 import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { ago } from "./ago";
@@ -18,7 +19,14 @@ export function HomePage() {
   document.title = "Fearlezz";
   return (
     <>
-      <TopBar crumbs={[]} />
+      <TopBar crumbs={[]}>
+        {/* The board of the person's agent sessions, which only they see. */}
+        <Show when={home()?.kind === "home"}>
+          <a class="bar-link" href="/board" data-board-link>
+            Board
+          </a>
+        </Show>
+      </TopBar>
       <main class="home r-page">
         <Show
           when={home()}

@@ -30,6 +30,8 @@ mod repository;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/space.rs"]
+mod space;
 #[path = "host/versions.rs"]
 mod versions;
 #[path = "host/worker.rs"]
@@ -644,6 +646,38 @@ fn main() {
         (
             "a_private_repository_page_needs_a_reader",
             repository::a_private_repository_page_needs_a_reader,
+        ),
+        (
+            "a_batch_is_kept_once_however_often_it_is_sent",
+            space::a_batch_is_kept_once_however_often_it_is_sent,
+        ),
+        (
+            "another_persons_token_or_session_never_reaches_this_space",
+            space::another_persons_token_or_session_never_reaches_this_space,
+        ),
+        (
+            "the_board_derives_where_each_session_stands_by_time",
+            space::the_board_derives_where_each_session_stands_by_time,
+        ),
+        (
+            "a_session_links_to_its_work_only_for_a_person_who_may_read_it",
+            space::a_session_links_to_its_work_only_for_a_person_who_may_read_it,
+        ),
+        (
+            "a_batch_beyond_its_bounds_is_refused",
+            space::a_batch_beyond_its_bounds_is_refused,
+        ),
+        (
+            "the_space_stays_with_its_person_when_they_rename_themselves",
+            space::the_space_stays_with_its_person_when_they_rename_themselves,
+        ),
+        (
+            "a_sign_in_from_before_user_ids_learns_its_id_once",
+            space::a_sign_in_from_before_user_ids_learns_its_id_once,
+        ),
+        (
+            "a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet",
+            space::a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet,
         ),
         (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",

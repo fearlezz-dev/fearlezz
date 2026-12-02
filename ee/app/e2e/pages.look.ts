@@ -3,8 +3,8 @@
 // (desktop or mobile) is its viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { settled, show } from "./host";
-import { HEALTH_STATES, HOME_STATES, LONG_STRIP, LOOKS_STATES, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { NOW, serve, settled, show } from "./host";
+import { BOARD_ARRIVAL, BOARD_STATES, HEALTH_STATES, HOME_STATES, LONG_STRIP, LOOKS_STATES, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -70,6 +70,33 @@ for (const [name, world] of Object.entries(HOME_STATES)) {
     await stills(page, `home/${name}`);
   });
 }
+
+for (const [name, world] of Object.entries(BOARD_STATES)) {
+  test(`board page: ${name}`, async ({ page }) => {
+    await show(page, "/board", world);
+    await stills(page, `board/${name}`);
+  });
+}
+
+// A session that comes to need the person while the board is open joins the top group live.
+test("board page: live arrival", async ({ page }) => {
+  const world = BOARD_STATES.mixed!;
+  const socket = await serve(page, world);
+  await page.goto("/board");
+  await settled(page, false);
+  socket.send({ kind: "sessions", now: NOW * 1000, sessions: [BOARD_ARRIVAL] });
+  const arrived = page.locator('[data-group="needs"] [data-session="arrives"]');
+  await expect(arrived).toBeVisible();
+  await expect(page.locator("[data-headline]")).toHaveText("4 agents need you");
+  await stills(page, "board/live-arrival");
+});
+
+// The home page leads a signed in person to their board.
+test("the home page leads to the board", async ({ page }) => {
+  await show(page, "/", HOME_STATES.calm!);
+  await page.locator("[data-board-link]").click();
+  await expect(page).toHaveURL((url) => url.pathname === "/board");
+});
 
 for (const [name, world] of Object.entries(LOOKS_STATES)) {
   test(`repository page looks: ${name}`, async ({ page }) => {

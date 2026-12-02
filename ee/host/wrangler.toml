@@ -38,9 +38,18 @@ not_found_handling = "none"
 name = "WORK"
 class_name = "WorkRoom"
 
+# One space per person, named by their GitHub user id: their agent sessions, in its own SQLite.
+[[durable_objects.bindings]]
+name = "SPACE"
+class_name = "SpaceRoom"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["WorkRoom"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["SpaceRoom"]
 
 [vars]
 # Where people sign in and CI streams its runs.

@@ -5,6 +5,7 @@
 import type { Page } from "@playwright/test";
 import type { Showcase } from "../src/Landing";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
+import type { BoardMessage } from "../src/space";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -16,7 +17,7 @@ export type Files = Record<string, { type: string; body: string | Buffer }>;
  * or a close that says the page is gone; who looks; and the files a run's pictures load from:
  * `files` for every run, or a run's own under `runFiles`, granted in a folder of its own. */
 export type World = {
-  live?: Live | Listing;
+  live?: Live | Listing | BoardMessage;
   /** Works a page reads once without its live connection, by their page's path. */
   works?: Record<string, Live>;
   /** What a repository page's Health tab is told. */

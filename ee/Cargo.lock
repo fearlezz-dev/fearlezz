@@ -271,6 +271,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "fearlezz-proof",
+ "fearlezz-track",
  "futures-util",
  "hex",
  "js-sys",
@@ -290,6 +291,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "fearlezz-proof",
+ "fearlezz-track",
  "hmac",
  "libc",
  "libtest-mimic",
@@ -312,6 +314,14 @@ dependencies = [
 
 [[package]]
 name = "fearlezz-proof"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
+name = "fearlezz-track"
 version = "0.1.0"
 dependencies = [
  "serde",

@@ -95,9 +95,10 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
         }
         Device::Token(token) => token,
     };
-    let login = github::login(config, &github_token.token)
+    let user = github::user(config, &github_token.token)
         .await?
         .ok_or_else(|| Refusal::new(400, "GitHub did not say who signed in"))?;
+    let login = user.login;
     let token = format!("{PREFIX}{}{}", crypto::random_id()?, crypto::random_id()?);
     let db = env.d1("DB")?;
     // Tokens nobody logged out of would pile up; each sign in sweeps the idle ones.
@@ -106,7 +107,7 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
         .run()
         .await?;
     db.prepare(
-        "INSERT INTO cli_tokens (hash, login, token, token_expires, refresh, used) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO cli_tokens (hash, login, token, token_expires, refresh, used, user_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(&[
         hash(config, &token).await?.into(),
@@ -118,6 +119,7 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
             .as_deref()
             .map_or(JsValue::NULL, JsValue::from),
         (now() as f64).into(),
+        (user.id as f64).into(),
     ])?
     .run()
     .await?;
@@ -176,12 +178,13 @@ pub async fn person(req: &Request, env: &Env, config: &Config) -> Result<Person,
         token_expires: Option<f64>,
         refresh: Option<String>,
         used: f64,
+        user_id: Option<f64>,
     }
     let db = env.d1("DB")?;
     let hash = hash(config, &token).await?;
     let now = now();
     let row: Option<Row> = db
-        .prepare("SELECT login, token, token_expires, refresh, used FROM cli_tokens WHERE hash = ?1 AND used > ?2")
+        .prepare("SELECT login, token, token_expires, refresh, used, user_id FROM cli_tokens WHERE hash = ?1 AND used > ?2")
         .bind(&[hash.as_str().into(), ((now - IDLE_SECONDS) as f64).into()])?
         .first(None)
         .await?;
@@ -189,7 +192,8 @@ pub async fn person(req: &Request, env: &Env, config: &Config) -> Result<Person,
     let mut person = Person {
         login: row.login,
         token: row.token,
-        via: Via::Cli,
+        via: Via::Cli(hash.clone()),
+        id: row.user_id.map(|id| id as u64),
     };
     let stale = row
         .token_expires

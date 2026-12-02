@@ -149,6 +149,9 @@ a.crumb:hover { color: var(--ink); }
   border-radius: var(--ctl); font-weight: 650;
 }
 .appbar .share > .plain:hover { border-color: var(--faint); }
+.bar-link { color: var(--quiet); font-weight: 650; text-decoration: none; padding: 5px 10px; border-radius: var(--ctl); }
+.bar-link:hover { color: var(--ink); background: var(--sunk); }
+.bar-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 main { max-width: 1280px; margin: 0 auto; padding: 36px 24px 96px; }
 
