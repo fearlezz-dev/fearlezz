@@ -1520,7 +1520,11 @@ fn a_second_view_does_not_ask_github_who_may_read() {
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(live(path, &[("Cookie", &session)]).status, 200);
-    assert_eq!(asked(), before + 1);
+    assert_eq!(
+        asked(),
+        before + 1,
+        "the reader's word is asked once, then kept"
+    );
 }
 
 fn a_second_view_does_not_ask_github_whether_public() {
@@ -1537,7 +1541,11 @@ fn a_second_view_does_not_ask_github_whether_public() {
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(live(path, &[]).status, 200);
-    assert_eq!(asked(), repo + 1);
+    assert_eq!(
+        asked(),
+        repo + 1,
+        "whether it is public is asked once, then kept"
+    );
     // At most once: the app's installation token may already be kept from observing the work.
     assert!(
         github.asked("GET", installation) <= install + 1,
