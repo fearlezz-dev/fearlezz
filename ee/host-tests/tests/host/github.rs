@@ -93,8 +93,9 @@ pub struct State {
     pub tokens: BTreeMap<String, String>,
     /// The Actions OIDC keys GitHub publishes, by key id; a test can rotate one in.
     pub oidc_keys: Vec<(String, RsaPublicKey)>,
-    /// Every request asked, as method and path, so a test can count what the host asks.
-    pub asked: Vec<(String, String)>,
+    /// Every request asked, as method, path and the login of the person token that asked (none
+    /// for the app or no token), so a test can count what the host asks.
+    pub asked: Vec<(String, String, Option<String>)>,
     /// The GETs answered `304 Not Modified`, by path without its query: they cost no rate limit.
     pub(crate) unchanged: Vec<String>,
     /// The login of each person token that asked, by the path it asked, so a test can count
@@ -401,7 +402,19 @@ impl FakeGitHub {
         state
             .asked
             .iter()
-            .filter(|(m, p)| m == method && p == path)
+            .filter(|(m, p, _)| m == method && p == path)
+            .count()
+    }
+
+    /// How many times the host asked for this method and path as the app, with no token, or
+    /// with the token of `viewer`; never with another person's, which other tests' pages (a
+    /// home page finding the repositories its person reads) send on their own.
+    pub(crate) fn asked_for(&self, method: &str, path: &str, viewer: Option<&str>) -> usize {
+        let state = self.state.lock().unwrap();
+        state
+            .asked
+            .iter()
+            .filter(|(m, p, by)| m == method && p == path && ours(by.as_deref(), viewer))
             .count()
     }
 
@@ -674,15 +687,18 @@ impl FakeGitHub {
     }
 
     /// The requests the host made about `repo`, in order, each as its method and path: as the
-    /// app, a person or anyone.
-    pub(crate) fn asked_about(&self, repo: &str) -> Vec<String> {
+    /// app, with no token, or with the token of `viewer` (as `asked_for` counts them).
+    pub(crate) fn asked_about(&self, repo: &str, viewer: Option<&str>) -> Vec<String> {
         let state = self.state.lock().unwrap();
         let prefix = format!("/repos/{repo}");
         state
             .asked
             .iter()
-            .filter(|(_, p)| *p == prefix || p.starts_with(&format!("{prefix}/")))
-            .map(|(m, p)| format!("{m} {p}"))
+            .filter(|(_, p, by)| {
+                (*p == prefix || p.starts_with(&format!("{prefix}/")))
+                    && ours(by.as_deref(), viewer)
+            })
+            .map(|(m, p, _)| format!("{m} {p}"))
             .collect()
     }
 
@@ -780,6 +796,12 @@ impl FakeGitHub {
         let mut state = self.state.lock().unwrap();
         state.oidc_keys.push((kid.to_owned(), key));
     }
+}
+
+/// Whether a request asked with the token of `by` (none for the app or no token) is one a test
+/// whose viewer is `viewer` caused: never one with another person's token.
+fn ours(by: Option<&str>, viewer: Option<&str>) -> bool {
+    by.is_none() || by == viewer
 }
 
 /// Holds a write to `repo`'s check runs unanswered until the host closes its connection, which
@@ -950,10 +972,11 @@ fn answer(
             .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
             .map(|value| value.replace("%2F", "/"))
     };
-    state.asked.push((method.to_owned(), path.to_owned()));
-    if let Some(login) = state.tokens.get(token) {
+    let by = state.tokens.get(token).cloned();
+    if let Some(login) = &by {
         state.asked_as.push((login.clone(), path.to_owned()));
     }
+    state.asked.push((method.to_owned(), path.to_owned(), by));
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     match (method, segments.as_slice()) {
         ("GET", [".well-known", "jwks"]) => {

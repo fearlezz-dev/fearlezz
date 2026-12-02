@@ -316,12 +316,12 @@ pub(crate) fn a_home_page_load_asks_github_nothing_while_its_word_is_fresh() {
         .sql("DELETE FROM cache WHERE key LIKE 'showcase:%'");
 
     let github = &world().github;
-    let before = github.asked_about("owner/quick");
+    let before = github.asked_about("owner/quick", Some("quick"));
     let loaded = home(&quick);
     let listing = live("/owner/quick", &[("Cookie", &quick)]);
     assert_eq!(listing.status, 200, "{}", listing.text());
     assert_eq!(
-        github.asked_about("owner/quick")[before.len()..].to_vec(),
+        github.asked_about("owner/quick", Some("quick"))[before.len()..].to_vec(),
         Vec::<String>::new(),
         "a load asks GitHub nothing about a repository whose word is fresh"
     );

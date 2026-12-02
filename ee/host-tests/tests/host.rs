@@ -1513,11 +1513,14 @@ fn a_second_view_does_not_ask_github_who_may_read() {
     let path = "/owner/cached/work/feat/cached";
     let session = sign_in("reader-code", path);
     let github = &world().github;
-    let before = github.asked("GET", "/repos/owner/cached");
+    // Only what this reader's views ask counts: another person's home page may ask about the
+    // repository with their own token meanwhile.
+    let asked = || github.asked_for("GET", "/repos/owner/cached", Some("reader"));
+    let before = asked();
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(live(path, &[("Cookie", &session)]).status, 200);
-    assert_eq!(github.asked("GET", "/repos/owner/cached"), before + 1);
+    assert_eq!(asked(), before + 1);
 }
 
 fn a_second_view_does_not_ask_github_whether_public() {
@@ -1527,14 +1530,14 @@ fn a_second_view_does_not_ask_github_whether_public() {
     let path = "/owner/open/work/feat/open";
     let github = &world().github;
     let installation = "/repos/owner/open/installation";
-    let (repo, install) = (
-        github.asked("GET", "/repos/owner/open"),
-        github.asked("GET", installation),
-    );
+    // Only what these anonymous views ask counts: another person's home page may ask about the
+    // repository with their own token meanwhile.
+    let asked = || github.asked_for("GET", "/repos/owner/open", None);
+    let (repo, install) = (asked(), github.asked("GET", installation));
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(live(path, &[]).status, 200);
-    assert_eq!(github.asked("GET", "/repos/owner/open"), repo + 1);
+    assert_eq!(asked(), repo + 1);
     // At most once: the app's installation token may already be kept from observing the work.
     assert!(
         github.asked("GET", installation) <= install + 1,
