@@ -4531,7 +4531,8 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
     browser.wait_for("document.readyState === 'complete'");
     // A write that waited for GitHub would answer only once the host gave up on a hanging
     // write it made after the call came: no such write may end between the call and its answer.
-    // How long the call took says nothing, as a busy machine makes any call slow.
+    // How long the call took says nothing, as a busy machine makes any call slow. A failing
+    // GitHub answers at once, so only a hanging one could hold a call.
     let unwaited = |what: &str, sent: Instant, stall: github::Stall| {
         let answered = Instant::now();
         let waited: Vec<_> = github
@@ -4577,6 +4578,17 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
             "the page stays open ({stall:?})"
         );
         browser.eval("window.socket.close()");
+        if matches!(stall, github::Stall::Hang) {
+            // The host gives up on a hanging write, which the fake sees: what the check above
+            // looks for does happen.
+            eventually_within(Duration::from_secs(60), || {
+                let given_up = github.given_up("owner/stalled");
+                (!given_up.is_empty()).then_some(()).ok_or(format!(
+                    "no hanging write given up of {}",
+                    github.stalled("owner/stalled")
+                ))
+            });
+        }
     }
 
     // A publish GitHub failed stays owed: the host asks again while it keeps failing. Three

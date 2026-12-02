@@ -316,7 +316,8 @@ fn every_hook_reads_its_whole_payload() {
     for agent in ["an-agent-nobody-knows", "claude-code"] {
         assert_quiet(&m.hook_raw(agent, large.as_bytes()));
     }
-    let not_json = vec![b'x'; 4 * 1024 * 1024];
+    // Past the most a hook reads, the rest is drained.
+    let not_json = vec![b'x'; 17 * 1024 * 1024];
     assert_quiet(&m.hook_raw("claude-code", &not_json));
 }
 
