@@ -302,6 +302,13 @@ pub(crate) fn a_home_page_load_asks_github_nothing_while_its_word_is_fresh() {
     let page = live("/owner/quick", &[("Cookie", &quick)]);
     assert_eq!(page.status, 200, "{}", page.text());
     home_once(&quick, |home| lists(home, "owner/quick"));
+    // The host keeps asking GitHub about the work in the background: opening the run made it due
+    // at once, and it is due again a minute on. Once observed, it is not due for a day, so the
+    // count below is only what the loads asked.
+    observed_work("owner/quick", "main");
+    world()
+        .worker
+        .sql("UPDATE works SET due = unixepoch() + 86400 WHERE repo = 'owner/quick'");
     // Whatever the host kept of GitHub's word on the default branch is gone, as five minutes
     // after it asked.
     world()
@@ -336,7 +343,11 @@ pub(crate) fn a_home_page_load_asks_github_nothing_while_its_word_is_fresh() {
 /// removed from a repository or its installation is suspended, the next schedule forgets it,
 /// and the others stay.
 pub(crate) fn the_default_branch_follows_the_apps_installations() {
-    for (repo, run) in [("owner/leaving", 9702), ("owner/paused", 9703)] {
+    for (repo, run) in [
+        ("owner/leaving", 9702),
+        ("owner/paused", 9703),
+        ("owner/staying", 9704),
+    ] {
         Job::push(repo, "main")
             .at(&commit(&format!("v{run}")), run)
             .open(&["tests"]);
@@ -364,11 +375,7 @@ pub(crate) fn the_default_branch_follows_the_apps_installations() {
     assert!(listing.get("main").is_none(), "{listing:#}");
     let paused = live("/owner/paused", &[]).json();
     assert!(paused.get("main").is_none(), "{paused:#}");
-    Job::push("owner/quick", "main")
-        .at(&commit("v9704"), 9704)
-        .open(&["tests"]);
-    let quick = sign_in("quick-code", "/");
-    let kept = live("/owner/quick", &[("Cookie", &quick)]);
+    let kept = live("/owner/staying", &[]);
     assert_eq!(kept.status, 200, "{}", kept.text());
     let kept = kept.json();
     assert_eq!(kept["main"], "main", "other installations stay: {kept:#}");

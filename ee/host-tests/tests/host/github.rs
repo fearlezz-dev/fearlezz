@@ -297,6 +297,8 @@ impl FakeGitHub {
                     ("owner/paused".to_owned(), repo(false, Some(34), &[])),
                     // The app is removed from it while the tests run, and its webhook says so.
                     ("owner/removed".to_owned(), repo(false, Some(35), &[])),
+                    // Its installation stays while others are removed and suspended.
+                    ("owner/staying".to_owned(), repo(false, Some(36), &[])),
                     // The local run tests: each CLI test signs in as a login of its own.
                     (
                         "owner/local".to_owned(),
