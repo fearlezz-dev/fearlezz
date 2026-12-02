@@ -1,7 +1,9 @@
 //! A person's own space: the companion sends the signals of their agent sessions with their CLI
 //! token (track protocol version 1), the space keeps each once, and their board, read with their
 //! browser session, shows where each session stands now and the work it is on. Nobody else
-//! reads or writes it. Each test names sessions of its own, so the tests share the people.
+//! reads or writes it. Each test names sessions of its own, so the tests share the people, but
+//! for a test that counts what the host asks GitHub as someone: its person is its own, since
+//! another test signing in as them asks GitHub too.
 
 use super::notes::cli_token;
 use super::*;
@@ -434,16 +436,16 @@ pub(crate) fn the_space_stays_with_its_person_when_they_rename_themselves() {
 }
 
 pub(crate) fn a_sign_in_from_before_user_ids_learns_its_id_once() {
-    let token = cli_token("tracker");
+    let token = cli_token("elder");
     let at = now_ms() - MINUTE;
     sent(&token, &[signal("elder-1", 1, at, kind("started"))]);
-    let cookie = sign_in("tracker-code", "/");
+    let cookie = sign_in("elder-code", "/");
     let id = cookie.strip_prefix("session=").unwrap();
     world().worker.sql(&format!(
         "UPDATE sessions SET user_id = NULL WHERE id = '{id}'"
     ));
     let github = &world().github;
-    let before = github.asked_as("tracker", "/user");
+    let before = github.asked_as("elder", "/user");
     assert!(
         on_board(&board(&cookie), "elder-1").is_some(),
         "the space is found with the id GitHub gave"
@@ -453,7 +455,7 @@ pub(crate) fn a_sign_in_from_before_user_ids_learns_its_id_once() {
         "the space is found with the id kept"
     );
     assert_eq!(
-        github.asked_as("tracker", "/user") - before,
+        github.asked_as("elder", "/user") - before,
         1,
         "GitHub is asked once, and the id kept"
     );

@@ -335,6 +335,8 @@ impl FakeGitHub {
                 ("finder-code".to_owned(), "finder".to_owned()),
                 ("quick-code".to_owned(), "quick".to_owned()),
                 ("tracker-code".to_owned(), "tracker".to_owned()),
+                // Signs in alone: its test counts what the host asks GitHub with its token.
+                ("elder-code".to_owned(), "elder".to_owned()),
                 ("nosy-code".to_owned(), "nosy".to_owned()),
                 ("renamer-code".to_owned(), "renamer".to_owned()),
             ]),
