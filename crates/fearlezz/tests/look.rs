@@ -886,6 +886,35 @@ fn lowering_the_level_of_names_that_do_not_fit_weakens_the_proof() {
 }
 
 #[test]
+fn another_pattern_while_names_that_do_not_fit_fail_weakens_the_proof() {
+    let config = |pattern: &str| {
+        format!(
+            "{}\n[lints.fearlezz]\nnames = \"gate\"\n\n[settings.skill]\nagents = \
+             []\n\n[settings.hooks]\nagents = []\n",
+            stills_config(&format!(
+                "stills = \"stills/**/*.png\"\nnames = \"{pattern}\""
+            ))
+        )
+    };
+    let repo = Repo::with_skill(
+        &config("{viewport}/{screen}"),
+        &[("record.sh", WRITE_FILES), ("src/color.txt", "red")],
+    );
+    repo.branch("feat/looser");
+    repo.write("fearlezz.toml", &config("{screen}"));
+    repo.commit("any name fits");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains(
+            "it names its pictures by another pattern ({viewport}/{screen}, now {screen})"
+        ),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
 fn the_base_commit_is_prepared_with_its_own_env_for_the_look() {
     let repo = stills_repo();
     // The change adds a prepare step that needs a folder only the change has.

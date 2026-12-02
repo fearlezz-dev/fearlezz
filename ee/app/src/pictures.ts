@@ -47,7 +47,8 @@ const THEMES = new Set(["light", "dark", "high-contrast", "contrast"]);
 
 /** The parts of the picture called `name`: those its check's `names` pattern gave when there
  * are any, otherwise guessed from its segments (known viewports and themes, the rest the
- * screen). A pattern without a screen leaves the whole name as the screen. */
+ * screen). A pattern without a screen leaves the screen empty, so the check's pictures are
+ * all variants of one screen. */
 export function parts(name: string, given?: PictureParts | null): Parts {
   // A file name shows without its extension.
   const dot = name.lastIndexOf(".");
@@ -55,7 +56,7 @@ export function parts(name: string, given?: PictureParts | null): Parts {
   const bare = ext && !ext.includes("/") && ext.length <= 4 ? name.slice(0, dot) : name;
   if (given) {
     return {
-      screen: given.screen || bare,
+      screen: given.screen ?? "",
       state: given.state ?? "",
       viewport: given.viewport ?? "",
       theme: given.theme ?? "",
@@ -190,7 +191,7 @@ export function screensOf(pictures: Shown[]): Screen[] {
     }
     for (const v of viewports) v.variants.sort((a, b) => variantRank(a) - variantRank(b));
     const { screen, state } = list[0]!.parts;
-    const label = state ? `${screen} / ${state}` : screen;
+    const label = [screen || list[0]!.check, state].filter(Boolean).join(" / ");
     return { key, label, variants: viewports.flatMap((v) => v.variants), viewports };
   });
 }

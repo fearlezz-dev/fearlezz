@@ -43,11 +43,23 @@ describe("parts", () => {
     const given = { screen: "home", state: "empty", theme: "dark", viewport: "mobile" };
     expect(parts("home/empty/dark-mobile", given)).toEqual(given);
     expect(parts("light/desktop", { theme: "light", viewport: "desktop" })).toEqual({
-      screen: "light/desktop",
+      screen: "",
       state: "",
       viewport: "desktop",
       theme: "light",
     });
+  });
+
+  test("a pattern without a screen makes the check's pictures variants of one screen", () => {
+    const shown = picturesOf(
+      run([
+        look("screens", [
+          picture("light/desktop", "changed", { parts: { theme: "light", viewport: "desktop" } }),
+          picture("dark/desktop", "changed", { parts: { theme: "dark", viewport: "desktop" } }),
+        ]),
+      ]),
+    );
+    expect(screensOf(shown).map((s) => [s.label, s.variants.length])).toEqual([["screens", 2]]);
   });
 
   test("pictures of one screen in two states are two screens", () => {

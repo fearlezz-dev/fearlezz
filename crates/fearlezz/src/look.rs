@@ -238,8 +238,10 @@ impl crate::names::Named for Part {
 
 /// `names = "<pattern>"`: how a check's picture names split into screen, state, theme and
 /// viewport, such as `{screen}/{state}/{theme}-{viewport}`. Each part is optional and the rest
-/// is literal text. It is matched against the whole name without its extension; `{screen}` may
-/// span folders, every other part stays within one.
+/// is literal text. It is matched against a still's or film's whole name without its file's
+/// extension; `{screen}` may span folders, every other part stays within one, and a part
+/// before another in one folder takes as much as it can (`{theme}-{viewport}` splits
+/// `high-contrast-mobile` into `high-contrast` and `mobile`).
 pub(crate) struct Names {
     written: String,
     parts: Vec<Part>,
@@ -318,9 +320,18 @@ impl Names {
         self.level
     }
 
-    /// The parts of the picture called `name`, when its name without extension fits.
-    pub(crate) fn split(&self, name: &str) -> Option<Parts> {
-        let (bare, _) = fearlezz_proof::look::extension(name);
+    /// The parts of the still or film `p`, when its name fits; never a text's. A name that
+    /// ends in its file's extension (a film's, or one named by its file) is matched without it,
+    /// and no other dot is taken for one.
+    pub(crate) fn split(&self, p: &MediaProof) -> Option<Parts> {
+        if p.kind == TEXT {
+            return None;
+        }
+        let (_, ext) = fearlezz_proof::look::extension(&p.file);
+        let bare = (!ext.is_empty())
+            .then(|| p.name.strip_suffix(&format!(".{ext}")))
+            .flatten()
+            .unwrap_or(&p.name);
         let found = self.matcher.captures(bare)?;
         let mut parts = Parts::default();
         for (part, text) in self.parts.iter().zip(found.iter().skip(1)) {
@@ -335,15 +346,15 @@ impl Names {
         Some(parts)
     }
 
-    /// A finding for each picture of `proofs`, the lines a run of `check` wrote, whose name
-    /// does not fit; none while the rule is off.
+    /// A finding for each still and film of `proofs`, the lines a run of `check` wrote, whose
+    /// name does not fit; none while the rule is off. Texts are not pictures, so never judged.
     pub(crate) fn misfits(&self, check: &str, proofs: &[serde_json::Value]) -> Vec<Finding> {
         let Some(level) = self.level else {
             return Vec::new();
         };
         media_of(proofs)
             .into_iter()
-            .filter(|p| self.split(&p.name).is_none())
+            .filter(|p| p.kind != TEXT && self.split(p).is_none())
             .map(|p| Finding {
                 fix: Some(format!(
                     "rename the picture so its name fits, or change names on check {check} to \
@@ -609,7 +620,7 @@ fn build(
             webp: None,
             marks: marks_of(&after.proofs, &a.file),
             before_marks: b.and_then(|(run, b)| marks_of(&run.proofs, &b.file)),
-            parts: check.pictures.parts(&a.name),
+            parts: check.pictures.parts(a),
         };
         let copies = (
             b.map(|(run, b)| copy("before", run, b)).transpose(),
@@ -651,7 +662,7 @@ fn build(
                 webp: None,
                 marks: None,
                 before_marks: before.and_then(|run| marks_of(&run.proofs, &b.file)),
-                parts: check.pictures.parts(&b.name),
+                parts: check.pictures.parts(b),
             },
             None,
         ));
@@ -752,4 +763,70 @@ fn compare_one(item: &Item, pair: Option<&(PathBuf, PathBuf)>) -> Item {
         }
     }
     item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(written: &str) -> Result<Names> {
+        Names::parse(written, &crate::lints::Lints::default())
+    }
+
+    fn proof(kind: &str, name: &str, file: &str) -> MediaProof {
+        MediaProof {
+            name: name.into(),
+            kind: kind.into(),
+            file: file.into(),
+        }
+    }
+
+    #[test]
+    fn a_pattern_that_cannot_split_a_name_one_way_is_an_error() {
+        for (written, says) in [
+            ("{screen}{state}", "put text between {screen} and {state}"),
+            ("{screen}/{screen}", "{screen} is named twice"),
+            ("{screen", "a { is never closed"),
+            ("home", "names no part"),
+        ] {
+            let error = names(written).err().map(|e| e.to_string());
+            assert!(
+                error.as_deref().is_some_and(|e| e.contains(says)),
+                "{written}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_files_extension_is_left_out_and_texts_have_no_parts() {
+        let n = names("{screen}/{theme}-{viewport}").unwrap();
+        let parts = |p: &MediaProof| n.split(p).map(|p| (p.screen, p.theme, p.viewport));
+        let split = |s: &str, t: &str, v: &str| Some((s.into(), t.into(), v.into()));
+        // A glob's still is named without its extension, so a dot in it stays.
+        assert_eq!(
+            parts(&proof(
+                "still",
+                "home/dark-ipad12.9",
+                "stills/home/dark-ipad12.9.png"
+            )),
+            split("home", "dark", "ipad12.9")
+        );
+        assert_eq!(
+            parts(&proof(
+                "film",
+                "a/b/dark-mobile.webm",
+                "a/b/dark-mobile.webm"
+            )),
+            split("a/b", "dark", "mobile")
+        );
+        assert_eq!(
+            parts(&proof("still", "home/high-contrast-mobile", "x.png")),
+            split("home", "high-contrast", "mobile")
+        );
+        assert_eq!(
+            parts(&proof("text", "home/dark-mobile", "home/dark-mobile.txt")),
+            None
+        );
+        assert_eq!(parts(&proof("still", "home", "home.png")), None);
+    }
 }

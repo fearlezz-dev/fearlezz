@@ -307,9 +307,9 @@ impl Pictures {
             .collect()
     }
 
-    /// The parts of the picture called `name`, when `names` fits it.
-    pub(crate) fn parts(&self, name: &str) -> Option<crate::look::Parts> {
-        self.names.as_ref()?.split(name)
+    /// The parts of the still or film `p`, when `names` fits it.
+    pub(crate) fn parts(&self, p: &crate::look::MediaProof) -> Option<crate::look::Parts> {
+        self.names.as_ref()?.split(p)
     }
 
     /// Whether the picture named `name` is flaky, by `flaky`.
@@ -375,6 +375,24 @@ impl Pictures {
                 from: was.name().into(),
                 to: level(head).map_or("off", Level::name).into(),
             });
+        }
+        // While a name that does not fit fails the check, another pattern can let any name
+        // through; a flag or hint never held anything, so changing it weakens nothing.
+        fn written(p: &Pictures) -> Option<&str> {
+            p.names.as_ref().map(crate::look::Names::written)
+        }
+        if level(self) == Some(Level::Gate)
+            && let Some(was) = written(self)
+        {
+            match written(head) {
+                None => found.push(format!("it no longer names its pictures by {was}").into()),
+                Some(now) if now != was => found.push(Change::replaced(
+                    "it names its pictures by another pattern",
+                    was,
+                    now,
+                )),
+                Some(_) => {}
+            }
         }
         found
     }
