@@ -69,6 +69,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
   await expect(page.locator('[data-section="time"] [data-empty]')).toBeVisible();
   expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No test passed only when run again.", "The host keeps no releases yet."]);
   // No check names its job, so the job column goes.
+  await expect(page.locator(".rp-jobless")).toHaveCount(1);
   await expect(page.locator(".rp-jobless .rp-job").first()).toBeHidden();
 });
 
@@ -99,9 +100,13 @@ test("a repository nothing has proven is one fresh sheet", async ({ page }) => {
   await expect(page.locator(".bp-shell-keys")).not.toContainText("1 to 5");
   await expect(page.locator("[data-fresh] [data-fill]")).toContainText("fearlezz setup init --ci host");
   await expect(page.locator("[data-fresh] .bp-footer")).toContainText("not proven yet");
-  // A key jumps nowhere: there are no sections.
+  // Keys 1 to 5 and the palette leave the page alone: there are no sections.
+  await page.evaluate(() => document.addEventListener("keydown", (e) => (document.body.dataset.taken = String(e.defaultPrevented))));
   await page.keyboard.press("3");
-  await expect(page.locator("[data-fresh]")).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-taken", "false");
+  await page.keyboard.press("/");
+  await page.keyboard.type("Health");
+  await expect(page.getByText("section 3")).toHaveCount(0);
 });
 
 test("keys 1 to 5 jump to a section", async ({ page }) => {

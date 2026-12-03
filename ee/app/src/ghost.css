@@ -13,3 +13,6 @@
 }
 .gh-icon { display: inline-flex; color: var(--soft); }
 .gh-fill.is-pen .gh-icon { color: var(--pen); }
+.gh-icon [data-icon="spinner"] { animation: gh-spin 0.9s linear infinite; }
+@keyframes gh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .gh-icon [data-icon="spinner"] { animation: none; } }

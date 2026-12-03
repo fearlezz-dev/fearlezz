@@ -5,7 +5,7 @@
 // region; the palette offers the same jumps. Health, time and checks read the host's stored
 // health of the repository; nothing here asks GitHub.
 
-import { For, type JSX, Match, Show, Switch, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { ago } from "./ago";
 import { passRate } from "./checks";
@@ -89,9 +89,13 @@ export function RepositoryPage(props: { repository: string }) {
   document.title = `${props.repository} · Fearlezz`;
   const name = () => list.state?.repository ?? props.repository;
   const shown = () => status() !== "gone" && !!list.state;
+  // No open work: the health decides between the sections and a fresh sheet, so neither is
+  // drawn until it came.
+  const blank = () => !!list.state && openWork(list.state).length === 0;
+  const deciding = () => blank() && health.loading;
   // A repository nothing has proven yet: no open work, and no CI run ended with its proof.
-  const fresh = () => !!list.state && openWork(list.state).length === 0 && !health.loading && !health.error && health()?.runs === 0;
-  const sectioned = () => shown() && !fresh();
+  const fresh = () => blank() && !health.loading && !health.error && health()?.runs === 0;
+  const sectioned = () => shown() && !deciding() && !fresh();
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
       if (!sectioned() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
@@ -101,19 +105,22 @@ export function RepositoryPage(props: { repository: string }) {
       jump(id);
     };
     document.addEventListener("keydown", keys);
-    const remove = commands.add(
-      ...SECTIONS.map((s, i) => ({
-        id: `section:${s.id}`,
-        kind: "command" as const,
-        title: s.title,
-        detail: `section ${i + 1}`,
-        run: () => jump(s.id),
-      })),
+    onCleanup(() => document.removeEventListener("keydown", keys));
+  });
+  // The palette offers the jumps while there are sections to jump to.
+  createEffect(() => {
+    if (!sectioned()) return;
+    onCleanup(
+      commands.add(
+        ...SECTIONS.map((s, i) => ({
+          id: `section:${s.id}`,
+          kind: "command" as const,
+          title: s.title,
+          detail: `section ${i + 1}`,
+          run: () => jump(s.id),
+        })),
+      ),
     );
-    onCleanup(() => {
-      document.removeEventListener("keydown", keys);
-      remove();
-    });
   });
   return (
     <Frame
@@ -129,6 +136,9 @@ export function RepositoryPage(props: { repository: string }) {
               <p class="rp-note">{gone()}</p>
             </Sheet>
           </div>
+        </Match>
+        <Match when={deciding()}>
+          <Loader rows={4} label="Loading" />
         </Match>
         <Match when={fresh()}>
           <Fresh repository={name()} live={status() === "live"} />
@@ -264,7 +274,15 @@ function Healthy(props: {
   const said = (fill: JSX.Element) => (props.says ? fill : undefined);
   return (
     <Switch>
-      <Match when={props.health.loading}>{props.ghost(said(<Fill icon={<Icon name="spinner" />}>Loading</Fill>))}</Match>
+      <Match when={props.health.loading}>
+        {props.ghost(
+          said(
+            <Fill status icon={<Icon name="spinner" />}>
+              Loading
+            </Fill>,
+          ),
+        )}
+      </Match>
       {/* A failed resource throws when read, so its error is asked first. */}
       <Match when={props.health.error}>
         {props.ghost(
@@ -316,9 +334,12 @@ function Fresh(props: { repository: string; live: boolean }) {
               action={
                 <span class="rp-command">
                   <code>{LINE}</code>
-                  <Button kind="outline" onClick={copy} aria-label={copied() ? "Copied" : "Copy the command"} title="Copy" data-copy>
+                  <Button kind="outline" onClick={copy} aria-label="Copy the command" title="Copy the command" data-copy>
                     <Icon name={copied() ? "check" : "copy"} />
                   </Button>
+                  <span class="visually-hidden" aria-live="polite">
+                    {copied() ? "Copied" : ""}
+                  </span>
                 </span>
               }
             >

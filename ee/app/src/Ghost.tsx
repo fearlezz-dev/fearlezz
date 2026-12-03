@@ -200,10 +200,11 @@ export function GhostPage() {
 }
 
 /** The sentence a ghost carries, and the one action that fills it, set on a patch of sheet so
- * the dashes never run under the words; `icon` comes first, in pen when `pen`. */
-export function Fill(props: { icon: JSX.Element; children: JSX.Element; action?: JSX.Element; pen?: boolean }) {
+ * the dashes never run under the words; `icon` comes first, in pen when `pen`. A `status` is
+ * said by a screen reader as it changes, as loading is. */
+export function Fill(props: { icon: JSX.Element; children: JSX.Element; action?: JSX.Element; pen?: boolean; status?: boolean }) {
   return (
-    <p class="gh-fill" classList={{ "is-pen": !!props.pen }} data-fill>
+    <p class="gh-fill" classList={{ "is-pen": !!props.pen }} role={props.status ? "status" : undefined} aria-busy={props.status ? "true" : undefined} data-fill>
       <span class="gh-icon">{props.icon}</span>
       <span>{props.children}</span>
       <Show when={props.action}>{props.action}</Show>
