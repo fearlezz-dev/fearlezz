@@ -1,0 +1,199 @@
+/* The review of a run's pictures: it fills the window inside the browser and never scrolls; only
+   its sidebar does. The stage, its strip and the bar under it keep the classes the work page gave
+   them, so their glass tokens are drawn here in the blueprint's: square corners, sheets, pencil
+   colours. */
+html:has(.rv), html:has(.rv) body { overflow: hidden; }
+.rv {
+  --raised: var(--sheet);
+  --sunk: var(--sheet2);
+  --plate: var(--sheet2);
+  --on-plate: var(--soft);
+  --quiet: var(--soft);
+  --faint: var(--soft);
+  --line: color-mix(in srgb, var(--soft) 28%, transparent);
+  --line-strong: color-mix(in srgb, var(--soft) 55%, transparent);
+  --accent: var(--ink);
+  --on-accent: var(--on-ink);
+  --changed: var(--pen);
+  --new: var(--soft);
+  --bad: var(--pen);
+  --run: var(--ink);
+  --focus: var(--chalk);
+  --glass: var(--sheet);
+  --glass-hot: var(--sheet);
+  --float: none;
+  --card: 0px;
+  --ctl: 0px;
+  position: fixed; inset: 0; z-index: 45;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden;
+  font: 15px/1.45 var(--sans);
+}
+.rv :is(.btn, .ghost, .seg, .seg button, kbd, .frame, .plain) { border-radius: 0; }
+.rv .btn.ok { background: var(--ink); color: var(--on-ink); box-shadow: none; }
+.rv .btn.ok:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--page)); }
+.rv .btn.ok[aria-pressed="true"] { background: var(--ok); color: var(--on-ink); }
+.rv .btn kbd, .rv-text kbd { height: 18px; min-width: 18px; border: 0; color: inherit; opacity: 0.75; font-family: var(--mono); }
+.rv :focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+
+/* The band on top: the passes, and the plain actions as icons. */
+.rv-head {
+  display: flex; align-items: center; gap: 10px 18px; padding: 8px 12px 8px 16px; background: var(--band); color: var(--band-ink);
+}
+.rv-passes { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rv-pass {
+  position: relative; display: inline-flex; align-items: baseline; gap: 8px; min-height: 40px; padding: 8px 14px;
+  border: 0; background: none; color: var(--band-soft); font: 700 15px var(--sans); cursor: pointer;
+}
+.rv-pass b { color: inherit; font-weight: 800; }
+.rv-pass[aria-pressed="true"] { color: var(--band-ink); background: color-mix(in srgb, var(--band-ink) 10%, transparent); box-shadow: inset 0 0 0 1.5px var(--band-ink); }
+.rv-pass:disabled { opacity: 0.45; cursor: default; }
+.rv-key, .rv-keys kbd { border: 0; height: auto; min-width: 0; padding: 0; background: none; font: 700 12px var(--mono); color: var(--chalk); }
+.rv-unproven { margin: 0; color: var(--band-soft); font-size: 13px; font-weight: 650; }
+.rv-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.rv-text {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 0; background: none;
+  color: var(--band-ink); font: 700 14px var(--sans); text-decoration: underline; text-decoration-color: transparent;
+  text-underline-offset: 6px; text-decoration-thickness: 2px; cursor: pointer; transition: text-decoration-color 0.15s;
+}
+.rv-text:hover, .rv-text[aria-pressed="true"] { text-decoration-color: currentColor; }
+.rv-icon {
+  display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; border: 0; background: none; color: var(--band-ink); cursor: pointer;
+}
+.rv-icon svg path { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.rv-icon kbd { border: 0; color: inherit; font: 800 15px var(--mono); }
+.rv-icon:hover { background: color-mix(in srgb, var(--band-ink) 10%, transparent); }
+
+/* The sidebar and the stage; F folds the sidebar away and the stage takes its place. */
+.rv-body {
+  min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; padding: 12px;
+}
+.rv[data-grown] .rv-body { grid-template-columns: 0px minmax(0, 1fr); gap: 0; }
+.rv[data-grown] .rv-side { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .rv-body { transition: grid-template-columns 0.32s var(--out), gap 0.32s var(--out); }
+  .rv-side { transition: visibility 0s 0.32s; }
+  .rv:not([data-grown]) .rv-side { transition: none; }
+}
+.rv-side {
+  min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--sheet); padding: 6px;
+  scrollbar-width: thin; scrollbar-color: var(--soft) transparent;
+}
+.rv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.rv-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.rv-item {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; background: none; color: var(--ink);
+  text-align: left; font: 600 14px var(--sans); cursor: pointer;
+}
+.rv-item:hover { background: color-mix(in srgb, var(--sheet2) 70%, transparent); }
+.rv-item[aria-current="true"] { background: var(--sheet2); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.rv-thumb { flex: none; width: 72px; aspect-ratio: 16 / 10; overflow: hidden; background: var(--sheet2); line-height: 0; }
+.rv-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.rv-item-words { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.rv-item-words b { font-weight: 750; }
+.rv-item-detail { color: var(--soft); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-screen-name { margin: 10px 10px 4px; color: var(--soft); font-size: 12.5px; font-weight: 750; overflow-wrap: anywhere; }
+.rv-screen:first-child .rv-screen-name { margin-top: 4px; }
+.rv-again { margin-left: 8px; padding: 0 6px; background: var(--again); color: var(--sheet); font-size: 11.5px; font-weight: 800; }
+.rv-picture[data-again] .rv-item-words { color: var(--again); }
+.rv-picture { padding-left: 16px; }
+.rv-dot { flex: none; width: 8px; height: 8px; background: var(--soft); }
+.rv-dot.changed { background: var(--pen); }
+.rv-dot.new { background: transparent; box-shadow: inset 0 0 0 1.5px var(--pen); }
+.rv-dot.gone { background: transparent; box-shadow: inset 0 0 0 1.5px var(--soft); }
+.rv-film { color: var(--soft); font-size: 12px; }
+.rv-mark { flex: none; display: inline-grid; place-items: center; min-width: 20px; height: 20px; font: 800 12px var(--sans); }
+.rv-mark.waits { width: 10px; min-width: 10px; height: 10px; box-shadow: inset 0 0 0 1.5px var(--soft); }
+.rv-mark.right { color: var(--ok); }
+.rv-mark.noted { background: var(--pen); color: var(--on-pen); padding: 0 5px; }
+.rv-quiet { margin: 10px 0 0; }
+.rv-quiet summary { padding: 8px 10px; color: var(--soft); font-weight: 700; font-size: 13px; cursor: pointer; }
+
+/* The stage, as tall as the window leaves, the bar under it. */
+.rv .table[data-full] {
+  position: relative; inset: auto; z-index: auto; animation: none; min-width: 0; min-height: 0;
+  background: var(--sheet); padding: 12px 16px 12px;
+}
+.rv .stage-head h3 { font-size: 1.05rem; }
+.rv .verdict { border-top: 1px solid var(--line); padding-top: 10px; }
+.rv .verdict .decide { background: var(--sheet); }
+
+/* The changed spot of each picture of the change, side by side, so an odd one stands out. */
+.rv-spots {
+  flex: none; list-style: none; margin: 10px 0 0; padding: 0 0 4px; display: flex; gap: 10px; align-items: flex-end;
+  overflow-x: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.rv-spot {
+  display: grid; gap: 4px; padding: 3px; border: 0; background: none; color: var(--soft); font: 600 12px var(--sans); cursor: pointer;
+}
+.rv-spot[aria-current="true"] { color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.rv-spot[data-verdict="looks_right"] .rv-spot-name::before { content: "✓ "; color: var(--ok); }
+.rv-spot[data-verdict="needs_change"] .rv-spot-name::before { content: "● "; color: var(--pen); }
+.rv-spot-cut { position: relative; display: block; overflow: hidden; background: var(--sheet2); line-height: 0; }
+.rv-spot-cut img { position: absolute; max-width: none; }
+.rv-spot-cut > img:only-child:not([style]) { position: static; width: 100%; height: 100%; object-fit: cover; }
+.rv-spot-name { max-width: 148px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.rv-spots-keys { align-self: center; padding: 0 6px; color: var(--soft); font-size: 12px; white-space: nowrap; }
+
+/* The keys behind ?, over the stage. */
+.rv .keys {
+  position: absolute; inset: auto 12px 12px 12px; z-index: 6; margin: 0; max-height: calc(100% - 24px); overflow: auto;
+  background: var(--sheet); box-shadow: 0 0 0 1.5px var(--soft);
+}
+
+/* The rest of the proof, a sheet over the stage's side. */
+.rv-proof {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: min(460px, 100%); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--sheet); box-shadow: -1.5px 0 0 var(--soft), 0 0 0 1.5px var(--soft); padding: 0 18px 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rv-proof { animation: rv-in 0.24s var(--out); }
+}
+@keyframes rv-in {
+  from { transform: translateX(24px); opacity: 0; }
+}
+.rv-proof-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; margin: 0 -18px 6px; padding: 4px 6px 4px 18px; background: var(--band); color: var(--band-ink); }
+.rv-proof-head h2 { margin: 0; font-size: 15px; }
+.rv-proof-head .rv-icon { color: var(--band-ink); }
+.rv-proof-part h3 { margin: 16px 0 8px; font-size: 14px; display: flex; align-items: baseline; gap: 10px; }
+.rv-count { color: var(--soft); font-weight: 650; }
+.rv-time { display: grid; gap: 10px; }
+.rv-lane-name { margin: 0 0 4px; font-size: 13px; }
+.rv-lane-name span { color: var(--soft); font-family: var(--mono); font-size: 12px; }
+.rv-lane-bars { position: relative; height: 14px; background: var(--sheet2); }
+.rv-bar { position: absolute; top: 2px; bottom: 2px; background: var(--ink); }
+.rv-bar[data-state="failed"] { background: var(--pen); }
+.rv-bar[data-state="running"] { background: repeating-linear-gradient(135deg, var(--ink) 0 3px, transparent 3px 6px); }
+.rv-checks, .rv-reds { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13.5px; }
+.rv-checks li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 3px 0; }
+.rv-checks code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-checks .rv-dot { width: 8px; height: 8px; background: var(--ok); }
+.rv-checks [data-state="failed"] .rv-dot { background: var(--pen); }
+.rv-checks [data-state="not_run"] .rv-dot, .rv-checks [data-state="planned"] .rv-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--soft); }
+.rv-said, .rv-took { color: var(--soft); font-size: 12.5px; }
+.rv-took { font-family: var(--mono); min-width: 40px; text-align: right; }
+.rv-reds li { padding: 3px 0; }
+
+/* The keys along the foot. */
+.rv-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 7px 16px; background: var(--band); color: var(--band-soft); font-size: 12.5px; font-weight: 600; }
+.rv-keys kbd { margin-right: 3px; }
+
+/* A phone: the passes and the close on top, the sidebar a short strip above the stage, no keys. */
+@media (max-width: 720px) {
+  .rv-head { padding: 4px 4px 4px 8px; gap: 4px; }
+  .rv-pass { padding: 8px 10px; font-size: 14px; }
+  .rv-key, .rv-text kbd, .rv-unproven { display: none; }
+  .rv-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 18dvh) minmax(0, 1fr); gap: 8px; padding: 8px; }
+  .rv[data-grown] .rv-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 0px minmax(0, 1fr); gap: 0; }
+  /* A phone is too short for every part at once: the stage scrolls within itself, the page
+     around it never. */
+  .rv .table[data-full] { padding: 8px 10px; overflow-y: auto; }
+  .rv-spots-keys, .rv-keys { display: none; }
+  /* Grown on a phone, the band goes too; the stage's own button shrinks it back. */
+  .rv[data-grown] .rv-head { display: none; }
+  .rv .verdict { max-height: 32dvh; }
+  .rv-proof { width: 100%; }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: no-preference) {
+  .rv-body { transition: grid-template-rows 0.32s var(--out), gap 0.32s var(--out); }
+}
+.rv .layers, .rv .frame, .rv .tag, .rv .zoom, .rv .modes { border-radius: 0; }

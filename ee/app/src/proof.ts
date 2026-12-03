@@ -658,7 +658,14 @@ resolved_by?: string | null,
  * The note it was made from, such as the same note on another variant of the screen: the
  * first of them, so a group's notes share one link and an edit can reach them all.
  */
-link?: string | null, };
+link?: string | null, 
+/**
+ * The other pictures of its check it is on, when it was made on a change that they show
+ * too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
+ * page chooses them (the pictures whose `media::same_change` keys match); the host only checks
+ * the run has each.
+ */
+also?: Array<string>, };
 
 export type NoteEdit = { 
 /**

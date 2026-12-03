@@ -1,32 +1,40 @@
-// A run's pictures: counts that filter, grouping by the parts of their names, every picture in
-// the order that directs attention, the one on the stage, the notes on it and the verdict. j
-// and k step between pictures, 1 to 5 pick the way to compare.
+// A run's pictures under review. The work page shows how many wait and opens the review, which
+// fills the window and never scrolls, only its sidebar does. Review goes in two passes: first the
+// changes many pictures show, each judged and noted once (the biggest first, every picture's
+// changed spot side by side under the stage, so an odd one stands out and x splits it off), then
+// the rest alone in the tool's order. Tab switches pass, j and k step, y says looks right (on a
+// whole change, or as far as the last reach), Shift+Y picks the reach, 1 to 5 pick the way to
+// compare, F grows the picture, P opens the rest of the proof.
 
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import { Portal } from "solid-js/web";
 import { fitting } from "./fit";
 import { type Menu, Reach } from "./Reach";
 import { Thumb } from "./Thumb";
 import { fileUrl, grantOf, granted } from "./grant";
+import { type Shown, WORDS, counts, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
+import { type Change, type Pass, changesOf, restOf, spotOf } from "./changes";
+import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
+import type { Note, Run, Snapshot } from "./proof";
 import {
-  GROUP_WORDS,
-  type Group,
-  type GroupBy,
-  type Shown,
-  WORDS,
-  counts,
-  grouped,
-  hundredths,
-  groupings,
-  isFilm,
-  isText,
-  picturesOf,
-  type Screen,
-  screensOf,
-  title,
-} from "./pictures";
-import { type Draft, type Elsewhere, type Shown as Noted, editNote, elsewhere, fromWhere, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
-import type { Note, PictureChange, Run, Snapshot } from "./proof";
-import { type Looker, canSay, carried, changedSince, covered, localBy, maySignIn, onlyViews, signIn, signedIn, standingOf, toLookAt, unstableOf, verdict as say, verdictOf, withdraw } from "./review";
+  type Looker,
+  type Scope,
+  canSay,
+  carried,
+  changedSince,
+  covered,
+  localBy,
+  maySignIn,
+  onlyViews,
+  signIn,
+  signedIn,
+  standingOf,
+  toLookAt,
+  unstableOf,
+  verdict as say,
+  verdictOf,
+  withdraw,
+} from "./review";
 import { type Against, MODES, type Mode, type Noting, Stage, stepSpeed } from "./Stage";
 import { opensOn, stripOf, worthShowing } from "./runs";
 import { Strip, dotName } from "./Strip";
@@ -36,10 +44,17 @@ import { ago } from "./ago";
 import { prefetch, preload } from "./preload";
 import { Icon } from "./icons";
 import { short } from "./short";
+import { commands } from "./shell/commands";
+import { paletteOpen } from "./shell/Palette";
+import { kept } from "./shell/keys";
+import { ProofSheet } from "./ProofSheet";
+import "./parts/drawing.css";
+import "./review.css";
 
-// The way to compare and the grouping stay as a person moves between pictures and runs.
+// The way to compare and the last reach of a looks right stay as a person moves between
+// pictures and runs.
 const [mode, setMode] = createSignal<Mode>("side");
-const [by, setBy] = createSignal<GroupBy>("change");
+const [lastReach, setLastReach] = createSignal<Scope>("this");
 
 /** Grows a textarea with its words from three lines to six, then it scrolls inside; CSS does
  * it where the browser knows `field-sizing`, this elsewhere. */
@@ -53,46 +68,139 @@ function grows(el: HTMLTextAreaElement) {
   queueMicrotask(fit);
 }
 
-/** How long Y is held before it opens the choice of how far looks right reaches. */
-const HOLD_MS = 350;
-
 /** How many pictures after the one shown are fetched ahead. */
 const AHEAD = 3;
 
+/** How many pictures the work page shows at a glance. */
+const GLANCE = 6;
+
+/** The address of a work page with its review open. */
+const REVIEW = "#review";
+
+/** The work page's part for a run's pictures: how many there are and wait, and the way into the
+ * review, which also opens from the palette and from a link to the page with `#review`. */
 export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker | undefined }) {
+  const pictures = createMemo(() => picturesOf(props.run));
+  const changes = createMemo(() => changesOf(props.run, pictures(), new Set()));
+  const waiting = () => pictures().filter((p) => toLookAt(p) && standingOf(props.state, props.run, p) === "none").length;
+  const files = grantOf(() => props.run.id);
+  const glance = () => pictures().filter((p) => !isText(p.picture)).slice(0, GLANCE);
+  const [open, setOpen] = createSignal(location.hash === REVIEW);
+  const show = (on: boolean) => {
+    setOpen(on);
+    const url = `${location.pathname}${location.search}${on ? REVIEW : ""}`;
+    history.replaceState(history.state, "", url);
+  };
+  onMount(() => {
+    const away = commands.add({ id: "review", kind: "command", title: "Review pictures", detail: `${pictures().length} pictures`, run: () => show(true) });
+    const hash = () => setOpen(location.hash === REVIEW);
+    window.addEventListener("hashchange", hash);
+    onCleanup(() => {
+      away();
+      window.removeEventListener("hashchange", hash);
+    });
+  });
+  return (
+    <section class="pictures" data-pictures aria-labelledby="pictures-title">
+      <div class="pictures-head">
+        <h2 id="pictures-title">Pictures</h2>
+        <p class="counts" aria-label="Pictures by change">
+          <For each={counts(pictures())}>
+            {(c) => (
+              <span class={`count ${c.change}`} data-count={c.change}>
+                <b class="num">{c.n}</b> <span>{WORDS[c.change].toLowerCase()}</span>
+              </span>
+            )}
+          </For>
+        </p>
+        <button type="button" class="btn ok" data-open-review onClick={() => show(true)}>
+          Review
+          <Show when={waiting()}>
+            {(n) => (
+              <span class="num">
+                {n()} wait{changes().length ? `, ${changes().length} ${changes().length === 1 ? "change" : "changes"}` : ""}
+              </span>
+            )}
+          </Show>
+        </button>
+        <Show when={localBy(props.run)}>
+          {(who) => (
+            <p class="unproven" data-unproven title="A local run is the agent's word: notes reach the agent now, verdicts wait for CI">
+              {who()}'s local run, notes only
+            </p>
+          )}
+        </Show>
+      </div>
+      {/* A glance at what waits: the first pictures to look at, each opening the review on it. */}
+      <ul class="sheet glance" aria-label="Some of the pictures">
+        <For each={glance()}>
+          {(p) => (
+            <li class="tile">
+              <button type="button" class="thumb" data-glance={p.key} title={title(p.parts)} onClick={() => show(true)}>
+                <span class="shot">
+                  <Thumb shown={p} files={files() ?? ""} />
+                </span>
+                <span class="name">
+                  <span class={`dot ${p.picture.change}`} aria-hidden="true" />
+                  {title(p.parts)}
+                </span>
+              </button>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show when={open()}>
+        <Portal>
+          <Review run={props.run} state={props.state} viewer={props.viewer} onClose={() => show(false)} />
+        </Portal>
+      </Show>
+    </section>
+  );
+}
+
+/** The review: the passes, the sidebar of the pass shown, the stage with its strip of runs and
+ * the bar under it, and the rest of the proof on P. */
+function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; onClose: () => void }) {
+  // A wide reach picked in an earlier review never says looks right unseen in this one.
+  setLastReach("this");
   const files = grantOf(() => props.run.id);
   const pictures = createMemo(() => picturesOf(props.run));
-  const [filter, setFilter] = createSignal<PictureChange | null>(null);
-  const [unfolded, setUnfolded] = createSignal<ReadonlySet<string>>(new Set());
-  const [picked, setPicked] = createSignal<string | null>(null);
-  const options = createMemo(() => groupings(pictures()));
-  const grouping = () => (options().includes(by()) ? by() : "change");
-  const groups = createMemo(() => grouped(pictures(), grouping(), filter()));
-  const isOpen = (g: Group) => !g.folded || unfolded().has(g.key);
-  // Each group's pictures as screens, a screen's variants together.
-  const screens = createMemo(() => new Map(groups().map((g) => [g.key, screensOf(g.pictures)])));
-  // The order j and k step through: what shows, screen by screen, folded groups left out until
-  // opened.
-  const order = createMemo(() => groups().flatMap((g) => (isOpen(g) ? (screens().get(g.key) ?? []).flatMap((s) => s.variants) : [])));
-  // What the page opens on: the first picture to look at again, since it changed after a look
-  // or a note, then the first that waits for a look, else the first.
+  // Pictures a person split off a change, which then wait in the rest.
+  const [apart, setApart] = createSignal<ReadonlySet<string>>(new Set());
+  const changes = createMemo(() => changesOf(props.run, pictures(), apart()));
+  const rest = createMemo(() => restOf(props.run, pictures(), changes()));
+  // The rest's pictures to look at first, those with nothing to look at after them, folded.
+  const restToLook = createMemo(() => rest().filter(toLookAt));
+  const restQuiet = createMemo(() => rest().filter((p) => !toLookAt(p)));
+  const [quietOpen, setQuietOpen] = createSignal(false);
+  const [pass, setPass] = createSignal<Pass>(changes().length ? "changes" : "rest");
+  // The picture picked in each pass, so Tab comes back to where a person was.
+  const [picked, setPicked] = createSignal<Record<Pass, string | undefined>>({ changes: undefined, rest: undefined });
+  // The order j and k step through: the changes' pictures change by change, or the rest.
+  const order = createMemo(() =>
+    pass() === "changes" ? changes().flatMap((c) => c.members) : [...restToLook(), ...(quietOpen() || !restToLook().length ? restQuiet() : [])],
+  );
+  const changeOf = (key: string | undefined) => changes().find((c) => c.members.some((m) => m.key === key));
+  const waits = (p: Shown) => toLookAt(p) && (standingOf(props.state, props.run, p) === "none" || !!changedSince(props.state, props.run, p)?.notes.length);
+  // What a pass opens on: the first picture to look at again, then the first that waits.
   const opening = () => {
     const list = order().filter(toLookAt);
     const again = list.find((p) => changedSince(props.state, props.run, p));
     return again ?? list.find((p) => standingOf(props.state, props.run, p) === "none") ?? order()[0];
   };
   const current = createMemo<Shown | undefined>(() => {
-    const key = picked();
-    return order().find((p) => p.key === key) ?? pictures().find((p) => p.key === key) ?? opening();
+    const key = picked()[pass()];
+    return order().find((p) => p.key === key) ?? opening();
   });
-  // Opened, it stays there while what waits changes, until a person moves on.
   createEffect(() => {
     const shown = current();
-    if (shown && untrack(picked) !== shown.key) setPicked(shown.key);
+    const p = untrack(pass);
+    if (shown && untrack(picked)[p] !== shown.key) setPicked((was) => ({ ...was, [p]: shown.key }));
   });
   const currentKey = createMemo(() => current()?.key);
-  // The strip of runs above the picture, and the run its left side shows: the one picked for
-  // this picture, else what it opens on (your look for a picture to look again, else the base).
+  const change = createMemo(() => (pass() === "changes" ? changeOf(currentKey()) : undefined));
+
+  // The strip of runs above the picture, and the run its left side shows.
   const dots = createMemo(() => {
     const p = current();
     return p && !isText(p.picture) && p.picture.after ? stripOf(props.state, props.run, p) : [];
@@ -101,8 +209,8 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
   const dotKey = createMemo(() => {
     const p = current();
     if (!p) return "now";
-    const picked = pickedDots()[p.key];
-    return dots().some((d) => d.key === picked) ? picked! : opensOn(props.state, props.run, p, dots());
+    const was = pickedDots()[p.key];
+    return dots().some((d) => d.key === was) ? was! : opensOn(props.state, props.run, p, dots());
   });
   const dot = () => dots().find((d) => d.key === dotKey());
   const pickDot = (key: string) => {
@@ -121,21 +229,24 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
     const d = dot();
     return d?.kind === "run" ? d.runs[0]!.id : props.run.id;
   });
-  const pairUrls = createMemo(() => {
-    const d = dot();
-    const p = current();
-    const left = leftFiles();
-    const right = files();
-    if (d?.kind !== "run" || !d.path || !p?.picture.after || !left || !right) return undefined;
-    return {
-      before: fileUrl(left, d.path),
-      after: fileUrl(right, p.picture.after),
-      film: isFilm(p.picture),
-      marks: [d.marks, p.picture.marks ?? null] as const,
-    };
-    // The same files are the same pair, so a live event that redraws the run compares nothing again.
-  }, undefined, { equals: (a, b) => a?.before === b?.before && a?.after === b?.after && a?.film === b?.film });
-  // Its comparison with now, made in the page.
+  const pairUrls = createMemo(
+    () => {
+      const d = dot();
+      const p = current();
+      const left = leftFiles();
+      const right = files();
+      if (d?.kind !== "run" || !d.path || !p?.picture.after || !left || !right) return undefined;
+      return {
+        before: fileUrl(left, d.path),
+        after: fileUrl(right, p.picture.after),
+        film: isFilm(p.picture),
+        marks: [d.marks, p.picture.marks ?? null] as const,
+      };
+      // The same files are the same pair, so a live event that redraws the run compares nothing again.
+    },
+    undefined,
+    { equals: (a, b) => a?.before === b?.before && a?.after === b?.after && a?.film === b?.film },
+  );
   const [pair] = createResource(pairUrls, (u) => compared({ url: u.before, marks: u.marks[0] }, { url: u.after, marks: u.marks[1] }, u.film));
   const against = createMemo<Against | undefined>(() => {
     const d = dot();
@@ -167,49 +278,41 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
       setComposing(false);
     }),
   );
-  // The zoom stays on the next picture of the same size, such as the screen's other theme,
-  // so the same place can be compared; another size shows whole.
+  // The zoom stays on the next picture of the same size, so the same place can be compared.
   const [view, setView] = createSignal<View>(FIT);
   const sizeOf = createMemo(() => current()?.picture.comparison?.size_after.join("x"));
   createEffect(on(sizeOf, () => setView(FIT), { defer: true }));
   const [panning, setPanning] = createSignal(false);
-  // The stage and its review on the whole screen: the browser's full screen where it has one,
-  // and on the page's whole window either way (a phone has no full screen for a page).
-  const [full, setFull] = createSignal(false);
+  // F: the sidebar goes and the picture grows as big as the window allows.
+  const [grown, setGrown] = createSignal(false);
+  const [proof, setProof] = createSignal(false);
   let table: HTMLDivElement | undefined;
-  const toggleFull = () => {
-    const on = !full();
-    setFull(on);
-    // The browser's full screen takes Esc for itself; locked, a press reaches the page (which
-    // closes what is open first) and holding it still leaves, where the browser can lock keys.
-    if (on && document.fullscreenEnabled && !document.fullscreenElement)
-      table
-        ?.requestFullscreen()
-        .then(() => (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard?.lock?.(["Escape"]))
-        .catch(() => {});
-    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  };
-  // In full screen the pictures take what the window has left, so it never scrolls.
-  createEffect(() => {
-    if (!full() || !table) return;
-    onCleanup(fitting(table));
-  });
+  // The pictures take what the window leaves, so the review never scrolls.
+  onMount(() => onCleanup(fitting(table!)));
   const notes = createMemo<Noted[]>(() => {
     const p = current();
     return p ? notesOn(props.state, p.check, p.picture.name, props.run) : [];
   });
+  // The screen of the picture shown, with every variant of it: the same objects while the
+  // pictures stay, so the board of how far looks right reaches keeps its tiles as a person moves.
+  const screens = createMemo(() => screensOf(pictures()));
+  const screenOf = createMemo(() => {
+    const key = currentKey();
+    return screens().find((s) => s.variants.some((v) => v.key === key));
+  });
   // The open notes on the other variants of the screen on the stage, to make here too.
   const fromVariants = createMemo<Elsewhere[]>(() => {
     const p = current();
-    if (!p) return [];
-    const screen = screensOf(pictures()).find((s) => s.variants.some((v) => v.key === p.key));
-    return elsewhere(props.state, p, screen?.variants ?? []);
+    return p && pass() === "rest" ? elsewhere(props.state, p, screenOf()?.variants ?? []) : [];
   });
   // Notes may be made on any run, a local one too: that is how they reach the agent early.
   const canNote = () => canSay(props.viewer);
   const noting: Noting = {
     get notes() {
       return notes();
+    },
+    get picture() {
+      return current()?.picture.name;
     },
     get draft() {
       return draft();
@@ -228,82 +331,90 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
     },
   };
   const checks = createMemo(() => new Set(pictures().map((p) => p.check)).size);
-  // While the next picture loads, the stage keeps the height it had, so the page never gets
-  // shorter under a person stepping through and scrolls them away from the picture.
-  const [hold, setHold] = createSignal<number>();
-  let stageBox: HTMLDivElement | undefined;
-  let release: ReturnType<typeof setTimeout> | undefined;
-  const holdStage = () => {
-    setHold(stageBox?.offsetHeight || undefined);
-    clearTimeout(release);
-    release = setTimeout(() => setHold(undefined), 2000);
-    // A text loads nothing: once its stage is drawn, there is nothing to wait for.
-    requestAnimationFrame(() => {
-      if (stageBox && !stageBox.querySelector("img, video")) loaded();
-    });
-  };
-  const loaded = () => {
-    clearTimeout(release);
-    release = setTimeout(() => setHold(undefined), 50);
-  };
-  onCleanup(() => clearTimeout(release));
 
+  const pick = (key: string) => {
+    // A picture with nothing to look at, picked, unfolds the rest of them to step through.
+    if (restQuiet().some((p) => p.key === key)) setQuietOpen(true);
+    setPicked((was) => ({ ...was, [pass()]: key }));
+  };
+  /** Steps `by` items of the sidebar: changes in the first pass, pictures in the second. */
   const step = (by: number) => {
+    if (pass() === "changes") {
+      const list = changes();
+      const at = list.findIndex((c) => c === change());
+      const next = list[Math.max(0, Math.min(list.length - 1, at + by))];
+      if (next) pick(next.members[0]!.key);
+      return;
+    }
     const list = order();
-    const at = list.findIndex((p) => p.key === current()?.key);
+    const at = list.findIndex((p) => p.key === currentKey());
     const next = list[Math.max(0, Math.min(list.length - 1, at + by))];
     if (next) pick(next.key);
   };
-  const pick = (key: string) => {
-    if (key === current()?.key) return;
-    holdStage();
-    setPicked(key);
+  /** Steps `by` pictures within the change shown. */
+  const stepMember = (by: number) => {
+    const members = change()?.members ?? [];
+    const at = members.findIndex((m) => m.key === currentKey());
+    const next = members[Math.max(0, Math.min(members.length - 1, at + by))];
+    if (next) pick(next.key);
+  };
+  /** Splits the picture shown off its change: it waits in the rest, and the change shows its next. */
+  const split = () => {
+    const c = change();
+    const p = current();
+    if (!c || !p) return;
+    const members = c.members.filter((m) => m.key !== p.key);
+    setApart((was) => new Set([...was, p.key]));
+    // A change of two leaves one picture, which joins the rest too: the next change shows.
+    if (members.length > 1) pick(members[Math.min(members.length - 1, c.members.indexOf(p))]!.key);
+    else if (!changes().length) setPass("rest");
+  };
+  // Whether it switched: with one pass only, Tab moves the focus as anywhere else.
+  const switchPass = () => {
+    const to: Pass = pass() === "changes" ? "rest" : "changes";
+    if (to === "changes" && !changes().length) return false;
+    if (to === "rest" && !rest().length) return false;
+    setPass(to);
+    return true;
   };
   // The same screen in its other theme or viewport, keeping the other part where it can.
   const swap = (part: "theme" | "viewport") => {
     const now = current();
-    if (!now) return;
-    const screen = [...screens().values()].flat().find((s) => s.variants.some((p) => p.key === now.key));
+    if (!now || pass() !== "rest") return;
     const other = part === "theme" ? "viewport" : "theme";
-    const others = (screen?.variants ?? []).filter((p) => p.parts[part] !== now.parts[part]);
+    const others = (screenOf()?.variants ?? []).filter((p) => p.parts[part] !== now.parts[part] && order().some((o) => o.key === p.key));
     const next = others.find((p) => p.parts[other] === now.parts[other]) ?? others[0];
     if (next) pick(next.key);
   };
   const [keysShown, setKeysShown] = createSignal(false);
-  // The choice of how far a looks right reaches: beside its arrow when that was pressed, or
-  // floating on the screen when Y was held, since Looks right may be out of view then.
+  // The choice of how far a looks right reaches (Shift+Y), floating over the stage.
   const [menu, setMenu] = createSignal<Menu>(false);
-  // The screen of the picture shown, with every variant of it.
-  const screenOf = () => [...screens().values()].flat().find((s) => s.variants.some((p) => p.key === current()?.key));
-  // The next picture that still waits for a verdict, after this one first.
-  const waiting = () => {
-    const list = order();
-    const at = list.findIndex((p) => p.key === current()?.key);
-    // What waits for a look, and what changed since its note, to be checked against it.
-    const waits = (p: Shown) =>
-      p.key !== current()?.key &&
-      toLookAt(p) &&
-      (standingOf(props.state, props.run, p) === "none" || !!changedSince(props.state, props.run, p)?.notes.length);
-    return [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))].find(waits);
-  };
-  // After a verdict, on to it.
+  // After a verdict, on to the next that waits: the next change with a picture that waits, or
+  // the next picture of the rest.
   const onward = () => {
-    const next = waiting();
+    if (pass() === "changes") {
+      const list = changes();
+      const at = list.findIndex((c) => c === change());
+      const next = [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))].find((c) => c.members.some(waits));
+      if (next) pick((next.members.find(waits) ?? next.members[0]!).key);
+      return;
+    }
+    const list = order();
+    const at = list.findIndex((p) => p.key === currentKey());
+    const next = [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))].find((p) => p.key !== currentKey() && waits(p));
     if (next) pick(next.key);
   };
-  // The pictures a person most likely shows next, fetched ahead: the one a verdict moves on
-  // to, then the next ones in order, across screens; films too, which take longest.
+  // The pictures a person most likely shows next, fetched ahead, films too.
   createEffect(() => {
     const list = order();
-    const at = list.findIndex((p) => p.key === current()?.key);
-    const next = [waiting(), ...list.slice(at + 1, at + 1 + AHEAD)].filter((p): p is Shown => !!p && !isText(p.picture));
+    const at = list.findIndex((p) => p.key === currentKey());
+    const next = [...(change()?.members ?? []), ...list.slice(at + 1, at + 1 + AHEAD)].filter((p) => p.key !== currentKey() && !isText(p.picture));
     const grant = files();
     if (!grant) return;
     const urls = (p: Shown) => [p.picture.before, p.picture.after].filter((path): path is string => !!path).map((path) => fileUrl(grant, path));
     preload(next.filter((p) => !isFilm(p.picture)).flatMap(urls));
     prefetch(next.filter((p) => isFilm(p.picture)).flatMap(urls));
-    // And what each opens compared with when that is an earlier run, such as your look: its
-    // file fetched and the page's comparison made ahead, so stepping to it shows it at once.
+    // And what each opens compared with when that is an earlier run, such as your look.
     const state = props.state;
     const run = props.run;
     let stale = false;
@@ -312,8 +423,8 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
     });
     for (const p of next) {
       const after = p.picture.after;
-      const dots = after ? stripOf(state, run, p) : [];
-      const d = dots.find((x) => x.key === opensOn(state, run, p, dots));
+      const strip = after ? stripOf(state, run, p) : [];
+      const d = strip.find((x) => x.key === opensOn(state, run, p, strip));
       if (!after || d?.kind !== "run" || !d.path) continue;
       const path = d.path;
       void granted(d.runs[0]!.id).then(
@@ -329,34 +440,42 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
   });
 
   onMount(() => {
-    // Y said as it is let go: held, it opens the choice of how far looks right reaches.
-    let holding: ReturnType<typeof setTimeout> | undefined;
     // Keys press what a person could press, so they do only what the page offers them.
     const press = (selector: string) => document.querySelector<HTMLButtonElement>(selector)?.click();
     const keys = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (e.metaKey || e.ctrlKey || target?.closest("input, textarea, select, [contenteditable]")) return;
-      if (e.altKey) return;
+      if (paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (target?.closest("input, textarea, select, [contenteditable]")) return;
       // The board, while open, takes its own keys first (see Reach).
-      if (e.key === "y") {
-        if (!e.repeat && !holding) holding = setTimeout(() => ((holding = undefined), setMenu("float")), HOLD_MS);
+      if (e.key === "Tab") {
+        if (e.shiftKey || !switchPass()) return;
+      } else if (e.key === "Y") {
+        if (!e.repeat) setMenu(menu() ? false : "float");
+      } else if (e.key === "y") {
+        if (!e.repeat) press('[data-say="looks_right"][aria-pressed="false"]:not(:disabled)');
       } else if (e.key === "j") step(1);
       else if (e.key === "k") step(-1);
+      else if (e.key === "l" && change()) stepMember(1);
+      else if (e.key === "h" && change()) stepMember(-1);
+      else if (e.key === "x" && change()) split();
       else if (/^[1-5]$/.test(e.key)) setMode(MODES[Number(e.key) - 1]![0]);
-      else if (e.key === "[") stepDot(-1);
+      // The slider moves by keys too, wherever the focus is.
+      else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && mode() === "slider" && !target?.closest('[role="slider"]')) {
+        document.querySelector<HTMLElement>('[data-stage] .handle[role="slider"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, shiftKey: e.shiftKey, bubbles: true }));
+      } else if (e.key === "[") stepDot(-1);
       else if (e.key === "]") stepDot(1);
       else if (e.key === "b") {
         const base = dots().find((d) => d.kind === "base");
         if (base && worthShowing(dots())) pickDot(base.key);
-      }
-      else if (e.key === "u") press("[data-withdraw]:not(:disabled)");
+      } else if (e.key === "u") press("[data-withdraw]:not(:disabled)");
       else if (e.key === "n") press("[data-whole]");
       // The first note offered from another variant, added here; pressed again, the next.
       else if (e.key === "a") press("[data-copy-note]");
       else if (e.key === "t") swap("theme");
       else if (e.key === "v") swap("viewport");
       else if (e.key === "?") setKeysShown((v) => !v);
-      else if (e.key === "f") toggleFull();
+      else if (e.key === "f") setGrown((v) => !v);
+      else if (e.key === "p") setProof((v) => !v);
       else if (e.key === "<") stepSpeed(-1);
       else if (e.key === ">") stepSpeed(1);
       else if (e.key === "+" || e.key === "=") press("[data-zoom=in]");
@@ -367,271 +486,332 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
       else if (e.key === " " && document.querySelector("[data-stage] [data-play]")) {
         if (!e.repeat) press("[data-stage] [data-play]");
       }
+      // Esc closes what is open first, then leaves the review for the work page.
       else if (e.key === "Escape" && keysShown()) setKeysShown(false);
-      else if (e.key === "Escape" && full()) toggleFull();
+      else if (e.key === "Escape" && proof()) setProof(false);
+      else if (e.key === "Escape" && grown()) setGrown(false);
+      // Words a person wrote and has not sent keep the review open.
+      else if (e.key === "Escape" && ![...document.querySelectorAll("textarea")].some((t) => t.value.trim() !== "")) props.onClose();
       else return;
       e.preventDefault();
     };
     const released = (e: KeyboardEvent) => {
       if (e.key === " ") setPanning(false);
-      // Let go before it opened the choice: this picture.
-      if (e.key.toLowerCase() === "y" && holding) {
-        clearTimeout(holding);
-        holding = undefined;
-        press('[data-say="looks_right"][aria-pressed="false"]:not(:disabled)');
-      }
     };
-    // Leaving the browser's full screen (its own Esc) leaves the page's too.
-    const left = () => !document.fullscreenElement && full() && setFull(false);
     document.addEventListener("keydown", keys);
     document.addEventListener("keyup", released);
-    document.addEventListener("fullscreenchange", left);
     onCleanup(() => {
       document.removeEventListener("keydown", keys);
       document.removeEventListener("keyup", released);
-      document.removeEventListener("fullscreenchange", left);
     });
   });
 
+  // The sidebar scrolls itself, only as far as keeps the current item in view.
+  let side: HTMLDivElement | undefined;
+  createEffect(
+    on([currentKey, pass], () =>
+      requestAnimationFrame(() => {
+        const item = side?.querySelector<HTMLElement>("[data-item][aria-current=true]");
+        if (!side || !item) return;
+        const top = item.getBoundingClientRect().top - side.getBoundingClientRect().top + side.scrollTop;
+        side.scrollTop = kept({ top: side.scrollTop, height: side.clientHeight }, { top, height: item.offsetHeight }, 24);
+      }),
+    ),
+  );
+
+  const changeWaits = (c: Change) => c.members.filter(waits).length;
+  const position = () => (pass() === "changes" ? changes().findIndex((c) => c === change()) + 1 : order().findIndex((o) => o.key === currentKey()) + 1);
+  const of = () => (pass() === "changes" ? changes().length : order().length);
+
   return (
-    <section class="pictures" data-pictures aria-labelledby="pictures-title">
-      <div class="pictures-head">
-        <h2 id="pictures-title" class="visually-hidden">Pictures</h2>
-        <nav class="counts" aria-label="Show only">
-          <For each={counts(pictures())}>
-            {(c) => (
-              <button
-                type="button"
-                class={`count ${c.change}`}
-                data-filter={c.change}
-                aria-pressed={filter() === c.change}
-                title={filter() === c.change ? "Show all" : `Show only ${WORDS[c.change].toLowerCase()}`}
-                onClick={() => setFilter(filter() === c.change ? null : c.change)}
-              >
-                <b class="num">{c.n}</b>
-                <span>{WORDS[c.change].toLowerCase()}</span>
-              </button>
-            )}
-          </For>
+    <div
+      class="bp-drawing rv"
+      data-review
+      data-pass={pass()}
+      data-grown={grown() ? "" : undefined}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Review the pictures"
+    >
+      <header class="rv-head">
+        <nav class="rv-passes" aria-label="Passes">
+          <button type="button" class="rv-pass" data-pass="changes" aria-pressed={pass() === "changes"} disabled={!changes().length} onClick={() => setPass("changes")}>
+            Changes <b class="num">{changes().length}</b>
+          </button>
+          <button type="button" class="rv-pass" data-pass="rest" aria-pressed={pass() === "rest"} disabled={!rest().length} onClick={() => setPass("rest")}>
+            The rest <b class="num">{restToLook().length}</b>
+          </button>
+          <kbd class="rv-key" title="Switch pass">Tab</kbd>
         </nav>
-        <Show when={options().length > 1}>
-          <div class="seg group-by" role="group" aria-label="Group by">
-            <For each={options()}>
-              {(option) => (
-                <button
-                  type="button"
-                  data-group={option}
-                  aria-pressed={grouping() === option}
-                  title={`Group by ${GROUP_WORDS[option].toLowerCase()}`}
-                  onClick={() => setBy(option)}
-                >
-                  {GROUP_WORDS[option]}
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
-        {/* A check that failed on the base commit has nothing to compare with: said once, its
-            reason (with the log on the runner) only on hover. */}
-        <For each={[...new Map(pictures().filter((p) => p.look.no_before).map((p) => [p.check, p.look] as const)).entries()]}>
-          {([check, look]) => (
-            <p class="no-before" data-no-before={check} title={`No before: ${look.no_before}`}>
-              Every picture{checks() > 1 ? ` of ${check}` : ""} is new: the base commit has none to compare with
-            </p>
-          )}
-        </For>
         <Show when={localBy(props.run)}>
           {(who) => (
-            <p class="unproven" data-unproven title="A local run is the agent's word: notes reach the agent now, verdicts wait for CI">
+            <p class="rv-unproven" data-unproven title="A local run is the agent's word: notes reach the agent now, verdicts wait for CI">
               {who()}'s local run, notes only
             </p>
           )}
         </Show>
-      </div>
-      <div class="navigator" data-by={grouping()}>
-        <For each={groups()}>
-          {(group) => {
-            const list = () => (
-              <ul class="sheet">
-                <For each={screens().get(group.key) ?? []}>
-                  {(screen) => (
-                    <ScreenTile screen={screen} run={props.run} state={props.state} files={files()} current={current()} checks={checks()} onPick={pick} />
+        <div class="rv-tools">
+          <button type="button" class="rv-text" data-open-proof aria-pressed={proof()} title="The rest of the proof (p)" onClick={() => setProof((v) => !v)}>
+            Proof <kbd>P</kbd>
+          </button>
+          <button type="button" class="rv-icon" aria-label="Show the keys" title="Keys (?)" onClick={() => setKeysShown((v) => !v)}>
+            <kbd>?</kbd>
+          </button>
+          <button type="button" class="rv-icon" data-close-review aria-label="Close the review" title="Back to the work (Esc)" onClick={() => props.onClose()}>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
+      </header>
+      <div class="rv-body">
+        <div class="rv-side" data-sidebar ref={(el) => (side = el)} role="region" aria-label={pass() === "changes" ? "Changes" : "The rest"}>
+          <Show
+            when={pass() === "changes"}
+            fallback={
+              <RestList
+                screens={screensOf(restToLook())}
+                quiet={screensOf(restQuiet())}
+                quietOpen={quietOpen() || !restToLook().length}
+                onQuiet={setQuietOpen}
+                run={props.run}
+                state={props.state}
+                current={currentKey()}
+                checks={checks()}
+                onPick={pick}
+              />
+            }
+          >
+            <ol class="rv-list">
+              <For each={changes()}>
+                {(c, k) => (
+                  <li>
+                    <button
+                      type="button"
+                      class="rv-item rv-change"
+                      data-item={k()}
+                      data-change-key={c.key}
+                      data-size={c.members.length}
+                      data-waits={changeWaits(c)}
+                      aria-current={change() === c ? "true" : undefined}
+                      onClick={() => pick(c.members[0]!.key)}
+                    >
+                      <span class="rv-thumb">
+                        <Thumb shown={c.members[0]!} files={files()} />
+                      </span>
+                      <span class="rv-item-words">
+                        <b>
+                          <span class="num">{c.members.length}</span> pictures
+                        </b>
+                        <span class="rv-item-detail">{[...new Set(c.members.map((m) => m.parts.screen || m.check))].join(", ")}</span>
+                      </span>
+                      <ChangeMark state={props.state} run={props.run} members={c.members} />
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ol>
+          </Show>
+        </div>
+        <div class="rv-main table" data-table data-full="" ref={(el) => (table = el)}>
+          <div class="stage-hold">
+            <Show when={currentKey()} keyed>
+              {(_key) => (
+                <Stage
+                  shown={current()!}
+                  files={files()}
+                  head={props.run.head}
+                  mode={mode()}
+                  onMode={setMode}
+                  checks={checks()}
+                  noting={noting}
+                  onTime={setTime}
+                  view={view()}
+                  onView={setView}
+                  panning={panning()}
+                  full={grown()}
+                  onFull={() => setGrown((v) => !v)}
+                  against={against()}
+                  strip={
+                    <Show when={worthShowing(dots())}>
+                      <Strip dots={dots()} picked={dotKey()} onPick={pickDot} />
+                    </Show>
+                  }
+                />
+              )}
+            </Show>
+          </div>
+          <Show when={change()}>
+            {(c) => (
+              <ol class="rv-spots" data-spots aria-label="Where each picture of this change changed">
+                <For each={c().members}>
+                  {(m) => (
+                    <li>
+                      <button
+                        type="button"
+                        class="rv-spot"
+                        {...pictureData(props.state, props.run, m)}
+                        aria-current={m.key === currentKey() ? "true" : undefined}
+                        title={title(m.parts)}
+                        onClick={() => pick(m.key)}
+                      >
+                        <Spot shown={m} files={files()} />
+                        <span class="rv-spot-name">{[m.parts.screen, m.parts.state, m.parts.viewport, m.parts.theme].filter(Boolean).join(" ") || m.picture.name}</span>
+                      </button>
+                    </li>
                   )}
                 </For>
-              </ul>
-            );
-            return (
-              <Show
-                when={group.folded}
-                fallback={
-                  <div class="group" data-group-key={group.key} data-group-label={group.label}>
-                    {/* By change, the counts above already name each group. */}
-                    <Show when={grouping() !== "change"}>
-                      <h3 class={group.change ?? ""}>{group.label}</h3>
-                    </Show>
-                    {list()}
-                  </div>
-                }
-              >
-                <details
-                  class="group"
-                  data-group-key={group.key}
-                  data-group-label={group.label}
-                  open={unfolded().has(group.key)}
-                  onToggle={(e) => {
-                    const open = e.currentTarget.open;
-                    setUnfolded((s) => {
-                      const next = new Set(s);
-                      if (open) next.add(group.key);
-                      else next.delete(group.key);
-                      return next;
-                    });
-                  }}
-                >
-                  <summary>
-                    <h3 class={group.change ?? ""}>
-                      {group.label} <span class="n num">{group.pictures.length}</span>
-                    </h3>
-                  </summary>
-                  {list()}
-                </details>
-              </Show>
-            );
-          }}
-        </For>
-      </div>
-      <div class="table" data-table data-full={full() ? "" : undefined} ref={(el) => (table = el)}>
-      {/* A new stage per picture, and the same one while live events redraw its picture. */}
-      <div
-        class="stage-hold"
-        ref={(el) => {
-          stageBox = el;
-          // Load events do not bubble; caught on the way down, a picture's load lets go of the height.
-          el.addEventListener("load", loaded, true);
-          el.addEventListener("loadeddata", loaded, true);
-        }}
-        style={hold() ? { "min-height": `${hold()}px` } : {}}
-      >
-        <Show when={currentKey()} keyed>
-          {(_key) => (
-            <Stage
-              shown={current()!}
-              files={files()}
-              head={props.run.head}
-              mode={mode()}
-              onMode={setMode}
-              checks={checks()}
-              noting={noting}
-              onTime={setTime}
-              view={view()}
-              onView={setView}
-              panning={panning()}
-              full={full()}
-              onFull={toggleFull}
-              against={against()}
-              strip={
-                <Show when={worthShowing(dots())}>
-                  <Strip dots={dots()} picked={dotKey()} onPick={pickDot} />
-                </Show>
-              }
-            />
-          )}
-        </Show>
-      </div>
-      <Show when={current()}>
-        {(p) => (
-          <ReviewBar
-            shown={p()}
-            run={props.run}
-            state={props.state}
-            viewer={props.viewer}
-            repository={props.state.work.repository}
-            notes={notes()}
-            canNote={canNote()}
-            sideBySide={mode() === "side"}
-            onlyNow={!!against()}
-            draft={composing() ? draft() : undefined}
-            time={isFilm(p().picture) ? time() : undefined}
-            position={order().findIndex((o) => o.key === p().key) + 1}
-            of={order().length}
-            onStep={step}
-            onSaid={onward}
-            onKeys={() => setKeysShown((v) => !v)}
-            elsewhere={fromVariants()}
-            onYourLook={!!against()?.said}
-            onLook={(() => {
-              const look = dots().find((d) => d.look);
-              return look && look.key !== dotKey() ? () => pickDot(look.key) : undefined;
-            })()}
-            variants={screenOf()?.variants ?? []}
-            viewports={screenOf()?.viewports ?? []}
-            files={files()}
-            menu={menu()}
-            onMenu={setMenu}
-            onFocus={pick}
-            onDraft={(d) => {
-              setDraft(d);
-              setComposing(!!d);
-            }}
-          />
-        )}
-      </Show>
-      <Show when={keysShown()}>
-        <dl class="keys" data-keys aria-label="Keys">
-          <For each={KEYS}>
-            {([keys, what]) => (
-              <div>
-                <dt>
-                  <For each={keys}>{(k) => <kbd>{k}</kbd>}</For>
-                </dt>
-                <dd>{what}</dd>
-              </div>
+                <li class="rv-spots-keys">
+                  <kbd>H</kbd> <kbd>L</kbd> picture · <kbd>X</kbd> split off
+                </li>
+              </ol>
             )}
-          </For>
-        </dl>
-      </Show>
+          </Show>
+          <Show when={current()}>
+            {(p) => (
+              <ReviewBar
+                shown={p()}
+                run={props.run}
+                state={props.state}
+                viewer={props.viewer}
+                repository={props.state.work.repository}
+                notes={notes()}
+                canNote={canNote()}
+                sideBySide={mode() === "side"}
+                onlyNow={!!against()}
+                draft={composing() ? draft() : undefined}
+                time={isFilm(p().picture) ? time() : undefined}
+                position={position()}
+                of={of()}
+                unit={pass() === "changes" ? "change" : "picture"}
+                onStep={step}
+                onSaid={onward}
+                onKeys={() => setKeysShown((v) => !v)}
+                elsewhere={fromVariants()}
+                onYourLook={!!against()?.said}
+                onLook={(() => {
+                  const look = dots().find((d) => d.look);
+                  return look && look.key !== dotKey() ? () => pickDot(look.key) : undefined;
+                })()}
+                change={change()?.members}
+                onSplit={change() ? split : undefined}
+                variants={screenOf()?.variants ?? []}
+                viewports={screenOf()?.viewports ?? []}
+                files={files()}
+                menu={menu()}
+                onMenu={setMenu}
+                onFocus={pick}
+                onDraft={(d) => {
+                  setDraft(d);
+                  setComposing(!!d);
+                }}
+              />
+            )}
+          </Show>
+          <Show when={proof()}>
+            <ProofSheet run={props.run} runs={props.state.runs} now={Date.now() / 1000} onClose={() => setProof(false)} />
+          </Show>
+          <Show when={keysShown()}>
+            <dl class="keys" data-keys aria-label="Keys">
+              <For each={KEYS}>
+                {([keys, what]) => (
+                  <div>
+                    <dt>
+                      <For each={keys}>{(k) => <kbd>{k}</kbd>}</For>
+                    </dt>
+                    <dd>{what}</dd>
+                  </div>
+                )}
+              </For>
+            </dl>
+          </Show>
+        </div>
       </div>
-    </section>
+      <footer class="rv-keys" aria-label="Keys">
+        <For each={pass() === "changes" ? FOOT_CHANGES : FOOT_REST}>
+          {([key, does]) => (
+            <span>
+              <kbd>{key}</kbd> {does}
+            </span>
+          )}
+        </For>
+      </footer>
+    </div>
   );
 }
 
-/** Every key of the pictures, as the list `?` shows says them. */
+/** The keys along the foot in each pass. */
+const FOOT_CHANGES: [string, string][] = [
+  ["Tab", "the rest"],
+  ["J K", "change"],
+  ["H L", "picture"],
+  ["Y", "looks right, all"],
+  ["X", "split off"],
+  ["N", "note the change"],
+  ["F", "grow"],
+  ["P", "proof"],
+  ["Esc", "back"],
+];
+const FOOT_REST: [string, string][] = [
+  ["Tab", "changes"],
+  ["J K", "picture"],
+  ["Y", "looks right"],
+  ["⇧Y", "how far"],
+  ["N", "note"],
+  ["T V", "theme, viewport"],
+  ["F", "grow"],
+  ["P", "proof"],
+  ["Esc", "back"],
+];
+
+/** Every key of the review, as the list `?` shows says them. */
 const KEYS: [string[], string][] = [
-  [["J", "K"], "Next and previous picture"],
-  [["Y"], "Looks right, then on to the next that waits; a film's reaches its still"],
-  [["Hold Y"], "The board of this screen's variants: 1 to 4 pick a shape, arrows or H J K L and Space a tile, Y says it"],
+  [["Tab"], "The other pass: the changes many pictures show, or the rest one by one"],
+  [["J", "K"], "Next and previous change, or picture in the rest"],
+  [["H", "L"], "Previous and next picture of the change"],
+  [["X"], "Split the picture off its change: it waits in the rest"],
+  [["Y"], "Looks right: on every picture of the change, or as far as the last reach"],
+  [["⇧", "Y"], "How far looks right reaches: 1 to 4 pick a shape, arrows or H J K L and Space a tile, Y says it"],
   [["U"], "Take back looks right"],
-  [["N"], "Note the whole picture; drag on it to mark a region"],
+  [["N"], "Note the whole picture, on the whole change in the first pass; drag on it to mark a region"],
   [["A"], "Add a note of another variant here, in its place"],
   [["T"], "The other theme of this screen"],
   [["V"], "The other viewport of this screen"],
   [["1", "5"], "Side by side, slider, onion skin, difference, blink"],
+  [["←", "→"], "Move the slider"],
   [["[", "]"], "Compare now with the older or newer run on the strip"],
   [["B"], "Compare now with the base"],
-  [["F"], "Full screen, and back"],
+  [["F"], "Grow the picture, and back"],
+  [["P"], "The rest of the proof: what ran where and how long, checks, tests, red before green"],
   [["<", ">"], "Play films slower and faster"],
   [["+", "−", "0"], "Zoom in, out, and the whole picture; pinch zooms where the pointer is"],
   [["Space"], "Play or pause a film; zoomed in, hold and drag to move the picture"],
   [["⌘", "Enter"], "Add the note"],
-  [["Esc"], "Cancel the note"],
+  [["Esc"], "Close what is open, then back to the work"],
   [["?"], "Show or hide these keys"],
 ];
 
-/** A picture's mark on its tile: looks right, or its open notes. */
-function Said(props: { state: Snapshot; run: Run; shown: Shown }) {
+/** Where pictures stand, as a mark: all look right, open notes, or how many wait. */
+function ChangeMark(props: { state: Snapshot; run: Run; members: Shown[] }) {
+  const standings = () => props.members.map((m) => standingOf(props.state, props.run, m));
+  const noted = () => new Set(props.members.flatMap((m) => notesOn(props.state, m.check, m.picture.name, props.run).map((n) => n.note.id))).size;
   return (
-    <Switch>
-      <Match when={standingOf(props.state, props.run, props.shown) === "looks_right"}>
-        <span class="right" aria-label="looks right" />
-      </Match>
-      <Match when={notesOn(props.state, props.shown.check, props.shown.picture.name, props.run).length}>
-        {(n) => (
-          <span class="noted" aria-label={`needs change, ${n()} open ${n() === 1 ? "note" : "notes"}`}>
-            {n()}
-          </span>
-        )}
-      </Match>
-    </Switch>
+    <Show
+      when={standings().every((s) => s === "looks_right")}
+      fallback={
+        <Show when={noted()} fallback={<span class="rv-mark waits" aria-label={`${standings().filter((s) => s === "none").length} wait`} />}>
+          {(n) => (
+            <span class="rv-mark noted" aria-label={`needs change, ${n()} open ${n() === 1 ? "note" : "notes"}`}>
+              {n()}
+            </span>
+          )}
+        </Show>
+      }
+    >
+      <span class="rv-mark right" aria-label="looks right">
+        <Icon name="check" size={14} />
+      </span>
+    </Show>
   );
 }
 
@@ -646,83 +826,103 @@ function pictureData(state: Snapshot, run: Run, p: Shown) {
   };
 }
 
-/** One screen in the sheet: a picture of it, and, when it has variants, one small button per
- * theme under each viewport. The tile shows the variant on the stage, else its first. */
-function ScreenTile(props: {
-  screen: Screen;
+/** The second pass's sidebar: each screen of the rest as the tool took it, its variants under
+ * it, and what has nothing to look at folded after them. */
+function RestList(props: {
+  screens: Screen[];
+  quiet: Screen[];
+  quietOpen: boolean;
+  onQuiet: (open: boolean) => void;
   run: Run;
   state: Snapshot;
-  files: string;
-  current: Shown | undefined;
+  current: string | undefined;
   checks: number;
   onPick: (key: string) => void;
 }) {
-  const single = () => props.screen.variants.length === 1;
-  const here = () => props.screen.variants.find((p) => p.key === props.current?.key);
-  const shown = () => here() ?? props.screen.variants[0]!;
-  const allRight = () => props.screen.variants.every((p) => standingOf(props.state, props.run, p) === "looks_right");
-  const again = () => props.screen.variants.some((p) => changedSince(props.state, props.run, p));
-  const word = (p: Shown) => `${WORDS[p.picture.change].toLowerCase()}${p.picture.flaky ? ", flaky" : ""}${props.checks > 1 ? `, ${p.check}` : ""}`;
-  return (
-    <li class="tile" data-screen={props.screen.key} aria-current={here() ? "true" : undefined}>
-      <button
-        type="button"
-        class="thumb"
-        {...(single() ? pictureData(props.state, props.run, shown()) : {})}
-        aria-current={here() ? "true" : undefined}
-        title={single() ? `${title(shown().parts)}: ${word(shown())}` : `${props.screen.label}: ${props.screen.variants.length} variants`}
-        onClick={() => props.onPick(shown().key)}
-      >
-        <span class="shot">
-          <Thumb shown={shown()} files={props.files} />
-          <Show when={again()}>
-            <span class="again" data-again-mark title="It changed since a person said it looks right, or since its note">
-              Look again
-            </span>
-          </Show>
-          <Show when={!single() && allRight()} fallback={<Said state={props.state} run={props.run} shown={shown()} />}>
-            <span class="right" aria-label="every variant looks right" />
-          </Show>
-          <Show when={isFilm(shown().picture)}>
-            <span class="film-mark" aria-label="film" />
-          </Show>
-        </span>
-        <span class="name">
-          <span class={`dot ${shown().picture.change}`} aria-hidden="true" />
-          {single() ? title(shown().parts) : props.screen.label}
-        </span>
-      </button>
-      <Show when={!single()}>
-        <span class="variants">
-          <For each={props.screen.viewports}>
-            {(v) => (
-              <span class="viewport">
-                <Show when={v.viewport}>
-                  <span class="vp">{v.viewport}</span>
+  // Each picture's place in the list, as the sidebar keeps it in view.
+  const places = createMemo(() => new Map([...props.screens, ...props.quiet].flatMap((s) => s.variants).map((p, k) => [p.key, k])));
+  const screen = (s: Screen) => (
+    <li class="rv-screen" data-screen={s.key}>
+      <p class="rv-screen-name">
+        {s.label}
+        <Show when={s.variants.some((p) => changedSince(props.state, props.run, p))}>
+          <span class="rv-again" data-again-mark title="It changed since a person said it looks right, or since its note">
+            Look again
+          </span>
+        </Show>
+      </p>
+      <ul>
+        <For each={s.variants}>
+          {(p) => (
+            <li>
+              <button
+                type="button"
+                class="rv-item rv-picture"
+                data-item={places().get(p.key)}
+                {...pictureData(props.state, props.run, p)}
+                aria-current={props.current === p.key ? "true" : undefined}
+                title={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${props.checks > 1 ? `, ${p.check}` : ""}`}
+                onClick={() => props.onPick(p.key)}
+              >
+                <span class={`rv-dot ${p.picture.change}`} aria-hidden="true" />
+                <span class="rv-item-words">{[p.parts.viewport, p.parts.theme].filter(Boolean).join(" ") || p.picture.name}</span>
+                <Show when={isFilm(p.picture)}>
+                  <span class="rv-film">film</span>
                 </Show>
-                <span class="swatches">
-                  <For each={v.variants}>
-                    {(p) => (
-                      <button
-                        type="button"
-                        class={`variant theme-${p.parts.theme || "none"} ${isFilm(p.picture) ? "of-film" : ""} ${p.parts.theme || p.parts.viewport ? "" : "named"}`}
-                        {...pictureData(props.state, props.run, p)}
-                        aria-current={props.current?.key === p.key ? "true" : undefined}
-                        aria-label={`${title(p.parts)}: ${word(p)}`}
-                        title={`${[p.parts.viewport, p.parts.theme].filter(Boolean).join(", ")}: ${word(p)}`}
-                        onClick={() => props.onPick(p.key)}
-                      >
-                        {p.parts.theme || p.parts.viewport ? "" : p.picture.name}
-                      </button>
-                    )}
-                  </For>
-                </span>
-              </span>
-            )}
-          </For>
-        </span>
-      </Show>
+                <ChangeMark state={props.state} run={props.run} members={[p]} />
+              </button>
+            </li>
+          )}
+        </For>
+      </ul>
     </li>
+  );
+  return (
+    <>
+      <ol class="rv-list">
+        <For each={props.screens}>{screen}</For>
+      </ol>
+      <Show when={props.quiet.length}>
+        <details class="rv-quiet" open={props.quietOpen} onToggle={(e) => props.onQuiet(e.currentTarget.open)}>
+          <summary>
+            Nothing to look at <b class="num">{props.quiet.reduce((n, s) => n + s.variants.length, 0)}</b>
+          </summary>
+          <ol class="rv-list">
+            <For each={props.quiet}>{screen}</For>
+          </ol>
+        </details>
+      </Show>
+    </>
+  );
+}
+
+/** Size of a changed spot's box, in CSS pixels, smaller on a phone. */
+const spotSize = (): [number, number] => (matchMedia("(max-width: 720px)").matches ? [104, 64] : [148, 92]);
+
+/** A picture's changed spot, cut from its after: the box around its parts, as big as fits. */
+function Spot(props: { shown: Shown; files: string }) {
+  const box = () => spotOf(props.shown);
+  const size = () => props.shown.picture.comparison?.size_after ?? [1, 1];
+  const SPOT = spotSize();
+  const style = () => {
+    const b = box();
+    if (!b) return undefined;
+    const [w, h] = size();
+    const [bw, bh] = [b[2] - b[0], b[3] - b[1]];
+    const s = Math.min(SPOT[0] / bw, SPOT[1] / bh);
+    return {
+      width: `${w * s}px`,
+      height: `${h * s}px`,
+      left: `${-b[0] * s + (SPOT[0] - bw * s) / 2}px`,
+      top: `${-b[1] * s + (SPOT[1] - bh * s) / 2}px`,
+    };
+  };
+  return (
+    <span class="rv-spot-cut" style={{ width: `${SPOT[0]}px`, height: `${SPOT[1]}px` }}>
+      <Show when={props.files && props.shown.picture.after && style()} fallback={<Thumb shown={props.shown} files={props.files} />}>
+        {(s) => <img src={fileUrl(props.files, props.shown.picture.after!)} alt="" loading="lazy" decoding="async" style={s()} />}
+      </Show>
+    </span>
   );
 }
 
@@ -743,6 +943,8 @@ function ReviewBar(props: {
   time: number | undefined;
   position: number;
   of: number;
+  /** What `position` counts: changes in the first pass, pictures in the second. */
+  unit: "change" | "picture";
   onStep: (by: number) => void;
   /** Its verdict was taken: on to the next picture that waits. */
   onSaid: () => void;
@@ -767,6 +969,10 @@ function ReviewBar(props: {
   onMenu: (open: Menu) => void;
   /** A tile focused on the board: its picture is shown behind it. */
   onFocus: (key: string) => void;
+  /** The pictures of the change shown, in the first pass: looks right and a note are on all. */
+  change: Shown[] | undefined;
+  /** Splits the picture shown off its change. */
+  onSplit: (() => void) | undefined;
 }) {
   const [error, setError] = createSignal("");
   const [words, setWords] = createSignal("");
@@ -795,12 +1001,17 @@ function ReviewBar(props: {
   const both = () => !props.onlyNow && props.shown.picture.before != null && props.shown.picture.after != null;
   // Who says it: the page shows what they say at once, and the host settles it behind.
   const by = () => signedIn(props.viewer)?.login ?? "";
-  // What a plain looks right says looks right: this picture, and a film's still that does not
-  // look right yet.
-  const reach = (scope: "this") =>
-    covered(props.shown, props.variants, scope).filter((q, k) => k === 0 || standingOf(props.state, props.run, q) !== "looks_right");
+  // What a plain looks right says looks right: every picture of the change shown, or as far as
+  // the last reach went (this picture and a film's still at first), but what looks right already.
+  const reach = () => {
+    const list = props.change ? [props.shown, ...props.change.filter((q) => q.key !== props.shown.key)] : covered(props.shown, props.variants, lastReach());
+    return list.filter((q, k) => k === 0 || standingOf(props.state, props.run, q) !== "looks_right");
+  };
+  // Pressed once what it would say holds: on a change, once every picture of it looks right,
+  // so one that looked right before never keeps the rest waiting.
+  const pressed = () => (props.change ? props.change.every((q) => standingOf(props.state, props.run, q) === "looks_right") : !!verdict());
   // On to the next picture at once; a refusal is said on whichever picture shows then.
-  const send = async (list: Shown[] = reach("this")) => {
+  const send = async (list: Shown[] = reach()) => {
     setError("");
     props.onMenu(false);
     const named = title(props.shown.parts);
@@ -838,6 +1049,8 @@ function ReviewBar(props: {
         ...(props.time != null ? { time: hundredths(props.time) } : {}),
         words: text,
         ...(link ? { link } : {}),
+        // On a change, the one note is on each of its pictures.
+        ...(props.change ? { also: props.change.filter((q) => q.key !== props.shown.key).map((q) => q.picture.name) } : {}),
       },
       by(),
     );
@@ -875,19 +1088,7 @@ function ReviewBar(props: {
   // A note of another variant, made here in its place and words.
   const copy = async (from: Elsewhere) => {
     setError("");
-    const refused = await makeNote(
-      props.run,
-      {
-        check: props.shown.check,
-        picture: props.shown.picture.name,
-        side: from.side,
-        region: from.note.region,
-        ...(from.note.time != null ? { time: from.note.time } : {}),
-        words: from.note.words,
-        link: from.note.id,
-      },
-      by(),
-    );
+    const refused = await makeNote(props.run, copyAsk(props.shown, from), by());
     setError(refused ?? "");
   };
   // Its words in the note being written; with none, a note of the whole picture to drag on.
@@ -922,19 +1123,20 @@ function ReviewBar(props: {
               type="button"
               class="btn ok"
               data-say="looks_right"
-              aria-pressed={!!verdict()}
+              aria-pressed={pressed()}
               title={
-                verdict()
+                pressed()
                   ? "Take back looks right"
                   : props.notes.length
                     ? "Looks right resolves its notes, and holds as long as it stays the same"
                     : "Looks right holds as long as it stays the same"
               }
               // Pressed again, it takes the verdict back, as Undo does.
-              onClick={() => void (verdict() ? undo() : send())}
+              onClick={() => void (pressed() ? undo() : send())}
             >
               <Icon name="check" size={16} />
-              Looks right
+              {props.change ? `Looks right, all ${props.change.length}` : "Looks right"}
+              <kbd>Y</kbd>
             </button>
             <span class="say-more">
               <button
@@ -944,7 +1146,7 @@ function ReviewBar(props: {
                 aria-haspopup="dialog"
                 aria-expanded={!!props.menu}
                 aria-label="How far looks right reaches"
-                title="How far looks right reaches (hold Y)"
+                title="How far looks right reaches (Shift+Y)"
                 onClick={() => props.onMenu(props.menu ? false : "here")}
               >
                 <Icon name="chevron" size={14} />
@@ -959,7 +1161,10 @@ function ReviewBar(props: {
                 menu={props.menu}
                 onMenu={props.onMenu}
                 onFocus={props.onFocus}
-                onSay={(list: Shown[]) => void send(list)}
+                onSay={(list: Shown[], scope: Scope | undefined) => {
+                  if (scope) setLastReach(scope);
+                  void send(list);
+                }}
               />
             </span>
           </Match>
@@ -976,8 +1181,17 @@ function ReviewBar(props: {
         </Switch>
         <Show when={props.canNote && !props.draft}>
           <button type="button" class="btn" data-whole title={noteHint()} onClick={whole}>
-            Note
+            {props.change ? "Note the change" : "Note"}
+            <kbd>N</kbd>
           </button>
+        </Show>
+        <Show when={props.onSplit}>
+          {(split) => (
+            <button type="button" class="btn" data-split title="This picture does not show the same change: it waits in the rest (x)" onClick={() => split()()}>
+              Split off
+              <kbd>X</kbd>
+            </button>
+          )}
         </Show>
         <Show when={standing() === "needs_change"}>
           <p class="said bad" title={`${props.notes.length} open ${props.notes.length === 1 ? "note" : "notes"}`}>
@@ -1038,18 +1252,14 @@ function ReviewBar(props: {
           )}
         </Show>
         <span class="step">
-          <button type="button" class="ghost" aria-label="Previous picture" title="Previous (k)" data-step onClick={() => props.onStep(-1)} disabled={props.position <= 1}>
+          <button type="button" class="ghost" aria-label={`Previous ${props.unit}`} title="Previous (k)" data-step onClick={() => props.onStep(-1)} disabled={props.position <= 1}>
             ‹
           </button>
-          <span class="num">
+          <span class="num" data-position>
+            {props.unit === "change" ? "Change " : ""}
             {props.position} of {props.of}
           </span>
-          <kbd title="Previous picture">K</kbd>
-          <kbd title="Next picture">J</kbd>
-          <button type="button" class="ghost keys-toggle" title="Keys (?)" aria-label="Show the keys" onClick={() => props.onKeys()}>
-            <kbd>?</kbd>
-          </button>
-          <button type="button" class="ghost" aria-label="Next picture" title="Next (j)" data-step onClick={() => props.onStep(1)} disabled={props.position >= props.of}>
+          <button type="button" class="ghost" aria-label={`Next ${props.unit}`} title="Next (j)" data-step onClick={() => props.onStep(1)} disabled={props.position >= props.of}>
             ›
           </button>
         </span>
@@ -1071,6 +1281,13 @@ function ReviewBar(props: {
                     {n.note.by}, {n.note.side === "both" ? "both sides" : n.note.side}
                     <Show when={n.note.time != null}>, at {n.note.time!.toFixed(2)} s</Show>
                     <Show when={fromWhere(n.note, props.run)}>{(where) => <>, {where()}</>}</Show>
+                    <Show when={n.note.also?.length}>
+                      {(more) => (
+                        <span data-on-change>
+                          , on the change with {more()} more {more() === 1 ? "picture" : "pictures"}
+                        </span>
+                      )}
+                    </Show>
                   </span>
                   <Show when={since()?.notes.includes(n.note.id)}>
                     <span class="changed" data-changed-since>

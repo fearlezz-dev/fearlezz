@@ -4,7 +4,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { serve, settled, show } from "./host";
-import { ALIGNED, LONG_STRIP, STRIP, WORK, WORK_PATH, answerOf } from "./states";
+import { ALIGNED, LONG_STRIP, STRIP, WORK, REVIEW_PATH, answerOf } from "./states";
 
 const dots = (page: Page) => page.locator("[data-strip] [data-dot]");
 const dot = (page: Page, key: string) => page.locator(`[data-strip] [data-dot="${key}"] button`);
@@ -14,7 +14,7 @@ const caption = (page: Page, side: "before" | "after") => page.locator(`[data-st
 const compared = (page: Page) => expect(page.locator("[data-pair-says]")).not.toHaveAttribute("data-pair-says", "comparing");
 
 test("the strip lists the base, each earlier run and now, runs that showed the same picture as one", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await expect(dots(page)).toHaveCount(4);
   expect(await dots(page).evaluateAll((all) => all.map((d) => d.getAttribute("data-dot")))).toEqual(["base", "r1", "l2", "now"]);
   // The local run and the CI run of the second push showed the same, so they are one dot.
@@ -25,7 +25,7 @@ test("the strip lists the base, each earlier run and now, runs that showed the s
 });
 
 test("a picture to look again opens compared with your look, in the Look again colour", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await expect(stage(page)).toHaveAttribute("data-key", STRIP.still);
   await expect(stage(page)).toHaveAttribute("data-against", "look");
   await expect(dot(page, "l2")).toHaveAttribute("aria-pressed", "true");
@@ -49,7 +49,7 @@ test("a picture to look again opens compared with your look, in the Look again c
 });
 
 test("[ and ] step the strip to the older and newer run, and B goes back to the base", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   const picked = () => page.locator('[data-strip] [data-dot] button[aria-pressed="true"]:not(:disabled)');
   await expect(picked()).toHaveCount(1);
   await expect(page.locator('[data-strip] [data-dot="l2"] button')).toHaveAttribute("aria-pressed", "true");
@@ -67,7 +67,7 @@ test("[ and ] step the strip to the older and newer run, and B goes back to the 
 });
 
 test("a dot shows its run's picture beside now, and the Look again line goes back to your look", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await dot(page, "base").click();
   await expect(stage(page)).not.toHaveAttribute("data-against");
   await expect(caption(page, "before")).toHaveText("Before");
@@ -88,7 +88,7 @@ test("a dot shows its run's picture beside now, and the Look again line goes bac
 });
 
 test("a film's timeline draws what its check said happened: its steps, and a load whose timing may change", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await page.locator(`[data-picture="${STRIP.film}"]`).click();
   await compared(page);
   for (const side of ["before", "after"]) {
@@ -105,7 +105,7 @@ test("a film's timeline draws what its check said happened: its steps, and a loa
 });
 
 test("two films play on one timeline aligned at their marks, each holding dimmed where it has no footage", async ({ page }) => {
-  await show(page, WORK_PATH, ALIGNED);
+  await show(page, REVIEW_PATH, ALIGNED);
   await page.locator(`[data-picture="${STRIP.film}"]`).click();
   await dot(page, "base").click();
   await expect(stage(page)).not.toHaveAttribute("data-against");
@@ -137,7 +137,7 @@ test("two films play on one timeline aligned at their marks, each holding dimmed
 });
 
 test("in full screen, two films play once both can play through and the page has compared them", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await page.locator(`[data-picture="${STRIP.film}"]`).click();
   // Notes what stood the moment the films began to play.
   const watch = () =>
@@ -175,7 +175,7 @@ test("in full screen, two films play once both can play through and the page has
 });
 
 test("the film to look at next is compared with your look ahead, so it opens compared", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await expect(stage(page)).toHaveAttribute("data-key", STRIP.still);
   await compared(page);
   // Time for the film and its comparison to be made ahead.
@@ -194,7 +194,7 @@ test("a film pair's lanes grow in once, and are not drawn again as its films loa
     await new Promise((done) => setTimeout(done, 1500));
     await route.fallback();
   });
-  await page.goto(WORK_PATH);
+  await page.goto(REVIEW_PATH);
   await settled(page, true);
   // Every lane of the pair against the run that grows in, kept to see whether it is still the
   // one shown. The film opens against your look first, whose comparison was made ahead, so its
@@ -226,7 +226,7 @@ const stops = (page: Page) =>
   page.locator("[data-strip] li").evaluateAll((all) => all.map((li) => li.getAttribute("data-dot") ?? `+${li.getAttribute("data-fold")}:${li.textContent}`));
 
 test("a long history keeps the base, your look, the run before now and now, and folds the rest", async ({ page }, info) => {
-  await show(page, WORK_PATH, LONG_STRIP);
+  await show(page, REVIEW_PATH, LONG_STRIP);
   await expect(dot(page, "l2")).toHaveAttribute("aria-pressed", "true");
   // A phone has no room for the run before now, so it folds too.
   const after = info.project.name === "mobile" ? ["+y1:+3"] : ["+y1:+2", "y3"];
@@ -242,7 +242,7 @@ test("a long history keeps the base, your look, the run before now and now, and 
 });
 
 test("a picture with only the base and now shows no strip", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await expect(stage(page)).toBeVisible();
   await expect(page.locator("[data-strip]")).toHaveCount(0);
 });
@@ -251,7 +251,7 @@ test("a picture with only the base and now shows no strip", async ({ page }) => 
 // still and film it must answer exactly what `fearlezz setup compare --json` does, outlines,
 // states and timeline alike.
 test("the page compares a still and a film as the CLI does", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   const inPage = (before: string, after: string, film: boolean) =>
     page.evaluate(
       async ([b, a, f]) => {

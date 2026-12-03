@@ -11,7 +11,7 @@ import { type Page, type TestInfo, test } from "@playwright/test";
 import type { Note, PictureVerdict, Snapshot } from "../src/proof";
 import { NOW, type Socket, type World, connecting, serve, settled } from "./host";
 import { loaded, noting, write } from "./marks";
-import { STRIP, WORK, WORK_PATH } from "./states";
+import { STRIP, WORK, REVIEW_PATH, WORK_PATH } from "./states";
 
 // Every test here is recorded, at the viewport scaled to fit 800 pixels, its proportions kept,
 // with what happens in it noted for Fearlezz to time the film from (marks.ts). A film shows how
@@ -79,7 +79,7 @@ test("film: a run arrives live", async ({ page }, info) => {
   // The page opens connecting; the run is sent as it goes.
   const { live: _first, ...world } = WORK["waits-for-you"]!.world;
   const socket = await serve(page, world);
-  await page.goto(WORK_PATH);
+  await page.goto(REVIEW_PATH);
   loaded(page);
   await pause(page, 1200);
   let seq = running.seq;
@@ -116,7 +116,7 @@ async function waiting(page: Page) {
   await pointer(page);
   const socket = await serve(page, WORK["waits-for-you"]!.world);
   await answers(page, socket, { n: snapshotOf("waits-for-you").seq + 100 });
-  await page.goto(WORK_PATH);
+  await page.goto(REVIEW_PATH);
   await settled(page, true);
   loaded(page);
   await pause(page, 600);
@@ -195,10 +195,10 @@ async function press(page: Page, target: import("@playwright/test").Locator) {
   await page.mouse.up();
 }
 
-async function open(page: Page, world: World) {
+async function open(page: Page, world: World, path = REVIEW_PATH) {
   await pointer(page);
   await serve(page, world);
-  await page.goto(WORK_PATH);
+  await page.goto(path);
   await settled(page, !!world.files, connecting(world));
   loaded(page);
   await pause(page, 600);
@@ -250,7 +250,7 @@ test("film: a picture that changed since its look, looked at again", async ({ pa
   const world = WORK["look-again"]!.world;
   const socket = await serve(page, world);
   await answers(page, socket, { n: snapshotOf("look-again").seq + 100 });
-  await page.goto(WORK_PATH);
+  await page.goto(REVIEW_PATH);
   await settled(page, true);
   loaded(page);
   await pause(page, 600);
@@ -351,7 +351,7 @@ test("film: a new film plays at a click, and a drag notes its frame", async ({ p
 });
 
 test("film: sharing the work", async ({ page }, info) => {
-  await open(page, WORK["waits-for-you"]!.world);
+  await open(page, WORK["waits-for-you"]!.world, WORK_PATH);
   await page.locator("[data-share]").click();
   await pause(page, 1500);
   await keep(page, info, "share");
@@ -360,7 +360,7 @@ test("film: sharing the work", async ({ page }, info) => {
 test("film: comparing with earlier runs on the strip", async ({ page }, info) => {
   await pointer(page);
   await serve(page, STRIP.world);
-  await page.goto(WORK_PATH);
+  await page.goto(REVIEW_PATH);
   await settled(page, true);
   loaded(page);
   const said = page.locator("[data-pair-says]");

@@ -7,7 +7,7 @@ import { SCOPES, type Scope, standingOf } from "./review";
 import { Thumb } from "./Thumb";
 
 /** Where the board of how far looks right reaches is open, if it is: beside its arrow, or
- * floating on the screen for a held Y, since Looks right may be out of view then. */
+ * floating on the screen for Shift+Y, since Looks right may be out of view then. */
 export type Menu = false | "here" | "float";
 
 /** The board of a screen's variants that a looks right reaches: a row per viewport, a tile per
@@ -24,7 +24,8 @@ export function Reach(props: {
   onMenu: (open: Menu) => void;
   /** A tile the cursor or a press lands on, to show behind the board. */
   onFocus: (key: string) => void;
-  onSay: (list: Shown[]) => void;
+  /** Says looks right on `list`, which is the shape `scope` when it is one. */
+  onSay: (list: Shown[], scope: Scope | undefined) => void;
 }) {
   const standing = (q: Shown): Standing => standingFrom(q, standingOf(props.state, props.run, q));
   const notes = (q: Shown) => notesOn(props.state, q.check, q.picture.name, props.run).length;
@@ -83,7 +84,7 @@ export function Reach(props: {
   };
   const say = () => {
     const list = told().marks;
-    if (list.length) props.onSay(list);
+    if (list.length) props.onSay(list, now());
   };
 
   onMount(() => {

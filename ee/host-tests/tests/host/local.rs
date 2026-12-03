@@ -340,7 +340,7 @@ fn ci_then_local(number: u64, branch: &str) -> String {
 
 pub fn the_page_marks_a_local_run_unproven_and_offers_only_notes() {
     let local = ci_then_local(132, "local/page");
-    let url = format!("{}/owner/review/pull/132", world().worker.url);
+    let url = format!("{}/owner/review/pull/132#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     browser.open(&url);
@@ -407,7 +407,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
     );
     let answer = say(&local, "notes", Some(&writer), &[], &body);
     assert_eq!(answer.status, 201, "{}", answer.text());
-    let url = format!("{}/owner/review/pull/192", world().worker.url);
+    let url = format!("{}/owner/review/pull/192#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &writer);
     browser.open(&url);

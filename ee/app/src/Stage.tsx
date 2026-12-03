@@ -64,6 +64,9 @@ export function pairSummary(c: Comparison, word: string, said?: string): string 
 export type Noting = {
   /** The open notes on the picture, numbered. */
   notes: Noted[];
+  /** The picture shown: a note on a change draws its region only on the picture it was made
+   * on, since the others show the change elsewhere. */
+  picture?: string | undefined;
   /** The region being drawn, or drawn and waiting for words. */
   draft: Draft | undefined;
   /** Whether the person looking may make notes. */
@@ -90,7 +93,7 @@ function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefine
   const pct = (v: number) => `${v * 100}%`;
   const here = () => !props.noting.only || props.noting.only === props.side;
   const can = () => props.noting.can && here();
-  const regions = () => (here() ? props.noting.notes.filter((n) => onSide(n.note, props.side)) : []);
+  const regions = () => (here() ? props.noting.notes.filter((n) => onSide(n.note, props.side) && (props.noting.picture === undefined || n.note.picture === props.noting.picture)) : []);
   const draft = () => {
     const d = props.noting.draft;
     return d && here() && (d.side === props.side || d.both) ? d : undefined;
@@ -858,7 +861,7 @@ export function Stage(props: {
   onView: (view: View) => void;
   /** Whether Space is held, so a drag moves a zoomed picture instead of drawing a note. */
   panning: boolean;
-  /** Whether the stage and its review fill the screen. */
+  /** Whether the picture is grown as big as the window allows, the sidebar gone. */
   full: boolean;
   onFull: () => void;
   /** What the left side shows in place of the base: an earlier run's picture, compared here. */
@@ -937,12 +940,11 @@ export function Stage(props: {
             class="full-screen"
             data-full-screen
             aria-pressed={props.full}
-            aria-label={props.full ? "Back to the page" : "Full screen"}
-            title={props.full ? "Back to the page (Esc)" : "Full screen (f)"}
+            aria-label={props.full ? "Shrink the picture" : "Grow the picture"}
+            title={props.full ? "Shrink the picture (f)" : "Grow the picture as big as the window allows (f)"}
             onClick={() => props.onFull()}
           >
             <Icon name={props.full ? "shrink" : "expand"} />
-            <span>{props.full ? "Back" : "Full screen"}</span>
           </button>
         </Show>
         <Show when={both() && !text()}>

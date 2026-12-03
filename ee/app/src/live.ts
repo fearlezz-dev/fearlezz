@@ -66,8 +66,8 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
       const n = change.note;
       const others = (state.notes ?? []).filter((o) => o.id !== n.id);
       if (n.state !== "open") return { ...next, notes: others };
-      // A note takes back the looks right on its picture, as the host did.
-      const verdicts = (state.verdicts ?? []).filter((v) => v.check !== n.check || v.picture !== n.picture);
+      // A note takes back the looks right on each picture it is on, as the host did.
+      const verdicts = (state.verdicts ?? []).filter((v) => v.check !== n.check || (v.picture !== n.picture && !(n.also ?? []).includes(v.picture)));
       return { ...next, notes: [...others, n], verdicts };
     }
     case "resolved": {

@@ -138,7 +138,7 @@ pub fn a_share_link_shows_the_live_work_and_follows_a_new_run() {
 
     // The page, live: a new run of the work shows without a reload.
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     browser.wait_for(VIEWS);
     browser.wait_for(&loaded("img", "after"));
     assert_eq!(
@@ -177,7 +177,7 @@ pub fn a_share_link_never_writes() {
     // Through the link the page offers nothing to press, even to a signed in writer.
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &writer);
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     browser.wait_for(VIEWS);
     browser.wait_for(&loaded("img", "after"));
     assert_eq!(
@@ -193,7 +193,7 @@ pub fn a_revoked_share_link_is_not_found_and_names_no_repository() {
     let writer = sign_in("writer-code", "/");
     let (path, id) = link(&writer, "share/revoked");
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     browser.wait_for(VIEWS);
 
     let answer = revoke(Some(&writer), &id);
@@ -318,7 +318,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
     let writer = sign_in("writer-code", "/");
     let (path, _) = link(&writer, "share/shots");
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     for (view, (width, height, mobile)) in
         [("wide", (1280, 900, false)), ("phone", (390, 844, true))]
     {

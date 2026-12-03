@@ -461,7 +461,7 @@ fn close(a: &Value, b: f64) -> bool {
 
 pub fn a_note_drawn_on_the_page_is_saved_and_shows_in_another_tab() {
     review_with_pictures(125, "notes/draw", &json!({}));
-    let url = format!("{}/owner/review/pull/125", world().worker.url);
+    let url = format!("{}/owner/review/pull/125#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     let first = browser.open(&url);
@@ -550,7 +550,7 @@ pub fn a_note_drawn_on_the_page_is_saved_and_shows_in_another_tab() {
 
 pub fn a_film_note_takes_the_moment_of_the_film_clock() {
     review_with_pictures(126, "notes/film", &json!({}));
-    let url = format!("{}/owner/review/pull/126", world().worker.url);
+    let url = format!("{}/owner/review/pull/126#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     browser.open(&url);
@@ -579,7 +579,7 @@ pub fn an_old_note_shows_dashed_with_its_run_on_a_later_run() {
     let later = job.at(&commit("b127"), 2127);
     let next = later.open(&["screens"]);
     run_with_pictures(&later, &next.id);
-    let url = format!("{}/owner/review/pull/127", world().worker.url);
+    let url = format!("{}/owner/review/pull/127#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     browser.open(&url);
@@ -613,7 +613,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
     let later = job.at(&commit("b191"), 2191);
     let next = later.open(&["screens"]);
     run_with_pictures(&later, &next.id);
-    let url = format!("{}/owner/review/pull/191", world().worker.url);
+    let url = format!("{}/owner/review/pull/191#review", world().worker.url);
     let mut writer = browser::Browser::start();
     writer.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     writer.open(&url);
@@ -694,6 +694,95 @@ pub(crate) fn looks_right_resolves_the_pictures_open_notes() {
         Some(&json!("writer")),
         "{resolved:#}"
     );
+}
+
+pub(crate) fn a_note_on_a_change_is_one_note_on_each_of_its_pictures() {
+    let job = Job::pull("owner/review", 320, "notes/change").at(&commit("a320"), 1320);
+    let files = vec![
+        (
+            "looks/screens/before/card/light.png",
+            b"change light before".to_vec(),
+        ),
+        (
+            "looks/screens/after/card/light.png",
+            b"change light after".to_vec(),
+        ),
+        (
+            "looks/screens/before/card/dark.png",
+            b"change dark before".to_vec(),
+        ),
+        (
+            "looks/screens/after/card/dark.png",
+            b"change dark after".to_vec(),
+        ),
+    ];
+    let look = look_of(
+        "screens",
+        &[
+            still(
+                "card/light.png",
+                "changed",
+                Some(files[0].0),
+                Some(files[1].0),
+            ),
+            still(
+                "card/dark.png",
+                "changed",
+                Some(files[2].0),
+                Some(files[3].0),
+            ),
+        ],
+    );
+    let run = proven(&job, &look, &files, &json!({}));
+    let writer = sign_in("writer-code", "/");
+    // A picture the run does not have is refused, so a note never covers what nobody saw.
+    let mut body = ask("card/light.png", "after", [0.0, 0.0, 1.0, 1.0], "Too loud");
+    body["also"] = json!(["card/gone.png"]);
+    let answer = say(&run, "notes", Some(&writer), &[], &body);
+    assert_eq!(answer.status, 409, "{}", answer.text());
+    body["also"] = json!(["card/dark.png"]);
+    let answer = say(&run, "notes", Some(&writer), &[], &body);
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    let id = answer.json()["note"]["id"].as_str().unwrap().to_owned();
+    let review = review_of(320);
+    let standings: Vec<&Value> = review["pictures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["standing"])
+        .collect();
+    assert_eq!(
+        standings,
+        [&json!("needs_change"), &json!("needs_change")],
+        "{review:#}"
+    );
+    assert_eq!(
+        review["notes"].as_array().map_or(0, Vec::len),
+        1,
+        "{review:#}"
+    );
+
+    // Looks right on one of its pictures settles the note, for all of them.
+    let answer = say(
+        &run,
+        "verdicts",
+        Some(&writer),
+        &[],
+        &looks_right("card/dark.png"),
+    );
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    assert_eq!(
+        answer.json().pointer("/resolved/0/id"),
+        Some(&json!(id)),
+        "{}",
+        answer.text()
+    );
+    let snapshot = live("/owner/review/pull/320", &[]).json();
+    let open = snapshot
+        .pointer("/notes")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    assert_eq!(open, 0, "{snapshot:#}");
 }
 
 pub(crate) fn a_note_takes_back_the_looks_right_on_its_picture() {
