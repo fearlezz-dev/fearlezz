@@ -302,7 +302,7 @@ function OpenWork(props: { works: Listed[]; now: number }) {
         <ol class="rp-rows" aria-label="Open work">
           <For each={props.works}>
             {(w) => (
-              <li class="rp-row rp-work" data-work={w.work.branch} data-state={w.standing}>
+              <li class="rp-row rp-work" data-work={w.work.branch} data-listed={w.path} data-state={w.standing}>
                 <a class="rp-name" href={w.path}>
                   <b>{w.work.branch}</b>
                   <Show when={w.work.pull}>{(pull) => <span class="rp-mono"> #{pull().number}</span>}</Show>
