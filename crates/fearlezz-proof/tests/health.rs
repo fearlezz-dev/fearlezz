@@ -1,7 +1,9 @@
 //! How a repository's proof holds up over its recent CI runs.
 
+use std::collections::BTreeMap;
+
 use fearlezz_proof::health::{
-    CheckHealth, Counted, FailingTest, FlakyTest, Health, Mark, RunHealth,
+    CheckHealth, CiJob, Counted, FailingTest, FlakyTest, Health, Lane, LaneCheck, Mark, RunHealth,
 };
 use fearlezz_proof::{Case, Check, Ran};
 use serde_json::json;
@@ -38,6 +40,33 @@ fn counted(at: f64, checks: Vec<Check>) -> Counted {
         branch: "main".into(),
         path: "/owner/repo/work/main".into(),
         checks,
+        job: CiJob {
+            attempt: format!("{at}/1"),
+            name: "proof".into(),
+            gate: false,
+        },
+        started: BTreeMap::new(),
+    }
+}
+
+/// A run of the attempt `attempt` on the job `name`, opened `at` and ending `took` later, its
+/// checks starting at the given times.
+fn on_job(attempt: &str, name: &str, at: f64, took: f64, checks: Vec<(Check, f64)>) -> Counted {
+    Counted {
+        at,
+        took,
+        branch: "main".into(),
+        path: "/owner/repo/work/main".into(),
+        started: checks
+            .iter()
+            .map(|(c, from)| (c.id.clone(), *from))
+            .collect(),
+        checks: checks.into_iter().map(|(c, _)| c).collect(),
+        job: CiJob {
+            attempt: attempt.into(),
+            name: name.into(),
+            gate: false,
+        },
     }
 }
 
@@ -267,5 +296,93 @@ fn failing_tests_are_named_most_often_first_at_most_ten() {
     assert!(
         health.failing.iter().all(|t| t.name != "only::flaky"),
         "a test that only passed on a rerun is flaky, not failing"
+    );
+}
+
+#[test]
+fn a_run_spends_its_time_in_one_lane_per_job_timed_from_its_attempts_first_opening() {
+    let gate = |attempt: &str, at: f64, took: f64| {
+        let mut run = on_job(attempt, "gate", at, took, vec![]);
+        run.job.gate = true;
+        run
+    };
+    let runs = vec![
+        // The newest attempt: linux opens first, macos 20 seconds later and paces it.
+        on_job(
+            "9/1",
+            "linux",
+            1000.0,
+            100.0,
+            vec![
+                (check("tests", Ran::Passed, 60.0, &[], false), 1010.0),
+                (check("fmt", Ran::Passed, 0.0, &[], true), 1000.0),
+            ],
+        ),
+        on_job(
+            "9/1",
+            "macos",
+            1020.0,
+            300.0,
+            vec![(check("ios", Ran::Failed, 200.0, &[], false), 1040.0)],
+        ),
+        gate("9/1", 1005.0, 320.0),
+        // An older attempt, a single job of the same lanes.
+        on_job(
+            "8/2",
+            "linux",
+            500.0,
+            80.0,
+            vec![(check("tests", Ran::Passed, 50.0, &[], false), 520.0)],
+        ),
+    ];
+    let health = Health::of(&runs);
+    assert_eq!(
+        health.runs, 3,
+        "a gate repeats its legs' checks, so it is no run of its own"
+    );
+    assert_eq!(health.history.len(), 3);
+    let time = &health.time;
+    assert_eq!(time.attempts, 2);
+    // The newest attempt took 325 (from 1000 to the gate's end), the older 80: the median of
+    // the two is the larger, as every median here is.
+    assert_eq!(time.took, 325.0);
+    assert_eq!(
+        time.lanes,
+        vec![
+            Lane {
+                name: "linux".into(),
+                gate: false,
+                opens: 0.0,
+                ends: 100.0,
+                checks: vec![LaneCheck {
+                    check: "tests".into(),
+                    from: 20.0,
+                    seconds: 60.0,
+                    ran: 2,
+                    failed: 0,
+                }],
+            },
+            Lane {
+                name: "macos".into(),
+                gate: false,
+                opens: 20.0,
+                ends: 320.0,
+                checks: vec![LaneCheck {
+                    check: "ios".into(),
+                    from: 40.0,
+                    seconds: 200.0,
+                    ran: 1,
+                    failed: 1,
+                }],
+            },
+            Lane {
+                name: "gate".into(),
+                gate: true,
+                opens: 5.0,
+                ends: 325.0,
+                checks: vec![],
+            },
+        ],
+        "a reused pass takes no time; the gate comes last"
     );
 }

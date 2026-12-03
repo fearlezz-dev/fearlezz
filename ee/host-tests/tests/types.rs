@@ -13,7 +13,8 @@ use fearlezz_proof::events::{
 use fearlezz_proof::findings::{Finding, Level};
 use fearlezz_proof::floor::Weakening;
 use fearlezz_proof::health::{
-    CheckHealth, FailingTest, FlakyTest, Health, Mark as HealthMark, RunHealth,
+    CheckHealth, FailingTest, FlakyTest, Health, Lane, LaneCheck, Mark as HealthMark, RunHealth,
+    Spend,
 };
 use fearlezz_proof::look::{
     Change as PictureChange, DiffLine, Item as Picture, Look, Parts as PictureParts,
@@ -47,6 +48,9 @@ fn declarations() -> String {
         HealthMark::decl(&cfg),
         FlakyTest::decl(&cfg),
         FailingTest::decl(&cfg),
+        Spend::decl(&cfg),
+        Lane::decl(&cfg),
+        LaneCheck::decl(&cfg),
         Listed::decl(&cfg),
         ListedStanding::decl(&cfg),
         Latest::decl(&cfg),

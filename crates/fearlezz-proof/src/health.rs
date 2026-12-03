@@ -1,6 +1,7 @@
 //! How a repository's proof holds up over its recent CI runs: each run and what came of it,
-//! each check's failures and time, the tests that failed or passed only when run again, and
-//! the time reused passes saved. The host reads the runs; this only counts.
+//! each check's failures and time, the tests that failed or passed only when run again, the
+//! time reused passes saved, and how a run spends its time over its CI jobs. The host reads the
+//! runs; this only counts.
 
 use std::collections::BTreeMap;
 
@@ -30,6 +31,54 @@ pub struct Health {
     /// The seconds those reuses saved, each at its check's typical time; a check that never
     /// ran in these runs saves nothing it can count.
     pub saved: f64,
+    /// How a run spends its time over its CI jobs.
+    pub time: Spend,
+}
+
+/// How a run spends its time: one lane per CI job of a workflow attempt, every time a median
+/// over the attempts, in seconds from the attempt's first opening. The time before that, the
+/// runner's queue and setup until Fearlezz opens, the host never hears of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Spend {
+    /// How many workflow attempts it times.
+    pub attempts: u32,
+    /// How long an attempt typically took, from its first opening to its last word.
+    pub took: f64,
+    /// Each job's lane, those opening first first, the gate of a split proof last.
+    pub lanes: Vec<Lane>,
+}
+
+/// One CI job's lane: when it opens and ends, and each check it ran on the way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Lane {
+    /// The job: the leg it ran, or its id in the workflow.
+    pub name: String,
+    /// Whether it is the gate of a split proof, which runs no check and waits for the legs.
+    pub gate: bool,
+    /// When it opens.
+    pub opens: f64,
+    /// When it says its last word.
+    pub ends: f64,
+    /// Each check it ran, the first to start first; a reused pass takes no time and is left out.
+    pub checks: Vec<LaneCheck>,
+}
+
+/// One check in a lane.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LaneCheck {
+    /// Its name, with its platform when it names one.
+    pub check: String,
+    /// When it starts.
+    pub from: f64,
+    /// How long it runs.
+    pub seconds: f64,
+    /// In how many attempts it ran.
+    pub ran: u32,
+    /// In how many of those it failed.
+    pub failed: u32,
 }
 
 /// One CI run and what came of it.
@@ -177,6 +226,21 @@ pub struct Counted {
     pub path: String,
     /// Its checks' entries, in the order it ran them.
     pub checks: Vec<Check>,
+    /// The CI job it was.
+    pub job: CiJob,
+    /// When each of its checks started, by id, in seconds since the epoch.
+    pub started: BTreeMap<String, f64>,
+}
+
+/// The CI job a run was.
+#[derive(Clone, Debug)]
+pub struct CiJob {
+    /// Its workflow run and attempt, the same for every job of one attempt.
+    pub attempt: String,
+    /// Its lane: the leg it ran, or its id in the workflow.
+    pub name: String,
+    /// Whether it is the gate of a split proof.
+    pub gate: bool,
 }
 
 /// A check by its id and platform.
@@ -205,19 +269,115 @@ fn sorted(tests: Tests<'_>) -> Vec<(String, String, u32, f64)> {
     tests
 }
 
+/// The median of `times`, the upper one of an even count; none is 0.
+fn median(mut times: Vec<f64>) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times.get(times.len() / 2).copied().unwrap_or_default()
+}
+
+/// What one lane gathers over the attempts: its openings and ends, and each check's starts,
+/// times and failures.
+#[derive(Default)]
+struct Gathered {
+    gate: bool,
+    opens: Vec<f64>,
+    ends: Vec<f64>,
+    checks: BTreeMap<String, (Vec<f64>, Vec<f64>, u32)>,
+}
+
+impl Spend {
+    /// How the runs `runs`, gates among them, spend their time.
+    fn of(runs: &[Counted]) -> Spend {
+        let mut attempts: BTreeMap<&str, Vec<&Counted>> = BTreeMap::new();
+        for run in runs {
+            attempts.entry(&run.job.attempt).or_default().push(run);
+        }
+        let mut lanes: BTreeMap<&str, Gathered> = BTreeMap::new();
+        let mut took = Vec::new();
+        for jobs in attempts.values() {
+            let origin = jobs.iter().map(|r| r.at).fold(f64::INFINITY, f64::min);
+            took.push(
+                jobs.iter()
+                    .map(|r| r.at + r.took - origin)
+                    .fold(0.0, f64::max),
+            );
+            for run in jobs {
+                let lane = lanes.entry(&run.job.name).or_default();
+                lane.gate |= run.job.gate;
+                lane.opens.push(run.at - origin);
+                lane.ends.push(run.at + run.took - origin);
+                for check in run
+                    .checks
+                    .iter()
+                    .filter(|c| c.reused.is_none() && c.outcome != Ran::NotRun)
+                {
+                    let Some(started) = run.started.get(&check.id) else {
+                        continue;
+                    };
+                    let (from, seconds, failed) = lane.checks.entry(check.name()).or_default();
+                    from.push(started - origin);
+                    seconds.push(check.seconds);
+                    *failed += u32::from(check.outcome == Ran::Failed);
+                }
+            }
+        }
+        let mut lanes: Vec<Lane> = lanes
+            .into_iter()
+            .map(|(name, g)| {
+                let mut checks: Vec<LaneCheck> = g
+                    .checks
+                    .into_iter()
+                    .map(|(check, (from, seconds, failed))| LaneCheck {
+                        check,
+                        ran: small(from.len()),
+                        from: median(from),
+                        seconds: median(seconds),
+                        failed,
+                    })
+                    .collect();
+                checks.sort_by(|a, b| {
+                    a.from
+                        .total_cmp(&b.from)
+                        .then_with(|| a.check.cmp(&b.check))
+                });
+                Lane {
+                    name: name.to_owned(),
+                    gate: g.gate,
+                    opens: median(g.opens),
+                    ends: median(g.ends),
+                    checks,
+                }
+            })
+            .collect();
+        lanes.sort_by(|a, b| {
+            a.gate
+                .cmp(&b.gate)
+                .then_with(|| a.opens.total_cmp(&b.opens))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Spend {
+            attempts: small(attempts.len()),
+            took: median(took),
+            lanes,
+        }
+    }
+}
+
 /// A count as the model keeps it.
 fn small(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 impl Health {
-    /// The health of `runs`, newest first.
+    /// The health of `runs`, newest first. A gate, which combines a split proof's legs, only
+    /// shows in how a run spends its time.
     #[must_use]
-    pub fn of(runs: &[Counted]) -> Health {
+    pub fn of(all: &[Counted]) -> Health {
+        let runs: Vec<&Counted> = all.iter().filter(|r| !r.job.gate).collect();
         let mut checks: Tally<'_> = BTreeMap::new();
         let mut flaky: Tests<'_> = BTreeMap::new();
         let mut failing: Tests<'_> = BTreeMap::new();
-        for run in runs {
+        for run in &runs {
             for check in run
                 .checks
                 .iter()
@@ -286,7 +446,7 @@ impl Health {
             .sum();
         Health {
             runs: small(runs.len()),
-            history: runs.iter().map(RunHealth::of).collect(),
+            history: runs.iter().copied().map(RunHealth::of).collect(),
             checks,
             flaky: sorted(flaky)
                 .into_iter()
@@ -309,6 +469,7 @@ impl Health {
                 .collect(),
             reused: small(reuses().count()),
             saved,
+            time: Spend::of(all),
         }
     }
 }

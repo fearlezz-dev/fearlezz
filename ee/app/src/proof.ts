@@ -107,7 +107,11 @@ reused: number,
  * The seconds those reuses saved, each at its check's typical time; a check that never
  * ran in these runs saves nothing it can count.
  */
-saved: number, };
+saved: number, 
+/**
+ * How a run spends its time over its CI jobs.
+ */
+time: Spend, };
 
 export type CheckHealth = { 
 /**
@@ -218,6 +222,64 @@ times: number,
  * When it last failed, in seconds since the epoch.
  */
 last: number, };
+
+export type Spend = { 
+/**
+ * How many workflow attempts it times.
+ */
+attempts: number, 
+/**
+ * How long an attempt typically took, from its first opening to its last word.
+ */
+took: number, 
+/**
+ * Each job's lane, those opening first first, the gate of a split proof last.
+ */
+lanes: Array<Lane>, };
+
+export type Lane = { 
+/**
+ * The job: the leg it ran, or its id in the workflow.
+ */
+name: string, 
+/**
+ * Whether it is the gate of a split proof, which runs no check and waits for the legs.
+ */
+gate: boolean, 
+/**
+ * When it opens.
+ */
+opens: number, 
+/**
+ * When it says its last word.
+ */
+ends: number, 
+/**
+ * Each check it ran, the first to start first; a reused pass takes no time and is left out.
+ */
+checks: Array<LaneCheck>, };
+
+export type LaneCheck = { 
+/**
+ * Its name, with its platform when it names one.
+ */
+check: string, 
+/**
+ * When it starts.
+ */
+from: number, 
+/**
+ * How long it runs.
+ */
+seconds: number, 
+/**
+ * In how many attempts it ran.
+ */
+ran: number, 
+/**
+ * In how many of those it failed.
+ */
+failed: number, };
 
 export type Listed = { 
 /**

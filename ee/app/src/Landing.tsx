@@ -7,7 +7,7 @@
 import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { ago } from "./ago";
 import { HowItWorks, MockScreen, Rules } from "./Demos";
-import { Overview } from "./HealthTab";
+import { Overview } from "./Pulse";
 import { Icon, Mark } from "./icons";
 import type { Health } from "./proof";
 import "./landing.css";

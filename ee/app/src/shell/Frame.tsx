@@ -10,8 +10,9 @@ import "../parts/drawing.css";
 import { openPalette } from "./Palette";
 import "./shell.css";
 
-/** The pages the band names: the overview, where Esc leads, and the board. */
-export type Page = "overview" | "board";
+/** The page shown: the overview, where Esc leads, and the board, which the band names, or a
+ * repository's page, which it does not. */
+export type Page = "overview" | "board" | "repository";
 
 /** A key and what it does, for the foot. */
 export type Key = [key: string, does: string];

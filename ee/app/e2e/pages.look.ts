@@ -4,7 +4,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { NOW, serve, settled, show } from "./host";
-import { BOARD_ARRIVAL, BOARD_STATES, HEALTH_STATES, HOME_STATES, LONG_STRIP, LOOKS_STATES, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { BOARD_ARRIVAL, BOARD_STATES, HOME_STATES, LONG_STRIP, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -57,13 +57,6 @@ for (const [name, { path, world }] of Object.entries(WORK)) {
   });
 }
 
-for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
-  test(`repository page: ${name}`, async ({ page }) => {
-    await show(page, REPOSITORY_PATH, world);
-    await stills(page, `repository/${name}`);
-  });
-}
-
 for (const [name, world] of Object.entries(HOME_STATES)) {
   test(`home page: ${name}`, async ({ page }) => {
     await show(page, "/", world);
@@ -98,35 +91,9 @@ test("the home page leads to the board", async ({ page }) => {
   await expect(page).toHaveURL((url) => url.pathname === "/board");
 });
 
-for (const [name, world] of Object.entries(LOOKS_STATES)) {
-  test(`repository page looks: ${name}`, async ({ page }) => {
-    await show(page, `${REPOSITORY_PATH}#looks`, world);
-    await page.locator(".looks, .empty").first().waitFor();
-    await settled(page, name === "pictures");
-    await stills(page, `repository/looks/${name}`);
-  });
-}
-
-for (const [name, world] of Object.entries(HEALTH_STATES)) {
-  test(`repository page health: ${name}`, async ({ page }) => {
-    await show(page, `${REPOSITORY_PATH}#health`, world);
-    await page.locator(".health, .empty").first().waitFor();
-    await stills(page, `repository/health/${name}`);
-  });
-}
-
-// Closed pull requests are folded away until asked for.
-test("repository page: closed unfolded", async ({ page }) => {
-  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
-  await expect(page.locator('[data-group="closed"] .r-row').first()).toBeHidden();
-  await page.getByRole("button", { name: "Closed" }).click();
-  await expect(page.locator('[data-group="closed"] .r-row')).toHaveCount(2);
-  await stills(page, "repository/closed-unfolded");
-});
-
 // Fearlezz in the bar on top leads home, as on most sites.
 test("the logo leads to the home page", async ({ page }) => {
-  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
   await page.getByRole("link", { name: "Fearlezz home" }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/");
 });

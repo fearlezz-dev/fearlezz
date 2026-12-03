@@ -200,6 +200,73 @@ pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
         "aligned with the runs: {health:#}"
     );
 
+    // Each run is a job of its own attempt, timed in one lane named after its job.
+    assert_eq!(health["time"]["attempts"], 2, "{health:#}");
+    assert_eq!(
+        health["time"]["lanes"].as_array().map(Vec::len),
+        Some(1),
+        "{health:#}"
+    );
+    assert_eq!(health["time"]["lanes"][0]["name"], "proof", "{health:#}");
+
+    // A proof split over two legs and a gate: one lane per leg, the gate last, and a check is
+    // in its lane once the host heard it start.
+    let linux = Job::push("owner/health", "feat/split")
+        .at(&commit("e004"), 504)
+        .leg("linux", &["linux", "macos"]);
+    let run = linux.open(&["tests"]);
+    let answer = linux.started(&run.id, "tests");
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let answer = linux.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let macos = linux.on("runner-mac").leg("macos", &["linux", "macos"]);
+    let run = macos.open(&["ios"]);
+    let answer = macos.done(&run.id, &[entry("ios", "failed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let gate = linux.gate(&["linux", "macos"]);
+    let run = gate.open(&[]);
+    let answer = gate.done(
+        &run.id,
+        &[entry("tests", "passed"), entry("ios", "failed")],
+        &[],
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let health = get("/api/v2/health/owner/health", &[("Cookie", &reader)]).json();
+    assert_eq!(
+        health["runs"], 4,
+        "the gate is no run of its own: {health:#}"
+    );
+    assert_eq!(health["time"]["attempts"], 3, "{health:#}");
+    let lanes: Vec<&str> = health["time"]["lanes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l["name"].as_str())
+        .collect();
+    assert_eq!(lanes.last(), Some(&"gate"), "{health:#}");
+    assert!(
+        lanes.contains(&"linux") && lanes.contains(&"macos"),
+        "{health:#}"
+    );
+    let linux = health["time"]["lanes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|l| l["name"] == "linux")
+        .expect("the linux lane");
+    assert_eq!(linux["checks"][0]["check"], "tests", "{health:#}");
+    let macos = health["time"]["lanes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|l| l["name"] == "macos")
+        .expect("the macos lane");
+    assert_eq!(
+        macos["checks"],
+        json!([]),
+        "a check never heard to start has no place in its lane: {health:#}"
+    );
+
     // A private repository's health is as hidden as its pages.
     let stranger = sign_in("stranger-code", "/");
     let answer = get("/api/v2/health/owner/health", &[("Cookie", &stranger)]);
