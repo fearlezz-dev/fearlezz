@@ -1,0 +1,15 @@
+/* A ghost: a section's shape in hidden lines, with its one sentence set over the middle on a
+   patch of sheet. Classes start with `gh-`. */
+
+.gh { position: relative; padding: 4px 0; }
+.gh-shape { position: relative; width: 100%; }
+.gh-bars { height: 150px; }
+/* The page in miniature: five sections, as GhostPage lays them out. */
+.gh-page { height: 404px; }
+.gh-over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 0 8px; pointer-events: none; }
+.gh-fill {
+  pointer-events: auto; margin: 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px;
+  padding: 6px 12px; background: var(--sheet); color: var(--ink); font-size: 14px; font-weight: 700; text-align: center;
+}
+.gh-icon { display: inline-flex; color: var(--soft); }
+.gh-fill.is-pen .gh-icon { color: var(--pen); }

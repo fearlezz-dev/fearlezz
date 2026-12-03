@@ -29,7 +29,10 @@
 .rp-sections { display: grid; gap: 14px; padding: 2px 2px 16px; }
 .rp-section { min-width: 0; scroll-margin-top: 0; }
 .rp-section:focus { outline: none; }
-.rp-two { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+/* Two sheets side by side fill their row together: as tall as each other, whatever is missing. */
+.rp-two { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.rp-two > .rp-sheet { display: flex; flex-direction: column; }
+.rp-two > .rp-sheet > .rp-in { flex: 1; }
 .rp-alone { max-width: 560px; margin: 8vh auto 0; }
 
 .rp-sheet { background: var(--sheet); min-width: 0; }
@@ -40,8 +43,6 @@
 .rp-n { font-family: var(--mono); color: var(--chalk); margin-right: 8px; }
 .rp-sum { color: var(--band-soft); font-size: 12.5px; font-weight: 600; }
 .rp-in { padding: 8px 12px 12px; }
-.rp-empty { flex-wrap: wrap; margin: 4px 0; color: var(--soft); font-weight: 600; display: flex; align-items: center; gap: 8px; }
-.rp-calm { color: var(--ok); }
 .rp-note { margin: 0; }
 .rp-mono { font-family: var(--mono); font-size: 12.5px; color: var(--soft); }
 
@@ -58,6 +59,9 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-end { display: flex; justify-content: flex-end; min-width: 0; }
 .rp-test { font-family: var(--mono); font-size: 13px; }
 .rp-check { grid-template-columns: minmax(0, 1fr) 72px 132px 64px 96px; }
+/* No check names its CI job: the column goes. */
+.rp-jobless .rp-check { grid-template-columns: minmax(0, 1fr) 132px 64px 96px; }
+.rp-jobless .rp-job { display: none; }
 .rp-job { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-median { text-align: right; color: var(--ink); font-weight: 600; }
 .rp-spark { position: relative; display: block; height: 20px; }
@@ -108,6 +112,14 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-axis { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--soft); margin-top: 4px; }
 .rp-axis b { color: var(--ink); }
 
+/* A repository nothing has proven yet: one fresh sheet, the page in hidden lines, and its title
+   block. */
+.rp-fresh { padding: 2px 2px 16px; display: grid; gap: 3px; }
+.rp-fresh-fill { display: flex; justify-content: center; padding: 10px 0 4px; }
+.rp-command { display: inline-flex; align-items: center; gap: 8px; }
+.rp-command code { font: 600 13px var(--mono); padding: 3px 8px; background: var(--sheet2); color: var(--code); overflow-wrap: anywhere; }
+.rp-command .bp-btn { padding: 4px 6px; }
+
 /* 4. The rest of the checks fold behind a break line that unfolds them. */
 .rp-fold { display: block; width: 100%; padding: 8px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .rp-fold:hover .bp-break-label { color: var(--ink); }
@@ -126,4 +138,6 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .rp-detail { display: none; }
   .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }
   .rp-job { display: none; }
+  .rp-jobless .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }
+  .rp-fresh .bp-footer { grid-template-columns: 1fr 1fr; }
 }

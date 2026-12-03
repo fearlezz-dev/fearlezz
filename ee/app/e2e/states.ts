@@ -864,9 +864,16 @@ const quick = (id: string, seconds: number): Health["checks"][number] => ({
   newest: seconds,
   trail: Array.from({ length: 30 }, () => ({ kind: "passed", seconds }) as const),
 });
-const REPOSITORY_HEALTH: Health = { ...LANDING_HEALTH, checks: [...LANDING_HEALTH.checks, quick("actionlint", 2), quick("commits", 1), quick("rules", 1)] };
+const REPOSITORY_HEALTH: Health = {
+  ...LANDING_HEALTH,
+  // Each check names the CI job it ran on, as a split proof's legs do.
+  checks: [...LANDING_HEALTH.checks, quick("actionlint", 2), quick("commits", 1), quick("rules", 1)].map((c) => ({ ...c, platform: c.id === "ee-page-look" ? "looks" : "linux" })),
+};
 
 /** The repository page's states: the still's screen is `repository/<name>`. */
+/** The health of a repository no CI run has ended with its proof in yet. */
+const NO_RUNS: Health = { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0, time: { attempts: 0, took: 0, lanes: [] } };
+
 export const REPOSITORY_STATES: Record<string, World> = {
   works: {
     live: {
@@ -896,8 +903,24 @@ export const REPOSITORY_STATES: Record<string, World> = {
     },
     health: REPOSITORY_HEALTH,
   },
-  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] }, health: { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0, time: { attempts: 0, took: 0, lanes: [] } } },
-  // The host could not answer for its health: those sections say so instead of breaking.
+  // A repository nothing has proven yet: the page is one fresh sheet.
+  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] }, health: NO_RUNS },
+  // Work is open but no CI run ended with its proof yet: sections 2 to 4 are ghosts, said once.
+  "no-runs": {
+    live: {
+      kind: "snapshot",
+      repository: REPOSITORY,
+      main: "main",
+      works: [listed(0, "main", null, { latest: { head: HEAD, source: ci("linux", 1301), state: "running", failed: 0 } }), listed(1, "feat/first-proof", "feat: prove the first change", { latest: { head: HEAD, source: ci("linux", 1302), state: "running", failed: 0 } })],
+    },
+    health: NO_RUNS,
+  },
+  // Runs ended but nothing is open, no test was flaky and no job of those runs was timed.
+  "no-open": {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] },
+    health: { ...REPOSITORY_HEALTH, flaky: [], time: { attempts: 3, took: 470, lanes: [] }, checks: REPOSITORY_HEALTH.checks.map((c) => ({ ...c, platform: null })) },
+  },
+  // The host could not answer for its health: one notice says so, once.
   unloaded: { live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] } },
 };
 

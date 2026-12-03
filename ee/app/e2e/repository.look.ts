@@ -52,10 +52,56 @@ test("the five sections render from what the host stores", async ({ page }) => {
   const checks = page.locator('[data-section="checks"]');
   await expect(checks.locator("[data-check]")).toHaveCount(6);
   await expect(checks.locator('[data-check="ee-page-look"] .rp-spark svg path')).toHaveCount(1);
+  await expect(checks.locator('[data-check="ee-page-look"] .rp-job')).toHaveText("looks");
   await checks.locator("[data-fold]").click();
   await expect(checks.locator("[data-check]")).toHaveCount(8);
-  // 5: releases, which the host does not keep yet.
-  await expect(page.locator('[data-section="releases"] [data-empty]')).toBeVisible();
+  // 5: releases, which the host does not keep yet, as a ghost that says so.
+  await expect(page.locator('[data-section="releases"] [data-empty] [data-fill]')).toHaveText("The host keeps no releases yet.");
+});
+
+/** The sentences the page's ghosts carry, in order. */
+const fills = (page: Page) => page.locator("[data-fill]").allTextContents();
+
+test("an empty section is its ghost, with one sentence", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES["no-open"]!);
+  // Nothing open, no job timed: the shapes they will take, each saying what fills it.
+  await expect(page.locator('[data-section="work"] [data-empty]')).toBeVisible();
+  await expect(page.locator('[data-section="time"] [data-empty]')).toBeVisible();
+  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No test passed only when run again.", "The host keeps no releases yet."]);
+  // No check names its job, so the job column goes.
+  await expect(page.locator(".rp-jobless .rp-job").first()).toBeHidden();
+});
+
+test("one cause is said once, on the first section it empties", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES["no-runs"]!);
+  for (const id of ["time", "health", "checks"]) await expect(page.locator(`[data-section="${id}"] [data-empty]`).first()).toBeVisible();
+  expect(await fills(page)).toEqual(["Fills after the first CI run.", "The host keeps no releases yet."]);
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.unloaded!);
+  await expect(page.locator("[data-retry]")).toHaveCount(1);
+  await expect(page.locator('[data-section="time"] [data-fill]')).toContainText("The health could not be loaded.");
+});
+
+test("two sheets side by side are as tall as each other", async ({ page }) => {
+  for (const world of ["works", "no-runs", "unloaded"]) {
+    await show(page, REPOSITORY_PATH, REPOSITORY_STATES[world]!);
+    const sheets = page.locator('[data-section="health"] > .rp-sheet');
+    await expect(sheets).toHaveCount(2);
+    const [a, b] = await sheets.evaluateAll((s) => s.map((e) => e.getBoundingClientRect()));
+    if (a!.top === b!.top) expect(Math.round(a!.height)).toBe(Math.round(b!.height));
+  }
+});
+
+test("a repository nothing has proven is one fresh sheet", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.empty!);
+  await expect(page.locator("[data-fresh]")).toBeVisible();
+  await expect(page.locator("[data-section]")).toHaveCount(0);
+  await expect(page.locator("[data-jump]")).toHaveCount(1);
+  await expect(page.locator(".bp-shell-keys")).not.toContainText("1 to 5");
+  await expect(page.locator("[data-fresh] [data-fill]")).toContainText("fearlezz setup init --ci host");
+  await expect(page.locator("[data-fresh] .bp-footer")).toContainText("not proven yet");
+  // A key jumps nowhere: there are no sections.
+  await page.keyboard.press("3");
+  await expect(page.locator("[data-fresh]")).toBeVisible();
 });
 
 test("keys 1 to 5 jump to a section", async ({ page }) => {
@@ -105,10 +151,12 @@ for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
   test(`repository page: ${name}`, async ({ page }) => {
     await show(page, REPOSITORY_PATH, world);
     await stills(page, `repository/${name}`);
-    if (name !== "works") return;
+    if (name === "empty") return;
+    // The sections a window shows only after a jump, filled or as ghosts.
     for (const [key, section] of [
       ["3", "health"],
       ["4", "checks"],
+      ["5", "releases"],
     ] as const) {
       await page.keyboard.press(key);
       await stills(page, `repository/${name}/${section}`);

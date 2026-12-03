@@ -11,6 +11,7 @@ import { ago } from "./ago";
 import { passRate } from "./checks";
 import { Sketch } from "./draw/Sketch";
 import { type Rng, box, hatch, ln, seg } from "./draw/pencil";
+import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
@@ -20,6 +21,7 @@ import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { ScaleBar } from "./parts/ScaleBar";
+import { TitleFooter } from "./parts/TitleBlock";
 import type { CheckHealth, Health, LaneCheck, Listed, Listing, RunHealth } from "./proof";
 import {
   ListingFeed,
@@ -87,9 +89,12 @@ export function RepositoryPage(props: { repository: string }) {
   document.title = `${props.repository} · Fearlezz`;
   const name = () => list.state?.repository ?? props.repository;
   const shown = () => status() !== "gone" && !!list.state;
+  // A repository nothing has proven yet: no open work, and no CI run ended with its proof.
+  const fresh = () => !!list.state && openWork(list.state).length === 0 && !health.loading && !health.error && health()?.runs === 0;
+  const sectioned = () => shown() && !fresh();
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
-      if (!shown() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      if (!sectioned() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       const id = sectionOfKey(e.key);
       if (!id) return;
       e.preventDefault();
@@ -114,8 +119,8 @@ export function RepositoryPage(props: { repository: string }) {
     <Frame
       page="repository"
       live={status() === "connecting" ? undefined : status() === "live"}
-      keys={shown() ? [["1 to 5", "jump to a section"]] : []}
-      head={<Head repository={name()} main={list.state && sections(list.state).main} now={now()} jumps={shown()} />}
+      keys={sectioned() ? [["1 to 5", "jump to a section"]] : []}
+      head={<Head repository={name()} main={list.state && sections(list.state).main} now={now()} jumps={sectioned()} />}
     >
       <Switch>
         <Match when={status() === "gone"}>
@@ -125,6 +130,9 @@ export function RepositoryPage(props: { repository: string }) {
             </Sheet>
           </div>
         </Match>
+        <Match when={fresh()}>
+          <Fresh repository={name()} live={status() === "live"} />
+        </Match>
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
@@ -132,25 +140,31 @@ export function RepositoryPage(props: { repository: string }) {
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
               <Section id="time" n={2}>
-                <Healthy health={health} retry={refetch} what="time">
+                <Healthy health={health} retry={refetch} says ghost={(said) => <TimeGhost said={said} />}>
                   {(h) => <Time health={h} />}
                 </Healthy>
               </Section>
               <Section id="health" n={3} wide>
-                <Healthy health={health} retry={refetch} what="health">
+                <Healthy health={health} retry={refetch} ghost={() => <HealthGhost />}>
                   {(h) => <HealthBlock health={h} now={now()} />}
                 </Healthy>
               </Section>
               <Section id="checks" n={4}>
-                <Healthy health={health} retry={refetch} what="checks">
+                <Healthy
+                  health={health}
+                  retry={refetch}
+                  ghost={() => (
+                    <Sheet n={4} title="Checks">
+                      <Ghost shape={<GhostRows rows={4} trend />} />
+                    </Sheet>
+                  )}
+                >
                   {(h) => <Checks health={h} />}
                 </Healthy>
               </Section>
               <Section id="releases" n={5}>
                 <Sheet n={5} title="Releases">
-                  <p class="rp-empty" data-empty>
-                    No releases kept yet. They show here once the host keeps them.
-                  </p>
+                  <Ghost shape={<GhostRows rows={2} />} fill={<Fill icon={<Icon name="commit" />}>The host keeps no releases yet.</Fill>} />
                 </Sheet>
               </Section>
             </div>
@@ -237,48 +251,90 @@ function Sheet(props: { n?: number; title: string; sum?: JSX.Element; children: 
   );
 }
 
-const TITLES: Record<"time" | "health" | "checks", { n: number; title: string }> = {
-  time: { n: 2, title: "How a run spends its time" },
-  health: { n: 3, title: "Health" },
-  checks: { n: 4, title: "Checks" },
-};
-
-/** A section drawn from the repository's health: placeholders while it loads, a word when it
- * could not load or no run has ended with its proof yet. */
+/** A section drawn from the repository's health. Until there is a run to draw, it is its ghost;
+ * the one cause (loading, could not load, no run yet) is said once, on the section that `says`
+ * it, so the ghosts below never repeat it. */
 function Healthy(props: {
   health: { (): Health | undefined; loading: boolean; error: unknown };
   retry: () => void;
-  what: "time" | "health" | "checks";
+  says?: boolean;
+  ghost: (said: JSX.Element | undefined) => JSX.Element;
   children: (h: Health) => JSX.Element;
 }) {
-  const t = () => TITLES[props.what];
+  const said = (fill: JSX.Element) => (props.says ? fill : undefined);
   return (
     <Switch>
-      <Match when={props.health.loading}>
-        <Sheet n={t().n} title={t().title}>
-          <Loader rows={2} label="Loading" />
-        </Sheet>
-      </Match>
+      <Match when={props.health.loading}>{props.ghost(said(<Fill icon={<Icon name="spinner" />}>Loading</Fill>))}</Match>
       {/* A failed resource throws when read, so its error is asked first. */}
       <Match when={props.health.error}>
-        <Sheet n={t().n} title={t().title}>
-          <p class="rp-empty">
-            <Icon name="alert" size={16} /> The health could not be loaded.
-            <Button kind="text" onClick={() => props.retry()} data-retry>
-              Try again
-            </Button>
-          </p>
-        </Sheet>
+        {props.ghost(
+          said(
+            <Fill
+              pen
+              icon={<Icon name="alert" />}
+              action={
+                <Button kind="text" onClick={() => props.retry()} data-retry>
+                  Try again
+                </Button>
+              }
+            >
+              The health could not be loaded.
+            </Fill>,
+          ),
+        )}
       </Match>
-      <Match when={!props.health()?.runs}>
-        <Sheet n={t().n} title={t().title}>
-          <p class="rp-empty" data-empty>
-            No CI run has ended with its proof yet.
-          </p>
-        </Sheet>
-      </Match>
+      <Match when={!props.health()?.runs}>{props.ghost(said(<Fill icon={<Icon name="clock" />}>Fills after the first CI run.</Fill>))}</Match>
       <Match when={props.health()}>{(h) => props.children(h())}</Match>
     </Switch>
+  );
+}
+
+/** A repository nothing has proven yet, as a fresh drawing sheet: the page it will be in
+ * hidden lines, the command that starts it, and its title block. */
+function Fresh(props: { repository: string; live: boolean }) {
+  const LINE = "fearlezz setup init --ci host";
+  const [copied, setCopied] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(LINE);
+      setCopied(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Without the clipboard the line stays on the page to select.
+    }
+  };
+  return (
+    <div class="rp-fresh" data-fresh>
+      <div class="rp-sheet rp-in">
+        <Ghost shape={<GhostPage />} />
+        <div class="rp-fresh-fill">
+          <Fill
+              icon={<Icon name="clock" />}
+              action={
+                <span class="rp-command">
+                  <code>{LINE}</code>
+                  <Button kind="outline" onClick={copy} aria-label={copied() ? "Copied" : "Copy the command"} title="Copy" data-copy>
+                    <Icon name={copied() ? "check" : "copy"} />
+                  </Button>
+                </span>
+              }
+            >
+              Fills after the first CI run.
+            </Fill>
+        </div>
+      </div>
+      <TitleFooter
+        cells={[
+          { label: "repository", value: props.repository },
+          { label: "proof", value: "not proven yet" },
+          { label: "sections", value: "5" },
+          { label: "live", value: props.live ? "yes" : "connecting", ok: props.live },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -298,7 +354,7 @@ function Standing(props: { listed: Listed }) {
 function OpenWork(props: { works: Listed[]; now: number }) {
   return (
     <Sheet n={1} title="Open work" sum={openSummary(props.works)}>
-      <Show when={props.works.length > 0} fallback={<p class="rp-empty" data-empty>Nothing open. A branch shows here once CI proves it.</p>}>
+      <Show when={props.works.length > 0} fallback={<Ghost shape={<GhostRows rows={3} />} fill={<Fill icon={<Icon name="branch" />}>A branch shows here once CI proves it.</Fill>} />}>
         <ol class="rp-rows" aria-label="Open work">
           <For each={props.works}>
             {(w) => (
@@ -328,6 +384,15 @@ const often = (c: { ran: number; failed: number }) => c.failed > 0 && c.failed *
 /** How tall one row of a lane is, in pixels. */
 const ROW = 36;
 
+/** How a run spends its time, before a run timed any job: its lanes in hidden lines. */
+function TimeGhost(props: { said: JSX.Element | undefined }) {
+  return (
+    <Sheet n={2} title="How a run spends its time">
+      <Ghost shape={<GhostLanes />} fill={props.said} />
+    </Sheet>
+  );
+}
+
 function Time(props: { health: Health }) {
   const spend = () => props.health.time;
   // Each check's start and length are medians of their own, so one may end past its lane.
@@ -337,7 +402,7 @@ function Time(props: { health: Health }) {
   const said = () => `${dur(spend().took)}${paced() ? `, ${paced()!.name} sets the pace` : ""}`;
   return (
     <Sheet n={2} title="How a run spends its time" sum={`median of ${spend().attempts} ${spend().attempts === 1 ? "workflow run" : "workflow runs"}`}>
-      <Show when={spend().lanes.length > 0} fallback={<p class="rp-empty" data-empty>No CI job of these runs was timed.</p>}>
+      <Show when={spend().lanes.length > 0} fallback={<Ghost shape={<GhostLanes />} fill={<Fill icon={<Icon name="clock" />}>No CI job of these runs was timed.</Fill>} />}>
         <div class="rp-time">
           <ol class="rp-lanes" aria-label="One lane per CI job">
             <For each={spend().lanes}>
@@ -405,6 +470,20 @@ function Step(props: { check: LaneCheck; row: number; at: (t: number) => string 
 
 // 3. Health, with the flaky tests.
 
+/** Health and the flaky tests before a run ended with its proof: both sheets, in hidden lines. */
+function HealthGhost() {
+  return (
+    <>
+      <Sheet n={3} title="Health">
+        <Ghost shape={<GhostBars />} />
+      </Sheet>
+      <Sheet title="Flaky tests">
+        <Ghost shape={<GhostRows rows={3} />} />
+      </Sheet>
+    </>
+  );
+}
+
 function HealthBlock(props: { health: Health; now: number }) {
   const rate = () => passRate(props.health.history);
   const most = () => failsMost(props.health.checks);
@@ -428,7 +507,7 @@ function HealthBlock(props: { health: Health; now: number }) {
         <FailBars runs={props.health.history} now={props.now} />
       </Sheet>
       <Sheet title="Flaky tests" sum="failed, then passed on a rerun">
-        <Show when={props.health.flaky.length > 0} fallback={<p class="rp-empty rp-calm"><Icon name="check" size={16} /> No test passed only when run again.</p>}>
+        <Show when={props.health.flaky.length > 0} fallback={<Ghost shape={<GhostRows rows={3} />} fill={<Fill icon={<Icon name="check" />}>No test passed only when run again.</Fill>} />}>
           <ol class="rp-rows" aria-label="Flaky tests">
             <For each={props.health.flaky}>
               {(t) => (
@@ -525,7 +604,7 @@ function Checks(props: { health: Health }) {
   };
   return (
     <Sheet n={4} title="Checks" sum={`${all().length} ${all().length === 1 ? "check" : "checks"}, time over ${props.health.runs} runs`}>
-      <ol class="rp-rows" aria-label="Checks, slowest first">
+      <ol class="rp-rows" classList={{ "rp-jobless": all().every((c) => !c.platform) }} aria-label="Checks, slowest first">
         <For each={shown()}>{(c) => <CheckRow check={c} />}</For>
       </ol>
       <Show when={rest().length > 0 && !open()}>
