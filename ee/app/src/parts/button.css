@@ -1,0 +1,36 @@
+/* `is-hover`, `is-press` and `is-focus` pin a state for the gallery's still frames. */
+.bp-btn {
+  position: relative; font: 800 14.5px var(--sans); padding: 8px 16px; border: 0; background: none; color: var(--ink);
+  cursor: pointer; outline: none; transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.bp-btn:focus-visible { outline: none; }
+/* Pressed: it shrinks quickly and eases back slowly, so a quick click never blinks. */
+.bp-btn:active:not(:disabled), .bp-btn.is-press { transform: scale(0.95); transition: transform 0.07s ease-in; }
+.bp-btn kbd { display: inline; min-width: 0; height: auto; margin-left: 8px; padding: 0; border: 0; border-radius: 0; font: 700 11px var(--mono); color: var(--soft); }
+.bp-btn-filled { color: var(--on-ink); }
+.bp-btn-filled kbd { color: var(--on-ink); opacity: 0.7; }
+.bp-btn .fill { opacity: 0.32; }
+.bp-btn-filled .fill { opacity: 0.22; }
+/* Hover shades it in stroke by stroke and lets go quickly. */
+.bp-btn .fill path.d { transition: stroke-dashoffset 0.14s ease-in; }
+.bp-btn:hover:not(:disabled) .fill path.d, .bp-btn.is-hover .fill path.d, .bp-btn:active:not(:disabled) .fill path.d, .bp-btn.is-press .fill path.d {
+  stroke-dashoffset: 0; transition: stroke-dashoffset 0.12s ease-out calc(var(--i) * 11ms);
+}
+/* Pressed: the shading turns solid, in 70ms, out 300ms. */
+.bp-btn .press { opacity: 0; transition: opacity 0.3s ease-out; }
+.bp-btn:active:not(:disabled) .press, .bp-btn.is-press .press { opacity: 1; transition: opacity 0.07s ease-in; }
+/* A text button's underline draws in on hover and thickens when pressed. */
+.bp-btn .u path.d { transition: stroke-dashoffset 0.14s ease-in; }
+.bp-btn-text:hover:not(:disabled) .u path.d, .bp-btn-text.is-hover .u path.d, .bp-btn-text:active:not(:disabled) .u path.d, .bp-btn-text.is-press .u path.d {
+  stroke-dashoffset: 0; transition: stroke-dashoffset 0.22s ease-out;
+}
+.bp-btn-text .u2 { opacity: 0; transition: opacity 0.3s; }
+.bp-btn-text:active:not(:disabled) .u2, .bp-btn-text.is-press .u2 { opacity: 1; transition: opacity 0.07s; }
+/* Focus from the keyboard: a chalk pencil box. */
+.bp-btn .focus { opacity: 0; }
+.bp-btn:focus-visible .focus, .bp-btn.is-focus .focus { opacity: 1; }
+.bp-btn:disabled { cursor: default; color: var(--soft); opacity: 1; }
+.bp-btn:disabled kbd { opacity: 1; color: var(--soft); }
+@media (prefers-reduced-motion: reduce) {
+  .bp-btn:active:not(:disabled), .bp-btn.is-press { transform: none; }
+}

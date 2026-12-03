@@ -1,0 +1,328 @@
+# docs/drive/host-foundations/record.yaml: the working state of the proof host's redesign.
+goal: >
+  A much more fundamental redesign of how the hosted part works, not necessarily from the ground
+  up but pretty much: a hundred times more resilient, much faster for the end user, GitHub
+  comments and checks updated on time, and room for what comes next (notifications, metrics such
+  as how long things take and speeds per step, keeping more track of things), designed from where
+  the project should go, not only from what exists now.
+
+pieces:
+  - id: vision
+    status: figuring-out
+    open: Which future capabilities the host must be designed for, and in what order.
+    tries: []
+  - id: core-model
+    status: figuring-out
+    open: >
+      How the host knows the world: stored facts kept correct by background reconciliation
+      (webhooks as hints), an event history it can derive views and metrics from, and an outbox
+      for everything it tells GitHub and people.
+    tries: []
+  - id: structure-of-work
+    status: figuring-out
+    open: >
+      How the host structures what agents work on when it is not flat: its shape (one recursive
+      concept with links, or fixed levels) and how the structure is captured (inferred from
+      signals, declared, or both).
+    tries:
+      - id: flat-unit
+        what: One flat main unit (a work per branch, an agent session, or CI and PRs only).
+        taught: None captures spawned from, depends on, grouped toward one thing, or levels.
+        state: dropped
+        why: The developer said agent work is inherently not flat.
+      - id: field-research
+        what: Read the 338 Opus era threads to see how work really flows.
+        taught: >
+          Seven shapes recur: a coordinator fanning out lanes, chains of follow up threads,
+          PR stacks, one long chat holding many things over weeks, twin or duplicate briefs,
+          recurring scheduled work, and many small threads on one shared substrate (the nix
+          config). Project labels mislead; lineage groups work better. The most common end is
+          "ready to merge, not merged"; stalls are mostly on the person (merge, approval, a look,
+          sudo or a hand step, a secret or org setting), then CI (about an hour), GitHub limits,
+          broken tools, upstream maintainers. "Committed but not applied or deployed" recurs.
+          About half the threads have no PR. The person keeps asking for status across threads
+          and forwarding answers between them; an hourly digest ("N need you, M working, K done")
+          was the nearest thing to an overview.
+        state: working
+        evidence:
+          - /tmp/claude-scratch/field/result-00.md to result-05.md (one line per thread, patterns)
+      - id: four-concepts
+        what: >
+          Effort (nests, links across projects: part of, spawned from, continues, depends on,
+          same cause as, duplicate of), Session (one agent chat on one machine, live state),
+          Attachment (branches, PRs, CI proofs, pictures, deploys, releases, schedules, issues),
+          Event (every fact with time and source; status, waits on, timings derived). Waits on
+          (who or what, since when) rolls up the tree; done means landed (working, proven,
+          merged, applied or deployed or released).
+        state: dropped
+        why: Fused with Fable's counsel (fused-model).
+      - id: fused-model
+        what: >
+          Goal (what a person wants and what done means; nests, so the tree across all
+          projects is a main view), Wait (its own thing: on whom or what, since when, the exact
+          ask, how it closes, closing by itself when seen; the inbox is the other main view),
+          three links (part of, came from, waits on; same cause and duplicate become a person's
+          merge or regroup), three kinds of done (change landed, answer accepted, standing
+          healthy), Attachment only an external object the host can read again, agent Session
+          linked to goals by evidence (branch, cwd, parent id), three kinds of fact (seen, told,
+          person; told never closes a wait or says proven, ready or landed), local first
+          (journal then sync).
+        state: trying
+        evidence:
+          - Fable counsel, this thread, 2026-12-01
+          - >
+            Inference experiment (docs/drive/host-foundations/inference-experiment.md): spawn links found at 80%
+            recall from the launch sender (99% of agent launched threads), but part of versus came
+            from only 56% right; caused by, waits on and most refers to need telling; person
+            started follow ups are invisible. So: inference gives the skeleton, agents must state
+            the kind at launch and the lateral links, people fix the rest.
+          - >
+            Signal inventory (docs/drive/host-foundations/agent-signals.md): global hooks exist for
+            Claude Code, Codex, Antigravity, Cursor; hooks must write session state (MCP cannot
+            tell its caller); waits on the person from Claude Notification, T3 pending counts,
+            otherwise Stop; branch read from git in the hook.
+          - git 4e7f263 removed CLI goals and claims as proof; here goals only label tracking
+          - /tmp/claude-scratch/field/cat2.tsv (catalog)
+  - id: platform
+    status: figuring-out
+    open: Whether Workers, D1, Durable Objects (plus Queues or Workflows) carry the new model.
+    tries:
+      - id: do-sqlite-from-rust
+        what: Durable Object SQLite, alarms, Queues and Workflows from workers-rs 0.9.0.
+        taught: >
+          The stores can be Rust: SQLite, alarms and Queues work; transactionSync needs a tiny
+          binding; Workflows need externs plus a JS class (wait for upstream). A failed alarm
+          keeps its writes and stops after 6 retries, so handlers re arm first and are safe to
+          run twice, with the cron watchdog behind them.
+        state: working
+        evidence:
+          - docs/drive/host-foundations/do-sqlite-spike.md
+  - id: migration-path
+    status: figuring-out
+    open: How to get from today's host to the new one without breaking live repositories.
+    tries: []
+  - id: visual-style
+    status: figuring-out
+    open: >
+      Building the style into ee/app, after slice 4 (PRs 125 to 127) merges. Dark and light (the
+      whiteprint) are settled (docs/drive/host-foundations/visual-style.md). The developer also
+      wants some screens overhauled: layout, organization, interaction, tools for the person,
+      keyboard use and other UX.
+    tries:
+      - id: glass-and-glow
+        what: Today's look, indigo glow clouds and glass panels.
+        state: dropped
+        why: The developer called it AI slop.
+      - id: pass-lanes-desk
+        what: Layouts first (tickets on a rail, lanes through time, inbox cards).
+        state: dropped
+        why: The developer wanted the style settled before the layout.
+      - id: six-styles
+        what: Signage, soft clay, blueprint, workshop, night glass, beside today.
+        taught: Soft clay, blueprint and night glass appealed; each needs light and dark.
+        state: dropped
+      - id: light-table-drafting-soft
+        what: Light table (grease pencil), drafting table, soft signal.
+        taught: Light table colours were awful but its hand drawn rings were liked; drafting table had the most promise.
+        state: dropped
+      - id: green-mat-orange-template
+        what: Drafting table on a green cutting mat, orange template menu, acrylic 3D buttons.
+        state: dropped
+        why: Worst colours, away from the blueprint feel, 3D buttons disliked.
+      - id: blueprint-hand-drawn
+        what: >
+          Dark blueprint with hand drawn pencil marks, chosen part by part over rounds 4 to 9
+          (cards, marks, buttons, menu, loading, drawing conventions).
+        state: working
+        evidence:
+          - docs/drive/host-foundations/visual-style.md
+          - /tmp/fearlezz-overhaul/round7.html, round8.html, round9.html (mockups)
+
+decided:
+  - id: urgent-fixes-apart
+    what: >
+      The urgent four (gate passing an unrun check, dropped GitHub publish, open redirect, floor
+      missing a findings level) go in one PR by a background agent, apart from the redesign.
+  - id: not-a-patch
+    what: >
+      A patch will not be enough; the host needs a much more fundamental redesign of how it
+      works and functions.
+  - id: work-off-request-path
+    what: >
+      Work such as asking GitHub should not happen on page load; it should happen periodically
+      in the background, and Fearlezz should save that data and make sure it is correct.
+
+  - id: design-for-everything
+    what: >
+      All of notifications, timings and trends, manual control and many teams, and even what the
+      four layers open up: originally a prototype, the host now graduates to incubating, because
+      it is actually very useful.
+  - id: dream-bigger
+    what: >
+      The goal is to make proving stuff for agents and verifying what they are doing a hundred
+      times easier, and incredibly nice to work with. Not just CI: maybe a status view of what
+      agents are working on in general, which things are running. The end goal is to make
+      working with agents a whole lot better. Ask what agents really need and what humans
+      really enjoy being able to see.
+  - id: four-layers-good
+    what: The four layers (observe, remember, act, show) are very good; dream bigger on top.
+
+  - id: long-horizon-overview
+    what: >
+      T3 Code is still the place where we prompt stuff. Agent tools show the agent's chat and
+      what it is doing; what is generally missing is a much longer term overview: what are all my
+      agents working on, what are they stuck on, do I need to help them out.
+  - id: not-flat
+    what: >
+      The main unit is not one branch: one chat often holds several branches; things spawn from
+      other things, depend on other things, or are grouped so that pieces together contribute to
+      one thing (several branches, one branch with several things, several agents on one
+      overarching thing). There are levels. The way agents work is inherently not flat, so a
+      flat unit (branch, session, PR) does not capture what is truly important.
+
+  - id: nesting-shape-pending-field-research
+    what: >
+      Nesting with links, yes, but first do field research: look at the threads made since the
+      switch to Opus to see how work actually happens, as a realistic workflow (the developer
+      works in a pretty average way).
+  - id: capture-mix
+    what: >
+      A mix of explicit by the agent plus inferred. The basis is inferred; agents also direct
+      things themselves, periodically saying what they are doing now, where they are stuck, and
+      adding context, which gives a much nicer lineage. Signals from agent tools count as
+      inferred when they are easy to get. The mix gives the richest data, molded into something
+      that shows the end user whether everything is going right.
+
+  - id: track-all-agent-work
+    what: >
+      The host tracks all agent work: every agent session, with a repository or not; proof
+      attaches where it exists.
+  - id: urgent-fixes-pr
+    what: The urgent four are PR #122 (https://github.com/fearlezz-dev/fearlezz/pull/122).
+
+  - id: sessions-send-status-and-say
+    what: >
+      Sessions send status and what agents say: titles, state, waits on, links, timings, and
+      the notes agents write with fearlezz say. No prompts, no code, no transcripts.
+  - id: cross-project-lineage
+    what: >
+      Something can spawn in a different project or repository, because something in place A
+      needed something in place B. The unit's links must cross projects and repositories.
+  - id: counsel-fable
+    what: Ask Fable for its opinion and counsel on the design along the way.
+
+  - id: fuse-models
+    what: >
+      A mix of both: fuse them together and pick out the best parts of each. The tree is still
+      very useful: with so much running in so many projects at the same time it becomes very
+      difficult to keep track of everything. Keep that spirit. Ask when unsure which parts are
+      the best.
+  - id: unit-name
+    what: >
+      Liked Effort more than purely Goal; then picked Effort (Fable's pick too) for the core
+      unit.
+  - id: links-complete
+    what: For the links, make the groups good and complete (not cut down to three).
+  - id: eight-links
+    what: >
+      Take the 8 links in 5 groups: structure (part of), lineage (came from, replaces), order
+      (waits on, stacked on), cause (caused by), context (shares ground with, refers to).
+  - id: history-decays
+    what: >
+      Slowly reduce history. Anything current keeps its full history; what was done keeps the
+      full history for a period (maybe 14 or 30 days), then scales down to a change log or lower
+      quality. Keep the important bits much longer, and reduce again over a much longer time.
+      Things decay differently: some are useful for years, some only now, some in the recent
+      past, so degrade each over time by what is useful.
+
+  - id: zoom-levels
+    what: >
+      A variation of all three layouts, because they answer different questions: the inbox up
+      front (what do I need to do now), everything like the board (what is currently
+      happening), the timeline (what happened in the past couple of days), and possibly one
+      more zoomed out further (what happened over a longer time). It is zooming in from right
+      now, to currently, to the recent past.
+
+  - id: tracking-outside-cli
+    what: >
+      Maybe not in the CLI: the CLI is meant for proving, not for monitoring and overall
+      things, and it is installed per project, not globally. Instead maybe an MCP or similar
+      that installs into Claude Code, Codex, Antigravity and others and lets agents do things.
+      Tracking exists only with the host, while Fearlezz's basics are useful without it. They
+      live in different paths with different life cycles, so optimize each for its own job.
+      Keep this in the back of our minds.
+
+  - id: architecture
+    what: >
+      Adopt Fable's architecture (docs/drive/host-foundations/architecture.md): a Durable Object
+      store per repository (GitHub mirror, proofs, review, outbox) and per account (efforts,
+      links, waits, sessions, inbox), D1 shrunk to a directory, a globally installed companion
+      (hooks, MCP, sync), a free fearlezz-track model crate.
+  - id: send-everything
+    what: >
+      Send everything. Act as the coordinator and parallelize where possible.
+  - id: sessions-private
+    what: >
+      Sessions are private by default: they live in the person's own space and an organization
+      sees one only when it is attached to a shared effort.
+  - id: titles-personal-only
+    what: >
+      Chat titles are sent only to the person's own space; an organization sees the effort's
+      title instead.
+  - id: closed-works-seven-days
+    what: >
+      A closed work is re-read from GitHub daily for 7 days after it closed, then stops; a
+      webhook wakes it again.
+
+open:
+  - id: decay-defaults
+    ask: >
+      Proposed, not yet confirmed: Recent lasts 30 days; a finished child fades from its own
+      close date; the host suggests replaces and caused by and a person confirms. Five tiers
+      (live, recent, log to 1 year, archive 1 to 3 years, core forever) per Fable's table.
+
+evidence:
+  - review: /tmp/claude-scratch/review/merged.yaml (82 findings, 10 reviewers, at c3eaa27)
+  - precedent: >
+      GitHub never redelivers on its own (3 day deliveries window, not a complete ledger per the
+      October 2026 availability report); webhooks are hints, re-read the object; a periodic sweep
+      as the safety net; installation tokens live an hour; 900 points a minute and 80 writes a
+      minute secondary limits; Workflows GA with per step retries and sleeps; Queues at least
+      once with a dead letter queue; DO alarms retry only 6 times on their own; flaky means
+      pass and fail on one commit (BuildPulse, Datadog).
+
+slices:
+  - id: s0-urgent-four
+    tests: [PR 122]
+    status: done (PR 122, merged c038820)
+  - id: s1-2-outbox-and-reconcile
+    tests: [a failed publish stays owed until GitHub confirms, each dropped webhook kind still ends the review, the four cron loops are gone]
+    status: done (PR 124, merged 012f446)
+  - id: s3-fast-pages
+    tests: [no GitHub call on a page load, listings show the stored review's standing, bounded queries]
+    status: done (PR 123, merged f24c52d)
+  - id: spike-do-sqlite
+    tests: [throwaway; DO SQLite and alarms from workers-rs, Workflows and Queues bindings]
+    status: done
+  - id: s4-track-companion-space
+    tests: [signals keep no prompt or path, a resend is kept once, the board derives standings and quiet by time, only the person reads their space]
+    status: building (model PR 125; companion and space board stacked on it)
+  - id: s5-waits-inbox-tree
+    tests: []
+    status: todo
+  - id: s6-repo-store
+    tests: []
+    status: todo
+  - id: s7-decay-timings-zooms
+    tests: []
+    status: todo
+  - id: s8-notifications-teams
+    tests: []
+    status: todo
+
+next: >
+  Wave 1 merged. Follow ups noted, not started: a stale listing can overwrite a newer one
+  (repository::store racing the schedule), the installation listing could move to wait_until,
+  the blocked reason is stored but no page shows it, no test hits a 403 or 404 write, the work
+  page films still record differently run to run. Next: plan slice 4 (fearlezz-track,
+  companion v0 hooks, Space store, board) in Rust; ask decay-defaults before slice 7.

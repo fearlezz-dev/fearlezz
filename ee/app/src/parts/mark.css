@@ -1,0 +1,5 @@
+/* Snug to the words, with room before what follows. */
+.bp-mark { position: relative; display: inline-block; font-size: 13.5px; font-weight: 800; white-space: nowrap; padding: 2px 5px; }
+.bp-mark-quiet { color: var(--soft); }
+.bp-mark-normal { color: var(--pen); }
+.bp-mark-strong { color: var(--on-pen); }

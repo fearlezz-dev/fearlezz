@@ -9,7 +9,13 @@
    failed or needs change. Everything else is ink and grey, so colour always means something.
    Atkinson Hyperlegible is made for reading with low vision; its mono sets commands, commits
    and check ids. Motion shows what changed (a check that settles, a run that fills, a panel
-   that opens) and never runs for its own sake; reduced motion turns it off. */
+   that opens) and never runs for its own sake; reduced motion turns it off.
+
+   The pages move to the drawing style (docs/drive/host-foundations/visual-style.md) one at a
+   time: a blueprint in dark, a whiteprint in light, its parts in src/parts. Until a page moves
+   it keeps every value here; the drawing's tokens sit on .bp-drawing (src/parts/drawing.css),
+   which a page puts on its root when it moves. The glass and aurora tokens go once no page
+   uses them. */
 @import "@fontsource-variable/atkinson-hyperlegible-next";
 @import "@fontsource-variable/atkinson-hyperlegible-mono";
 

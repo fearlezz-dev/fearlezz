@@ -1,0 +1,53 @@
+/* The drawing a page is on: the page colour with a 20px grid. The grid never shows behind
+   text: text sits on a sheet or the band.
+
+   Its tokens live on .bp-drawing, not on :root, so a page keeps the glass look of page.css
+   until it moves to the drawing by putting .bp-drawing on its root. Inside, page, ink and ok
+   carry the drawing's values; the parts read only tokens set here or shared with page.css. */
+.bp-drawing {
+  /* The whiteprint: blue ink on white sheets on a pale blue page. */
+  --page: #eef3fa;
+  --ink: #12357a;
+  --ok: #137a4b;
+  --grid: rgb(18 53 122 / 0.07);
+  --band: #dce6f4;
+  --band-ink: #12357a;
+  --band-soft: #4d689e;
+  --sheet: #ffffff;
+  --sheet2: #f1f5fb;
+  --soft: #4d689e;
+  --pen: #d11f68;
+  --on-pen: #ffffff;
+  --chalk: #c98a00;
+  --code: #9a5b00;
+  --on-ink: #ffffff;
+  --hatch: rgb(18 53 122 / 0.13);
+}
+@media (prefers-color-scheme: dark) {
+  .bp-drawing {
+    /* The blueprint: white ink on blue sheets on a navy page. */
+    --page: #0a2347;
+    --ink: #f2f7ff;
+    --ok: #7de3b1;
+    --grid: rgb(170 205 255 / 0.055);
+    --band: #051530;
+    --band-ink: #f2f7ff;
+    --band-soft: #a9c4e8;
+    --sheet: #10305c;
+    --sheet2: #163a6b;
+    --soft: #a9c4e8;
+    --pen: #ff8cbe;
+    --on-pen: #2a0717;
+    --chalk: #ffe27a;
+    --code: #ffe27a;
+    --on-ink: #0a2347;
+    --hatch: rgb(170 205 255 / 0.14);
+  }
+}
+.bp-drawing {
+  color: var(--ink);
+  background-color: var(--page);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.bp-drawing code { font-family: var(--mono); color: var(--code); font-weight: 600; }

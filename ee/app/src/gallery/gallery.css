@@ -1,0 +1,48 @@
+/* The style gallery's own layout; the parts style themselves. */
+.g-page { min-height: 100vh; padding: 0 0 32px; }
+.g-board { max-width: 760px; margin: 0 auto 8px; }
+.g-board-in { padding: 18px 18px 0; display: grid; gap: 12px; }
+.g-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }
+.g-headline { font-size: 30px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.05; margin-bottom: 8px; padding: 2px 6px; background: var(--page); }
+.g-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 18px; padding: 9px 10px; font-size: 15px; }
+.g-row-title { font-weight: 700; line-height: 1.25; min-width: 0; }
+.g-row-title small { display: block; font: 400 12px var(--mono); color: var(--soft); overflow-wrap: anywhere; }
+.g-when { font-size: 13px; color: var(--soft); white-space: nowrap; }
+.g-plain { font-size: 13.5px; font-weight: 800; padding: 2px 5px; }
+.g-ask { margin: 0 0 12px; font-size: 15px; }
+.g-keys { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.g-fold { padding: 4px 10px 2px; }
+
+.g-parts { max-width: 1160px; margin: 24px auto 0; padding: 0 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 28px 18px; align-items: start; }
+.g-part { display: grid; gap: 10px; min-width: 0; }
+.g-part.wide { grid-column: 1 / -1; }
+/* A part's name on the band, since the grid never shows behind text. */
+.g-label { justify-self: start; font-size: 13px; font-weight: 800; color: var(--band-ink); background: var(--band); padding: 4px 10px; }
+.g-sheet { background: var(--sheet); padding: 14px 14px; }
+.g-text { padding: 0 10px 8px; font-size: 14px; }
+.g-stack { display: grid; gap: 16px; }
+.g-split { display: flex; align-items: center; justify-content: space-around; gap: 24px; flex-wrap: wrap; }
+.g-checks { display: flex; flex-direction: column; gap: 9px; }
+
+.g-buttons { display: grid; gap: 18px; }
+.g-button-kind h3 { font-size: 12.5px; font-weight: 700; color: var(--soft); margin-bottom: 8px; }
+.g-states { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 16px 8px; }
+.g-state { display: grid; justify-items: start; gap: 8px; }
+.g-state > span { font-size: 12px; font-weight: 700; color: var(--soft); }
+.g-menus { display: grid; gap: 10px; }
+
+.g-revisions { display: grid; gap: 12px; }
+.g-tris { justify-self: start; display: flex; gap: 10px; background: var(--sheet); padding: 8px 12px; }
+
+.g-plate { background: var(--sheet2); padding: 18px; }
+.g-picture { position: relative; aspect-ratio: 16 / 10; background: var(--sheet); display: grid; align-content: start; gap: 10px; padding: 0 0 16px; }
+.g-picture > span { display: block; background: var(--hatch); margin: 0 8%; height: 10px; }
+.g-picture .g-picture-bar { margin: 0; height: 22px; background: var(--band); }
+.g-picture .g-picture-field { height: 26px; width: 40%; margin-top: 12px; }
+.g-picture .g-picture-button { height: 22px; width: 18%; background: var(--soft); opacity: 0.6; }
+.g-picture .bp-change { margin: 0; background: none; height: auto; }
+
+@media (max-width: 600px) {
+  .g-parts { grid-template-columns: minmax(0, 1fr); }
+  .g-headline { font-size: 26px; }
+}
