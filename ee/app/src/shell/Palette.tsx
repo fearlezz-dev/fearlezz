@@ -29,14 +29,21 @@ export function typing(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("input, textarea, select, [contenteditable]") !== null;
 }
 
-/** Whether something covers the page that Esc closes first: a dialog, or the browser's full screen. */
+/** Whether something holds the page that Esc must not leave: a dialog or the browser's full
+ * screen, which Esc closes first, or words a person wrote and has not sent yet. */
 function covered(): boolean {
-  return open() || document.fullscreenElement !== null || document.querySelector('dialog[open], [role="dialog"]:not([hidden])') !== null;
+  const unsent = [...document.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
+  return open() || unsent || document.fullscreenElement !== null || document.querySelector('dialog[open], [role="dialog"]:not([hidden])') !== null;
 }
 
 /** What a person signed in may jump to, read once on the first open. */
 let home: Promise<Home | undefined> | undefined;
-const homeOnce = () => (home ??= homeOf().then((h) => (h.kind === "home" ? h.home : undefined)));
+const homeOnce = () =>
+  (home ??= homeOf().then((h) => {
+    // A failed answer is asked again on the next open.
+    if (h.kind === "failed") home = undefined;
+    return h.kind === "home" ? h.home : undefined;
+  }));
 
 const KINDS: Record<Kind, string> = { page: "Page", work: "Work", repository: "Repository", command: "Command" };
 
@@ -122,7 +129,15 @@ function Palette(props: { onClose: () => void }) {
     e.preventDefault();
   };
   return (
-    <div class="bp-drawing bp-palette-back" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div
+      class="bp-drawing bp-palette-back"
+      onKeyDown={keys}
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) close();
+        // The field keeps the focus, so the keys keep working after a click anywhere in it.
+        else if (e.target !== input) e.preventDefault();
+      }}
+    >
       <div class="bp-palette" role="dialog" aria-modal="true" aria-label="Jump or run">
         <Sketch seed="palette" pad={10} draw={({ w, h }, r) => [{ strokes: [{ d: box(r, 0, 0, w, h, 7, 1.4), width: 1.5, color: "var(--soft)" }] }]} />
         <label class="bp-palette-ask">
@@ -139,7 +154,6 @@ function Palette(props: { onClose: () => void }) {
             spellcheck={false}
             value={query()}
             onInput={(e) => setQuery(e.currentTarget.value)}
-            onKeyDown={keys}
           />
         </label>
         <ul ref={list} class="bp-palette-list" id={`${id}-list`} role="listbox" aria-label="Jumps and commands">

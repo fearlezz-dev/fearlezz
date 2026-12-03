@@ -4,7 +4,7 @@
 // has stood there and how many turns it took, and leads to the work it is on. The board sits in
 // the shell: its sessions are the sidebar, which j and k move through and Enter opens.
 
-import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { ago } from "./ago";
 import { type Status, connect } from "./live";
 import { Card, type CardLevel } from "./parts/Card";
@@ -42,11 +42,13 @@ export function BoardPage() {
     clearInterval(tick);
   });
   document.title = "Board · Fearlezz";
-  const groups = () => grouped(board()?.sessions ?? [], startOfDay(now()), now());
+  const groups = createMemo(() => grouped(board()?.sessions ?? [], startOfDay(now()), now()));
   const count = (kind: GroupKind) => groups().find((g) => g.kind === kind)?.sessions.length ?? 0;
-  // Every row in the order the groups show them: the sidebar's items.
-  const rows = () => groups().flatMap((g) => g.sessions);
-  const placeOf = (s: Shown) => rows().findIndex((r) => keyOf(r) === keyOf(s));
+  // Every row in the order the groups show them: the sidebar's items, by their keys.
+  const rows = createMemo(() => groups().flatMap((g) => g.sessions));
+  const keys = createMemo(() => rows().map(keyOf));
+  const places = createMemo(() => new Map(keys().map((k, i) => [k, i])));
+  const placeOf = (s: Shown) => places().get(keyOf(s)) ?? -1;
   const shown = () => status() !== "gone" && (board()?.sessions.length ?? 0) > 0;
   return (
     <Frame
@@ -73,7 +75,7 @@ export function BoardPage() {
           {(b) => (
             <Sidebar
               label="Agent sessions"
-              length={rows().length}
+              keys={keys()}
               onOpen={(at) => {
                 const work = rows()[at]?.work;
                 if (work) location.assign(work);
@@ -187,6 +189,7 @@ function Row(props: {
       classList={{ "b-fresh": fresh() }}
       id={`session-${keyOf(s())}`}
       data-item={props.at}
+      tabindex="-1"
       data-current={props.current ? "" : undefined}
       aria-current={props.current ? "true" : undefined}
       data-session={s().key.id}
@@ -224,7 +227,9 @@ function Row(props: {
                     // The sidebar moves to it and keeps it in view; the page never jumps.
                     e.preventDefault();
                     e.stopPropagation();
-                    props.onSelect(props.placeOf(p()));
+                    // A parent that ended before today is not on the board.
+                    const at = props.placeOf(p());
+                    if (at >= 0) props.onSelect(at);
                   }}
                 >
                   Subagent of {agentName(p().key.agent)} on {p().place.repository ?? p().place.folder ?? "its session"}

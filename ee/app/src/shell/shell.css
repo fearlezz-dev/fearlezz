@@ -13,13 +13,13 @@ body:has(.bp-shell)::before { display: none; }
 .bp-shell-main:not(:has(.bp-shell-head)) { grid-template-rows: minmax(0, 1fr); }
 .bp-shell-head { min-width: 0; }
 .bp-shell-body { min-height: 0; display: flex; gap: 16px; }
-.bp-shell-content { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.bp-shell-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
 /* A sidebar beside the page's main region, or the whole width when it is alone. */
 .bp-side { flex: 0 0 360px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
 .bp-side:last-child, .bp-side:has(+ .bp-shell-content:empty) { flex: 1; }
 .bp-shell-content:empty { display: none; }
-.bp-side:focus { outline: none; }
+.bp-side:focus, .bp-side [data-item]:focus { outline: none; }
 
 /* The keys the page answers, on the band colour along its foot. */
 .bp-shell-keys {

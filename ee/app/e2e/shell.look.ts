@@ -3,8 +3,8 @@
 // and Esc back to the overview. Stills are `shell/<state>/<theme>`; the project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { serve, settled, show } from "./host";
-import { BOARD_MANY, BOARD_STATES, HOME_STATES, REPOSITORY, WORK, WORK_PATH } from "./states";
+import { NOW, serve, settled, show } from "./host";
+import { BOARD_ARRIVAL, BOARD_MANY, BOARD_STATES, HOME_STATES, REPOSITORY, WORK, WORK_PATH } from "./states";
 
 /** The board with a person signed in, so the palette also offers their works and repositories. */
 const BOARD = { ...BOARD_STATES.mixed!, ...HOME_STATES.waits! };
@@ -156,4 +156,33 @@ test("shell: a long sidebar moved to its end", async ({ page }) => {
     await drawn(page);
     await expect(page).toHaveScreenshot(["shell", "sidebar-end", `${theme}.png`]);
   }
+});
+
+test("the current row stays on its session when another joins above it", async ({ page }) => {
+  const socket = await serve(page, BOARD_STATES.mixed!);
+  await page.goto("/board");
+  await settled(page, false);
+  await page.keyboard.press("j");
+  const before = await placed(page);
+  socket.send({ kind: "sessions", now: NOW * 1000, sessions: [BOARD_ARRIVAL] });
+  await expect(page.locator('[data-session="arrives"]')).toBeVisible();
+  expect((await placed(page)).item).toBe(before.item);
+});
+
+test("Esc never leaves words a person has not sent", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  await page.keyboard.press("n");
+  await page.locator("[data-compose] textarea").fill("The button is cut off");
+  await page.locator("body").click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL((url) => url.pathname === WORK_PATH);
+});
+
+test("the palette keeps its keys after a click inside it", async ({ page }) => {
+  await show(page, "/board", BOARD);
+  await page.keyboard.press("/");
+  await page.keyboard.type("zzz");
+  await palette(page).getByText("Nothing matches").click();
+  await page.keyboard.press("Escape");
+  await expect(palette(page)).toBeHidden();
 });
