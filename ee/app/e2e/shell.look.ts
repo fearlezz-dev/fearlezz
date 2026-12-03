@@ -221,9 +221,12 @@ test("an empty board says so in the middle of the page", async ({ page }) => {
   await show(page, "/board", BOARD_STATES.empty!);
   const middle = await page.evaluate(() => {
     const area = document.querySelector(".bp-shell-body")!.getBoundingClientRect();
-    const said = document.querySelector("[data-empty] .bp-card")!.getBoundingClientRect();
-    return { across: said.left + said.width / 2 - (area.left + area.width / 2), down: said.top + said.height / 2 - (area.top + area.height / 2) };
+    const said = document.querySelector("[data-empty] > .bp-card")!.getBoundingClientRect();
+    const title = document.querySelector("[data-empty] > h1")!.getBoundingClientRect();
+    const top = title.top;
+    const bottom = said.bottom;
+    return { across: said.left + said.width / 2 - (area.left + area.width / 2), down: (top + bottom) / 2 - (area.top + area.height / 2) };
   });
   expect(Math.abs(middle.across)).toBeLessThan(4);
-  expect(Math.abs(middle.down)).toBeLessThan(60);
+  expect(Math.abs(middle.down)).toBeLessThan(4);
 });

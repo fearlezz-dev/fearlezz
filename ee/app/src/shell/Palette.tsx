@@ -121,11 +121,20 @@ function Palette(props: { onClose: () => void }) {
   onMount(() => input.focus());
   // How far the sheet is pulled down by its handle, and where the pull started.
   const [drag, setDrag] = createSignal(0);
-  const [from, setFrom] = createSignal<number>();
-  const letGo = () => {
+  // The pull follows the one finger that started it.
+  const [from, setFrom] = createSignal<{ y: number; pointer: number }>();
+  const mine = (e: PointerEvent) => from()?.pointer === e.pointerId;
+  const letGo = (e: PointerEvent) => {
+    if (!mine(e)) return;
     setFrom(undefined);
     if (drag() > SWIPE) close();
     else setDrag(0);
+  };
+  // A pull the system takes over (a call, an edge gesture) puts the sheet back.
+  const cancel = (e: PointerEvent) => {
+    if (!mine(e)) return;
+    setFrom(undefined);
+    setDrag(0);
   };
   const keys = (e: KeyboardEvent) => {
     // The page's own keys wait while the palette is open.
@@ -163,16 +172,16 @@ function Palette(props: { onClose: () => void }) {
         <div
           class="bp-palette-grab"
           onPointerDown={(e) => {
-            if ((e.target as Element).closest("button")) return;
-            setFrom(e.clientY);
+            if ((e.target as Element).closest("button") || from()) return;
+            setFrom({ y: e.clientY, pointer: e.pointerId });
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
             const start = from();
-            if (start !== undefined) setDrag(Math.max(0, e.clientY - start));
+            if (start && mine(e)) setDrag(Math.max(0, e.clientY - start.y));
           }}
           onPointerUp={letGo}
-          onPointerCancel={letGo}
+          onPointerCancel={cancel}
         >
           <span class="bp-palette-handle" aria-hidden="true" />
           <Button kind="text" onClick={close} data-close>
