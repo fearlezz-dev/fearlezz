@@ -186,3 +186,44 @@ test("the palette keeps its keys after a click inside it", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(palette(page)).toBeHidden();
 });
+
+test("on a phone the palette is a sheet from the bottom that Close closes", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "only a phone shows the sheet");
+  await show(page, "/board", BOARD);
+  await page.locator("[data-jump]").click();
+  const sheet = await palette(page).boundingBox();
+  const window = page.viewportSize()!;
+  expect(Math.round(sheet!.y + sheet!.height)).toBe(window.height);
+  expect(sheet!.width).toBe(window.width);
+  await palette(page).locator("[data-close]").click();
+  await expect(palette(page)).toBeHidden();
+});
+
+test("on a phone a swipe down closes the palette, and a short one puts it back", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "only a phone shows the sheet");
+  await show(page, "/board", BOARD);
+  await page.locator("[data-jump]").click();
+  const handle = (await palette(page).locator(".bp-palette-grab").boundingBox())!;
+  const swipe = async (by: number) => {
+    await page.mouse.move(handle.x + 40, handle.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 40, handle.y + 8 + by, { steps: 6 });
+    await page.mouse.up();
+  };
+  await swipe(30);
+  await expect(palette(page)).toBeVisible();
+  await expect(palette(page)).not.toHaveAttribute("style", /translateY/);
+  await swipe(200);
+  await expect(palette(page)).toBeHidden();
+});
+
+test("an empty board says so in the middle of the page", async ({ page }) => {
+  await show(page, "/board", BOARD_STATES.empty!);
+  const middle = await page.evaluate(() => {
+    const area = document.querySelector(".bp-shell-body")!.getBoundingClientRect();
+    const said = document.querySelector("[data-empty] .bp-card")!.getBoundingClientRect();
+    return { across: said.left + said.width / 2 - (area.left + area.width / 2), down: said.top + said.height / 2 - (area.top + area.height / 2) };
+  });
+  expect(Math.abs(middle.across)).toBeLessThan(4);
+  expect(Math.abs(middle.down)).toBeLessThan(60);
+});

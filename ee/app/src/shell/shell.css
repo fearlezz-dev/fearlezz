@@ -38,16 +38,17 @@ body:has(.bp-shell)::before { display: none; }
   .bp-shell .bp-band-end .bp-btn { padding: 8px 10px; }
 }
 
-/* The palette: one sheet over the page, held near the top so it never moves as it filters. */
+/* The palette: one plain sheet over the page, held near the top so it never moves as it
+   filters. No pencil frame: that is for what needs a person. */
 .bp-palette-back {
   position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px;
-  background: color-mix(in srgb, var(--page) 72%, transparent); background-image: none;
+  background: color-mix(in srgb, var(--band) 78%, transparent); background-image: none;
 }
 .bp-palette {
   position: relative; width: min(100%, 640px); max-height: min(560px, 76vh); display: flex; flex-direction: column;
   background: var(--sheet); color: var(--ink); font: 15px/1.45 var(--sans);
 }
-.bp-palette > :not(svg) { position: relative; z-index: 1; }
+.bp-palette-grab { display: none; }
 .bp-palette-ask { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--band); color: var(--band-ink); }
 .bp-palette-ask kbd { font-size: 15px; }
 .bp-palette-ask input {
@@ -65,7 +66,23 @@ body:has(.bp-shell)::before { display: none; }
 .bp-palette-kind { grid-column: 3; color: var(--soft); font-size: 12px; font-weight: 700; }
 .bp-palette-none { margin: 0; padding: 14px 20px 18px; color: var(--soft); }
 .bp-palette-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 16px; background: var(--band); color: var(--band-soft); font-size: 12.5px; font-weight: 600; }
+
+/* On a phone: a sheet from the bottom that fills the window, with a handle to swipe it down and
+   Close in place of Esc. */
 @media (max-width: 720px) {
-  .bp-palette-back { padding-top: 10px; }
+  .bp-palette-back { padding: 0; align-items: flex-end; }
+  .bp-palette { width: 100%; height: 100dvh; max-height: none; transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .bp-palette.is-dragged { transition: none; }
+  .bp-palette-grab {
+    display: flex; align-items: center; justify-content: flex-end; position: relative; padding: 6px 6px 2px; background: var(--band);
+    touch-action: none; cursor: grab;
+  }
+  .bp-palette-handle { position: absolute; left: 50%; top: 10px; width: 44px; height: 4px; margin-left: -22px; background: var(--band-soft); }
   .bp-palette-keys { display: none; }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: no-preference) {
+  .bp-palette { animation: bp-palette-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+@keyframes bp-palette-up {
+  from { transform: translateY(40px); opacity: 0; }
 }

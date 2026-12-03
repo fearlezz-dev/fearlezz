@@ -30,7 +30,11 @@
 .b-standing.is-working { color: var(--ok); }
 .b-ago { min-width: 5.5em; color: var(--soft); font-size: 13px; text-align: right; white-space: nowrap; }
 
-.b-alone { max-width: 560px; }
+/* With nothing to list, the board says so in the middle of the page. */
+.b-alone { min-height: 100%; display: grid; align-content: center; justify-items: center; gap: 16px; padding: 16px 0; }
+.b-alone > .bp-card { width: min(100%, 520px); }
+.b-alone-title { margin: 0; padding: 0 6px; background: var(--page); font-size: 28px; font-weight: 800; letter-spacing: -0.02em; text-align: center; }
+.b-command { font-size: 16px; }
 .b-note { margin: 6px 10px 8px; }
 
 /* A row that changes while the page is open flashes once. */
@@ -43,7 +47,7 @@
 }
 
 @media (max-width: 720px) {
-  .b-head h1 { font-size: 22px; }
+  .b-head h1, .b-alone-title { font-size: 22px; }
   .b-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
   .b-row .b-what { grid-column: 1 / -1; grid-row: 2; }
 }

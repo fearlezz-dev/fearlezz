@@ -5,6 +5,7 @@
 
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { Sketch } from "../draw/Sketch";
+import { Button } from "../parts/Button";
 import { box } from "../draw/pencil";
 import { homeOf } from "../home";
 import { placeOf } from "../place";
@@ -44,6 +45,9 @@ const homeOnce = () =>
     if (h.kind === "failed") home = undefined;
     return h.kind === "home" ? h.home : undefined;
   }));
+
+/** How far down a swipe pulls the sheet before letting go closes it. */
+const SWIPE = 90;
 
 const KINDS: Record<Kind, string> = { page: "Page", work: "Work", repository: "Repository", command: "Command" };
 
@@ -115,6 +119,14 @@ function Palette(props: { onClose: () => void }) {
     list.scrollTop = kept({ top: list.scrollTop, height: list.clientHeight }, { top: line.offsetTop, height: line.offsetHeight }, 6);
   });
   onMount(() => input.focus());
+  // How far the sheet is pulled down by its handle, and where the pull started.
+  const [drag, setDrag] = createSignal(0);
+  const [from, setFrom] = createSignal<number>();
+  const letGo = () => {
+    setFrom(undefined);
+    if (drag() > SWIPE) close();
+    else setDrag(0);
+  };
   const keys = (e: KeyboardEvent) => {
     // The page's own keys wait while the palette is open.
     e.stopPropagation();
@@ -138,8 +150,35 @@ function Palette(props: { onClose: () => void }) {
         else if (e.target !== input) e.preventDefault();
       }}
     >
-      <div class="bp-palette" role="dialog" aria-modal="true" aria-label="Jump or run">
-        <Sketch seed="palette" pad={10} draw={({ w, h }, r) => [{ strokes: [{ d: box(r, 0, 0, w, h, 7, 1.4), width: 1.5, color: "var(--soft)" }] }]} />
+      <div
+        class="bp-palette"
+        classList={{ "is-dragged": from() !== undefined }}
+        style={drag() ? { transform: `translateY(${drag()}px)` } : {}}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Jump or run"
+      >
+        {/* On a phone the palette is a sheet from the bottom: its handle swipes it down, and Close
+            closes it, since a phone has no Esc. */}
+        <div
+          class="bp-palette-grab"
+          onPointerDown={(e) => {
+            if ((e.target as Element).closest("button")) return;
+            setFrom(e.clientY);
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const start = from();
+            if (start !== undefined) setDrag(Math.max(0, e.clientY - start));
+          }}
+          onPointerUp={letGo}
+          onPointerCancel={letGo}
+        >
+          <span class="bp-palette-handle" aria-hidden="true" />
+          <Button kind="text" onClick={close} data-close>
+            Close
+          </Button>
+        </div>
         <label class="bp-palette-ask">
           <kbd>/</kbd>
           <input

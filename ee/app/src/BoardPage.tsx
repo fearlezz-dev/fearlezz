@@ -7,7 +7,7 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { ago } from "./ago";
 import { type Status, connect } from "./live";
-import { Card, type CardLevel } from "./parts/Card";
+import { Card, type CardLevel, Inner } from "./parts/Card";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Sketch } from "./draw/Sketch";
@@ -117,7 +117,8 @@ export function BoardPage() {
         <Match when={shown()}>{null}</Match>
         <Match when={status() === "gone"}>
           <div class="b-alone">
-            <Card level="normal" title="The board is not here">
+            <h1 class="b-alone-title">The board is not here</h1>
+            <Card level="normal" title="Why">
               <p class="b-note">{gone()}</p>
             </Card>
           </div>
@@ -143,11 +144,12 @@ function summary(working: number, quiet: number): string {
 function Empty() {
   return (
     <div class="b-alone" data-empty>
-      <Card level="normal" title="No agent sessions yet">
-        <p class="b-note">Install the companion once on each machine. Your agents show up here.</p>
-        <p class="b-note">
-          <code>fearlezz-companion setup</code>
-        </p>
+      <h1 class="b-alone-title">No agent sessions yet</h1>
+      <Card level="normal" title="On each machine, once">
+        <Inner>
+          <code class="b-command">fearlezz-companion setup</code>
+        </Inner>
+        <p class="b-note">Your agents show up here as they work.</p>
       </Card>
     </div>
   );
