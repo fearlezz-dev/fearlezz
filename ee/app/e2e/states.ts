@@ -795,7 +795,7 @@ const LANDING_HEALTH: Health = (() => {
         },
         { name: "looks", gate: false, opens: 9, ends: 440, checks: [{ check: "ee-page-look", from: 20, seconds: 412, ran: RUNS, failed: 4 }] },
         { name: "macos", gate: false, opens: 31, ends: 452, checks: [{ check: "ios looks", from: 70, seconds: 330, ran: RUNS, failed: 1 }] },
-        { name: "gate", gate: true, opens: 2, ends: 470, checks: [] },
+        { name: "gate", gate: true, opens: 455, ends: 470, checks: [] },
       ],
     },
   };

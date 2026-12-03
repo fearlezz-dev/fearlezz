@@ -108,6 +108,7 @@ describe("the repository page's sections", () => {
     expect(dur(119.6)).toBe("2m");
     expect(dur(460)).toBe("7m 40s");
     expect(dur(3900)).toBe("1h 5m");
+    expect(dur(7170)).toBe("2h");
   });
 
   test("the scale steps a whole number of seconds or minutes across a run", () => {

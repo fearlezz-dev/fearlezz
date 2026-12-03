@@ -15,7 +15,7 @@ use fearlezz_proof::Check;
 use fearlezz_proof::events::Source;
 use fearlezz_proof::health::{CiJob, Counted, Health};
 use serde::Deserialize;
-use worker::{Env, Headers, Request, Response};
+use worker::{Env, Headers, Request, Response, wasm_bindgen::JsValue};
 
 use crate::access::{self, Action, Viewer};
 use crate::work::{page_path, read};
@@ -48,6 +48,11 @@ struct Gate {
     source: String,
 }
 
+/// The page of the work on `branch` of `repository`, its pull request's when it has one.
+fn path_of(repository: &str, branch: &str, pull: Option<f64>) -> String {
+    page_path(repository, branch, pull.map(|n| n as u64))
+}
+
 /// The CI job a run's `source` names; a run from no CI job is its own.
 fn job_of(source: &str, run: &str) -> worker::Result<CiJob> {
     Ok(match read::<Source>(source)? {
@@ -56,6 +61,7 @@ fn job_of(source: &str, run: &str) -> worker::Result<CiJob> {
             run_id,
             run_attempt,
             leg,
+            planned,
             gate,
             ..
         } => CiJob {
@@ -66,11 +72,13 @@ fn job_of(source: &str, run: &str) -> worker::Result<CiJob> {
                 leg.unwrap_or(job)
             },
             gate,
+            planned,
         },
         Source::Local { .. } => CiJob {
             attempt: run.to_owned(),
             name: "local".to_owned(),
             gate: false,
+            planned: Vec::new(),
         },
     })
 }
@@ -137,7 +145,7 @@ async fn of(env: &Env, repo: &str) -> worker::Result<Health> {
                 Counted {
                     at: row.opened,
                     took: row.touched - row.opened,
-                    path: page_path(&row.repository, &row.branch, row.pull.map(|n| n as u64)),
+                    path: path_of(&row.repository, &row.branch, row.pull),
                     branch: row.branch,
                     checks: Vec::new(),
                     job,
@@ -157,19 +165,33 @@ async fn of(env: &Env, repo: &str) -> worker::Result<Health> {
     Ok(Health::of(&runs))
 }
 
-/// The gates of the workflow attempts `runs` were jobs of: an attempt has one gate at most, so
-/// the newest as many gates as there are runs hold them all.
+/// The gates of the workflow attempts `runs` were jobs of, found by their workflow runs (an
+/// index on `runs`), at most one per attempt.
 async fn gates(env: &Env, repo: &str, runs: &[Counted]) -> worker::Result<Vec<Counted>> {
     let attempts: BTreeSet<&str> = runs.iter().map(|r| r.job.attempt.as_str()).collect();
+    let workflow_runs: BTreeSet<u64> = attempts
+        .iter()
+        .filter_map(|a| a.split_once('/')?.0.parse::<u64>().ok())
+        .collect();
+    if workflow_runs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = (2..workflow_runs.len() + 2)
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut binds: Vec<JsValue> = vec![repo.into()];
+    // D1 binds numbers as doubles; a workflow run id fits one exactly.
+    binds.extend(workflow_runs.iter().map(|&id| JsValue::from(id as f64)));
     let rows = env
         .d1("DB")?
-        .prepare(
+        .prepare(format!(
             "SELECT r.opened, r.touched, w.repository, w.branch, w.pull, r.source \
-             FROM runs r JOIN works w ON w.id = r.work WHERE w.repo = ?1 AND r.state = 'done' \
-             AND json_extract(r.source, '$.kind') = 'ci' AND COALESCE(json_extract(r.source, '$.gate'), 0) = 1 \
-             ORDER BY r.opened DESC, r.rowid DESC LIMIT ?2",
-        )
-        .bind(&[repo.into(), RUNS.into()])?
+             FROM runs r JOIN works w ON w.id = r.work WHERE json_extract(r.source, '$.run_id') IN ({marks}) \
+             AND w.repo = ?1 AND r.state = 'done' AND json_extract(r.source, '$.kind') = 'ci' \
+             AND COALESCE(json_extract(r.source, '$.gate'), 0) = 1"
+        ))
+        .bind(&binds)?
         .all()
         .await?
         .results::<Gate>()?;
@@ -182,7 +204,7 @@ async fn gates(env: &Env, repo: &str, runs: &[Counted]) -> worker::Result<Vec<Co
         gates.push(Counted {
             at: row.opened,
             took: row.touched - row.opened,
-            path: page_path(&row.repository, &row.branch, row.pull.map(|n| n as u64)),
+            path: path_of(&row.repository, &row.branch, row.pull),
             branch: row.branch,
             checks: Vec::new(),
             job,

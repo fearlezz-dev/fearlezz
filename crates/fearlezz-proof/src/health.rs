@@ -55,7 +55,8 @@ pub struct Spend {
 pub struct Lane {
     /// The job: the leg it ran, or its id in the workflow.
     pub name: String,
-    /// Whether it is the gate of a split proof, which runs no check and waits for the legs.
+    /// Whether it is the gate of a split proof, which opens once the legs ended and combines
+    /// their proofs.
     pub gate: bool,
     /// When it opens.
     pub opens: f64,
@@ -241,6 +242,10 @@ pub struct CiJob {
     pub name: String,
     /// Whether it is the gate of a split proof.
     pub gate: bool,
+    /// Every leg its attempt's plan made, for a split proof: an attempt missing one (a rerun
+    /// of only the failed legs, or one the window of runs cut) is timed from the wrong opening,
+    /// so it is left out of how a run spends its time.
+    pub planned: Vec<String>,
 }
 
 /// A check by its id and platform.
@@ -294,6 +299,12 @@ impl Spend {
         }
         let mut lanes: BTreeMap<&str, Gathered> = BTreeMap::new();
         let mut took = Vec::new();
+        // Only an attempt that holds every leg its plan made shows how a run spends its time.
+        attempts.retain(|_, jobs| {
+            jobs.iter()
+                .flat_map(|r| &r.job.planned)
+                .all(|leg| jobs.iter().any(|r| r.job.name == *leg))
+        });
         for jobs in attempts.values() {
             let origin = jobs.iter().map(|r| r.at).fold(f64::INFINITY, f64::min);
             took.push(

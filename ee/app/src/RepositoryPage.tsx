@@ -15,6 +15,7 @@ import { Icon } from "./icons";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
+import { Button } from "./parts/Button";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
@@ -78,7 +79,7 @@ export function RepositoryPage(props: { repository: string }) {
       if (next.kind === "gone") setGone(next.why);
     },
   );
-  const [health] = createResource(() => props.repository, healthOf);
+  const [health, { refetch }] = createResource(() => props.repository, healthOf);
   onCleanup(() => {
     stop();
     clearInterval(tick);
@@ -131,17 +132,17 @@ export function RepositoryPage(props: { repository: string }) {
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
               <Section id="time" n={2}>
-                <Healthy health={health} what="time">
+                <Healthy health={health} retry={refetch} what="time">
                   {(h) => <Time health={h} />}
                 </Healthy>
               </Section>
               <Section id="health" n={3} wide>
-                <Healthy health={health} what="health">
+                <Healthy health={health} retry={refetch} what="health">
                   {(h) => <HealthBlock health={h} now={now()} />}
                 </Healthy>
               </Section>
               <Section id="checks" n={4}>
-                <Healthy health={health} what="checks">
+                <Healthy health={health} retry={refetch} what="checks">
                   {(h) => <Checks health={h} />}
                 </Healthy>
               </Section>
@@ -244,7 +245,12 @@ const TITLES: Record<"time" | "health" | "checks", { n: number; title: string }>
 
 /** A section drawn from the repository's health: placeholders while it loads, a word when it
  * could not load or no run has ended with its proof yet. */
-function Healthy(props: { health: { (): Health | undefined; loading: boolean; error: unknown }; what: "time" | "health" | "checks"; children: (h: Health) => JSX.Element }) {
+function Healthy(props: {
+  health: { (): Health | undefined; loading: boolean; error: unknown };
+  retry: () => void;
+  what: "time" | "health" | "checks";
+  children: (h: Health) => JSX.Element;
+}) {
   const t = () => TITLES[props.what];
   return (
     <Switch>
@@ -257,7 +263,10 @@ function Healthy(props: { health: { (): Health | undefined; loading: boolean; er
       <Match when={props.health.error}>
         <Sheet n={t().n} title={t().title}>
           <p class="rp-empty">
-            <Icon name="alert" size={16} /> The health could not be loaded; try again.
+            <Icon name="alert" size={16} /> The health could not be loaded.
+            <Button kind="text" onClick={() => props.retry()} data-retry>
+              Try again
+            </Button>
           </p>
         </Sheet>
       </Match>
@@ -321,13 +330,13 @@ const ROW = 36;
 
 function Time(props: { health: Health }) {
   const spend = () => props.health.time;
-  const total = () => Math.max(1, spend().took, ...spend().lanes.map((l) => l.ends));
+  // Each check's start and length are medians of their own, so one may end past its lane.
+  const total = () => Math.max(1, spend().took, ...spend().lanes.flatMap((l) => [l.ends, ...l.checks.map((c) => c.from + c.seconds)]));
   const paced = () => pace(spend().lanes);
-  const legsEnd = () => Math.max(0, ...spend().lanes.filter((l) => !l.gate).map((l) => l.ends));
   const at = (t: number) => `${(Math.max(0, t) / total()) * 100}%`;
   const said = () => `${dur(spend().took)}${paced() ? `, ${paced()!.name} sets the pace` : ""}`;
   return (
-    <Sheet n={2} title="How a run spends its time" sum={`median of the last ${spend().attempts} ${spend().attempts === 1 ? "run" : "runs"}`}>
+    <Sheet n={2} title="How a run spends its time" sum={`median of ${spend().attempts} ${spend().attempts === 1 ? "workflow run" : "workflow runs"}`}>
       <Show when={spend().lanes.length > 0} fallback={<p class="rp-empty" data-empty>No CI job of these runs was timed.</p>}>
         <div class="rp-time">
           <ol class="rp-lanes" aria-label="One lane per CI job">
@@ -339,7 +348,7 @@ function Time(props: { health: Health }) {
                     <span class="rp-lane-name">{lane.name}</span>
                     <div class="rp-track" style={{ height: `${Math.max(1, rows().length) * ROW}px` }}>
                       <Show when={lane.opens > total() * 0.01}>
-                        <span class="rp-before" style={{ left: "0", width: at(lane.opens) }} title={`opens ${dur(lane.opens)} after the first job`} />
+                        <span class="rp-before" style={{ left: "0", width: at(lane.opens) }} title={lane.gate ? `waits ${dur(lane.opens)} for the legs` : `opens ${dur(lane.opens)} after the first job`} />
                       </Show>
                       <span class="rp-span" style={{ left: at(lane.opens), width: at(lane.ends - lane.opens) }} />
                       <Show
@@ -348,12 +357,8 @@ function Time(props: { health: Health }) {
                           <For each={rows()}>{(row, i) => <For each={row}>{(c) => <Step check={c} row={i()} at={at} />}</For>}</For>
                         }
                       >
-                        <span class="rp-wait" style={{ left: at(lane.opens), width: at(legsEnd() - lane.opens) }}>
-                          waits for the legs
-                        </span>
-                        <Show when={lane.ends > legsEnd()}>
-                          <Step check={{ check: "combine", from: legsEnd(), seconds: lane.ends - legsEnd(), ran: 0, failed: 0 }} row={0} at={at} />
-                        </Show>
+                        {/* The gate opens once every leg ended, then combines their proofs. */}
+                        <Step check={{ check: "combine", from: lane.opens, seconds: lane.ends - lane.opens, ran: 0, failed: 0 }} row={0} at={at} />
                       </Show>
                     </div>
                   </li>
@@ -405,7 +410,7 @@ function HealthBlock(props: { health: Health; now: number }) {
   const most = () => failsMost(props.health.checks);
   return (
     <>
-      <Sheet n={3} title="Health" sum={`last ${props.health.history.length} runs`}>
+      <Sheet n={3} title="Health" sum={`last ${props.health.history.length} ${props.health.history.length === 1 ? "run" : "runs"}`}>
         <dl class="rp-big">
           <div>
             <dt>runs passed</dt>

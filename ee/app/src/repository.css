@@ -40,7 +40,7 @@
 .rp-n { font-family: var(--mono); color: var(--chalk); margin-right: 8px; }
 .rp-sum { color: var(--band-soft); font-size: 12.5px; font-weight: 600; }
 .rp-in { padding: 8px 12px 12px; }
-.rp-empty { margin: 4px 0; color: var(--soft); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.rp-empty { flex-wrap: wrap; margin: 4px 0; color: var(--soft); font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .rp-calm { color: var(--ok); }
 .rp-note { margin: 0; }
 .rp-mono { font-family: var(--mono); font-size: 12.5px; color: var(--soft); }
@@ -83,13 +83,9 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
   position: absolute; top: 3px; bottom: 3px;
   background: repeating-linear-gradient(-45deg, var(--hatch) 0 1.2px, transparent 1.2px 6px);
 }
-.rp-wait {
-  position: absolute; top: 3px; height: 30px; display: flex; align-items: center; padding: 0 6px; overflow: hidden; white-space: nowrap;
-  color: var(--soft); font-size: 12px; font-weight: 600; border-bottom: 1.5px dashed var(--soft);
-}
 .rp-step { position: absolute; height: 30px; display: flex; align-items: center; padding: 0 6px 4px; min-width: 6px; container-type: inline-size; }
 /* A box too narrow for a word keeps its words for its title. */
-@container (max-width: 46px) { .rp-step .over { display: none; } }
+@container (max-width: 46px) { .rp-step .over { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 .rp-step .over { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--soft); }
 .rp-step .over b { color: var(--ink); font-weight: 700; }
 .rp-scale { margin-left: var(--name); padding-top: 6px; display: grid; gap: 2px; }

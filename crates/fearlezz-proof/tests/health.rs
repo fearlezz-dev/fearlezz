@@ -44,6 +44,7 @@ fn counted(at: f64, checks: Vec<Check>) -> Counted {
             attempt: format!("{at}/1"),
             name: "proof".into(),
             gate: false,
+            planned: vec![],
         },
         started: BTreeMap::new(),
     }
@@ -66,8 +67,15 @@ fn on_job(attempt: &str, name: &str, at: f64, took: f64, checks: Vec<(Check, f64
             attempt: attempt.into(),
             name: name.into(),
             gate: false,
+            planned: vec![],
         },
     }
+}
+
+/// The run as a leg of a proof split over `planned`.
+fn planned(mut run: Counted, planned: &[&str]) -> Counted {
+    run.job.planned = planned.iter().map(|l| (*l).to_owned()).collect();
+    run
 }
 
 fn failing(mut check: Check, names: &[&str]) -> Check {
@@ -306,26 +314,45 @@ fn a_run_spends_its_time_in_one_lane_per_job_timed_from_its_attempts_first_openi
         run.job.gate = true;
         run
     };
+    let legs = ["linux", "macos"];
     let runs = vec![
-        // The newest attempt: linux opens first, macos 20 seconds later and paces it.
-        on_job(
-            "9/1",
-            "linux",
-            1000.0,
-            100.0,
-            vec![
-                (check("tests", Ran::Passed, 60.0, &[], false), 1010.0),
-                (check("fmt", Ran::Passed, 0.0, &[], true), 1000.0),
-            ],
+        // The newest attempt: linux opens first, macos 20 seconds later and paces it, and the
+        // gate opens once both ended.
+        planned(
+            on_job(
+                "9/1",
+                "linux",
+                1000.0,
+                100.0,
+                vec![
+                    (check("tests", Ran::Passed, 60.0, &[], false), 1010.0),
+                    (check("fmt", Ran::Passed, 0.0, &[], true), 1000.0),
+                ],
+            ),
+            &legs,
         ),
-        on_job(
-            "9/1",
-            "macos",
-            1020.0,
-            300.0,
-            vec![(check("ios", Ran::Failed, 200.0, &[], false), 1040.0)],
+        planned(
+            on_job(
+                "9/1",
+                "macos",
+                1020.0,
+                300.0,
+                vec![(check("ios", Ran::Failed, 200.0, &[], false), 1040.0)],
+            ),
+            &legs,
         ),
-        gate("9/1", 1005.0, 320.0),
+        planned(gate("9/1", 1325.0, 5.0), &legs),
+        // Its failed leg run again: an attempt without linux, so it is not timed.
+        planned(
+            on_job(
+                "9/2",
+                "macos",
+                5000.0,
+                280.0,
+                vec![(check("ios", Ran::Passed, 190.0, &[], false), 5010.0)],
+            ),
+            &legs,
+        ),
         // An older attempt, a single job of the same lanes.
         on_job(
             "8/2",
@@ -337,15 +364,15 @@ fn a_run_spends_its_time_in_one_lane_per_job_timed_from_its_attempts_first_openi
     ];
     let health = Health::of(&runs);
     assert_eq!(
-        health.runs, 3,
+        health.runs, 4,
         "a gate repeats its legs' checks, so it is no run of its own"
     );
-    assert_eq!(health.history.len(), 3);
+    assert_eq!(health.history.len(), 4);
     let time = &health.time;
-    assert_eq!(time.attempts, 2);
-    // The newest attempt took 325 (from 1000 to the gate's end), the older 80: the median of
+    assert_eq!(time.attempts, 2, "the rerun of only macos is not timed");
+    // The newest attempt took 330 (from 1000 to the gate's end), the older 80: the median of
     // the two is the larger, as every median here is.
-    assert_eq!(time.took, 325.0);
+    assert_eq!(time.took, 330.0);
     assert_eq!(
         time.lanes,
         vec![
@@ -378,8 +405,8 @@ fn a_run_spends_its_time_in_one_lane_per_job_timed_from_its_attempts_first_openi
             Lane {
                 name: "gate".into(),
                 gate: true,
-                opens: 5.0,
-                ends: 325.0,
+                opens: 325.0,
+                ends: 330.0,
                 checks: vec![],
             },
         ],

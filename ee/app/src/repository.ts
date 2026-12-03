@@ -122,8 +122,10 @@ export function dur(seconds: number): string {
     const s = whole % 60;
     return s ? `${m}m ${s}s` : `${m}m`;
   }
-  const h = Math.floor(whole / 3600);
-  const m = Math.round((whole % 3600) / 60);
+  // Rounded to whole minutes once, so 1h 59m 30s reads 2h, never 1h 60m.
+  const minutes = Math.round(whole / 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
 }
 
