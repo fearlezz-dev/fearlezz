@@ -1,53 +1,49 @@
-/* The board of agent sessions. It shares the home page's groups and the parts of its rows
-   (`groups.css`); a row is no link of its own, since it holds two (its work and the session that
-   started it), so it lays its parts out here. Classes start with `b-`. */
+/* The board of agent sessions, drawn in the blueprint style inside the shell. A row is no link
+   of its own, since it holds two (its work and the session that started it). Classes start
+   with `b-`. */
 
-.b-in {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  grid-template-areas: "icon what asks ago";
-  gap: 16px;
-  align-items: center;
-  padding: 16px 20px;
-  color: var(--ink);
+/* The headline sits on the page colour, so the grid never shows behind its words. */
+.b-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.b-head h1, .b-head p { margin: 0; background: var(--page); padding: 0 6px; }
+.b-head h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.b-head p { color: var(--soft); font-weight: 600; }
+
+.b-groups { display: grid; gap: 14px; padding: 8px 8px 16px; }
+.b-rows { list-style: none; margin: 0; padding: 0 4px; }
+.b-row {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px;
+  padding: 10px 10px; margin: 3px 0; cursor: default;
 }
-.b-row .r-state { grid-area: icon; }
-.b-row .r-what { grid-area: what; }
-.b-row .r-asks { grid-area: asks; }
-.b-row .r-ago { grid-area: ago; text-align: right; }
-.b-row:target .b-in { background: color-mix(in srgb, var(--accent) 8%, var(--raised)); }
-.b-work { color: inherit; text-decoration: none; border-radius: 4px; }
-.b-work:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-.b-work:focus-visible, .b-parent:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.b-parent { color: var(--quiet); font-size: 13px; font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
-.b-parent:hover { color: var(--ink); }
-.b-word.is-working { color: var(--accent); }
-.b-word.is-quiet, .b-word.is-ended { color: var(--faint); }
-.r-state.is-none .icon, .r-state.is-closed .icon { color: var(--faint); }
-
-.b-empty { gap: 10px; }
-.b-empty .note { margin: 0; }
-.b-command {
-  margin-top: 6px;
-  padding: 8px 14px;
-  border-radius: var(--ctl);
-  background: var(--sunk);
-  color: var(--ink);
-  font: 14px var(--mono);
+.b-row + .b-row::before {
+  content: ""; position: absolute; left: 10px; right: 10px; top: -2px; height: 1px; background: var(--hatch);
 }
+.b-what { display: grid; gap: 2px; min-width: 0; }
+.b-where { font-weight: 700; font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-owner { color: var(--soft); font-weight: 600; }
+.b-sub { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--soft); font-size: 13px; font-weight: 600; }
+.b-branch { font-size: 12.5px; }
+.b-work, .b-parent { color: inherit; text-decoration: none; }
+.b-work:hover, .b-parent:hover { text-decoration: underline; text-underline-offset: 3px; }
+.b-work:focus-visible, .b-parent:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.b-parent { text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 3px; }
+.b-standing { font-size: 13.5px; font-weight: 800; padding: 2px 5px; color: var(--soft); white-space: nowrap; }
+.b-standing.is-working { color: var(--ok); }
+.b-ago { min-width: 5.5em; color: var(--soft); font-size: 13px; text-align: right; white-space: nowrap; }
 
+.b-alone { max-width: 560px; }
+.b-note { margin: 6px 10px 8px; }
+
+/* A row that changes while the page is open flashes once. */
 @media (prefers-reduced-motion: no-preference) {
-  .b-row { animation: r-in 0.45s var(--out) both; animation-delay: calc(0.12s + var(--i, 0) * 40ms); }
-  .b-row.b-fresh .b-in { animation: r-glow 1.6s var(--ease); }
+  .b-row.b-fresh { animation: b-flash 1.6s ease-out; }
+}
+@keyframes b-flash {
+  from { background: var(--sheet2); }
+  to { background: transparent; }
 }
 
 @media (max-width: 720px) {
-  .b-in {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "icon asks ago" "what what what";
-    gap: 12px 10px;
-    padding: 18px;
-  }
-  .b-row .r-asks { justify-content: flex-start; }
-  .b-row .r-sub { flex-direction: row; flex-wrap: wrap; gap: 6px 12px; }
+  .b-head h1 { font-size: 22px; }
+  .b-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+  .b-row .b-what { grid-column: 1 / -1; grid-row: 2; }
 }

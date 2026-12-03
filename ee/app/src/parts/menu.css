@@ -27,3 +27,6 @@
 }
 .bp-live { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--band-soft); display: flex; align-items: center; gap: 7px; }
 .bp-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+/* What closes the band sits at its end, after the live state when there is one. */
+.bp-band-end { margin-left: auto; display: flex; align-items: center; }
+.bp-live + .bp-band-end { margin-left: 0; }

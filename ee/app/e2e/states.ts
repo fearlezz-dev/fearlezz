@@ -27,7 +27,7 @@ import type { Shown } from "../src/space";
 import { type Files, NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
-const REPOSITORY = "seamlezz/fearlezz";
+export const REPOSITORY = "seamlezz/fearlezz";
 const HEAD = "8f3c2a1d9e7b4c6a5f0e1d2c3b4a59687f6e5d4c";
 const OLD_HEAD = "2b7e91c04d8a3f6e5c1b0a9d8e7f6c5b4a392817";
 export const WORK_PATH = `/${REPOSITORY}/pull/61`;
@@ -986,3 +986,16 @@ export const BOARD_ARRIVAL: Shown = session("arrives", {
   last: MS,
   turns: 2,
 });
+
+/** A board longer than any window: two dozen sessions at work, so only its sidebar scrolls. */
+export const BOARD_MANY: World = board(
+  Array.from({ length: 24 }, (_, i) =>
+    session(`many-${i}`, {
+      standing: i < 3 ? "needs_you" : "working",
+      ...(i < 3 ? { why: "turn" as const } : {}),
+      place: { repository: REPOSITORY, branch: `feat/part-${i + 1}` },
+      last: MS - (i + 1) * MINUTE,
+      since: MS - (i + 1) * MINUTE,
+    }),
+  ),
+);

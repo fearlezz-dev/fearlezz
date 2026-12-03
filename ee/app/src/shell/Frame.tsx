@@ -1,0 +1,68 @@
+// The shell every redrawn page sits in: the menu band (Fearlezz, the pages, whether the page is
+// live, and the way to the palette), the page's head, its sidebar and its main region, and the
+// keys it answers along the foot. The page fills the window and never scrolls; only a sidebar
+// does. The palette and Esc work on every page (`Commands`); this is how a page looks in them.
+
+import { For, type JSX, Show, children } from "solid-js";
+import { Button } from "../parts/Button";
+import { Band, MenuItem } from "../parts/Menu";
+import "../parts/drawing.css";
+import { openPalette } from "./Palette";
+import "./shell.css";
+
+/** The pages the band names: the overview, where Esc leads, and the board. */
+export type Page = "overview" | "board";
+
+/** A key and what it does, for the foot. */
+export type Key = [key: string, does: string];
+
+/** Keys every shell page answers. */
+const SHARED: Key[] = [
+  ["/", "jump or run"],
+  ["Esc", "overview"],
+];
+
+export function Frame(props: { page: Page; live?: boolean | undefined; head?: JSX.Element; side?: JSX.Element; keys?: Key[]; children?: JSX.Element }) {
+  // Resolved once, so asking whether there is a head does not draw it twice.
+  const head = children(() => props.head);
+  return (
+    <div class="bp-drawing bp-shell">
+      <Band
+        live={props.live}
+        items={
+          <>
+            <MenuItem href="/" current={props.page === "overview"}>
+              Overview
+            </MenuItem>
+            <MenuItem href="/board" current={props.page === "board"}>
+              Board
+            </MenuItem>
+          </>
+        }
+        end={
+          <Button kind="text" keyHint="/" onClick={openPalette} data-jump>
+            Jump
+          </Button>
+        }
+      />
+      <main class="bp-shell-main">
+        <Show when={head()}>
+          <div class="bp-shell-head">{head()}</div>
+        </Show>
+        <div class="bp-shell-body">
+          {props.side}
+          <div class="bp-shell-content">{props.children}</div>
+        </div>
+      </main>
+      <footer class="bp-shell-keys" aria-label="Keys">
+        <For each={[...(props.keys ?? []), ...SHARED]}>
+          {([key, does]) => (
+            <span>
+              <kbd>{key}</kbd> {does}
+            </span>
+          )}
+        </For>
+      </footer>
+    </div>
+  );
+}
