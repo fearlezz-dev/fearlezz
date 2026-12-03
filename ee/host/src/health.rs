@@ -31,7 +31,7 @@ struct Row {
     touched: f64,
     repository: String,
     branch: String,
-    pull: Option<f64>,
+    pull: Option<u64>,
     source: String,
     started: Option<f64>,
     entry: String,
@@ -44,13 +44,8 @@ struct Gate {
     touched: f64,
     repository: String,
     branch: String,
-    pull: Option<f64>,
+    pull: Option<u64>,
     source: String,
-}
-
-/// The page of the work on `branch` of `repository`, its pull request's when it has one.
-fn path_of(repository: &str, branch: &str, pull: Option<f64>) -> String {
-    page_path(repository, branch, pull.map(|n| n as u64))
 }
 
 /// The CI job a run's `source` names; a run from no CI job is its own.
@@ -145,7 +140,7 @@ async fn of(env: &Env, repo: &str) -> worker::Result<Health> {
                 Counted {
                     at: row.opened,
                     took: row.touched - row.opened,
-                    path: path_of(&row.repository, &row.branch, row.pull),
+                    path: page_path(&row.repository, &row.branch, row.pull),
                     branch: row.branch,
                     checks: Vec::new(),
                     job,
@@ -169,9 +164,13 @@ async fn of(env: &Env, repo: &str) -> worker::Result<Health> {
 /// index on `runs`), at most one per attempt.
 async fn gates(env: &Env, repo: &str, runs: &[Counted]) -> worker::Result<Vec<Counted>> {
     let attempts: BTreeSet<&str> = runs.iter().map(|r| r.job.attempt.as_str()).collect();
-    let workflow_runs: BTreeSet<u64> = attempts
+    // Each workflow run once, its id as the number its JSON holds, so `IN` compares numbers.
+    let workflow_runs: Vec<f64> = attempts
         .iter()
-        .filter_map(|a| a.split_once('/')?.0.parse::<u64>().ok())
+        .filter_map(|a| Some(a.split_once('/')?.0))
+        .collect::<BTreeSet<&str>>()
+        .into_iter()
+        .filter_map(|id| id.parse::<f64>().ok())
         .collect();
     if workflow_runs.is_empty() {
         return Ok(Vec::new());
@@ -181,8 +180,7 @@ async fn gates(env: &Env, repo: &str, runs: &[Counted]) -> worker::Result<Vec<Co
         .collect::<Vec<_>>()
         .join(", ");
     let mut binds: Vec<JsValue> = vec![repo.into()];
-    // D1 binds numbers as doubles; a workflow run id fits one exactly.
-    binds.extend(workflow_runs.iter().map(|&id| JsValue::from(id as f64)));
+    binds.extend(workflow_runs.iter().map(|&id| JsValue::from(id)));
     let rows = env
         .d1("DB")?
         .prepare(format!(
@@ -204,7 +202,7 @@ async fn gates(env: &Env, repo: &str, runs: &[Counted]) -> worker::Result<Vec<Co
         gates.push(Counted {
             at: row.opened,
             took: row.touched - row.opened,
-            path: path_of(&row.repository, &row.branch, row.pull),
+            path: page_path(&row.repository, &row.branch, row.pull),
             branch: row.branch,
             checks: Vec::new(),
             job,

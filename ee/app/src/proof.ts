@@ -243,7 +243,8 @@ export type Lane = {
  */
 name: string, 
 /**
- * Whether it is the gate of a split proof, which runs no check and waits for the legs.
+ * Whether it is the gate of a split proof, which opens once the legs ended and combines
+ * their proofs.
  */
 gate: boolean, 
 /**
