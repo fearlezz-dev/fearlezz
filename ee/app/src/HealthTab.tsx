@@ -1,7 +1,7 @@
 // The Health tab of a repository page: how its proof holds up over its newest CI runs. First one
 // panel of what a person asks at a glance (how often a run passes, how long a push waits for its
 // proof, what reuse saved, how many tests are flaky) over every run as a bar of its time in its
-// outcome's colour, the landing page shows the same panel of the host's own proof; then each check with its trail across those runs, its typical time and how often
+// outcome's colour; then each check with its trail across those runs, its typical time and how often
 // it failed, and the tests that fail most and that passed only when run again.
 
 import { For, Show, createResource } from "solid-js";

@@ -24,7 +24,7 @@ import type {
   Weakening,
 } from "../src/proof";
 import type { Shown } from "../src/space";
-import { type Files, NOW, type World } from "./host";
+import { NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
 export const REPOSITORY = "seamlezz/fearlezz";

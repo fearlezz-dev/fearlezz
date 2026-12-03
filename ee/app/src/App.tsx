@@ -5,11 +5,12 @@ import { For, type JSX, Match, Show, Switch, createEffect, createMemo, createSig
 import { createStore, reconcile } from "solid-js/store";
 import { type CheckState, Feed, type Status, connect, namedTests, stateOf } from "./live";
 import { PicturesPanel } from "./PicturesPanel";
-import type { Job, Review, Run, RunCheck, Snapshot, Weakening, Work } from "./proof";
+import type { Job, Review, Run, RunCheck, Snapshot, Weakening } from "./proof";
 import { DiffLines } from "./DiffLines";
 import { Failures, failedOf } from "./Failures";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, opening, signIn, signedIn, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
+import { pageOf } from "./place";
 import { type Crumb, Placeholder, TopBar } from "./Shell";
 import { Icon, type IconName } from "./icons";
 import { hoped, seen } from "./hopes";
@@ -136,7 +137,7 @@ export function App(props: { shared?: string | undefined }) {
                       <span class="meta-item shared" data-shared>
                         <Icon name="eye" />
                         You can look, not review
-                        <a class="link" href={`/login?next=${encodeURIComponent(ownPath(state().work))}`} data-sign-in>
+                        <a class="link" href={`/login?next=${encodeURIComponent(pageOf(state().work))}`} data-sign-in>
                           Sign in to review
                         </a>
                       </span>
@@ -209,12 +210,6 @@ export function App(props: { shared?: string | undefined }) {
       </main>
     </>
   );
-}
-
-/** The work's own page, where a person with access reviews it, by its pull request or branch. */
-function ownPath(work: Work): string {
-  if (work.pull) return `/${work.repository}/pull/${work.pull.number}`;
-  return `/${work.repository}/work/${work.branch.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 function title(state: Snapshot): string {

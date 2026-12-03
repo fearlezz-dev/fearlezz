@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
-import { placeOf, sharedBy } from "./place";
+import { pageOf, placeOf, sharedBy } from "./place";
 import type { Listed } from "./proof";
 import { failedSoFar, ListingFeed, sections, tabOf, upsert } from "./repository";
 import { canSay, maySignIn } from "./review";
@@ -94,6 +94,12 @@ describe("where the page is", () => {
     expect(placeOf("/owner/repo/pull/3")).toEqual({ kind: "work" });
     expect(placeOf("/-/share/abc")).toEqual({ kind: "share", token: "abc" });
     expect(sharedBy("/owner/repo/pull/3")).toBeUndefined();
+  });
+
+  test("a work's own page is its pull request, else its branch with each segment escaped", () => {
+    expect(pageOf({ repository: "owner/repo", branch: "feat/x", pull: { number: 3, title: "t" } })).toBe("/owner/repo/pull/3");
+    expect(pageOf({ repository: "owner/repo", branch: "feat/a b#c", pull: null })).toBe("/owner/repo/work/feat/a%20b%23c");
+    expect(placeOf(pageOf({ repository: "owner/repo", branch: "feat/x", pull: null }))).toEqual({ kind: "work" });
   });
 
   test("through a share link the files are asked for with its token", () => {

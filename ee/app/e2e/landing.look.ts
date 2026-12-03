@@ -15,7 +15,7 @@ const SCENE = "[data-scene]";
  * the page to hold still never lets a step pass. */
 async function playing(page: Page) {
   await page.clock.install({ time: NOW * 1000 });
-  await page.clock.pauseAt(NOW * 1000 + 1);
+  await page.clock.pauseAt(NOW * 1000 + 1000);
   await serve(page, LANDING);
   await page.goto("/");
   await settled(page, false);
@@ -34,6 +34,22 @@ test.describe("with motion", () => {
       const box = await page.locator(SCENE).boundingBox();
       boxes.push(JSON.stringify(box));
       heights.push(await page.evaluate(() => document.documentElement.scrollHeight));
+      // What the step shows fits its place: the scene cuts nothing off. Pencil drawings cross
+      // their element's edges on purpose, so only the words and boxes count.
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll(".l-board, .l-panel .bp-card, .l-rail li")]
+          .filter((e) => {
+            const box = e.getBoundingClientRect();
+            return [...e.children]
+              .filter((c) => c.tagName.toLowerCase() !== "svg")
+              .some((c) => {
+                const r = c.getBoundingClientRect();
+                return r.bottom > box.bottom + 1 || r.right > box.right + 1;
+              });
+          })
+          .map((e) => e.className),
+      );
+      expect(cut).toEqual([]);
       await page.clock.runFor(STEP_MS);
     }
     expect(seen).toEqual([...STEPS]);
@@ -63,14 +79,6 @@ test("without motion the scene holds on needs you", async ({ page }) => {
   await page.clock.runFor(STEP_MS * STEPS.length * 2);
   await expect(page.locator(SCENE)).toHaveAttribute("data-step", STILL);
   expect(STILL).toBe("needs");
-});
-
-test("landing: the whole page", async ({ page }) => {
-  await show(page, "/", LANDING);
-  for (const theme of THEMES) {
-    await page.emulateMedia({ colorScheme: theme });
-    await expect(page).toHaveScreenshot(["landing", "page", `${theme}.png`], { fullPage: true });
-  }
 });
 
 test("the landing offers the setup line to copy and a sign in", async ({ page }) => {

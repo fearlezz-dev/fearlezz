@@ -39,13 +39,13 @@ export function HomePage() {
           }
         >
           {(state) =>
-            state.kind === "signed-out" ? null : state.kind === "failed" ? (
+            state.kind === "failed" ? (
               <div class="empty">
                 <Icon name="alert" size={22} />
                 <p class="note">{state.why}</p>
               </div>
             ) : (
-              <SignedIn home={state.home} now={now()} />
+              state.kind === "home" && <SignedIn home={state.home} now={now()} />
             )
           }
         </Show>

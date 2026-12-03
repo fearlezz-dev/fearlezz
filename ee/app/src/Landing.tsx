@@ -21,8 +21,8 @@ import "./landing.css";
 /** The line a developer pastes into their coding agent to set Fearlezz up. */
 export const SETUP_LINE = "Read https://github.com/fearlezz-dev/fearlezz/blob/main/SETUP.md and set up Fearlezz in this repository.";
 
-/** What the host shows of its own proof: the repository, where its showcase pictures load
- * from, and how its checks hold up; none when it shows nothing. */
+/** What the host says of its own proof: the repository and how its checks hold up (`files`,
+ * where its showcase pictures load from, the page no longer shows); none when it shows nothing. */
 export type Showcase = { repository: string; files: string; health: Health | null };
 
 async function showcaseOf(): Promise<Showcase | null> {
@@ -98,9 +98,12 @@ function SetupLine() {
   return (
     <div class="l-setup">
       <input class="l-field" type="text" readonly value={SETUP_LINE} aria-label="The setup line" data-setup-line onFocus={(e) => e.currentTarget.select()} />
-      <Button kind="filled" class="l-copy" aria-label={copied() ? "Copied" : "Copy the setup line"} title="Copy" onClick={copy} data-copy-setup>
+      <Button kind="filled" class="l-copy" aria-label="Copy the setup line" title="Copy the setup line" onClick={copy} data-copy-setup>
         <Icon name={copied() ? "check" : "copy"} size={18} />
       </Button>
+      <span class="visually-hidden" role="status">
+        {copied() ? "Copied" : ""}
+      </span>
     </div>
   );
 }
