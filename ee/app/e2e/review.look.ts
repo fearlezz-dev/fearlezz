@@ -166,10 +166,17 @@ test("the board shows what already looks right and the note a looks right resolv
 test("the layer notes are drawn on is the picture, on the page and in full screen", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
   await page.locator('[data-picture="ee-page-look/profile/desktop/light.png"]').click();
+  // Both boxes at one moment: the stage fits itself to the window as the review's parts arrive,
+  // and the layer must be the picture whatever size that gives it.
   const fits = async () => {
-    const img = (await page.locator('[data-stage] img[data-side="after"]').boundingBox())!;
-    const layer = (await page.locator('[data-stage] [data-draw="after"]').boundingBox())!;
-    const natural = await page.locator('[data-stage] img[data-side="after"]').evaluate((i) => (i as HTMLImageElement).naturalWidth / (i as HTMLImageElement).naturalHeight);
+    const { img, layer, natural } = await page.evaluate(() => {
+      const shown = document.querySelector<HTMLImageElement>('[data-stage] img[data-side="after"]')!;
+      return {
+        img: shown.getBoundingClientRect().toJSON() as DOMRect,
+        layer: document.querySelector('[data-stage] [data-draw="after"]')!.getBoundingClientRect().toJSON() as DOMRect,
+        natural: shown.naturalWidth / shown.naturalHeight,
+      };
+    });
     expect(Math.abs(layer.width - img.width), "as wide as the picture").toBeLessThan(1.5);
     expect(Math.abs(layer.height - img.height), "as tall as the picture").toBeLessThan(1.5);
     expect(Math.abs(img.width / img.height - natural), "the picture is not stretched").toBeLessThan(0.02);
@@ -177,8 +184,10 @@ test("the layer notes are drawn on is the picture, on the page and in full scree
   await expect.poll(async () => (await page.locator("[data-stage] .frame").first().getAttribute("class"))?.includes("sized")).toBe(true);
   await fits();
   await page.keyboard.press("f");
-  // The picture grows as the sidebar goes, so it fits once that motion ends.
-  await expect(fits).toPass();
+  // Also while it grows.
+  await fits();
+  await expect(page.locator("[data-review][data-grown]")).toBeVisible();
+  await fits();
 });
 
 test("a note's words grow to six lines, then scroll inside", async ({ page }) => {

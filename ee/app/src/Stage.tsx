@@ -435,7 +435,9 @@ function Frame(
   // The size its picture turned out to have, when no comparison said: without it the frame
   // would be wider than a picture its height limit letterboxes, and notes, kept as fractions of
   // the frame, would land elsewhere at another window height.
-  const [learned, setLearned] = createSignal<[number, number]>();
+  // It belongs to the file it was learned from: another picture in the same frame is unsized
+  // until it loads, never shaped like the one before it.
+  const [learned, setLearned] = createSignal<{ src: string; size: [number, number] }>();
   const learn = (e: Event) => {
     const media = e.target;
     const size: [number, number] | undefined =
@@ -444,10 +446,15 @@ function Frame(
         : media instanceof HTMLVideoElement
         ? [media.videoWidth, media.videoHeight]
         : undefined;
-    if (size && size[0] > 0 && size[1] > 0) setLearned(size);
+    if (size && size[0] > 0 && size[1] > 0) setLearned({ src: (media as HTMLImageElement | HTMLVideoElement).src, size });
+  };
+  const forget = (el: HTMLElement) => {
+    const was = learned();
+    const now = [...el.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video")].map((m) => m.src);
+    if (was && !now.includes(was.src)) setLearned(undefined);
   };
   const style = () => {
-    const size = own.size ?? learned();
+    const size = own.size ?? learned()?.size;
     return size ? { "--ratio": `${size[0]} / ${size[1]}`, "--w": `${size[0]}`, "--h": `${size[1]}` } : {};
   };
   return (
@@ -457,6 +464,9 @@ function Frame(
         zoomable(el, zoom);
         el.addEventListener("load", learn, true);
         el.addEventListener("loadedmetadata", learn, true);
+        const swapped = new MutationObserver(() => forget(el));
+        swapped.observe(el, { subtree: true, childList: true, attributeFilter: ["src"] });
+        onCleanup(() => swapped.disconnect());
         own.ref?.(el);
       }}
       class={`frame ${own.size ?? learned() ? "sized" : ""} ${zoom.view().s > 1 ? "zoomed" : ""} ${own.class ?? ""}`}

@@ -506,17 +506,16 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     });
   });
 
-  // The sidebar scrolls itself, only as far as keeps the current item in view.
+  // The sidebar scrolls itself, only as far as keeps the current item in view, in the same
+  // turn as the key that moved it: the list has its new current item once effects run.
   let side: HTMLDivElement | undefined;
   createEffect(
-    on([currentKey, pass], () =>
-      requestAnimationFrame(() => {
-        const item = side?.querySelector<HTMLElement>("[data-item][aria-current=true]");
-        if (!side || !item) return;
-        const top = item.getBoundingClientRect().top - side.getBoundingClientRect().top + side.scrollTop;
-        side.scrollTop = kept({ top: side.scrollTop, height: side.clientHeight }, { top, height: item.offsetHeight }, 24);
-      }),
-    ),
+    on([currentKey, pass], () => {
+      const item = side?.querySelector<HTMLElement>("[data-item][aria-current=true]");
+      if (!side || !item) return;
+      const top = item.getBoundingClientRect().top - side.getBoundingClientRect().top + side.scrollTop;
+      side.scrollTop = kept({ top: side.scrollTop, height: side.clientHeight }, { top, height: item.offsetHeight }, 24);
+    }),
   );
 
   const changeWaits = (c: Change) => c.members.filter(waits).length;
