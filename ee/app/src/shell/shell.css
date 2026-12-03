@@ -1,0 +1,98 @@
+/* The shell: the page fills the window and never scrolls; only a sidebar does. */
+html:has(.bp-shell), html:has(.bp-shell) body { height: 100%; overflow: hidden; }
+/* The glass page's glow is taller than a phone's window; a shell page has none. */
+body:has(.bp-shell)::before { display: none; }
+.bp-shell {
+  height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden;
+  font: 15px/1.45 var(--sans);
+}
+.bp-shell-main {
+  min-height: 0; width: min(100%, 1080px); margin: 0 auto; padding: 18px 16px 12px;
+  display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px;
+}
+.bp-shell-main:not(:has(.bp-shell-head)) { grid-template-rows: minmax(0, 1fr); }
+.bp-shell-head { min-width: 0; }
+.bp-shell-body { min-height: 0; display: flex; gap: 16px; }
+.bp-shell-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* A sidebar beside the page's main region, or the whole width when it is alone. */
+.bp-side { flex: 0 0 360px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
+.bp-side:last-child, .bp-side:has(+ .bp-shell-content:empty) { flex: 1; }
+.bp-shell-content:empty { display: none; }
+.bp-side:focus, .bp-side [data-item]:focus { outline: none; }
+
+/* The keys the page answers, on the band colour along its foot. */
+.bp-shell-keys {
+  display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 16px; background: var(--band); color: var(--band-soft);
+  font-size: 12.5px; font-weight: 600;
+}
+.bp-shell-keys kbd, .bp-palette kbd {
+  display: inline; min-width: 0; height: auto; margin: 0 3px 0 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  font: 700 12px var(--mono); color: var(--chalk);
+}
+/* A phone has no keys to show. */
+@media (max-width: 720px) {
+  .bp-shell-keys { display: none; }
+  .bp-shell .bp-band { flex-wrap: wrap; gap: 6px 8px; padding: 10px 8px 10px 14px; }
+  .bp-shell .bp-menu { gap: 4px; }
+  .bp-shell .bp-band-end .bp-btn { padding: 8px 10px; }
+}
+
+/* The palette: one plain sheet over the page, held near the top so it never moves as it
+   filters. No pencil frame: that is for what needs a person. */
+.bp-palette-back {
+  position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px;
+  background: color-mix(in srgb, var(--band) 78%, transparent); background-image: none;
+}
+.bp-palette {
+  position: relative; width: min(100%, 640px); max-height: min(560px, 76vh); display: flex; flex-direction: column;
+  background: var(--sheet); color: var(--ink); font: 15px/1.45 var(--sans);
+}
+.bp-palette > :not(svg) { position: relative; z-index: 1; }
+/* The frame runs over the field band and the keys band too, never under them. */
+.bp-palette > svg.sketch { z-index: 2; }
+.bp-palette-grab { display: none; }
+/* The field reads as one: a white sheet in the band with a quiet pencil frame and a magnifier. */
+.bp-palette-ask { display: block; padding: 12px 14px; background: var(--band); color: var(--band-ink); }
+.bp-palette-field { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--sheet); color: var(--soft); cursor: text; }
+.bp-palette-field input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font: 600 16px var(--sans); padding: 0;
+}
+.bp-palette-field input::placeholder { color: var(--soft); font-weight: 400; }
+.bp-palette-list { position: relative; list-style: none; margin: 0; padding: 8px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.bp-palette-line {
+  position: relative; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 12px;
+  padding: 8px 10px; margin: 2px 0; cursor: pointer;
+}
+.bp-palette-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-palette-title.is-work { font-family: var(--mono); font-size: 14px; }
+.bp-palette-detail { color: var(--soft); font: 12.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-palette-kind { grid-column: 3; color: var(--soft); font-size: 12px; font-weight: 700; }
+.bp-palette-none { margin: 0; padding: 14px 20px 18px; color: var(--soft); }
+.bp-palette-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 16px; background: var(--band); color: var(--band-soft); font-size: 12.5px; font-weight: 600; }
+
+/* On a phone: a sheet from the bottom that fills the window, with a handle to swipe it down and
+   Close in place of Esc. */
+@media (max-width: 720px) {
+  .bp-palette-back { padding: 0; align-items: flex-end; }
+  .bp-palette { width: 100%; height: 100dvh; max-height: none; }
+  .bp-palette-grab {
+    display: flex; align-items: center; justify-content: flex-end; position: relative; padding: 6px 6px 2px; background: var(--band);
+    touch-action: none; cursor: grab;
+  }
+  /* The sheet fills the screen, so it needs no frame of its own. */
+  .bp-palette > svg.sketch { display: none; }
+  /* A thumb sized target, with no text button underline under the X. */
+  .bp-palette-close { min-width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; }
+  .bp-palette-close .u, .bp-palette-close .u2 { display: none; }
+  .bp-palette-close .icon { display: block; }
+  .bp-palette-handle { position: absolute; left: 50%; top: 10px; width: 44px; height: 4px; margin-left: -22px; background: var(--band-soft); }
+  .bp-palette-keys { display: none; }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: no-preference) {
+  .bp-palette { animation: bp-palette-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .bp-palette.is-dragged { transition: none; }
+}
+@keyframes bp-palette-up {
+  from { transform: translateY(40px); opacity: 0; }
+}

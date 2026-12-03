@@ -21,6 +21,7 @@ const PATHS = {
   expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   shrink: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
   chevron: "M7 10l5 5 5-5",
+  search: "M10.5 17.5a7 7 0 100-14 7 7 0 000 14zM20 20l-4.5-4.5",
   alert: "M12 8v5M12 16.5v.5M10.3 3.9L2.6 17.5A2 2 0 004.3 20.5h15.4a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z",
 } as const;
 

@@ -31,8 +31,9 @@ export function MenuItem(props: { href: string; current?: boolean; hovered?: boo
   );
 }
 
-/** The band on top of every page: `items` are its MenuItems, `live` whether the page is live. */
-export function Band(props: { items: JSX.Element; live?: boolean }) {
+/** The band on top of every page: `items` are its MenuItems, `live` whether the page is live,
+ * and `end` what closes the band, such as the way to the palette. */
+export function Band(props: { items: JSX.Element; live?: boolean | undefined; end?: JSX.Element }) {
   return (
     <header class="bp-band">
       <span class="bp-brand">Fearlezz</span>
@@ -44,6 +45,9 @@ export function Band(props: { items: JSX.Element; live?: boolean }) {
           </Show>
           {props.live ? "Live" : "Offline"}
         </span>
+      </Show>
+      <Show when={props.end}>
+        <span class="bp-band-end">{props.end}</span>
       </Show>
     </header>
   );

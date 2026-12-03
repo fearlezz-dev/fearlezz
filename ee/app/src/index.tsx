@@ -4,15 +4,26 @@ import { BoardPage } from "./BoardPage";
 import { HomePage } from "./HomePage";
 import { placeOf } from "./place";
 import { RepositoryPage } from "./RepositoryPage";
+import { Commands } from "./shell/Palette";
 import "./page.css";
 
 const root = document.getElementById("app");
 const place = placeOf(location.pathname);
 if (root) {
-  render(() => {
+  const page = () => {
     if (place.kind === "home") return <HomePage />;
     if (place.kind === "board") return <BoardPage />;
     if (place.kind === "repository") return <RepositoryPage repository={place.repository} />;
     return <App shared={place.kind === "share" ? place.token : undefined} />;
-  }, root);
+  };
+  // The palette and the keys every page shares sit beside whichever page this is.
+  render(
+    () => (
+      <>
+        {page()}
+        <Commands />
+      </>
+    ),
+    root,
+  );
 }
