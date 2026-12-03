@@ -49,6 +49,8 @@ body:has(.bp-shell)::before { display: none; }
   background: var(--sheet); color: var(--ink); font: 15px/1.45 var(--sans);
 }
 .bp-palette > :not(svg) { position: relative; z-index: 1; }
+/* The frame runs over the field band and the keys band too, never under them. */
+.bp-palette > svg.sketch { z-index: 2; }
 .bp-palette-grab { display: none; }
 /* The field reads as one: a white sheet in the band with a quiet pencil frame and a magnifier. */
 .bp-palette-ask { display: block; padding: 12px 14px; background: var(--band); color: var(--band-ink); }
@@ -80,7 +82,9 @@ body:has(.bp-shell)::before { display: none; }
   }
   /* The sheet fills the screen, so it needs no frame of its own. */
   .bp-palette > svg.sketch { display: none; }
-  .bp-palette-close { padding: 6px 8px; }
+  /* A thumb sized target, with no text button underline under the X. */
+  .bp-palette-close { min-width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; }
+  .bp-palette-close .u, .bp-palette-close .u2 { display: none; }
   .bp-palette-close .icon { display: block; }
   .bp-palette-handle { position: absolute; left: 50%; top: 10px; width: 44px; height: 4px; margin-left: -22px; background: var(--band-soft); }
   .bp-palette-keys { display: none; }

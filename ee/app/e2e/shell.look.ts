@@ -240,3 +240,12 @@ test("the phone sheet closes with an X that says Close to a screen reader", asyn
   await close.click();
   await expect(palette(page)).toBeHidden();
 });
+
+test("the phone sheet's X is big enough for a thumb", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "only a phone shows the sheet");
+  await show(page, "/board", BOARD);
+  await page.locator("[data-jump]").click();
+  const size = (await palette(page).getByRole("button", { name: "Close" }).boundingBox())!;
+  expect(size.width).toBeGreaterThanOrEqual(44);
+  expect(size.height).toBeGreaterThanOrEqual(44);
+});

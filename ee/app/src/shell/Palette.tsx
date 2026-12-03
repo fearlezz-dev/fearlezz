@@ -201,18 +201,18 @@ function Palette(props: { onClose: () => void }) {
             <Sketch seed="palette field" pad={6} draw={light} />
             <Icon name="search" size={18} class="over" />
             <input
-            ref={input}
-            role="combobox"
-            aria-expanded="true"
-            aria-controls={`${id}-list`}
-            aria-activedescendant={shown().length ? `${id}-${at()}` : undefined}
-            aria-label="Jump to a page, a work or a repository, or run a command"
-            placeholder="Jump or run"
-            autocomplete="off"
-            spellcheck={false}
-            value={query()}
-            onInput={(e) => setQuery(e.currentTarget.value)}
-            class="over"
+              ref={input}
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={`${id}-list`}
+              aria-activedescendant={shown().length ? `${id}-${at()}` : undefined}
+              aria-label="Jump to a page, a work or a repository, or run a command"
+              placeholder="Jump or run"
+              autocomplete="off"
+              spellcheck={false}
+              value={query()}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+              class="over"
             />
           </span>
         </label>
