@@ -143,14 +143,16 @@ pub fn a_share_link_shows_the_live_work_and_follows_a_new_run() {
     browser.wait_for(&loaded("img", "after"));
     assert_eq!(
         browser.eval("document.querySelector('[data-shared]').textContent.includes('You can look, not review')"),
-        json!(true)
+        json!(true),
+        "a share says it only looks"
     );
     // Said once: a sign in to review that leads to the work's own page.
     assert_eq!(
         browser.eval(
             "[...document.querySelectorAll('a[data-sign-in]')].map((a) => a.getAttribute('href'))"
         ),
-        json!(["/login?next=%2Fowner%2Fshared%2Fpull%2F301"])
+        json!(["/login?next=%2Fowner%2Fshared%2Fpull%2F301"]),
+        "one sign in, to the work's own page"
     );
     let next = job.at(&commit("s301b"), 302).open(&["screens"]);
     browser.wait_for(&format!(
@@ -192,7 +194,8 @@ pub fn a_share_link_never_writes() {
         browser.eval(
             "!!document.querySelector('button[data-say], button[data-accept], [data-whole], [data-resolve], [data-share]')"
         ),
-        json!(false)
+        json!(false),
+        "a share offers nothing to judge or note"
     );
 }
 
