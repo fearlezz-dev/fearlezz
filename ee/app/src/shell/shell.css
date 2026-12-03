@@ -48,13 +48,15 @@ body:has(.bp-shell)::before { display: none; }
   position: relative; width: min(100%, 640px); max-height: min(560px, 76vh); display: flex; flex-direction: column;
   background: var(--sheet); color: var(--ink); font: 15px/1.45 var(--sans);
 }
+.bp-palette > :not(svg) { position: relative; z-index: 1; }
 .bp-palette-grab { display: none; }
-.bp-palette-ask { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--band); color: var(--band-ink); }
-.bp-palette-ask kbd { font-size: 15px; }
-.bp-palette-ask input {
-  flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--band-ink); font: 600 16px var(--sans); padding: 2px 0;
+/* The field reads as one: a white sheet in the band with a quiet pencil frame and a magnifier. */
+.bp-palette-ask { display: block; padding: 12px 14px; background: var(--band); color: var(--band-ink); }
+.bp-palette-field { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--sheet); color: var(--soft); cursor: text; }
+.bp-palette-field input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font: 600 16px var(--sans); padding: 0;
 }
-.bp-palette-ask input::placeholder { color: var(--band-soft); font-weight: 400; }
+.bp-palette-field input::placeholder { color: var(--soft); font-weight: 400; }
 .bp-palette-list { position: relative; list-style: none; margin: 0; padding: 8px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .bp-palette-line {
   position: relative; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 12px;
@@ -76,6 +78,10 @@ body:has(.bp-shell)::before { display: none; }
     display: flex; align-items: center; justify-content: flex-end; position: relative; padding: 6px 6px 2px; background: var(--band);
     touch-action: none; cursor: grab;
   }
+  /* The sheet fills the screen, so it needs no frame of its own. */
+  .bp-palette > svg.sketch { display: none; }
+  .bp-palette-close { padding: 6px 8px; }
+  .bp-palette-close .icon { display: block; }
   .bp-palette-handle { position: absolute; left: 50%; top: 10px; width: 44px; height: 4px; margin-left: -22px; background: var(--band-soft); }
   .bp-palette-keys { display: none; }
 }

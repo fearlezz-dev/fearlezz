@@ -230,3 +230,13 @@ test("an empty board says so in the middle of the page", async ({ page }) => {
   expect(Math.abs(middle.across)).toBeLessThan(4);
   expect(Math.abs(middle.down)).toBeLessThan(4);
 });
+
+test("the phone sheet closes with an X that says Close to a screen reader", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "only a phone shows the sheet");
+  await show(page, "/board", BOARD);
+  await page.locator("[data-jump]").click();
+  const close = palette(page).getByRole("button", { name: "Close" });
+  await expect(close.locator('[data-icon="cross"]')).toBeVisible();
+  await close.click();
+  await expect(palette(page)).toBeHidden();
+});

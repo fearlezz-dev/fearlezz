@@ -4,9 +4,10 @@
 // overview. `Commands` mounts it once for the whole app.
 
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
-import { Sketch } from "../draw/Sketch";
+import { type Layer, Sketch, type Size } from "../draw/Sketch";
+import { Icon } from "../icons";
 import { Button } from "../parts/Button";
-import { box } from "../draw/pencil";
+import { type Rng, box } from "../draw/pencil";
 import { homeOf } from "../home";
 import { placeOf } from "../place";
 import type { Home } from "../proof";
@@ -45,6 +46,12 @@ const homeOnce = () =>
     if (h.kind === "failed") home = undefined;
     return h.kind === "home" ? h.home : undefined;
   }));
+
+/** A quiet pencil frame: it sets the palette and its field apart from what is behind them,
+ * barely wobbling and hardly running past its corners. */
+function light({ w, h }: Size, r: Rng): Layer[] {
+  return [{ strokes: [{ d: box(r, 0, 0, w, h, 1.5, 0.35), width: 1.4, color: "var(--soft)" }] }];
+}
 
 /** How far down a swipe pulls the sheet before letting go closes it. */
 const SWIPE = 90;
@@ -167,6 +174,7 @@ function Palette(props: { onClose: () => void }) {
         aria-modal="true"
         aria-label="Jump or run"
       >
+        <Sketch seed="palette" pad={6} draw={light} />
         {/* On a phone the palette is a sheet from the bottom: its handle swipes it down, and Close
             closes it, since a phone has no Esc. */}
         <div
@@ -184,13 +192,15 @@ function Palette(props: { onClose: () => void }) {
           onPointerCancel={cancel}
         >
           <span class="bp-palette-handle" aria-hidden="true" />
-          <Button kind="text" onClick={close} data-close>
-            Close
+          <Button kind="text" class="bp-palette-close" onClick={close} aria-label="Close" data-close>
+            <Icon name="cross" size={22} />
           </Button>
         </div>
         <label class="bp-palette-ask">
-          <kbd>/</kbd>
-          <input
+          <span class="bp-palette-field">
+            <Sketch seed="palette field" pad={6} draw={light} />
+            <Icon name="search" size={18} class="over" />
+            <input
             ref={input}
             role="combobox"
             aria-expanded="true"
@@ -202,7 +212,9 @@ function Palette(props: { onClose: () => void }) {
             spellcheck={false}
             value={query()}
             onInput={(e) => setQuery(e.currentTarget.value)}
-          />
+            class="over"
+            />
+          </span>
         </label>
         <ul ref={list} class="bp-palette-list" id={`${id}-list`} role="listbox" aria-label="Jumps and commands">
           <For each={shown()}>
