@@ -17,8 +17,9 @@ export function HomePage() {
   const tick = setInterval(() => setNow(Date.now() / 1000), 30_000);
   onCleanup(() => clearInterval(tick));
   document.title = "Fearlezz";
+  // Someone signed out sees the landing page, which draws its own header.
   return (
-    <>
+    <Show when={home()?.kind !== "signed-out"} fallback={<Landing />}>
       <TopBar crumbs={[]}>
         {/* The board of the person's agent sessions, which only they see. */}
         <Show when={home()?.kind === "home"}>
@@ -38,9 +39,7 @@ export function HomePage() {
           }
         >
           {(state) =>
-            state.kind === "signed-out" ? (
-              <SignedOut />
-            ) : state.kind === "failed" ? (
+            state.kind === "signed-out" ? null : state.kind === "failed" ? (
               <div class="empty">
                 <Icon name="alert" size={22} />
                 <p class="note">{state.why}</p>
@@ -51,12 +50,8 @@ export function HomePage() {
           }
         </Show>
       </main>
-    </>
+    </Show>
   );
-}
-
-function SignedOut() {
-  return <Landing />;
 }
 
 /** What waits for a person, as the page's headline. */

@@ -5,7 +5,7 @@ import { For, type JSX, Match, Show, Switch, createEffect, createMemo, createSig
 import { createStore, reconcile } from "solid-js/store";
 import { type CheckState, Feed, type Status, connect, namedTests, stateOf } from "./live";
 import { PicturesPanel } from "./PicturesPanel";
-import type { Job, Review, Run, RunCheck, Snapshot, Weakening } from "./proof";
+import type { Job, Review, Run, RunCheck, Snapshot, Weakening, Work } from "./proof";
 import { DiffLines } from "./DiffLines";
 import { Failures, failedOf } from "./Failures";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, opening, signIn, signedIn, viewerOf } from "./review";
@@ -131,10 +131,14 @@ export function App(props: { shared?: string | undefined }) {
                         </a>
                       )}
                     </Show>
+                    {/* Said once: a share only looks, and review is on the work's own page. */}
                     <Show when={props.shared}>
-                      <span class="meta-item shared" data-shared title="A shared link: this page only views">
+                      <span class="meta-item shared" data-shared>
                         <Icon name="eye" />
-                        Shared, only views
+                        You can look, not review
+                        <a class="link" href={`/login?next=${encodeURIComponent(ownPath(state().work))}`} data-sign-in>
+                          Sign in to review
+                        </a>
                       </span>
                     </Show>
                   </div>
@@ -205,6 +209,12 @@ export function App(props: { shared?: string | undefined }) {
       </main>
     </>
   );
+}
+
+/** The work's own page, where a person with access reviews it, by its pull request or branch. */
+function ownPath(work: Work): string {
+  if (work.pull) return `/${work.repository}/pull/${work.pull.number}`;
+  return `/${work.repository}/work/${work.branch.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 function title(state: Snapshot): string {

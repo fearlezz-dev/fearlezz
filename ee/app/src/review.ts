@@ -16,9 +16,6 @@ export type Looker = Viewer | "shared";
 /** The signed in person looking, if any. */
 export const signedIn = (looker: Looker | undefined) => (typeof looker === "object" && looker.login !== null ? looker : undefined);
 
-/** Whether the page only views, through a share link: nothing to press, no one asked to sign in. */
-export const onlyViews = (looker: Looker | undefined) => looker === "shared";
-
 /** Whether to offer `looker` a way to sign in: someone signed out, not through a share link. */
 export const maySignIn = (looker: Looker | undefined) => typeof looker === "object" && looker.login === null;
 

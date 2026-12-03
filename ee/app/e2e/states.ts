@@ -826,13 +826,8 @@ const LANDING_HEALTH: Health = (() => {
   };
 })();
 
-/** The showcase pictures the landing page shows, as the host's files origin serves them. */
+/** The repository whose proof the landing page's foot names. */
 const SHOWCASE = "fearlezz-dev/fearlezz";
-const SHOWCASE_FILES: Files = {
-  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/waits-for-you/light`]: FILES["looks/profile/light/after.svg"]!,
-  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/strip-of-runs/light`]: FILES["looks/team/after.svg"]!,
-  [`showcase/${SHOWCASE}/ee-page-look/desktop/repository/works/light`]: FILES["looks/billing/before.svg"]!,
-};
 
 /** The home page's states: the still's screen is `home/<name>`. */
 const other = (n: number, repository: string, branch: string, title: string, more: Partial<Listed> = {}): Listed => {
@@ -840,7 +835,7 @@ const other = (n: number, repository: string, branch: string, title: string, mor
   return { ...l, work: { ...l.work, repository }, path: `/${repository}/pull/${n}` };
 };
 export const HOME_STATES: Record<string, World> = {
-  "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH }, files: SHOWCASE_FILES },
+  "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH } },
   "signed-out-quiet": { home: "signed-out" },
   waits: {
     home: {

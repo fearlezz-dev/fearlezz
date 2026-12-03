@@ -1,15 +1,21 @@
-// The landing page, for anyone not signed in: what Fearlezz does, shown as it happens (an agent's
-// change proved, its screen compared with main, a person's note answered), then the host's own
-// proof, live: the newest proven screens of the repository it shows and how its checks hold up.
-// Its demonstrations of each part live in `Demos.tsx`. Its classes start with `l-`, apart from
-// the review pages' own.
+// The landing page, for anyone not signed in. A full height header holds one scene of fixed size
+// that tells the whole story in six steps (`scene.ts`): you see what your agents do, and their
+// work comes back proved. Below it only how to start and a way to sign in. Its classes start
+// with `l-`.
 
-import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Match, Show, Switch, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { ago } from "./ago";
-import { HowItWorks, MockScreen, Rules } from "./Demos";
-import { Overview } from "./HealthTab";
-import { Icon, Mark } from "./icons";
+import { ChangeMark } from "./parts/ChangeMark";
+import { Card } from "./parts/Card";
+import { CheckBox } from "./parts/CheckBox";
+import { Button, LinkButton } from "./parts/Button";
+import { Mark } from "./parts/Mark";
+import { Stamp } from "./parts/Stamp";
+import "./parts/drawing.css";
+import "./parts/conventions.css";
+import { Icon } from "./icons";
 import type { Health } from "./proof";
+import { STEPS, STEP_MS, STILL, type Step, after, reached } from "./scene";
 import "./landing.css";
 
 /** The line a developer pastes into their coding agent to set Fearlezz up. */
@@ -18,13 +24,6 @@ export const SETUP_LINE = "Read https://github.com/fearlezz-dev/fearlezz/blob/ma
 /** What the host shows of its own proof: the repository, where its showcase pictures load
  * from, and how its checks hold up; none when it shows nothing. */
 export type Showcase = { repository: string; files: string; health: Health | null };
-
-/** The screens of the host's own proof the page shows, by their showcase names. */
-const SCREENS = [
-  { name: "ee-page-look/desktop/work/waits-for-you/light", label: "A change waiting for a look" },
-  { name: "ee-page-look/desktop/work/strip-of-runs/light", label: "One screen across every push" },
-  { name: "ee-page-look/desktop/repository/works/light", label: "Every branch of a repository" },
-];
 
 async function showcaseOf(): Promise<Showcase | null> {
   try {
@@ -35,124 +34,54 @@ async function showcaseOf(): Promise<Showcase | null> {
   }
 }
 
-/** The steps the stage plays, in order; the last is what a still shows. */
-const STEPS = ["edit", "fmt", "tests", "look", "note", "fixed", "right"] as const;
-type Step = (typeof STEPS)[number];
-const at = (now: Step, step: Step) => STEPS.indexOf(now) >= STEPS.indexOf(step);
-
-/** Which of the three parts of the story a step of the stage plays; at its end all are done. */
-const partOf = (step: Step) => (step === "edit" ? 0 : step === "right" ? 3 : at(step, "look") ? 2 : 1);
-
-const PARTS = [
-  { title: "The agent changes the code", body: "On its own branch. Fearlezz keeps a journal of every check it ran and what came of it." },
-  { title: "Fearlezz proves it", body: "Every check your project declares, rerun only when what it reads changes. A fix has to fail its test on main first." },
-  { title: "You look once", body: "Each changed screen sits beside main. Say it looks right, or draw on it and the agent fixes it." },
-];
+const SIGN_IN = "/login?next=%2F";
 
 export function Landing() {
   const [showcase] = createResource(showcaseOf);
   const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const [step, setStep] = createSignal<Step>(still ? "right" : "edit");
+  const [step, setStep] = createSignal<Step>(still ? STILL : STEPS[0]);
   onMount(() => {
     if (still) return;
-    let i = 0;
-    // Two extra beats hold the end before the loop starts over.
-    const tick = setInterval(() => {
-      i = (i + 1) % (STEPS.length + 2);
-      setStep(STEPS[Math.min(i, STEPS.length - 1)]!);
-    }, 1500);
-    onCleanup(() => clearInterval(tick));
+    const timer = setInterval(() => setStep(after), STEP_MS);
+    onCleanup(() => clearInterval(timer));
   });
   return (
-    <div class="l-page">
-      <section class="l-hero">
-        <div class="l-pitch">
-          <h1>Your coding agent shows its work.</h1>
-          <p class="l-lede">
-            Fearlezz runs your project's checks while the agent works, records every screen before and after the change, and gives you one page to review
-            it.
-          </p>
-          <div class="l-actions">
-            <CopySetup />
-            <a class="l-button l-plain" href="/login?next=%2F" data-sign-in>
+    <div class="bp-drawing l-page">
+      <header class="l-head">
+        <div class="bp-band l-band">
+          <span class="bp-brand">Fearlezz</span>
+          <span class="bp-band-end">
+            <LinkButton kind="text" href={SIGN_IN} data-sign-in>
+              Sign in
+            </LinkButton>
+          </span>
+        </div>
+        <div class="l-stage">
+          <h1 class="l-title">
+            <span>See what your agents do.</span> <span>Get their work back proved.</span>
+          </h1>
+          <Scene step={step()} />
+        </div>
+      </header>
+      <main class="l-below">
+        <section class="l-start" aria-labelledby="l-start-title">
+          <h2 id="l-start-title">Start with one paste</h2>
+          <p>Give this line to your coding agent.</p>
+          <SetupLine />
+          <p class="l-or">
+            Set up already? <LinkButton kind="outline" href={SIGN_IN} data-sign-in>
               Sign in with GitHub
-            </a>
-          </div>
-          <p class="l-fine">Free and open source on your machine. Works with Claude Code, Codex and Cursor.</p>
-        </div>
-        <Stage step={step()} />
-      </section>
-
-      <ol class="l-rail" aria-label="How a change gets proved" data-part={partOf(step())}>
-        <For each={PARTS}>
-          {(part, i) => (
-            <li class={i() < partOf(step()) ? "l-done" : i() === partOf(step()) ? "l-now" : "l-later"}>
-              <span class="l-tick" aria-hidden="true" />
-              <h2>{part.title}</h2>
-              <p>{part.body}</p>
-            </li>
-          )}
-        </For>
-      </ol>
-
-      <HowItWorks />
-
-      <Show when={showcase()}>{(s) => <Live showcase={s()} />}</Show>
-
-      <Rules />
-
-      <section class="l-start" aria-labelledby="l-start-title">
-        <h2 id="l-start-title">Start with one paste</h2>
-        <p>Give this line to your coding agent. It installs Fearlezz, asks you only what the repository cannot answer, and writes the setup.</p>
-        <div class="l-setup">
-          <code>
-            <span class="l-prompt" aria-hidden="true">
-              &gt;
-            </span>{" "}
-            {SETUP_LINE}
-          </code>
-          <CopySetup compact />
-        </div>
-      </section>
-
+            </LinkButton>
+          </p>
+        </section>
+      </main>
       <Foot showcase={showcase() ?? null} />
     </div>
   );
 }
 
-/** The page's foot: what Fearlezz is in a line, where to go next, and how this site's own
- * proof stands right now. */
-function Foot(props: { showcase: Showcase | null }) {
-  const newest = () => props.showcase?.health?.history[0];
-  return (
-    <footer class="l-foot">
-      <div class="l-foot-brand">
-        <span class="brand">
-          <Mark />
-          <span class="brand-name">Fearlezz</span>
-        </span>
-        <p>Proof for the work your coding agent does.</p>
-      </div>
-      <nav class="l-foot-links" aria-label="Fearlezz">
-        <a href="https://github.com/fearlezz-dev/fearlezz/blob/main/SETUP.md">Setup guide</a>
-        <a href="https://github.com/fearlezz-dev/fearlezz">Source on GitHub</a>
-        <a href="/login?next=%2F">Sign in</a>
-      </nav>
-      <Show when={props.showcase && newest()}>
-        {(run) => (
-          <a class="l-foot-live" href={`/${props.showcase!.repository}`}>
-            <span class={`l-foot-dot ${run().passed ? "l-ok" : "l-bad"}`} aria-hidden="true" />
-            This site's newest proof {run().passed ? "passed" : "failed"} {ago(Date.now() / 1000 - run().at)}
-          </a>
-        )}
-      </Show>
-      <p class="l-foot-fine">Open source under the MIT or Apache 2.0 license.</p>
-    </footer>
-  );
-}
-
-/** Copies the setup line, and says so. */
-function CopySetup(props: { compact?: boolean }) {
+/** The setup line in a field to select, and a button that copies it. */
+function SetupLine() {
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
@@ -163,139 +92,228 @@ function CopySetup(props: { compact?: boolean }) {
       clearTimeout(timer);
       timer = setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Without the clipboard the line stays on the page to select.
+      // Without the clipboard the line stays in its field to select.
     }
   };
   return (
-    <button type="button" class={props.compact ? "l-button l-copy" : "l-button l-primary"} onClick={copy} data-copy-setup>
-      <Icon name={copied() ? "check" : "share"} size={15} />
-      {copied() ? "Copied" : props.compact ? "Copy" : "Copy the setup line"}
-    </button>
+    <div class="l-setup">
+      <input class="l-field" type="text" readonly value={SETUP_LINE} aria-label="The setup line" data-setup-line onFocus={(e) => e.currentTarget.select()} />
+      <Button kind="filled" class="l-copy" aria-label={copied() ? "Copied" : "Copy the setup line"} title="Copy" onClick={copy} data-copy-setup>
+        <Icon name={copied() ? "check" : "copy"} size={18} />
+      </Button>
+    </div>
   );
 }
 
-/** A change proved and reviewed, played on a loop: the review of its screen in the back, the
- * agent's run in front. Without motion it shows where it ends. */
-function Stage(props: { step: Step }) {
+/** The foot: where the source is, and how this site's own proof stands right now. */
+function Foot(props: { showcase: Showcase | null }) {
+  const newest = () => props.showcase?.health?.history[0];
+  return (
+    <footer class="bp-footer l-foot">
+      <div>
+        Fearlezz<b>Proof for your agents' work</b>
+      </div>
+      <div>
+        Source
+        <b>
+          <a href="https://github.com/fearlezz-dev/fearlezz">GitHub</a>
+        </b>
+      </div>
+      <div>
+        Setup
+        <b>
+          <a href="https://github.com/fearlezz-dev/fearlezz/blob/main/SETUP.md">Guide</a>
+        </b>
+      </div>
+      <div>
+        This site
+        <Show when={props.showcase && newest()} fallback={<b>Proved by Fearlezz</b>}>
+          {(run) => (
+            <b class={run().passed ? "ok" : ""}>
+              <a href={`/${props.showcase!.repository}`} data-site-proof>
+                {run().passed ? "Passed" : "Failed"} {ago(Date.now() / 1000 - run().at)}
+              </a>
+            </b>
+          )}
+        </Show>
+      </div>
+    </footer>
+  );
+}
+
+/** What each step is called on the rail under the scene. */
+const NAMES: Record<Step, string> = {
+  work: "Agents work",
+  ask: "Ask one",
+  prove: "It proves",
+  changed: "What changed",
+  needs: "Needs you",
+  merge: "Merged",
+};
+
+/** One agent on the scene's board: its name and its latest words at each step. */
+type Agent = { name: string; words: (step: Step) => string; tone: (step: Step) => "ok" | "pen" | "soft" };
+
+const AGENTS: Agent[] = [
+  {
+    name: "Profile save",
+    words: (s) =>
+      ({ work: "Moving Save into the form", ask: "Answering you", prove: "Proving its work", changed: "1 screen changed", needs: "Needs you", merge: "Merged" })[s],
+    tone: (s) => (s === "merge" ? "soft" : s === "needs" ? "pen" : "ok"),
+  },
+  { name: "Search index", words: (s) => (reached(s, "prove") ? "Tests pass, 2 left" : "Writing failing tests"), tone: () => "ok" },
+  { name: "Release notes", words: (s) => (reached(s, "changed") ? "Waits on CI" : "Drafting 2.4"), tone: (s) => (reached(s, "changed") ? "soft" : "ok") },
+];
+
+/** The story played on a loop: a board of agents and, beside it, what the first one does at
+ * each step. It never changes size, so nothing on the page moves. */
+function Scene(props: { step: Step }) {
   const s = () => props.step;
   return (
-    <figure class="l-stage" data-step={s()} aria-label="An agent's change proved by Fearlezz and reviewed by a person">
-      <div class="l-review" aria-hidden="true">
-        <div class="l-review-head">
-          <span class={`l-dot ${at(s(), "right") ? "l-ok" : at(s(), "look") ? "l-wait" : "l-run"}`} />
-          <span class="l-review-title">feat: save the profile in one step</span>
-          <span class="l-branch">feat/profile-save</span>
+    <figure class="l-scene" data-scene data-step={s()} aria-label="Agents at work on a board; one is asked, proves its work, shows what changed, needs you, and merges">
+      <div class="l-window" aria-hidden="true">
+        <div class="l-window-band">
+          <span class="l-window-brand">Fearlezz</span>
+          <span class="l-window-page">Board</span>
+          <Key on={s() === "ask"} label="S" />
+          <Key on={s() === "merge"} label="Enter" />
         </div>
-        <div class="l-pair">
-          <div class="l-side">
-            <span class="l-side-name">main</span>
-            <div class="l-shot">
-              <MockScreen after={false} />
-            </div>
+        <div class="l-window-body">
+          <ul class="l-board">
+            <For each={AGENTS}>
+              {(agent, i) => (
+                <li class={`l-agent ${i() === 0 && reached(s(), "ask") && s() !== "merge" ? "l-current" : ""}`}>
+                  <i class={`l-square l-${agent.tone(s())}`} />
+                  <b>{agent.name}</b>
+                  <Show when={i() === 0 && s() === "needs"} fallback={<span class="l-words">{agent.words(s())}</span>}>
+                    <Mark level="strong" seed="needs you">
+                      needs you
+                    </Mark>
+                  </Show>
+                </li>
+              )}
+            </For>
+          </ul>
+          <div class="l-detail">
+            <Switch>
+              <Match when={s() === "work"}>
+                <Panel step="work" title="Profile save">
+                  <ol class="l-log">
+                    <li>Read the profile form</li>
+                    <li>Moved Save into the form</li>
+                    <li class="l-now">Running its checks</li>
+                  </ol>
+                </Panel>
+              </Match>
+              <Match when={s() === "ask"}>
+                <Panel step="ask" title="Status from Profile save">
+                  <dl class="l-status">
+                    <dt>Doing</dt>
+                    <dd>Moving Save into the form</dd>
+                    <dt>Next</dt>
+                    <dd>Prove it, then show you</dd>
+                  </dl>
+                </Panel>
+              </Match>
+              <Match when={s() === "prove"}>
+                <Panel step="prove" title="Proof">
+                  <ul class="l-checks">
+                    <For each={["fmt", "clippy", "214 tests", "fails on main first", "screens"]}>
+                      {(check, i) => (
+                        <li style={{ "--n": String(i()) }}>
+                          <CheckBox checked seed="landing tick">
+                            {check}
+                          </CheckBox>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Panel>
+              </Match>
+              <Match when={s() === "changed"}>
+                <Panel step="changed" title="1 screen changed">
+                  <Pair marked />
+                </Panel>
+              </Match>
+              <Match when={s() === "needs"}>
+                <div class="l-panel" data-in="needs">
+                  <Card level="needs" title="Looks right?" seed="landing needs you">
+                    <Pair marked />
+                    <div class="l-ask">
+                      <Button kind="filled" keyHint="Enter" tabIndex={-1} seed="landing accept">
+                        Accept
+                      </Button>
+                    </div>
+                  </Card>
+                </div>
+              </Match>
+              <Match when={s() === "merge"}>
+                <Panel step="merge" title="Profile save">
+                  <div class="l-merged">
+                    <Pair />
+                    <Stamp seed="merged">Accepted, merged</Stamp>
+                  </div>
+                </Panel>
+              </Match>
+            </Switch>
           </div>
-          <div class="l-side">
-            <span class="l-side-name">this change</span>
-            <div class="l-shot">
-              <MockScreen after fixed={at(s(), "fixed")} />
-              <Show when={at(s(), "look") && !at(s(), "fixed")}>
-                <span class="l-changed" />
-              </Show>
-              <span class={`l-stage-cursor ${at(s(), "look") && !at(s(), "fixed") ? "l-on" : ""}`} aria-hidden="true">
-                <svg viewBox="0 0 16 16" width="18" height="18">
-                  <path d="M2 1l11 7-5 1-2 5z" />
-                </svg>
-              </span>
-              <Show when={at(s(), "note") && !at(s(), "fixed")}>
-                <span class="l-note">The save button sits too close</span>
-              </Show>
-            </div>
-          </div>
-        </div>
-        <div class="l-verdict">
-          <Show
-            when={at(s(), "right")}
-            fallback={<span class="l-waiting">{at(s(), "look") ? "1 screen changed. Look at it." : "Waiting for the proof"}</span>}
-          >
-            <span class="l-looks-right">
-              <Icon name="check" size={15} /> Looks right
-            </span>
-          </Show>
         </div>
       </div>
-      <div class="l-term" aria-hidden="true">
-        <p>
-          <span class="l-prompt">$</span> fearlezz run
-        </p>
-        <Show when={at(s(), "fmt")}>
-          <p>
-            <span class="l-w-ok">passed</span> fmt <span class="l-dim">0.4 s</span>
-          </p>
-          <p>
-            <span class="l-w-ok">reused</span> clippy <span class="l-dim">same inputs</span>
-          </p>
-        </Show>
-        <Show when={at(s(), "tests")}>
-          <p>
-            <span class="l-w-ok">passed</span> tests <span class="l-dim">214 tests, 38 s</span>
-          </p>
-          <p class="l-dim">red before green: fails on main, passes here</p>
-        </Show>
-        <Show when={at(s(), "look")}>
-          <p>
-            <span class="l-w-look">look</span> profile/desktop <span class="l-dim">changed</span>
-          </p>
-        </Show>
-        <Show when={at(s(), "fixed")}>
-          <p class="l-gap">
-            <span class="l-prompt">$</span> fearlezz --notes
-          </p>
-          <p class="l-dim">1 note: "The save button sits too close"</p>
-          <p>
-            <span class="l-w-ok">passed</span> look <span class="l-dim">after the fix</span>
-          </p>
-        </Show>
-        <p class="l-next">{at(s(), "right") ? "next: all proof is in: ready to merge" : at(s(), "look") ? "next: a person looks at 1 changed screen" : "next: running"}</p>
-      </div>
+      <figcaption>
+        <ol class="l-rail">
+          <For each={STEPS}>
+            {(step, i) => (
+              <li class={step === s() ? "l-on" : reached(s(), step) ? "l-done" : ""} aria-current={step === s() ? "step" : undefined}>
+                <span class="l-n">{i() + 1}</span>
+                <span class="l-name">{NAMES[step]}</span>
+              </li>
+            )}
+          </For>
+        </ol>
+      </figcaption>
     </figure>
   );
 }
 
-/** The host's own proof, live: the newest proven screens of its repository and how its checks
- * hold up over its latest runs. */
-function Live(props: { showcase: Showcase }) {
-  const base = () => `${props.showcase.files}/showcase/${props.showcase.repository}/`;
-  const health = () => props.showcase.health;
+/** One step's sheet in the scene: its title strip and what it shows. */
+function Panel(props: { step: Step; title: string; children: JSX.Element }) {
   return (
-    <section class="l-live" aria-labelledby="l-live-title">
-      <div class="l-live-head">
-        <h2 id="l-live-title">This site is proved by Fearlezz</h2>
-        <p>
-          <span class="l-pulse" aria-hidden="true" />
-          The screens below are from the newest proven push to <a href={`https://github.com/${props.showcase.repository}`}>{props.showcase.repository}</a>.
-          When the site changes, they change.
-        </p>
+    <div class="l-panel" data-in={props.step}>
+      <Card level="normal" title={props.title}>
+        <div class="l-panel-body">{props.children}</div>
+      </Card>
+    </div>
+  );
+}
+
+/** A key on the scene's band, pressed while `on`. */
+function Key(props: { on: boolean; label: string }) {
+  return <kbd class={`l-key ${props.on ? "l-pressed" : ""}`}>{props.label}</kbd>;
+}
+
+/** A screen on main and the same screen with the change: a form whose Save moved into it. */
+function Pair(props: { marked?: boolean }) {
+  return (
+    <div class="l-pair">
+      <Screen side="main" />
+      <Screen side="change" marked={props.marked} />
+    </div>
+  );
+}
+
+function Screen(props: { side: "main" | "change"; marked?: boolean | undefined }) {
+  return (
+    <div class="l-screen">
+      <span class="l-side">{props.side === "main" ? "main" : "this change"}</span>
+      <div class={`l-plate l-${props.side}`}>
+        <i class="l-line l-wide" />
+        <i class="l-input" />
+        <i class="l-input" />
+        <i class="l-save" />
+        <Show when={props.marked}>
+          <ChangeMark region={{ x: 0.05, y: 0.45, w: 0.38, h: 0.24 }} seed="landing change" />
+        </Show>
       </div>
-      <div class="l-screens">
-        <For each={SCREENS}>
-          {(screen, i) => (
-            <figure class={i() === 0 ? "l-screen l-lead" : "l-screen"}>
-              <div class="l-frame">
-                <img src={`${base()}${screen.name}`} alt={screen.label} loading="lazy" decoding="async" />
-              </div>
-              <figcaption>{screen.label}</figcaption>
-            </figure>
-          )}
-        </For>
-      </div>
-      <Show when={health() && health()!.runs > 0}>
-        <div class="l-health">
-          <Overview health={health()!} now={Date.now() / 1000} />
-          <a class="l-health-more" href={`/${props.showcase.repository}#health`}>
-            Every check of its last {health()!.runs} runs
-            <Icon name="chevron" size={16} />
-          </a>
-        </div>
-      </Show>
-    </section>
+    </div>
   );
 }

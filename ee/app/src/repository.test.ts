@@ -3,7 +3,7 @@ import { grantPath } from "./grant";
 import { placeOf, sharedBy } from "./place";
 import type { Listed } from "./proof";
 import { failedSoFar, ListingFeed, sections, tabOf, upsert } from "./repository";
-import { maySignIn, onlyViews } from "./review";
+import { canSay, maySignIn } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
   work: { repository: "owner/repo", branch },
@@ -101,10 +101,10 @@ describe("where the page is", () => {
     expect(grantPath("r1", "t0k")).toBe("/api/v2/runs/r1/grant?share=t0k");
   });
 
-  test("a share link only views and asks no one to sign in", () => {
-    expect(onlyViews("shared")).toBe(true);
+  test("a share link says nothing, and its sign in is the page's once, not each picture's", () => {
+    expect(canSay("shared")).toBe(false);
     expect(maySignIn("shared")).toBe(false);
     expect(maySignIn({ login: null })).toBe(true);
-    expect(onlyViews({ login: "writer", role: "write" })).toBe(false);
+    expect(canSay({ login: "writer", role: "write" })).toBe(true);
   });
 });
