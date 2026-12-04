@@ -202,7 +202,9 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
           {(main) => (
             <a class={`rp-main is-${main().standing}`} href={main().path} data-main data-state={main().standing}>
               <code>{main().work.branch}</code>
-              <span class="rp-main-word">{main().word}</span>
+              <Show when={needsPerson(main())} fallback={<span class="rp-main-word">{main().word}</span>}>
+                <Mark level="normal">{main().word}</Mark>
+              </Show>
               <span class="rp-quiet">{ago(props.now - main().active)}</span>
             </a>
           )}
@@ -361,11 +363,16 @@ function Fresh(props: { repository: string; live: boolean }) {
 
 // 1. Open work.
 
-/** How a work's row says where it stands: a pen mark when it needs a person, otherwise a word in
- * the colour of what it means, as the board says a session's. */
+/** Whether the default branch's work needs a person: it waits on one, or it is broken and no
+ * branch's agent owns the fix. */
+const needsPerson = (main: Listed) => main.standing === "waits" || main.standing === "failed" || main.standing === "conflict";
+
+/** How a work's row says where it stands, as the board says a session's: a pen mark when it
+ * needs a person, otherwise a plain word, ok when proven or live and soft for the rest. A failed
+ * branch is its agent's to fix, so it is a soft word. */
 function Standing(props: { listed: Listed }) {
   const l = () => props.listed;
-  const tone = () => (l().standing === "passed" ? "ok" : l().standing === "running" || l().standing === "none" ? "soft" : "pen");
+  const tone = () => (l().standing === "passed" || l().standing === "running" ? "ok" : "soft");
   return (
     <Show when={l().standing === "waits"} fallback={<span class={`rp-word is-${tone()}`}>{l().word}</span>}>
       <Mark level="normal">{l().word}</Mark>
@@ -517,7 +524,7 @@ function HealthBlock(props: { health: Health; now: number }) {
             <dt>runs passed</dt>
             <dd>{rate().percent}%</dd>
           </div>
-          <div classList={{ "is-pen": props.health.flaky.length > 0 }}>
+          <div>
             <dt>flaky tests</dt>
             <dd>{props.health.flaky.length}</dd>
           </div>
@@ -539,7 +546,7 @@ function HealthBlock(props: { health: Health; now: number }) {
                     {t.times} of {props.health.history.length}
                   </span>
                   <span class="rp-end">
-                    <span class="rp-word is-pen">flaky</span>
+                    <Mark level="normal" seed={t.name}>flaky</Mark>
                   </span>
                 </li>
               )}
@@ -667,7 +674,9 @@ function CheckRow(props: { check: CheckHealth }) {
       <span class="rp-mono rp-median">{dur(c().median)}</span>
       <span class="rp-end">
         <Show when={c().failed > 0} fallback={<span class="rp-word is-soft">steady</span>}>
-          <span class={`rp-word ${often(c()) ? "is-pen" : "is-soft"}`}>failed {c().failed}x</span>
+          <Show when={often(c())} fallback={<span class="rp-word is-soft">failed {c().failed}x</span>}>
+            <Mark level="normal" seed={c().id}>failed {c().failed}x</Mark>
+          </Show>
         </Show>
       </span>
     </li>

@@ -1,6 +1,6 @@
 // A section not yet filled in, drawn as a technical drawing draws what is not there yet: its
 // real shape in hidden lines (dashed, soft), so a person sees what will appear. Each ghost is
-// the shape its section takes with data: rows with a tag or a trend, lanes on a scale, bars on
+// the shape its section takes with data: rows with the word where each stands or a trend, lanes on a scale, bars on
 // a base line, or the whole page in miniature. A `Fill` sets the one sentence (and the one
 // action) on it.
 
@@ -42,8 +42,8 @@ const NAMES = [0.34, 0.26, 0.42, 0.3, 0.22];
 /** How tall a ghost row is, as tall as a filled one. */
 const ROW = 36;
 
-/** Rows of a list: a name and a tag (a work, a release, a flaky test), with a trend before the
- * tag where there is room (a check). */
+/** Rows of a list: a name and the word or mark where it stands (a work, a release, a flaky
+ * test), with a trend before it where there is room (a check). */
 export function GhostRows(props: { rows: number; trend?: boolean }) {
   const draw = ({ w }: Size, r: Rng): Layer[] => {
     const strokes: Stroke[] = [];
