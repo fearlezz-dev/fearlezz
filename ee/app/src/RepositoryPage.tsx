@@ -404,12 +404,8 @@ function OpenWork(props: { works: Listed[]; now: number }) {
 
 // 2. How a run spends its time.
 
-/** A check that failed in at least one of every five runs is drawn in pen. */
+/** A check that failed in at least one of every five runs is drawn in pen on its lane. */
 const often = (c: { ran: number; failed: number }) => c.failed > 0 && c.failed * 5 >= c.ran;
-
-/** How loud a check's label is: filled when it fails often, a pen box when it failed now and
- * then, corner ticks when it is steady. */
-const checkLevel = (c: { ran: number; failed: number }): MarkLevel => (often(c) ? "strong" : c.failed > 0 ? "normal" : "quiet");
 
 /** How tall one row of a lane is, in pixels. */
 const ROW = 36;
@@ -547,7 +543,9 @@ function HealthBlock(props: { health: Health; now: number }) {
                     {t.times} of {props.health.history.length}
                   </span>
                   <span class="rp-end">
-                    <Mark level="strong" seed={t.name}>flaky</Mark>
+                    <Mark level="strong" seed={t.name}>
+                      flaky
+                    </Mark>
                   </span>
                 </li>
               )}
@@ -674,7 +672,7 @@ function CheckRow(props: { check: CheckHealth }) {
       </span>
       <span class="rp-mono rp-median">{dur(c().median)}</span>
       <span class="rp-end">
-        <Mark level={checkLevel(c())} seed={c().id}>
+        <Mark level={c().failed > 0 ? "strong" : "quiet"} seed={c().id}>
           {c().failed > 0 ? `failed ${c().failed}x` : "steady"}
         </Mark>
       </span>

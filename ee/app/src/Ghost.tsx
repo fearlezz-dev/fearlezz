@@ -1,8 +1,8 @@
 // A section not yet filled in, drawn as a technical drawing draws what is not there yet: its
 // real shape in hidden lines (dashed, soft), so a person sees what will appear. Each ghost is
-// the shape its section takes with data: rows with the word where each stands or a trend, lanes on a scale, bars on
-// a base line, or the whole page in miniature. A `Fill` sets the one sentence (and the one
-// action) on it.
+// the shape its section takes with data: rows with a mark at their end and maybe a trend,
+// lanes on a scale, bars on a base line, or the whole page in miniature. A `Fill` sets the one
+// sentence (and the one action) on it.
 
 import { type JSX, Show } from "solid-js";
 import { type Layer, Sketch, type Size, type Stroke } from "./draw/Sketch";
