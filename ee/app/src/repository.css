@@ -1,0 +1,140 @@
+/* A repository's page, in the blueprint style inside the shell: its sections stacked as sheets,
+   each with a title strip on the band colour. Text sits on sheets or the band, never on the
+   grid. Classes start with `rp-`. */
+
+/* The head: the name on the page colour, where the default branch stands, the jumps. */
+.rp-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
+.rp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
+.rp-head h1 { margin: 0; padding: 0 6px; background: var(--page); font-size: 24px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2; overflow-wrap: anywhere; }
+.rp-owner { color: var(--soft); font-weight: 600; }
+.rp-main {
+  display: inline-flex; align-items: baseline; gap: 8px; padding: 3px 10px; background: var(--band); color: var(--band-ink);
+  font-size: 13px; font-weight: 700; text-decoration: none;
+}
+.rp-main code { font-size: 12.5px; }
+.rp-main.is-passed .rp-main-word { color: var(--ok); }
+.rp-main.is-failed .rp-main-word, .rp-main.is-conflict .rp-main-word, .rp-main.is-waits .rp-main-word { color: var(--pen); }
+.rp-main .rp-quiet { color: var(--band-soft); font-weight: 600; }
+.rp-main:hover { text-decoration: underline; text-underline-offset: 3px; }
+.rp-main:focus-visible, .rp-jumps a:focus-visible, .rp-name:focus-visible, .rp-fold:focus-visible, .rp-bars a:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.rp-jumps { display: flex; flex-wrap: wrap; gap: 6px; }
+.rp-jumps a {
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; background: var(--band); color: var(--band-soft);
+  font-size: 13px; font-weight: 700; text-decoration: none; transition: color 0.15s;
+}
+.rp-jumps a:hover { color: var(--band-ink); }
+.rp-jumps kbd { font: 700 12px var(--mono); color: var(--chalk); background: none; border: 0; padding: 0; margin: 0; box-shadow: none; min-width: 0; height: auto; }
+
+/* The sections, stacked; a sixth (admin) joins the same column. */
+.rp-sections { display: grid; gap: 14px; padding: 2px 2px 16px; }
+.rp-section { min-width: 0; scroll-margin-top: 0; }
+.rp-section:focus { outline: none; }
+/* Two sheets side by side fill their row together: as tall as each other, whatever is missing. */
+.rp-two { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.rp-two > .rp-sheet { display: flex; flex-direction: column; }
+.rp-two > .rp-sheet > .rp-in { flex: 1; }
+.rp-alone { max-width: 560px; margin: 8vh auto 0; }
+
+.rp-sheet { background: var(--sheet); min-width: 0; }
+.rp-strip {
+  margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px 14px; flex-wrap: wrap;
+  padding: 7px 12px; background: var(--band); color: var(--band-ink); font-size: 14px; font-weight: 800;
+}
+.rp-n { font-family: var(--mono); color: var(--chalk); margin-right: 8px; }
+.rp-sum { color: var(--band-soft); font-size: 12.5px; font-weight: 600; }
+.rp-in { padding: 8px 12px 12px; }
+.rp-note { margin: 0; }
+.rp-mono { font-family: var(--mono); font-size: 12.5px; color: var(--soft); }
+
+/* Ruled rows: open work, flaky tests, checks. */
+.rp-rows { list-style: none; margin: 0; padding: 0; }
+.rp-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 14px; min-height: 36px; padding: 5px 0;
+}
+.rp-row + .rp-row { border-top: 1px solid var(--hatch); }
+.rp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: none; }
+a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.rp-work .rp-name b { font-family: var(--mono); font-size: 14px; }
+.rp-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
+.rp-end { display: flex; justify-content: flex-end; min-width: 0; }
+.rp-test { font-family: var(--mono); font-size: 13px; }
+.rp-check { grid-template-columns: minmax(0, 1fr) 72px 132px 64px 96px; }
+/* No check names its CI job: the column goes. */
+.rp-jobless .rp-check { grid-template-columns: minmax(0, 1fr) 132px 64px 96px; }
+.rp-jobless .rp-job { display: none; }
+.rp-job { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-median { text-align: right; color: var(--ink); font-weight: 600; }
+.rp-spark { position: relative; display: block; height: 20px; }
+
+/* A label is the style's mark, sized to the row. */
+.rp-end .bp-mark { font-size: 12.5px; padding: 1px 6px; }
+
+/* 2. One lane per CI job on one time scale; the names in a column of their own. */
+.rp-time { --name: 92px; padding-top: 4px; }
+.rp-lanes { list-style: none; margin: 0; padding: 0; }
+.rp-lane { display: grid; grid-template-columns: var(--name) minmax(0, 1fr); align-items: start; padding: 5px 0; }
+.rp-lane + .rp-lane { border-top: 1px dashed var(--hatch); }
+.rp-lane-name { padding-top: 10px; font-weight: 800; font-size: 13.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The lane that sets the pace in ink, the others soft: chalk is for code, keys and focus. */
+.rp-lane.is-pace .rp-lane-name { color: var(--ink); }
+.rp-track { position: relative; }
+.rp-span { position: absolute; bottom: 0; height: 1px; background: var(--soft); opacity: 0.6; }
+.rp-before {
+  position: absolute; top: 3px; bottom: 3px;
+  background: repeating-linear-gradient(-45deg, var(--hatch) 0 1.2px, transparent 1.2px 6px);
+}
+.rp-step { position: absolute; height: 30px; display: flex; align-items: center; padding: 0 6px 4px; min-width: 6px; container-type: inline-size; }
+/* A box too narrow for a word keeps its words for its title. */
+@container (max-width: 46px) { .rp-step .over { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+.rp-step .over { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--soft); }
+.rp-step .over b { color: var(--ink); font-weight: 700; }
+.rp-scale { margin-left: var(--name); padding-top: 6px; display: grid; gap: 2px; }
+.rp-scale .bp-measure { font-size: 12.5px; color: var(--ink); }
+
+/* 3. Health: big numbers, then every run's failed checks. */
+.rp-big { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 2px 0 10px; }
+.rp-big div { display: flex; flex-direction: column-reverse; }
+.rp-big dt { font-size: 12px; font-weight: 600; color: var(--soft); }
+.rp-big dd { margin: 0; font-size: 24px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.rp-big .is-pen dd { color: var(--pen); }
+.rp-big .rp-most { font-size: 17px; line-height: 1.6; font-family: var(--mono); }
+.rp-fails { margin: 0; }
+.rp-fails figcaption { font-size: 12px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+.rp-bars { position: relative; height: 96px; }
+.rp-bars ol { display: flex; height: 100%; list-style: none; margin: 0; padding: 0; }
+.rp-bars li { flex: 1; min-width: 0; }
+.rp-bars a { display: block; height: 100%; }
+.rp-bars a:hover { background: color-mix(in srgb, var(--soft) 12%, transparent); }
+.rp-axis { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--soft); margin-top: 4px; }
+.rp-axis b { color: var(--ink); }
+
+/* A repository nothing has proven yet: one fresh sheet, the page in hidden lines, and its title
+   block. */
+.rp-fresh { padding: 2px 2px 16px; display: grid; gap: 3px; }
+.rp-fresh-fill { display: flex; justify-content: center; padding: 10px 0 4px; }
+.rp-command { display: inline-flex; align-items: center; gap: 8px; }
+.rp-command code { font: 600 13px var(--mono); padding: 3px 8px; background: var(--sheet2); color: var(--code); overflow-wrap: anywhere; }
+.rp-command .bp-btn { padding: 4px 6px; }
+
+/* 4. The rest of the checks fold behind a break line that unfolds them. */
+.rp-fold { display: block; width: 100%; padding: 8px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.rp-fold:hover .bp-break-label { color: var(--ink); }
+
+@media (max-width: 720px) {
+  .rp-head h1 { font-size: 20px; }
+  /* One row of jumps that slides sideways, so the head stays short. */
+  .rp-head { flex-wrap: nowrap; flex-direction: column; align-items: stretch; }
+  .rp-jumps { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .rp-jumps a { flex: none; }
+  .rp-two { grid-template-columns: minmax(0, 1fr); }
+  .rp-time { --name: 0px; }
+  .rp-lane { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .rp-lane-name { padding-top: 0; }
+  /* The detail goes, and its column with it, so the end label sits flush right as a check's does. */
+  .rp-row { gap: 10px; grid-template-columns: minmax(0, 1fr) auto; }
+  .rp-detail { display: none; }
+  .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }
+  .rp-job { display: none; }
+  .rp-jobless .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }
+  .rp-fresh .bp-footer { grid-template-columns: 1fr 1fr; }
+}

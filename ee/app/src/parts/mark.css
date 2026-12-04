@@ -3,3 +3,5 @@
 .bp-mark-quiet { color: var(--soft); }
 .bp-mark-normal { color: var(--pen); }
 .bp-mark-strong { color: var(--on-pen); }
+.bp-mark-normal.is-ok { color: var(--ok); }
+.bp-mark-strong.is-ok { color: var(--on-ok); }

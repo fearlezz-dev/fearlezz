@@ -1,17 +1,21 @@
 //! A repository's proof health, at `GET /api/v2/health/<owner>/<repo>`: each run with its
 //! work's page, each check's failures and time, the tests that failed or passed only when run
-//! again and the time reused passes saved, over its newest CI runs that ended
-//! with their proof, any branch. A gate run, which combines a split proof's legs, repeats
-//! their checks, so it is left out. Who may read the repository may read it.
+//! again, the time reused passes saved and how a run spends its time over its CI jobs, over its
+//! newest CI runs that ended with their proof, any branch. A gate run, which combines a split
+//! proof's legs, repeats their checks, so it only counts in how a run spends its time, for the
+//! attempts of those runs. Who may read the repository may read it.
 //!
 //! The landing page, at `GET /api/v2/landing`, shows the host's own repository the same way
 //! (`SHOWCASE_REPOSITORY`), with where its showcase pictures load from; its health only when
 //! anyone may read it.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use fearlezz_proof::Check;
-use fearlezz_proof::health::{Counted, Health};
+use fearlezz_proof::events::Source;
+use fearlezz_proof::health::{CiJob, Counted, Health};
 use serde::Deserialize;
-use worker::{Env, Headers, Request, Response};
+use worker::{Env, Headers, Request, Response, wasm_bindgen::JsValue};
 
 use crate::access::{self, Action, Viewer};
 use crate::work::{page_path, read};
@@ -27,8 +31,51 @@ struct Row {
     touched: f64,
     repository: String,
     branch: String,
-    pull: Option<f64>,
+    pull: Option<u64>,
+    source: String,
+    started: Option<f64>,
     entry: String,
+}
+
+/// A gate run, which has no checks of its own.
+#[derive(Deserialize)]
+struct Gate {
+    opened: f64,
+    touched: f64,
+    repository: String,
+    branch: String,
+    pull: Option<u64>,
+    source: String,
+}
+
+/// The CI job a run's `source` names; a run from no CI job is its own.
+fn job_of(source: &str, run: &str) -> worker::Result<CiJob> {
+    Ok(match read::<Source>(source)? {
+        Source::Ci {
+            job,
+            run_id,
+            run_attempt,
+            leg,
+            planned,
+            gate,
+            ..
+        } => CiJob {
+            attempt: format!("{run_id}/{run_attempt}"),
+            name: if gate {
+                "gate".to_owned()
+            } else {
+                leg.unwrap_or(job)
+            },
+            gate,
+            planned,
+        },
+        Source::Local { .. } => CiJob {
+            attempt: run.to_owned(),
+            name: "local".to_owned(),
+            gate: false,
+            planned: Vec::new(),
+        },
+    })
 }
 
 pub(crate) async fn health(
@@ -73,7 +120,7 @@ async fn of(env: &Env, repo: &str) -> worker::Result<Health> {
     let rows = env
         .d1("DB")?
         .prepare(
-            "SELECT r.id AS run, r.opened, r.touched, w.repository, w.branch, w.pull, c.entry \
+            "SELECT r.id AS run, r.opened, r.touched, w.repository, w.branch, w.pull, r.source, c.started, c.entry \
              FROM checks c JOIN runs r ON r.id = c.run JOIN works w ON w.id = r.work WHERE c.entry IS NOT NULL AND r.id IN \
              (SELECT r2.id FROM runs r2 JOIN works w2 ON w2.id = r2.work WHERE w2.repo = ?1 AND r2.state = 'done' \
               AND json_extract(r2.source, '$.kind') = 'ci' AND COALESCE(json_extract(r2.source, '$.gate'), 0) = 0 ORDER BY r2.opened DESC, r2.rowid DESC LIMIT ?2) \
@@ -86,20 +133,81 @@ async fn of(env: &Env, repo: &str) -> worker::Result<Health> {
     let mut runs: Vec<(String, Counted)> = Vec::new();
     for row in rows {
         let check = read::<Check>(&row.entry)?;
-        match runs.last_mut() {
-            Some((run, counted)) if *run == row.run => counted.checks.push(check),
-            _ => runs.push((
-                row.run,
+        if runs.last().is_none_or(|(run, _)| *run != row.run) {
+            let job = job_of(&row.source, &row.run)?;
+            runs.push((
+                row.run.clone(),
                 Counted {
                     at: row.opened,
                     took: row.touched - row.opened,
-                    path: page_path(&row.repository, &row.branch, row.pull.map(|n| n as u64)),
+                    path: page_path(&row.repository, &row.branch, row.pull),
                     branch: row.branch,
-                    checks: vec![check],
+                    checks: Vec::new(),
+                    job,
+                    started: BTreeMap::new(),
                 },
-            )),
+            ));
+        }
+        if let Some((_, counted)) = runs.last_mut() {
+            if let Some(started) = row.started {
+                counted.started.insert(check.id.clone(), started);
+            }
+            counted.checks.push(check);
         }
     }
-    let runs: Vec<Counted> = runs.into_iter().map(|(_, counted)| counted).collect();
+    let mut runs: Vec<Counted> = runs.into_iter().map(|(_, counted)| counted).collect();
+    runs.extend(gates(env, repo, &runs).await?);
     Ok(Health::of(&runs))
+}
+
+/// The gates of the workflow attempts `runs` were jobs of, found by their workflow runs (an
+/// index on `runs`), at most one per attempt.
+async fn gates(env: &Env, repo: &str, runs: &[Counted]) -> worker::Result<Vec<Counted>> {
+    let attempts: BTreeSet<&str> = runs.iter().map(|r| r.job.attempt.as_str()).collect();
+    // Each workflow run once, its id as the number its JSON holds, so `IN` compares numbers.
+    let workflow_runs: Vec<f64> = attempts
+        .iter()
+        .filter_map(|a| Some(a.split_once('/')?.0))
+        .collect::<BTreeSet<&str>>()
+        .into_iter()
+        .filter_map(|id| id.parse::<f64>().ok())
+        .collect();
+    if workflow_runs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = (2..workflow_runs.len() + 2)
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut binds: Vec<JsValue> = vec![repo.into()];
+    binds.extend(workflow_runs.iter().map(|&id| JsValue::from(id)));
+    let rows = env
+        .d1("DB")?
+        .prepare(format!(
+            "SELECT r.opened, r.touched, w.repository, w.branch, w.pull, r.source \
+             FROM runs r JOIN works w ON w.id = r.work WHERE json_extract(r.source, '$.run_id') IN ({marks}) \
+             AND w.repo = ?1 AND r.state = 'done' AND json_extract(r.source, '$.kind') = 'ci' \
+             AND COALESCE(json_extract(r.source, '$.gate'), 0) = 1"
+        ))
+        .bind(&binds)?
+        .all()
+        .await?
+        .results::<Gate>()?;
+    let mut gates = Vec::new();
+    for row in rows {
+        let job = job_of(&row.source, "")?;
+        if !attempts.contains(job.attempt.as_str()) {
+            continue;
+        }
+        gates.push(Counted {
+            at: row.opened,
+            took: row.touched - row.opened,
+            path: page_path(&row.repository, &row.branch, row.pull),
+            branch: row.branch,
+            checks: Vec::new(),
+            job,
+            started: BTreeMap::new(),
+        });
+    }
+    Ok(gates)
 }

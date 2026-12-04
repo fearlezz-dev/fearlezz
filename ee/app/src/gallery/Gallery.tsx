@@ -212,6 +212,7 @@ export function Gallery() {
             <Row title="Quiet" detail="corner ticks" status={<Mark level="quiet">Quiet for 1h</Mark>} when="1h" />
             <Row title="Normal" detail="a pen box" status={<Mark level="normal">Your turn</Mark>} when="12m" />
             <Row title="Strongest" detail="filled, corners cross far" status={<Mark level="strong">Asks permission</Mark>} when="4m" />
+            <Row title="Strongest, ok" detail="good news, filled green" status={<Mark level="strong" tone="ok">Passed</Mark>} when="2m" />
           </div>
         </Part>
         <Part title="Buttons" wide>
