@@ -18,6 +18,7 @@
   --soft: #4d689e;
   --pen: #d11f68;
   --on-pen: #ffffff;
+  --on-ok: #ffffff;
   --chalk: #c98a00;
   --code: #9a5b00;
   --on-ink: #ffffff;
@@ -38,6 +39,7 @@
     --soft: #a9c4e8;
     --pen: #ff8cbe;
     --on-pen: #2a0717;
+    --on-ok: #062a1a;
     --chalk: #ffe27a;
     --code: #ffe27a;
     --on-ink: #0a2347;

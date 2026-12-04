@@ -18,7 +18,7 @@ import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
 import { Button } from "./parts/Button";
 import { Loader } from "./parts/Loader";
-import { Mark, type MarkLevel } from "./parts/Mark";
+import { Mark, type MarkLevel, type MarkTone } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { ScaleBar } from "./parts/ScaleBar";
 import { TitleFooter } from "./parts/TitleBlock";
@@ -361,17 +361,20 @@ function Fresh(props: { repository: string; live: boolean }) {
 
 // 1. Open work.
 
-/** How loud a work's label is, by the style's marks: filled for what asks for attention (it waits
- * on a person, or it failed, stopped or conflicts), corner ticks for the rest (passed, running,
- * nothing yet). The mark has no ok colour, so good news is the quiet one. */
-function standingLevel(standing: Listed["standing"]): MarkLevel {
-  return standing === "passed" || standing === "running" || standing === "none" ? "quiet" : "strong";
+/** How a work's label is drawn, by the style's marks: filled in pen for what asks for attention
+ * (it waits on a person, or it failed, stopped or conflicts), filled in ok when it passed, and
+ * corner ticks for what is not important yet (running, nothing yet). */
+function standingMark(standing: Listed["standing"]): { level: MarkLevel; tone: MarkTone } {
+  if (standing === "passed") return { level: "strong", tone: "ok" };
+  if (standing === "running" || standing === "none") return { level: "quiet", tone: "pen" };
+  return { level: "strong", tone: "pen" };
 }
 
 /** Where a work stands, as a mark. */
 function Standing(props: { listed: Listed }) {
+  const mark = () => standingMark(props.listed.standing);
   return (
-    <Mark level={standingLevel(props.listed.standing)} seed={props.listed.path}>
+    <Mark level={mark().level} tone={mark().tone} seed={props.listed.path}>
       {props.listed.word}
     </Mark>
   );
