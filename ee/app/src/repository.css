@@ -66,12 +66,11 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-median { text-align: right; color: var(--ink); font-weight: 600; }
 .rp-spark { position: relative; display: block; height: 20px; }
 
-/* A tag: a word on a fill that says what it means; its words in a dark ink on every fill. */
-.rp-tag { display: inline-block; padding: 1px 8px; font-size: 12px; font-weight: 800; white-space: nowrap; }
-.rp-tag.is-ok { background: var(--ok); color: var(--on-ink); }
-.rp-tag.is-pen { background: var(--pen); color: var(--on-pen); }
-.rp-tag.is-chalk { background: var(--chalk); color: #1a1200; }
-.rp-tag.is-quiet { color: var(--soft); padding: 1px 4px; }
+/* A word that says where something stands, as the board says a session's: plain, in the colour
+   of what it means. Only what needs a person is a mark. */
+.rp-word { font-size: 12.5px; font-weight: 800; padding: 1px 6px; white-space: nowrap; color: var(--soft); }
+.rp-word.is-ok { color: var(--ok); }
+.rp-word.is-pen { color: var(--pen); }
 .rp-end .bp-mark { font-size: 12.5px; font-weight: 800; padding: 1px 6px; color: var(--ink); }
 
 /* 2. One lane per CI job on one time scale; the names in a column of their own. */
@@ -79,8 +78,9 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-lanes { list-style: none; margin: 0; padding: 0; }
 .rp-lane { display: grid; grid-template-columns: var(--name) minmax(0, 1fr); align-items: start; padding: 5px 0; }
 .rp-lane + .rp-lane { border-top: 1px dashed var(--hatch); }
-.rp-lane-name { padding-top: 10px; font-weight: 800; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rp-lane.is-pace .rp-lane-name { color: var(--chalk); }
+.rp-lane-name { padding-top: 10px; font-weight: 800; font-size: 13.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The lane that sets the pace in ink, the others soft: chalk is for code, keys and focus. */
+.rp-lane.is-pace .rp-lane-name { color: var(--ink); }
 .rp-track { position: relative; }
 .rp-span { position: absolute; bottom: 0; height: 1px; background: var(--soft); opacity: 0.6; }
 .rp-before {

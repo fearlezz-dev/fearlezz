@@ -361,12 +361,13 @@ function Fresh(props: { repository: string; live: boolean }) {
 
 // 1. Open work.
 
-/** How a work's row marks where it stands: a pen mark when it needs a person, a tag otherwise. */
+/** How a work's row says where it stands: a pen mark when it needs a person, otherwise a word in
+ * the colour of what it means, as the board says a session's. */
 function Standing(props: { listed: Listed }) {
   const l = () => props.listed;
-  const tone = () => (l().standing === "passed" ? "ok" : l().standing === "running" ? "quiet" : l().standing === "none" ? "quiet" : "pen");
+  const tone = () => (l().standing === "passed" ? "ok" : l().standing === "running" || l().standing === "none" ? "soft" : "pen");
   return (
-    <Show when={l().standing === "waits"} fallback={<span class={`rp-tag is-${tone()}`}>{l().word}</span>}>
+    <Show when={l().standing === "waits"} fallback={<span class={`rp-word is-${tone()}`}>{l().word}</span>}>
       <Mark level="normal">{l().word}</Mark>
     </Show>
   );
@@ -538,7 +539,7 @@ function HealthBlock(props: { health: Health; now: number }) {
                     {t.times} of {props.health.history.length}
                   </span>
                   <span class="rp-end">
-                    <span class="rp-tag is-pen">flaky</span>
+                    <span class="rp-word is-pen">flaky</span>
                   </span>
                 </li>
               )}
@@ -652,7 +653,7 @@ function CheckRow(props: { check: CheckHealth }) {
     const pts = t.map((v, i) => [(i / (t.length - 1)) * w, h - 2 - ((v - low) / range) * (h - 4)] as const);
     let d = `M${pts[0]![0].toFixed(1)} ${pts[0]![1].toFixed(1)}`;
     for (let i = 1; i < pts.length; i++) d += seg(r, pts[i - 1]![0], pts[i - 1]![1], pts[i]![0], pts[i]![1], 0.3);
-    return [{ strokes: [{ d, width: 1.4, color: rising() ? "var(--chalk)" : "var(--soft)" }] }];
+    return [{ strokes: [{ d, width: 1.4, color: rising() ? "var(--pen)" : "var(--soft)" }] }];
   };
   return (
     <li class="rp-row rp-check" data-check={c().id}>
@@ -665,8 +666,8 @@ function CheckRow(props: { check: CheckHealth }) {
       </span>
       <span class="rp-mono rp-median">{dur(c().median)}</span>
       <span class="rp-end">
-        <Show when={c().failed > 0} fallback={<span class="rp-tag is-ok">steady</span>}>
-          <span class={`rp-tag ${often(c()) ? "is-pen" : "is-chalk"}`}>failed {c().failed}x</span>
+        <Show when={c().failed > 0} fallback={<span class="rp-word is-soft">steady</span>}>
+          <span class={`rp-word ${often(c()) ? "is-pen" : "is-soft"}`}>failed {c().failed}x</span>
         </Show>
       </span>
     </li>
