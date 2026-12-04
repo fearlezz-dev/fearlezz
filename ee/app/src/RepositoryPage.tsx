@@ -18,7 +18,7 @@ import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
 import { Button } from "./parts/Button";
 import { Loader } from "./parts/Loader";
-import { Mark } from "./parts/Mark";
+import { Mark, type MarkLevel } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { ScaleBar } from "./parts/ScaleBar";
 import { TitleFooter } from "./parts/TitleBlock";
@@ -202,9 +202,7 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
           {(main) => (
             <a class={`rp-main is-${main().standing}`} href={main().path} data-main data-state={main().standing}>
               <code>{main().work.branch}</code>
-              <Show when={needsPerson(main())} fallback={<span class="rp-main-word">{main().word}</span>}>
-                <Mark level="normal">{main().word}</Mark>
-              </Show>
+              <span class="rp-main-word">{main().word}</span>
               <span class="rp-quiet">{ago(props.now - main().active)}</span>
             </a>
           )}
@@ -363,20 +361,19 @@ function Fresh(props: { repository: string; live: boolean }) {
 
 // 1. Open work.
 
-/** Whether the default branch's work needs a person: it waits on one, or it is broken and no
- * branch's agent owns the fix. */
-const needsPerson = (main: Listed) => main.standing === "waits" || main.standing === "failed" || main.standing === "conflict";
+/** How loud a work's label is, by the style's marks: filled for what asks for attention (it waits
+ * on a person, or it failed, stopped or conflicts), corner ticks for the rest (passed, running,
+ * nothing yet). The mark has no ok colour, so good news is the quiet one. */
+function standingLevel(standing: Listed["standing"]): MarkLevel {
+  return standing === "passed" || standing === "running" || standing === "none" ? "quiet" : "strong";
+}
 
-/** How a work's row says where it stands, as the board says a session's: a pen mark when it
- * needs a person, otherwise a plain word, ok when proven or live and soft for the rest. A failed
- * branch is its agent's to fix, so it is a soft word. */
+/** Where a work stands, as a mark. */
 function Standing(props: { listed: Listed }) {
-  const l = () => props.listed;
-  const tone = () => (l().standing === "passed" || l().standing === "running" ? "ok" : "soft");
   return (
-    <Show when={l().standing === "waits"} fallback={<span class={`rp-word is-${tone()}`}>{l().word}</span>}>
-      <Mark level="normal">{l().word}</Mark>
-    </Show>
+    <Mark level={standingLevel(props.listed.standing)} seed={props.listed.path}>
+      {props.listed.word}
+    </Mark>
   );
 }
 
@@ -409,6 +406,10 @@ function OpenWork(props: { works: Listed[]; now: number }) {
 
 /** A check that failed in at least one of every five runs is drawn in pen. */
 const often = (c: { ran: number; failed: number }) => c.failed > 0 && c.failed * 5 >= c.ran;
+
+/** How loud a check's label is: filled when it fails often, a pen box when it failed now and
+ * then, corner ticks when it is steady. */
+const checkLevel = (c: { ran: number; failed: number }): MarkLevel => (often(c) ? "strong" : c.failed > 0 ? "normal" : "quiet");
 
 /** How tall one row of a lane is, in pixels. */
 const ROW = 36;
@@ -524,7 +525,7 @@ function HealthBlock(props: { health: Health; now: number }) {
             <dt>runs passed</dt>
             <dd>{rate().percent}%</dd>
           </div>
-          <div>
+          <div classList={{ "is-pen": props.health.flaky.length > 0 }}>
             <dt>flaky tests</dt>
             <dd>{props.health.flaky.length}</dd>
           </div>
@@ -546,7 +547,7 @@ function HealthBlock(props: { health: Health; now: number }) {
                     {t.times} of {props.health.history.length}
                   </span>
                   <span class="rp-end">
-                    <Mark level="normal" seed={t.name}>flaky</Mark>
+                    <Mark level="strong" seed={t.name}>flaky</Mark>
                   </span>
                 </li>
               )}
@@ -673,11 +674,9 @@ function CheckRow(props: { check: CheckHealth }) {
       </span>
       <span class="rp-mono rp-median">{dur(c().median)}</span>
       <span class="rp-end">
-        <Show when={c().failed > 0} fallback={<span class="rp-word is-soft">steady</span>}>
-          <Show when={often(c())} fallback={<span class="rp-word is-soft">failed {c().failed}x</span>}>
-            <Mark level="normal" seed={c().id}>failed {c().failed}x</Mark>
-          </Show>
-        </Show>
+        <Mark level={checkLevel(c())} seed={c().id}>
+          {c().failed > 0 ? `failed ${c().failed}x` : "steady"}
+        </Mark>
       </span>
     </li>
   );

@@ -12,9 +12,8 @@
   font-size: 13px; font-weight: 700; text-decoration: none;
 }
 .rp-main code { font-size: 12.5px; }
-.rp-main .rp-main-word { color: var(--band-soft); }
-.rp-main.is-passed .rp-main-word, .rp-main.is-running .rp-main-word { color: var(--ok); }
-.rp-main .bp-mark { font-size: inherit; padding: 0 4px; }
+.rp-main.is-passed .rp-main-word { color: var(--ok); }
+.rp-main.is-failed .rp-main-word, .rp-main.is-conflict .rp-main-word, .rp-main.is-waits .rp-main-word { color: var(--pen); }
 .rp-main .rp-quiet { color: var(--band-soft); font-weight: 600; }
 .rp-main:hover { text-decoration: underline; text-underline-offset: 3px; }
 .rp-main:focus-visible, .rp-jumps a:focus-visible, .rp-name:focus-visible, .rp-fold:focus-visible, .rp-bars a:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
@@ -67,11 +66,7 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-median { text-align: right; color: var(--ink); font-weight: 600; }
 .rp-spark { position: relative; display: block; height: 20px; }
 
-/* A word that says where something stands, as the board says a session's: plain, ok when proven
-   or live, soft otherwise. Pen is only ever a mark, on what needs a person. */
-.rp-word { font-size: 12.5px; font-weight: 800; padding: 1px 6px; white-space: nowrap; }
-.rp-word.is-ok { color: var(--ok); }
-.rp-word.is-soft { color: var(--soft); }
+/* A label is the style's mark, sized to the row. */
 .rp-end .bp-mark { font-size: 12.5px; padding: 1px 6px; }
 
 /* 2. One lane per CI job on one time scale; the names in a column of their own. */
@@ -101,6 +96,7 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-big div { display: flex; flex-direction: column-reverse; }
 .rp-big dt { font-size: 12px; font-weight: 600; color: var(--soft); }
 .rp-big dd { margin: 0; font-size: 24px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.rp-big .is-pen dd { color: var(--pen); }
 .rp-big .rp-most { font-size: 17px; line-height: 1.6; font-family: var(--mono); }
 .rp-fails { margin: 0; }
 .rp-fails figcaption { font-size: 12px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
@@ -134,7 +130,7 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .rp-time { --name: 0px; }
   .rp-lane { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .rp-lane-name { padding-top: 0; }
-  /* The detail goes, and its column with it, so the end word sits flush right as a check's does. */
+  /* The detail goes, and its column with it, so the end label sits flush right as a check's does. */
   .rp-row { gap: 10px; grid-template-columns: minmax(0, 1fr) auto; }
   .rp-detail { display: none; }
   .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }
