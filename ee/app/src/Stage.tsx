@@ -1,11 +1,17 @@
-// One picture on the light table: its before and after, the five ways to compare them, and for
-// a film both films on one clock with lanes of where they differ. A text shows as its diff. Side by side, the notes on the
-// picture show as numbered regions, and a person who may make notes drags on either picture to
-// draw one.
+// One picture as a drawing under review: its before and after are revisions A and B, each a
+// plate with its title strip, compared five ways (side by side, a cutting plane, tracing paper,
+// a redline, a flip); a film shows both films on one clock with lanes of where they differ, and
+// a text its diff. Changes are pencil boxes. Side by side, the notes on the picture show as
+// numbered regions, and a person who may make notes drags on either picture to draw one. On a
+// phone one plate shows: a tap flips A and B, a hold shows the redline, a swipe moves on.
 
 import { type JSX, For, Match, Show, Switch, createContext, createEffect, createMemo, createResource, createSignal, onCleanup, splitProps, untrack, useContext } from "solid-js";
 import { DiffLines } from "./DiffLines";
 import { Icon } from "./icons";
+import { Sketch } from "./draw/Sketch";
+import { box } from "./draw/pencil";
+import { ChangeMark } from "./parts/ChangeMark";
+import { Mark } from "./parts/Mark";
 import { fileUrl } from "./grant";
 import { type Draft, type Shown as Noted, meant, onSide, regionBetween } from "./notes";
 import { type Box, type Shown, WORDS, filmAt, gaps, hundredths, isFilm, isText, lanes, marksAt, plainSummary, stepAt, stillMarks, timelineAt, timelineEnd, title } from "./pictures";
@@ -17,10 +23,10 @@ import { FIT, type View, panned, stepped, transform, zoomedAt } from "./zoom";
 /** The ways to compare: key, name, and the short name a phone shows. */
 export const MODES = [
   ["side", "Side by side", "Side"],
-  ["slider", "Slider", "Slider"],
-  ["onion", "Onion skin", "Onion"],
-  ["diff", "Difference", "Diff"],
-  ["blink", "Blink", "Blink"],
+  ["slider", "Cutting plane", "Cut"],
+  ["onion", "Tracing paper", "Tracing"],
+  ["diff", "Redline", "Redline"],
+  ["blink", "Flip", "Flip"],
 ] as const;
 
 export type Mode = (typeof MODES)[number][0];
@@ -76,14 +82,31 @@ export type Noting = {
   only?: Side | undefined;
   /** A region was drawn (`done` once the pointer lifted), or the draft dropped. */
   onDraft: (draft: Draft | undefined, done: boolean) => void;
+  /** On a phone, what a still answers that draws no note: a tap, a hold, a sideways swipe. */
+  gestures?: Gestures | undefined;
 };
+
+export type Gestures = { onTap: () => void; onHold: () => void; onSwipe: (by: 1 | -1) => void };
+
+/** How long a press without moving is held before it counts as a hold, in milliseconds. */
+const HOLD = 450;
+
+/** A pencil box drawn on a picture for a note: its number inside its corner, dashed when the
+ * note is from an earlier run. */
+function noteBox(seed: string, old: boolean) {
+  return <Sketch pad={8} seed={seed} draw={({ w, h }, r) => [{ strokes: [{ d: box(r, 0, 0, w, h, 5, 1), width: 2, color: "currentColor", ...(old ? { dash: ".05 .035" } : {}) }] }]} />;
+}
 
 /** The notes on one side of a picture, and the layer a person draws a new one on. On a film
  * (`clock`), a click plays or pauses it, and a drag pauses it first, so its note marks the
- * frame it was drawn on. */
+ * frame it was drawn on. With `gestures` (a phone), a still answers a tap, a hold and a
+ * sideways swipe, which never draws a note. */
 function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefined }) {
   let layer: HTMLDivElement | undefined;
   let start: [number, number] | undefined;
+  let from: [number, number] = [0, 0];
+  let hold = 0;
+  let held = false;
   // Whether the film played when the pointer went down: a click then leaves it paused.
   let played = false;
   const at = (e: PointerEvent): [number, number] => {
@@ -93,38 +116,66 @@ function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefine
   const pct = (v: number) => `${v * 100}%`;
   const here = () => !props.noting.only || props.noting.only === props.side;
   const can = () => props.noting.can && here();
+  const gestures = () => (props.clock ? undefined : props.noting.gestures);
+  // A sideways move, far and flat, is a swipe on a phone and never a note.
+  const sideways = (e: PointerEvent) => {
+    const [dx, dy] = [e.clientX - from[0], e.clientY - from[1]];
+    return !!gestures() && Math.abs(dx) > 24 && Math.abs(dx) > 3 * Math.abs(dy);
+  };
   const regions = () => (here() ? props.noting.notes.filter((n) => onSide(n.note, props.side) && (props.noting.picture === undefined || n.note.picture === props.noting.picture)) : []);
   const draft = () => {
     const d = props.noting.draft;
     return d && here() && (d.side === props.side || d.both) ? d : undefined;
   };
+  onCleanup(() => clearTimeout(hold));
   return (
     <div
       ref={layer}
-      class={`notes-layer ${can() ? "can" : ""} ${props.clock ? "plays" : ""}`}
+      class={`notes-layer ${can() ? "can" : ""} ${props.clock ? "plays" : ""} ${gestures() ? "gestures" : ""}`}
       data-draw={props.side}
       onPointerDown={(e) => {
-        if ((!can() && !props.clock) || e.button !== 0) return;
+        if ((!can() && !props.clock && !gestures()) || e.button !== 0) return;
         e.preventDefault();
         layer!.setPointerCapture(e.pointerId);
         start = at(e);
+        from = [e.clientX, e.clientY];
         played = !!props.clock?.playing();
         if (played) props.clock!.toggle();
+        const g = gestures();
+        held = false;
+        if (g)
+          hold = window.setTimeout(() => {
+            held = true;
+            start = undefined;
+            g.onHold();
+          }, HOLD);
       }}
       onPointerMove={(e) => {
-        if (!start || !can()) return;
-        props.noting.onDraft({ side: props.side, region: regionBetween(start, at(e)) }, false);
+        if (!start) return;
+        if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 8) clearTimeout(hold);
+        if (!can()) return;
+        if (sideways(e)) props.noting.onDraft(undefined, false);
+        else props.noting.onDraft({ side: props.side, region: regionBetween(start, at(e)) }, false);
       }}
       onPointerUp={(e) => {
-        if (!start) return;
+        clearTimeout(hold);
+        if (!start || held) return;
         const region = regionBetween(start, at(e));
         start = undefined;
+        const g = gestures();
+        if (g && sideways(e) && Math.abs(e.clientX - from[0]) > layer!.getBoundingClientRect().width * 0.2) {
+          if (can()) props.noting.onDraft(undefined, false);
+          g.onSwipe(e.clientX < from[0] ? 1 : -1);
+          return;
+        }
         const drawn = can() && meant(region);
         if (can()) props.noting.onDraft(drawn ? { side: props.side, region } : undefined, drawn);
-        // A click, not a drag: a paused film plays.
+        // A click, not a drag: a paused film plays, a still on a phone flips.
         if (!drawn && props.clock && !played) props.clock.toggle();
+        if (!drawn && g) g.onTap();
       }}
       onPointerCancel={() => {
+        clearTimeout(hold);
         start = undefined;
         props.noting.onDraft(undefined, false);
       }}
@@ -140,6 +191,7 @@ function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefine
             data-says={n.note.words}
             style={{ left: pct(n.note.region.x), top: pct(n.note.region.y), width: pct(n.note.region.w), height: pct(n.note.region.h) }}
           >
+            {noteBox(n.note.id, n.old)}
             <i>{n.n}</i>
           </div>
         )}
@@ -152,6 +204,7 @@ function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefine
             data-draft
             style={{ left: pct(d().region.x), top: pct(d().region.y), width: pct(d().region.w), height: pct(d().region.h) }}
           >
+            {noteBox("draft", false)}
             <i>{props.noting.notes.length + 1}</i>
           </div>
         )}
@@ -347,23 +400,19 @@ function Media(props: { src: string; side: Side; clock: Clock | undefined; label
   );
 }
 
-/** Outlines of where the two differ, on a frame as large as the picture shows. */
-function Marks(props: { boxes: Box[]; size: [number, number] | undefined }) {
-  const pct = (v: number, of: number) => `${(v / of) * 100}%`;
+/** Where the two differ, as pencil boxes on a frame as large as the picture shows; `filled`
+ * lays pen over each, as a redline does. */
+function Marks(props: { boxes: Box[]; size: [number, number] | undefined; filled?: boolean }) {
   return (
     <Show when={props.size}>
       {(size) => (
         <div class="marks" aria-hidden="true">
           <For each={props.boxes}>
-            {(b) => (
-              <div
-                class="mark"
-                style={{
-                  left: pct(b[0], size()[0]),
-                  top: pct(b[1], size()[1]),
-                  width: pct(b[2] - b[0], size()[0]),
-                  height: pct(b[3] - b[1], size()[1]),
-                }}
+            {(b, k) => (
+              <ChangeMark
+                seed={`change ${k()}`}
+                filled={props.filled}
+                region={{ x: b[0] / size()[0], y: b[1] / size()[1], w: (b[2] - b[0]) / size()[0], h: (b[3] - b[1]) / size()[1] }}
               />
             )}
           </For>
@@ -483,6 +532,31 @@ function Frame(
   );
 }
 
+/** A plate's title strip: the revision's letter and what it is, and on the right what the
+ * plate says about itself. */
+function Strip(props: { rev?: "A" | "B"; side?: Side; word?: string; label?: string; children?: JSX.Element; right?: JSX.Element; onFlip?: (() => void) | undefined }) {
+  return (
+    <figcaption class="plate-strip" data-flips={props.onFlip ? "" : undefined} onClick={() => props.onFlip?.()}>
+      <span class="plate-name">
+        <Show when={props.rev}>
+          <span class="rev">
+            REV <b data-rev>{props.rev}</b>
+          </span>
+        </Show>
+        <Show when={props.side}>
+          <span data-caption={props.side} title={props.label}>
+            {props.word}
+          </span>
+        </Show>
+        {props.children}
+      </span>
+      <Show when={props.right}>
+        <span class="plate-right">{props.right}</span>
+      </Show>
+    </figcaption>
+  );
+}
+
 /** The ways to compare a before with its after, each a different stage. */
 function Compare(props: {
   mode: Mode;
@@ -510,16 +584,16 @@ function Compare(props: {
     <Switch>
       <Match when={props.mode === "side"}>
         <div class="layers side">
-          <figure>
-            <figcaption title={props.beforeLabel} data-caption="before">{props.beforeWord}</figcaption>
+          <figure class="plate" data-plate="before">
+            <Strip rev="A" side="before" word={props.beforeWord} label={props.beforeLabel} onFlip={props.noting.gestures?.onTap} />
             <Frame size={props.size}>
               {media("before")}
               {marks()}
               <NoteLayer side="before" noting={props.noting} clock={props.clock} />
             </Frame>
           </figure>
-          <figure>
-            <figcaption title={props.afterLabel} data-caption="after">{props.afterWord}</figcaption>
+          <figure class="plate" data-plate="after">
+            <Strip rev="B" side="after" word={props.afterWord} label={props.afterLabel} onFlip={props.noting.gestures?.onTap} />
             <Frame size={props.size}>
               {media("after")}
               {marks()}
@@ -535,16 +609,23 @@ function Compare(props: {
         <Onion {...props} media={media} marks={marks} />
       </Match>
       <Match when={props.mode === "diff"}>
-        <figure class="layers one">
-          <figcaption>Where they differ</figcaption>
-          <Frame size={props.size} class="diff">
-            <div class="blend">
-              {media("before")}
-              <div class="over">{media("after")}</div>
-            </div>
-            <div class="tint" />
-            {marks()}
+        <figure class="layers one plate">
+          <Strip right={`${props.boxes.length} ${props.boxes.length === 1 ? "change" : "changes"}`}>
+            <span class="rev">REDLINE</span>
+            <span>
+              <b>A</b> to <b>B</b>
+            </span>
+          </Strip>
+          <Frame size={props.size} class="redline" data-redline>
+            <div class="faded">{media("after")}</div>
+            <Marks boxes={props.boxes} size={props.size} filled />
           </Frame>
+          <p class="legend">
+            <span>
+              <b aria-hidden="true">■</b> changed in B
+            </span>
+            <span>faded: the same in both</span>
+          </p>
         </figure>
       </Match>
       <Match when={props.mode === "blink"}>
@@ -564,6 +645,17 @@ type Layered = {
   marks: () => JSX.Element;
 };
 
+/** An arrow at an end of the cutting plane, pointing at the side that shows revision A. */
+const cutArrow = (end: "top" | "bottom") => (
+  <svg data-cut-arrow class={`cut-arrow ${end}`} viewBox="-12 0 32 14" aria-hidden="true">
+    <path d="M18 7H2M2 7l6-4M2 7l6 4" />
+    <text x="-11" y="11.5">
+      A
+    </text>
+  </svg>
+);
+
+/** A cutting plane through both revisions: A left of the section line, B right of it. */
 function Slider(props: Layered) {
   const [at, setAt] = createSignal(50);
   const [glide, setGlide] = createSignal(false);
@@ -574,16 +666,27 @@ function Slider(props: Layered) {
     setAt(Math.max(0, Math.min(100, v)));
   };
   const fromPointer = (e: PointerEvent) => {
-    // The layer the picture zooms on, so the handle lands under the pointer at any zoom.
+    // The layer the picture zooms on, so the line lands under the pointer at any zoom.
     const r = (frame!.querySelector("[data-zoom-layer]") ?? frame!).getBoundingClientRect();
     return ((e.clientX - r.left) / r.width) * 100;
   };
   return (
-    <figure class="layers one">
-      <figcaption class="ends">
-        <span title={props.beforeLabel} data-caption="before">{props.beforeWord}</span>
-        <span title={props.afterLabel} data-caption="after">{props.afterWord}</span>
-      </figcaption>
+    <figure class="layers one plate">
+      <Strip right={<kbd>← →</kbd>}>
+        <span class="rev">
+          REV <b>A</b>
+        </span>
+        <span data-caption="before" title={props.beforeLabel}>
+          {props.beforeWord}
+        </span>
+        <span class="cut-words">← cut →</span>
+        <span class="rev">
+          REV <b>B</b>
+        </span>
+        <span data-caption="after" title={props.afterLabel}>
+          {props.afterWord}
+        </span>
+      </Strip>
       <Frame
         size={props.size}
         class={`slide ${glide() ? "glide" : ""}`}
@@ -604,10 +707,11 @@ function Slider(props: Layered) {
         {props.marks()}
         <div
           class="handle"
+          data-cut
           style={{ left: `${at()}%` }}
           role="slider"
           tabindex="0"
-          aria-label="Where the before ends"
+          aria-label="Where revision A ends"
           aria-valuemin="0"
           aria-valuemax="100"
           aria-valuenow={Math.round(at())}
@@ -619,51 +723,112 @@ function Slider(props: Layered) {
             e.preventDefault();
           }}
         >
-          <span class="grip" />
+          {cutArrow("top")}
+          {cutArrow("bottom")}
         </div>
       </Frame>
     </figure>
   );
 }
 
+/** A scale bar with a chalk pointer, from A (0) to B (100): how much of B shows. */
+function Scale(props: { value: number; onChange: (v: number) => void }) {
+  let bar!: HTMLDivElement;
+  const clamp = (v: number) => Math.round(Math.max(0, Math.min(100, v)));
+  const from = (e: PointerEvent) => {
+    const r = bar.getBoundingClientRect();
+    return clamp(((e.clientX - r.left) / r.width) * 100);
+  };
+  return (
+    <div class="scale-row">
+      <span aria-hidden="true">A</span>
+      <div
+        ref={bar}
+        class="scale"
+        data-scale
+        role="slider"
+        tabindex="0"
+        aria-label="How much of revision B shows"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow={props.value}
+        onPointerDown={(e) => {
+          bar.setPointerCapture(e.pointerId);
+          props.onChange(from(e));
+        }}
+        onPointerMove={(e) => e.buttons && props.onChange(from(e))}
+        onKeyDown={(e) => {
+          const step = e.shiftKey ? 25 : 5;
+          const to =
+            e.key === "ArrowRight" || e.key === "ArrowUp"
+              ? props.value + step
+              : e.key === "ArrowLeft" || e.key === "ArrowDown"
+                ? props.value - step
+                : e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? 100
+                    : undefined;
+          if (to === undefined) return;
+          e.preventDefault();
+          props.onChange(clamp(to));
+        }}
+      >
+        <For each={Array.from({ length: 21 }, (_, i) => i)}>{(i) => <i class={i % 5 === 0 ? "long" : ""} style={{ left: `${i * 5}%` }} />}</For>
+        <span class="pointer" style={{ left: `${props.value}%` }} />
+      </div>
+      <span aria-hidden="true">B</span>
+    </div>
+  );
+}
+
+/** Revision B on tracing paper over A, the scale bar setting how much of B shows. */
 function Onion(props: Layered) {
   const [show, setShow] = createSignal(50);
   return (
-    <figure class="layers one">
-      <figcaption>{props.afterWord} over {props.beforeWord.toLowerCase()}</figcaption>
-      <Frame size={props.size}>
+    <figure class="layers one plate">
+      <Strip right={<span class="num">{show()}%</span>}>
+        <span class="rev">
+          REV <b>B</b>
+        </span>
+        <span data-caption="after" title={props.afterLabel}>
+          {props.afterWord}
+        </span>
+        <span class="cut-words">traced over</span>
+        <span class="rev">
+          <b>A</b>
+        </span>
+        <span data-caption="before" title={props.beforeLabel}>
+          {props.beforeWord}
+        </span>
+      </Strip>
+      <Frame size={props.size} class="tracing">
         {props.media("before")}
-        <div class="over" style={{ opacity: show() / 100 }}>
+        <div class="over vellum" style={{ opacity: show() / 100 }}>
           {props.media("after")}
         </div>
         {props.marks()}
       </Frame>
-      <label class="range">
-        <span data-caption="before">{props.beforeWord}</span>
-        <input
-          type="range"
-          min="0"
-          max="100"
-          value={show()}
-          aria-label="How much of the after shows"
-          onInput={(e) => setShow(Number(e.currentTarget.value))}
-        />
-        <span data-caption="after">{props.afterWord}</span>
-      </label>
+      <Scale value={show()} onChange={setShow} />
     </figure>
   );
 }
 
+/** A and B flipped in turn, held while the pointer rests on them. */
 function Blink(props: Layered) {
   const [before, setBefore] = createSignal(false);
   const [held, setHeld] = createSignal(false);
   const timer = setInterval(() => held() || setBefore((b) => !b), 650);
   onCleanup(() => clearInterval(timer));
   return (
-    <figure class="layers one">
-      <figcaption title={before() ? props.beforeLabel : props.afterLabel} data-caption={before() ? "before" : "after"}>
-        {before() ? props.beforeWord : props.afterWord}
-      </figcaption>
+    <figure class="layers one plate">
+      <Strip
+        rev={before() ? "A" : "B"}
+        side={before() ? "before" : "after"}
+        word={before() ? props.beforeWord : props.afterWord}
+        label={before() ? props.beforeLabel : props.afterLabel}
+        right="hold the pointer on it to stop"
+      />
       <Frame
         size={props.size}
         class={`blink ${before() ? "show-before" : ""}`}
@@ -674,7 +839,6 @@ function Blink(props: Layered) {
         <div class="over">{props.media("after")}</div>
         {props.marks()}
       </Frame>
-      <p class="hint">Hold the pointer on it to stop on one side.</p>
     </figure>
   );
 }
@@ -878,6 +1042,10 @@ export function Stage(props: {
   against?: Against | undefined;
   /** The strip of runs to compare with, shown above the picture. */
   strip?: JSX.Element;
+  /** Which sheet of the review this is, such as `1 of 12`, for the title block. */
+  sheet?: string | undefined;
+  /** On a phone, which revision the one plate shows side by side: A when flipped. */
+  flipped?: boolean;
 }) {
   const picture = () => props.shown.picture;
   const url = (path: string | null) => (path && props.files ? fileUrl(props.files, path) : "");
@@ -911,69 +1079,9 @@ export function Stage(props: {
       aria-label={title(props.shown.parts)}
       data-panning={props.panning && props.view.s > 1 ? "" : undefined}
       data-against={props.against ? (props.against.look ? "look" : "run") : undefined}
+      data-flipped={props.flipped ? "" : undefined}
     >
       <Zoom.Provider value={{ view: () => props.view, onView: (v) => props.onView(v), panning: () => props.panning }}>
-      <header class="stage-head">
-        <div class="named">
-        <h3>{props.shown.parts.screen}</h3>
-        <Show when={props.shown.parts.viewport}>
-          <span class="tag">{props.shown.parts.viewport}</span>
-        </Show>
-        <Show when={props.shown.parts.theme}>
-          <span class="tag">{props.shown.parts.theme}</span>
-        </Show>
-        <Show when={props.checks > 1}>
-          <span class="tag">{props.shown.check}</span>
-        </Show>
-        <span
-          class={`word ${picture().change}`}
-          title={`${plainSummary(picture())} ${props.shown.picture.name}, taken by ${props.shown.check}, compared with the same check on ${base()}.${props.shown.look.note ? ` ${props.shown.look.note}` : ""}`}
-        >
-          {film() ? `${WORDS[picture().change]} film` : WORDS[picture().change]}
-        </span>
-        </div>
-        <div class="tools">
-        <Show when={!text()}>
-          <div class="zoom seg" role="group" aria-label="Zoom">
-            <button type="button" data-zoom="out" title="Zoom out (-)" disabled={props.view.s <= 1} onClick={() => props.onView(stepped(props.view, -1))}>
-              −
-            </button>
-            <button type="button" data-zoom="fit" class="num" title="The whole picture (0); pinch or ⌘ scroll to zoom where the pointer is" onClick={() => props.onView(FIT)}>
-              {`${Math.round(props.view.s * 100)}%`}
-            </button>
-            <button type="button" data-zoom="in" title="Zoom in (+)" onClick={() => props.onView(stepped(props.view, 1))}>
-              +
-            </button>
-          </div>
-          <button
-            type="button"
-            class="full-screen"
-            data-full-screen
-            aria-pressed={props.full}
-            aria-label={props.full ? "Shrink the picture" : "Grow the picture"}
-            title={props.full ? "Shrink the picture (f)" : "Grow the picture as big as the window allows (f)"}
-            onClick={() => props.onFull()}
-          >
-            <Icon name={props.full ? "shrink" : "expand"} />
-          </button>
-        </Show>
-        <Show when={both() && !text()}>
-          <div class="modes seg" role="group" aria-label="How to compare">
-            <For each={MODES}>
-              {([key, label, brief], k) => (
-                <button type="button" data-mode={key} aria-pressed={props.mode === key} title={`${label} (${k() + 1})`} onClick={() => props.onMode(key)}>
-                  <span class="long">{label}</span>
-                  <span class="brief" aria-hidden="true">
-                    {brief}
-                  </span>
-                  <kbd aria-hidden="true">{k() + 1}</kbd>
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
-        </div>
-      </header>
       {/* What it is compared with and what that came to share a line where both fit, the words
           beside the strip; where not, the words go below it. */}
       <Show when={props.strip || props.against}>
@@ -1002,6 +1110,20 @@ export function Stage(props: {
           Flaky, never waits for you
         </p>
       </Show>
+      <div class="plates">
+      <Show when={!text()}>
+        <button
+          type="button"
+          class="full-screen"
+          data-full-screen
+          aria-pressed={props.full}
+          aria-label={props.full ? "Shrink the picture" : "Grow the picture"}
+          title={props.full ? "Shrink the picture (f)" : "Grow the picture as big as the window allows (f)"}
+          onClick={() => props.onFull()}
+        >
+          <Icon name={props.full ? "shrink" : "expand"} />
+        </button>
+      </Show>
       <Show
         when={!text()}
         fallback={
@@ -1013,8 +1135,14 @@ export function Stage(props: {
       <Show
         when={both()}
         fallback={
-          <figure class="layers one">
-            <figcaption title={picture().after ? afterLabel() : beforeLabel()}>{picture().after ? "After" : "Before"}</figcaption>
+          <figure class="layers one plate">
+            <Strip
+              rev={picture().after ? "B" : "A"}
+              side={picture().after ? "after" : "before"}
+              word={picture().after ? "After" : "Before"}
+              label={picture().after ? afterLabel() : beforeLabel()}
+              right={picture().after ? "no revision A" : "no revision B"}
+            />
             <Show when={picture().after ?? picture().before} fallback={<p class="missing">Neither side could be read.</p>}>
               {(path) => {
                 const side = () => (picture().after ? "after" : "before");
@@ -1137,7 +1265,76 @@ export function Stage(props: {
         </Show>
       </Show>
       </Show>
+      </div>
+      <TitleBlock shown={props.shown} checks={props.checks} sheet={props.sheet} text={text()} view={props.view} onView={props.onView} />
       </Zoom.Provider>
     </article>
   );
+}
+
+/** Under the drawing, its title block: what it shows, how it changed, its view and theme,
+ * which sheet of the review, and the scale it is drawn at. */
+function TitleBlock(props: { shown: Shown; checks: number; sheet: string | undefined; text: boolean; view: View; onView: (view: View) => void }) {
+  const picture = () => props.shown.picture;
+  const word = () => (isFilm(picture()) ? `${WORDS[picture().change]} film` : WORDS[picture().change]);
+  const what = () => [props.shown.parts.screen, props.shown.parts.state].filter(Boolean).join(" / ") || picture().name;
+  return (
+    <footer class="title-block" data-title-block>
+      <div class="tb-what">
+        <small>SCREEN / STATE</small>
+        <b>{what()}</b>
+      </div>
+      <div title={`${plainSummary(picture())} ${picture().name}, taken by ${props.shown.check}, compared with the same check on ${short(props.shown.look.base_commit)}.${props.shown.look.note ? ` ${props.shown.look.note}` : ""}`}>
+        <small>CHANGE</small>
+        <Mark level={picture().change === "same" || picture().change === "timing" ? "quiet" : "normal"} seed={word()}>
+          {word()}
+        </Mark>
+      </div>
+      <Show when={props.shown.parts.theme}>
+        <div>
+          <small>THEME</small>
+          <b>{props.shown.parts.theme}</b>
+        </div>
+      </Show>
+      <Show when={props.shown.parts.viewport}>
+        <div>
+          <small>VIEW</small>
+          <b>{props.shown.parts.viewport}</b>
+        </div>
+      </Show>
+      <Show when={props.checks > 1}>
+        <div>
+          <small>CHECK</small>
+          <b>{props.shown.check}</b>
+        </div>
+      </Show>
+      <Show when={props.sheet}>
+        <div>
+          <small>SHEET</small>
+          <b data-sheet>{props.sheet}</b>
+        </div>
+      </Show>
+      <Show when={!props.text}>
+        <div class="tb-scale">
+          <small>SCALE</small>
+          <span class="zoom" role="group" aria-label="Zoom">
+            <button type="button" data-zoom="out" title="Zoom out (-)" disabled={props.view.s <= 1} onClick={() => props.onView(stepped(props.view, -1))}>
+              −
+            </button>
+            <button type="button" data-zoom="fit" class="num" title="The whole picture (0); pinch or ⌘ scroll to zoom where the pointer is" onClick={() => props.onView(FIT)}>
+              {`${Math.round(props.view.s * 100)}%`}
+            </button>
+            <button type="button" data-zoom="in" title="Zoom in (+)" onClick={() => props.onView(stepped(props.view, 1))}>
+              +
+            </button>
+          </span>
+        </div>
+      </Show>
+    </footer>
+  );
+}
+
+/** Whether a picture shows two revisions to compare, so the ways to compare apply. */
+export function comparable(shown: Shown, against: Against | undefined): boolean {
+  return !isText(shown.picture) && (against != null || shown.picture.before != null) && shown.picture.after != null;
 }

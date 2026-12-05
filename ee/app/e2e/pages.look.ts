@@ -3,7 +3,7 @@
 // (desktop or mobile) is its viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { NOW, serve, settled, show } from "./host";
+import { NOW, pick, serve, settled, show } from "./host";
 import { BOARD_ARRIVAL, BOARD_STATES, HEALTH_STATES, HOME_STATES, LONG_STRIP, LOOKS_STATES, REPOSITORY_PATH, REPOSITORY_STATES, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -134,7 +134,7 @@ test("the logo leads to the home page", async ({ page }) => {
 
 test("work page: how far looks right reaches", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await settled(page, true);
   await page.keyboard.press("Shift+Y");
   await stills(page, "work/looks-right-menu", false);
@@ -144,7 +144,7 @@ test("work page: how far looks right reaches", async ({ page }) => {
 // otherwise: its looks right holds, marked unstable.
 test("work page: a looks right held on the same inputs", async ({ page }) => {
   await show(page, REVIEW_PATH, UNSTABLE_WORLD);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await expect(page.locator("[data-unstable-note]")).toBeVisible();
   await stills(page, "work/unstable");
 });
@@ -167,7 +167,7 @@ for (const [key, mode] of [["2", "slider"], ["3", "onion"], ["4", "diff"]] as co
 
 test("work page: the text picked", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
-  await page.locator('[data-picture="ee-page-look/manifests/deployment.yaml"]').click();
+  await pick(page, "ee-page-look/manifests/deployment.yaml");
   await settled(page, true);
   await stills(page, "work/text-picked");
 });
@@ -175,7 +175,7 @@ test("work page: the text picked", async ({ page }) => {
 // A note made on one variant offered on another of the same screen.
 test("work page: a note of another variant", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await stills(page, "work/note-elsewhere");
 });
 

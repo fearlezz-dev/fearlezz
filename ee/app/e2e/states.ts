@@ -317,6 +317,28 @@ function changesWorld(right: string[] = []): World {
   };
 }
 
+/** A long review: 125 screens, each in two viewports and two themes, so 500 changed pictures
+ * none of which a change groups. */
+export const MANY: World = (() => {
+  const items: Picture[] = [];
+  for (let n = 1; n <= 125; n++)
+    for (const viewport of ["desktop", "mobile"])
+      for (const theme of ["light", "dark"]) items.push(changedStill(`screen-${String(n).padStart(3, "0")}/${viewport}/${theme}.png`, `profile/${theme}`));
+  const keys = Object.fromEntries(items.map((p, i) => [p.name, `many-key-${i}`]));
+  const look: Look = { ...LOOK, items };
+  return {
+    viewer: WRITER,
+    files: FILES,
+    live: live(
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look, keys } : c)))], {
+        review: review("waits", "500 pictures wait for your look at 8f3c2a1", {
+          pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" as const })),
+        }),
+      }),
+    ),
+  };
+})();
+
 export const WORK: Record<string, { path?: string; world: World }> = {
   connecting: { world: {} },
   gone: { world: { gone: "This work is not here." } },

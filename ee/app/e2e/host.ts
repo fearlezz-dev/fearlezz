@@ -140,3 +140,18 @@ export async function settled(page: Page, pictures: boolean, connecting = false)
   await page.evaluate(() => document.fonts.ready);
   if (!connecting) await page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
 }
+
+/** Picks a picture of the review by its key, as a person would: on a phone the sheet index is
+ * pulled up from the bottom first, and closes once a picture is picked. */
+export async function pick(page: Page, key: string): Promise<void> {
+  const shown = page.locator(`[data-picture="${key}"]`);
+  if (!(await shown.isVisible())) await page.locator("[data-open-index]").click();
+  await shown.click();
+}
+
+/** Pulls up the sheet index on a phone, where it waits in a sheet at the bottom; elsewhere it
+ * is always shown. */
+export async function openIndex(page: Page): Promise<void> {
+  const handle = page.locator("[data-open-index]");
+  if ((await handle.isVisible()) && (await handle.getAttribute("aria-expanded")) !== "true") await handle.click();
+}

@@ -2,8 +2,8 @@
 // picture that waits, and stepping keeps the picture where it was on the screen.
 
 import { expect, test } from "@playwright/test";
-import { show } from "./host";
-import { STRIP, WORK, REVIEW_PATH, WORK_PATH } from "./states";
+import { pick, show } from "./host";
+import { MANY, WORK, REVIEW_PATH, WORK_PATH } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -55,7 +55,7 @@ test("a film's looks right reaches the still of its viewport and theme", async (
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
   const screen = page.locator('[data-screen="ee-page-look/profile"] [data-picture]');
   await expect(screen.first()).toHaveAttribute("data-picture", "ee-page-look/profile/desktop/light.webm");
-  await swatch(page, "desktop/light.webm").click();
+  await pick(page, "ee-page-look/profile/desktop/light.webm");
   await page.keyboard.press("y");
   await expect(swatch(page, "desktop/light.webm")).toHaveAttribute("data-verdict", "looks_right");
   await expect(swatch(page, "desktop/light.png")).toHaveAttribute("data-verdict", "looks_right");
@@ -70,7 +70,7 @@ const board = async (page: import("@playwright/test").Page) => {
 
 test("Shift+Y opens the board: a shape picks, a tile is taken out, and Y says it", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await swatch(page, "desktop/dark.png").click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await board(page);
   await expect(page.locator("[data-say-menu]")).toBeVisible();
   await expect(tile(page, "desktop/dark.png")).toHaveAttribute("aria-pressed", "true");
@@ -97,7 +97,7 @@ test("Shift+Y opens the board: a shape picks, a tile is taken out, and Y says it
 
 test("on the board H, J, K and L move the cursor as the arrows do, never the page's own keys", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await swatch(page, "desktop/dark.png").click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await board(page);
   await page.keyboard.press("h");
   await expect(tile(page, "desktop/light.png")).toHaveAttribute("data-cursor", "");
@@ -111,9 +111,9 @@ test("on the board H, J, K and L move the cursor as the arrows do, never the pag
   await expect(page.locator("[data-say-menu]")).toBeVisible();
 });
 
-test("the board stays open with its picks while the picture behind it follows the focused tile", async ({ page }) => {
+test("the board stays open with its picks while the picture behind it follows the focused tile", async ({ page, isMobile }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await swatch(page, "desktop/dark.png").click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await board(page);
   await page.keyboard.press("ArrowLeft");
   await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", "ee-page-look/profile/desktop/light.png");
@@ -121,8 +121,10 @@ test("the board stays open with its picks while the picture behind it follows th
   await page.keyboard.press(" ");
   await expect(tile(page, "desktop/light.png")).toHaveAttribute("aria-pressed", "true");
   await expect(tile(page, "desktop/dark.png")).toHaveAttribute("aria-pressed", "true");
-  // Another picture of the screen picked in the sheet keeps the board and its picks.
-  await swatch(page, "mobile/light.png").click();
+  // Another picture of the screen picked in the sheet keeps the board and its picks; a phone's
+  // board floats over its sheet index, so it is picked on a desktop only.
+  if (isMobile) return;
+  await pick(page, "ee-page-look/profile/mobile/light.png");
   await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", "ee-page-look/profile/mobile/light.png");
   await expect(page.locator("[data-say-menu]")).toBeVisible();
   await expect(tile(page, "mobile/light.png")).toHaveAttribute("data-cursor", "");
@@ -133,16 +135,16 @@ test("the board stays open with its picks while the picture behind it follows th
 
 test("the board shows what already looks right and the note a looks right resolves", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await swatch(page, "desktop/dark.png").click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await board(page);
   await page.keyboard.press("2");
   await page.keyboard.press("y");
-  await swatch(page, "mobile/dark.png").click();
+  await pick(page, "ee-page-look/profile/mobile/dark.png");
   await page.keyboard.press("n");
   await page.locator("textarea[data-words]").fill("Too tight");
   await page.locator("[data-add-note]").click();
   await expect(swatch(page, "mobile/dark.png")).toHaveAttribute("data-verdict", "needs_change");
-  await swatch(page, "mobile/light.png").click();
+  await pick(page, "ee-page-look/profile/mobile/light.png");
   await board(page);
   await expect(tile(page, "desktop/dark.png")).toHaveAttribute("data-reach-standing", "right");
   await expect(tile(page, "mobile/dark.png")).toHaveAttribute("data-reach-standing", "note");
@@ -165,7 +167,7 @@ test("the board shows what already looks right and the note a looks right resolv
 // inside a frame wider than it, in full screen differently than on the page.
 test("the layer notes are drawn on is the picture, on the page and in full screen", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/light.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/light.png");
   // Both boxes at one moment: the stage fits itself to the window as the review's parts arrive,
   // and the layer must be the picture whatever size that gives it.
   const fits = async () => {
@@ -211,7 +213,7 @@ test("a note's words grow to six lines, then scroll inside", async ({ page }) =>
 test("Shift+Y shows the choice on the screen, and Esc closes it", async ({ page }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 });
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await swatch(page, "desktop/dark.png").click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await page.keyboard.press("f");
   await page.keyboard.press("Shift+Y");
   const menu = page.locator("[data-say-menu]");
@@ -232,17 +234,18 @@ test("the next films are fetched ahead too", async ({ page }) => {
     if (r.resourceType() === "fetch" && r.url().endsWith(".webm")) ahead.push(r.url());
   });
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/security/desktop/light.png"]').click();
+  await pick(page, "ee-page-look/security/desktop/light.png");
   await expect.poll(() => ahead.length, "a film fetched whole before it shows").toBeGreaterThan(0);
 });
 
 // The review never scrolls the page: only its sidebar does, as far as keeps the picture shown
 // in view.
-test("stepping through the pictures never scrolls the page, only the sidebar", async ({ page }) => {
-  await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 });
-  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+test("stepping through the pictures never scrolls the page, only the sidebar", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone keeps the sheet index in a sheet it pulls up");
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 360 });
+  await show(page, REVIEW_PATH, MANY);
   const side = page.locator("[data-sidebar]");
-  for (const _ of Array.from({ length: 12 })) {
+  for (const _ of Array.from({ length: 48 })) {
     await page.keyboard.press("j");
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     const item = (await page.locator(current).boundingBox())!;
@@ -276,7 +279,7 @@ test("t and v switch to the screen's other theme and viewport", async ({ page })
 test("a verdict given shows Undo, which takes it back", async ({ page }) => {
   const world = WORK["needs-change"]!.world;
   await show(page, REVIEW_PATH, world);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   let withdrawn = false;
   page.on("request", (r) => {
     if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) withdrawn = true;
@@ -287,7 +290,7 @@ test("a verdict given shows Undo, which takes it back", async ({ page }) => {
 
 test("looks right pressed again takes it back", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   const said = page.locator('[data-say="looks_right"]');
   await expect(said).toHaveAttribute("aria-pressed", "true");
   const withdrawn = page.waitForRequest((r) => r.method() === "DELETE" && r.url().endsWith("/verdicts"));
@@ -304,7 +307,7 @@ test("? shows the keys", async ({ page }) => {
 
 test("a note of another variant is made here in its place and words, or lends its words", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   const made = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
   // A adds it here, as Add here does.
   await page.keyboard.press("a");
@@ -313,7 +316,7 @@ test("a note of another variant is made here in its place and words, or lends it
   expect(ask.words).toContain("The banner pushes the card down");
   // On the phone the place differs: only the words, once though two variants say them (the one
   // just made shows at once), naming both.
-  await page.locator('[data-picture="ee-page-look/profile/mobile/light.png"]').click();
+  await pick(page, "ee-page-look/profile/mobile/light.png");
   await expect(page.locator("[data-use-words]")).toHaveCount(1);
   await expect(page.locator("[data-elsewhere] .who")).toHaveText("desktop / light, desktop / dark");
   await page.locator("[data-use-words]").first().click();
@@ -337,7 +340,7 @@ test("f grows the picture, Esc shrinks it first and then leaves the review", asy
   await expect(page.locator("[data-review]")).toHaveCount(0);
 });
 
-test("keys and buttons zoom both sides together, and 0 shows the whole picture", async ({ page }) => {
+test("keys and buttons zoom both sides together, and 0 shows the whole picture", async ({ page, isMobile }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   expect(await zoomOf(page)).toBe("none");
   await page.keyboard.press("+");
@@ -350,6 +353,8 @@ test("keys and buttons zoom both sides together, and 0 shows the whole picture",
   await expect(page.locator("[data-zoom=fit]")).toHaveText("225%");
   await page.keyboard.press("0");
   expect(await zoomOf(page)).toBe("none");
+  // A phone's drawing has no title block with the scale's buttons; it zooms by pinching.
+  if (isMobile) return;
   await page.locator("[data-zoom=in]").click();
   expect(await zoomOf(page)).toContain("scale(1.5)");
 });
@@ -409,7 +414,7 @@ test("a picture or film that changed since its look or its note says to look aga
   await expect(page.locator("[data-pair-says]")).toContainText("Changed since mara's look at 2b7e91c");
   await expect(page.locator(".verdict [data-again]")).toHaveCount(0);
   // The light theme's note was made before it changed: check it, then resolve or keep it.
-  await profile.locator('[data-picture="ee-page-look/profile/desktop/light.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/light.png");
   await expect(page.locator(".verdict [data-again]")).toContainText("Changed since note 1");
   await expect(page.locator('[data-notes] [data-note="n1"] [data-changed-since]')).toBeVisible();
   // The dark theme looked right before it changed.
@@ -422,7 +427,7 @@ test("a picture or film that changed since its look or its note says to look aga
 
 test("a new film plays on its own, with no before", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/checkout/desktop.webm"]').click();
+  await pick(page, "ee-page-look/checkout/desktop.webm");
   const film = page.locator('[data-stage] video[data-side="after"]');
   await expect(film).toBeVisible();
   await expect.poll(() => film.evaluate((v) => (v as HTMLVideoElement).readyState)).toBeGreaterThan(0);
@@ -433,7 +438,7 @@ test("a new film plays on its own, with no before", async ({ page }) => {
 // page's clock instead: a click on it plays or pauses, a drag notes the frame it paused on.
 test("a film plays at a click, and a drag notes the frame it paused on", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/checkout/desktop.webm"]').click();
+  await pick(page, "ee-page-look/checkout/desktop.webm");
   const film = page.locator('[data-stage] video[data-side="after"]');
   await expect.poll(() => film.evaluate((v) => (v as HTMLVideoElement).readyState)).toBeGreaterThan(0);
   await expect(film).not.toHaveAttribute("controls");
@@ -464,7 +469,7 @@ test("a film plays at a click, and a drag notes the frame it paused on", async (
 // to film, and < and > step it.
 test("Space plays and pauses a film", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/checkout/desktop.webm"]').click();
+  await pick(page, "ee-page-look/checkout/desktop.webm");
   const film = page.locator('[data-stage] video[data-side="after"]');
   await expect.poll(() => film.evaluate((v) => (v as HTMLVideoElement).readyState)).toBeGreaterThan(0);
   const clock = page.locator("[data-stage] [data-clock]");
@@ -477,27 +482,9 @@ test("Space plays and pauses a film", async ({ page }) => {
   expect(await page.evaluate(() => window.scrollY), "the page did not scroll").toBe(scrolled);
 });
 
-test("the stage's tools stay beside the name, and the ways to compare wrap first", async ({ page, isMobile }) => {
-  test.skip(isMobile, "a phone stacks the head");
-  await show(page, REVIEW_PATH, STRIP.world);
-  const top = async (sel: string) => Math.round((await page.locator(`[data-stage] ${sel}`).first().boundingBox())!.y + 10);
-  const line = async () => [await top(".named h3"), await top(".zoom"), await top(".full-screen"), await top(".modes")];
-  await page.setViewportSize({ width: 1100, height: 900 });
-  const [name, zoom, full, modes] = await line();
-  expect(Math.abs(zoom! - name!), "zoom beside the name").toBeLessThan(16);
-  expect(Math.abs(full! - zoom!), "full screen beside zoom").toBeLessThan(4);
-  expect(modes!, "the ways to compare below").toBeGreaterThan(zoom! + 20);
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await page.keyboard.press("f");
-  await expect.poll(async () => {
-    const wide = await line();
-    return Math.abs(wide[3]! - wide[1]!);
-  }, { message: "all on one line when they fit" }).toBeLessThan(4);
-});
-
 test("grown, a film stepped to plays at once", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/checkout/desktop.webm"]').click();
+  await pick(page, "ee-page-look/checkout/desktop.webm");
   const play = page.locator("[data-stage] [data-play]");
   // Not grown, a film stepped to waits for a click.
   await page.keyboard.press("j");
@@ -513,7 +500,7 @@ test("grown, a film stepped to plays at once", async ({ page }) => {
 
 test("a film plays slower or faster at the speed picked", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/checkout/desktop.webm"]').click();
+  await pick(page, "ee-page-look/checkout/desktop.webm");
   const film = page.locator('[data-stage] video[data-side="after"]');
   await expect.poll(() => film.evaluate((v) => (v as HTMLVideoElement).readyState)).toBeGreaterThan(0);
   const layer = page.locator('[data-stage] [data-draw="after"]');
@@ -563,7 +550,7 @@ test("a note is edited here, or on every note linked with it", async ({ page }) 
     await route.fulfill({ json: { notes: [] } });
   });
   // One Save, on the linked note too unless a person unchecks it.
-  await page.locator('[data-picture="ee-page-look/profile/desktop/light.png"]').click();
+  await pick(page, "ee-page-look/profile/desktop/light.png");
   await page.locator('[data-notes] [data-note="n1"] [data-edit]').click();
   await page.locator("textarea[data-edit-words]").fill("Keep the card where it was");
   await expect(page.locator(".edit-note .also")).toHaveText("Also on the linked note");
@@ -580,7 +567,7 @@ test("a note is edited here, or on every note linked with it", async ({ page }) 
 
 test("next and previous step on from a film", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  await page.locator('[data-picture="ee-page-look/checkout/desktop.webm"]').click();
+  await pick(page, "ee-page-look/checkout/desktop.webm");
   await expect(page.locator(current)).toHaveAttribute("data-picture", "ee-page-look/checkout/desktop.webm");
   await page.getByRole("button", { name: "Next picture" }).click();
   await expect(page.locator(current)).not.toHaveAttribute("data-picture", "ee-page-look/checkout/desktop.webm");

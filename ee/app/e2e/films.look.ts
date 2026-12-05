@@ -185,6 +185,9 @@ async function pointer(page: Page) {
 
 /** Scrolls `target` into view as a person would, moves the pointer to it, and presses it. */
 async function press(page: Page, target: import("@playwright/test").Locator) {
+  // On a phone the sheet index is pulled up first, as a person would.
+  const index = page.locator("[data-open-index]");
+  if (!(await target.isVisible()) && (await index.isVisible())) await press(page, index);
   await target.evaluate((el) => el.scrollIntoView({ behavior: "smooth", block: "center" }));
   await pause(page, 700);
   const box = (await target.boundingBox())!;
@@ -323,9 +326,9 @@ test("film: comparing by slider and onion skin", async ({ page }, info) => {
   await pause(page, 500);
   await page.keyboard.press("3");
   await pause(page, 500);
-  const range = page.locator("[data-stage] .range input");
-  for (const v of ["0", "100", "50"]) {
-    await range.fill(v);
+  await page.locator("[data-stage] [data-scale]").focus();
+  for (const key of ["Home", "End", "Shift+ArrowLeft", "Shift+ArrowLeft"]) {
+    await page.keyboard.press(key);
     await pause(page, 500);
   }
   await keep(page, info, "slider-onion");

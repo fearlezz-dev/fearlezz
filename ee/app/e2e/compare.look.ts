@@ -3,13 +3,13 @@
 // CLI does for the same files.
 
 import { type Page, expect, test } from "@playwright/test";
-import { serve, settled, show } from "./host";
+import { pick, serve, settled, show } from "./host";
 import { ALIGNED, LONG_STRIP, STRIP, WORK, REVIEW_PATH, answerOf } from "./states";
 
 const dots = (page: Page) => page.locator("[data-strip] [data-dot]");
 const dot = (page: Page, key: string) => page.locator(`[data-strip] [data-dot="${key}"] button`);
 const stage = (page: Page) => page.locator("[data-stage]");
-const caption = (page: Page, side: "before" | "after") => page.locator(`[data-stage] figcaption[data-caption="${side}"]`);
+const caption = (page: Page, side: "before" | "after") => page.locator(`[data-stage] [data-caption="${side}"]`);
 /** What comparing the pair came to, once the page has compared it. */
 const compared = (page: Page) => expect(page.locator("[data-pair-says]")).not.toHaveAttribute("data-pair-says", "comparing");
 
@@ -44,7 +44,7 @@ test("a picture to look again opens compared with your look, in the Look again c
     return colour;
   });
   await expect(caption(page, "before")).toHaveCSS("color", again);
-  await expect(page.locator("[data-stage] .mark").first()).toHaveCSS("outline-color", again);
+  await expect(page.locator("[data-stage] .bp-change").first()).toHaveCSS("color", again);
   await expect(page.locator('[data-strip] [data-dot="now"]')).toHaveAttribute("data-since-look", "");
 });
 
@@ -72,8 +72,8 @@ test("a dot shows its run's picture beside now, and the Look again line goes bac
   await expect(stage(page)).not.toHaveAttribute("data-against");
   await expect(caption(page, "before")).toHaveText("Before");
   await expect(caption(page, "after")).toHaveText("After");
-  // CI's one outline, on each side.
-  await expect(page.locator("[data-stage] .mark")).toHaveCount(2);
+  // CI's one pencil box, on each side.
+  await expect(page.locator("[data-stage] .bp-change")).toHaveCount(2);
 
   await dot(page, "r1").click();
   await expect(stage(page)).toHaveAttribute("data-against", "run");
@@ -89,7 +89,7 @@ test("a dot shows its run's picture beside now, and the Look again line goes bac
 
 test("a film's timeline draws what its check said happened: its steps, and a load whose timing may change", async ({ page }) => {
   await show(page, REVIEW_PATH, STRIP.world);
-  await page.locator(`[data-picture="${STRIP.film}"]`).click();
+  await pick(page, STRIP.film);
   await compared(page);
   for (const side of ["before", "after"]) {
     const lane = page.locator(`[data-stage] [data-lane="${side}"]`);
@@ -106,7 +106,7 @@ test("a film's timeline draws what its check said happened: its steps, and a loa
 
 test("two films play on one timeline aligned at their marks, each holding dimmed where it has no footage", async ({ page }) => {
   await show(page, REVIEW_PATH, ALIGNED);
-  await page.locator(`[data-picture="${STRIP.film}"]`).click();
+  await pick(page, STRIP.film);
   await dot(page, "base").click();
   await expect(stage(page)).not.toHaveAttribute("data-against");
   const lane = (side: string) => page.locator(`[data-stage] [data-lane="${side}"]`);
@@ -124,9 +124,11 @@ test("two films play on one timeline aligned at their marks, each holding dimmed
   // 10% along, 0.26 s: the after film plays, the before film holds its first frame, dimmed.
   await timeline.click({ position: { x: box.width * 0.1, y: 4 } });
   await expect(film("before")).toHaveAttribute("data-held", "");
+  // A phone shows one plate: its title strip flips to revision A.
+  if (test.info().project.name === "mobile") await page.locator('[data-stage] [data-plate="after"] figcaption').click();
   await expect(page.locator('[data-stage] [data-no-footage="before"]').first()).toBeVisible();
   await expect(film("after")).not.toHaveAttribute("data-held");
-  await expect(page.locator("[data-stage] .mark")).toHaveCount(0);
+  await expect(page.locator("[data-stage] .bp-change")).toHaveCount(0);
   await expect.poll(() => at("before")).toBeLessThan(0.05);
   await expect.poll(() => at("after")).toBeCloseTo(0.26, 1);
   // 60% along, 1.56 s: both play, each at its own time past the mark.
@@ -138,7 +140,7 @@ test("two films play on one timeline aligned at their marks, each holding dimmed
 
 test("in full screen, two films play once both can play through and the page has compared them", async ({ page }) => {
   await show(page, REVIEW_PATH, STRIP.world);
-  await page.locator(`[data-picture="${STRIP.film}"]`).click();
+  await pick(page, STRIP.film);
   // Notes what stood the moment the films began to play.
   const watch = () =>
     page.evaluate(() => {
@@ -180,7 +182,7 @@ test("the film to look at next is compared with your look ahead, so it opens com
   await compared(page);
   // Time for the film and its comparison to be made ahead.
   await page.waitForTimeout(3000);
-  await page.locator(`[data-picture="${STRIP.film}"]`).click();
+  await pick(page, STRIP.film);
   const at = await page.evaluate(() => document.querySelector("[data-pair-says]")?.getAttribute("data-pair-says"));
   expect(at, "compared before it was shown").not.toBe("comparing");
 });
@@ -208,7 +210,7 @@ test("a film pair's lanes grow in once, and are not drawn again as its films loa
       if (e.animationName === "grow" && lane.closest("[data-stage]")?.getAttribute("data-against") === "run") w.grown.push(lane);
     });
   });
-  await page.locator(`[data-picture="${STRIP.film}"]`).click();
+  await pick(page, STRIP.film);
   await dot(page, "r1").click();
   await compared(page);
   await expect.poll(() => page.locator("[data-stage] video").evaluateAll((all) => all.map((v) => (v as HTMLVideoElement).readyState))).toEqual([4, 4]);

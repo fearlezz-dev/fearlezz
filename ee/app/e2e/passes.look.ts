@@ -3,7 +3,7 @@
 // the proof, F grows the picture, Shift+Y picks how far looks right reaches and y reuses it.
 
 import { type Page, expect, test } from "@playwright/test";
-import { settled, show } from "./host";
+import { openIndex, pick, settled, show } from "./host";
 import { REVIEW_PATH, WORK, WORK_PATH } from "./states";
 
 const CHANGES = WORK.changes!.world;
@@ -40,6 +40,7 @@ test("pass 1 lists changes biggest first and y judges every picture of one", asy
   await page.keyboard.press("y");
   // On to the next change that waits, the first all looking right.
   expect(await spotNames(page)).toEqual(DARK);
+  await openIndex(page);
   await expect(page.locator("[data-change-key]").nth(0).locator(".rv-mark.right")).toBeVisible();
   await page.keyboard.press("k");
   for (const name of LIGHT) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
@@ -64,6 +65,7 @@ test("x splits a picture off its change, which then waits in the rest", async ({
   await page.keyboard.press("x");
   expect(await spotNames(page)).toEqual(["profile/desktop/light.png", "team/desktop/light.png"]);
   await page.keyboard.press("Tab");
+  await openIndex(page);
   await expect(picture(page, "profile/mobile/light.png")).toBeVisible();
 });
 
@@ -80,7 +82,7 @@ test("a note on a change shows on every picture of it", async ({ page }) => {
   await expect.poll(() => asked?.["also"]).toEqual(["profile/mobile/light.png", "team/desktop/light.png"]);
   // Shown at once on each picture of the change, as one note.
   for (const name of LIGHT) {
-    await picture(page, name).click();
+    await pick(page, `ee-page-look/${name}`);
     await expect(page.locator("[data-notes] [data-note]")).toHaveCount(1);
     await expect(page.locator("[data-notes]")).toContainText("The banner pushes the form down");
     await expect(page.locator("[data-on-change]")).toContainText("2 more pictures");
@@ -91,6 +93,7 @@ test("pass 2 follows the tool's order", async ({ page }) => {
   await show(page, REVIEW_PATH, CHANGES);
   await page.keyboard.press("Tab");
   await expect(page.locator("[data-review]")).toHaveAttribute("data-pass", "rest");
+  await openIndex(page);
   const listed = await page
     .locator("[data-sidebar] [data-picture]")
     .evaluateAll((all) => all.filter((e) => e.checkVisibility()).map((e) => e.getAttribute("data-picture")!.replace("ee-page-look/", "")));
@@ -134,13 +137,14 @@ test("F grows the picture as big as the window allows, and back", async ({ page 
   await expect(page.locator("[data-sidebar]")).toBeHidden();
   await expect.poll(width).toBeGreaterThan(was);
   await page.keyboard.press("f");
-  await expect(page.locator("[data-sidebar]")).toBeVisible();
+  // A phone keeps its index in a sheet at the bottom, whose handle comes back.
+  await expect(page.locator(test.info().project.name === "mobile" ? "[data-open-index]" : "[data-sidebar]")).toBeVisible();
   await expect.poll(width).toBe(was);
 });
 
 test("Shift+Y picks how far looks right reaches and y reuses it", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
-  await picture(page, "profile/desktop/light.png").click();
+  await pick(page, "ee-page-look/profile/desktop/light.png");
   await page.keyboard.press("Shift+Y");
   await expect(page.locator("[data-say-menu]")).toBeVisible();
   // Its viewport: the desktop light and dark.
@@ -149,7 +153,7 @@ test("Shift+Y picks how far looks right reaches and y reuses it", async ({ page 
   await expect(page.locator("[data-say-menu]")).toBeHidden();
   for (const name of ["profile/desktop/light.png", "profile/desktop/dark.png"]) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
   // y alone reaches as far again, on the mobile viewport.
-  await picture(page, "profile/mobile/light.png").click();
+  await pick(page, "ee-page-look/profile/mobile/light.png");
   await page.keyboard.press("y");
   for (const name of ["profile/mobile/light.png", "profile/mobile/dark.png"]) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
 });

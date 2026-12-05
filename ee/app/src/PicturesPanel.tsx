@@ -1,10 +1,14 @@
-// A run's pictures under review. The work page shows how many wait and opens the review, which
-// fills the window and never scrolls, only its sidebar does. Review goes in two passes: first the
-// changes many pictures show, each judged and noted once (the biggest first, every picture's
-// changed spot side by side under the stage, so an odd one stands out and x splits it off), then
-// the rest alone in the tool's order. Tab switches pass, j and k step, y says looks right (on a
-// whole change, or as far as the last reach), Shift+Y picks the reach, 1 to 5 pick the way to
-// compare, F grows the picture, P opens the rest of the proof.
+// A run's pictures under review, as a draftsman checks revisions of a drawing. The work page
+// shows how many wait and opens the review over it (its button, R, or a link ending `#review`);
+// Esc goes back. The review fills the window and never scrolls, only its sheet index does. It
+// goes in two passes: first the changes many pictures show, each judged and noted once (the
+// biggest first, every picture's changed spot side by side under the stage, so an odd one stands
+// out and x splits it off), then the rest alone in the tool's order, a screen per row of the
+// index and a cell per theme and viewport. Tab switches pass, j and k step, y stamps looks right
+// (on a whole change, or as far as the last reach), Shift+Y picks the reach, 1 to 5 pick the way
+// to compare, F grows the drawing and drops the bands, P opens the rest of the proof. A phone
+// has its own layout: one plate, a tap flips A and B, a hold shows the redline, a swipe moves
+// between sheets, and the index pulls up from the bottom.
 
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
@@ -35,7 +39,7 @@ import {
   verdictOf,
   withdraw,
 } from "./review";
-import { type Against, MODES, type Mode, type Noting, Stage, stepSpeed } from "./Stage";
+import { type Against, type Gestures, MODES, type Mode, type Noting, Stage, comparable, stepSpeed } from "./Stage";
 import { opensOn, stripOf, worthShowing } from "./runs";
 import { Strip, dotName } from "./Strip";
 import { compared } from "./compare";
@@ -48,6 +52,10 @@ import { commands } from "./shell/commands";
 import { paletteOpen } from "./shell/Palette";
 import { kept } from "./shell/keys";
 import { ProofSheet } from "./ProofSheet";
+import { Button } from "./parts/Button";
+import { Mark } from "./parts/Mark";
+import { Stamp } from "./parts/Stamp";
+import { BreakLine } from "./parts/BreakLine";
 import "./parts/drawing.css";
 import "./review.css";
 
@@ -67,6 +75,22 @@ function grows(el: HTMLTextAreaElement) {
   el.addEventListener("input", fit);
   queueMicrotask(fit);
 }
+
+/** Whether the window is a phone's, which gets the review's own layout, kept as it changes. */
+function narrow() {
+  const query = matchMedia("(max-width: 720px)");
+  const [is, setIs] = createSignal(query.matches);
+  const change = () => setIs(query.matches);
+  query.addEventListener("change", change);
+  onCleanup(() => query.removeEventListener("change", change));
+  return is;
+}
+
+/** Whether the page may move: a stamp then thumps down before the next sheet slides in. */
+const moves = () => matchMedia("(prefers-reduced-motion: no-preference)").matches;
+
+/** How long a fresh stamp shows before the next sheet comes, in milliseconds. */
+const STAMPED = 700;
 
 /** How many pictures after the one shown are fetched ahead. */
 const AHEAD = 3;
@@ -95,9 +119,18 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
     const away = commands.add({ id: "review", kind: "command", title: "Review pictures", detail: `${pictures().length} pictures`, run: () => show(true) });
     const hash = () => setOpen(location.hash === REVIEW);
     window.addEventListener("hashchange", hash);
+    // R opens the review over the work page, as its button does.
+    const key = (e: KeyboardEvent) => {
+      if (open() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== "r") return;
+      if ((e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      show(true);
+    };
+    document.addEventListener("keydown", key);
     onCleanup(() => {
       away();
       window.removeEventListener("hashchange", hash);
+      document.removeEventListener("keydown", key);
     });
   });
   return (
@@ -199,6 +232,28 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   });
   const currentKey = createMemo(() => current()?.key);
   const change = createMemo(() => (pass() === "changes" ? changeOf(currentKey()) : undefined));
+  // A phone: the index is a sheet pulled up from the bottom, one plate shows revision B or,
+  // flipped by a tap, A, and a hold shows the redline until the pointer lifts.
+  const phone = narrow();
+  const [indexOpen, setIndexOpen] = createSignal(false);
+  const [flipped, setFlipped] = createSignal(false);
+  const [holding, setHolding] = createSignal(false);
+  createEffect(on(currentKey, () => setFlipped(false)));
+  const shownMode = () => (holding() ? "diff" : mode());
+  const gestures: Gestures = {
+    onTap: () => setFlipped((v) => !v),
+    onHold: () => {
+      setHolding(true);
+      const up = () => {
+        setHolding(false);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", up);
+      };
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", up);
+    },
+    onSwipe: (by) => (pass() === "changes" && change() ? stepMember(by) : step(by)),
+  };
 
   // The strip of runs above the picture, and the run its left side shows.
   const dots = createMemo(() => {
@@ -324,6 +379,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     get only() {
       return against() ? "after" : undefined;
     },
+    get gestures() {
+      return phone() ? gestures : undefined;
+    },
     onDraft: (next, done) => {
       setDraft(next && draft()?.both ? { ...next, both: true } : next);
       setComposing(!!next && (done || composing()));
@@ -333,6 +391,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const checks = createMemo(() => new Set(pictures().map((p) => p.check)).size);
 
   const pick = (key: string) => {
+    setIndexOpen(false);
     // A picture with nothing to look at, picked, unfolds the rest of them to step through.
     if (restQuiet().some((p) => p.key === key)) setQuietOpen(true);
     setPicked((was) => ({ ...was, [pass()]: key }));
@@ -508,7 +567,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
 
   // The sidebar scrolls itself, only as far as keeps the current item in view, in the same
   // turn as the key that moved it: the list has its new current item once effects run.
-  let side: HTMLDivElement | undefined;
+  let side: HTMLElement | undefined;
   createEffect(
     on([currentKey, pass], () => {
       const item = side?.querySelector<HTMLElement>("[data-item][aria-current=true]");
@@ -518,9 +577,56 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     }),
   );
 
+  // The approval stamp on the picture shown once it looks right, on every sheet of its change in
+  // the first pass. Fresh from a y, it thumps down before the next sheet slides in.
+  const stamp = createMemo(() => {
+    const p = current();
+    if (!p) return undefined;
+    const list = change()?.members ?? [p];
+    if (!list.every((q) => standingOf(props.state, props.run, q) === "looks_right")) return undefined;
+    return { n: list.length, by: verdictOf(props.state, props.run, p)?.by };
+  });
+  const [fresh, setFresh] = createSignal<string>();
+  const said = () => {
+    const key = currentKey();
+    if (!moves() || !key) return onward();
+    setFresh(key);
+    setTimeout(() => {
+      setFresh(undefined);
+      if (currentKey() === key) onward();
+    }, STAMPED);
+  };
   const changeWaits = (c: Change) => c.members.filter(waits).length;
   const position = () => (pass() === "changes" ? changes().findIndex((c) => c === change()) + 1 : order().findIndex((o) => o.key === currentKey()) + 1);
   const of = () => (pass() === "changes" ? changes().length : order().length);
+
+  const passes = () => (
+    <nav class="rv-passes" aria-label="Passes">
+      <button type="button" class="rv-pass" data-pass="changes" aria-pressed={pass() === "changes"} disabled={!changes().length} onClick={() => setPass("changes")}>
+        Changes <b class="num">{changes().length}</b>
+      </button>
+      <button type="button" class="rv-pass" data-pass="rest" aria-pressed={pass() === "rest"} disabled={!rest().length} onClick={() => setPass("rest")}>
+        Rest <b class="num">{restToLook().length}</b>
+      </button>
+      <kbd class="rv-key" title="Switch pass">Tab</kbd>
+    </nav>
+  );
+  // The ways to compare, as words with their keys, where the picture has two revisions.
+  const modes = () => (
+    <Show when={current() && comparable(current()!, against())}>
+      <nav class="rv-modes" aria-label="How to compare">
+        <For each={MODES}>
+          {([key, label, brief], k) => (
+            <button type="button" data-mode={key} aria-pressed={mode() === key} title={`${label} (${k() + 1})`} onClick={() => setMode(key)}>
+              {brief}
+              <kbd aria-hidden="true">{k() + 1}</kbd>
+            </button>
+          )}
+        </For>
+      </nav>
+    </Show>
+  );
+  const sheetOf = () => `${position()} of ${of()}`;
 
   return (
     <div
@@ -528,20 +634,28 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       data-review
       data-pass={pass()}
       data-grown={grown() ? "" : undefined}
+      data-phone={phone() ? "" : undefined}
       role="dialog"
       aria-modal="true"
       aria-label="Review the pictures"
     >
-      <header class="rv-head">
-        <nav class="rv-passes" aria-label="Passes">
-          <button type="button" class="rv-pass" data-pass="changes" aria-pressed={pass() === "changes"} disabled={!changes().length} onClick={() => setPass("changes")}>
-            Changes <b class="num">{changes().length}</b>
-          </button>
-          <button type="button" class="rv-pass" data-pass="rest" aria-pressed={pass() === "rest"} disabled={!rest().length} onClick={() => setPass("rest")}>
-            The rest <b class="num">{restToLook().length}</b>
-          </button>
-          <kbd class="rv-key" title="Switch pass">Tab</kbd>
-        </nav>
+      <header class="rv-head" data-band>
+        <Show
+          when={!phone()}
+          fallback={
+            <p class="rv-sheet-name">
+              <b>{current() ? [current()!.parts.screen, current()!.parts.state].filter(Boolean).join(" · ") || current()!.picture.name : ""}</b>
+              <span class="num">
+                {position()} / {of()}
+              </span>
+            </p>
+          }
+        >
+          <span class="rv-work">
+            {props.state.work.pull ? `pull ${props.state.work.pull.number}` : props.state.work.branch}
+          </span>
+          {passes()}
+        </Show>
         <Show when={localBy(props.run)}>
           {(who) => (
             <p class="rv-unproven" data-unproven title="A local run is the agent's word: notes reach the agent now, verdicts wait for CI">
@@ -549,6 +663,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
             </p>
           )}
         </Show>
+        <Show when={!phone()}>{modes()}</Show>
         <div class="rv-tools">
           <button type="button" class="rv-text" data-open-proof aria-pressed={proof()} title="The rest of the proof (p)" onClick={() => setProof((v) => !v)}>
             Proof <kbd>P</kbd>
@@ -564,7 +679,29 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
         </div>
       </header>
       <div class="rv-body">
-        <div class="rv-side" data-sidebar ref={(el) => (side = el)} role="region" aria-label={pass() === "changes" ? "Changes" : "The rest"}>
+        <aside
+          class="rv-side"
+          data-sidebar
+          data-open={indexOpen() ? "" : undefined}
+          ref={(el) => (side = el)}
+          aria-label={pass() === "changes" ? "Sheet index: changes" : "Sheet index: the rest"}
+        >
+          <h2 class="rv-index-title">
+            <span>Sheet index</span>
+            <Show when={phone()}>
+              <button type="button" class="rv-icon" aria-label="Close the sheet index" onClick={() => setIndexOpen(false)}>
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </Show>
+          </h2>
+          <Show when={phone()}>
+            <div class="rv-index-tools">
+              {passes()}
+              {modes()}
+            </div>
+          </Show>
           <Show
             when={pass() === "changes"}
             fallback={
@@ -595,23 +732,24 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                       aria-current={change() === c ? "true" : undefined}
                       onClick={() => pick(c.members[0]!.key)}
                     >
-                      <span class="rv-thumb">
-                        <Thumb shown={c.members[0]!} files={files()} />
-                      </span>
+                      <b class="rv-count num">{c.members.length}</b>
                       <span class="rv-item-words">
-                        <b>
-                          <span class="num">{c.members.length}</span> pictures
-                        </b>
-                        <span class="rv-item-detail">{[...new Set(c.members.map((m) => m.parts.screen || m.check))].join(", ")}</span>
+                        <b>{[...new Set(c.members.map((m) => m.parts.screen || m.check))].join(", ")}</b>
+                        <span class="rv-item-detail">
+                          one change, {c.members.length} {c.members.length === 1 ? "sheet" : "sheets"}
+                        </span>
+                        <span class="rv-cells" aria-hidden="true">
+                          <For each={c.members}>{(m) => <i class={`rv-cell ${cellOf(props.state, props.run, m)}`} />}</For>
+                        </span>
                       </span>
-                      <ChangeMark state={props.state} run={props.run} members={c.members} />
+                      <Standing state={props.state} run={props.run} members={c.members} />
                     </button>
                   </li>
                 )}
               </For>
             </ol>
           </Show>
-        </div>
+        </aside>
         <div class="rv-main table" data-table data-full="" ref={(el) => (table = el)}>
           <div class="stage-hold">
             <Show when={currentKey()} keyed>
@@ -620,7 +758,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                   shown={current()!}
                   files={files()}
                   head={props.run.head}
-                  mode={mode()}
+                  mode={shownMode()}
                   onMode={setMode}
                   checks={checks()}
                   noting={noting}
@@ -631,12 +769,27 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                   full={grown()}
                   onFull={() => setGrown((v) => !v)}
                   against={against()}
+                  sheet={sheetOf()}
+                  flipped={flipped()}
                   strip={
                     <Show when={worthShowing(dots())}>
                       <Strip dots={dots()} picked={dotKey()} onPick={pickDot} />
                     </Show>
                   }
                 />
+              )}
+            </Show>
+            <Show when={stamp()}>
+              {(s) => (
+                <div class="rv-stamp" data-stamp data-fresh={fresh() === currentKey() ? "" : undefined} aria-label={`Looks right, ${s().n} ${s().n === 1 ? "sheet" : "sheets"}`}>
+                  <Stamp seed={`stamp ${currentKey()}`}>
+                    LOOKS RIGHT
+                    <small>
+                      {s().n} {s().n === 1 ? "SHEET" : "SHEETS"}
+                      <Show when={s().by}>{(by) => <> · BY {by().toUpperCase()}</>}</Show>
+                    </small>
+                  </Stamp>
+                </div>
               )}
             </Show>
           </div>
@@ -660,11 +813,14 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                     </li>
                   )}
                 </For>
-                <li class="rv-spots-keys">
-                  <kbd>H</kbd> <kbd>L</kbd> picture · <kbd>X</kbd> split off
-                </li>
               </ol>
             )}
+          </Show>
+          <Show when={phone() && current() && !isText(current()!.picture)}>
+            <p class="rv-gestures" aria-hidden="true">
+              <span>← swipe: sheets →</span>
+              <span>tap: A ↔ B · hold: redline</span>
+            </p>
           </Show>
           <Show when={current()}>
             {(p) => (
@@ -684,7 +840,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 of={of()}
                 unit={pass() === "changes" ? "change" : "picture"}
                 onStep={step}
-                onSaid={onward}
+                onSaid={said}
                 onKeys={() => setKeysShown((v) => !v)}
                 elsewhere={fromVariants()}
                 onYourLook={!!against()?.said}
@@ -707,6 +863,15 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
               />
             )}
           </Show>
+          <p class="rv-keys" data-keys-line aria-label="Keys">
+            <For each={pass() === "changes" ? FOOT_CHANGES : FOOT_REST}>
+              {([key, does]) => (
+                <span>
+                  <kbd>{key}</kbd> {does}
+                </span>
+              )}
+            </For>
+          </p>
           <Show when={proof()}>
             <ProofSheet run={props.run} runs={props.state.runs} now={Date.now() / 1000} onClose={() => setProof(false)} />
           </Show>
@@ -725,23 +890,19 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
             </dl>
           </Show>
         </div>
+        <Show when={phone()}>
+          <button type="button" class="rv-index-handle" data-open-index aria-expanded={indexOpen()} onClick={() => setIndexOpen((v) => !v)}>
+            <span class="grab" aria-hidden="true" />
+            Sheet index
+          </button>
+        </Show>
       </div>
-      <footer class="rv-keys" aria-label="Keys">
-        <For each={pass() === "changes" ? FOOT_CHANGES : FOOT_REST}>
-          {([key, does]) => (
-            <span>
-              <kbd>{key}</kbd> {does}
-            </span>
-          )}
-        </For>
-      </footer>
     </div>
   );
 }
 
 /** The keys along the foot in each pass. */
 const FOOT_CHANGES: [string, string][] = [
-  ["Tab", "the rest"],
   ["J K", "change"],
   ["H L", "picture"],
   ["Y", "looks right, all"],
@@ -752,7 +913,6 @@ const FOOT_CHANGES: [string, string][] = [
   ["Esc", "back"],
 ];
 const FOOT_REST: [string, string][] = [
-  ["Tab", "changes"],
   ["J K", "picture"],
   ["Y", "looks right"],
   ["⇧Y", "how far"],
@@ -776,11 +936,11 @@ const KEYS: [string[], string][] = [
   [["A"], "Add a note of another variant here, in its place"],
   [["T"], "The other theme of this screen"],
   [["V"], "The other viewport of this screen"],
-  [["1", "5"], "Side by side, slider, onion skin, difference, blink"],
-  [["←", "→"], "Move the slider"],
+  [["1", "5"], "Side by side, cutting plane, tracing paper, redline, flip"],
+  [["←", "→"], "Move the cutting plane"],
   [["[", "]"], "Compare now with the older or newer run on the strip"],
   [["B"], "Compare now with the base"],
-  [["F"], "Grow the picture, and back"],
+  [["F"], "Grow the drawing, the bands gone, and back"],
   [["P"], "The rest of the proof: what ran where and how long, checks, tests, red before green"],
   [["<", ">"], "Play films slower and faster"],
   [["+", "−", "0"], "Zoom in, out, and the whole picture; pinch zooms where the pointer is"],
@@ -790,28 +950,36 @@ const KEYS: [string[], string][] = [
   [["?"], "Show or hide these keys"],
 ];
 
-/** Where pictures stand, as a mark: all look right, open notes, or how many wait. */
-function ChangeMark(props: { state: Snapshot; run: Run; members: Shown[] }) {
+/** Where pictures stand, as a mark: all look right (a pencil tick), open notes, or how many wait. */
+function Standing(props: { state: Snapshot; run: Run; members: Shown[] }) {
   const standings = () => props.members.map((m) => standingOf(props.state, props.run, m));
   const noted = () => new Set(props.members.flatMap((m) => notesOn(props.state, m.check, m.picture.name, props.run).map((n) => n.note.id))).size;
+  const waiting = () => standings().filter((s) => s === "none").length;
   return (
     <Show
       when={standings().every((s) => s === "looks_right")}
       fallback={
-        <Show when={noted()} fallback={<span class="rv-mark waits" aria-label={`${standings().filter((s) => s === "none").length} wait`} />}>
+        <Show when={noted()} fallback={<Mark level="quiet">{waiting()} wait</Mark>}>
           {(n) => (
-            <span class="rv-mark noted" aria-label={`needs change, ${n()} open ${n() === 1 ? "note" : "notes"}`}>
-              {n()}
-            </span>
+            <Mark level="normal">
+              {n()} {n() === 1 ? "note" : "notes"}
+            </Mark>
           )}
         </Show>
       }
     >
       <span class="rv-mark right" aria-label="looks right">
-        <Icon name="check" size={14} />
+        <Icon name="check" size={16} />
       </span>
     </Show>
   );
+}
+
+/** How a picture stands, as its cell in the sheet index draws it. */
+function cellOf(state: Snapshot, run: Run, p: Shown): string {
+  const standing = standingOf(state, run, p);
+  const kind = standing === "looks_right" ? "ok" : standing === "needs_change" ? "noted" : toLookAt(p) ? "waits" : "quiet";
+  return `${kind}${isFilm(p.picture) ? " film" : ""}${changedSince(state, run, p) ? " again" : ""}`;
 }
 
 /** What a picture's own attributes say, for a button that picks it. */
@@ -825,8 +993,17 @@ function pictureData(state: Snapshot, run: Run, p: Shown) {
   };
 }
 
-/** The second pass's sidebar: each screen of the rest as the tool took it, its variants under
- * it, and what has nothing to look at folded after them. */
+/** The column of the sheet index a variant takes: films apart from stills, each viewport and
+ * theme its own. */
+const columnOf = (p: Shown) => `${isFilm(p.picture) ? "film " : ""}${p.parts.viewport} ${p.parts.theme}`.trim() || "file";
+
+/** A column's head in a few letters: the viewport over the theme. */
+const SHORT: Record<string, string> = { desktop: "desk", mobile: "phone", tablet: "tab", light: "light", dark: "dark", film: "film" };
+const shortOf = (word: string) => SHORT[word] ?? word.slice(0, 5);
+
+/** The second pass's sheet index: a row per screen of the rest as the tool took it, a cell per
+ * variant in a column per theme and viewport, so hundreds of pictures stay a short list; what
+ * has nothing to look at folds behind a break line after them. */
 function RestList(props: {
   screens: Screen[];
   quiet: Screen[];
@@ -840,56 +1017,65 @@ function RestList(props: {
 }) {
   // Each picture's place in the list, as the sidebar keeps it in view.
   const places = createMemo(() => new Map([...props.screens, ...props.quiet].flatMap((s) => s.variants).map((p, k) => [p.key, k])));
+  const columns = createMemo(() => [...new Set([...props.screens, ...props.quiet].flatMap((s) => s.variants.map(columnOf)))]);
+  const grid = () => ({ "grid-template-columns": `repeat(${columns().length}, var(--cell))` });
   const screen = (s: Screen) => (
     <li class="rv-screen" data-screen={s.key}>
-      <p class="rv-screen-name">
+      <span class="rv-screen-name" title={s.label}>
         {s.label}
-        <Show when={s.variants.some((p) => changedSince(props.state, props.run, p))}>
-          <span class="rv-again" data-again-mark title="It changed since a person said it looks right, or since its note">
-            Look again
-          </span>
-        </Show>
-      </p>
-      <ul>
+      </span>
+      <Show when={s.variants.some((p) => changedSince(props.state, props.run, p))}>
+        <span class="rv-again" data-again-mark title="It changed since a person said it looks right, or since its note">
+          <Mark level="normal">Look again</Mark>
+        </span>
+      </Show>
+      <span class="rv-row" style={grid()}>
         <For each={s.variants}>
           {(p) => (
-            <li>
-              <button
-                type="button"
-                class="rv-item rv-picture"
-                data-item={places().get(p.key)}
-                {...pictureData(props.state, props.run, p)}
-                aria-current={props.current === p.key ? "true" : undefined}
-                title={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${props.checks > 1 ? `, ${p.check}` : ""}`}
-                onClick={() => props.onPick(p.key)}
-              >
-                <span class={`rv-dot ${p.picture.change}`} aria-hidden="true" />
-                <span class="rv-item-words">{[p.parts.viewport, p.parts.theme].filter(Boolean).join(" ") || p.picture.name}</span>
-                <Show when={isFilm(p.picture)}>
-                  <span class="rv-film">film</span>
-                </Show>
-                <ChangeMark state={props.state} run={props.run} members={[p]} />
-              </button>
-            </li>
+            <button
+              type="button"
+              class={`rv-cell ${cellOf(props.state, props.run, p)}`}
+              style={{ "grid-column": String(columns().indexOf(columnOf(p)) + 1) }}
+              data-item={places().get(p.key)}
+              {...pictureData(props.state, props.run, p)}
+              aria-current={props.current === p.key ? "true" : undefined}
+              aria-label={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}`}
+              title={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}${props.checks > 1 ? `, ${p.check}` : ""}`}
+              onClick={() => props.onPick(p.key)}
+            />
           )}
         </For>
-      </ul>
+      </span>
     </li>
   );
   return (
     <>
-      <ol class="rv-list">
+      <div class="rv-screen rv-columns" aria-hidden="true">
+        <span class="rv-screen-name" />
+        <span class="rv-row" style={grid()}>
+          <For each={columns()}>
+            {(c) => (
+              <span class="rv-column" title={c}>
+                <For each={c.split(" ")}>{(w) => <span>{shortOf(w)}</span>}</For>
+              </span>
+            )}
+          </For>
+        </span>
+      </div>
+      <ol class="rv-list rv-sheets">
         <For each={props.screens}>{screen}</For>
       </ol>
       <Show when={props.quiet.length}>
-        <details class="rv-quiet" open={props.quietOpen} onToggle={(e) => props.onQuiet(e.currentTarget.open)}>
-          <summary>
-            Nothing to look at <b class="num">{props.quiet.reduce((n, s) => n + s.variants.length, 0)}</b>
-          </summary>
-          <ol class="rv-list">
+        <button type="button" class="rv-fold" data-fold-quiet aria-expanded={props.quietOpen} onClick={() => props.onQuiet(!props.quietOpen)}>
+          <BreakLine seed="quiet">
+            {props.quiet.length} {props.quiet.length === 1 ? "screen" : "screens"} unchanged
+          </BreakLine>
+        </button>
+        <Show when={props.quietOpen}>
+          <ol class="rv-list rv-sheets">
             <For each={props.quiet}>{screen}</For>
           </ol>
-        </details>
+        </Show>
       </Show>
     </>
   );
@@ -1023,7 +1209,7 @@ function ReviewBar(props: {
   onMount(() => {
     // Moving to another picture keeps it open, its picks kept, for marking quickly.
     const away = (e: PointerEvent) =>
-      props.menu && !(e.target as HTMLElement | null)?.closest("[data-say-more], [data-say-menu], [data-picture], [data-step]") && props.onMenu(false);
+      props.menu && !(e.target as HTMLElement | null)?.closest("[data-say-more], [data-say-menu], [data-picture], [data-step], [data-open-index], [data-sidebar]") && props.onMenu(false);
     document.addEventListener("pointerdown", away);
     onCleanup(() => document.removeEventListener("pointerdown", away));
   });
@@ -1118,9 +1304,10 @@ function ReviewBar(props: {
             </p>
           </Match>
           <Match when={canSay(props.viewer)}>
-            <button
-              type="button"
-              class="btn ok"
+            <Button
+              kind="filled"
+              class="rv-say"
+              keyHint="Y"
               data-say="looks_right"
               aria-pressed={pressed()}
               title={
@@ -1133,14 +1320,13 @@ function ReviewBar(props: {
               // Pressed again, it takes the verdict back, as Undo does.
               onClick={() => void (pressed() ? undo() : send())}
             >
-              <Icon name="check" size={16} />
-              {props.change ? `Looks right, all ${props.change.length}` : "Looks right"}
-              <kbd>Y</kbd>
-            </button>
+              Looks right
+              <Show when={props.change}>{(c) => <span class="rv-long">, all {c().length}</span>}</Show>
+            </Button>
             <span class="say-more">
-              <button
-                type="button"
-                class="btn ok more"
+              <Button
+                kind="outline"
+                class="rv-more"
                 data-say-more
                 aria-haspopup="dialog"
                 aria-expanded={!!props.menu}
@@ -1149,7 +1335,7 @@ function ReviewBar(props: {
                 onClick={() => props.onMenu(props.menu ? false : "here")}
               >
                 <Icon name="chevron" size={14} />
-              </button>
+              </Button>
               <Reach
                 shown={props.shown}
                 variants={props.variants}
@@ -1179,29 +1365,25 @@ function ReviewBar(props: {
           </Match>
         </Switch>
         <Show when={props.canNote && !props.draft}>
-          <button type="button" class="btn" data-whole title={noteHint()} onClick={whole}>
-            {props.change ? "Note the change" : "Note"}
-            <kbd>N</kbd>
-          </button>
+          <Button kind="outline" keyHint="N" data-whole title={noteHint()} onClick={whole}>
+            Note<Show when={props.change}><span class="rv-long"> the change</span></Show>
+          </Button>
         </Show>
         <Show when={props.onSplit}>
           {(split) => (
-            <button type="button" class="btn" data-split title="This picture does not show the same change: it waits in the rest (x)" onClick={() => split()()}>
+            <Button kind="outline" keyHint="X" data-split title="This picture does not show the same change: it waits in the rest (x)" onClick={() => split()()}>
               Split off
-              <kbd>X</kbd>
-            </button>
+            </Button>
           )}
         </Show>
         <Show when={standing() === "needs_change"}>
           <p class="said bad" title={`${props.notes.length} open ${props.notes.length === 1 ? "note" : "notes"}`}>
-            <span class="needs" aria-hidden="true" />
-            <b>Needs change</b>
+            <Mark level="strong">Needs change</Mark>
           </p>
         </Show>
         <Show when={standing() === "looks_right" && verdict()}>
           {(v) => (
             <p class="said ok" title={[ago(Date.now() / 1000 - v().at), carried(v(), props.run)].filter(Boolean).join(", ")}>
-              <span class="right" aria-hidden="true" />
               <span>
                 by <b>{v().by}</b>
               </span>
