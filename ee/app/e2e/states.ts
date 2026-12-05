@@ -651,52 +651,6 @@ function listed(n: number, branch: string, title: string | null, more: Partial<L
   return { ...work, standing, word, waits };
 }
 
-/** The repository page's states: the still's screen is `repository/<name>`. */
-export const REPOSITORY_STATES: Record<string, World> = {
-  works: {
-    live: {
-      kind: "snapshot",
-      repository: REPOSITORY,
-      main: "main",
-      works: [
-        listed(0, "main", null),
-        listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
-        listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
-          latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 1 },
-        }),
-        listed(3, "feat/tests-on-one-leg", "feat: tests run on one leg", {
-          weakened: true,
-          latest: { head: HEAD, source: ci("linux", 1203), state: "done", failed: 2 },
-        }),
-        listed(4, "spike/svg-thumbs", null, { latest: { head: HEAD, source: { kind: "local", login: "claude" }, state: "done", failed: 0 } }),
-        listed(5, "chore/bump-wrangler", "chore: bump wrangler"),
-        listed(6, "feat/notes-on-films", "feat: notes on a moment of a film", { notes: 1 }),
-        listed(7, "docs/roadmap", "docs: what comes next", {
-          latest: { head: HEAD, source: ci("linux", 1207), state: "cancelled", failed: 0 },
-        }),
-        listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
-        listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
-        listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main" }),
-      ],
-    },
-  },
-  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] } },
-};
-
-/** The Looks tab's states: the still's screen is `repository/looks/<name>`. */
-const MAIN = listed(0, "main", null);
-export const LOOKS_STATES: Record<string, World> = {
-  pictures: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    files: FILES,
-    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", looked(allPassed()))], { work: { repository: REPOSITORY, branch: "main" } })) },
-  },
-  none: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", allPassed())], { work: { repository: REPOSITORY, branch: "main" } })) },
-  },
-};
-
 // The strip of runs: a screen pushed three times, each run showing it differently. mara said
 // the second push looks right, an agent's local run showed the same, and the newest push
 // changed it again, so its still and its film open compared with that look. The pictures are
@@ -896,6 +850,27 @@ const LANDING_HEALTH: Health = (() => {
     ],
     reused: 12,
     saved: 2100,
+    time: {
+      attempts: RUNS,
+      took: 470,
+      lanes: [
+        {
+          name: "linux",
+          gate: false,
+          opens: 0,
+          ends: 318,
+          checks: [
+            { check: "fmt", from: 4, seconds: 3, ran: RUNS, failed: 0 },
+            { check: "clippy", from: 8, seconds: 47, ran: 24, failed: 3 },
+            { check: "tests", from: 56, seconds: 128, ran: 24, failed: 0 },
+            { check: "tests/ee", from: 60, seconds: 236, ran: RUNS, failed: 2 },
+          ],
+        },
+        { name: "looks", gate: false, opens: 9, ends: 440, checks: [{ check: "ee-page-look", from: 20, seconds: 412, ran: RUNS, failed: 4 }] },
+        { name: "macos", gate: false, opens: 31, ends: 452, checks: [{ check: "ios looks", from: 70, seconds: 330, ran: RUNS, failed: 1 }] },
+        { name: "gate", gate: true, opens: 455, ends: 470, checks: [] },
+      ],
+    },
   };
 })();
 
@@ -952,33 +927,76 @@ export const HOME_STATES: Record<string, World> = {
   },
 };
 
-/** The Health tab's states: the still's screen is `repository/health/<name>`. */
-export const HEALTH_STATES: Record<string, World> = {
-  checks: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: LANDING_HEALTH,
-  },
-  steady: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: {
-      runs: 3,
-      history: [0, 1, 2].map((n) => ({ at: NOW - 3600 * (n + 1), took: 70 - n, branch: "main", path: `/${REPOSITORY}/work/main`, passed: true, failed: [], reused: 0 })),
-      checks: [{ id: "tests", ran: 3, failed: 0, median: 64, slowest: 70, newest: 61, trail: [{ kind: "passed", seconds: 61 }, { kind: "passed", seconds: 64 }, { kind: "passed", seconds: 70 }] }],
-      flaky: [],
-      failing: [],
-      reused: 0,
-      saved: 0,
-    },
-  },
-  none: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0 },
-  },
-  // The host could not answer: the tab says so instead of breaking.
-  unloaded: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-  },
+/** The repository's health: the landing's, with a few quick checks more, which fold away. */
+const quick = (id: string, seconds: number): Health["checks"][number] => ({
+  id,
+  ran: 30,
+  failed: 0,
+  median: seconds,
+  slowest: seconds + 1,
+  newest: seconds,
+  trail: Array.from({ length: 30 }, () => ({ kind: "passed", seconds }) as const),
+});
+const REPOSITORY_HEALTH: Health = {
+  ...LANDING_HEALTH,
+  // Each check names the CI job it ran on, as a split proof's legs do.
+  checks: [...LANDING_HEALTH.checks, quick("actionlint", 2), quick("commits", 1), quick("rules", 1)].map((c) => ({ ...c, platform: c.id === "ee-page-look" ? "looks" : "linux" })),
 };
+
+/** The repository page's states: the still's screen is `repository/<name>`. */
+/** The health of a repository no CI run has ended with its proof in yet. */
+const NO_RUNS: Health = { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0, time: { attempts: 0, took: 0, lanes: [] } };
+
+export const REPOSITORY_STATES: Record<string, World> = {
+  works: {
+    live: {
+      kind: "snapshot",
+      repository: REPOSITORY,
+      main: "main",
+      works: [
+        listed(0, "main", null),
+        listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
+        listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
+          latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 1 },
+        }),
+        listed(3, "feat/tests-on-one-leg", "feat: tests run on one leg", {
+          weakened: true,
+          latest: { head: HEAD, source: ci("linux", 1203), state: "done", failed: 2 },
+        }),
+        listed(4, "spike/svg-thumbs", null, { latest: { head: HEAD, source: { kind: "local", login: "claude" }, state: "done", failed: 0 } }),
+        listed(5, "chore/bump-wrangler", "chore: bump wrangler"),
+        listed(6, "feat/notes-on-films", "feat: notes on a moment of a film", { notes: 1 }),
+        listed(7, "docs/roadmap", "docs: what comes next", {
+          latest: { head: HEAD, source: ci("linux", 1207), state: "cancelled", failed: 0 },
+        }),
+        listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
+        listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
+        listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main" }),
+      ],
+    },
+    health: REPOSITORY_HEALTH,
+  },
+  // A repository nothing has proven yet: the page is one fresh sheet.
+  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] }, health: NO_RUNS },
+  // Work is open but no CI run ended with its proof yet: sections 2 to 4 are ghosts, said once.
+  "no-runs": {
+    live: {
+      kind: "snapshot",
+      repository: REPOSITORY,
+      main: "main",
+      works: [listed(0, "main", null, { latest: { head: HEAD, source: ci("linux", 1301), state: "running", failed: 0 } }), listed(1, "feat/first-proof", "feat: prove the first change", { latest: { head: HEAD, source: ci("linux", 1302), state: "running", failed: 0 } })],
+    },
+    health: NO_RUNS,
+  },
+  // Runs ended but nothing is open, no test was flaky and no job of those runs was timed.
+  "no-open": {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] },
+    health: { ...REPOSITORY_HEALTH, flaky: [], time: { attempts: 3, took: 470, lanes: [] }, checks: REPOSITORY_HEALTH.checks.map((c) => ({ ...c, platform: null })) },
+  },
+  // The host could not answer for its health: one notice says so, once.
+  unloaded: { live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] } },
+};
+
 
 /** Pushed again with nothing the look reads changed, yet the dark profile came out other than
  * when mara said it looks right: the looks right holds, marked unstable. */

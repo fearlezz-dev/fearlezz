@@ -1,4 +1,4 @@
-// How the Health tab and the landing page word a check's times.
+// How the landing page and the repository page word a check's times.
 
 /** Seconds as people read a check's time. */
 export function took(seconds: number): string {

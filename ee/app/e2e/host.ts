@@ -20,7 +20,7 @@ export type World = {
   live?: Live | Listing | BoardMessage;
   /** Works a page reads once without its live connection, by their page's path. */
   works?: Record<string, Live>;
-  /** What a repository page's Health tab is told. */
+  /** The repository's stored health, which a repository page reads. */
   health?: Health;
   /** What the home page is told: a signed in person's home, or nobody signed in. */
   home?: Home | "signed-out";
