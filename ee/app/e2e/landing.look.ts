@@ -137,16 +137,16 @@ test("the last frame signs in with GitHub on G, and leads to adding Fearlezz to 
   await expect(page).toHaveURL((url) => url.pathname === "/login");
 });
 
-test("landing: each frame", async ({ page }) => {
-  await show(page, "/", LANDING);
-  for (const [i, frame] of FRAMES.entries()) {
+for (const [i, frame] of FRAMES.entries()) {
+  test(`landing: frame ${i + 1}, ${frame}`, async ({ page }) => {
+    await show(page, "/", LANDING);
     await scrollTo(page, restOf(i));
     for (const theme of THEMES) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page).toHaveScreenshot(["landing", `frame-${i + 1}-${frame}`, `${theme}.png`]);
     }
-  }
-});
+  });
+}
 
 test("the landing offers the setup line to copy and a sign in", async ({ page }) => {
   await show(page, "/", LANDING);
