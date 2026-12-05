@@ -2183,7 +2183,8 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
     // Its outline of where it differs sits on the picture.
     assert_eq!(
         browser.eval("document.querySelectorAll('[data-stage] .bp-change').length > 0"),
-        json!(true)
+        json!(true),
+        "where it differs, outlined"
     );
     // A new picture has only its after.
     browser
@@ -2201,8 +2202,8 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
     );
     // What has nothing to look at is in the review too, folded.
     assert_eq!(
-        browser.eval("document.querySelector('[data-sidebar] details').open"),
-        json!(false),
+        browser.eval("document.querySelector('[data-sidebar] [data-fold-quiet]').ariaExpanded"),
+        json!("false"),
         "nothing to look at, folded"
     );
 }
@@ -2431,7 +2432,7 @@ fn pictures_group_by_the_parts_of_their_names() {
     let mut browser = page_with_pictures("feat/groups");
     // Each screen with its variants, in the tool's order; what has nothing to look at (the flaky
     // menu) folded apart.
-    let screens = "[...document.querySelectorAll('[data-sidebar] [data-screen]')].filter(s => !s.closest('details')).map(s => s.dataset.screen)";
+    let screens = "[...document.querySelectorAll('[data-sidebar] [data-screen]')].filter(s => !s.closest('[hidden]')).map(s => s.dataset.screen)";
     assert_eq!(
         browser.eval(screens),
         json!(["screens/card", "screens/settings", "screens/checkout"]),
