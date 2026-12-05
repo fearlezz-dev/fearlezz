@@ -105,7 +105,6 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 .rv-item-words { min-width: 0; flex: 1; display: grid; gap: 3px; }
 .rv-item-words b { font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rv-item-detail { color: var(--soft); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rv-mark.right { flex: none; display: inline-grid; place-items: center; color: var(--ok); }
 
 /* A screen per row, a cell per variant: a pen box waits, a tick looks right, pen filled has a
    note, a plain cell has nothing to look at; the current one has a chalk frame. */
@@ -336,7 +335,10 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   .rv-sheet-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rv-sheet-name span { color: var(--band-soft); font-size: 13px; }
   .rv-key, .rv-text kbd, .rv-unproven, .rv-modes kbd, .rv-keys, .title-block, .rv .verdict kbd { display: none !important; }
+  .rv { --handle: 36px; }
   .rv-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px; padding: 8px; }
+  /* The board of how far looks right reaches ends above the index handle, so both stay in reach. */
+  .rv:not([data-grown]) .say-menu, .rv:not([data-grown]) .say-menu[data-float] { bottom: calc(var(--handle) + 8px); max-height: calc(85dvh - var(--handle) - 8px); }
   .rv[data-grown] .rv-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 0; gap: 0; }
   .rv[data-grown] .rv-index-handle { display: none; }
   .rv-side { display: none; }
@@ -347,7 +349,7 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   .rv-index-tools { display: grid; gap: 4px; padding: 6px 8px; background: var(--band); }
   .rv-index-tools .rv-modes { margin: 0; overflow-x: auto; }
   .rv-index-handle {
-    display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; border: 0; background: var(--band);
+    display: flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--handle); border: 0; background: var(--band);
     color: var(--band-soft); font: 700 12px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
   }
   .rv-index-handle .grab { width: 32px; height: 3px; background: var(--band-soft); }

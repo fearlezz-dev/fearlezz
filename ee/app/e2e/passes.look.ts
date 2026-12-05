@@ -41,7 +41,7 @@ test("pass 1 lists changes biggest first and y judges every picture of one", asy
   // On to the next change that waits, the first all looking right.
   expect(await spotNames(page)).toEqual(DARK);
   await openIndex(page);
-  await expect(page.locator("[data-change-key]").nth(0).locator(".rv-mark.right")).toBeVisible();
+  await expect(page.locator("[data-change-key]").nth(0).locator(".bp-mark-strong.is-ok")).toBeVisible();
   await page.keyboard.press("k");
   for (const name of LIGHT) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
 });

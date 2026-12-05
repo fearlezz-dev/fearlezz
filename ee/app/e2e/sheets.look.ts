@@ -46,6 +46,17 @@ test("screens with nothing to look at fold behind a break line, still in the ind
   await expect.poll(shown).toBe(await all.count());
 });
 
+test("fitting the drawing to the window settles without a resize loop", async ({ page }) => {
+  const loops: string[] = [];
+  page.on("pageerror", (e) => e.message.includes("ResizeObserver") && loops.push(e.message));
+  page.on("console", (m) => m.text().includes("ResizeObserver") && loops.push(m.text()));
+  await page.addInitScript(() => window.addEventListener("error", (e) => String(e.message).includes("ResizeObserver") && console.error(e.message)));
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  for (const key of ["j", "y", "Tab", "j", "2", "3", "4"]) await page.keyboard.press(key);
+  await page.waitForTimeout(500);
+  expect(loops).toEqual([]);
+});
+
 test("before and after are revisions A and B, each with its own title strip", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await expect(stage(page).locator("figcaption [data-rev]")).toHaveText(["A", "B"]);
@@ -114,6 +125,14 @@ test("y stamps every sheet of a change", async ({ page }) => {
   await expect(page.locator("[data-stamp]")).toContainText("3 SHEETS");
 });
 
+test("a change that looks right is marked so in the index, the strongest mark in the ok tone", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  await page.keyboard.press("y");
+  const ok = ".bp-mark-strong.is-ok";
+  await openIndex(page);
+  await expect(page.locator(`[data-change-key]`).nth(0).locator(ok)).toHaveText("Looks right");
+});
+
 test("in full screen the band and the keys go; the drawing and its title strips stay", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await page.keyboard.press("f");
@@ -158,6 +177,27 @@ test("a phone swipes between sheets", async ({ page }) => {
   await page.mouse.move(box.x + box.width * 0.15, y, { steps: 8 });
   await page.mouse.up();
   await expect(stage(page)).not.toHaveAttribute("data-key", first!);
+});
+
+test("on a phone the board of how far looks right reaches leaves the index handle in reach", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await page.locator("[data-say-more]").click();
+  await expect(page.locator("[data-say-menu]")).toBeVisible();
+  // Nothing covers the handle: a tap on it lands on it, and the board stays whole above it.
+  const handle = page.locator("[data-open-index]");
+  const atHandle = await handle.evaluate((h) => {
+    const b = h.getBoundingClientRect();
+    return h.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+  });
+  expect(atHandle, "the handle is not covered").toBe(true);
+  const board = (await page.locator("[data-say-menu]").boundingBox())!;
+  const grip = (await handle.boundingBox())!;
+  expect(board.y + board.height, "the board ends above the handle").toBeLessThanOrEqual(grip.y + 0.5);
+  // A tap on it opens the index, which the board would otherwise cover, and closes the board.
+  await handle.click();
+  await expect(page.locator("[data-sidebar]")).toHaveAttribute("data-open", "");
+  await expect(page.locator("[data-say-menu]")).toBeHidden();
 });
 
 test("on a phone the sheet index pulls up from the bottom and closes once a picture is picked", async ({ page }) => {

@@ -950,7 +950,7 @@ const KEYS: [string[], string][] = [
   [["?"], "Show or hide these keys"],
 ];
 
-/** Where pictures stand, as a mark: all look right (a pencil tick), open notes, or how many wait. */
+/** Where pictures stand, as a mark: all look right (the strongest, in the ok tone), open notes, or how many wait. */
 function Standing(props: { state: Snapshot; run: Run; members: Shown[] }) {
   const standings = () => props.members.map((m) => standingOf(props.state, props.run, m));
   const noted = () => new Set(props.members.flatMap((m) => notesOn(props.state, m.check, m.picture.name, props.run).map((n) => n.note.id))).size;
@@ -968,9 +968,9 @@ function Standing(props: { state: Snapshot; run: Run; members: Shown[] }) {
         </Show>
       }
     >
-      <span class="rv-mark right" aria-label="looks right">
-        <Icon name="check" size={16} />
-      </span>
+      <Mark level="strong" tone="ok">
+        Looks right
+      </Mark>
     </Show>
   );
 }
@@ -1207,7 +1207,7 @@ function ReviewBar(props: {
   onMount(() => {
     // Moving to another picture keeps it open, its picks kept, for marking quickly.
     const away = (e: PointerEvent) =>
-      props.menu && !(e.target as HTMLElement | null)?.closest("[data-say-more], [data-say-menu], [data-picture], [data-step], [data-open-index], [data-sidebar]") && props.onMenu(false);
+      props.menu && !(e.target as HTMLElement | null)?.closest("[data-say-more], [data-say-menu], [data-picture], [data-step], [data-sidebar]") && props.onMenu(false);
     document.addEventListener("pointerdown", away);
     onCleanup(() => document.removeEventListener("pointerdown", away));
   });
