@@ -44,11 +44,15 @@ export function fitting(table: HTMLElement): () => void {
     });
   };
   const sizes = new ResizeObserver(fit);
+  // Only what is new is observed, and what left no longer. Observing an element again starts it
+  // over at no size, and the pencil layers redraw inside resize callbacks: starting the table
+  // over then, shallower than what is being delivered, is a resize loop.
+  let watched = new Set<Element>();
   const watch = () => {
-    sizes.disconnect();
-    sizes.observe(table);
-    for (const c of table.children) sizes.observe(c);
-    for (const c of table.querySelectorAll(".stage > *, .verdict > *")) sizes.observe(c);
+    const now = new Set<Element>([table, ...table.children, ...table.querySelectorAll(".stage > *, .verdict > *")]);
+    for (const e of watched) if (!now.has(e)) sizes.unobserve(e);
+    for (const e of now) if (!watched.has(e)) sizes.observe(e);
+    watched = now;
   };
   const changes = new MutationObserver(() => {
     watch();
