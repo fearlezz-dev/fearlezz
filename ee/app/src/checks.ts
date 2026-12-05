@@ -1,4 +1,4 @@
-// How the Health tab words a check's times.
+// How the repository page words a check's times.
 
 /** Seconds as people read a check's time. */
 export function took(seconds: number): string {

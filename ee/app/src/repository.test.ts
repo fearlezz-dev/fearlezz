@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
 import { pageOf, placeOf, sharedBy } from "./place";
-import type { Listed } from "./proof";
-import { failedSoFar, ListingFeed, sections, tabOf, upsert } from "./repository";
+import type { CheckHealth, Lane, Listed } from "./proof";
+import { dur, failedSoFar, failsMost, ListingFeed, openSummary, openWork, pace, sectionOfKey, sections, stacked, steps, trend, upsert } from "./repository";
 import { canSay, maySignIn } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
@@ -68,12 +68,6 @@ describe("the repository page", () => {
     expect(failedSoFar(listed("new", 1, 1))).toBe(0);
   });
 
-  test("the hash names the tab", () => {
-    expect(tabOf("#looks")).toBe("looks");
-    expect(tabOf("#health")).toBe("health");
-    expect(tabOf("")).toBe("works");
-    expect(tabOf("#other")).toBe("works");
-  });
 
   test("a work that changes before the listing arrives is kept until it comes", () => {
     const feed = new ListingFeed();
@@ -83,6 +77,74 @@ describe("the repository page", () => {
       ["a", 9],
       ["b", 2],
     ]);
+  });
+});
+
+describe("the repository page's sections", () => {
+  test("keys 1 to 5 name the sections in order; any other key names none", () => {
+    expect(["1", "2", "3", "4", "5"].map(sectionOfKey)).toEqual(["work", "time", "health", "checks", "releases"]);
+    expect(sectionOfKey("6")).toBeUndefined();
+    expect(sectionOfKey("j")).toBeUndefined();
+  });
+
+  test("open work is every open work but the default branch's, those that need a person first", () => {
+    const works = [
+      listed("main", 1, 90, { standing: "passed" }),
+      listed("run", 2, 80, { standing: "running" }),
+      listed("look", 3, 70, { standing: "waits", waits: ["5 pictures"] }),
+      listed("red", 4, 60, { standing: "failed" }),
+      listed("gone", 8, 20, { standing: "waits", work: { repository: "owner/repo", branch: "gone", closed: true } }),
+    ];
+    const open = openWork({ repository: "owner/repo", main: "main", works });
+    expect(open.map((w) => w.work.branch)).toEqual(["look", "red", "run"]);
+    expect(openSummary(open)).toBe("3 open, 1 needs you");
+    expect(openSummary(open.slice(1))).toBe("2 open");
+    expect(openSummary([])).toBe("none open");
+  });
+
+  test("a duration has no space before its unit and at most two parts", () => {
+    expect(dur(0.4)).toBe("0s");
+    expect(dur(42)).toBe("42s");
+    expect(dur(119.6)).toBe("2m");
+    expect(dur(460)).toBe("7m 40s");
+    expect(dur(3900)).toBe("1h 5m");
+    expect(dur(7170)).toBe("2h");
+  });
+
+  test("the scale steps a whole number of seconds or minutes across a run", () => {
+    expect(steps(460).map((s) => s.label)).toEqual(["0", "1m", "2m", "3m", "4m", "5m", "6m", "7m"]);
+    expect(steps(460)[1]!.at).toBeCloseTo(60 / 460);
+    expect(steps(50).map((s) => s.label)).toEqual(["0", "10s", "20s", "30s", "40s", "50s"]);
+    expect(steps(0)).toEqual([{ at: 0, label: "0" }]);
+  });
+
+  const check = (name: string, from: number, seconds: number) => ({ check: name, from, seconds, ran: 3, failed: 0 });
+  const lane = (name: string, opens: number, ends: number, gate = false): Lane => ({ name, gate, opens, ends, checks: [] });
+
+  test("checks that overlap in a lane stack in rows; one that fits beside another shares its row", () => {
+    const rows = stacked([check("a", 0, 10), check("b", 5, 10), check("c", 12, 3), check("d", 16, 1)]);
+    expect(rows.map((r) => r.map((c) => c.check))).toEqual([["a", "c", "d"], ["b"]]);
+    expect(stacked([])).toEqual([]);
+  });
+
+  test("the lane that ends last sets the pace; a gate never does", () => {
+    expect(pace([lane("linux", 0, 300), lane("macos", 20, 460), lane("gate", 5, 470, true)])?.name).toBe("macos");
+    expect(pace([lane("gate", 5, 470, true)])).toBeUndefined();
+  });
+
+  const health = (id: string, failed: number, trail: CheckHealth["trail"]): CheckHealth => ({ id, ran: trail.length, failed, median: 10, slowest: 20, newest: 10, trail });
+
+  test("a check's trend is its time in each run it ran, oldest first", () => {
+    const c = health("tests", 1, [{ kind: "passed", seconds: 12 }, { kind: "reused" }, { kind: "failed", seconds: 9 }, { kind: "absent" }, { kind: "passed", seconds: 8 }]);
+    expect(trend(c)).toEqual([8, 9, 12]);
+  });
+
+  test("the check that fails most is named; none when nothing failed", () => {
+    const quiet = health("fmt", 0, []);
+    const loud = health("look", 4, []);
+    const some = health("tests", 2, []);
+    expect(failsMost([quiet, some, loud])?.id).toBe("look");
+    expect(failsMost([quiet])).toBeUndefined();
   });
 });
 

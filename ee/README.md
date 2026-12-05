@@ -179,9 +179,13 @@ closed. Showcase media read the same rows. The page
 holds its listing inline (a `<script type="application/json" id="data">` block, `<`, `>` and `&`
 escaped), so it draws before its live connection opens.
 
-- **Works** (no hash): a strip of how many open works stand where, then every other work grouped
-  by what it asks of a person: waits for a look, failing (failed, stopped, or a merge conflict),
-  running, passed (or no run yet), and closed, folded. Newest
+The page sits in the shell with no sidebar: the repository's name and where its default branch
+stands, then five sections stacked in its one scrolling region, which keys 1 to 5 and the
+palette jump to (a sixth, admin, comes later).
+
+- **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
+  for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
+  closed works are left out. Newest
   activity first in each group (when the work last changed: `works.active`, set by every write
   that bumps its `seq`), at most 200. A row shows its branch, its pull request's number and
   title when a run named one, where it stands, and what waits on it: pictures of its head
@@ -198,20 +202,26 @@ escaped), so it draws before its live connection opens.
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and
   undone when the pull request opens again or a run of the branch opens.
-- **Looks** (`#looks`): every picture of the newest done CI run of the default branch that took
-  any, by check, from the branch's work snapshot (`GET /live/<owner>/<repo>/work/<branch>`),
-  loaded under that run's grant. Each leads to the branch's work page.
-- **Health** (`#health`): `GET /api/v2/health/<owner>/<repo>`, `fearlezz_proof::health::Health`
-  over the repository's newest 50 CI runs that ended with their proof, any branch: each check's
-  runs, failures, typical (median), longest and newest time (said as slower lately when the
-  newest took a quarter more and five seconds more), a pass reused from an earlier run not
-  counted, and each test that passed only when run again, with how often and when last. It also
-  carries every run (`history`: when, how long, its branch and work page, passed or the checks
-  that failed, how many it reused), each check's `trail` (passed, failed, reused or absent in
-  each run, newest first), the tests that failed most (`failing`), and how many checks reuse
-  spared and the seconds they took before (`reused`, `saved`). The tab leads with four numbers
-  (runs that passed, how long a push typically waits for its proof, what reuse saved, flaky
-  tests), then each run as a bar of its time leading to its work, then each check with its trail.
+- **2 How a run spends its time**, **3 Health** and **4 Checks** read
+  `GET /api/v2/health/<owner>/<repo>`, `fearlezz_proof::health::Health` over the repository's
+  newest 50 CI runs that ended with their proof, any branch: each check's runs, failures,
+  typical (median), longest and newest time, a pass reused from an earlier run not counted, and
+  each test that passed only when run again, with how often and when last. It also carries every
+  run (`history`: when, how long, its branch and work page, passed or the checks that failed, how
+  many it reused), each check's `trail` (passed, failed, reused or absent in each run, newest
+  first), the tests that failed most (`failing`), how many checks reuse spared and the seconds
+  they took before (`reused`, `saved`), and `time` (`Spend`): one `Lane` per CI job (its leg, or
+  its job id; the gate of a split proof last) with when it opens and ends and when each check
+  starts and how long it runs, every time a median over the workflow attempts of those runs, in
+  seconds from the attempt's first opening (a run's `source` names its attempt and job, and
+  `checks.started` when the host heard each check start). A gate is read only for this, by the
+  workflow runs of those runs; an attempt missing a leg its plan made (a rerun of only the failed
+  legs, or one the window cut) is left out. What happens before a job opens its run (its queue
+  and setup) the host never hears of. Section 2 draws the lanes on one scale and names the job
+  that sets the pace; section 3 how often a run passed, the flaky tests, the check that fails
+  most and every run's failed checks; section 4 each check's time trend over the runs, the quick
+  steady ones folded.
+- **5 Releases**: the host keeps no releases yet, so it says so.
 
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
 the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
@@ -221,12 +231,14 @@ work changes; the page keeps the newest of each work by its `seq`. This replaces
 overview page; `fearlezz --all` prints text.
 
 **The home page** is the same app for anyone. Signed out it is the landing page, on the drawing:
-a full height header holds one scene of fixed size that tells the whole story in six steps (agents
-work; S asks one and it answers; it proves its work; it shows what changed; it needs you; Enter
-accepts and merges), so nothing on the page moves as it plays (`ee/app/src/scene.ts`); without
-motion it holds on "needs you". Below it only how to start (the setup line in a field, with a
-button that copies it) and a sign in. Its foot says how the host's own newest proof stands, from
-`GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
+one sheet in the middle of the window becomes each step of one agent's change as the page
+scrolls (the board of agents; S asks one and it answers under its row; its proof; its pictures;
+it needs you; signed off and merged; then the sign in), under one big headline at a time that
+stays put (`ee/app/src/scene.ts`). Every motion is tied to the scroll position, done in the first
+80% of its step, and the page snaps onto a step near it; J and K, or the arrows, jump between
+steps. Without motion each step shows whole. Below the story only how to start (the setup line
+in a field, with a button that copies it). Its foot says how the host's own newest proof stands,
+from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
 `SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
 cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'
 avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'

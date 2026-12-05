@@ -1,8 +1,10 @@
 // What a repository page knows: every work of the repository, newest activity first, from the
 // listing its live connection sends first, with each work replaced as it changes, and how the
-// page groups them. The host words where each stands and what waits on it.
+// page groups them. The host words where each stands and what waits on it. Then how the page
+// lays out its sections: which key jumps to which, and the shapes its drawings take from the
+// repository's health (how a run spends its time, each check's trend).
 
-import type { Listed, Listing } from "./proof";
+import type { CheckHealth, LaneCheck, Lane, Listed, Listing } from "./proof";
 
 /** The works of a repository as its page shows them, with its default branch when known. */
 export type Works = { repository: string; main?: string | null | undefined; works: Listed[] };
@@ -80,11 +82,91 @@ export class ListingFeed {
   }
 }
 
-/** Which tab of the repository page shows: its works, the pictures of its default branch, or
- * how its proof holds up. */
-export type Tab = "works" | "looks" | "health";
+/** The page's sections, in order; the key of each is its place. */
+export const SECTIONS = [
+  { id: "work", title: "Open work", short: "Open work" },
+  { id: "time", title: "How a run spends its time", short: "Time" },
+  { id: "health", title: "Health", short: "Health" },
+  { id: "checks", title: "Checks", short: "Checks" },
+  { id: "releases", title: "Releases", short: "Releases" },
+] as const;
 
-/** The tab a page's hash names; any other hash shows the works. */
-export function tabOf(hash: string): Tab {
-  return hash === "#looks" ? "looks" : hash === "#health" ? "health" : "works";
+export type SectionId = (typeof SECTIONS)[number]["id"];
+
+/** The section a key jumps to: 1 the first, and so on. */
+export function sectionOfKey(key: string): SectionId | undefined {
+  return /^[1-9]$/.test(key) ? SECTIONS[Number(key) - 1]?.id : undefined;
+}
+
+/** Every open work but the default branch's, in the order of its groups: those that wait for a
+ * person first, then failing, running and passed, newest activity first in each. */
+export function openWork(state: Works): Listed[] {
+  return sections(state)
+    .groups.filter((g) => g.kind !== "closed")
+    .flatMap((g) => g.works);
+}
+
+/** How many works are open and how many of them need a person, in a few words. */
+export function openSummary(works: Listed[]): string {
+  if (works.length === 0) return "none open";
+  const needs = works.filter((w) => w.standing === "waits").length;
+  return needs ? `${works.length} open, ${needs} needs you` : `${works.length} open`;
+}
+
+/** A duration as the drawing writes it: no space before its unit, at most two parts. */
+export function dur(seconds: number): string {
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole}s`;
+  if (whole < 3600) {
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return s ? `${m}m ${s}s` : `${m}m`;
+  }
+  // Rounded to whole minutes once, so 1h 59m 30s reads 2h, never 1h 60m.
+  const minutes = Math.round(whole / 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+/** Step sizes a scale may take, in seconds. */
+const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
+
+/** The steps of a scale across `total` seconds: the smallest whole step that gives at most
+ * eight, each where it falls from 0 to 1. */
+export function steps(total: number): { at: number; label: string }[] {
+  if (total <= 0) return [{ at: 0, label: "0" }];
+  const step = STEPS.find((s) => total / s <= 8) ?? STEPS[STEPS.length - 1]!;
+  const out = [];
+  for (let t = 0; t <= total + 1e-9; t += step) out.push({ at: t / total, label: t === 0 ? "0" : dur(t) });
+  return out;
+}
+
+/** A lane's checks in rows, so none overlaps another: each goes in the first row it fits in,
+ * the first to start first. */
+export function stacked(checks: LaneCheck[]): LaneCheck[][] {
+  const rows: { end: number; checks: LaneCheck[] }[] = [];
+  for (const c of [...checks].sort((a, b) => a.from - b.from)) {
+    const row = rows.find((r) => r.end <= c.from);
+    if (row) {
+      row.checks.push(c);
+      row.end = c.from + c.seconds;
+    } else rows.push({ end: c.from + c.seconds, checks: [c] });
+  }
+  return rows.map((r) => r.checks);
+}
+
+/** The job whose lane ends last, which sets how long a run takes; a gate only waits for it. */
+export function pace(lanes: Lane[]): Lane | undefined {
+  return lanes.filter((l) => !l.gate).reduce<Lane | undefined>((last, l) => (!last || l.ends > last.ends ? l : last), undefined);
+}
+
+/** A check's time in each run it ran, oldest first. */
+export function trend(check: CheckHealth): number[] {
+  return [...check.trail].reverse().flatMap((m) => (m.kind === "passed" || m.kind === "failed" ? [m.seconds] : []));
+}
+
+/** The check that failed most often, if any failed. */
+export function failsMost(checks: CheckHealth[]): CheckHealth | undefined {
+  return checks.reduce<CheckHealth | undefined>((most, c) => (c.failed > (most?.failed ?? 0) ? c : most), undefined);
 }
