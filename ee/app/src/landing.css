@@ -1,99 +1,83 @@
-/* The landing page on the drawing: a full height header with the scene, then how to start. */
-body:has(.l-page)::before { display: none; }
-body:has(.l-page) { background: var(--page); }
-.l-page { min-height: 100dvh; display: flex; flex-direction: column; font: 15px/1.45 var(--sans); }
-.l-page a { color: inherit; }
+/* The landing page: a story told as the window scrolls, then how to start and the foot. The
+   story is one stage held in the window while the page scrolls past it for one window's height
+   per frame; the snap points sit where each frame rests. */
+html.l-snapping { scroll-snap-type: y proximity; }
 
-/* The header fills the window; the scene sits in its middle. */
-.l-head { min-height: 100svh; display: flex; flex-direction: column; }
-.l-band { justify-content: space-between; }
-.l-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 28px 16px 36px; }
-.l-title {
-  margin: 0; padding: 12px 22px; background: var(--sheet); text-align: center; font-size: clamp(24px, 3.4vw, 38px); font-weight: 800;
-  line-height: 1.15; letter-spacing: -0.01em; text-wrap: balance;
+.l-page { min-height: 100dvh; display: flex; flex-direction: column; font: 15px/1.45 var(--sans); background-image: none; }
+.l-page a:not(.bp-btn) { color: inherit; }
+
+.l-story { --l-h: 100svh; position: relative; height: calc(7 * var(--l-h)); }
+.l-snap { position: absolute; left: 0; width: 1px; height: 1px; scroll-snap-align: start; pointer-events: none; }
+.l-stage { position: sticky; top: 0; height: var(--l-h); overflow: hidden; }
+
+/* The menu band on top; the grid only around the sheet, never behind the headline. */
+.l-band { position: absolute; top: 0; left: 0; right: 0; height: 48px; box-sizing: border-box; padding: 0 16px; justify-content: space-between; z-index: 2; }
+.l-grid {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse 60% 55% at 50% 55%, #000 40%, transparent 100%);
 }
-.l-title span { display: inline-block; }
-.l-title span + span { color: var(--ok); }
 
-/* The scene: one fixed size per window width, so no step ever moves the page. */
-.l-scene { --scene-h: 440px; position: relative; margin: 0; width: min(920px, 100%); height: var(--scene-h); display: grid; grid-template-rows: minmax(0, 1fr) 52px; }
-.l-window { min-height: 0; display: grid; grid-template-rows: 36px minmax(0, 1fr); background: var(--sheet); overflow: hidden; }
-.l-window-band { display: flex; align-items: center; gap: 16px; padding: 0 14px; background: var(--band); color: var(--band-ink); font-size: 13px; font-weight: 800; }
-.l-window-page { color: var(--band-soft); font-weight: 700; margin-right: auto; }
-.l-key {
-  font: 700 11.5px var(--mono); color: var(--band-soft); padding: 2px 7px; border: 1.5px solid currentColor; background: none;
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), color 0.3s, background-color 0.3s;
+/* One headline at a time, in the same place, crossfading. */
+.l-heads { position: absolute; left: 16px; right: 16px; top: 48px; text-align: center; }
+.l-head { position: absolute; left: 0; right: 0; top: 0; padding-top: 30px; will-change: opacity, transform; }
+.l-head h1, .l-head h2 { margin: 0; font-size: 40px; line-height: 1.1; font-weight: 800; letter-spacing: -0.01em; text-wrap: balance; }
+.l-head h1 em { font-style: normal; color: var(--soft); }
+.l-head p { margin: 12px auto 0; max-width: 30ch; font-size: 19px; line-height: 1.4; color: var(--soft); }
+.l-head p kbd {
+  font: 700 15px var(--mono); color: var(--code); padding: 1px 7px; background: none; border: 0; border-radius: 0;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--soft) 50%, transparent);
 }
-.l-key.l-pressed { color: var(--on-ink); background: var(--ink); border-color: var(--ink); animation: l-press 0.6s ease-out 0.5s both; }
-@keyframes l-press { 0%, 100% { transform: scale(1); } 30% { transform: scale(0.9); } }
+.l-buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 20px; }
+.l-buttons .bp-btn { min-height: 44px; box-sizing: border-box; padding: 11px 16px; font-size: 15px; }
+.l-narrow .l-head { padding-top: 22px; }
+.l-narrow .l-head h1, .l-narrow .l-head h2 { font-size: 31px; }
+.l-narrow .l-head p { font-size: 16px; }
 
-.l-window-body { min-height: 0; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
-.l-board { list-style: none; margin: 0; padding: 14px 12px; display: flex; flex-direction: column; gap: 6px; }
-.l-agent { display: grid; grid-template-columns: 12px minmax(0, 1fr); align-items: center; column-gap: 12px; padding: 10px 12px; background: var(--sheet2); font-size: 14px; transition: box-shadow 0.3s; }
-.l-agent b, .l-agent .l-words, .l-agent .bp-mark { grid-column: 2; justify-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l-agent .l-square { grid-row: 1 / span 2; }
-.l-words { color: var(--soft); font-size: 13px; height: 22px; line-height: 22px; }
-.l-agent .bp-mark { font-size: 12.5px; height: 22px; line-height: 18px; margin-left: 2px; }
-.l-current { box-shadow: inset 0 0 0 1.5px var(--ink); }
-.l-square { width: 10px; height: 10px; }
-.l-square.l-ok { background: var(--ok); }
-.l-square.l-pen { background: var(--pen); }
-.l-square.l-soft { background: none; box-shadow: inset 0 0 0 1.5px var(--soft); }
+/* The sheet, drawn in a box 400 by 440 and scaled to the window. */
+.l-sheet { position: absolute; margin: 0; }
+.l-sheet svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.l-sheet text { font-family: var(--sans); }
+.l-sheet .l-m { font-family: var(--mono); }
+.l-sheet .l-b { font-weight: 700; }
+.l-sheet path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+/* A stroke that draws in: hidden at an offset of 1.1, so it leaves no dot. */
+.l-sheet .l-d { stroke-dasharray: 1 1.2; }
+.l-s-ink { stroke: var(--ink); stroke-width: 1.8; }
+.l-s-soft { stroke: var(--soft); stroke-width: 1.4; }
+.l-s-pen { stroke: var(--pen); stroke-width: 2.2; }
+.l-s-frame { stroke-width: 2.6; }
+.l-s-chalk { stroke: var(--chalk); stroke-width: 2.4; }
+.l-s-ok { stroke: var(--ok); stroke-width: 2.6; }
+.l-tick { stroke-width: 2.4; }
+.l-sheet .l-fill-sheet { fill: var(--sheet); }
+.l-sheet .l-fill-sheet2 { fill: var(--sheet2); }
+.l-sheet .l-fill-band { fill: var(--band); }
+.l-sheet .l-fill-ink { fill: var(--ink); stroke: none; }
+.l-sheet .l-fill-pen { fill: var(--pen); }
+.l-sheet .l-fill-ok { fill: var(--ok); }
+.l-veil { opacity: 0.86; }
+.l-t-ink { fill: var(--ink); }
+.l-t-soft { fill: var(--soft); }
+.l-t-ok { fill: var(--ok); }
+.l-t-on-pen { fill: var(--on-pen); }
+.l-t-on-ok { fill: var(--on-ok); }
+.l-t-on-ink { fill: var(--on-ink); }
+.l-rule { stroke: var(--soft); opacity: 0.25; }
+.l-field-line { fill: none; stroke: var(--soft); }
+.l-plane { stroke: var(--ink); stroke-width: 2.2; stroke-dasharray: 12 5 3 5; }
 
-/* What the first agent does at this step, each step's sheet arriving in its place. */
-.l-detail { position: relative; min-height: 0; padding: 14px 14px 14px 4px; }
-.l-panel { position: absolute; inset: 14px 14px 14px 4px; animation: l-arrive 0.32s ease-out both; }
-.l-panel > .bp-card, .l-panel > section { height: 100%; box-sizing: border-box; }
-.l-panel > .bp-card-needs { margin: 0; height: 100%; }
-.l-panel .bp-card { background: var(--sheet2); }
-@keyframes l-arrive { from { opacity: 0; transform: translateY(6px); } }
-.l-panel-body { padding: 14px 16px; }
+/* The scale bar: one cell per frame, filled up to the one shown. */
+.l-scale { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; margin: 0; padding: 0; list-style: none; }
+.l-scale li { width: 26px; height: 6px; box-shadow: inset 0 0 0 1px var(--soft); transition: background-color 0.3s; }
+.l-scale li.l-on { background: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 
-.l-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; color: var(--soft); }
-.l-log li { animation: l-arrive 0.3s ease-out both; }
-.l-log li:nth-child(2) { animation-delay: 0.6s; }
-.l-log li:nth-child(3) { animation-delay: 1.2s; }
-.l-log .l-now { color: var(--ink); font-weight: 700; }
-.l-status { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 10px 18px; font-size: 14px; animation: l-arrive 0.3s ease-out 0.9s both; }
-.l-status dt { color: var(--soft); font-size: 11.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; line-height: 21px; }
-.l-status dd { margin: 0; }
-
-.l-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 11px; font-size: 14px; }
-.l-checks .bp-check { cursor: default; }
-.l-checks .bp-check-box .tick { animation: l-tick 0.2s ease-out both; animation-delay: calc(0.3s + var(--n) * 0.42s); }
-@keyframes l-tick { from { opacity: 0; } }
-
-/* The screen on main beside it with the change: a form whose Save moved into it. */
-.l-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.l-screen { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.l-side { font-size: 12px; font-weight: 700; color: var(--soft); }
-.l-plate { position: relative; aspect-ratio: 16 / 10; background: var(--sheet); display: flex; flex-direction: column; gap: 8%; padding: 10% 9%; box-sizing: border-box; }
-.l-plate i { display: block; background: var(--soft); opacity: 0.45; }
-.l-plate .l-wide { height: 7%; width: 60%; opacity: 0.7; }
-.l-plate .l-input { height: 11%; width: 100%; background: none; box-shadow: inset 0 0 0 1.5px var(--soft); }
-.l-plate .l-save { height: 12%; width: 32%; background: var(--ink); opacity: 1; }
-/* On main Save sits far from the form; with the change it joins it. */
-.l-main .l-save { margin-top: auto; margin-left: auto; }
-.l-change .l-save { margin-left: 0; }
-.l-ask { display: flex; justify-content: flex-end; padding: 12px 10px 2px; }
-.l-ask .bp-btn { pointer-events: none; }
-.l-merged { position: relative; }
-.l-merged .bp-stamp { position: absolute; right: 8px; bottom: -18px; background: var(--sheet2); animation: l-stamp 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.5s both; }
-@keyframes l-stamp { from { opacity: 0; transform: rotate(-4deg) scale(1.5); } to { transform: rotate(-4deg) scale(1); } }
-
-/* The six steps under the scene, the one playing marked. */
-.l-scene figcaption { align-self: end; }
-.l-rail { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; }
-.l-rail li { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--band); color: var(--band-soft); font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; transition: color 0.3s, background-color 0.3s; }
-.l-rail .l-n { font: 700 11px var(--mono); }
-.l-rail .l-done { color: var(--band-ink); }
-.l-rail .l-on { background: var(--ink); color: var(--on-ink); }
-
-/* Below the header: how to start, on a sheet. */
+/* How to start, below the story. */
 .l-below { flex: 1; display: flex; justify-content: center; padding: 48px 16px 56px; }
 .l-start { width: min(720px, 100%); box-sizing: border-box; background: var(--sheet); padding: 24px 24px 22px; display: flex; flex-direction: column; gap: 12px; }
-.l-start h2 { font-size: 22px; font-weight: 800; }
-.l-start p { color: var(--soft); }
+.l-start h2 { margin: 0; font-size: 22px; font-weight: 800; }
+.l-start p { margin: 0; color: var(--soft); }
 .l-setup { display: flex; align-items: stretch; gap: 10px; }
 /* An input reads as an input: a field with a quiet frame. */
 .l-field {
@@ -103,29 +87,12 @@ body:has(.l-page) { background: var(--page); }
 .l-field:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; border-radius: 0; }
 .l-copy { width: 48px; min-height: 44px; padding: 0; display: grid; place-items: center; }
 .l-copy .over { display: grid; place-items: center; }
-.l-or { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
-.l-or .bp-btn { color: var(--ink); }
 
 .l-foot { margin: 0 16px 16px; }
 .l-foot a { text-decoration: none; }
 .l-foot a:hover { text-decoration: underline; }
 
-/* A phone: the board on top of what the agent does, the rail in two rows. */
-@media (max-width: 760px) {
-  .l-stage { gap: 20px; padding: 20px 16px 28px; justify-content: flex-start; }
-  .l-title { padding: 10px 14px; }
-  .l-scene { --scene-h: 600px; grid-template-rows: minmax(0, 1fr) 70px; }
-  .l-window-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .l-board { padding: 10px 10px 4px; gap: 4px; }
-  .l-agent { padding: 6px 10px; }
-  .l-detail { padding: 10px; }
-  .l-panel { inset: 10px; }
-  .l-rail { grid-template-columns: repeat(3, 1fr); }
-  .l-rail li { padding: 6px 8px; font-size: 12px; }
-  .l-foot { grid-template-columns: 1fr 1fr; }
-}
-
-/* Without motion the scene holds on one step and nothing arrives. */
 @media (prefers-reduced-motion: reduce) {
-  .l-page *, .l-page *::before, .l-page *::after { animation: none !important; transition: none !important; }
+  .l-head { will-change: auto; }
+  .l-scale li { transition: none; }
 }

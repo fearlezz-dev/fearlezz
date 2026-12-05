@@ -67,12 +67,17 @@ export function Button(props: Props) {
 }
 
 /** A link drawn as a button, for an action that leads to another page, such as signing in. */
-export function LinkButton(props: JSX.AnchorHTMLAttributes<HTMLAnchorElement> & { kind: ButtonKind; seed?: string | undefined }) {
-  const [own, rest] = splitProps(props, ["kind", "seed", "children", "class"]);
+export function LinkButton(props: JSX.AnchorHTMLAttributes<HTMLAnchorElement> & { kind: ButtonKind; keyHint?: string | undefined; seed?: string | undefined }) {
+  const [own, rest] = splitProps(props, ["kind", "keyHint", "seed", "children", "class"]);
   return (
     <a {...rest} class={["bp-btn", `bp-btn-${own.kind}`, own.class ?? ""].join(" ").trim()}>
       <Sketch seed={own.seed} draw={(size, r) => drawn(own.kind, false, size, r)} />
-      <span class="over">{own.children}</span>
+      <span class="over">
+        {own.children}
+        <Show when={own.keyHint}>
+          <kbd>{own.keyHint}</kbd>
+        </Show>
+      </span>
     </a>
   );
 }

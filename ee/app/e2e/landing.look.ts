@@ -1,84 +1,151 @@
-// The landing page's scene and a share link's read only page: the scene keeps one size through
-// its six steps and holds on "needs you" without motion; a share shows the work page with no
-// way to judge or note, and says once how to review.
+// The landing page's story and a share link's read only page. The story is one sheet that
+// becomes each frame of one agent's change as the window scrolls: one headline at a time, every
+// motion tied to the scroll and done in the first 80% of its frame, the page snapping onto a
+// frame near it, J and K (or the arrows) jumping between frames, and each frame whole without
+// motion. A share shows the work page with no way to judge or note, and says once how to review.
 
 import { type Page, expect, test } from "@playwright/test";
-import { STEPS, STEP_MS, STILL } from "../src/scene";
-import { NOW, serve, settled, show } from "./host";
+import { FRAMES, MOTION, restOf } from "../src/scene";
+import { show } from "./host";
 import { HOME_STATES, SHARE_PATH, WORK } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 const LANDING = HOME_STATES["signed-out"]!;
-const SCENE = "[data-scene]";
+const STORY = "[data-story]";
+const SHEET = "[data-sheet]";
+const SIGN_IN = "/login?next=%2F";
 
-/** Opens the landing page with the scene on a clock only the test moves, so a still waiting for
- * the page to hold still never lets a step pass. */
-async function playing(page: Page) {
-  await page.clock.install({ time: NOW * 1000 });
-  await page.clock.pauseAt(NOW * 1000 + 1000);
-  await serve(page, LANDING);
-  await page.goto("/");
-  await settled(page, false);
+/** Scrolls the window to about `p` frames into the story and waits for the page to draw it. With
+ * `snap` off the page holds there, as a person's finger would, instead of being nudged onto the
+ * nearest frame. It stops on a multiple of 8 points, a whole number of pixels on a phone's 2.625
+ * pixels a point, so the same drawing gives the same pixels wherever the window stands. */
+async function scrollTo(page: Page, p: number, snap = false) {
+  await page.evaluate(
+    ([p, snap]) => {
+      document.documentElement.style.scrollSnapType = snap ? "" : "none";
+      const story = document.querySelector<HTMLElement>("[data-story]")!;
+      const h = story.querySelector<HTMLElement>("[data-stage]")!.offsetHeight;
+      window.scrollTo({ top: Math.round((story.offsetTop + (p as number) * h) / 8) * 8, behavior: "instant" });
+    },
+    [p, snap] as const,
+  );
+  await drawn(page);
 }
+
+/** Waits two frames, so a scroll's drawing is on the screen. */
+const drawn = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+/** Where the window would stand at `p` frames into the story. */
+const topOf = (page: Page, p: number) =>
+  page.evaluate((p) => {
+    const story = document.querySelector<HTMLElement>("[data-story]")!;
+    return story.offsetTop + p * story.querySelector<HTMLElement>("[data-stage]")!.offsetHeight;
+  }, p);
+
+/** The headlines a person can read right now. */
+const readable = (page: Page) =>
+  page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-headline]")].filter((h) => Number(getComputedStyle(h).opacity) > 0.5).map((h) => h.querySelector("h1, h2")?.textContent ?? ""));
+
+const sheet = (page: Page) => page.locator(SHEET).screenshot({ animations: "disabled" });
 
 test.describe("with motion", () => {
   test.use({ reducedMotion: "no-preference" });
 
-  test("the scene keeps its size through all six steps", async ({ page }) => {
-    await playing(page);
+  test("the story scrolls the window, one headline at a time, frame by frame", async ({ page }) => {
+    await show(page, "/", LANDING);
     const seen: string[] = [];
-    const boxes: string[] = [];
-    const heights: number[] = [];
-    for (const _ of STEPS) {
-      seen.push((await page.locator(SCENE).getAttribute("data-step")) ?? "");
-      const box = await page.locator(SCENE).boundingBox();
-      boxes.push(JSON.stringify(box));
-      heights.push(await page.evaluate(() => document.documentElement.scrollHeight));
-      // What the step shows fits its place: the scene cuts nothing off. Pencil drawings cross
-      // their element's edges on purpose, so only the words and boxes count.
-      const cut = await page.evaluate(() =>
-        [...document.querySelectorAll(".l-board, .l-panel .bp-card, .l-rail li")]
-          .filter((e) => {
-            const box = e.getBoundingClientRect();
-            return [...e.children]
-              .filter((c) => c.tagName.toLowerCase() !== "svg")
-              .some((c) => {
-                const r = c.getBoundingClientRect();
-                return r.bottom > box.bottom + 1 || r.right > box.right + 1;
-              });
-          })
-          .map((e) => e.className),
-      );
-      expect(cut).toEqual([]);
-      await page.clock.runFor(STEP_MS);
+    for (const [i, frame] of FRAMES.entries()) {
+      await scrollTo(page, restOf(i));
+      await expect(page.locator(STORY)).toHaveAttribute("data-frame", frame);
+      seen.push(...(await readable(page)));
+      // The window itself scrolls; nothing inside the page holds its own scroll.
+      expect(Math.abs((await page.evaluate(() => window.scrollY)) - (await topOf(page, restOf(i))))).toBeLessThan(5);
     }
-    expect(seen).toEqual([...STEPS]);
-    expect(new Set(boxes).size).toBe(1);
-    expect(new Set(heights).size).toBe(1);
-    // After its last step it starts over.
-    await expect(page.locator(SCENE)).toHaveAttribute("data-step", STEPS[0]);
+    expect(seen).toHaveLength(FRAMES.length);
+    expect(new Set(seen).size).toBe(FRAMES.length);
   });
 
-  test("landing: each step of the scene", async ({ page }) => {
-    await playing(page);
-    for (const [i, step] of STEPS.entries()) {
-      await expect(page.locator(SCENE)).toHaveAttribute("data-step", step);
-      for (const theme of THEMES) {
-        await page.emulateMedia({ colorScheme: theme });
-        await expect(page.locator(SCENE)).toHaveScreenshot(["landing", `step-${i + 1}-${step}`, `${theme}.png`]);
-      }
-      await page.clock.runFor(STEP_MS);
+  test("each frame's motion is done by 80% of its scroll, forwards and back", async ({ page }) => {
+    await show(page, "/", LANDING);
+    expect(MOTION).toBe(0.8);
+    for (const i of FRAMES.keys()) {
+      await scrollTo(page, i + 0.02);
+      const start = await sheet(page);
+      await scrollTo(page, i + MOTION);
+      const done = await sheet(page);
+      await scrollTo(page, i + 0.86);
+      expect((await sheet(page)).equals(done)).toBe(true);
+      // Something moved on the way, except on the first frame, which starts whole.
+      if (i > 0) expect(start.equals(done)).toBe(false);
+      // Back again, the drawing comes back the same way.
+      await scrollTo(page, i + 0.02);
+      expect((await sheet(page)).equals(start)).toBe(true);
     }
+  });
+
+  test("near a frame the page snaps onto it", async ({ page }) => {
+    await show(page, "/", LANDING);
+    await scrollTo(page, restOf(2) - 0.08, true);
+    const rest = await topOf(page, restOf(2));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(rest, -1);
   });
 });
 
-test("without motion the scene holds on needs you", async ({ page }) => {
-  await page.clock.install();
+test("without motion each frame shows whole, and the page still snaps onto it", async ({ page }) => {
   await show(page, "/", LANDING);
-  await expect(page.locator(SCENE)).toHaveAttribute("data-step", STILL);
-  await page.clock.runFor(STEP_MS * STEPS.length * 2);
-  await expect(page.locator(SCENE)).toHaveAttribute("data-step", STILL);
-  expect(STILL).toBe("needs");
+  for (const i of FRAMES.keys()) {
+    await scrollTo(page, Math.max(0, i - 0.05));
+    const early = await sheet(page);
+    await scrollTo(page, restOf(i));
+    expect((await sheet(page)).equals(early)).toBe(true);
+    await expect(page.locator(STORY)).toHaveAttribute("data-frame", FRAMES[i]!);
+  }
+  await scrollTo(page, restOf(3) - 0.08, true);
+  const rest = await topOf(page, restOf(3));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(rest, -1);
+});
+
+test("J and K, or the arrows, jump between frames", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const frame = page.locator(STORY);
+  await expect(frame).toHaveAttribute("data-frame", FRAMES[0]);
+  for (const [key, to] of [["j", 1], ["ArrowDown", 2], ["j", 3], ["k", 2], ["ArrowUp", 1], ["k", 0]] as const) {
+    await page.keyboard.press(key);
+    await expect(frame).toHaveAttribute("data-frame", FRAMES[to]!);
+    await expect.poll(async () => Math.round(await page.evaluate(() => window.scrollY))).toBe(Math.round(await topOf(page, restOf(to))));
+  }
+});
+
+test("the sheet's words stay readable on a phone", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const smallest = await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
+    const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    return Math.min(...[...svg.querySelectorAll("text")].map((t) => Number.parseFloat(getComputedStyle(t).fontSize) * scale));
+  });
+  expect(smallest).toBeGreaterThanOrEqual(11);
+});
+
+test("the last frame signs in with GitHub on G, and leads to adding Fearlezz to a repository", async ({ page }) => {
+  await page.route("**/login**", (route) => route.fulfill({ body: "signing in" }));
+  await show(page, "/", LANDING);
+  await scrollTo(page, restOf(FRAMES.length - 1));
+  const last = page.locator("[data-headline]").last();
+  await expect(last.locator("a[data-sign-in]")).toHaveAttribute("href", SIGN_IN);
+  await expect(last.locator("a[data-add-repository]")).toHaveAttribute("href", "https://github.com/fearlezz-dev/fearlezz/blob/main/SETUP.md");
+  await page.keyboard.press("g");
+  await expect(page).toHaveURL((url) => url.pathname === "/login");
+});
+
+test("landing: each frame", async ({ page }) => {
+  await show(page, "/", LANDING);
+  for (const [i, frame] of FRAMES.entries()) {
+    await scrollTo(page, restOf(i));
+    for (const theme of THEMES) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page).toHaveScreenshot(["landing", `frame-${i + 1}-${frame}`, `${theme}.png`]);
+    }
+  }
 });
 
 test("the landing offers the setup line to copy and a sign in", async ({ page }) => {
