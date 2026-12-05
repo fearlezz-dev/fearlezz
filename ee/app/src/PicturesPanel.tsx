@@ -1071,11 +1071,9 @@ function RestList(props: {
             {props.quiet.length} {props.quiet.length === 1 ? "screen" : "screens"} unchanged
           </BreakLine>
         </button>
-        <Show when={props.quietOpen}>
-          <ol class="rv-list rv-sheets">
-            <For each={props.quiet}>{screen}</For>
-          </ol>
-        </Show>
+        <ol class="rv-list rv-sheets" hidden={!props.quietOpen}>
+          <For each={props.quiet}>{screen}</For>
+        </ol>
       </Show>
     </>
   );

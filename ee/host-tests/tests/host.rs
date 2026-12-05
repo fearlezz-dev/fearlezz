@@ -2182,7 +2182,7 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
     browser.wait_for(&loaded("img", "after"));
     // Its outline of where it differs sits on the picture.
     assert_eq!(
-        browser.eval("document.querySelectorAll('[data-stage] .mark').length > 0"),
+        browser.eval("document.querySelectorAll('[data-stage] .bp-change').length > 0"),
         json!(true)
     );
     // A new picture has only its after.

@@ -32,6 +32,20 @@ test("the sheet index keeps each screen to one row, so 500 pictures stay short",
   expect(new Set(cells).size, "its cells on one line").toBe(1);
 });
 
+test("screens with nothing to look at fold behind a break line, still in the index", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  await page.keyboard.press("Tab");
+  await openIndex(page);
+  const fold = page.locator("[data-fold-quiet]");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  const all = page.locator("[data-sidebar] [data-picture]");
+  const shown = () => all.evaluateAll((cells) => cells.filter((c) => c.checkVisibility()).length);
+  const folded = (await all.count()) - (await shown());
+  expect(folded, "folded pictures stay in the index, hidden").toBeGreaterThan(0);
+  await fold.click();
+  await expect.poll(shown).toBe(await all.count());
+});
+
 test("before and after are revisions A and B, each with its own title strip", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await expect(stage(page).locator("figcaption [data-rev]")).toHaveText(["A", "B"]);
