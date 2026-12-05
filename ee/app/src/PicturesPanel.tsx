@@ -26,7 +26,7 @@ import {
 } from "./pictures";
 import { type Draft, type Elsewhere, type Shown as Noted, editNote, elsewhere, fromWhere, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
 import type { Note, PictureChange, Run, Snapshot } from "./proof";
-import { type Looker, canSay, carried, changedSince, covered, localBy, maySignIn, onlyViews, signIn, signedIn, standingOf, toLookAt, unstableOf, verdict as say, verdictOf, withdraw } from "./review";
+import { type Looker, canSay, carried, changedSince, covered, localBy, maySignIn, signIn, signedIn, standingOf, toLookAt, unstableOf, verdict as say, verdictOf, withdraw } from "./review";
 import { type Against, MODES, type Mode, type Noting, Stage, stepSpeed } from "./Stage";
 import { opensOn, stripOf, worthShowing } from "./runs";
 import { Strip, dotName } from "./Strip";
@@ -912,11 +912,6 @@ function ReviewBar(props: {
       <div class="decide">
         <Switch>
           <Match when={never()}>{(why) => <p class="hint" title={why()[1]}>{why()[0]}</p>}</Match>
-          <Match when={onlyViews(props.viewer)}>
-            <p class="hint" title="Verdicts are given on the work's own page">
-              Only views
-            </p>
-          </Match>
           <Match when={canSay(props.viewer)}>
             <button
               type="button"

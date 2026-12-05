@@ -230,16 +230,17 @@ Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository
 work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
 overview page; `fearlezz --all` prints text.
 
-**The home page** is the same app for anyone. Signed out it is the landing page: what Fearlezz
-does, played as a change proved and reviewed on a loop (its end without motion), then the host's
-own proof, live, from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the
-repository `SHOWCASE_REPOSITORY` names, whose newest showcase pictures of the host's pages it
-shows from the files origin, and its `health::Health` when anyone may read it (else `null`),
-cached five minutes. Between them, small loops show each part (checks running and reused, red
-before green, a screen wiped from main to the change, a note drawn and answered), each playing
-only while on the screen and holding its end without motion; the four rules of what counts as
-proof each sit beside what the CLI prints when a change breaks one. The host's own health is one
-panel (`Pulse.tsx`). Owners'
+**The home page** is the same app for anyone. Signed out it is the landing page, on the drawing:
+one sheet in the middle of the window becomes each step of one agent's change as the page
+scrolls (the board of agents; S asks one and it answers under its row; its proof; its pictures;
+it needs you; signed off and merged; then the sign in), under one big headline at a time that
+stays put (`ee/app/src/scene.ts`). Every motion is tied to the scroll position, done in the first
+80% of its step, and the page snaps onto a step near it; J and K, or the arrows, jump between
+steps. Without motion each step shows whole. Below the story only how to start (the setup line
+in a field, with a button that copies it). Its foot says how the host's own newest proof stands,
+from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
+`SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
+cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'
 avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
 `img-src` allows. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: the open
@@ -552,8 +553,9 @@ request once it has one), not a run, so it follows new runs.
   token gets a bare `404` that names no repository.
 - **Only that work.** The link skips the repository's access check for its work's page, live
   connection and run grants alone. Everything else still needs what it needed before.
-- **It only views.** Through a link the page says so, offers no verdict, note, resolve, accept
-  or share, and asks no one to sign in, even a signed in writer. Every write still takes a
+- **It only views.** Through a link the page says once "You can look, not review", with a sign in
+  to review that leads to the work's own page, and offers no verdict, note, resolve, accept or
+  share; it never asks the host who looks, so a signed in writer sees the same. Every write still takes a
   browser session (Review above), so the link gives none; as a bearer it is refused like any
   other.
 - **The files** come from the files origin under the same one hour grant of one run as any

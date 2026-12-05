@@ -4,6 +4,7 @@
   cursor: pointer; outline: none; transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .bp-btn:focus-visible { outline: none; }
+a.bp-btn { display: inline-flex; align-items: center; text-decoration: none; }
 /* Pressed: it shrinks quickly and eases back slowly, so a quick click never blinks. */
 .bp-btn:active:not(:disabled), .bp-btn.is-press { transform: scale(0.95); transition: transform 0.07s ease-in; }
 .bp-btn kbd { display: inline; min-width: 0; height: auto; margin-left: 8px; padding: 0; border: 0; border-radius: 0; font: 700 11px var(--mono); color: var(--soft); }
