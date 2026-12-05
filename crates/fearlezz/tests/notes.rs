@@ -375,6 +375,34 @@ fn notes_saves_each_notes_pictures_with_its_region_drawn() {
 }
 
 #[test]
+fn a_note_on_a_change_counts_on_each_of_its_pictures_and_says_how_many_it_covers() {
+    let host = FakeHost::start();
+    let mut said = feedback(&host);
+    said["notes"][0]["note"]["also"] = json!(["menu.png"]);
+    host.state.lock().unwrap().feedback = Some(said);
+    let made = tempfile::tempdir().unwrap();
+    pictures(&host, made.path());
+    let repo = repo(&host.url);
+    let config = signed_in(&host.url);
+    let out = fz(&repo, config.path(), &[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let menu = out
+        .lines()
+        .into_iter()
+        .find(|l| l.contains("menu.png"))
+        .unwrap_or_default();
+    assert!(menu.contains("1 open note"), "{}", out.stdout);
+    let out = fz(&repo, config.path(), &["--notes"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("card.png and 1 more showing the same change"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
 fn notes_saves_a_noted_text_as_it_is() {
     let host = FakeHost::start();
     let mut said = feedback(&host);

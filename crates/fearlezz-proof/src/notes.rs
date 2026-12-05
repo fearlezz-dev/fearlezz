@@ -5,7 +5,9 @@
 //! person resolves it.
 //!
 //! A note is on a picture by check and name, so it is the same picture across runs, and was
-//! made on one CI run, whose pictures it describes.
+//! made on one CI run, whose pictures it describes. A note on a change (pictures of one check
+//! that show the same change, judged as one) is on each of them, through `also`: one note, not
+//! one per picture.
 
 use serde::{Deserialize, Serialize};
 
@@ -113,12 +115,29 @@ pub struct Note {
     /// first of them, so a group's notes share one link and an edit can reach them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The other pictures of its check it is on, when it was made on a change that they show
+    /// too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
+    /// page chooses them (the pictures whose `media::same_change` keys match); the host only checks
+    /// the run has each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 impl Note {
     /// Whether it still asks for a change.
     pub fn is_open(&self) -> bool {
         self.state == NoteState::Open
+    }
+
+    /// Whether it is on picture `picture` of check `check`: the picture it was made on, or
+    /// another that shows the same change.
+    pub fn on(&self, check: &str, picture: &str) -> bool {
+        self.check == check && self.pictures().any(|p| p == picture)
+    }
+
+    /// Every picture of its check it is on, the one it was made on first.
+    pub fn pictures(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.picture.as_str()).chain(self.also.iter().map(String::as_str))
     }
 }
 
@@ -141,6 +160,9 @@ pub struct Ask {
     /// The note it is made from, to keep them linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The other pictures of the check that show the same change, which it is on too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 /// What a person sends to change a note's words: on that note alone, or with `linked` on every

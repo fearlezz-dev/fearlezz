@@ -31,6 +31,8 @@ export const REPOSITORY = "seamlezz/fearlezz";
 const HEAD = "8f3c2a1d9e7b4c6a5f0e1d2c3b4a59687f6e5d4c";
 const OLD_HEAD = "2b7e91c04d8a3f6e5c1b0a9d8e7f6c5b4a392817";
 export const WORK_PATH = `/${REPOSITORY}/pull/61`;
+/** The work page with its pictures under review. */
+export const REVIEW_PATH = `${WORK_PATH}#review`;
 export const SHARE_PATH = "/-/share/k3x9q2";
 export const REPOSITORY_PATH = `/${REPOSITORY}`;
 
@@ -130,6 +132,13 @@ function changedStill(name: string, at: string): Picture {
   };
 }
 
+/** A changed still whose comparison keyed its change: the parts `keys`, at the still's boxes. */
+function keyedStill(name: string, at: string, keys: string[]): Picture {
+  const still = changedStill(name, at);
+  const boxes = still.comparison!.moments.map((m) => m.box);
+  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })) } };
+}
+
 const same = (name: string, file: string): Picture => ({ name, kind: "still", change: "same", summary: "The same as before.", before: file, after: file, comparison: null });
 
 const LOOK: Look = {
@@ -168,6 +177,24 @@ const LOOK: Look = {
     same("security/desktop/dark.png", "looks/security/dark.svg"),
   ],
 };
+
+// The same look with its changes keyed, as a CLI that keys them writes it: the new accent and
+// banner on three light pictures, the same in dark on two, and settings changed on its own.
+const LIGHT = ["4fe4fe", "46e4fe"];
+const DARK = ["1f246e", "1f2fe4"];
+const CHANGES_LOOK: Look = {
+  ...LOOK,
+  items: [
+    keyedStill("profile/desktop/light.png", "profile/light", LIGHT),
+    keyedStill("profile/desktop/dark.png", "profile/dark", DARK),
+    keyedStill("profile/mobile/light.png", "profile/light", LIGHT),
+    keyedStill("profile/mobile/dark.png", "profile/dark", DARK),
+    keyedStill("team/desktop/light.png", "profile/light", LIGHT),
+    keyedStill("settings/desktop/light.png", "profile/light", ["4f4fe4"]),
+    ...LOOK.items.filter((p) => p.change === "gone" || p.change === "same"),
+  ],
+};
+const CHANGES_KEYS = Object.fromEntries(CHANGES_LOOK.items.map((p, i) => [p.name, `changes-key-${i}`]));
 
 // The same check when it failed on the base commit: no before, so every picture is new.
 const FIRST_LOOK: Look = {
@@ -271,6 +298,47 @@ const WEAKENED: Weakening[] = [
 const earlierRun = run("r0", OLD_HEAD, "done", allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }), ci("linux", 1188), NOW - 5400);
 
 /** The work page's states, by name: the still's screen is `work/<name>`. */
+/** The look whose changes are keyed, with `right` already said to look right. */
+function changesWorld(right: string[] = []): World {
+  const rightOn = (name: string): PictureVerdict => ({ check: "ee-page-look", picture: name, key: CHANGES_KEYS[name]!, by: "mara", at: NOW - 120, run: "r2", head: HEAD });
+  return {
+    viewer: WRITER,
+    files: FILES,
+    live: live(
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look: CHANGES_LOOK, keys: CHANGES_KEYS } : c)))], {
+        review: review("waits", `${7 - right.length} pictures wait for your look at 8f3c2a1`, {
+          pictures: CHANGES_LOOK.items
+            .filter((p) => p.change !== "same")
+            .map((p) => ({ check: "ee-page-look", name: p.name, key: CHANGES_KEYS[p.name]!, standing: right.includes(p.name) ? "looks_right" : "waits" })),
+        }),
+        verdicts: right.map(rightOn),
+      }),
+    ),
+  };
+}
+
+/** A long review: 125 screens, each in two viewports and two themes, so 500 changed pictures
+ * none of which a change groups. */
+export const MANY: World = (() => {
+  const items: Picture[] = [];
+  for (let n = 1; n <= 125; n++)
+    for (const viewport of ["desktop", "mobile"])
+      for (const theme of ["light", "dark"]) items.push(changedStill(`screen-${String(n).padStart(3, "0")}/${viewport}/${theme}.png`, `profile/${theme}`));
+  const keys = Object.fromEntries(items.map((p, i) => [p.name, `many-key-${i}`]));
+  const look: Look = { ...LOOK, items };
+  return {
+    viewer: WRITER,
+    files: FILES,
+    live: live(
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look, keys } : c)))], {
+        review: review("waits", "500 pictures wait for your look at 8f3c2a1", {
+          pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" as const })),
+        }),
+      }),
+    ),
+  };
+})();
+
 export const WORK: Record<string, { path?: string; world: World }> = {
   connecting: { world: {} },
   gone: { world: { gone: "This work is not here." } },
@@ -430,6 +498,11 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       ),
     },
   },
+  // A look whose changes are keyed: two changes many pictures show, reviewed first, then the
+  // rest one by one.
+  changes: { world: changesWorld() },
+  // The same, with one picture of the first change said to look right in an earlier visit.
+  "changes-begun": { world: changesWorld(["profile/desktop/light.png"]) },
   // Pushed again after a review: the profile changed since mara said its dark theme looks right
   // and since the note on its light theme, so both say to look again.
   "look-again": {

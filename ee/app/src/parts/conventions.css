@@ -60,4 +60,4 @@
 .bp-check input:focus-visible + .bp-check-box .focus { opacity: 1; }
 
 /* Change mark on a picture. */
-.bp-change { position: absolute; pointer-events: none; }
+.bp-change { position: absolute; pointer-events: none; color: var(--pen); }

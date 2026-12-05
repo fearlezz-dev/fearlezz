@@ -9,7 +9,7 @@ use fearlezz_proof::look::{Change, Item, Look};
 use fearlezz_proof::media::{Comparison, Mark, Marks, Pair, Verdict as Likeness};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{
-    self, Accept, Actions, ActionsJob, Attempt, LegJob, Missing, State, Verdict,
+    self, Accept, Actions, ActionsJob, Attempt, LegJob, Missing, Standing, State, Verdict,
 };
 use fearlezz_proof::{Check, Proof, Ran};
 
@@ -563,7 +563,47 @@ fn note(picture: &str, words: &str, state: NoteState) -> Note {
         state,
         resolved_by: None,
         link: None,
+        also: Vec::new(),
     }
+}
+
+#[test]
+fn a_note_on_a_change_makes_every_picture_of_it_need_change_and_is_listed_once() {
+    let runs = [run(
+        "r1",
+        "aaa1234",
+        RunState::Done,
+        &[
+            still("card.png", Change::Changed),
+            still("card-dark.png", Change::Changed),
+            still("menu.png", Change::Changed),
+        ],
+    )];
+    let mut on_change = note("card.png", "the accent is too loud", NoteState::Open);
+    on_change.also = vec!["card-dark.png".into()];
+    let review = review::review(
+        "aaa1234",
+        &runs,
+        &Actions::default(),
+        &[],
+        &[on_change],
+        None,
+    );
+    let needs: Vec<&str> = review
+        .standing(Standing::NeedsChange)
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(needs, ["card.png", "card-dark.png"]);
+    assert_eq!(review.notes.len(), 1, "one note, not one per picture");
+    assert_eq!(
+        review.noted(),
+        [("screens", "card.png"), ("screens", "card-dark.png")]
+    );
+    let summary = review.summary();
+    assert!(
+        summary.contains("`screens` card.png and 1 more showing the same change, after"),
+        "{summary}"
+    );
 }
 
 #[test]

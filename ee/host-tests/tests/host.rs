@@ -556,6 +556,10 @@ fn main() {
             notes::looks_right_resolves_the_pictures_open_notes,
         ),
         (
+            "a_note_on_a_change_is_one_note_on_each_of_its_pictures",
+            notes::a_note_on_a_change_is_one_note_on_each_of_its_pictures,
+        ),
+        (
             "a_note_takes_back_the_looks_right_on_its_picture",
             notes::a_note_takes_back_the_looks_right_on_its_picture,
         ),
@@ -2145,7 +2149,10 @@ fn page_with_pictures(branch: &str) -> browser::Browser {
     let run = job.open(&["screens"]);
     run_with_pictures(&job, &run.id);
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}/owner/repo/work/{branch}", world().worker.url));
+    browser.open(&format!(
+        "{}/owner/repo/work/{branch}#review",
+        world().worker.url
+    ));
     browser.wait_for("!!document.querySelector('[data-stage]')");
     browser
 }
@@ -2175,8 +2182,9 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
     browser.wait_for(&loaded("img", "after"));
     // Its outline of where it differs sits on the picture.
     assert_eq!(
-        browser.eval("document.querySelectorAll('[data-stage] .mark').length > 0"),
-        json!(true)
+        browser.eval("document.querySelectorAll('[data-stage] .bp-change').length > 0"),
+        json!(true),
+        "where it differs, outlined"
     );
     // A new picture has only its after.
     browser
@@ -2186,19 +2194,17 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
         browser.eval(r#"document.querySelectorAll('[data-stage] [data-side="before"]').length"#),
         json!(0)
     );
-    // The counts say what there is, and one filters to its kind.
+    // The work page counts what there is.
     assert_eq!(
-        browser.eval(r#"document.querySelector('[data-filter="changed"] b').textContent"#),
-        json!("4")
+        browser.eval(r#"document.querySelector('[data-count="changed"] b').textContent"#),
+        json!("4"),
+        "changed pictures counted"
     );
-    browser.eval(r#"document.querySelector('[data-filter="new"]').click()"#);
-    browser.wait_for("document.querySelectorAll('[data-picture]').length === 1");
-    // What stayed the same is there, folded.
-    browser.eval(r#"document.querySelector('[data-filter="new"]').click()"#);
-    browser.wait_for(r#"!!document.querySelector('[data-group-key="same"]')"#);
+    // What has nothing to look at is in the review too, folded.
     assert_eq!(
-        browser.eval(r#"document.querySelector('[data-group-key="same"]').open"#),
-        json!(false)
+        browser.eval("document.querySelector('[data-sidebar] [data-fold-quiet]').ariaExpanded"),
+        json!("false"),
+        "nothing to look at, folded"
     );
 }
 
@@ -2267,17 +2273,18 @@ fn a_flaky_picture_is_shown_and_marked() {
         browser.eval(&format!("{flaky}.dataset.flaky")),
         json!("true")
     );
-    // After the other changed pictures.
+    // After the changed pictures to look at, with those folded apart.
     assert_eq!(
         browser.eval(
-            r#"[...document.querySelectorAll('[data-group-key="changed"] [data-picture]')].map(b => b.dataset.picture)"#
+            r#"[...document.querySelectorAll('[data-sidebar] [data-picture][data-change="changed"]')].map(b => b.dataset.picture)"#
         ),
         json!([
             "screens/card/light.png",
             "screens/card/dark.png",
             "screens/checkout.webm",
             "screens/menu/light.png"
-        ])
+        ]),
+        "the changed pictures in the sidebar"
     );
     browser.eval(&format!("{flaky}.click()"));
     browser.wait_for(r#"document.querySelector('[data-stage]').dataset.flaky === "true""#);
@@ -2311,7 +2318,7 @@ fn the_page_shows_a_changed_text_as_its_diff() {
     }
     let mut browser = browser::Browser::start();
     browser.open(&format!(
-        "{}/owner/repo/work/feat/texts",
+        "{}/owner/repo/work/feat/texts#review",
         world().worker.url
     ));
     browser.wait_for("!!document.querySelector('[data-stage] [data-diff]')");
@@ -2325,17 +2332,11 @@ fn the_page_shows_a_changed_text_as_its_diff() {
         json!(["-color: red"]),
         "the removed line"
     );
-    // A text has no picture modes, and its card in the sheet says it is a text.
+    // A text has no picture modes.
     assert_eq!(
         browser.eval("document.querySelectorAll('[data-stage] button[data-mode]').length"),
         json!(0),
         "no picture modes"
-    );
-    assert_eq!(
-        browser
-            .eval(r#"!!document.querySelector('[data-picture="render/app"] [data-text-thumb]')"#),
-        json!(true),
-        "a text card in the sheet"
     );
 }
 
@@ -2344,7 +2345,7 @@ fn a_look_that_arrives_shows_without_a_reload() {
     let run = job.open(&["fmt", "screens"]);
     let mut browser = browser::Browser::start();
     browser.open(&format!(
-        "{}/owner/repo/work/feat/arrives",
+        "{}/owner/repo/work/feat/arrives#review",
         world().worker.url
     ));
     browser.wait_for(&shows("screens", "planned"));
@@ -2364,7 +2365,7 @@ fn a_look_shows_only_once_its_pictures_have_arrived() {
     // one is in, a page could only show them broken, so the look waits for them.
     let job = Job::push("owner/repo", "feat/waits");
     let run = job.open(&["screens"]);
-    let page = "/owner/repo/work/feat/waits";
+    let page = "/owner/repo/work/feat/waits#review";
     let mut browser = browser::Browser::start();
     browser.open(&format!("{}{page}", world().worker.url));
     browser.wait_for(&shows("screens", "planned"));
@@ -2429,20 +2430,13 @@ fn a_look_shows_only_once_its_pictures_have_arrived() {
 
 fn pictures_group_by_the_parts_of_their_names() {
     let mut browser = page_with_pictures("feat/groups");
-    let groups =
-        "[...document.querySelectorAll('[data-group-label]')].map(g => g.dataset.groupLabel)";
-    assert_eq!(browser.eval(groups), json!(["Changed", "New", "Unchanged"]));
-    browser.eval(r#"document.querySelector('button[data-group="theme"]').click()"#);
-    browser.wait_for(&format!(r#"{groups}[0] === "light""#));
+    // Each screen with its variants, in the tool's order; what has nothing to look at (the flaky
+    // menu) folded apart.
+    let screens = "[...document.querySelectorAll('[data-sidebar] [data-screen]')].filter(s => !s.closest('[hidden]')).map(s => s.dataset.screen)";
     assert_eq!(
-        browser.eval(groups),
-        json!(["light", "dark", "Other", "Unchanged"])
-    );
-    browser.eval(r#"document.querySelector('button[data-group="screen"]').click()"#);
-    browser.wait_for(&format!(r#"{groups}[0] === "card""#));
-    assert_eq!(
-        browser.eval(groups),
-        json!(["card", "checkout", "menu", "settings", "Unchanged"])
+        browser.eval(screens),
+        json!(["screens/card", "screens/settings", "screens/checkout"]),
+        "the screens to look at"
     );
 }
 
@@ -4796,7 +4790,7 @@ fn verdict_shows(state: &str) -> String {
 
 fn a_verdict_given_in_one_tab_shows_in_another() {
     review_with_pictures(112, "review/tabs", &json!({}));
-    let url = format!("{}/owner/review/pull/112", world().worker.url);
+    let url = format!("{}/owner/review/pull/112#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     let first = browser.open(&url);
@@ -4831,7 +4825,7 @@ fn a_verdict_given_in_one_tab_shows_in_another() {
 
 fn the_page_says_what_each_person_can_do() {
     review_with_pictures(113, "review/roles", &weakened());
-    let url = format!("{}/owner/review/pull/113", world().worker.url);
+    let url = format!("{}/owner/review/pull/113#review", world().worker.url);
     let app = world().worker.url.clone();
     // Signed out: a way to sign in.
     let mut browser = browser::Browser::start();
@@ -4982,17 +4976,20 @@ fn a_long_line_scrolls_inside_its_box() {
     }
     let mut browser = browser::Browser::start();
     browser.open(&format!(
-        "{}/owner/repo/work/feat/long-text",
+        "{}/owner/repo/work/feat/long-text#review",
         world().worker.url
     ));
     browser.wait_for("!!document.querySelector('[data-stage] [data-diff]')");
+    // The review fills the window, so the text keeps within the stage and nothing scrolls sideways.
+    let kept = "(() => {
+        const code = document.querySelector('[data-stage] [data-diff]').getBoundingClientRect();
+        const stage = document.querySelector('[data-stage]').getBoundingClientRect();
+        const page = document.documentElement;
+        return code.right <= stage.right + 0.5 && page.scrollWidth <= page.clientWidth;
+    })()";
     for (width, height, mobile) in [(1280, 900, false), (390, 844, true)] {
         browser.view(width, height, mobile, false);
-        assert_eq!(
-            browser.eval(&fits("[data-stage] [data-diff]", "[data-pictures]")),
-            fitted(),
-            "the text at {width} wide"
-        );
+        assert_eq!(browser.eval(kept), json!(true), "the text at {width} wide");
     }
 }
 
@@ -5065,7 +5062,7 @@ fn pictures() {
 
     // Review: what waits for an admin, before and after their verdict, then a reader's view.
     review_with_pictures(190, "review/shots", &weakened());
-    let url = format!("{}/owner/review/pull/190", world().worker.url);
+    let url = format!("{}/owner/review/pull/190#review", world().worker.url);
     let mut admin = browser::Browser::start();
     admin.sign_in(&world().worker.url, &sign_in("admin-code", "/"));
     admin.open(&url);

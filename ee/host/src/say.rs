@@ -85,11 +85,12 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
         run: id.to_owned(),
         head: run.head,
     };
-    // Saying it looks right settles what the picture's open notes asked: they are resolved by
-    // the same person, in the same write.
+    // Saying it looks right settles what the picture's open notes asked, a note on a change it
+    // shows too: they are resolved by the same person, in the same write.
     let open: Vec<NoteRow> = db
         .prepare(format!(
-            "SELECT {NOTE_COLUMNS} FROM notes WHERE work = ?1 AND check_id = ?2 AND picture = ?3 AND state = 'open' ORDER BY at, rowid"
+            "SELECT {NOTE_COLUMNS} FROM notes WHERE work = ?1 AND check_id = ?2 AND state = 'open' \
+             AND (picture = ?3 OR EXISTS (SELECT 1 FROM json_each(notes.also) WHERE value = ?3)) ORDER BY at, rowid"
         ))
         .bind(&[
             run.work.as_str().into(),

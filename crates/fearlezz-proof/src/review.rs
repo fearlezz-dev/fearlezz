@@ -327,8 +327,10 @@ pub fn approved(runs: &[ProvenRun], verdicts: &[Verdict], notes: &[Note]) -> App
         add(check, name, &v.key, &v.run);
     }
     for n in notes.iter().filter(|n| n.state == NoteState::Open) {
-        if let Some(key) = key_in(runs, &n.run, &n.check, &n.picture) {
-            add(&n.check, &n.picture, key, &n.run);
+        for picture in n.pictures() {
+            if let Some(key) = key_in(runs, &n.run, &n.check, picture) {
+                add(&n.check, picture, key, &n.run);
+            }
         }
     }
     approved
@@ -402,7 +404,7 @@ fn changed_since(
     };
     let notes: Vec<String> = open
         .iter()
-        .filter(|n| n.check == check && n.picture == name)
+        .filter(|n| n.on(check, name))
         .filter(|n| {
             key_in(runs, &n.run, check, name)
                 .is_some_and(|then| alike(runs, now, (then, &n.run)).is_none())
@@ -450,9 +452,7 @@ fn looked_at(
                     .map(|(v, _)| *v)
                     .max_by(|a, b| a.at.total_cmp(&b.at))
                     .cloned();
-                let noted = open
-                    .iter()
-                    .any(|n| n.check == check.id && n.picture == item.name);
+                let noted = open.iter().any(|n| n.on(&check.id, &item.name));
                 let standing = match (noted, &verdict) {
                     (true, _) => Standing::NeedsChange,
                     (false, Some(_)) => Standing::LooksRight,
@@ -773,11 +773,7 @@ pub fn review(
     // picture renamed, removed or no longer changed lapses, since nothing shows it.
     let open: Vec<&Note> = open
         .into_iter()
-        .filter(|n| {
-            pictures
-                .iter()
-                .any(|p| p.check == n.check && p.name == n.picture)
-        })
+        .filter(|n| pictures.iter().any(|p| n.on(&p.check, &p.name)))
         .collect();
     let mut weakened: Vec<Weakening> = Vec::new();
     for proof in live.iter().filter_map(|(_, proof)| proof.as_ref()) {
@@ -925,9 +921,11 @@ impl Review {
     pub fn noted(&self) -> Vec<(&str, &str)> {
         let mut noted: Vec<(&str, &str)> = Vec::new();
         for n in &self.notes {
-            let at = (n.check.as_str(), n.picture.as_str());
-            if !noted.contains(&at) {
-                noted.push(at);
+            for picture in n.pictures() {
+                let at = (n.check.as_str(), picture);
+                if !noted.contains(&at) {
+                    noted.push(at);
+                }
             }
         }
         noted
@@ -1079,8 +1077,12 @@ impl Review {
             lines.push("\nPictures that need change, by their open notes:".into());
             lines.extend(self.notes.iter().map(|n| {
                 let at = n.time.map(|t| format!(" at {t:.2} s")).unwrap_or_default();
+                let more = match n.also.len() {
+                    0 => String::new(),
+                    k => format!(" and {k} more showing the same change"),
+                };
                 format!(
-                    "- `{}` {}, {}{at}: {} ({})",
+                    "- `{}` {}{more}, {}{at}: {} ({})",
                     n.check,
                     n.picture,
                     n.side.label(),
