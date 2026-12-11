@@ -141,9 +141,11 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   position: relative; inset: auto; z-index: auto; animation: none; min-width: 0; min-height: 0;
   background: transparent; padding: 0; gap: 8px;
 }
-/* The drawing sits at the top and never stretches: the room it leaves stays below the verdict,
-   and fitting the pictures to the window never counts it as theirs. */
-.rv .table[data-full] .stage-hold, .rv .table[data-full] .stage { flex: none; }
+/* The controls sit at the bottom and the drawing is centred in the room above them. It never
+   stretches: the room is its margins, which fitting the pictures to the window never counts as
+   theirs. */
+.rv .table[data-full] .stage-hold { flex: none; margin-block: auto; }
+.rv .table[data-full] .stage { flex: none; }
 .rv .table[data-full] .stage > :last-child { margin-block: 0; }
 .rv .stage-hold { position: relative; }
 .rv .stage { gap: 8px; }

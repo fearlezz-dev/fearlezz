@@ -57,6 +57,27 @@ test("fitting the drawing to the window settles without a resize loop", async ({
   expect(loops).toEqual([]);
 });
 
+test("the controls sit at the bottom and the drawing is centred in the room above them, in every way to compare", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  for (const mode of ["1", "2", "3", "4", "5"]) {
+    await page.keyboard.press(mode);
+    await settled(page, true);
+    // Once the pictures are fitted to the window: the last control at the bottom, the room above it
+    // split evenly over and under the drawing.
+    const at = () =>
+      page.locator("[data-table]").evaluate((t) => {
+        const shown = [...t.children].filter((c) => c.checkVisibility());
+        const hold = t.querySelector(".stage-hold")!.getBoundingClientRect();
+        const next = shown[shown.findIndex((c) => c.classList.contains("stage-hold")) + 1]!.getBoundingClientRect();
+        const box = t.getBoundingClientRect();
+        const pad = Number.parseFloat(getComputedStyle(t).paddingBottom);
+        const end = box.bottom - pad - shown.at(-1)!.getBoundingClientRect().bottom;
+        return Math.abs(end) < 2 && Math.abs(hold.top - box.top - (next.top - hold.bottom)) < 10 ? "placed" : `end ${end}, ${hold.top - box.top} above, ${next.top - hold.bottom} below`;
+      });
+    await expect.poll(at, { message: `mode ${mode}` }).toBe("placed");
+  }
+});
+
 test("before and after are revisions A and B, each with its own title strip", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await expect(stage(page).locator("figcaption [data-rev]")).toHaveText(["A", "B"]);
