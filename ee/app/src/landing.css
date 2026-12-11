@@ -22,7 +22,7 @@ html.l-snapping { scroll-snap-type: y proximity; }
 /* One headline at a time, in the same place, crossfading. */
 .l-heads { position: absolute; left: 16px; right: 16px; top: 48px; text-align: center; }
 .l-head { position: absolute; left: 0; right: 0; top: 0; padding-top: 30px; will-change: opacity, transform; }
-.l-head h1, .l-head h2 { margin: 0; font-size: 40px; line-height: 1.1; font-weight: 800; letter-spacing: -0.01em; text-wrap: balance; }
+.l-head h1, .l-head h2 { margin: 0; max-width: none; font-size: 40px; line-height: 1.1; font-weight: 800; letter-spacing: -0.01em; text-wrap: balance; }
 .l-head h1 em { font-style: normal; color: var(--soft); }
 .l-head p { margin: 12px auto 0; max-width: 30ch; font-size: 19px; line-height: 1.4; color: var(--soft); }
 .l-head p kbd {
@@ -34,10 +34,17 @@ html.l-snapping { scroll-snap-type: y proximity; }
 .l-narrow .l-head { padding-top: 22px; }
 .l-narrow .l-head h1, .l-narrow .l-head h2 { font-size: 31px; }
 .l-narrow .l-head p { font-size: 16px; }
+/* A phone reads the headline from the left edge, the sheet below it. */
+.l-narrow .l-heads { text-align: left; }
+.l-narrow .l-head p { margin-left: 0; }
+.l-narrow .l-buttons { justify-content: flex-start; }
 
 /* The sheet, drawn in a box 400 by 440 and scaled to the window. */
 .l-sheet { position: absolute; margin: 0; }
 .l-sheet svg { display: block; width: 100%; height: 100%; overflow: visible; }
+/* The drawing follows the scroll alone, so nothing in it eases on its own, not even the brief
+   transition the page gives everything without motion. */
+.l-sheet svg * { transition: none !important; }
 .l-sheet text { font-family: var(--sans); }
 .l-sheet .l-m { font-family: var(--mono); }
 .l-sheet .l-b { font-weight: 700; }

@@ -21,19 +21,25 @@ const SIGN_IN = "/login?next=%2F";
  * pixels a point, so the same drawing gives the same pixels wherever the window stands. */
 async function scrollTo(page: Page, p: number, snap = false) {
   await page.evaluate(
-    ([p, snap]) => {
-      document.documentElement.style.scrollSnapType = snap ? "" : "none";
-      const story = document.querySelector<HTMLElement>("[data-story]")!;
-      const h = story.querySelector<HTMLElement>("[data-stage]")!.offsetHeight;
-      window.scrollTo({ top: Math.round((story.offsetTop + (p as number) * h) / 8) * 8, behavior: "instant" });
-    },
+    ([p, snap]) =>
+      new Promise<void>((done) => {
+        document.documentElement.style.scrollSnapType = snap ? "" : "none";
+        const story = document.querySelector<HTMLElement>("[data-story]")!;
+        const h = story.querySelector<HTMLElement>("[data-stage]")!.offsetHeight;
+        const top = Math.round((story.offsetTop + (p as number) * h) / 8) * 8;
+        // The page draws on the frame after the scroll event, so wait for the event, then two
+        // frames; a scroll that moves nothing sends no event.
+        const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => done()));
+        if (Math.round(window.scrollY) === top) {
+          drawn();
+          return;
+        }
+        window.addEventListener("scroll", drawn, { once: true });
+        window.scrollTo({ top, behavior: "instant" });
+      }),
     [p, snap] as const,
   );
-  await drawn(page);
 }
-
-/** Waits two frames, so a scroll's drawing is on the screen. */
-const drawn = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
 /** Where the window would stand at `p` frames into the story. */
 const topOf = (page: Page, p: number) =>
@@ -124,6 +130,76 @@ test("the sheet's words stay readable on a phone", async ({ page }) => {
     return Math.min(...[...svg.querySelectorAll("text")].map((t) => Number.parseFloat(getComputedStyle(t).fontSize) * scale));
   });
   expect(smallest).toBeGreaterThanOrEqual(11);
+});
+
+test("each headline is centred on a wide screen and left aligned on a phone", async ({ page, isMobile }) => {
+  await show(page, "/", LANDING);
+  for (const i of FRAMES.keys()) {
+    await scrollTo(page, restOf(i));
+    const { lefts, centre, width } = await page.evaluate((i) => {
+      const head = document.querySelectorAll<HTMLElement>("[data-headline]")[i]!;
+      const words = document.createRange();
+      words.selectNodeContents(head.querySelector("h1, h2")!);
+      const box = words.getBoundingClientRect();
+      // Where each line of the headline and its words under it starts.
+      // Each line of the headline and its words under it, as the boxes of its text: a line
+      // break or a space at a line's end has a box too narrow to read, and a key inside a line
+      // splits it into boxes, so a line starts at the leftmost box around its middle.
+      const boxes: DOMRect[] = [];
+      for (const e of head.querySelectorAll("h1, h2, p")) {
+        const text = document.createRange();
+        text.selectNodeContents(e);
+        boxes.push(...[...text.getClientRects()].filter((r) => r.width > 4));
+      }
+      const lines: { middle: number; left: number }[] = [];
+      for (const r of boxes) {
+        const middle = (r.top + r.bottom) / 2;
+        const line = lines.find((l) => Math.abs(l.middle - middle) < 10);
+        if (line) line.left = Math.min(line.left, r.left);
+        else lines.push({ middle, left: r.left });
+      }
+      const lefts = lines.map((l) => Math.round(l.left));
+      return { lefts, centre: box.left + box.width / 2, width: document.querySelector<HTMLElement>("[data-stage]")!.clientWidth };
+    }, i);
+    if (isMobile) {
+      // Every line starts at the gutter; a glyph's own side bearing may add a pixel or two.
+      for (const left of lefts) expect(left - 16, `frame ${i + 1}`).toBeGreaterThanOrEqual(0);
+      for (const left of lefts) expect(left - 16, `frame ${i + 1}`).toBeLessThan(4);
+    } else expect(Math.abs(centre - width / 2), `frame ${i + 1}`).toBeLessThan(2);
+  }
+});
+
+test("in every frame the sheet's words and marks keep clear of each other", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const crossings: Record<string, string[]> = {};
+  for (const [i, frame] of FRAMES.entries()) {
+    await scrollTo(page, restOf(i));
+    crossings[frame] = await page.evaluate(() => {
+      const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
+      // How much of an element shows: its own opacity times every group's around it.
+      // A rule is drawn faint on purpose, so only its groups count for it.
+      const shows = (el: Element) => {
+        let o = 1;
+        for (let e: Element | null = el.classList.contains("l-rule") ? el.parentElement : el; e && e !== svg; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+        return o > 0.5;
+      };
+      // A mark is one thing with its words; the rules between rows count too. The stamp is
+      // pressed over the sheet on purpose; the screen on main lies under the change's, cut away
+      // at rest.
+      const things = [
+        ...[...svg.querySelectorAll("text")].filter((t) => !t.closest("[data-mark], [data-stamp], [data-main]")),
+        ...svg.querySelectorAll("[data-mark]"),
+        ...svg.querySelectorAll(".l-rule"),
+      ].filter(shows);
+      const boxes = things.map((t) => ({ what: t.textContent || "rule", box: t.getBoundingClientRect() }));
+      const found: string[] = [];
+      for (const [k, a] of boxes.entries())
+        for (const b of boxes.slice(k + 1))
+          if (a.box.left < b.box.right - 1 && b.box.left < a.box.right - 1 && a.box.top < b.box.bottom - 1 && b.box.top < a.box.bottom - 1) found.push(`${a.what} / ${b.what}`);
+      return found;
+    });
+  }
+  expect(crossings).toEqual(Object.fromEntries(FRAMES.map((f) => [f, []])));
 });
 
 test("the last frame signs in with GitHub on G, and leads to adding Fearlezz to a repository", async ({ page }) => {

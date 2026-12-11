@@ -270,13 +270,23 @@ const CHECKS = [
   ["pictures, 12", "51s"],
 ] as const;
 
+/** The check that ran outside its usual range, and that range, written as the tolerance part
+ * writes it: under the check's name. */
+const SLOW = { at: 3, usual: "usually 2m to 2m20s" };
+
+/** Each check's baseline; the slow one is taller, for its usual range. */
+const CHECK_Y = CHECKS.map((_, i) => 86 + i * 44 + (i > SLOW.at ? 14 : 0));
+
+/** Where the rule under check `i` runs. */
+const ruleUnder = (i: number) => CHECK_Y[i]! + (i === SLOW.at ? 30 : 16);
+
 const DONE = ["6 checks passed", "fix proved, red before green", "1 change, in 12 pictures"];
 
 /** Strokes drawn once, in the order the frames use them. */
 const LINES = {
   asked: sides(20, 60, 360, 52, 6),
-  checks: CHECKS.map((_, i) => sides(348, 72 + i * 44, 17, 17, 2, 0.6)),
-  slow: sides(250, 86 + 3 * 44 - 16, 54, 22, 4, 0.7),
+  checks: CHECKS.map((_, i) => sides(348, CHECK_Y[i]! - 14, 17, 17, 2, 0.6)),
+  slow: sides(250, CHECK_Y[SLOW.at]! - 16, 54, 22, 4, 0.7),
   change: sides(38, 226, 324, 52, 7),
   done: DONE.map((_, i) => sides(28, 111 + i * 32, 17, 17, 2, 0.6)),
   needs: sides(10, 10, 380, 420, 12, 1.4),
@@ -285,22 +295,23 @@ const LINES = {
   stamp: [...sides(-150, -52, 300, 104, 10, 1.2), ...sides(-140, -42, 280, 84, 5, 1)],
 };
 
-/** A mark drawn in pencil at the right edge `right`, its words on the baseline `y`. */
-type MarkAt = { level: "quiet" | "strong"; text: string; tone?: "pen" | "ok" | undefined; right: number; y: number };
+/** A mark drawn in pencil from the left edge `left`, or else to the right edge `right`, its
+ * words on the baseline `y`. */
+type MarkAt = { level: "quiet" | "strong"; text: string; tone?: "pen" | "ok" | undefined; left?: number; right?: number; y: number };
 
 const MARKS = new Map<string, { d: string[]; fill?: string; x: number; w: number }>();
 
 function markOf(m: MarkAt) {
-  const key = `${m.level} ${m.text} ${m.right} ${m.y}`;
+  const key = `${m.level} ${m.text} ${m.left} ${m.right} ${m.y}`;
   let drawn = MARKS.get(key);
   if (!drawn) {
     if (m.level === "quiet") {
       const w = wide(m.text, 13) + 16;
-      const x = m.right - w;
+      const x = m.left ?? (m.right ?? 0) - w;
       drawn = { d: [ticks(x, m.y - 16, w, 22, 6)], x, w };
     } else {
       const w = wide(m.text, 13, true) + 20;
-      const x = m.right - w;
+      const x = m.left ?? (m.right ?? 0) - w;
       drawn = { d: sides(x, m.y - 17, w, 25, 8, 0.8), fill: blob(r, x, m.y - 17, w, 25, 1), x, w };
     }
     MARKS.set(key, drawn);
@@ -331,8 +342,8 @@ function Sheet(props: { at: () => number }) {
   );
 
   /** A group that fades in over `inWindow` and out over `outWindow`. */
-  const G = (p: { in?: Window | undefined; out?: Window | undefined; children: JSX.Element; transform?: string }) => (
-    <g style={{ opacity: seen(p.in, p.out) }} transform={p.transform}>
+  const G = (p: { in?: Window | undefined; out?: Window | undefined; children: JSX.Element; transform?: string; mark?: boolean }) => (
+    <g style={{ opacity: seen(p.in, p.out) }} transform={p.transform} data-mark={p.mark ? "" : undefined}>
       {p.children}
     </g>
   );
@@ -341,7 +352,7 @@ function Sheet(props: { at: () => number }) {
     const m = markOf(p);
     const ok = p.tone === "ok";
     return (
-      <G in={p.in} out={p.out}>
+      <G in={p.in} out={p.out} mark>
         <Show when={m.fill}>{(fill) => <path d={fill()} class={ok ? "l-fill-ok" : "l-fill-pen"} />}</Show>
         <For each={m.d}>{(d) => <path d={d} class={p.level === "quiet" ? "l-s-soft" : ok ? "l-s-ok" : "l-s-pen"} />}</For>
         <text x={m.x + (p.level === "quiet" ? 8 : 10)} y={p.y} font-size="13" class={p.level === "quiet" ? "l-t-soft" : ok ? "l-t-on-ok l-b" : "l-t-on-pen l-b"}>
@@ -489,7 +500,7 @@ function Sheet(props: { at: () => number }) {
       {/* Its proof: the checks tick in one by one, a slow step is marked, then red before green. */}
       <For each={CHECKS}>
         {([name, time], i) => {
-          const y = 86 + i() * 44;
+          const y = CHECK_Y[i()]!;
           const w: Window = [2, 0.22 + i() * 0.09, 0.34 + i() * 0.09];
           return (
             <G out={PROOF_OUT}>
@@ -500,14 +511,14 @@ function Sheet(props: { at: () => number }) {
                 <text x="300" y={y} font-size="14" text-anchor="end" class="l-t-ink l-m">
                   {time}
                 </text>
-                <line x1="28" y1={y + 16} x2="372" y2={y + 16} class="l-rule" />
+                <line x1="28" y1={ruleUnder(i())} x2="372" y2={ruleUnder(i())} class="l-rule" />
               </G>
               <Check frame={LINES.checks[i()]!} x={348} y={y - 14} in={w} />
-              <Show when={i() === 3}>
+              <Show when={i() === SLOW.at}>
                 <Drawn d={LINES.slow} cls="l-s-pen" in={[2, 0.62, 0.72]} />
                 <G in={[2, 0.66, 0.74]}>
-                  <text x="300" y={y + 20} font-size="12" text-anchor="end" class="l-t-soft">
-                    usual 2m10s
+                  <text x="28" y={y + 19} font-size="12" class="l-t-soft l-m">
+                    {SLOW.usual}
                   </text>
                 </G>
               </Show>
@@ -533,7 +544,7 @@ function Sheet(props: { at: () => number }) {
         <clipPath id={clipAfter}>
           <rect x={cut().toFixed(1)} y="60" width={Math.max(0, 376 - cut()).toFixed(1)} height="236" />
         </clipPath>
-        <g clip-path={`url(#${clipBefore})`}>
+        <g clip-path={`url(#${clipBefore})`} data-main>
           <Screen after={false} />
         </g>
         <g clip-path={`url(#${clipAfter})`}>
@@ -600,7 +611,8 @@ function Sheet(props: { at: () => number }) {
         </text>
       </G>
       <Drawn d={LINES.needs} cls="l-s-pen l-s-frame" in={[4, 0.45, 0.7]} />
-      <Mark level="strong" text="needs you" tone="pen" right={372} y={68} in={[4, 0.5, 0.6]} />
+      {/* On the title strip, at its right end where the board's rows keep their marks. */}
+      <Mark level="strong" text="needs you" tone="pen" right={372} y={33} in={[4, 0.5, 0.6]} />
       <G in={[4, 0.6, 0.72]}>
         <g transform={`translate(103 341) scale(${(1 - 0.06 * pressed()).toFixed(3)}) translate(-103 -341)`}>
           <rect x="28" y="318" width="150" height="46" class="l-fill-ink" />
@@ -622,7 +634,7 @@ function Sheet(props: { at: () => number }) {
       </G>
 
       {/* Signed off: Merge presses in, the stamp thumps down, and it is merged. */}
-      <g style={{ opacity: stamped() > 0 ? Math.min(1, stamped() * 4) : 0 }}>
+      <g style={{ opacity: stamped() > 0 ? Math.min(1, stamped() * 4) : 0 }} data-stamp>
         <g transform={`translate(200 230) rotate(-7) scale(${(stamped() > 0 ? 1.9 - 0.9 * thump(stamped()) : 1.9).toFixed(3)})`}>
           <For each={LINES.stamp}>{(d) => <path d={d} class="l-s-ok" />}</For>
           <rect x="-139" y="-41" width="278" height="82" class="l-fill-sheet l-veil" />
@@ -634,7 +646,7 @@ function Sheet(props: { at: () => number }) {
           </text>
         </g>
       </g>
-      <Mark level="strong" text="merged into main" tone="ok" right={290} y={404} in={[5, 0.5, 0.62]} />
+      <Mark level="strong" text="merged into main" tone="ok" left={28} y={404} in={[5, 0.5, 0.62]} />
     </svg>
   );
 }
