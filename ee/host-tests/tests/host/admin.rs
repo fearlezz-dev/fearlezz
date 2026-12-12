@@ -380,8 +380,7 @@ fn settings_of(cookie: &str) -> Value {
 /// The share `id` in `settings`, if listed.
 fn listed(settings: &Value, id: &str) -> Option<Value> {
     settings["shares"]
-        .as_array()
-        .unwrap()
+        .as_array()?
         .iter()
         .find(|s| s["id"] == id)
         .cloned()
