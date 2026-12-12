@@ -1,7 +1,8 @@
 // A button drawn in pencil: filled (the box filled with ink), outline (the box), or text (a word
 // whose underline draws in). Hover shades it in stroke by stroke; a press turns the shading solid
 // and shrinks it to 95%; focus is a chalk box; disabled is a dashed box. The words, and the key
-// that presses it, sit above every drawn layer.
+// that presses it, sit above every drawn layer. A link that leads somewhere is drawn the same
+// way (`LinkButton`).
 
 import { type JSX, Show, splitProps } from "solid-js";
 import { type Layer, Sketch, type Size } from "../draw/Sketch";
@@ -62,5 +63,21 @@ export function Button(props: Props) {
         </Show>
       </span>
     </button>
+  );
+}
+
+/** A link drawn as a button, for an action that leads to another page, such as signing in. */
+export function LinkButton(props: JSX.AnchorHTMLAttributes<HTMLAnchorElement> & { kind: ButtonKind; keyHint?: string | undefined; seed?: string | undefined }) {
+  const [own, rest] = splitProps(props, ["kind", "keyHint", "seed", "children", "class"]);
+  return (
+    <a {...rest} class={["bp-btn", `bp-btn-${own.kind}`, own.class ?? ""].join(" ").trim()}>
+      <Sketch seed={own.seed} draw={(size, r) => drawn(own.kind, false, size, r)} />
+      <span class="over">
+        {own.children}
+        <Show when={own.keyHint}>
+          <kbd>{own.keyHint}</kbd>
+        </Show>
+      </span>
+    </a>
   );
 }

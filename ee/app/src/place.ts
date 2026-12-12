@@ -2,6 +2,8 @@
 // a repository's list of works, a work's page, or a work's page through a share link, which only
 // views.
 
+import type { Work } from "./proof";
+
 export type Place = { kind: "home" } | { kind: "board" } | { kind: "repository"; repository: string } | { kind: "share"; token: string } | { kind: "work" };
 
 export function placeOf(path: string): Place {
@@ -19,4 +21,11 @@ export function placeOf(path: string): Place {
 export function sharedBy(path: string): string | undefined {
   const place = placeOf(path);
   return place.kind === "share" ? place.token : undefined;
+}
+
+/** A work's own page, by its pull request once it has one, else its branch (each segment
+ * escaped), as the host builds it; a share's sign in leads there. */
+export function pageOf(work: Work): string {
+  if (work.pull) return `/${work.repository}/pull/${work.pull.number}`;
+  return `/${work.repository}/work/${work.branch.split("/").map(encodeURIComponent).join("/")}`;
 }

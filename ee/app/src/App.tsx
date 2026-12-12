@@ -10,6 +10,7 @@ import { DiffLines } from "./DiffLines";
 import { Failures, failedOf } from "./Failures";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, opening, signIn, signedIn, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
+import { pageOf } from "./place";
 import { type Crumb, Placeholder, TopBar } from "./Shell";
 import { Icon, type IconName } from "./icons";
 import { hoped, seen } from "./hopes";
@@ -131,10 +132,14 @@ export function App(props: { shared?: string | undefined }) {
                         </a>
                       )}
                     </Show>
+                    {/* Said once: a share only looks, and review is on the work's own page. */}
                     <Show when={props.shared}>
-                      <span class="meta-item shared" data-shared title="A shared link: this page only views">
+                      <span class="meta-item shared" data-shared>
                         <Icon name="eye" />
-                        Shared, only views
+                        You can look, not review
+                        <a class="link" href={`/login?next=${encodeURIComponent(pageOf(state().work))}`} data-sign-in>
+                          Sign in to review
+                        </a>
                       </span>
                     </Show>
                   </div>

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
-import { placeOf, sharedBy } from "./place";
+import { pageOf, placeOf, sharedBy } from "./place";
 import type { CheckHealth, Lane, Listed } from "./proof";
 import { dur, failedSoFar, failsMost, ListingFeed, openSummary, openWork, pace, sectionOfKey, sections, stacked, steps, trend, upsert } from "./repository";
-import { maySignIn, onlyViews } from "./review";
+import { canSay, maySignIn } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
   work: { repository: "owner/repo", branch },
@@ -158,15 +158,21 @@ describe("where the page is", () => {
     expect(sharedBy("/owner/repo/pull/3")).toBeUndefined();
   });
 
+  test("a work's own page is its pull request, else its branch with each segment escaped", () => {
+    expect(pageOf({ repository: "owner/repo", branch: "feat/x", pull: { number: 3, title: "t" } })).toBe("/owner/repo/pull/3");
+    expect(pageOf({ repository: "owner/repo", branch: "feat/a b#c", pull: null })).toBe("/owner/repo/work/feat/a%20b%23c");
+    expect(placeOf(pageOf({ repository: "owner/repo", branch: "feat/x", pull: null }))).toEqual({ kind: "work" });
+  });
+
   test("through a share link the files are asked for with its token", () => {
     expect(grantPath("r1", undefined)).toBe("/api/v2/runs/r1/grant");
     expect(grantPath("r1", "t0k")).toBe("/api/v2/runs/r1/grant?share=t0k");
   });
 
-  test("a share link only views and asks no one to sign in", () => {
-    expect(onlyViews("shared")).toBe(true);
+  test("a share link says nothing, and its sign in is the page's once, not each picture's", () => {
+    expect(canSay("shared")).toBe(false);
     expect(maySignIn("shared")).toBe(false);
     expect(maySignIn({ login: null })).toBe(true);
-    expect(onlyViews({ login: "writer", role: "write" })).toBe(false);
+    expect(canSay({ login: "writer", role: "write" })).toBe(true);
   });
 });

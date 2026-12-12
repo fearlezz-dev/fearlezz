@@ -171,7 +171,8 @@ h1 { font-size: clamp(1.6rem, 3vw, 2.15rem); font-weight: 750; letter-spacing: -
 a.meta-item { text-decoration: none; }
 a.meta-item:hover { color: var(--ink); }
 a.meta-item:hover .icon { color: var(--accent); }
-.meta-item.shared { color: var(--timing); }
+.meta-item.shared { color: var(--timing); white-space: normal; flex-wrap: wrap; }
+.meta-item.shared a { color: var(--ink); font-weight: 700; }
 
 .standing {
   --c: var(--ink); position: relative; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center;

@@ -29,7 +29,6 @@ import {
   covered,
   localBy,
   maySignIn,
-  onlyViews,
   signIn,
   signedIn,
   standingOf,
@@ -1370,11 +1369,6 @@ function ReviewBar(props: {
       <div class="decide">
         <Switch>
           <Match when={never()}>{(why) => <p class="hint" title={why()[1]}>{why()[0]}</p>}</Match>
-          <Match when={onlyViews(props.viewer)}>
-            <p class="hint" title="Verdicts are given on the work's own page">
-              Only views
-            </p>
-          </Match>
           <Match when={canSay(props.viewer)}>
             <span class="rv-split">
             <Button

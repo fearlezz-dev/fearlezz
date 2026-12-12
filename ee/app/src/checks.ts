@@ -1,4 +1,4 @@
-// How the landing page and the repository page word a check's times.
+// How the repository page words a check's times.
 
 /** Seconds as people read a check's time. */
 export function took(seconds: number): string {
