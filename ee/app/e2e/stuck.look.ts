@@ -22,6 +22,8 @@ const sheet = (page: Page) => page.locator("[data-stuck-sheet]");
 
 test("a stuck review says its cause and how long, with Check again on R", async ({ page }) => {
   await show(page, WORK_PATH, WORK.stuck!.world);
+  // The stuck sheet takes the status banner's place: nothing says the work is still proving.
+  await expect(page.getByText(/Proving \d+ of \d+/)).toHaveCount(0);
   await expect(sheet(page)).toContainText("stuck for 41m");
   await expect(sheet(page)).toContainText("Review is stuck");
   await expect(sheet(page)).toContainText("needs you");

@@ -347,3 +347,131 @@ pub(crate) fn the_settings_page_asks_to_sign_in_first() {
     let answer = navigate("/settings", &[("Cookie", &reader)]);
     assert_eq!(answer.status, 200, "{}", answer.text());
 }
+
+/// Opens work `number` of the private repository `owner/settled` with a passing proof, and
+/// makes a share of it as `cookie`: its id.
+fn settled_share(number: u64, cookie: &str) -> String {
+    let branch = format!("settled/{number}");
+    let head = commit(&format!("b{number}"));
+    webhook(
+        "pull_request",
+        &pull_request("opened", number, &branch, &head),
+    );
+    let job = Job::pull("owner/settled", number, &branch).at(&head, 2000 + number);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let made = tool(
+        "/api/v2/shares",
+        cookie,
+        &json!({"repository": "owner/settled", "branch": branch}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text());
+    made.json()["share"]["id"].as_str().unwrap().to_owned()
+}
+
+/// A person's settings, as their session reads them.
+fn settings_of(cookie: &str) -> Value {
+    let answer = get("/api/v2/settings", &[("Cookie", cookie)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()
+}
+
+/// The share `id` in `settings`, if listed.
+fn listed(settings: &Value, id: &str) -> Option<Value> {
+    settings["shares"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .cloned()
+}
+
+/// A share of a repository its maker can no longer read shows without what it names, and its
+/// maker may still revoke it.
+pub(crate) fn a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable() {
+    let sharer = sign_in("sharer-code", "/");
+    let id = settled_share(614, &sharer);
+    let share = listed(&settings_of(&sharer), &id).expect("listed while readable");
+    assert_eq!(share["repository"], "owner/settled", "{share:#}");
+    assert_eq!(share["hidden"], false, "{share:#}");
+
+    world().github.stop_reading("owner/settled", "sharer");
+    world()
+        .worker
+        .sql("UPDATE cache SET expires = 0 WHERE key LIKE '%sharer%'");
+    let share = listed(&settings_of(&sharer), &id).expect("still listed, to revoke");
+    assert_eq!(share["hidden"], true, "{share:#}");
+    for named in ["repository", "branch", "pull", "title", "path"] {
+        assert!(share[named].is_null(), "{named} is not said: {share:#}");
+    }
+    let answer = tool(&format!("/api/v2/shares/{id}/revoke"), &sharer, &json!({}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert!(
+        listed(&settings_of(&sharer), &id).is_none(),
+        "a revoked link leaves the list"
+    );
+}
+
+/// A share and a CLI sign in belong to the person by their GitHub user id: someone who takes a
+/// login another person gave up by renaming never sees or ends theirs.
+pub(crate) fn a_login_someone_gave_up_never_shows_their_shares_or_sign_ins() {
+    let mover = sign_in("mover-code", "/");
+    let id = settled_share(615, &mover);
+    let _cli = super::notes::cli_token("mover");
+    let before = settings_of(&mover);
+    assert_eq!(before["clis"].as_array().unwrap().len(), 1, "{before:#}");
+    assert!(
+        before["clis"][0]["signed_in"].is_number(),
+        "when it signed in: {before:#}"
+    );
+
+    world().github.rename("mover", "moved");
+    world().github.take_login("taker-code", "mover");
+    let taker = sign_in("taker-code", "/");
+    let theirs = settings_of(&taker);
+    assert_eq!(theirs["login"], "mover", "{theirs:#}");
+    assert_eq!(theirs["clis"], json!([]), "{theirs:#}");
+    assert!(listed(&theirs, &id).is_none(), "{theirs:#}");
+    let answer = tool(
+        "/api/v2/settings/sign-out",
+        &taker,
+        &json!({"others": true}),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+
+    // The person who renamed still has both, under their new login.
+    let moved = sign_in("mover-code", "/");
+    let still = settings_of(&moved);
+    assert_eq!(still["clis"].as_array().unwrap().len(), 1, "{still:#}");
+    assert!(listed(&still, &id).is_some(), "{still:#}");
+}
+
+/// Rows kept before shares and sign ins named the person's GitHub user id learn it from any
+/// sign in of the same login that knows it (`0021_people_by_id.sql`).
+pub(crate) fn rows_from_before_user_ids_learn_them_from_the_same_login() {
+    let keeper = sign_in("keeper-code", "/");
+    let _cli = super::notes::cli_token("keeper");
+    let made = settings_of(&keeper);
+    let clis = made["clis"].as_array().unwrap().len();
+    world()
+        .worker
+        .sql("UPDATE cli_tokens SET user_id = NULL WHERE login = 'keeper'");
+    assert_eq!(
+        settings_of(&keeper)["clis"],
+        json!([]),
+        "unknown until migrated"
+    );
+    for statement in include_str!("../../../host/migrations/0021_people_by_id.sql")
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.lines().all(|l| l.trim_start().starts_with("--")))
+    {
+        world().worker.sql(statement);
+    }
+    assert_eq!(
+        settings_of(&keeper)["clis"].as_array().unwrap().len(),
+        clis,
+        "known again"
+    );
+}

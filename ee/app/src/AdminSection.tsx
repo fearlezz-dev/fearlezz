@@ -4,8 +4,32 @@
 // their block; a person who may not use a tool sees it dashed with why. Every tool is also a /
 // command.
 
-import { For, type JSX, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
-import { type Admin, type Checked, agoShort, allClear, cannot, checkedLine, label, nextTry, owedCount, owes, stuckLine, SWEEP_SENTENCE } from "./admin";
+import {
+  For,
+  type JSX,
+  Match,
+  Show,
+  Switch,
+  createEffect,
+  createResource,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
+import {
+  type Admin,
+  type Checked,
+  agoShort,
+  allClear,
+  cannot,
+  checkedLine,
+  label,
+  nextTry,
+  owedCount,
+  owes,
+  stuckLine,
+  SWEEP_SENTENCE,
+} from "./admin";
 import { post } from "./api";
 import { DiffLines } from "./DiffLines";
 import { Fill } from "./Ghost";
@@ -24,16 +48,30 @@ import "./admin.css";
 type Read = { kind: "admin"; admin: Admin } | { kind: "signed-out" };
 
 async function adminOf(repository: string): Promise<Read> {
-  const answer = await fetch(`/api/v2/admin/${repository}`, { credentials: "same-origin" });
+  const answer = await fetch(`/api/v2/admin/${repository}`, {
+    credentials: "same-origin",
+  });
   if (answer.status === 401) return { kind: "signed-out" };
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return { kind: "admin", admin: (await answer.json()) as Admin };
 }
 
 /** The roles GitHub gives and what each may do here. */
-const ROLES: { role: "admin" | "write" | "read"; github: string; here: string }[] = [
-  { role: "admin", github: "admin", here: "all a writer may, and accept a weaker proof" },
-  { role: "write", github: "write", here: "verdicts, notes, shares, Check again" },
+const ROLES: {
+  role: "admin" | "write" | "read";
+  github: string;
+  here: string;
+}[] = [
+  {
+    role: "admin",
+    github: "admin",
+    here: "all a writer may, and accept a weaker proof",
+  },
+  {
+    role: "write",
+    github: "write",
+    here: "verdicts, notes, shares, Check again",
+  },
   { role: "read", github: "read", here: "look only" },
 ];
 
@@ -41,12 +79,23 @@ const ROLES: { role: "admin" | "write" | "read"; github: string; here: string }[
 export function adminKeys(admin: Admin | undefined): [string, string][] {
   if (!admin) return [];
   const keys: [string, string][] = [];
-  if (admin.stuck.length && !cannot(admin.role, "write")) keys.push(["R", "check again"]);
-  if (admin.weaker.length && !cannot(admin.role, "admin")) keys.push(["A", "accept"]);
+  if (admin.stuck.length && !cannot(admin.role, "write"))
+    keys.push(["R", "check again"]);
+  if (admin.weaker.length && !cannot(admin.role, "admin"))
+    keys.push(["A", "accept"]);
   return keys;
 }
 
-export function AdminSection(props: { repository: string; now: number; onAdmin?: (admin: Admin | undefined) => void; sheet: (title: string, sum: JSX.Element | undefined, body: JSX.Element) => JSX.Element }) {
+export function AdminSection(props: {
+  repository: string;
+  now: number;
+  onAdmin?: (admin: Admin | undefined) => void;
+  sheet: (
+    title: string,
+    sum: JSX.Element | undefined,
+    body: JSX.Element,
+  ) => JSX.Element;
+}) {
   const [read, { refetch }] = createResource(() => props.repository, adminOf);
   const admin = () => {
     const r = read.error ? undefined : read();
@@ -54,14 +103,22 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
   };
   createEffect(() => props.onAdmin?.(admin()));
   // What Check again said last, by the work it checked, and what is being sent now.
-  const [checked, setChecked] = createSignal<{ path: string; said: Checked | { error: string } }>();
+  const [checked, setChecked] = createSignal<{
+    path: string;
+    said: Checked | { error: string };
+  }>();
   const [busy, setBusy] = createSignal("");
   const [error, setError] = createSignal("");
 
   const checkAgain = async (branch: string | undefined, path: string) => {
     setBusy(path);
     setError("");
-    const said = await post<Checked>("/api/v2/check", branch ? { repository: props.repository, branch } : { repository: props.repository });
+    const said = await post<Checked>(
+      "/api/v2/check",
+      branch
+        ? { repository: props.repository, branch }
+        : { repository: props.repository },
+    );
     setBusy("");
     if (!said.ok) setError(said.error);
     else if (branch) setChecked({ path, said: said.answer });
@@ -70,7 +127,9 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
   const sendNow = async () => {
     setBusy("owed");
     setError("");
-    const said = await post("/api/v2/owed/send", { repository: props.repository });
+    const said = await post("/api/v2/owed/send", {
+      repository: props.repository,
+    });
     setBusy("");
     if (!said.ok) setError(said.error);
     refetch();
@@ -83,14 +142,59 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
     refetch();
   };
 
-  // R checks the first stuck work again, A accepts the first weaker proof: what the buttons
-  // with those keys press.
+  // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
+  // button and /accept only ask; Enter accepts and Esc takes the ask back.
+  const [confirming, setConfirming] = createSignal<string>();
+  const askAccept = (w: Admin["weaker"][number]) => {
+    if (!w.run) return;
+    setConfirming(w.path);
+    document
+      .querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  };
+  const confirmed = () => {
+    const w = admin()?.weaker.find((x) => x.path === confirming());
+    setConfirming(undefined);
+    if (w) void acceptOf(w.run, w.path);
+  };
+  createEffect(() => {
+    if (!confirming()) return;
+    // Taken before the page's own keys, so Esc never also leaves the page.
+    const keys = (e: KeyboardEvent) => {
+      if (paletteOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Enter") confirmed();
+      else setConfirming(undefined);
+    };
+    document.addEventListener("keydown", keys, true);
+    onCleanup(() => document.removeEventListener("keydown", keys, true));
+  });
+
+  // R checks the first stuck work again, A asks to accept the first weaker proof: what the
+  // buttons with those keys press.
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
-      if (paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      if (
+        paletteOpen() ||
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        typing(e.target)
+      )
+        return;
       // Only the plain letters: Shift+A or a stray capital never accepts a weaker proof.
-      const button = e.key === "r" ? "[data-check-again]" : e.key === "a" ? "[data-admin-accept]" : undefined;
-      const pressed = button && document.querySelector<HTMLButtonElement>(`${button}:not(:disabled)`);
+      const button =
+        e.key === "r"
+          ? "[data-check-again]"
+          : e.key === "a"
+            ? "[data-admin-accept]"
+            : undefined;
+      const pressed =
+        button &&
+        document.querySelector<HTMLButtonElement>(`${button}:not(:disabled)`);
       if (!pressed) return;
       e.preventDefault();
       pressed.click();
@@ -129,14 +233,20 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
         title: `/accept ${w.pull ?? w.branch}`,
         detail: adminOnly ?? `the weaker proof of ${label(w)}`,
         ...(adminOnly ? { why: adminOnly } : {}),
-        run: () => void acceptOf(w.run, w.path),
+        run: () => askAccept(w),
       })),
       {
         id: "owed",
         kind: "command" as const,
         title: "/owed",
-        detail: owes(a.owed) ? `${owedCount(a.owed) || "refused records"} owed to GitHub` : "nothing owed to GitHub",
-        run: () => document.getElementById("section-admin")?.querySelector<HTMLElement>("[data-owed]")?.scrollIntoView({ block: "center" }),
+        detail: owes(a.owed)
+          ? `${owedCount(a.owed) || "refused records"} owed to GitHub`
+          : "nothing owed to GitHub",
+        run: () =>
+          document
+            .getElementById("section-admin")
+            ?.querySelector<HTMLElement>("[data-owed]")
+            ?.scrollIntoView({ block: "center" }),
       },
     ];
     onCleanup(commands.add(...entries));
@@ -144,7 +254,9 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
 
   return (
     <Switch>
-      <Match when={read.loading && !read.latest}>{props.sheet("Admin", undefined, <Loader rows={3} label="Loading" />)}</Match>
+      <Match when={read.loading && !read.latest}>
+        {props.sheet("Admin", undefined, <Loader rows={3} label="Loading" />)}
+      </Match>
       <Match when={read.error}>
         {props.sheet(
           "Admin",
@@ -166,7 +278,17 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
         {props.sheet(
           "Admin",
           "What the automation could not settle by itself.",
-          <Fill icon={<Icon name="eye" />} action={<LinkButton kind="text" href={`/login?next=${encodeURIComponent(location.pathname)}`}>Sign in</LinkButton>}>
+          <Fill
+            icon={<Icon name="eye" />}
+            action={
+              <LinkButton
+                kind="text"
+                href={`/login?next=${encodeURIComponent(location.pathname)}`}
+              >
+                Sign in
+              </LinkButton>
+            }
+          >
             Sign in to see what waits on this repository.
           </Fill>,
         )}
@@ -176,7 +298,14 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
           <div class="ad" data-admin data-clear={String(allClear(a()))}>
             <Show
               when={!allClear(a())}
-              fallback={<Clear admin={a()} now={props.now} busy={busy() === "all"} onCheckAll={() => void checkAgain(undefined, "all")} />}
+              fallback={
+                <Clear
+                  admin={a()}
+                  now={props.now}
+                  busy={busy() === "all"}
+                  onCheckAll={() => void checkAgain(undefined, "all")}
+                />
+              }
             >
               <header class="ad-head">
                 <h2>
@@ -184,9 +313,27 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
                 </h2>
                 <p>What the automation could not settle by itself.</p>
               </header>
-              <Stuck admin={a()} now={props.now} busy={busy()} checked={checked()} onCheck={(s) => void checkAgain(s.branch, s.path)} />
-              <Weaker admin={a()} busy={busy()} onAccept={(w) => void acceptOf(w.run, w.path)} />
-              <Owed admin={a()} now={props.now} busy={busy() === "owed"} onSend={() => void sendNow()} />
+              <Stuck
+                admin={a()}
+                now={props.now}
+                busy={busy()}
+                checked={checked()}
+                onCheck={(s) => void checkAgain(s.branch, s.path)}
+              />
+              <Weaker
+                admin={a()}
+                busy={busy()}
+                confirming={confirming()}
+                onAccept={askAccept}
+                onConfirm={confirmed}
+                onCancel={() => setConfirming(undefined)}
+              />
+              <Owed
+                admin={a()}
+                now={props.now}
+                busy={busy() === "owed"}
+                onSend={() => void sendNow()}
+              />
             </Show>
             <Show when={error()}>
               <p class="ad-error" role="alert">
@@ -203,12 +350,19 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
 
 /** Nothing stuck, nothing owed, nothing to accept: one strip says so, with when the sweep last
  * looked, and Check all again. */
-function Clear(props: { admin: Admin; now: number; busy: boolean; onCheckAll: () => void }) {
+function Clear(props: {
+  admin: Admin;
+  now: number;
+  busy: boolean;
+  onCheckAll: () => void;
+}) {
   const why = () => cannot(props.admin.role, "write");
   const swept = () => {
     const { at, open } = props.admin.swept;
     const works = `${open} open ${open === 1 ? "work" : "works"}`;
-    return at == null ? `the sweep looks at ${works} every 10 minutes at most` : `the sweep last looked ${agoShort(props.now - at)} at ${works}`;
+    return at == null
+      ? `the sweep looks at ${works} every 10 minutes at most`
+      : `the sweep last looked ${agoShort(props.now - at)} at ${works}`;
   };
   return (
     <section class="ad-clear" data-all-clear>
@@ -226,7 +380,13 @@ function Clear(props: { admin: Admin; now: number; busy: boolean; onCheckAll: ()
           <span class="ad-soft">{swept()}</span>
         </p>
         <span class="ad-act">
-          <Button kind="outline" disabled={!!why() || props.busy} onClick={() => props.onCheckAll()} data-check-all title={why()}>
+          <Button
+            kind="outline"
+            disabled={!!why() || props.busy}
+            onClick={() => props.onCheckAll()}
+            data-check-all
+            title={why()}
+          >
             {props.busy ? "Asking GitHub" : "Check all again"}
           </Button>
           <Show when={why()}>{(w) => <span class="ad-soft">{w()}</span>}</Show>
@@ -236,14 +396,24 @@ function Clear(props: { admin: Admin; now: number; busy: boolean; onCheckAll: ()
   );
 }
 
-function Stuck(props: { admin: Admin; now: number; busy: string; checked: { path: string; said: Checked | { error: string } } | undefined; onCheck: (s: Admin["stuck"][number]) => void }) {
+function Stuck(props: {
+  admin: Admin;
+  now: number;
+  busy: string;
+  checked: { path: string; said: Checked | { error: string } } | undefined;
+  onCheck: (s: Admin["stuck"][number]) => void;
+}) {
   const why = () => cannot(props.admin.role, "write");
   const n = () => props.admin.stuck.length;
   return (
     <Show
       when={n() > 0}
       fallback={
-        <Card level="quiet" title="Stuck work" count={<code>/check again</code>}>
+        <Card
+          level="quiet"
+          title="Stuck work"
+          count={<code>/check again</code>}
+        >
           <p class="ad-empty" data-stuck-empty>
             Nothing stuck: every review settled once GitHub said its CI ended.
           </p>
@@ -270,8 +440,27 @@ function Stuck(props: { admin: Admin; now: number; busy: string; checked: { path
                   <span class="ad-why">{stuckLine(s.stuck, props.now)}</span>
                 </div>
                 <span class="ad-act">
-                  <Show when={i() === 0} fallback={<Button kind="outline" disabled={!!why() || props.busy === s.path} onClick={() => props.onCheck(s)} title={why()}>Check again</Button>}>
-                    <Button kind="filled" keyHint={why() ? undefined : "R"} disabled={!!why() || props.busy === s.path} onClick={() => props.onCheck(s)} data-check-again title={why()}>
+                  <Show
+                    when={i() === 0}
+                    fallback={
+                      <Button
+                        kind="outline"
+                        disabled={!!why() || props.busy === s.path}
+                        onClick={() => props.onCheck(s)}
+                        title={why()}
+                      >
+                        Check again
+                      </Button>
+                    }
+                  >
+                    <Button
+                      kind="filled"
+                      keyHint={why() ? undefined : "R"}
+                      disabled={!!why() || props.busy === s.path}
+                      onClick={() => props.onCheck(s)}
+                      data-check-again
+                      title={why()}
+                    >
                       {props.busy === s.path ? "Asking GitHub" : "Check again"}
                     </Button>
                   </Show>
@@ -280,11 +469,21 @@ function Stuck(props: { admin: Admin; now: number; busy: string; checked: { path
             )}
           </For>
         </ol>
-        <Show when={why()}>{(w) => <p class="ad-note">{w()} {SWEEP_SENTENCE}</p>}</Show>
+        <Show when={why()}>
+          {(w) => (
+            <p class="ad-note">
+              {w()} {SWEEP_SENTENCE}
+            </p>
+          )}
+        </Show>
         <p class="ad-note">
-          Check again reads the pull request, its runs and its proof from GitHub right now, instead of waiting for the sweep every 10 minutes, and settles the review from what it finds.
+          Check again reads the pull request, its runs and its proof from GitHub
+          right now, instead of waiting for the sweep every 10 minutes, and
+          settles the review from what it finds.
         </p>
-        <Show when={props.checked}>{(c) => <CheckedLine said={c().said} />}</Show>
+        <Show when={props.checked}>
+          {(c) => <CheckedLine said={c().said} />}
+        </Show>
       </Card>
     </Show>
   );
@@ -295,7 +494,12 @@ function CheckedLine(props: { said: Checked | { error: string } }) {
   const line = () => {
     const said = props.said;
     if ("error" in said) return undefined;
-    if (!said.checked || !said.review) return { mark: "asked", tone: "quiet" as const, says: "GitHub has not answered yet; the page updates when it does." };
+    if (!said.checked || !said.review)
+      return {
+        mark: "asked",
+        tone: "quiet" as const,
+        says: "GitHub has not answered yet; the page updates when it does.",
+      };
     return checkedLine(said.review.state, said.review.stuck);
   };
   return (
@@ -303,7 +507,11 @@ function CheckedLine(props: { said: Checked | { error: string } }) {
       {(l) => (
         <p class="ad-checked" data-checked role="status">
           <span class="ad-soft">Checked again, just now:</span>
-          <Mark level={l().tone === "quiet" ? "quiet" : "strong"} tone={l().tone === "ok" ? "ok" : "pen"} seed="checked">
+          <Mark
+            level={l().tone === "quiet" ? "quiet" : "strong"}
+            tone={l().tone === "ok" ? "ok" : "pen"}
+            seed="checked"
+          >
             {l().mark}
           </Mark>
           <span>{l().says}</span>
@@ -313,20 +521,41 @@ function CheckedLine(props: { said: Checked | { error: string } }) {
   );
 }
 
-function Weaker(props: { admin: Admin; busy: string; onAccept: (w: Admin["weaker"][number]) => void }) {
+function Weaker(props: {
+  admin: Admin;
+  busy: string;
+  confirming: string | undefined;
+  onAccept: (w: Admin["weaker"][number]) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
   const why = () => cannot(props.admin.role, "admin");
   return (
     <Show
       when={props.admin.weaker.length > 0}
       fallback={
-        <Card level="quiet" title="Weaker proof to accept" count={<code>/accept</code>}>
+        <Card
+          level="quiet"
+          title="Weaker proof to accept"
+          count={<code>/accept</code>}
+        >
           <p class="ad-empty" data-weaker-empty>
-            Nothing to accept: no open work weakens the proof its base branch asks for.
+            Nothing to accept: no open work weakens the proof its base branch
+            asks for.
           </p>
         </Card>
       }
     >
-      <Card level="normal" title="Weaker proof to accept" count={<code>/accept {props.admin.weaker[0]?.pull ?? props.admin.weaker[0]?.branch}</code>}>
+      <Card
+        level="normal"
+        title="Weaker proof to accept"
+        count={
+          <code>
+            /accept{" "}
+            {props.admin.weaker[0]?.pull ?? props.admin.weaker[0]?.branch}
+          </code>
+        }
+      >
         <ol class="ad-rows" data-weaker>
           <For each={props.admin.weaker}>
             {(w, i) => (
@@ -343,29 +572,65 @@ function Weaker(props: { admin: Admin; busy: string; onAccept: (w: Admin["weaker
                   <For each={w.weakened}>
                     {(part) => (
                       <div class="ad-part">
-                        <code class="ad-part-name">{"check" in part ? part.check : part.setting}</code>
+                        <code class="ad-part-name">
+                          {"check" in part ? part.check : part.setting}
+                        </code>
                         <span class="ad-soft">{part.hows.join(", ")}</span>
                         <DiffLines was={part.was} now={part.now} />
                       </div>
                     )}
                   </For>
-                  <p class="ad-means">Fearlezz can't tell whether this proves as much as before. Accept only if it does: accepting runs its proof job again.</p>
+                  <p class="ad-means">
+                    Fearlezz can't tell whether this proves as much as before.
+                    Accept only if it does: accepting runs its proof job again.
+                  </p>
                 </div>
-                <span class="ad-act ad-act-col">
-                  <Button
-                    kind={i() === 0 ? "filled" : "outline"}
-                    keyHint={i() === 0 && !why() ? "A" : undefined}
-                    disabled={!!why() || !w.run || props.busy === w.path}
-                    onClick={() => props.onAccept(w)}
-                    title={why()}
-                    {...(i() === 0 ? { "data-admin-accept": "" } : {})}
-                  >
-                    Accept
-                  </Button>
-                  <LinkButton kind="text" href={w.path}>
-                    Ask for a reason
-                  </LinkButton>
-                </span>
+                <Show
+                  when={props.confirming !== w.path}
+                  fallback={
+                    <span
+                      class="ad-act ad-act-col ad-confirm"
+                      data-accept-confirm
+                      role="alertdialog"
+                      aria-label="Accept the weaker proof"
+                    >
+                      <span class="ad-confirm-ask">
+                        Accept: Enter, Esc to cancel
+                      </span>
+                      <Button
+                        kind="filled"
+                        keyHint="Enter"
+                        onClick={() => props.onConfirm()}
+                        data-accept-yes
+                      >
+                        Accept
+                      </Button>
+                      <Button
+                        kind="text"
+                        keyHint="Esc"
+                        onClick={() => props.onCancel()}
+                      >
+                        Cancel
+                      </Button>
+                    </span>
+                  }
+                >
+                  <span class="ad-act ad-act-col">
+                    <Button
+                      kind={i() === 0 ? "filled" : "outline"}
+                      keyHint={i() === 0 && !why() ? "A" : undefined}
+                      disabled={!!why() || !w.run || props.busy === w.path}
+                      onClick={() => props.onAccept(w)}
+                      title={why()}
+                      {...(i() === 0 ? { "data-admin-accept": "" } : {})}
+                    >
+                      Accept
+                    </Button>
+                    <LinkButton kind="text" href={w.path}>
+                      Ask for a reason
+                    </LinkButton>
+                  </span>
+                </Show>
               </li>
             )}
           </For>
@@ -376,7 +641,12 @@ function Weaker(props: { admin: Admin; busy: string; onAccept: (w: Admin["weaker
   );
 }
 
-function Owed(props: { admin: Admin; now: number; busy: boolean; onSend: () => void }) {
+function Owed(props: {
+  admin: Admin;
+  now: number;
+  busy: boolean;
+  onSend: () => void;
+}) {
   const owed = () => props.admin.owed;
   const why = () => cannot(props.admin.role, "write");
   return (
@@ -400,14 +670,19 @@ function Owed(props: { admin: Admin; now: number; busy: boolean; onSend: () => v
                   {(error) => (
                     <span class="ad-soft">
                       {" "}
-                      · last try {agoShort(props.now - (owed().tried_at ?? props.now))}: {error()}
+                      · last try{" "}
+                      {agoShort(
+                        props.now - (owed().tried_at ?? props.now),
+                      )}: {error()}
                     </span>
                   )}
                 </Show>
               </p>
             )}
           </Show>
-          <Show when={nextTry(owed(), props.now)}>{(next) => <Measure>{next()}</Measure>}</Show>
+          <Show when={nextTry(owed(), props.now)}>
+            {(next) => <Measure>{next()}</Measure>}
+          </Show>
           <For each={owed().blocked}>
             {(b) => (
               <p class="ad-blocked">
@@ -415,17 +690,29 @@ function Owed(props: { admin: Admin; now: number; busy: boolean; onSend: () => v
                   refused
                 </Mark>
                 <span>
-                  The {b.kind === "check_run" ? "check run" : "comment"} of pull {b.pull}: {b.why}
+                  The {b.kind === "check_run" ? "check run" : "comment"} of pull{" "}
+                  {b.pull}: {b.why}
                 </span>
               </p>
             )}
           </For>
-          <p class="ad-note">Nothing is lost: each stays owed until GitHub confirms it. Send now tries at once.</p>
+          <p class="ad-note">
+            Nothing is lost: each stays owed until GitHub confirms it. Send now
+            tries at once.
+          </p>
           <span class="ad-act">
-            <Button kind="outline" disabled={!!why() || props.busy} onClick={() => props.onSend()} data-send-now title={why()}>
+            <Button
+              kind="outline"
+              disabled={!!why() || props.busy}
+              onClick={() => props.onSend()}
+              data-send-now
+              title={why()}
+            >
               {props.busy ? "Sending" : "Send now"}
             </Button>
-            <Show when={why()}>{(w) => <span class="ad-soft">{w()}</span>}</Show>
+            <Show when={why()}>
+              {(w) => <span class="ad-soft">{w()}</span>}
+            </Show>
           </span>
         </div>
       </Card>
@@ -436,7 +723,17 @@ function Owed(props: { admin: Admin; now: number; busy: boolean; onSend: () => v
 function Roles(props: { admin: Admin; now: number }) {
   const read = () => props.admin.roles?.read_at;
   return (
-    <Card level="quiet" title="Who may review" count={<span>{read() != null ? `from GitHub, read ${agoShort(props.now - read()!)}` : "from GitHub"}</span>}>
+    <Card
+      level="quiet"
+      title="Who may review"
+      count={
+        <span>
+          {read() != null
+            ? `from GitHub, read ${agoShort(props.now - read()!)}`
+            : "from GitHub"}
+        </span>
+      }
+    >
       <Show
         when={props.admin.roles}
         fallback={
@@ -461,13 +758,22 @@ function Roles(props: { admin: Admin; now: number }) {
                     <tr data-role={r.role}>
                       <th scope="row">{r.github}</th>
                       <td>{r.here}</td>
-                      <td class="ad-who">{roles()[r.role].length ? roles()[r.role].join(", ") : <span class="ad-soft">nobody</span>}</td>
+                      <td class="ad-who">
+                        {roles()[r.role].length ? (
+                          roles()[r.role].join(", ")
+                        ) : (
+                          <span class="ad-soft">nobody</span>
+                        )}
+                      </td>
                     </tr>
                   )}
                 </For>
               </tbody>
             </table>
-            <p class="ad-note">Roles are GitHub's. Change them on GitHub; this page reads them again within 5 minutes.</p>
+            <p class="ad-note">
+              Roles are GitHub's. Change them on GitHub; this page reads them
+              again within 5 minutes.
+            </p>
           </>
         )}
       </Show>

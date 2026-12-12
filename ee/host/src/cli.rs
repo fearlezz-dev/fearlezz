@@ -106,8 +106,16 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
         .bind(&[((now() - IDLE_SECONDS) as f64).into()])?
         .run()
         .await?;
+    // Which Fearlezz signed in, as its User-Agent names it, so a person tells their CLIs apart.
+    let client = req
+        .headers()
+        .get("User-Agent")?
+        .as_deref()
+        .and_then(version::named)
+        .map(|version| format!("fearlezz {version}"));
     db.prepare(
-        "INSERT INTO cli_tokens (hash, login, token, token_expires, refresh, used, user_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO cli_tokens (hash, login, token, token_expires, refresh, used, user_id, signed_in, client) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?8)",
     )
     .bind(&[
         hash(config, &token).await?.into(),
@@ -120,6 +128,7 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
             .map_or(JsValue::NULL, JsValue::from),
         (now() as f64).into(),
         (user.id as f64).into(),
+        client.map_or(JsValue::NULL, JsValue::from),
     ])?
     .run()
     .await?;

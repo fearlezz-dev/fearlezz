@@ -33,10 +33,10 @@
 .ad-weaker { align-items: start; }
 .ad-part { display: grid; gap: 4px; margin-top: 6px; min-width: 0; }
 .ad-part-name { font-size: 13px; }
-.ad-part .diff-lines { margin: 0; padding: 6px 0; background: var(--sheet2); font: 12.5px/1.6 var(--mono); overflow-x: auto; color: var(--ink); }
+.ad-part .diff-lines { margin: 0; padding: 6px 0; background: var(--sheet2); border: 0; border-radius: 0; font: 12.5px/1.6 var(--mono); overflow-x: auto; color: var(--ink); }
 .ad-part .diff-lines .was { background: none; color: var(--pen); }
 .ad-part .diff-lines .now { background: none; color: var(--ok); }
-.ad-part .diff-lines mark { background: none; color: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.ad-part .diff-lines .line mark { border-radius: 0; color: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
 .ad-part .diff-lines .sign { color: inherit; }
 .ad-means { margin: 4px 0 0; font-size: 13px; }
 
@@ -78,3 +78,6 @@
   .ad-table td:nth-child(2) { display: none; }
   .ad-table thead th:nth-child(2) { display: none; }
 }
+
+/* Accepting a weaker proof is asked in place: the ask in pen, Enter to accept, Esc to cancel. */
+.ad-confirm-ask { color: var(--pen); font-weight: 800; font-size: 13px; white-space: nowrap; }

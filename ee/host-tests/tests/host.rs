@@ -876,6 +876,9 @@ fn main() {
         ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
         ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
         ("the_settings_page_asks_to_sign_in_first", admin::the_settings_page_asks_to_sign_in_first),
+        ("a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable", admin::a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable),
+        ("a_login_someone_gave_up_never_shows_their_shares_or_sign_ins", admin::a_login_someone_gave_up_never_shows_their_shares_or_sign_ins),
+        ("rows_from_before_user_ids_learn_them_from_the_same_login", admin::rows_from_before_user_ids_learn_them_from_the_same_login),
         (
             "the_schedule_wakes_only_works_that_are_due",
             reconcile::the_schedule_wakes_only_works_that_are_due,

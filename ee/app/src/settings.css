@@ -2,9 +2,11 @@
    what comes later in hatched margins marked so. Text sits on sheets, never on the grid.
    Classes start with `st-`. */
 
-.st-head h1 { margin: 0; padding: 0 6px; display: inline-block; background: var(--page); font-size: 24px; font-weight: 800; }
-.st-head p { margin: 4px 0 0; padding: 2px 6px; display: inline-block; background: var(--sheet); color: var(--soft); font-size: 13px; }
-.st-head { display: grid; justify-items: start; }
+/* The head sits on the page as the repository page's does: each line on the page's own colour
+   over the grid, snug to its words. */
+.st-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.st-head h1 { margin: 0; padding: 0 6px; background: var(--page); font-size: 24px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2; }
+.st-head p { margin: 0; padding: 0 6px; background: var(--page); color: var(--soft); font-size: 13px; line-height: 1.6; }
 
 /* Signed in and shares on the left, what comes later on the right; on a phone in the mockup's
    order. */
@@ -26,7 +28,8 @@
 .st-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px 16px; min-height: 40px; padding: 4px 0; }
 /* A share names its work and repository on one line, when and how often under it. */
 .st-share { grid-template-columns: minmax(0, 1fr) auto; }
-.st-share > .st-soft { grid-column: 1; grid-row: 2; }
+.st-share > .st-hidden { color: var(--soft); font-style: italic; }
+.st-soft { grid-column: 1; grid-row: 2; }
 .st-share > .st-revoke { grid-column: 2; grid-row: 1 / span 2; }
 .st-row + .st-row { border-top: 1px solid var(--hatch); }
 .st-what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }

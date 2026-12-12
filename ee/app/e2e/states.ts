@@ -1154,12 +1154,14 @@ const SETTINGS_FULL: Settings = {
   login: "mara",
   session: { ends: NOW + 8 * 3600 },
   clis: [
-    { id: 4, used: NOW - 3 * 3600, ends: NOW - 3 * 3600 + 30 * 86400 },
-    { id: 2, used: NOW - 26 * 86400, ends: NOW + 4 * 86400 },
+    { id: 4, used: NOW - 3 * 3600, ends: NOW - 3 * 3600 + 30 * 86400, signed_in: NOW - 12 * 86400, client: "fearlezz 0.9.1" },
+    { id: 2, used: NOW - 26 * 86400, ends: NOW + 4 * 86400, signed_in: NOW - 61 * 86400, client: "fearlezz 0.8.4" },
   ],
   shares: [
-    { id: "a1", repository: REPOSITORY, branch: "feat/profile-save", pull: 61, title: "feat: save the profile in one step", path: `/${REPOSITORY}/pull/61`, made_at: NOW - 2 * 86400, opened: 7, opened_at: NOW - 3600 },
-    { id: "b2", repository: "seamlezz/site", branch: "feat/pricing", pull: 12, title: "feat: a new pricing table", path: "/seamlezz/site/pull/12", made_at: NOW - 600, opened: 0, opened_at: null },
+    { id: "a1", hidden: false, repository: REPOSITORY, branch: "feat/profile-save", pull: 61, title: "feat: save the profile in one step", path: `/${REPOSITORY}/pull/61`, made_at: NOW - 2 * 86400, opened: 7, opened_at: NOW - 3600 },
+    { id: "b2", hidden: false, repository: "seamlezz/site", branch: "feat/pricing", pull: 12, title: "feat: a new pricing table", path: "/seamlezz/site/pull/12", made_at: NOW - 600, opened: 0, opened_at: null },
+    // Its maker can no longer read its repository: it names nothing of it, and stays to revoke.
+    { id: "c3", hidden: true, made_at: NOW - 9 * 86400, opened: 1, opened_at: NOW - 8 * 86400 },
   ],
 };
 

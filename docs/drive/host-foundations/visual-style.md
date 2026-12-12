@@ -51,7 +51,7 @@ are written without a space (`42s`, `15m`, `1h`).
 
 ## Cards, by attention
 
-- **Most:** a sheet with a pencil frame whose lines cross at the corners. "Needs you" only.
+- **Most:** a sheet with a pencil frame in pen whose lines cross at the corners. "Needs you" only.
 - **Normal:** a sheet with a title strip (the heading on the band colour).
 - **Less:** a sheet inside a hatched margin, like a section cut. Quiet things.
 - **Inside a card:** a plain sheet2, no marks.

@@ -12,7 +12,7 @@ import { Card } from "./parts/Card";
 import { CheckBox } from "./parts/CheckBox";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
-import { type Settings, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
+import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
 import { Frame } from "./shell/Frame";
 import "./settings.css";
 
@@ -118,7 +118,7 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; onSign
               <li class="st-row" data-place="cli" data-cli={cli.id}>
                 <span class="st-what">
                   <b>CLI</b>
-                  <code>fearlezz</code>
+                  <code>{cliName(cli)}</code>
                 </span>
                 <span class="st-soft">{cliWords(cli, props.now)}</span>
                 <Button kind="text" disabled={props.busy === `cli:${cli.id}`} onClick={() => props.onSignOut({ cli: cli.id }, `cli:${cli.id}`)} data-sign-out-cli>
@@ -249,10 +249,16 @@ function Shares(props: { settings: Settings; now: number; busy: string; onRevoke
           <ul class="st-rows">
             <For each={props.settings.shares}>
               {(share) => (
-                <li class="st-row st-share" data-share={share.id}>
+                <li class="st-row st-share" data-share={share.id} data-hidden={share.hidden ? "" : undefined}>
                   <span class="st-what">
-                    <a href={share.path}>{shareWork(share)}</a>
-                    <span class="st-soft">{share.repository}</span>
+                    <Show when={!share.hidden && share} fallback={<span class="st-hidden">{shareWork(share)}</span>}>
+                      {(seen) => (
+                        <>
+                          <a href={seen().path}>{shareWork(seen())}</a>
+                          <span class="st-soft">{seen().repository}</span>
+                        </>
+                      )}
+                    </Show>
                   </span>
                   <span class="st-soft">{shareWords(share, props.now)}</span>
                   <Button kind="text" class="st-revoke" disabled={props.busy === share.id} onClick={() => props.onRevoke(share.id)} data-revoke>

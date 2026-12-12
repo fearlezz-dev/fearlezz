@@ -44,6 +44,36 @@ test("a weaker proof shows its TOML before and after, and only an admin may acce
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
 });
 
+test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc takes it back", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, ADMIN_STATES.full!);
+  await page.keyboard.press("6");
+  const admin = section(page);
+  let accepted = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/accept")) accepted += 1;
+  });
+  // A, the button and /accept each only ask.
+  await page.keyboard.press("a");
+  const confirm = admin.locator("[data-accept-confirm]");
+  await expect(confirm).toContainText("Accept: Enter, Esc to cancel");
+  await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
+  await stills(page, "admin/accept-confirm");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(page).toHaveURL((url) => url.pathname === REPOSITORY_PATH);
+  await admin.locator("[data-admin-accept]").click();
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("/");
+  await page.keyboard.type("accept 137");
+  await page.keyboard.press("Enter");
+  await expect(confirm).toBeVisible();
+  expect(accepted).toBe(0);
+  const asked = page.waitForRequest((r) => r.url().endsWith("/api/v2/runs/r7/accept"));
+  await page.keyboard.press("Enter");
+  await asked;
+});
+
 test("what GitHub is owed says when it tries next, and Send now tries at once", async ({ page }) => {
   await show(page, REPOSITORY_PATH, ADMIN_STATES.full!);
   const owed = section(page).locator("[data-owed]");

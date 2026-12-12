@@ -10,7 +10,7 @@ import { DiffLines } from "./DiffLines";
 import { Failures, failedOf } from "./Failures";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, opening, signIn, signedIn, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
-import { StuckSheet } from "./StuckSheet";
+import { StuckSheet, stuckShown } from "./StuckSheet";
 import { pageOf } from "./place";
 import { type Crumb, Placeholder, TopBar } from "./Shell";
 import { Icon, type IconName } from "./icons";
@@ -146,7 +146,11 @@ export function App(props: { shared?: string | undefined }) {
                   </div>
                   <Show
                     when={conflictLine(state().review, viewer())}
-                    fallback={<Show when={shown()}>{(run) => <Standing run={run()} review={review()} viewer={viewer()} />}</Show>}
+                    fallback={
+                      // While review is stuck its sheet below takes the banner's place, which
+                      // would still say the work proves.
+                      <Show when={!(!props.shared && stuckShown(state().review, now())) && shown()}>{(run) => <Standing run={run()} review={review()} viewer={viewer()} />}</Show>
+                    }
                   >
                     {(line) => <Line line={line()} />}
                   </Show>

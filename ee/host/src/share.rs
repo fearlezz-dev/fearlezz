@@ -118,13 +118,15 @@ pub async fn make(mut req: Request, env: &Env, config: &Config) -> Answer {
     let token = crypto::random_id()?;
     let id = crypto::random_id()?;
     let made_at = now() as f64;
-    db.prepare("INSERT INTO shares (id, hash, work, made_by, made_at) VALUES (?1, ?2, ?3, ?4, ?5)")
+    let maker = person.id(env, config).await?;
+    db.prepare("INSERT INTO shares (id, hash, work, made_by, made_at, made_by_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
         .bind(&[
             id.as_str().into(),
             hash(config, &token).await?.into(),
             work.as_str().into(),
             person.login.as_str().into(),
             made_at.into(),
+            (maker as f64).into(),
         ])?
         .run()
         .await?;
@@ -174,7 +176,7 @@ pub async fn list(req: &Request, env: &Env, config: &Config) -> Answer {
 
 /// `POST /api/v2/shares/<id>/revoke`: ends a link, and every page open on it. `200
 /// {"revoked": "<id>"}`; a link that is gone, or one of a repository the person may not see,
-/// is `404`.
+/// is `404`. Its maker may always revoke it, also once they lost the repository.
 pub async fn revoke(req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "revoke a share link").await?;
     #[derive(Deserialize)]
@@ -182,22 +184,26 @@ pub async fn revoke(req: Request, env: &Env, config: &Config, id: &str) -> Answe
         work: String,
         repo: String,
         repository: String,
+        made_by_id: Option<f64>,
     }
     let db = env.d1("DB")?;
     let row: Option<Row> = db
-        .prepare("SELECT s.work, w.repo, w.repository FROM shares s JOIN works w ON w.id = s.work WHERE s.id = ?1")
+        .prepare("SELECT s.work, w.repo, w.repository, s.made_by_id FROM shares s JOIN works w ON w.id = s.work WHERE s.id = ?1")
         .bind(&[id.into()])?
         .first(None)
         .await?;
     let row = row.ok_or_else(not_found)?;
-    let viewer = Viewer::Person(&person);
-    let read = Action::Read {
-        work: Some(&row.work),
-    };
-    access::can(env, config, viewer, read, &row.repo)
-        .await
-        .map_err(Refusal::hidden)?;
-    access::can(env, config, viewer, Action::Share, &row.repository).await?;
+    let mine = row.made_by_id.map(|by| by as u64) == Some(person.id(env, config).await?);
+    if !mine {
+        let viewer = Viewer::Person(&person);
+        let read = Action::Read {
+            work: Some(&row.work),
+        };
+        access::can(env, config, viewer, read, &row.repo)
+            .await
+            .map_err(Refusal::hidden)?;
+        access::can(env, config, viewer, Action::Share, &row.repository).await?;
+    }
     db.prepare("DELETE FROM shares WHERE id = ?1")
         .bind(&[id.into()])?
         .run()
