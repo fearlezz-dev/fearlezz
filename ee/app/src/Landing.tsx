@@ -241,7 +241,7 @@ const CAPTIONS = [
   "Its proof: five checks tick in, a slow step is marked, and red before green shows the fix.",
   "Its pictures: the screen on main and with the change, the change marked, in 12 pictures.",
   "It is proven and needs you: Merge with Enter, or Later with L.",
-  "Merge is pressed and gives way to merged into main, the pen frame and its mark clear away for merged, and the pictures are signed as looking right.",
+  "Merge is pressed and gives way to merged into main, the pen frame and its mark clear away, and the pictures are signed as looking right.",
 ];
 
 // The sheet's drawing, in a box 400 wide and 440 tall: a phone's width, so its words keep their
@@ -253,7 +253,7 @@ const r: Rng = seeded("landing story");
 const sides = (x: number, y: number, w: number, h: number, o: number, j = 1) => box(r, x, y, w, h, o, j).split(/ (?=M)/);
 
 /** About how wide `words` set at `size` are. */
-const wide = (words: string, size: number, bold = false) => words.length * size * (bold ? 0.64 : 0.55);
+const wide = (words: string, size: number, bold = false) => words.length * size * (bold ? 0.6 : 0.55);
 
 /** A row of the board: its agent and what it does. */
 const ROWS = [
@@ -288,8 +288,7 @@ const SIGNED = {
   intoMain: [5, 0.21, 0.28],
   frame: [5, 0.3, 0.44],
   needs: [5, 0.45, 0.52],
-  merged: [5, 0.53, 0.6],
-  stamp: [5, 0.62, 0.76],
+  stamp: [5, 0.55, 0.7],
 } satisfies Record<string, Window>;
 
 const DONE = ["6 checks passed", "fix proved, red before green", "1 change, in 12 pictures"];
@@ -633,7 +632,6 @@ function Sheet(props: { at: () => number }) {
       </g>
       {/* On the title strip, at its right end where the board's rows keep their marks. */}
       <Mark level="strong" text="needs you" tone="pen" right={372} y={33} in={[4, 0.5, 0.6]} out={SIGNED.needs} />
-      <Mark level="strong" text="merged" tone="ok" right={372} y={33} in={SIGNED.merged} />
       {/* Merge or Later, until Merge presses in and the change merges: then it gives way. */}
       <G in={[4, 0.6, 0.72]} out={SIGNED.buttons}>
         <g transform={`translate(103 341) scale(${(1 - 0.06 * pressed()).toFixed(3)}) translate(-103 -341)`}>
@@ -656,7 +654,7 @@ function Sheet(props: { at: () => number }) {
       </G>
 
       {/* Signed off (`SIGNED`): Merge presses in, the buttons give way to merged into main, the
-          pen frame and its mark clear away for merged, then the stamp thumps down. */}
+          pen frame and its mark clear away, then the stamp thumps down. */}
       <g style={{ opacity: stamped() > 0 ? Math.min(1, stamped() * 4) : 0 }} data-stamp>
         <g transform={`translate(200 230) rotate(-7) scale(${(stamped() > 0 ? 1.9 - 0.9 * thump(stamped()) : 1.9).toFixed(3)})`}>
           <For each={LINES.stamp}>{(d) => <path d={d} class="l-s-ok" />}</For>
