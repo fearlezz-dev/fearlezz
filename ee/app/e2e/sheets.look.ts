@@ -408,22 +408,3 @@ test("grown, a long text scrolls within its sheet and the verdict stays at the b
   expect(view.scrolls, "the text scrolls within the drawing, not the whole table").toBe(true);
   expect(Math.abs(view.verdict - view.room), "the verdict at the bottom").toBeLessThan(3);
 });
-
-test("the work page's way into the review is a filled pencil button showing its key", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
-  const open = page.locator("[data-open-review]");
-  await expect(open).toHaveClass(/bp-btn-filled/);
-  if (test.info().project.name !== "mobile") await expect(open.locator("kbd")).toHaveText("R");
-  const off = await page.locator("[data-pictures] .pictures-head").evaluate((h) =>
-    [...h.querySelectorAll<HTMLElement>("button, a")].filter((e) => e.matches(".btn, .plain, .ghost, .chip") || Number.parseFloat(getComputedStyle(e).borderTopLeftRadius) > 0).length,
-  );
-  expect(off, "no old style control beside it").toBe(0);
-  const [words, fill] = await open.evaluate((b) => [
-    getComputedStyle(b.querySelector(".over")!).color,
-    [...b.querySelectorAll<SVGPathElement>("svg path")].map((p) => getComputedStyle(p).fill).find((f) => f && f !== "none") ?? "",
-  ]);
-  expect(fill, "a filled box").not.toBe("");
-  expect(words, "its words stand out from the fill").not.toBe(fill);
-  await open.click();
-  await expect(page.locator("[data-review]")).toBeVisible();
-});

@@ -147,7 +147,7 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
             )}
           </For>
         </p>
-        <Button kind="filled" keyHint="R" class="open-review" data-open-review title="Open the review (r)" onClick={() => show(true)}>
+        <button type="button" class="btn ok" data-open-review onClick={() => show(true)}>
           Review
           <Show when={waiting()}>
             {(n) => (
@@ -156,7 +156,7 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
               </span>
             )}
           </Show>
-        </Button>
+        </button>
         <Show when={localBy(props.run)}>
           {(who) => (
             <p class="unproven" data-unproven title="A local run is the agent's word: notes reach the agent now, verdicts wait for CI">

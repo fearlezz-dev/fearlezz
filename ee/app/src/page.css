@@ -1087,10 +1087,3 @@ html, * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--quiet
 .no-footage span { padding: 6px 14px; border-radius: 999px; background: var(--raised); color: var(--quiet); border: 1px solid var(--line); box-shadow: var(--float); font-size: 0.8rem; font-weight: 700; line-height: 1.4; }
 .lane .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--ink) 10%, transparent) 0 3px, transparent 3px 7px), var(--sunk); }
 @media (prefers-reduced-motion: reduce) { .no-footage { animation: none; } }
-
-/* The way into the review: a filled pencil button, how much waits beside its word. The work
-   page keeps the glass look, so the button carries the drawing's ink itself. */
-.pictures-head .open-review { --ink: #12357a; --on-ink: #ffffff; --chalk: #c98a00; font-size: 14px; padding: 8px 16px; }
-@media (prefers-color-scheme: dark) { .pictures-head .open-review { --ink: #f2f7ff; --on-ink: #0a2347; --chalk: #ffe27a; } }
-.pictures-head .open-review .num { margin-left: 8px; font-weight: 600; opacity: 0.8; }
-@media (hover: none) and (pointer: coarse) { .pictures-head .open-review kbd { display: none; } }
