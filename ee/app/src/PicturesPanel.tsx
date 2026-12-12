@@ -715,6 +715,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 state={props.state}
                 current={currentKey()}
                 checks={checks()}
+                files={files() ?? ""}
                 onPick={pick}
               />
             }
@@ -1033,6 +1034,7 @@ function RestList(props: {
   state: Snapshot;
   current: string | undefined;
   checks: number;
+  files: string;
   onPick: (key: string) => void;
 }) {
   // Each picture's place in the list, as the sidebar keeps it in view.
@@ -1053,7 +1055,9 @@ function RestList(props: {
           aria-label={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}`}
           title={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}${props.checks > 1 ? `, ${p.check}` : ""}`}
           onClick={() => props.onPick(p.key)}
-        />
+        >
+          <Thumb shown={p} files={props.files} />
+        </button>
       )}
       </For>
     </span>

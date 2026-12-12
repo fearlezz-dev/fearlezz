@@ -1,35 +1,80 @@
-// The review never scrolls: each plate is a sheet as tall as the room its controls leave, and
-// its picture gets the height the plate has once its title strip and its own controls (the scale
-// bar, a film's timeline, the legend) are laid out, so stepping through pictures always shows the
-// whole of each with its review.
+// The review never scrolls: the room above the verdict holds the sheets of the drawing, each as
+// big as its picture, centred with paper around them. A picture gets the height the room leaves
+// once its sheet's title strip and its own controls (the scale bar, a film's timeline, the
+// legend) and what stacks beside its sheet are laid out, so stepping through pictures always
+// shows the whole of each with its review.
 
 /** The least a picture is given, so a window crowded with notes still shows one. */
 const LEAST = 120;
 
-/** The air kept above and below a picture, between its plate's title strip and its controls. */
-const AIR = 8;
-
 const px = (v: string) => Number.parseFloat(v) || 0;
+const shown = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).position !== "absolute";
+const tall = (e: Element) => e.getBoundingClientRect().height;
+/** Whether two boxes share no height, so one stacks above the other. */
+const stacked = (a: Element, b: Element) => {
+  const [x, y] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+  return x.bottom <= y.top + 0.5 || y.bottom <= x.top + 0.5;
+};
 
-/** The height each picture in the review `table` may take: the least any shown plate leaves its
- * picture. It is read from the plates' own heights, which the window and the controls set and the
- * pictures never do, so setting it changes nothing it is read from. None when it shows no
+/** What `box` spends of its height on itself and on what stacks beside `child`: its padding,
+ * borders, and each shown child above or below it with the gap before it. */
+function spent(box: Element, child: Element): number {
+  const style = getComputedStyle(box);
+  const others = [...box.children].filter((c) => c !== child && shown(c) && stacked(c, child));
+  const edges = px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth);
+  return edges + others.reduce((n, c) => n + tall(c) + px(style.rowGap), 0);
+}
+
+/** The height each picture in the review `table` may take: the least any shown sheet leaves its
+ * picture. It is read from the room the sheets sit in, which the window and the controls size and
+ * the pictures never do, so setting it changes nothing it is read from. None when it shows no
  * picture. */
 export function fitOf(table: HTMLElement): number | undefined {
   const plates = [...table.querySelectorAll<HTMLElement>("figure.plate")].filter((p) => p.getClientRects().length > 0);
   const rooms = plates.flatMap((plate) => {
-    const parts = [...plate.children].filter((c) => c.getClientRects().length > 0 && getComputedStyle(c).position !== "absolute");
-    const frame = parts.find((c) => c.classList.contains("frame"));
-    if (!frame) return [];
-    const style = getComputedStyle(plate);
-    const rest = parts.filter((c) => c !== frame).reduce((n, c) => n + c.getBoundingClientRect().height, 0);
-    const gaps = px(style.rowGap) * (parts.length - 1);
+    const room = plate.closest<HTMLElement>(".plates");
+    const frame = [...plate.children].find((c) => c.classList.contains("frame"));
+    if (!room || !frame) return [];
+    let left = room.clientHeight;
+    for (let child: Element = frame, box = plate; ; child = box, box = box.parentElement!) {
+      left -= spent(box, child);
+      if (box === room) break;
+    }
     const edge = getComputedStyle(frame);
-    const frameEdges = px(edge.borderTopWidth) + px(edge.borderBottomWidth) + px(edge.paddingTop) + px(edge.paddingBottom);
-    return [plate.clientHeight - px(style.paddingTop) - px(style.paddingBottom) - rest - gaps - frameEdges - 2 * AIR];
+    left -= px(edge.marginTop) + px(edge.marginBottom) + px(edge.borderTopWidth) + px(edge.borderBottomWidth) + px(edge.paddingTop) + px(edge.paddingBottom);
+    return [left];
   });
   if (!rooms.length) return undefined;
   return Math.max(LEAST, Math.floor(Math.min(...rooms)));
+}
+
+/** Sets each sheet's `--hug`, the width its picture takes at height `fit` with the sheet's own
+ * margins, so a sheet is no wider than its picture; and puts the grow button at the top right
+ * corner of the first row of sheets, on their title strips. Neither changes the room. */
+function hug(table: HTMLElement, fit: number) {
+  const plates = [...table.querySelectorAll<HTMLElement>("figure.plate")].filter((p) => p.getClientRects().length > 0);
+  for (const plate of plates) {
+    const frame = [...plate.children].find((c) => c.classList.contains("frame"));
+    const edge = frame && getComputedStyle(frame);
+    const [w, h] = [px(edge?.getPropertyValue("--w") ?? ""), px(edge?.getPropertyValue("--h") ?? "")];
+    const set = (v: string) => plate.style.getPropertyValue("--hug") !== v && (v ? plate.style.setProperty("--hug", v) : plate.style.removeProperty("--hug"));
+    if (!edge || !w || !h) {
+      set("");
+      continue;
+    }
+    const sides = px(edge.marginLeft) + px(edge.marginRight) + px(edge.borderLeftWidth) + px(edge.borderRightWidth);
+    set(`${Math.ceil((fit * w) / h + sides)}px`);
+  }
+  const grow = table.querySelector<HTMLElement>("[data-full-screen]");
+  const hold = grow?.offsetParent;
+  if (!grow || !hold || !plates.length) return;
+  const first = plates[0]!.getBoundingClientRect();
+  const row = plates.map((p) => p.getBoundingClientRect()).filter((r) => Math.abs(r.top - first.top) < 2);
+  const box = hold.getBoundingClientRect();
+  const top = `${Math.round(first.top - box.top)}px`;
+  const right = `${Math.round(box.right - Math.max(...row.map((r) => r.right)))}px`;
+  if (grow.style.top !== top) grow.style.top = top;
+  if (grow.style.right !== right) grow.style.right = right;
 }
 
 /** Keeps `--fit` on full screen `table` as its pictures' height while it is laid out anew: a
@@ -42,8 +87,9 @@ export function fitting(table: HTMLElement): () => void {
       const h = fitOf(table);
       if (h === undefined) return;
       const was = Number.parseFloat(table.style.getPropertyValue("--fit"));
-      // The plates' room does not depend on the pictures' height, so this settles at once.
+      // The room does not depend on the pictures' height, so this settles at once.
       if (!(Math.abs(was - h) < 1)) table.style.setProperty("--fit", `${h}px`);
+      hug(table, h);
     });
   };
   const sizes = new ResizeObserver(fit);
@@ -52,7 +98,7 @@ export function fitting(table: HTMLElement): () => void {
   // over then, shallower than what is being delivered, is a resize loop.
   let watched = new Set<Element>();
   const watch = () => {
-    const now = new Set<Element>([table, ...table.children, ...table.querySelectorAll(".stage > *, .verdict > *, figure.plate, figure.plate > *")]);
+    const now = new Set<Element>([table, ...table.children, ...table.querySelectorAll(".stage > *, .verdict > *, .plates, .plates > *, .plates > * > *, figure.plate, figure.plate > *")]);
     for (const e of watched) if (!now.has(e)) sizes.unobserve(e);
     for (const e of now) if (!watched.has(e)) sizes.observe(e);
     watched = now;

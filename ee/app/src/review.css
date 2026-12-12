@@ -108,11 +108,13 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 
 /* A screen per row, a cell per variant: a pen box waits, a tick looks right, pen filled has a
    note, a plain cell has nothing to look at; the current one has a chalk frame. */
-.rv { --cell: 34px; }
+.rv { --cell: 40px; }
 .rv-sheets { gap: 0; padding-top: 0; }
 .rv-screen {
   display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 26px; padding: 0 2px 0 4px;
 }
+/* Rows out of view are not drawn, so an index of hundreds of pictures stays light. */
+.rv-sheets .rv-screen { content-visibility: auto; contain-intrinsic-size: auto 32px; padding: 4px 6px 4px 4px; }
 .rv-sheets .rv-screen + .rv-screen { box-shadow: 0 -1px 0 color-mix(in srgb, var(--soft) 18%, transparent); }
 .rv-screen-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; }
 .rv-again .bp-mark { font-size: 11px; padding: 0 4px; }
@@ -121,19 +123,33 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 .rv-columns { position: sticky; top: 28px; z-index: 1; padding: 6px 8px 4px 10px; background: var(--sheet); }
 .rv-column { display: grid; justify-items: center; color: var(--soft); font: 700 9.5px/1.15 var(--sans); }
 .rv-cells { display: flex; flex-wrap: wrap; gap: 3px; }
-.rv-cell { position: relative; width: var(--cell); height: 16px; padding: 0; border: 0; background: var(--sheet2); cursor: pointer; }
-.rv-cells .rv-cell { width: 14px; height: 10px; }
-.rv-cell.waits { box-shadow: inset 0 0 0 1.5px var(--pen); background: transparent; }
-.rv-cell.noted { background: var(--pen); }
-.rv-cell.ok::after {
-  content: ""; position: absolute; left: calc(50% - 2px); top: 1px; width: 4px; height: 8px;
-  border: solid var(--ok); border-width: 0 2px 2px 0; transform: rotate(40deg);
+/* Each cell shows its picture, its standing drawn over it: a pen frame waits, a pen wash and a
+   heavier frame has a note, a tick over the faded picture looks right, a faded picture has
+   nothing to look at; a film is underlined dashed; the current one has a square chalk frame. */
+.rv-cell {
+  position: relative; display: block; width: var(--cell); height: 24px; padding: 0; border: 0; border-radius: 0; background: var(--sheet2);
+  cursor: pointer; overflow: hidden;
 }
-.rv-cells .rv-cell.ok::after { top: 0; height: 6px; width: 3px; }
-.rv-cell.film { border-bottom: 2px dashed var(--soft); }
-.rv-cell.again { box-shadow: inset 0 0 0 1.5px var(--again); }
+.rv-cell > * { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; pointer-events: none; }
+.rv-cell > .text-thumb {
+  font-size: 0; background: repeating-linear-gradient(var(--sheet2) 0 3px, color-mix(in srgb, var(--soft) 40%, transparent) 3px 4px) 4px 4px / calc(100% - 8px) calc(100% - 8px) no-repeat;
+}
+.rv-cell::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.rv-cells .rv-cell { width: 14px; height: 10px; }
+.rv-cell.waits::before { box-shadow: inset 0 0 0 1.5px var(--pen); }
+.rv-cell.noted::before { box-shadow: inset 0 0 0 2.5px var(--pen); background: color-mix(in srgb, var(--pen) 30%, transparent); }
+.rv-cells .rv-cell.noted::before { background: var(--pen); }
+.rv-cell.quiet > *, .rv-cell.ok > * { opacity: 0.45; }
+.rv-cell.ok::after {
+  content: ""; position: absolute; z-index: 2; left: calc(50% - 3px); top: calc(50% - 7px); width: 5px; height: 10px;
+  border: solid var(--ok); border-width: 0 2.5px 2.5px 0; transform: rotate(40deg);
+}
+.rv-cells .rv-cell.ok::after { left: calc(50% - 2px); top: 0; height: 6px; width: 3px; border-width: 0 2px 2px 0; }
+.rv-cell.film { overflow: visible; }
+.rv-cell.film:not(.ok)::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; border-bottom: 2px dashed var(--soft); }
+.rv-cell.again::before { box-shadow: inset 0 0 0 2px var(--again); }
 .rv-cell:hover { outline: 1.5px solid var(--soft); outline-offset: 1px; }
-.rv-cell[aria-current="true"] { outline: 2px solid var(--chalk); outline-offset: 1px; }
+.rv-cell[aria-current="true"] { outline: 2px solid var(--chalk); outline-offset: 2px; }
 .rv-fold { display: block; width: calc(100% - 12px); margin: 6px; padding: 4px 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
 
 /* The drawing: plates on the grid, each with a title strip on the band colour; under them the
@@ -142,26 +158,32 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   position: relative; inset: auto; z-index: auto; animation: none; min-width: 0; min-height: 0;
   background: transparent; padding: 0; gap: 8px;
 }
-/* Each plate is a sheet as tall as the room the controls leave: its title strip on top, its
-   picture centred, and its own controls (the scale bar, a film's timeline, the legend) at its
-   foot, just above the title block and the verdict at the bottom. The room never depends on the
-   pictures, so fitting them to it settles at once (fit.ts). */
-.rv .table[data-full] .stage-hold, .rv .table[data-full] .stage, .rv .table[data-full] .plates {
+/* The room above the verdict holds the drawing's sheets, centred with paper around them. Each
+   sheet hugs its picture: its title strip on top, the picture with a little air, and its own
+   controls (the scale bar, a film's clock, the legend) right under it. The room never depends on
+   the pictures, so fitting them to it settles at once (fit.ts). */
+.rv .table[data-full] .stage-hold, .rv .table[data-full] .stage {
   flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0;
 }
+.rv .table[data-full] .plates { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 0; margin: 0; }
+.rv .table[data-full] .plates > * { flex: none; }
+/* A text is no picture to fit: as long as the room allows, then it scrolls within. */
+.rv .table[data-full] .plates > .diff-lines { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .rv .table[data-full] .stage > :last-child { margin-block: 0; }
-.rv .table[data-full] .plates > :is(.layers, .busy-wrap) { flex: 1 1 0; min-height: 0; }
-.rv .table[data-full] .busy-wrap { display: flex; flex-direction: column; }
-.rv .table[data-full] .busy-wrap > .layers { flex: 1 1 0; min-height: 0; }
-.rv .table[data-full] .layers.side { grid-template-rows: minmax(0, 1fr); }
+.rv .table[data-full] .layers.side { align-items: center; justify-items: center; }
+.rv .table[data-full] figure.plate { width: min(100%, var(--hug, 100%)); align-self: center; }
+.rv .table[data-full] .layers:not(.plate) { background: none; padding: 0; }
+/* A film pair's clock, under both films, on a sheet of its own joined to theirs. */
+.rv .table[data-full] .plates > .film { margin: 0; padding: 6px 12px 10px; background: var(--sheet); }
 .rv .stage-hold { position: relative; }
 .rv .stage { gap: 8px; }
 .rv .against { background: var(--sheet); padding: 6px 8px; margin: 0; }
 .rv .plates { position: relative; }
 .rv .layers { gap: 10px; }
-.rv figure.plate { margin: 0; background: var(--sheet); padding: 0 0 8px; min-width: 0; display: flex; flex-direction: column; gap: 0; }
-.rv .plate > .frame { margin-block: auto; margin-inline: 8px; }
-.rv .table[data-full] .plate > .frame.sized { margin-inline: auto; }
+.rv figure.plate { margin: 0; background: var(--sheet); padding: 0 0 4px; min-width: 0; display: flex; flex-direction: column; gap: 0; }
+.rv .plate > .frame { margin: 8px; }
+/* A sized picture keeps 8px of sheet each side, never auto margins: the sheet hugs it (fit.ts). */
+.rv .table[data-full] .plate > .frame.sized { margin-inline: 8px; width: min(calc(100% - 16px), calc(var(--fit, 100vh) * var(--w) / var(--h))); }
 .rv .plate-strip {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 26px; margin: 0; padding: 0 34px 0 8px;
   background: var(--band); color: var(--band-soft); font: 600 11.5px var(--sans); letter-spacing: 0.03em;
@@ -301,8 +323,25 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 .rv .speeds .bp-btn[aria-pressed="true"] .u2 { opacity: 1; }
 .rv .clock .moments { gap: 2px; }
 .rv .clock .jump { padding: 5px 8px; font: 700 12.5px var(--mono); color: var(--pen); }
-.rv .timeline, .rv .lane, .rv .lane i, .rv .lane .span, .rv .playhead { border-radius: 0; }
-.rv .lane { background: var(--sheet2); }
+/* A film's lanes are ruled tracks, a scale under the clock: the lane's name small above its
+   rule, its marks as ticks rising from it, a span timed the same as a bracket, a free span
+   hatched, where the films differ a pen stroke on the rule, and the playhead in chalk. */
+.rv .timeline { height: 26px; margin: 4px 0 0; border-radius: 0; }
+.rv .timeline:has(.lane + .lane) { height: 52px; }
+.rv .lane, .rv .lane[data-lane] { top: 2px; height: 22px; background: none; border-radius: 0; overflow: visible; }
+.rv .lane + .lane { top: 28px; }
+.rv .lane::after { content: ""; position: absolute; left: 0; right: 0; bottom: 3px; height: 1.5px; background: var(--soft); }
+.rv .lane i { top: auto; bottom: 3px; height: 1.5px; border-radius: 0; background: none; }
+.rv .lane i[data-differs="true"] { bottom: 2px; height: 4px; z-index: 1; background: var(--pen); }
+.rv .lane .tick { top: auto; bottom: 3px; height: 9px; width: 1.5px; margin-left: -0.75px; background: var(--soft); }
+.rv .lane .span { top: auto; bottom: 4.5px; height: 7px; border-radius: 0; }
+.rv .lane .span[data-timing="free"] { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--soft) 55%, transparent) 0 1.5px, transparent 1.5px 5px); }
+.rv .lane .span[data-timing="same"] { box-shadow: inset 1.5px 0 0 var(--soft), inset -1.5px 0 0 var(--soft), inset 0 1.5px 0 var(--soft); }
+/* No footage: the rule turns to a hidden line, dashed. */
+.rv .lane .gap { top: auto; bottom: 1px; height: 5px; z-index: 1; background: linear-gradient(90deg, var(--soft) 0 4px, transparent 4px 7px) bottom 1px left 0 / 7px 1.5px repeat-x, var(--sheet); }
+.rv .lane em { top: 0; left: 10px; line-height: 11px; font: 600 10px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--soft); }
+.rv .playhead { width: 2px; margin-left: -1px; border-radius: 0; background: var(--chalk); z-index: 2; }
+.rv .playhead::before { content: ""; position: absolute; top: -4px; left: -4px; border: 5px solid transparent; border-top-color: var(--chalk); border-bottom: 0; }
 .rv .busy-says { border-radius: 0; background: var(--sheet); box-shadow: 0 0 0 1.5px var(--soft); }
 .rv .busy-says i { border-radius: 0; border-top-color: var(--chalk); }
 .rv .region { border-radius: 0; }
@@ -485,4 +524,11 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 @media (max-width: 700px) {
   .rv .say-menu, .rv .say-menu[data-float] { border-radius: 0; padding: 0 0 env(safe-area-inset-bottom); box-shadow: 0 -1.5px 0 var(--soft), 0 -10px 28px rgb(5 21 48 / 0.28); }
   .rv .reach-body { padding: 12px 14px 14px; }
+}
+
+/* On a desk the sheet index is a sheet as long as its rows, the paper showing under it. */
+@media (min-width: 721px) {
+  .rv-side { background: none; }
+  .rv-side > :not([hidden]) { background: var(--sheet); }
+  .rv-side > .rv-fold { width: 100%; margin: 0; padding: 6px 10px 10px; }
 }

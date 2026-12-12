@@ -88,6 +88,45 @@ export function Reach(props: {
     if (list.length) props.onSay(list, now());
   };
 
+  // The board opens above the row of the verdict that opened it, never over it: on a phone as wide
+  // as the screen, elsewhere from the split button's left edge, kept on the screen. However it
+  // was opened (the arrow, or a held Y), so Looks right always stays in sight.
+  let board: HTMLDivElement | undefined;
+  const place = () => {
+    if (!board || !props.menu) return;
+    const row = (board.closest(".decide") ?? board.parentElement)!.getBoundingClientRect();
+    const from = (board.closest(".rv-split") ?? board.parentElement)!.getBoundingClientRect();
+    const phone = innerWidth <= 700;
+    const s = board.style;
+    s.position = "fixed";
+    s.translate = "none";
+    s.top = "auto";
+    s.bottom = `${innerHeight - row.top + 8}px`;
+    s.maxHeight = `${Math.max(120, row.top - 16)}px`;
+    s.overflow = "auto";
+    if (phone) {
+      s.left = "0px";
+      s.right = "0px";
+    } else {
+      s.right = "auto";
+      s.left = `${Math.max(8, Math.min(from.left, innerWidth - board.offsetWidth - 8))}px`;
+    }
+  };
+  createEffect(
+    on(
+      () => props.menu,
+      (open) => {
+        if (!open) return;
+        place();
+        requestAnimationFrame(place);
+      },
+    ),
+  );
+  onMount(() => {
+    addEventListener("resize", place);
+    onCleanup(() => removeEventListener("resize", place));
+  });
+
   onMount(() => {
     // While it is open the board takes these keys before the page does.
     const keys = (e: KeyboardEvent) => {
@@ -122,7 +161,7 @@ export function Reach(props: {
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
   return (
-    <div class="say-menu reach" data-say-menu role="dialog" aria-label="Looks right on" hidden={!props.menu} data-float={props.menu === "float" ? "" : undefined}>
+    <div ref={board} class="say-menu reach" data-say-menu role="dialog" aria-label="Looks right on" hidden={!props.menu} data-float={props.menu === "float" ? "" : undefined}>
       <p class="say-head">
         Looks right on <span class="esc">Esc closes</span>
       </p>

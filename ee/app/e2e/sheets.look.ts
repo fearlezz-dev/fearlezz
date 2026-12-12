@@ -77,41 +77,75 @@ test("fitting the drawing to the window settles without a resize loop", async ({
   expect(loops).toEqual([]);
 });
 
-test("each plate is a sheet as tall as the room: its picture centred, its own controls at its foot, the verdict at the bottom", async ({ page }) => {
+/** Where each sheet of the drawing stands against its picture: "placed" when every sheet hugs
+ * its picture (its title strip and its own controls within a few pixels of it) and the sheets
+ * sit centred in the room above the verdict, paper around them; else what is off. */
+const hugged = (page: Page) =>
+  page.locator("[data-table]").evaluate((t) => {
+    const seen = (e: Element) => e.checkVisibility();
+    const plates = [...t.querySelectorAll("[data-stage] figure.plate")].filter(seen);
+    if (!plates.length) return "no sheet";
+    for (const plate of plates) {
+      const parts = [...plate.children].filter((c) => seen(c) && getComputedStyle(c).position !== "absolute");
+      const at = parts.findIndex((c) => c.classList.contains("frame"));
+      const frame = parts[at]!.getBoundingClientRect();
+      const box = plate.getBoundingClientRect();
+      const above = frame.top - parts[0]!.getBoundingClientRect().bottom;
+      const below = (parts[at + 1]?.getBoundingClientRect().top ?? box.bottom) - frame.bottom;
+      if (above >= 24 || below >= 24) return `${plate.className}: ${Math.round(above)}px above the picture, ${Math.round(below)}px below`;
+      const sides = Math.min(frame.left - box.left, box.right - frame.right);
+    if (sides >= 24 && plate.querySelector(".frame.sized")) return `${plate.className}: ${Math.round(sides)}px of empty sheet beside the picture`;
+    const last = parts.at(-1)!.getBoundingClientRect().bottom;
+      if (box.bottom - last >= 24) return `${plate.className}: ${Math.round(box.bottom - last)}px of empty sheet at its foot`;
+    }
+    // The sheets and what belongs to them (a film pair's clock) as one group, centred in the room.
+    const room = t.querySelector("[data-stage] .plates")!.getBoundingClientRect();
+    const group = [...t.querySelectorAll("[data-stage] .plates > *")].filter(seen).map((e) => e.getBoundingClientRect());
+    const top = Math.min(...group.map((r) => r.top));
+    const bottom = Math.max(...group.map((r) => r.bottom));
+    const off = top - room.top - (room.bottom - bottom);
+    if (Math.abs(off) >= 4 && top - room.top >= 4) return `the sheets sit ${Math.round(off / 2)}px off the room's middle`;
+    // Growing the picture is a corner of the first sheet's title strip, not loose on the paper.
+    const grow = t.querySelector("[data-full-screen]");
+    if (grow?.checkVisibility()) {
+      const g = grow.getBoundingClientRect();
+      const strip = plates[0]!.firstElementChild!.getBoundingClientRect();
+      const row = plates.filter((p) => Math.abs(p.getBoundingClientRect().top - plates[0]!.getBoundingClientRect().top) < 2);
+      const right = Math.max(...row.map((p) => p.getBoundingClientRect().right));
+      if (Math.abs(g.top - strip.top) >= 2 || Math.abs(g.right - right) >= 2) return "the grow button is off the title strip's corner";
+    }
+    return "placed";
+  });
+
+test("each sheet hugs its picture, its own controls right under it, the sheets centred in the room", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   for (const grown of [false, true]) {
     if (grown) await page.keyboard.press("f");
     for (const mode of ["1", "2", "3", "4", "5"]) {
       await page.keyboard.press(mode);
       await settled(page, true);
-      // Once the pictures are fitted to the window: the last control of the review at its bottom;
-      // in each plate the picture centred between its title strip and what follows it (the scale
-      // bar, the legend) or the sheet's foot, and what follows it at the sheet's foot.
-      const at = () =>
-        page.locator("[data-table]").evaluate((t) => {
-          const seen = (e: Element) => e.checkVisibility();
-          const shown = [...t.children].filter(seen);
-          const pad = Number.parseFloat(getComputedStyle(t).paddingBottom);
-          const end = t.getBoundingClientRect().bottom - pad - shown.at(-1)!.getBoundingClientRect().bottom;
-          if (Math.abs(end) >= 2) return `the last control ends ${end}px above the bottom`;
-          for (const plate of [...t.querySelectorAll("[data-stage] figure.plate")].filter(seen)) {
-            const parts = [...plate.children].filter((c) => seen(c) && getComputedStyle(c).position !== "absolute");
-            const frame = parts.find((c) => c.classList.contains("frame"))!.getBoundingClientRect();
-            const strip = parts[0]!.getBoundingClientRect();
-            const after = parts.slice(parts.findIndex((c) => c.classList.contains("frame")) + 1);
-            const box = plate.getBoundingClientRect();
-            const foot = box.bottom - Number.parseFloat(getComputedStyle(plate).paddingBottom);
-            const below = (after[0]?.getBoundingClientRect().top ?? foot) - frame.bottom;
-            const above = frame.top - strip.bottom;
-            if (Math.abs(above - below) >= 3) return `${plate.className}: ${above}px above the picture, ${below}px below`;
-            const last = after.at(-1);
-            if (last && Math.abs(foot - last.getBoundingClientRect().bottom) >= 2) return `${last.className} ends ${foot - last.getBoundingClientRect().bottom}px above the sheet's foot`;
-          }
-          return "placed";
-        });
-      await expect.poll(at, { message: `mode ${mode}${grown ? ", grown" : ""}` }).toBe("placed");
+      await expect.poll(() => hugged(page), { message: `mode ${mode}${grown ? ", grown" : ""}` }).toBe("placed");
     }
   }
+});
+
+test("a film's sheet hugs it too, its clock and lane right under the picture", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  await pick(page, "ee-page-look/checkout/desktop.webm");
+  await settled(page, true);
+  await expect.poll(() => hugged(page)).toBe("placed");
+  const gap = await page.locator("[data-stage] .film").evaluate((f) => {
+    const clock = f.querySelector(".clock")!.getBoundingClientRect();
+    const lane = f.querySelector(".lane")!.getBoundingClientRect();
+    return lane.top - clock.bottom;
+  });
+  expect(gap, "the lane right under the clock").toBeLessThan(16);
+  const lane = await page.locator("[data-stage] .lane").first().evaluate((l) => ({
+    fill: getComputedStyle(l).backgroundColor,
+    label: getComputedStyle(l.querySelector("em")!).fontWeight,
+  }));
+  expect(lane.fill, "a ruled track, not a filled bar").toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+  expect(Number(lane.label), "its name a quiet label").toBeLessThan(700);
 });
 
 test("the pictures' fitted height holds still once settled, in every way to compare", async ({ page }) => {
@@ -408,3 +442,63 @@ test("grown, a long text scrolls within its sheet and the verdict stays at the b
   expect(view.scrolls, "the text scrolls within the drawing, not the whole table").toBe(true);
   expect(Math.abs(view.verdict - view.room), "the verdict at the bottom").toBeLessThan(3);
 });
+
+test("the sheet index shows each picture in its cell, the current one in a square chalk frame", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  await openIndex(page);
+  const side = page.locator("[data-sidebar]");
+  await expect(side.locator(".rv-cell img").first()).toBeVisible();
+  const cells = await side.locator(".rv-cell").evaluateAll((all) =>
+    all.filter((c) => c.checkVisibility()).map((c) => ({ shows: !!c.querySelector("img, video, .text-thumb"), round: getComputedStyle(c).borderTopLeftRadius })),
+  );
+  expect(cells.filter((c) => !c.shows), "every cell shows its picture").toEqual([]);
+  expect(cells.filter((c) => c.round !== "0px"), "square cells").toEqual([]);
+  const frame = await side.evaluate((s) => {
+    const chalk = document.createElement("i");
+    chalk.style.color = "var(--chalk)";
+    s.append(chalk);
+    const want = getComputedStyle(chalk).color;
+    chalk.remove();
+    return { want, got: getComputedStyle(s.querySelector<HTMLElement>('.rv-cell[aria-current="true"]')!).outlineColor };
+  });
+  expect(frame.got, "the current cell in chalk").toBe(frame.want);
+});
+
+test("on a desk the sheet index is a sheet that ends after its last row, paper below it", async ({ page }) => {
+  deskOnly();
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  const look = await page.locator("[data-sidebar]").evaluate((s) => {
+    const shown = [...s.children].filter((c) => c.checkVisibility());
+    return { fill: getComputedStyle(s).backgroundColor, end: shown.at(-1)!.getBoundingClientRect().bottom, bottom: s.getBoundingClientRect().bottom };
+  });
+  expect(look.fill, "no sheet behind the rows").toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+  expect(look.bottom - look.end, "paper under the last row").toBeGreaterThan(100);
+});
+
+for (const how of ["the arrow", "Shift+Y"] as const)
+  test(`the board of how far looks right reaches opens above the verdict, never over it (${how})`, async ({ page }) => {
+    await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+    await pick(page, "ee-page-look/profile/desktop/dark.png");
+    await settled(page, true);
+    if (how === "Shift+Y") await page.keyboard.press("Shift+Y");
+    else await page.locator("[data-say-more]").click();
+    const board = page.locator("[data-say-menu]");
+    await expect(board).toBeVisible();
+    // It is placed in the frame after it opens, while it still fades in from nothing.
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector("[data-say-menu]")!.getBoundingClientRect().bottom <= document.querySelector("[data-review] .verdict .decide")!.getBoundingClientRect().top + 1))
+      .toBe(true);
+    const placed = await page.evaluate(() => {
+      const b = document.querySelector("[data-say-menu]")!.getBoundingClientRect();
+      const row = document.querySelector("[data-review] .verdict .decide")!.getBoundingClientRect();
+      const say = document.querySelector<HTMLElement>("[data-review] .verdict [data-say]")!;
+      const s = say.getBoundingClientRect();
+      const hit = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2);
+      return { bottom: b.bottom, row: row.top, top: b.top, left: b.left, right: b.right, width: innerWidth, sayShows: !!hit && say.contains(hit) };
+    });
+    expect(placed.bottom, "above the verdict row").toBeLessThanOrEqual(placed.row + 1);
+    expect(placed.sayShows, "Looks right stays in sight").toBe(true);
+    expect(placed.top, "on the screen").toBeGreaterThanOrEqual(0);
+    expect(placed.left).toBeGreaterThanOrEqual(0);
+    expect(placed.right).toBeLessThanOrEqual(placed.width);
+  });
