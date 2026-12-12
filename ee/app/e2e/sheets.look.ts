@@ -490,7 +490,12 @@ for (const how of ["the arrow", "Shift+Y"] as const)
     await expect(board).toBeVisible();
     // It is placed in the frame after it opens, while it still fades in from nothing.
     await expect
-      .poll(() => page.evaluate(() => document.querySelector("[data-say-menu]")!.getBoundingClientRect().bottom <= document.querySelector("[data-review] .verdict .decide")!.getBoundingClientRect().top + 1))
+      .poll(() =>
+        page.evaluate(() => {
+          const b = document.querySelector("[data-say-menu]")!.getBoundingClientRect();
+          return b.top >= 0 && b.bottom <= document.querySelector("[data-review] .verdict .decide")!.getBoundingClientRect().top + 1;
+        }),
+      )
       .toBe(true);
     const placed = await page.evaluate(() => {
       const b = document.querySelector("[data-say-menu]")!.getBoundingClientRect();

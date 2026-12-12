@@ -95,6 +95,9 @@ export function Reach(props: {
   const place = () => {
     if (!board || !props.menu) return;
     const row = (board.closest(".decide") ?? board.parentElement)!.getBoundingClientRect();
+    // Not laid out yet (the review still settling): the sizes below would place it off the
+    // screen. The next change of size places it.
+    if (!row.height) return;
     const from = (board.closest(".rv-split") ?? board.parentElement)!.getBoundingClientRect();
     const phone = innerWidth <= 700;
     const s = board.style;
@@ -122,9 +125,25 @@ export function Reach(props: {
       },
     ),
   );
+  // Placed again whenever the row, the board or the review around them changes size while it is
+  // open, so it follows the verdict as the review settles.
   onMount(() => {
+    const sizes = new ResizeObserver(() => place());
+    createEffect(
+      on(
+        () => props.menu,
+        (open) => {
+          sizes.disconnect();
+          if (!open || !board) return;
+          for (const e of [board, board.closest(".decide"), board.closest(".verdict"), board.closest("[data-review]")]) if (e) sizes.observe(e);
+        },
+      ),
+    );
     addEventListener("resize", place);
-    onCleanup(() => removeEventListener("resize", place));
+    onCleanup(() => {
+      sizes.disconnect();
+      removeEventListener("resize", place);
+    });
   });
 
   onMount(() => {
