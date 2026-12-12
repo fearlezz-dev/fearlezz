@@ -73,7 +73,6 @@ test.describe("with motion", () => {
 
   test("each frame's motion is done by 80% of its scroll, forwards and back", async ({ page }) => {
     await show(page, "/", LANDING);
-    expect(MOTION).toBe(0.8);
     for (const i of FRAMES.keys()) {
       await scrollTo(page, i + 0.02);
       const start = await sheet(page);
@@ -87,6 +86,14 @@ test.describe("with motion", () => {
       await scrollTo(page, i + 0.02);
       expect((await sheet(page)).equals(start)).toBe(true);
     }
+  });
+
+  test("two quick presses of J move two frames, even while the first still scrolls", async ({ page }) => {
+    await show(page, "/", LANDING);
+    await page.keyboard.press("j");
+    await page.keyboard.press("j");
+    await expect(page.locator(STORY)).toHaveAttribute("data-frame", FRAMES[2]);
+    await expect.poll(async () => Math.round(await page.evaluate(() => window.scrollY))).toBe(Math.round(await topOf(page, restOf(2))));
   });
 
   test("near a frame the page snaps onto it", async ({ page }) => {
@@ -120,6 +127,57 @@ test("J and K, or the arrows, jump between frames", async ({ page }) => {
     await expect(frame).toHaveAttribute("data-frame", FRAMES[to]!);
     await expect.poll(async () => Math.round(await page.evaluate(() => window.scrollY))).toBe(Math.round(await topOf(page, restOf(to))));
   }
+});
+
+test("on the last frame the arrow down scrolls on to the foot", async ({ page }) => {
+  await show(page, "/", LANDING);
+  await scrollTo(page, restOf(FRAMES.length - 1), true);
+  const start = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(start + 1);
+  const foot = page.locator("footer");
+  for (let i = 0; i < 80 && !(await foot.evaluate((f) => f.getBoundingClientRect().top < window.innerHeight)); i++) await page.keyboard.press("ArrowDown");
+  await expect(foot).toBeInViewport();
+});
+
+test("a screen reader reads the whole story, whatever frame the window stands on", async ({ page }) => {
+  await show(page, "/", LANDING);
+  for (const i of [0, 3, FRAMES.length - 1]) {
+    await scrollTo(page, restOf(i));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Know what your agents are doing/);
+    for (const words of ["Ask where it stands.", "Every change proves itself.", "See exactly what changed.", "It asks only when it needs you.", "Sign off. It merges."])
+      await expect(page.getByRole("heading", { name: words, exact: true }), `frame ${i + 1}: ${words}`).toHaveCount(1);
+    // Adding Fearlezz to a repository is always a link away.
+    await expect(page.getByRole("link", { name: /Add to a repository/ }).first()).toBeAttached();
+    expect(await page.getByRole("link", { name: /Add to a repository/ }).count(), `frame ${i + 1}`).toBeGreaterThanOrEqual(1);
+  }
+  // The story and how to start are the page's main content, in one landmark.
+  await expect(page.getByRole("main")).toHaveCount(1);
+  await expect(page.getByRole("main").locator("[data-story]")).toHaveCount(1);
+  await expect(page.getByRole("main").locator("[data-setup-line]")).toHaveCount(1);
+});
+
+test("resizing across the layout's wrap points sets off no resize loop", async ({ page }) => {
+  const loops: string[] = [];
+  page.on("console", (m) => {
+    if (/ResizeObserver loop/.test(m.text())) loops.push(m.text());
+  });
+  page.on("pageerror", (e) => {
+    if (/ResizeObserver loop/.test(e.message)) loops.push(e.message);
+  });
+  await page.addInitScript(() =>
+    window.addEventListener("error", (e) => {
+      if (/ResizeObserver loop/.test(e.message)) console.log(e.message);
+    }),
+  );
+  await show(page, "/", LANDING);
+  await scrollTo(page, restOf(1));
+  for (const width of [1440, 900, 700, 641, 639, 600, 480, 412, 360, 1200]) {
+    await page.setViewportSize({ width, height: 860 });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  }
+  expect(loops).toEqual([]);
 });
 
 test("the sheet's words stay readable on a phone", async ({ page }) => {

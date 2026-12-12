@@ -49,24 +49,38 @@ export function Landing() {
   const [showcase] = createResource(showcaseOf);
   return (
     <div class="bp-drawing l-page">
-      <Story />
-      <main class="l-below">
-        <section class="l-start" aria-labelledby="l-start-title">
-          <h2 id="l-start-title">Start with one paste</h2>
-          <p>Give this line to your coding agent.</p>
-          <SetupLine />
-        </section>
+      <main class="l-main">
+        <Story />
+        <div class="l-below">
+          <section class="l-start" aria-labelledby="l-start-title">
+            <h2 id="l-start-title">Start with one paste</h2>
+            <p>Give this line to your coding agent.</p>
+            <SetupLine />
+          </section>
+        </div>
       </main>
       <Foot showcase={showcase() ?? null} />
     </div>
   );
 }
 
+/** The sheet's own box, a phone's width, in which it is drawn. */
+const VIEW = { w: 400, h: 440 };
+
+/** How the stage places the sheet: the room between the headline and the sheet, the room kept
+ * for the scale bar under it, the least room at each side, and the least and most height. */
+const STAGE = { gap: 12, foot: 40, side: 12, least: 200, most: 600 };
+
+/** How wide the stage is when it lays out as a phone. */
+const NARROW = 640;
+
 /** The story: a stage that stays in the window while the page scrolls past it, the headlines
- * over the sheet, and a scale bar of the frames along its foot. */
+ * over the sheet, and a scale bar of the frames along its foot. The headlines move with the
+ * scroll, so a screen reader is given the whole story at once instead, in one list. */
 function Story() {
   let story!: HTMLDivElement;
   let stage!: HTMLDivElement;
+  let band!: HTMLDivElement;
   const heads: HTMLDivElement[] = [];
   const [p, setP] = createSignal(0);
   const [still, setStill] = createSignal(stillMedia());
@@ -77,7 +91,13 @@ function Story() {
   const shown = createMemo(() => shownAt(p()));
 
   const height = () => stage.offsetHeight || window.innerHeight;
-  const go = (i: number) => window.scrollTo({ top: story.offsetTop + restOf(i) * height(), behavior: still() ? "auto" : "smooth" });
+  /** The frame the keys last sent the page to, so a press while it still scrolls steps on from
+   * there; a scroll of the person's own lets go of it. */
+  let target: number | null = null;
+  const go = (i: number) => {
+    target = i;
+    window.scrollTo({ top: story.offsetTop + restOf(i) * height(), behavior: still() ? "auto" : "smooth" });
+  };
 
   onMount(() => {
     document.documentElement.classList.add("l-snapping");
@@ -91,19 +111,30 @@ function Story() {
       queued = true;
       requestAnimationFrame(read);
     };
+    /** Where the sheet goes under headlines `words` tall. */
+    const placeUnder = (W: number, H: number, words: number) => {
+      const top = band.offsetHeight + words + STAGE.gap;
+      let h = Math.max(STAGE.least, Math.min(H - top - STAGE.foot, STAGE.most));
+      let w = (h * VIEW.w) / VIEW.h;
+      if (w > W - 2 * STAGE.side) {
+        w = W - 2 * STAGE.side;
+        h = (w * VIEW.h) / VIEW.w;
+      }
+      return { left: (W - w) / 2, top, w, h };
+    };
+    const same = (a: ReturnType<typeof place>, b: ReturnType<typeof place>) =>
+      Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1;
+    /** Lays the stage out. The headlines wrap to the sheet's width and the sheet sits under the
+     * headlines, so it settles them here, in a few passes, rather than by watching them. */
     const layout = () => {
       const W = stage.clientWidth;
       const H = stage.clientHeight;
-      setNarrow(W < 640);
-      const words = Math.max(0, ...heads.map((h) => h.offsetHeight));
-      const top = 48 + words + 12;
-      let h = Math.max(200, Math.min(H - top - 40, 600));
-      let w = (h * 400) / 440;
-      if (w > W - 24) {
-        w = W - 24;
-        h = (w * 440) / 400;
+      setNarrow(W < NARROW);
+      for (let pass = 0; pass < 3; pass++) {
+        const next = placeUnder(W, H, Math.max(0, ...heads.map((h) => h.offsetHeight)));
+        if (same(next, place())) break;
+        setPlace(next);
       }
-      setPlace({ left: (W - w) / 2, top, w, h });
       read();
     };
     const keys = (e: KeyboardEvent) => {
@@ -115,21 +146,28 @@ function Story() {
       }
       // Past the story the arrows scroll the page as they always do.
       if ((window.scrollY - story.offsetTop) / height() >= LAST + 1) return;
+      const from = target ?? shown();
       if (e.key === "j" || e.key === "ArrowDown") {
+        // From the last frame down leads on past the story, as the page scrolls by itself.
+        if (from >= LAST) return;
         e.preventDefault();
-        go(Math.min(LAST, shown() + 1));
+        go(from + 1);
       } else if (e.key === "k" || e.key === "ArrowUp") {
         e.preventDefault();
-        go(Math.max(0, shown() - 1));
+        go(Math.max(0, from - 1));
       }
     };
     const motion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
     const moved = () => setStill(stillMedia());
     const resized = new ResizeObserver(layout);
     resized.observe(stage);
-    for (const h of heads) resized.observe(h);
+    const own = () => {
+      target = null;
+    };
+    const OWN = ["scrollend", "wheel", "touchstart", "pointerdown"] as const;
     window.addEventListener("scroll", scrolled, { passive: true });
     window.addEventListener("keydown", keys);
+    for (const kind of OWN) window.addEventListener(kind, own, { passive: true });
     motion?.addEventListener("change", moved);
     layout();
     void document.fonts?.ready.then(layout);
@@ -138,6 +176,7 @@ function Story() {
       resized.disconnect();
       window.removeEventListener("scroll", scrolled);
       window.removeEventListener("keydown", keys);
+      for (const kind of OWN) window.removeEventListener(kind, own);
       motion?.removeEventListener("change", moved);
     });
   });
@@ -150,10 +189,9 @@ function Story() {
       <For each={FRAMES}>{(_, i) => <div class="l-snap" style={{ top: `calc(${restOf(i())} * var(--l-h))` }} />}</For>
       <div ref={stage} class="l-stage" data-stage>
         <div class="l-grid" style={{ top: `${place().top - 40}px` }} />
-        <figure class="l-sheet" data-sheet style={{ left: `${place().left}px`, top: `${place().top}px`, width: `${place().w}px`, height: `${place().h}px` }}>
+        <div class="l-sheet" data-sheet style={{ left: `${place().left}px`, top: `${place().top}px`, width: `${place().w}px`, height: `${place().h}px` }}>
           <Sheet at={drawnAt} size={() => place().w} />
-          <figcaption class="visually-hidden">{CAPTIONS[shown()]}</figcaption>
-        </figure>
+        </div>
         <div class="l-heads" style={{ "--l-measure": `${Math.round(place().w)}px` }}>
           <For each={HEADLINES}>
             {(words, i) => (
@@ -161,16 +199,16 @@ function Story() {
                 ref={(el) => heads.push(el)}
                 class="l-head"
                 data-headline
-                aria-hidden={shown() !== i() ? "true" : undefined}
                 inert={shown() !== i() ? true : undefined}
                 style={{ opacity: fade(i()), transform: `translateY(${lift(i()).toFixed(1)}px)` }}
               >
-                {words()}
+                <div aria-hidden="true">{words.head(true)}</div>
+                {words.act?.()}
               </div>
             )}
           </For>
         </div>
-        <div class="bp-band l-band">
+        <div ref={band} class="bp-band l-band">
           <span class="bp-brand">Fearlezz</span>
           <LinkButton kind="text" href={SIGN_IN} data-sign-in>
             Sign in
@@ -180,48 +218,69 @@ function Story() {
           <For each={FRAMES}>{(_, i) => <li classList={{ "l-on": i() <= shown() }} />}</For>
         </ol>
       </div>
+      <ol class="visually-hidden" data-story-told>
+        <For each={HEADLINES}>
+          {(words, i) => (
+            <li>
+              {words.head(false)}
+              <p>{CAPTIONS[i()]}</p>
+            </li>
+          )}
+        </For>
+      </ol>
     </div>
   );
 }
 
-/** Each frame's headline, the first the page's own. */
-const HEADLINES: (() => JSX.Element)[] = [
-  () => (
-    <h1>
-      Know what your agents are doing.
-      <br />
-      <em>And that their work is proved.</em>
-    </h1>
-  ),
-  () => (
-    <>
-      <h2>Ask where it stands.</h2>
-      <p>
-        Press <kbd>S</kbd> and it answers after its current step.
-      </p>
-    </>
-  ),
-  () => (
-    <>
-      <h2>Every change proves itself.</h2>
-      <p>Checks, tests, and proof the fix fails without it.</p>
-    </>
-  ),
-  () => (
-    <>
-      <h2>See exactly what changed.</h2>
-      <p>One change in 12 pictures, judged once.</p>
-    </>
-  ),
-  () => (
-    <>
-      <h2>It asks only when it needs you.</h2>
-      <p>Everything else keeps moving on its own.</p>
-    </>
-  ),
-  () => (
-    <>
-      <h2>Sign off. It merges.</h2>
+/** Each frame's headline and the words under it, the first the page's own (`head`, set for the
+ * eye with `shown`), and what a person can do from it (`act`). */
+const HEADLINES: { head: (shown: boolean) => JSX.Element; act?: () => JSX.Element }[] = [
+  {
+    head: (shown) => (
+      <h1>
+        Know what your agents are doing.
+        {shown ? <br /> : " "}
+        <em>And that their work is proved.</em>
+      </h1>
+    ),
+  },
+  {
+    head: () => (
+      <>
+        <h2>Ask where it stands.</h2>
+        <p>
+          Press <kbd>S</kbd> and it answers after its current step.
+        </p>
+      </>
+    ),
+  },
+  {
+    head: () => (
+      <>
+        <h2>Every change proves itself.</h2>
+        <p>Checks, tests, and proof the fix fails without it.</p>
+      </>
+    ),
+  },
+  {
+    head: () => (
+      <>
+        <h2>See exactly what changed.</h2>
+        <p>One change in 12 pictures, judged once.</p>
+      </>
+    ),
+  },
+  {
+    head: () => (
+      <>
+        <h2>It asks only when it needs you.</h2>
+        <p>Everything else keeps moving on its own.</p>
+      </>
+    ),
+  },
+  {
+    head: () => <h2>Sign off. It merges.</h2>,
+    act: () => (
       <div class="l-buttons">
         <LinkButton kind="filled" href={SIGN_IN} keyHint="G" data-sign-in seed="landing sign in">
           Sign in with GitHub
@@ -230,8 +289,8 @@ const HEADLINES: (() => JSX.Element)[] = [
           Add to a repository
         </LinkButton>
       </div>
-    </>
-  ),
+    ),
+  },
 ];
 
 /** What the sheet shows in each frame, for a screen reader. */
@@ -244,7 +303,7 @@ const CAPTIONS = [
   "Merge is pressed and gives way to merged into main, the pen frame, its mark and the agent's word clear away, and the pictures are signed as looking right.",
 ];
 
-// The sheet's drawing, in a box 400 wide and 440 tall: a phone's width, so its words keep their
+// The sheet's drawing, in its box (`VIEW`): a phone's width, so its words keep their
 // size on a phone. The pencil lines are drawn once, from one seed, so every load draws the same.
 
 const r: Rng = seeded("landing story");
@@ -524,7 +583,7 @@ function Sheet(props: { at: () => number; size: () => number }) {
   const stamped = () => straight(at(), SIGNED.stamp);
 
   return (
-    <svg viewBox="0 0 400 440" aria-hidden="true">
+    <svg viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
       <rect x="10" y="10" width="380" height={(bottom() - 10).toFixed(1)} class="l-fill-sheet" />
       <rect x="10" y="10" width="380" height="36" class="l-fill-band" />
       {/* The band: the board, then the change it follows. */}
@@ -806,7 +865,7 @@ function Foot(props: { showcase: Showcase | null }) {
       <div>
         Setup
         <b>
-          <a href={SETUP_GUIDE}>Guide</a>
+          <a href={SETUP_GUIDE}>Add to a repository</a>
         </b>
       </div>
       <div>

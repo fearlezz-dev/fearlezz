@@ -6,6 +6,8 @@ html.l-snapping { scroll-snap-type: y proximity; }
 .l-page { min-height: 100dvh; display: flex; flex-direction: column; font: 15px/1.45 var(--sans); background-image: none; }
 .l-page a:not(.bp-btn) { color: inherit; }
 
+/* The page's main content holds the story and how to start, edge to edge, unlike a work page's. */
+.l-main { flex: 1; display: flex; flex-direction: column; max-width: none; margin: 0; padding: 0; }
 .l-story { --l-h: 100svh; position: relative; height: calc(7 * var(--l-h)); }
 .l-snap { position: absolute; left: 0; width: 1px; height: 1px; scroll-snap-align: start; pointer-events: none; }
 .l-stage { position: sticky; top: 0; height: var(--l-h); overflow: hidden; }
