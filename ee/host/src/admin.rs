@@ -95,7 +95,13 @@ struct OwedRow {
 /// `GET /api/v2/admin/<owner>/<repo>`: the admin section of a signed in person who may read the
 /// repository. `{"role", "stuck": [...], "weaker": [...], "owed": {...}, "roles": {...} | null,
 /// "swept": {"at", "open"}}`.
-pub async fn data(req: &Request, env: &Env, config: &Config, owner: &str, name: &str) -> Answer {
+pub(crate) async fn data(
+    req: &Request,
+    env: &Env,
+    config: &Config,
+    owner: &str,
+    name: &str,
+) -> Answer {
     let person = session::read(req, env)
         .await?
         .ok_or_else(|| Refusal::new(401, "sign in to see what waits on this repository"))?;
@@ -130,8 +136,12 @@ pub async fn data(req: &Request, env: &Env, config: &Config, owner: &str, name: 
             });
         }
     }
-    let roles = if role >= Role::Write {
-        Some(roles(env, config, &repository).await?)
+    // Who may review, for a person who may see it; null when GitHub could not be asked.
+    let roles = if access::can(env, config, viewer, Action::Roles, &repository)
+        .await
+        .is_ok()
+    {
+        roles(env, config, &repository).await.ok()
     } else {
         None
     };
@@ -149,15 +159,21 @@ pub async fn data(req: &Request, env: &Env, config: &Config, owner: &str, name: 
     Ok(Response::from_json(&answer)?.with_headers(headers))
 }
 
-/// The open works of the repository `repo` (lowercased): neither closed nor gone.
+/// How many open works the admin section reads and Check all again asks: the most active, so
+/// a repository with many branches stays within a request's budget of D1 and Durable Object
+/// calls.
+const OPEN_LIMIT: f64 = 100.0;
+
+/// The open works of the repository `repo` (lowercased), neither closed nor gone, the most
+/// active `OPEN_LIMIT` of them.
 async fn open(db: &D1Database, repo: &str) -> worker::Result<Vec<OpenRow>> {
     db.prepare(
         "SELECT w.id, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.head, w.review, w.observed \
          FROM works w WHERE w.repo = ?1 AND w.gone IS NULL \
          AND NOT COALESCE((SELECT closed FROM pulls p WHERE p.repo = w.repo AND p.number = w.pull), 0) \
-         ORDER BY w.active DESC",
+         ORDER BY w.active DESC LIMIT ?2",
     )
-    .bind(&[repo.into()])?
+    .bind(&[repo.into(), OPEN_LIMIT.into()])?
     .all()
     .await?
     .results()
@@ -274,7 +290,7 @@ async fn writable(
 /// `200 {"checked": true, "review": <review>}` once it was, or `202 {"checked": false}` when it
 /// took longer than the wait (the page hears of it live). Without one, every open work of the
 /// repository is due now: `202 {"asked": <count>}`.
-pub async fn check(mut req: Request, env: &Env, config: &Config) -> Answer {
+pub(crate) async fn check(mut req: Request, env: &Env, config: &Config) -> Answer {
     let person = access::speaker(&req, env, config, "check a work again").await?;
     let ask: Ask = req
         .json()
@@ -308,7 +324,7 @@ pub async fn check(mut req: Request, env: &Env, config: &Config) -> Answer {
 
 /// `POST /api/v2/owed/send`: Send now. Everything the repository owes GitHub is due now and
 /// each work's room is woken to send it; GitHub's answers show on the page. `202 {"works"}`.
-pub async fn send(mut req: Request, env: &Env, config: &Config) -> Answer {
+pub(crate) async fn send(mut req: Request, env: &Env, config: &Config) -> Answer {
     let person = access::speaker(&req, env, config, "send what GitHub is owed").await?;
     let ask: Ask = req
         .json()

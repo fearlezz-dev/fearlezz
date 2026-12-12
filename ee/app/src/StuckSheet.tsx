@@ -22,7 +22,7 @@ import "./parts/drawing.css";
 import "./admin.css";
 
 /** Whether R checks again now: the sheet offers it, so it takes R from the picture review. */
-export const checksAgainOnR = () => document.querySelector("[data-check-again]:not(:disabled)") !== null;
+export const checksAgainOnR = () => document.querySelector("[data-stuck-sheet][data-offers-r]") !== null;
 
 export function StuckSheet(props: { work: Work; review: Review | null | undefined; runs: Run[]; viewer: Looker | undefined; now: number }) {
   const [checked, setChecked] = createSignal<Checked>();
@@ -39,6 +39,8 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
     return run?.source.kind === "ci" ? run.source.run_url : undefined;
   };
   const checkAgain = async () => {
+    // One ask at a time, from the button, R or the palette.
+    if (asking()) return;
     setAsking(true);
     setError("");
     const said = await post<Checked>("/api/v2/check", { repository: props.work.repository, branch: props.work.branch });
@@ -49,10 +51,12 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
       if (e.key !== "r" || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-      const button = document.querySelector<HTMLButtonElement>("[data-check-again]:not(:disabled)");
-      if (!button) return;
+      // The picture review over the page has keys of its own.
+      if (document.querySelector('[role="dialog"]:not([hidden])')) return;
+      if (!checksAgainOnR()) return;
+      // R stays Check again while an ask runs, so a second press never opens the review.
       e.preventDefault();
-      button.click();
+      void checkAgain();
     };
     document.addEventListener("keydown", keys);
     onCleanup(() => document.removeEventListener("keydown", keys));
@@ -78,7 +82,7 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
     return checkedLine(c.review.state, c.review.stuck);
   };
   return (
-    <div class="bp-drawing ad-stuck" data-stuck-sheet>
+    <div class="bp-drawing ad-stuck" data-stuck-sheet data-offers-r={stuck() && may() ? "" : undefined}>
       <Show when={stuck()}>
         {(s) => (
           <>

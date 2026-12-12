@@ -332,13 +332,15 @@ impl WorkRoom {
         let db = self.env.d1("DB")?;
         let (due, hinted) = reconcile::due(&db, work).await?;
         let observing = due.is_some_and(|due| due <= crate::now() as f64);
+        let mut observed = observing;
         if observing && let Err(error) = self.observe(work).await {
             worker::console_error!("work {work} was not observed: {error}");
+            observed = false;
         }
         // Stored even when sending failed, so a failed send never makes the work observed again.
         let owed = outbox::send(&self.env, work).await;
         let due = if observing {
-            reconcile::schedule(&db, work, hinted).await?
+            reconcile::schedule(&db, work, hinted, observed).await?
         } else {
             due
         };

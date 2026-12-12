@@ -403,8 +403,8 @@ longer installed, or GitHub answering `400`, `404` when it creates, `410` or `42
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
-| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each open work whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes and `null` for a reader; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
-| `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch every open work of the repository is asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
+| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
+| `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch the 100 most active open works of the repository are asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
 | `POST /api/v2/owed/send` | Body `{"repository"}`: every record GitHub is owed for the repository is due now, and each work's room sends it. `202 {"works"}`. `403` without write access. |
 | `GET /api/v2/settings` | The session's person's own settings: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends"}], "shares": [{"id", "repository", "branch", "pull", "title", "path", "made_at", "opened", "opened_at"}]}`. `401` without a session. |
 | `POST /api/v2/settings/sign-out` | Body `{"cli": <id>}` ends that CLI sign in, `{"others": true}` every other browser session and every CLI sign in; only the person's own. `200 {"ended"}`; `404` for a CLI sign in that is not theirs or is gone. |
@@ -465,9 +465,11 @@ also closes a run whose job GitHub already said completed while the run still sa
 a run whose done never came settles instead of waiting on a job that will not move again. A
 review is stuck when it has not settled though GitHub says every attempt of the head's proof
 workflows ended, or when it says cancelled while every job of the newest attempts passed
-(`review::Stuck`, derived with the review and so sent live). Pages show it only past a grace of
-2 minutes; a needs you card for it, shown only once the sweep failed to settle it
-(`Stuck::past_sweep`), comes later.
+(`review::Stuck`, derived with the review and so sent live). A stuck work is observed as one
+waiting on CI, so the sweep looks again within 10 minutes. The work page and the admin section
+show it only past a grace of 2 minutes; a needs you card for it on the home page, shown only
+once the sweep failed to settle it (`Stuck::past_sweep`), comes later. An observing that could
+not read GitHub does not count as one for Check again.
 
 - `installation` and `installation_repositories`, of any action: the repositories the app is
   installed on and their default branches are listed again at once, so an install or a
