@@ -92,9 +92,12 @@ test("Esc returns to the overview", async ({ page }) => {
 
 test("Esc first closes what the work page opened, then returns to the overview", async ({ page }) => {
   await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
-  await page.keyboard.press("?");
+  // What the work page opens is its review, over it.
+  await page.keyboard.press("r");
+  await expect(page.locator("[data-review]")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL((url) => url.pathname === WORK_PATH);
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect(page).toHaveURL((url) => url.pathname === WORK_PATH && url.hash === "");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL((url) => url.pathname === "/");
 });
@@ -170,12 +173,13 @@ test("the current row stays on its session when another joins above it", async (
 });
 
 test("Esc never leaves words a person has not sent", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  await show(page, `${WORK_PATH}#review`, WORK["waits-for-you"]!.world);
   await page.keyboard.press("n");
   await page.locator("[data-compose] textarea").fill("The button is cut off");
   await page.locator("body").click({ position: { x: 2, y: 2 } });
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL((url) => url.pathname === WORK_PATH);
+  await expect(page.locator("[data-compose] textarea")).toHaveValue("The button is cut off");
 });
 
 test("the palette keeps its keys after a click inside it", async ({ page }) => {

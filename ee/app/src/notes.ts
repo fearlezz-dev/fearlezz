@@ -20,11 +20,16 @@ export type Draft = { side: Side; region: Region; both?: boolean };
  * another run than the one shown. */
 export type Shown = { note: Note; n: number; old: boolean };
 
-/** The open notes on picture `picture` of check `check`, oldest first and numbered, as run
- * `run` shows them. */
+/** Whether note `note` is on picture `picture` of check `check`: the picture it was made on, or
+ * another of the change it was made on (`also`). */
+export const isOn = (note: Note, check: string, picture: string) =>
+  note.check === check && (note.picture === picture || (note.also ?? []).includes(picture));
+
+/** The open notes on picture `picture` of check `check`, a note on a change it shows too, oldest
+ * first and numbered, as run `run` shows them. */
 export function notesOn(state: Snapshot, check: string, picture: string, run: Run): Shown[] {
   return (state.notes ?? [])
-    .filter((n) => n.state === "open" && n.check === check && n.picture === picture)
+    .filter((n) => n.state === "open" && isOn(n, check, picture))
     .sort((a, b) => a.at - b.at)
     .map((note, k) => ({ note, n: k + 1, old: note.run !== run.id }));
 }
@@ -54,8 +59,9 @@ export const meant = (r: Region) => r.w > 0.01 && r.h > 0.01;
 /** The side a note of `draft` is on: both when the person ticked it, else the side drawn on. */
 export const sidesOf = (draft: Draft, both: boolean): NoteSide => (both ? "both" : draft.side);
 
-/** What a note says when it is made: where, when, the words, and the note it was made from. */
-export type Ask = { check: string; picture: string; side: NoteSide; region: Region; time?: number; words: string; link?: string };
+/** What a note says when it is made: where, when, the words, the note it was made from, and the
+ * other pictures of the change it is made on. */
+export type Ask = { check: string; picture: string; side: NoteSide; region: Region; time?: number; words: string; link?: string; also?: string[] };
 
 /** Makes a note on run `run` as `by`, shown at once under an id of the page's own until the host
  * names it. The error the host gave, if it refused. */
@@ -97,6 +103,20 @@ export const resolveNote = (state: Snapshot, note: Note, by: string) =>
  * the side it would be on, which this picture must have. */
 export type Elsewhere = { note: Note; where: string; place: boolean; side: NoteSide };
 
+/** The note `from` made on picture `here` in its place and words, linked with the first note of
+ * its group (the one it was made from, or itself), so one edit reaches them all. */
+export function copyAsk(here: Picture, from: Elsewhere): Ask {
+  return {
+    check: here.check,
+    picture: here.picture.name,
+    side: from.side,
+    region: from.note.region,
+    ...(from.note.time != null ? { time: from.note.time } : {}),
+    words: from.note.words,
+    link: from.note.link ?? from.note.id,
+  };
+}
+
 const sizeOf = (p: Picture) => p.picture.comparison?.size_after ?? p.picture.comparison?.size_before;
 
 /** The open notes on the other variants of `here`'s screen, `variants`, but those already on
@@ -104,7 +124,7 @@ const sizeOf = (p: Picture) => p.picture.comparison?.size_after ?? p.picture.com
  * variant, and copied from one whose region means the same place here when there is one. */
 export function elsewhere(state: Snapshot, here: Picture, variants: Picture[]): Elsewhere[] {
   const open = (p: Picture) =>
-    (state.notes ?? []).filter((n) => n.state === "open" && n.check === p.check && n.picture === p.picture.name).sort((a, b) => a.at - b.at);
+    (state.notes ?? []).filter((n) => n.state === "open" && isOn(n, p.check, p.picture.name)).sort((a, b) => a.at - b.at);
   const said = new Set(open(here).map((n) => n.words));
   const size = sizeOf(here);
   const both = here.picture.before != null && here.picture.after != null;

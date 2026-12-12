@@ -1,24 +1,35 @@
 // A check box drawn in pencil, ticked in green; a real input underneath, so it takes the
-// keyboard and a screen reader as any check box does.
+// keyboard and a screen reader as any check box does. Any other attribute (a data name, a
+// title) goes on that input.
 
-import type { JSX } from "solid-js";
+import { type JSX, splitProps } from "solid-js";
 import { Sketch } from "../draw/Sketch";
 import { box, tick } from "../draw/pencil";
 import "./conventions.css";
 
-export function CheckBox(props: { checked: boolean; onChange?: (checked: boolean) => void; children: JSX.Element; disabled?: boolean; seed?: string }) {
+type Props = Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "checked" | "onChange" | "children" | "type"> & {
+  checked: boolean;
+  onChange?: (checked: boolean) => void;
+  children: JSX.Element;
+  disabled?: boolean;
+  seed?: string;
+};
+
+export function CheckBox(props: Props) {
+  const [own, rest] = splitProps(props, ["checked", "onChange", "children", "disabled", "seed"]);
   return (
     <label class="bp-check">
       <input
+        {...rest}
         type="checkbox"
-        checked={props.checked}
-        disabled={props.disabled ?? !props.onChange}
-        onChange={(e) => props.onChange?.(e.currentTarget.checked)}
+        checked={own.checked}
+        disabled={own.disabled ?? !own.onChange}
+        onChange={(e) => own.onChange?.(e.currentTarget.checked)}
       />
       <span class="bp-check-box">
         <Sketch
           pad={6}
-          seed={props.seed ?? "check"}
+          seed={own.seed ?? "check"}
           draw={({ w, h }, r) => [
             { strokes: [{ d: box(r, 0, 0, w, h, 2, 0.8), width: 1.5, color: "var(--soft)" }] },
             { cls: "tick", strokes: [{ d: tick(w, h), width: 2.2, color: "var(--ok)" }] },
@@ -26,7 +37,7 @@ export function CheckBox(props: { checked: boolean; onChange?: (checked: boolean
           ]}
         />
       </span>
-      {props.children}
+      {own.children}
     </label>
   );
 }

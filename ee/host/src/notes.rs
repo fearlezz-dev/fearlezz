@@ -24,7 +24,7 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     let ask: Ask = req.json().await.map_err(|_| {
         Refusal::new(
             400,
-            "send {\"check\", \"picture\", \"side\": \"before\" | \"after\" | \"both\", \"region\": {\"x\", \"y\", \"w\", \"h\"}, \"time\"?, \"words\", \"link\"?}",
+            "send {\"check\", \"picture\", \"side\": \"before\" | \"after\" | \"both\", \"region\": {\"x\", \"y\", \"w\", \"h\"}, \"time\"?, \"words\", \"link\"?, \"also\"?}",
         )
     })?;
     let words = said(&ask.words)?;
@@ -53,16 +53,39 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                 format!("this run has no picture {} of `{}`", ask.picture, ask.check),
             )
         })?;
-    let has = match ask.side {
+    let has = |item: &fearlezz_proof::look::Item| match ask.side {
         Side::Before => item.before.is_some(),
         Side::After => item.after.is_some(),
         Side::Both => item.before.is_some() && item.after.is_some(),
     };
-    if !has {
-        return Err(Refusal::new(
+    let no_side = |name: &str| {
+        Refusal::new(
             400,
-            format!("{} has no {} side to mark", ask.picture, ask.side.label()),
-        ));
+            format!("{name} has no {} side to mark", ask.side.label()),
+        )
+    };
+    if !has(item) {
+        return Err(no_side(&ask.picture));
+    }
+    // A note on a change is on the other pictures of the check that show it, which the run has,
+    // each with the side the note marks.
+    let mut also: Vec<String> = Vec::new();
+    for name in &ask.also {
+        let other = look
+            .as_ref()
+            .and_then(|l| l.items.iter().find(|i| &i.name == name))
+            .ok_or_else(|| {
+                Refusal::new(
+                    409,
+                    format!("this run has no picture {name} of `{}`", ask.check),
+                )
+            })?;
+        if !has(other) {
+            return Err(no_side(name));
+        }
+        if name != &ask.picture && !also.contains(name) {
+            also.push(name.clone());
+        }
     }
     match ask.time {
         Some(_) if item.kind != "film" => {
@@ -110,6 +133,7 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         state: NoteState::Open,
         resolved_by: None,
         link,
+        also,
     };
     let side = match note.side {
         Side::Before => "before",
@@ -117,8 +141,8 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         Side::Both => "both",
     };
     let insert = Statement::new(
-        "INSERT INTO notes (id, work, check_id, picture, run, head, side, x, y, w, h, time, words, login, at, state, link) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'open', ?16)",
+        "INSERT INTO notes (id, work, check_id, picture, run, head, side, x, y, w, h, time, words, login, at, state, link, also) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'open', ?16, ?17)",
         [
             note.id.as_str().into(),
             run.work.as_str().into(),
@@ -136,18 +160,22 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
             note.by.as_str().into(),
             note.at.into(),
             note.link.clone().into(),
+            also_column(&note.also).into(),
         ],
     );
-    // A note says the picture is not right now: the looks right on it is taken back with it.
-    let take_back = Statement::new(
-        "DELETE FROM verdicts WHERE work = ?1 AND check_id = ?2 AND picture = ?3",
-        [
-            run.work.as_str().into(),
-            note.check.as_str().into(),
-            note.picture.as_str().into(),
-        ],
-    );
-    changed(env, &run.work, vec![insert, take_back], &note).await?;
+    // A note says its pictures are not right now: the looks right on each is taken back with it.
+    let take_back = note.pictures().map(|picture| {
+        Statement::new(
+            "DELETE FROM verdicts WHERE work = ?1 AND check_id = ?2 AND picture = ?3",
+            [
+                run.work.as_str().into(),
+                note.check.as_str().into(),
+                picture.into(),
+            ],
+        )
+    });
+    let statements = std::iter::once(insert).chain(take_back).collect();
+    changed(env, &run.work, statements, &note).await?;
     Ok(Response::from_json(&json!({ "note": note }))?.with_status(201))
 }
 
@@ -321,4 +349,10 @@ async fn changed(
     };
     room::write(env, work, &write).await?;
     Ok(())
+}
+
+/// The `also` column of a note on the pictures `also`: a JSON array, or none for a note on one
+/// picture.
+pub(crate) fn also_column(also: &[String]) -> Option<String> {
+    (!also.is_empty()).then(|| serde_json::Value::from(also).to_string())
 }
