@@ -1,51 +1,35 @@
-// Full screen never scrolls: the pictures get the height the window has left once everything
-// else on it (the stage's head, the strip, a film's timeline, the review below) is laid out, so
-// stepping through pictures always shows the whole of each with its review.
+// The review never scrolls: each plate is a sheet as tall as the room its controls leave, and
+// its picture gets the height the plate has once its title strip and its own controls (the scale
+// bar, a film's timeline, the legend) are laid out, so stepping through pictures always shows the
+// whole of each with its review.
 
 /** The least a picture is given, so a window crowded with notes still shows one. */
 const LEAST = 120;
 
-/** The height each picture in full screen `table` may take: the window's height less what the
- * rest takes, shared by the rows of pictures (side by side is one row, stacked on a phone two).
- * None when it shows no picture. */
-export function fitOf(table: HTMLElement): number | undefined {
-  const frames = [...table.querySelectorAll<HTMLElement>(".layers .frame")];
-  if (!frames.length) return undefined;
-  // Frames that overlap from top to bottom share a row, as layered ones and those side by side
-  // do, wherever between pixels they sit.
-  const rows: { top: number; bottom: number }[] = [];
-  for (const box of frames.map((f) => f.getBoundingClientRect()).sort((a, b) => a.top - b.top)) {
-    const last = rows.at(-1);
-    if (last && box.top < last.bottom - 1) last.bottom = Math.max(last.bottom, box.bottom);
-    else rows.push({ top: box.top, bottom: box.bottom });
-  }
-  const pictures = rows.reduce((n, r) => n + r.bottom - r.top, 0);
-  const style = getComputedStyle(table);
-  const top = table.getBoundingClientRect().top - table.scrollTop;
-  const bottom = Math.max(...[...table.children].map((c) => c.getBoundingClientRect().bottom));
-  const used = bottom - top + Number.parseFloat(style.paddingBottom);
-  // The space the pictures are centred in is theirs to take, not the rest's.
-  const rest = used - room(table, style) - pictures;
-  return Math.max(LEAST, Math.floor((table.clientHeight - rest) / rows.length));
-}
+/** The air kept above and below a picture, between its plate's title strip and its controls. */
+const AIR = 8;
 
-/** The free space the pictures are centred in. On the work page the stage grows and centres its
- * pictures by their margins. In the review the drawing keeps its size and the table's free space
- * lies above and below it, read from where it and its neighbours sit: an auto margin can read as
- * none while the layout is being redone, and fitting on that never settles. */
-function room(table: HTMLElement, style: CSSStyleDeclaration): number {
-  const hold = table.querySelector<HTMLElement>(".stage-hold");
-  if (hold && getComputedStyle(hold).flexGrow === "0") {
-    const shown = [...table.children].filter((c) => c.getClientRects().length > 0);
-    const at = shown.indexOf(hold);
-    const box = hold.getBoundingClientRect();
-    const gap = Number.parseFloat(style.rowGap) || 0;
-    const above = at > 0 ? shown[at - 1]!.getBoundingClientRect().bottom + gap : table.getBoundingClientRect().top + table.clientTop + Number.parseFloat(style.paddingTop) - table.scrollTop;
-    const below = at < shown.length - 1 ? shown[at + 1]!.getBoundingClientRect().top - gap : box.bottom;
-    return Math.max(0, box.top - above) + Math.max(0, below - box.bottom);
-  }
-  const centred = table.querySelector<HTMLElement>(".stage > :last-child");
-  return centred ? Number.parseFloat(getComputedStyle(centred).marginTop) + Number.parseFloat(getComputedStyle(centred).marginBottom) : 0;
+const px = (v: string) => Number.parseFloat(v) || 0;
+
+/** The height each picture in the review `table` may take: the least any shown plate leaves its
+ * picture. It is read from the plates' own heights, which the window and the controls set and the
+ * pictures never do, so setting it changes nothing it is read from. None when it shows no
+ * picture. */
+export function fitOf(table: HTMLElement): number | undefined {
+  const plates = [...table.querySelectorAll<HTMLElement>("figure.plate")].filter((p) => p.getClientRects().length > 0);
+  const rooms = plates.flatMap((plate) => {
+    const parts = [...plate.children].filter((c) => c.getClientRects().length > 0 && getComputedStyle(c).position !== "absolute");
+    const frame = parts.find((c) => c.classList.contains("frame"));
+    if (!frame) return [];
+    const style = getComputedStyle(plate);
+    const rest = parts.filter((c) => c !== frame).reduce((n, c) => n + c.getBoundingClientRect().height, 0);
+    const gaps = px(style.rowGap) * (parts.length - 1);
+    const edge = getComputedStyle(frame);
+    const frameEdges = px(edge.borderTopWidth) + px(edge.borderBottomWidth) + px(edge.paddingTop) + px(edge.paddingBottom);
+    return [plate.clientHeight - px(style.paddingTop) - px(style.paddingBottom) - rest - gaps - frameEdges - 2 * AIR];
+  });
+  if (!rooms.length) return undefined;
+  return Math.max(LEAST, Math.floor(Math.min(...rooms)));
 }
 
 /** Keeps `--fit` on full screen `table` as its pictures' height while it is laid out anew: a
@@ -58,7 +42,7 @@ export function fitting(table: HTMLElement): () => void {
       const h = fitOf(table);
       if (h === undefined) return;
       const was = Number.parseFloat(table.style.getPropertyValue("--fit"));
-      // What the rest takes does not depend on the pictures' height, so this settles at once.
+      // The plates' room does not depend on the pictures' height, so this settles at once.
       if (!(Math.abs(was - h) < 1)) table.style.setProperty("--fit", `${h}px`);
     });
   };
@@ -68,7 +52,7 @@ export function fitting(table: HTMLElement): () => void {
   // over then, shallower than what is being delivered, is a resize loop.
   let watched = new Set<Element>();
   const watch = () => {
-    const now = new Set<Element>([table, ...table.children, ...table.querySelectorAll(".stage > *, .verdict > *")]);
+    const now = new Set<Element>([table, ...table.children, ...table.querySelectorAll(".stage > *, .verdict > *, figure.plate, figure.plate > *")]);
     for (const e of watched) if (!now.has(e)) sizes.unobserve(e);
     for (const e of now) if (!watched.has(e)) sizes.observe(e);
     watched = now;

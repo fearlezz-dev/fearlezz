@@ -32,6 +32,26 @@ test("the sheet index keeps each screen to one row, so 500 pictures stay short",
   expect(new Set(cells).size, "its cells on one line").toBe(1);
 });
 
+test("a screen's films sit on a line under its stills, in the same columns, so the index never scrolls sideways", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  await openIndex(page);
+  const side = page.locator("[data-sidebar]");
+  await expect(side.locator("[data-picture]").first()).toBeVisible();
+  const [scroll, client] = await side.evaluate((s) => [s.scrollWidth, s.clientWidth]);
+  expect(scroll, "the index fits its width").toBeLessThanOrEqual(client);
+  const heads = await side.locator(".rv-column").allTextContents();
+  expect(heads.some((h) => h.includes("film")), "no column of its own for films").toBe(false);
+  const screen = side.locator("[data-screen]").filter({ has: page.locator(".rv-cell.film") }).first();
+  const lines = await screen.locator("[data-picture]").evaluateAll((cells) =>
+    cells.map((c) => ({ film: c.classList.contains("film"), top: Math.round(c.getBoundingClientRect().top), left: Math.round(c.getBoundingClientRect().left) })),
+  );
+  const films = lines.filter((l) => l.film);
+  const stills = lines.filter((l) => !l.film);
+  expect(new Set(films.map((l) => l.top)).size, "the films on one line").toBe(1);
+  expect(films[0]!.top, "under the stills").toBeGreaterThan(Math.max(...stills.map((l) => l.top)));
+  for (const f of films) expect(stills.map((l) => l.left), "in a column of the stills").toContain(f.left);
+});
+
 test("screens with nothing to look at fold behind a break line, still in the index", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK.changes!.world);
   await page.keyboard.press("Tab");
@@ -57,24 +77,40 @@ test("fitting the drawing to the window settles without a resize loop", async ({
   expect(loops).toEqual([]);
 });
 
-test("the controls sit at the bottom and the drawing is centred in the room above them, in every way to compare", async ({ page }) => {
+test("each plate is a sheet as tall as the room: its picture centred, its own controls at its foot, the verdict at the bottom", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
-  for (const mode of ["1", "2", "3", "4", "5"]) {
-    await page.keyboard.press(mode);
-    await settled(page, true);
-    // Once the pictures are fitted to the window: the last control at the bottom, the room above it
-    // split evenly over and under the drawing.
-    const at = () =>
-      page.locator("[data-table]").evaluate((t) => {
-        const shown = [...t.children].filter((c) => c.checkVisibility());
-        const hold = t.querySelector(".stage-hold")!.getBoundingClientRect();
-        const next = shown[shown.findIndex((c) => c.classList.contains("stage-hold")) + 1]!.getBoundingClientRect();
-        const box = t.getBoundingClientRect();
-        const pad = Number.parseFloat(getComputedStyle(t).paddingBottom);
-        const end = box.bottom - pad - shown.at(-1)!.getBoundingClientRect().bottom;
-        return Math.abs(end) < 2 && Math.abs(hold.top - box.top - (next.top - hold.bottom)) < 10 ? "placed" : `end ${end}, ${hold.top - box.top} above, ${next.top - hold.bottom} below`;
-      });
-    await expect.poll(at, { message: `mode ${mode}` }).toBe("placed");
+  for (const grown of [false, true]) {
+    if (grown) await page.keyboard.press("f");
+    for (const mode of ["1", "2", "3", "4", "5"]) {
+      await page.keyboard.press(mode);
+      await settled(page, true);
+      // Once the pictures are fitted to the window: the last control of the review at its bottom;
+      // in each plate the picture centred between its title strip and what follows it (the scale
+      // bar, the legend) or the sheet's foot, and what follows it at the sheet's foot.
+      const at = () =>
+        page.locator("[data-table]").evaluate((t) => {
+          const seen = (e: Element) => e.checkVisibility();
+          const shown = [...t.children].filter(seen);
+          const pad = Number.parseFloat(getComputedStyle(t).paddingBottom);
+          const end = t.getBoundingClientRect().bottom - pad - shown.at(-1)!.getBoundingClientRect().bottom;
+          if (Math.abs(end) >= 2) return `the last control ends ${end}px above the bottom`;
+          for (const plate of [...t.querySelectorAll("[data-stage] figure.plate")].filter(seen)) {
+            const parts = [...plate.children].filter((c) => seen(c) && getComputedStyle(c).position !== "absolute");
+            const frame = parts.find((c) => c.classList.contains("frame"))!.getBoundingClientRect();
+            const strip = parts[0]!.getBoundingClientRect();
+            const after = parts.slice(parts.findIndex((c) => c.classList.contains("frame")) + 1);
+            const box = plate.getBoundingClientRect();
+            const foot = box.bottom - Number.parseFloat(getComputedStyle(plate).paddingBottom);
+            const below = (after[0]?.getBoundingClientRect().top ?? foot) - frame.bottom;
+            const above = frame.top - strip.bottom;
+            if (Math.abs(above - below) >= 3) return `${plate.className}: ${above}px above the picture, ${below}px below`;
+            const last = after.at(-1);
+            if (last && Math.abs(foot - last.getBoundingClientRect().bottom) >= 2) return `${last.className} ends ${foot - last.getBoundingClientRect().bottom}px above the sheet's foot`;
+          }
+          return "placed";
+        });
+      await expect.poll(at, { message: `mode ${mode}${grown ? ", grown" : ""}` }).toBe("placed");
+    }
   }
 });
 
@@ -276,4 +312,73 @@ test("review: 500 pictures", async ({ page }) => {
   await show(page, REVIEW_PATH, MANY);
   await openIndex(page);
   await stills(page, "review/many");
+});
+
+test("looks right and how far it reaches are one filled split button, with air around the verdict's other parts", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  const decide = page.locator("[data-review] .verdict .decide");
+  await expect(decide.locator("[data-say-more]")).toHaveClass(/bp-btn-filled/);
+  const parts = await decide.evaluate((d) =>
+    [...d.querySelectorAll<HTMLElement>("[data-say], [data-say-more], [data-whole], [data-split], .said")]
+      .filter((e) => e.checkVisibility())
+      .map((e) => ({ more: e.hasAttribute("data-say-more"), say: e.hasAttribute("data-say"), ...e.getBoundingClientRect().toJSON() })),
+  );
+  expect(parts.length).toBeGreaterThanOrEqual(3);
+  for (const [i, a] of parts.entries())
+    for (const b of parts.slice(i + 1)) {
+      const sameLine = a.top < b.bottom && b.top < a.bottom;
+      if (!sameLine) continue;
+      const air = Math.max(b.left - a.right, a.left - b.right);
+      if ((a.say && b.more) || (a.more && b.say)) expect(air, "the split's halves sit together").toBeLessThanOrEqual(4);
+      else expect(air, "air between the verdict's parts").toBeGreaterThanOrEqual(14);
+    }
+});
+
+test("the board of how far looks right reaches is a sheet of the drawing: square, a title strip, its button drawn in pencil", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
+  await page.locator("[data-say-more]").click();
+  const board = page.locator("[data-say-menu]");
+  await expect(board).toBeVisible();
+  await expect(board.locator("[data-say-reach]")).toHaveClass(/bp-btn-filled/);
+  const looks = await board.evaluate((b) => {
+    const band = getComputedStyle(document.querySelector<HTMLElement>(".rv-head, .rv-index-title")!).backgroundColor;
+    const round = [b, ...b.querySelectorAll<HTMLElement>("*")]
+      .filter((e) => e.checkVisibility() && Number.parseFloat(getComputedStyle(e).borderTopLeftRadius) + Number.parseFloat(getComputedStyle(e).borderTopRightRadius) > 0)
+      .map((e) => e.className || e.tagName);
+    return { band, head: getComputedStyle(b.querySelector<HTMLElement>(".say-head")!).backgroundColor, round };
+  });
+  expect(looks.round, "square corners everywhere").toEqual([]);
+  expect(looks.head, "its heading on the band colour").toBe(looks.band);
+});
+
+/** Every control the review shows that is not drawn in the blueprint style: an old button or a
+ * rounded field. */
+const offStyle = (page: Page) =>
+  page.locator("[data-review]").evaluate((r) =>
+    [...r.querySelectorAll<HTMLElement>("button, a, textarea, input, select")]
+      .filter((e) => e.checkVisibility())
+      .filter((e) => e.matches(".btn, .plain, .ghost, .chip, .seg *") || Number.parseFloat(getComputedStyle(e).borderTopLeftRadius) > 0)
+      .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} ${e.textContent?.trim().slice(0, 20) ?? ""}`),
+  );
+
+test("every control in the review is drawn in the blueprint style: notes and editing one", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  await expect(page.locator("[data-review] [data-edit]").first()).toBeVisible();
+  expect(await offStyle(page), "a picture with notes").toEqual([]);
+  await page.locator("[data-review] [data-edit]").first().click();
+  await expect(page.locator("[data-edit-words]")).toBeVisible();
+  expect(await offStyle(page), "editing a note").toEqual([]);
+});
+
+test("every control in the review is drawn in the blueprint style: a film's controls and writing a note", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  await pick(page, "ee-page-look/checkout/desktop.webm");
+  await expect(page.locator("[data-review] [data-play]")).toBeVisible();
+  expect(await offStyle(page), "a film").toEqual([]);
+  await page.locator("[data-review] [data-whole]").click();
+  await expect(page.locator("textarea[data-words]")).toBeVisible();
+  expect(await offStyle(page), "writing a note").toEqual([]);
 });

@@ -5,6 +5,7 @@ import type { Run, Snapshot } from "./proof";
 import { MOVES, type Standing, moved, shape, shapeOf, standingFrom, tally, toggled } from "./board";
 import { SCOPES, type Scope, standingOf } from "./review";
 import { Thumb } from "./Thumb";
+import { Button } from "./parts/Button";
 
 /** Where the board of how far looks right reaches is open, if it is: beside its arrow, or
  * floating on the screen for Shift+Y, since Looks right may be out of view then. */
@@ -220,9 +221,9 @@ export function Reach(props: {
               <span class="reach-none">{told().already} already right</span>
             </Show>
           </p>
-          <button type="button" class="btn ok" data-say-reach disabled={!told().marks.length} onClick={say}>
-            Looks right <kbd>Y</kbd>
-          </button>
+          <Button kind="filled" keyHint="Y" data-say-reach disabled={!told().marks.length} onClick={say}>
+            Looks right
+          </Button>
         </div>
       </div>
       <p class="reach-keys">

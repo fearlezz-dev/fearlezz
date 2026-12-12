@@ -12,6 +12,7 @@ import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
 import { ChangeMark } from "./parts/ChangeMark";
 import { Mark } from "./parts/Mark";
+import { Button } from "./parts/Button";
 import { fileUrl } from "./grant";
 import { type Draft, type Shown as Noted, meant, onSide, regionBetween } from "./notes";
 import { type Box, type Shown, WORDS, filmAt, gaps, hundredths, isFilm, isText, lanes, marksAt, plainSummary, stepAt, stillMarks, timelineAt, timelineEnd, title } from "./pictures";
@@ -906,9 +907,9 @@ function Timeline(props: {
   return (
     <div class="film">
       <div class="clock">
-        <button type="button" class="chip play" data-play title="Play or pause (Space)" onClick={() => props.clock.toggle()}>
+        <Button kind="outline" class="play" data-play title="Play or pause (Space)" onClick={() => props.clock.toggle()}>
           {props.clock.playing() ? "Pause" : props.film || props.pair ? "Play both" : "Play"}
-        </button>
+        </Button>
         <span class="t" data-clock>
           {hundredths(props.clock.film(read())).toFixed(2)} s
         </span>
@@ -919,21 +920,21 @@ function Timeline(props: {
             </span>
           )}
         </Show>
-        <div class="speeds seg" role="group" aria-label="Speed">
+        <div class="speeds" role="group" aria-label="Speed">
           <For each={SPEEDS}>
             {(x) => (
-              <button type="button" data-speed={x} aria-pressed={speed() === x} title={`Play at ${x}× (< and > step it)`} onClick={() => setSpeed(x)}>
+              <Button kind="text" data-speed={x} aria-pressed={speed() === x} title={`Play at ${x}× (< and > step it)`} onClick={() => setSpeed(x)}>
                 {`${x}×`}
-              </button>
+              </Button>
             )}
           </For>
         </div>
         <div class="moments">
           <For each={props.film?.moments ?? []}>
             {(m) => (
-              <button type="button" class="chip jump" data-seek={m.after[0]} onClick={() => props.clock.seek(on("after", m.after[0]))}>
+              <Button kind="text" class="jump" data-seek={m.after[0]} onClick={() => props.clock.seek(on("after", m.after[0]))}>
                 {m.after[0].toFixed(2)} s
-              </button>
+              </Button>
             )}
           </For>
         </div>

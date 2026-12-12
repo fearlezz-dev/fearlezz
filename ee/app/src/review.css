@@ -117,6 +117,7 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 .rv-screen-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; }
 .rv-again .bp-mark { font-size: 11px; padding: 0 4px; }
 .rv-row { display: grid; gap: 3px; grid-column: 3; }
+.rv-line-name { grid-column: 1; justify-self: end; color: var(--soft); font: 700 9.5px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; }
 .rv-columns { position: sticky; top: 28px; z-index: 1; padding: 6px 8px 4px 10px; background: var(--sheet); }
 .rv-column { display: grid; justify-items: center; color: var(--soft); font: 700 9.5px/1.15 var(--sans); }
 .rv-cells { display: flex; flex-wrap: wrap; gap: 3px; }
@@ -141,19 +142,27 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   position: relative; inset: auto; z-index: auto; animation: none; min-width: 0; min-height: 0;
   background: transparent; padding: 0; gap: 8px;
 }
-/* The controls sit at the bottom and the drawing is centred in the room above them. It never
-   stretches: the room is its margins, which fitting the pictures to the window never counts as
-   theirs. */
-.rv .table[data-full] .stage-hold { flex: none; margin-block: auto; }
-.rv .table[data-full] .stage { flex: none; }
+/* Each plate is a sheet as tall as the room the controls leave: its title strip on top, its
+   picture centred, and its own controls (the scale bar, a film's timeline, the legend) at its
+   foot, just above the title block and the verdict at the bottom. The room never depends on the
+   pictures, so fitting them to it settles at once (fit.ts). */
+.rv .table[data-full] .stage-hold, .rv .table[data-full] .stage, .rv .table[data-full] .plates {
+  flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0;
+}
 .rv .table[data-full] .stage > :last-child { margin-block: 0; }
+.rv .table[data-full] .plates > :is(.layers, .busy-wrap) { flex: 1 1 0; min-height: 0; }
+.rv .table[data-full] .busy-wrap { display: flex; flex-direction: column; }
+.rv .table[data-full] .busy-wrap > .layers { flex: 1 1 0; min-height: 0; }
+.rv .table[data-full] .layers.side { grid-template-rows: minmax(0, 1fr); }
 .rv .stage-hold { position: relative; }
 .rv .stage { gap: 8px; }
 .rv .against { background: var(--sheet); padding: 6px 8px; margin: 0; }
 .rv .plates { position: relative; }
+.rv .table[data-full] .plates:has(.diff, .text-diff) { overflow-y: auto; }
 .rv .layers { gap: 10px; }
-.rv .layers figure.plate { margin: 0; background: var(--sheet); padding: 0 0 8px; min-width: 0; }
-.rv .plate .frame { margin: 8px 8px 0; }
+.rv figure.plate { margin: 0; background: var(--sheet); padding: 0 0 8px; min-width: 0; display: flex; flex-direction: column; gap: 0; }
+.rv .plate > .frame { margin-block: auto; margin-inline: 8px; }
+.rv .table[data-full] .plate > .frame.sized { margin-inline: auto; }
 .rv .plate-strip {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 26px; margin: 0; padding: 0 34px 0 8px;
   background: var(--band); color: var(--band-soft); font: 600 11.5px var(--sans); letter-spacing: 0.03em;
@@ -208,7 +217,7 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   content: ""; position: absolute; inset: 6px; z-index: 2; pointer-events: none;
   border: 1px dashed var(--soft); background: color-mix(in srgb, var(--sheet) 10%, transparent);
 }
-.rv .scale-row { display: flex; align-items: flex-end; gap: 10px; margin: 8px 12px 0; color: var(--soft); font: 800 12px var(--sans); }
+.rv .scale-row { display: flex; align-items: flex-end; gap: 10px; margin: 0 12px; color: var(--soft); font: 800 12px var(--sans); }
 .rv .scale { position: relative; flex: 1; height: 24px; cursor: ew-resize; touch-action: none; }
 .rv .scale::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--soft); }
 .rv .scale i { position: absolute; bottom: 0; width: 1px; height: 6px; background: var(--soft); }
@@ -220,7 +229,7 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 /* The redline: the print faded to soft lines, what changed in pen. */
 .rv .redline { background: var(--sheet); }
 .rv .redline .faded { opacity: 0.3; filter: grayscale(1) contrast(0.8); }
-.rv .legend { display: flex; gap: 16px; margin: 6px 10px 0; color: var(--soft); font-size: 12px; }
+.rv .legend { display: flex; gap: 16px; margin: 0 10px; color: var(--soft); font-size: 12px; }
 .rv .legend b { color: var(--pen); }
 
 /* The title block under the drawing. */
@@ -244,12 +253,60 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 
 /* The verdict and the keys, each on a sheet. */
 .rv .verdict, .rv .table[data-full] .verdict { margin: 0; padding: 8px 14px; border-top: 0; background: var(--sheet); }
-.rv .verdict .decide, .rv .table[data-full] .verdict .decide { background: var(--sheet); flex-wrap: wrap; }
+/* Pencil boxes overshoot their corners, so the verdict's parts keep wide air between them; looks
+   right and how far it reaches are one split button, its halves together. */
+.rv .verdict .decide, .rv .table[data-full] .verdict .decide { background: var(--sheet); flex-wrap: wrap; gap: 10px 18px; }
+.rv .rv-split { display: inline-flex; align-items: stretch; gap: 3px; }
+.rv .rv-split .say-more { display: flex; margin-left: 0; }
+.rv .decide:has([data-say][aria-pressed="true"]) .rv-more { --ink: var(--ok); }
 .rv .verdict .bp-btn { font-size: 14px; padding: 7px 14px; }
 .rv .verdict .rv-more { padding: 7px 8px; }
 .rv [data-say][aria-pressed="true"] { --ink: var(--ok); }
 .rv .said.bad .bp-mark { font-size: 13px; }
-.rv .step .ghost { border-radius: 0; }
+.rv .step { gap: 0; }
+.rv .step .rv-step { padding: 4px 10px; font-size: 18px; line-height: 1; }
+
+/* Notes, their composer and a film's controls, drawn as the rest of the drawing: numbers in a
+   square pen fill (no balloons), fields square on sheet2 with a soft rule and a chalk frame in
+   focus, other variants' notes on a plain sheet2. */
+.rv .note-list .n { border-radius: 0; background: var(--pen); color: #fff; }
+.rv .note-list li.old .n { background: none; color: var(--pen); box-shadow: inset 0 0 0 1.5px var(--pen); }
+.rv .note-list .changed { border-radius: 0; }
+.rv .note-acts { gap: 2px; align-items: center; }
+.rv .note-acts .bp-btn, .rv .elsewhere .bp-btn-text, .rv .compose .bp-btn-text, .rv .edit-note .bp-btn-text { padding: 6px 10px; font-size: 13.5px; }
+.rv .note-acts .resolve { color: var(--ok); }
+.rv .compose textarea, .rv .edit-note textarea {
+  border-radius: 0; border: 1.5px solid color-mix(in srgb, var(--soft) 55%, transparent); background: var(--sheet2); color: var(--ink); padding: 9px 11px;
+}
+.rv .compose textarea:focus-visible, .rv .edit-note textarea:focus-visible { border-color: var(--chalk); box-shadow: 0 0 0 1.5px var(--chalk); }
+.rv .compose textarea::placeholder { color: var(--soft); }
+.rv .words-field .label { color: var(--pen); font-weight: 800; }
+.rv .compose .act, .rv .edit-note .act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.rv .compose .bp-btn-filled, .rv .edit-note .bp-btn-filled { font-size: 14px; padding: 7px 16px; }
+.rv .edit-note .bp-check, .rv .compose .bp-check { font-size: 13px; color: var(--soft); }
+.rv .elsewhere { border-radius: 0; background: var(--sheet2); }
+.rv .elsewhere .label { color: var(--soft); font: 700 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; }
+.rv .elsewhere .act { gap: 12px; }
+.rv .elsewhere .bp-btn-outline { font-size: 13.5px; padding: 6px 12px; }
+.rv .said.ok .bp-btn-text { padding: 2px 8px; font-size: 13px; }
+.rv .said .bp-btn-text[data-compare-look] { padding: 0 4px; font-size: inherit; }
+.rv .bp-link { color: var(--ink); font-weight: 800; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
+.rv div.film { margin: 0 12px; }
+.rv .rv-cell.film { margin: 0; }
+.rv .clock { gap: 6px 14px; }
+.rv .clock .bp-btn.play { font-size: 13.5px; padding: 5px 14px; }
+.rv .clock .t { color: var(--ink); font-family: var(--mono); font-size: 13px; }
+.rv .speeds { display: inline-flex; gap: 0; }
+.rv .speeds .bp-btn { padding: 5px 8px; font: 700 12.5px var(--mono); color: var(--soft); }
+.rv .speeds .bp-btn[aria-pressed="true"] { color: var(--ink); }
+.rv .speeds .bp-btn[aria-pressed="true"] .u2 { opacity: 1; }
+.rv .clock .moments { gap: 2px; }
+.rv .clock .jump { padding: 5px 8px; font: 700 12.5px var(--mono); color: var(--pen); }
+.rv .timeline, .rv .lane, .rv .lane i, .rv .lane .span, .rv .playhead { border-radius: 0; }
+.rv .lane { background: var(--sheet2); }
+.rv .busy-says { border-radius: 0; background: var(--sheet); box-shadow: 0 0 0 1.5px var(--soft); }
+.rv .busy-says i { border-radius: 0; border-top-color: var(--chalk); }
+.rv .region { border-radius: 0; }
 
 /* The changed spot of each picture of the change, side by side, so an odd one stands out. */
 .rv-spots {
@@ -361,7 +418,8 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   .rv .notes-layer.gestures:not(.can) { touch-action: pan-y; cursor: pointer; }
   .rv-gestures { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 0 2px; color: var(--soft); font-size: 11.5px; }
   .rv .verdict { max-height: 34dvh; overflow-y: auto; }
-  .rv .verdict .decide { gap: 8px; }
+  .rv .verdict .decide { gap: 10px 16px; }
+  .rv .rv-split { flex: 1; }
   .rv .verdict .rv-say { flex: 1; min-height: 44px; }
   .rv-long, .rv .plate-right kbd { display: none; }
   .rv .verdict [data-whole] { min-height: 44px; }
@@ -374,3 +432,58 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 }
 @keyframes rv-up { from { transform: translateY(40px); opacity: 0; } }
 .rv .layers, .rv .frame, .rv .tag, .rv .zoom, .rv .modes { border-radius: 0; }
+
+/* The board of how far looks right reaches, as a sheet of the drawing: square, its heading a
+   title strip on the band colour, tiles and shapes in pencil lines, keys in chalk mono. A tile
+   picked has the ok frame, one that already looks right its tick, one with a note a pen fill. */
+.rv .say-menu {
+  gap: 0; padding: 0; border-radius: 0; background: var(--sheet); box-shadow: 0 0 0 1.5px var(--soft), 0 10px 28px rgb(5 21 48 / 0.28);
+}
+.rv .say-head {
+  min-height: 28px; align-items: center; padding: 0 10px; background: var(--band); color: var(--band-soft);
+  font: 700 11px var(--sans); letter-spacing: 0.08em; text-transform: uppercase;
+}
+.rv .say-head .esc { font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--band-soft); }
+.rv .reach-body { padding: 12px 12px 8px; gap: 14px 22px; }
+.rv .reach-row .vp { color: var(--soft); font: 700 11px var(--sans); }
+.rv .reach-tile { border-radius: 0; padding: 3px; background: var(--sheet2); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--soft) 45%, transparent); }
+.rv .reach-tile .reach-shot { border-radius: 0; background: var(--sheet); }
+.rv .reach-tile .reach-tag { color: var(--soft); font: 600 10.5px var(--sans); }
+.rv .reach-tile[data-here] { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.rv .reach-tile[data-cursor] { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.rv .reach-tile:disabled { opacity: 1; background: none; box-shadow: none; outline: 1.4px dashed var(--soft); outline-offset: -1.4px; }
+.rv .reach-tile[data-reach-standing="right"] .reach-tag { color: var(--ok); font-weight: 700; }
+.rv .reach-tile[data-reach-standing="note"] .reach-tag { color: var(--pen); font-weight: 700; }
+.rv .reach-tile .reach-mark { top: 4px; right: 4px; width: 14px; height: 14px; border-radius: 0; box-shadow: none; }
+.rv .reach-tile .reach-mark::before { border-color: var(--sheet); }
+.rv .reach-tile[data-reach-standing="note"] .reach-mark { background: var(--pen); }
+.rv .reach-tile[data-reach-standing="note"] .reach-mark::before { background: var(--sheet); box-shadow: 0 7px 0 var(--sheet); }
+.rv .reach-tile[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ok); }
+.rv .reach-tile[aria-pressed="true"]:not([data-reach-standing="right"]) .reach-tag { color: var(--ok); font-weight: 700; }
+.rv .reach-tile[aria-pressed="true"][data-reach-standing="note"] .reach-mark::before { border-color: var(--sheet); }
+.rv .reach-tile[aria-pressed="true"][data-reach-standing="right"] { box-shadow: inset 0 0 0 1.5px var(--soft); outline: 1.5px dashed var(--ok); outline-offset: 1px; }
+.rv .reach-tile[aria-pressed="true"][data-reach-standing="right"][data-cursor] { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.rv .reach-shape { border-radius: 0; background: var(--sheet2); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--soft) 45%, transparent); }
+.rv .reach-shape:hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--soft); }
+.rv .reach-shape:focus-visible { outline: 2px solid var(--chalk); }
+.rv .reach-shape[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ok); }
+.rv .reach-shape:disabled { opacity: 1; background: none; box-shadow: none; outline: 1.4px dashed var(--soft); outline-offset: -1.4px; }
+.rv .reach-shape:disabled .reach-mini { opacity: 0.45; }
+.rv .reach-mini b { border-radius: 0; background: var(--sheet); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--soft) 55%, transparent); }
+.rv .reach-mini b.dark { background: color-mix(in srgb, var(--ink) 55%, var(--sheet)); }
+.rv .reach-mini b.right { background: color-mix(in srgb, var(--ok) 35%, var(--sheet)); box-shadow: none; }
+.rv .reach-mini b.note { background: var(--pen); box-shadow: none; }
+.rv .reach-mini b.lit { background: var(--ok); box-shadow: none; }
+.rv .reach-mini b.here { outline: 1px solid var(--ink); }
+.rv .reach-tally { font: 600 12.5px var(--sans); color: var(--soft); }
+.rv .reach-tally .reach-marks { color: var(--ok); font-weight: 800; }
+.rv .reach-tally .reach-notes { color: var(--pen); font-weight: 800; }
+.rv .reach-tally .reach-none { color: var(--soft); }
+.rv .reach-side .bp-btn { align-self: flex-end; margin-top: auto; }
+.rv .reach-keys { margin: 0; padding: 5px 12px; background: var(--band); color: var(--band-soft); font: 600 12px var(--sans); }
+.rv .say-menu kbd { display: inline; min-width: 0; height: auto; padding: 0; border: 0; border-radius: 0; background: none; font: 700 11.5px var(--mono); color: var(--chalk); }
+.rv .say-menu .bp-btn-filled kbd { color: var(--on-ink); }
+@media (max-width: 700px) {
+  .rv .say-menu, .rv .say-menu[data-float] { border-radius: 0; padding: 0 0 env(safe-area-inset-bottom); box-shadow: 0 -1.5px 0 var(--soft), 0 -10px 28px rgb(5 21 48 / 0.28); }
+  .rv .reach-body { padding: 12px 14px 14px; }
+}

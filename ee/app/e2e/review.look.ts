@@ -53,8 +53,6 @@ const swatch = (page: import("@playwright/test").Page, name: string) => page.loc
 
 test("a film's looks right reaches the still of its viewport and theme", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
-  const screen = page.locator('[data-screen="ee-page-look/profile"] [data-picture]');
-  await expect(screen.first()).toHaveAttribute("data-picture", "ee-page-look/profile/desktop/light.webm");
   await pick(page, "ee-page-look/profile/desktop/light.webm");
   await page.keyboard.press("y");
   await expect(swatch(page, "desktop/light.webm")).toHaveAttribute("data-verdict", "looks_right");
@@ -553,13 +551,14 @@ test("a note is edited here, or on every note linked with it", async ({ page }) 
   await pick(page, "ee-page-look/profile/desktop/light.png");
   await page.locator('[data-notes] [data-note="n1"] [data-edit]').click();
   await page.locator("textarea[data-edit-words]").fill("Keep the card where it was");
-  await expect(page.locator(".edit-note .also")).toHaveText("Also on the linked note");
+  await expect(page.locator("[data-edit-note] .bp-check")).toHaveText("Also on the linked note");
   await expect(page.locator("[data-save-linked]")).toBeChecked();
   await page.locator("[data-save-note]").click();
   await expect.poll(() => edits).toEqual([{ url: expect.stringContaining("/api/v2/notes/n1"), body: { words: "Keep the card where it was", linked: true } }]);
   await page.locator('[data-notes] [data-note="n1"] [data-edit]').click();
   await page.locator("textarea[data-edit-words]").fill("Only here");
-  await page.locator("[data-save-linked]").uncheck();
+  await page.locator("[data-edit-note] .bp-check").click();
+  await expect(page.locator("[data-save-linked]")).not.toBeChecked();
   await page.locator("[data-save-note]").click();
   await expect.poll(() => edits.length).toBe(2);
   expect(edits[1]).toEqual({ url: expect.stringContaining("/api/v2/notes/n1"), body: { words: "Only here", linked: false } });

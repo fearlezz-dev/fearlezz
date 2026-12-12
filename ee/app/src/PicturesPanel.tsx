@@ -53,6 +53,7 @@ import { paletteOpen } from "./shell/Palette";
 import { kept } from "./shell/keys";
 import { ProofSheet } from "./ProofSheet";
 import { Button } from "./parts/Button";
+import { CheckBox } from "./parts/CheckBox";
 import { Mark } from "./parts/Mark";
 import { Stamp } from "./parts/Stamp";
 import { BreakLine } from "./parts/BreakLine";
@@ -993,17 +994,36 @@ function pictureData(state: Snapshot, run: Run, p: Shown) {
   };
 }
 
-/** The column of the sheet index a variant takes: films apart from stills, each viewport and
- * theme its own. */
-const columnOf = (p: Shown) => `${isFilm(p.picture) ? "film " : ""}${p.parts.viewport} ${p.parts.theme}`.trim() || "file";
+/** The parts that place a variant in the sheet index: its viewport and theme. */
+const partsOf = (p: Shown) => [p.parts.viewport, p.parts.theme].filter(Boolean).join(" ");
+
+/** The sheet index's columns, a theme and viewport each, stills and films alike: those every
+ * variant names in full, then each part no full one has. */
+function columnsOf(variants: Shown[]): string[] {
+  const full = variants.filter((p) => p.parts.viewport && p.parts.theme).map(partsOf);
+  const rest = variants.map(partsOf).filter((c) => !c || !full.some((f) => agrees(f, c)));
+  const columns = [...new Set([...full, ...rest])];
+  return columns.length ? columns.map((c) => c || "file") : ["file"];
+}
+
+/** Whether a column agrees with every part a variant names. */
+const agrees = (column: string, parts: string) => parts.split(" ").filter(Boolean).every((w) => column.split(" ").includes(w));
+
+/** The column a variant takes: the first that agrees with every part it names. */
+const columnOf = (columns: string[], p: Shown) => {
+  const parts = partsOf(p);
+  const at = columns.findIndex((c) => (parts ? agrees(c, parts) : c === "file"));
+  return at < 0 ? 0 : at;
+};
 
 /** A column's head in a few letters: the viewport over the theme. */
-const SHORT: Record<string, string> = { desktop: "desk", mobile: "phone", tablet: "tab", light: "light", dark: "dark", film: "film" };
+const SHORT: Record<string, string> = { desktop: "desk", mobile: "phone", tablet: "tab", light: "light", dark: "dark" };
 const shortOf = (word: string) => SHORT[word] ?? word.slice(0, 5);
 
 /** The second pass's sheet index: a row per screen of the rest as the tool took it, a cell per
- * variant in a column per theme and viewport, so hundreds of pictures stay a short list; what
- * has nothing to look at folds behind a break line after them. */
+ * variant in a column per theme and viewport, its films on a line of their own under its stills
+ * in the same columns, so hundreds of pictures stay a short list that never scrolls sideways;
+ * what has nothing to look at folds behind a break line after them. */
 function RestList(props: {
   screens: Screen[];
   quiet: Screen[];
@@ -1017,8 +1037,32 @@ function RestList(props: {
 }) {
   // Each picture's place in the list, as the sidebar keeps it in view.
   const places = createMemo(() => new Map([...props.screens, ...props.quiet].flatMap((s) => s.variants).map((p, k) => [p.key, k])));
-  const columns = createMemo(() => [...new Set([...props.screens, ...props.quiet].flatMap((s) => s.variants.map(columnOf)))]);
+  const columns = createMemo(() => columnsOf([...props.screens, ...props.quiet].flatMap((s) => s.variants)));
   const grid = () => ({ "grid-template-columns": `repeat(${columns().length}, var(--cell))` });
+  const Line = (line: { variants: Shown[] }) => (
+    <span class="rv-row" style={grid()}>
+      <For each={line.variants}>
+      {(p) => (
+        <button
+          type="button"
+          class={`rv-cell ${cellOf(props.state, props.run, p)}`}
+          style={{ "grid-column": String(columnOf(columns(), p) + 1) }}
+          data-item={places().get(p.key)}
+          {...pictureData(props.state, props.run, p)}
+          aria-current={props.current === p.key ? "true" : undefined}
+          aria-label={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}`}
+          title={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}${props.checks > 1 ? `, ${p.check}` : ""}`}
+          onClick={() => props.onPick(p.key)}
+        />
+      )}
+      </For>
+    </span>
+  );
+  // A screen's stills, or its films when it has only those.
+  const stillsOr = (s: Screen) => {
+    const stills = s.variants.filter((p) => !isFilm(p.picture));
+    return stills.length ? stills : s.variants;
+  };
   const screen = (s: Screen) => (
     <li class="rv-screen" data-screen={s.key}>
       <span class="rv-screen-name" title={s.label}>
@@ -1029,23 +1073,11 @@ function RestList(props: {
           <Mark level="normal">Look again</Mark>
         </span>
       </Show>
-      <span class="rv-row" style={grid()}>
-        <For each={s.variants}>
-          {(p) => (
-            <button
-              type="button"
-              class={`rv-cell ${cellOf(props.state, props.run, p)}`}
-              style={{ "grid-column": String(columns().indexOf(columnOf(p)) + 1) }}
-              data-item={places().get(p.key)}
-              {...pictureData(props.state, props.run, p)}
-              aria-current={props.current === p.key ? "true" : undefined}
-              aria-label={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}`}
-              title={`${title(p.parts)}: ${WORDS[p.picture.change].toLowerCase()}${isFilm(p.picture) ? ", film" : ""}${props.checks > 1 ? `, ${p.check}` : ""}`}
-              onClick={() => props.onPick(p.key)}
-            />
-          )}
-        </For>
-      </span>
+      <Line variants={stillsOr(s)} />
+      <Show when={stillsOr(s) !== s.variants && s.variants.some((p) => isFilm(p.picture))}>
+        <span class="rv-line-name">film</span>
+        <Line variants={s.variants.filter((p) => isFilm(p.picture))} />
+      </Show>
     </li>
   );
   return (
@@ -1302,6 +1334,7 @@ function ReviewBar(props: {
             </p>
           </Match>
           <Match when={canSay(props.viewer)}>
+            <span class="rv-split">
             <Button
               kind="filled"
               class="rv-say"
@@ -1323,7 +1356,7 @@ function ReviewBar(props: {
             </Button>
             <span class="say-more">
               <Button
-                kind="outline"
+                kind="filled"
                 class="rv-more"
                 data-say-more
                 aria-haspopup="dialog"
@@ -1350,6 +1383,7 @@ function ReviewBar(props: {
                 }}
               />
             </span>
+            </span>
           </Match>
           <Match when={signedIn(props.viewer)}>
             <p class="hint" data-cannot title={`Giving a verdict needs write access to ${props.repository}`}>
@@ -1357,7 +1391,7 @@ function ReviewBar(props: {
             </p>
           </Match>
           <Match when={maySignIn(props.viewer)}>
-            <a class="plain" href={signIn()} data-sign-in title="Sign in to say whether it looks right">
+            <a class="bp-link" href={signIn()} data-sign-in title="Sign in to say whether it looks right">
               Sign in to review
             </a>
           </Match>
@@ -1386,9 +1420,9 @@ function ReviewBar(props: {
                 by <b>{v().by}</b>
               </span>
               <Show when={canSay(props.viewer) && !never()}>
-                <button type="button" class="plain" data-withdraw title="Take back looks right (u)" onClick={() => void undo()}>
+                <Button kind="text" keyHint="U" data-withdraw title="Take back looks right (u)" onClick={() => void undo()}>
                   Undo
-                </button>
+                </Button>
               </Show>
             </p>
           )}
@@ -1414,9 +1448,9 @@ function ReviewBar(props: {
                       {(go) => (
                         <>
                           {", "}
-                          <button type="button" class="plain" data-compare-look title="Compare now with what it showed when it looked right" onClick={() => go()()}>
+                          <Button kind="text" data-compare-look title="Compare now with what it showed when it looked right" onClick={() => go()()}>
                             compare with that look
-                          </button>
+                          </Button>
                         </>
                       )}
                     </Show>
@@ -1431,16 +1465,16 @@ function ReviewBar(props: {
           )}
         </Show>
         <span class="step">
-          <button type="button" class="ghost" aria-label={`Previous ${props.unit}`} title="Previous (k)" data-step onClick={() => props.onStep(-1)} disabled={props.position <= 1}>
+          <Button kind="text" class="rv-step" aria-label={`Previous ${props.unit}`} title="Previous (k)" data-step onClick={() => props.onStep(-1)} disabled={props.position <= 1}>
             ‹
-          </button>
+          </Button>
           <span class="num" data-position>
             {props.unit === "change" ? "Change " : ""}
             {props.position} of {props.of}
           </span>
-          <button type="button" class="ghost" aria-label={`Next ${props.unit}`} title="Next (j)" data-step onClick={() => props.onStep(1)} disabled={props.position >= props.of}>
+          <Button kind="text" class="rv-step" aria-label={`Next ${props.unit}`} title="Next (j)" data-step onClick={() => props.onStep(1)} disabled={props.position >= props.of}>
             ›
-          </button>
+          </Button>
         </span>
       </div>
       <Show when={props.notes.length}>
@@ -1491,28 +1525,26 @@ function ReviewBar(props: {
                       }}
                     />
                     <span class="act">
-                      <button type="submit" class="btn ok" data-save-note>
+                      <Button kind="filled" type="submit" data-save-note>
                         Save
-                      </button>
+                      </Button>
                       <Show when={linkedWith(props.state, n.note).length}>
                         {(others) => (
-                          <label class="also" title="The same words on the linked notes of the screen's other variants">
-                            <input type="checkbox" data-save-linked checked={alsoLinked()} onChange={(e) => setAlsoLinked(e.currentTarget.checked)} />
+                          <CheckBox data-save-linked title="The same words on the linked notes of the screen's other variants" checked={alsoLinked()} onChange={setAlsoLinked}>
                             Also on {others() === 1 ? "the linked note" : `the ${others()} linked notes`}
-                          </label>
+                          </CheckBox>
                         )}
                       </Show>
-                      <button type="button" class="plain" onClick={() => setEditing(undefined)}>
+                      <Button kind="text" onClick={() => setEditing(undefined)}>
                         Cancel
-                      </button>
+                      </Button>
                     </span>
                   </form>
                 </Show>
                 <Show when={props.canNote && editing()?.id !== n.note.id}>
                   <span class="note-acts">
-                    <button
-                      type="button"
-                      class="plain"
+                    <Button
+                      kind="text"
                       data-edit
                       disabled={pending(n.note)}
                       onClick={() => {
@@ -1522,10 +1554,10 @@ function ReviewBar(props: {
                       }}
                     >
                       Edit
-                    </button>
-                    <button type="button" class="plain resolve" data-resolve disabled={pending(n.note)} onClick={() => void resolve(n.note)}>
+                    </Button>
+                    <Button kind="text" class="resolve" data-resolve disabled={pending(n.note)} onClick={() => void resolve(n.note)}>
                       Resolve
-                    </button>
+                    </Button>
                   </span>
                 </Show>
               </li>
@@ -1546,22 +1578,19 @@ function ReviewBar(props: {
                   </p>
                   <span class="act">
                     <Show when={from.place}>
-                      <button
-                        type="button"
-                        class="btn"
+                      <Button
+                        kind="outline"
+                        keyHint={k() === props.elsewhere.findIndex((o) => o.place) ? "A" : undefined}
                         data-copy-note
                         title="The same words on the same place of this picture (a)"
                         onClick={() => void copy(from)}
                       >
                         Add here
-                        <Show when={k() === props.elsewhere.findIndex((o) => o.place)}>
-                          <kbd>A</kbd>
-                        </Show>
-                      </button>
+                      </Button>
                     </Show>
-                    <button type="button" class="plain" data-use-words title="These words in a note on this picture; drag to mark where" onClick={() => useWords(from)}>
+                    <Button kind="text" data-use-words title="These words in a note on this picture; drag to mark where" onClick={() => useWords(from)}>
                       Use words
-                    </button>
+                    </Button>
                   </span>
                 </li>
               )}
@@ -1592,23 +1621,17 @@ function ReviewBar(props: {
               />
             </label>
             <div class="act">
-              <button type="submit" class="btn" data-add-note disabled={!words().trim()}>
+              <Button kind="filled" type="submit" data-add-note disabled={!words().trim()}>
                 Add note
-              </button>
+              </Button>
               <Show when={both()}>
-                <label class="check">
-                  <input
-                    type="checkbox"
-                    data-both
-                    checked={!!d().both}
-                    onChange={(e) => props.onDraft({ ...d(), both: e.currentTarget.checked })}
-                  />
+                <CheckBox data-both checked={!!d().both} onChange={(both) => props.onDraft({ ...d(), both })}>
                   Both sides
-                </label>
+                </CheckBox>
               </Show>
-              <button type="button" class="plain" data-cancel-note onClick={() => props.onDraft(undefined)}>
+              <Button kind="text" data-cancel-note onClick={() => props.onDraft(undefined)}>
                 Cancel
-              </button>
+              </Button>
             </div>
           </form>
         )}
