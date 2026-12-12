@@ -202,35 +202,46 @@ test("in every frame the sheet's words and marks keep clear of each other", asyn
   expect(crossings).toEqual(Object.fromEntries(FRAMES.map((f) => [f, []])));
 });
 
-test("once merged, merged into main takes the place of Merge and Later", async ({ page }) => {
+test("once merged nothing needs a person: Merge and Later, the pen frame and its mark give way", async ({ page }) => {
   await show(page, "/", LANDING);
   const shown = () =>
     page.evaluate(() => {
       const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
-      const shows = (el: Element) => {
+      const shows = (el: Element | undefined) => {
+        if (!el) return false;
         let o = 1;
         for (let e: Element | null = el; e && e !== svg; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
         return o > 0.5;
       };
-      const at = (words: string) => [...svg.querySelectorAll("text")].find((t) => t.textContent === words)!;
-      const box = (words: string) => at(words).getBoundingClientRect();
+      // The last of the words, which for needs you is the sheet's own mark, after the board's row.
+      const at = (words: string) => [...svg.querySelectorAll("text")].filter((t) => t.textContent === words).at(-1);
+      const box = (words: string) => at(words)?.getBoundingClientRect() ?? new DOMRect(Number.NaN, Number.NaN);
+      const fill = (words: string) => at(words)?.closest("[data-mark]")?.querySelector("[class^='l-fill']")?.getBoundingClientRect().right ?? Number.NaN;
+      // A pencil stroke is drawn when its dash covers it, erased when its offset hides it.
+      const frame = [...svg.querySelectorAll("[data-pen-frame] path")].map((p) => Number.parseFloat(getComputedStyle(p).strokeDashoffset));
       return {
         merge: shows(at("Merge")),
         later: shows(at("Later")),
-        merged: shows(at("merged into main")),
+        mergedIntoMain: shows(at("merged into main")),
+        needsYou: shows(at("needs you")),
+        merged: shows(at("merged")),
+        frame: frame.length > 0 && frame.every((o) => o < 0.05) ? "drawn" : frame.every((o) => o > 1.05) ? "erased" : "partly",
         // Where the merged mark's words sit against Merge's.
         left: Math.round(box("merged into main").left - box("Merge").left),
         middle: Math.round((box("merged into main").top + box("merged into main").bottom - box("Merge").top - box("Merge").bottom) / 2),
+        // The ok mark takes the strip's place of the needs you mark: their fills end alike.
+        strip: Math.round(fill("merged") - fill("needs you")),
       };
     });
   await scrollTo(page, restOf(FRAMES.indexOf("needs")));
-  expect(await shown()).toMatchObject({ merge: true, later: true, merged: false });
+  expect(await shown()).toMatchObject({ merge: true, later: true, mergedIntoMain: false, needsYou: true, merged: false, frame: "drawn" });
   await scrollTo(page, restOf(FRAMES.indexOf("merged")));
   const merged = await shown();
-  expect(merged).toMatchObject({ merge: false, later: false, merged: true });
-  // It stands where the buttons stood: in their row, from Merge's left edge.
+  expect(merged).toMatchObject({ merge: false, later: false, mergedIntoMain: true, needsYou: false, merged: true, frame: "erased" });
+  // Merged into main stands where the buttons stood: in their row, from Merge's left edge.
   expect(Math.abs(merged.middle)).toBeLessThan(4);
   expect(merged.left).toBeLessThan(24);
+  expect(Math.abs(merged.strip)).toBeLessThan(4);
 });
 
 test("the last frame signs in with GitHub on G, and leads to adding Fearlezz to a repository", async ({ page }) => {

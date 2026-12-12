@@ -241,7 +241,7 @@ const CAPTIONS = [
   "Its proof: five checks tick in, a slow step is marked, and red before green shows the fix.",
   "Its pictures: the screen on main and with the change, the change marked, in 12 pictures.",
   "It is proven and needs you: Merge with Enter, or Later with L.",
-  "Merge is pressed and gives way to merged into main, and the pictures are signed as looking right.",
+  "Merge is pressed and gives way to merged into main, the pen frame and its mark clear away for merged, and the pictures are signed as looking right.",
 ];
 
 // The sheet's drawing, in a box 400 wide and 440 tall: a phone's width, so its words keep their
@@ -253,7 +253,7 @@ const r: Rng = seeded("landing story");
 const sides = (x: number, y: number, w: number, h: number, o: number, j = 1) => box(r, x, y, w, h, o, j).split(/ (?=M)/);
 
 /** About how wide `words` set at `size` are. */
-const wide = (words: string, size: number, bold = false) => words.length * size * (bold ? 0.6 : 0.55);
+const wide = (words: string, size: number, bold = false) => words.length * size * (bold ? 0.64 : 0.55);
 
 /** A row of the board: its agent and what it does. */
 const ROWS = [
@@ -279,6 +279,18 @@ const CHECK_Y = CHECKS.map((_, i) => 86 + i * 44 + (i > SLOW.at ? 14 : 0));
 
 /** Where the rule under check `i` runs. */
 const ruleUnder = (i: number) => CHECK_Y[i]! + (i === SLOW.at ? 30 : 16);
+
+/** The last frame, one thing at a time: once merged, nothing needs a person, so everything
+ * that asked for one gives way. */
+const SIGNED = {
+  press: [5, 0.03, 0.12],
+  buttons: [5, 0.13, 0.2],
+  intoMain: [5, 0.21, 0.28],
+  frame: [5, 0.3, 0.44],
+  needs: [5, 0.45, 0.52],
+  merged: [5, 0.53, 0.6],
+  stamp: [5, 0.62, 0.76],
+} satisfies Record<string, Window>;
 
 const DONE = ["6 checks passed", "fix proved, red before green", "1 change, in 12 pictures"];
 
@@ -327,17 +339,23 @@ function Sheet(props: { at: () => number }) {
   const clipBefore = createUniqueId();
   const clipAfter = createUniqueId();
 
-  /** Strokes that draw in one after another over `inWindow` and fade over `outWindow`. */
-  const Drawn = (p: { d: string[]; cls: string; in?: Window | undefined; out?: Window | undefined }) => (
+  /** Strokes that draw in one after another over `inWindow`, are erased over `erase` the way
+   * they were drawn but backwards (the last stroke first, each from its end), and fade over
+   * `outWindow`. */
+  const Drawn = (p: { d: string[]; cls: string; in?: Window | undefined; erase?: Window | undefined; out?: Window | undefined }) => (
     <For each={p.d}>
-      {(d, k) => (
-        <path
-          d={d}
-          pathLength="1"
-          class={`l-d ${p.cls}`}
-          style={{ "stroke-dashoffset": (1.1 * (1 - (p.in ? into(part(p.in, k(), p.d.length)) : 1))).toFixed(3), opacity: gone(p.out) }}
-        />
-      )}
+      {(d, k) => {
+        const drawn = () => (p.in ? into(part(p.in, k(), p.d.length)) : 1);
+        const erased = () => (p.erase ? into(part(p.erase, p.d.length - 1 - k(), p.d.length)) : 0);
+        return (
+          <path
+            d={d}
+            pathLength="1"
+            class={`l-d ${p.cls}`}
+            style={{ "stroke-dashoffset": (1.1 * (1 - drawn() + erased())).toFixed(3), opacity: gone(p.out) }}
+          />
+        );
+      }}
     </For>
   );
 
@@ -421,8 +439,8 @@ function Sheet(props: { at: () => number }) {
   const PICTURES_OUT: Window = [4, 0, 0.15];
   /** Where the cutting plane stands, sweeping from the right edge to the left. */
   const cut = () => 376 - 352 * along(at(), [3, 0.2, 0.68]);
-  const pressed = () => press(at(), [5, 0.05, 0.2]);
-  const stamped = () => straight(at(), [5, 0.45, 0.6]);
+  const pressed = () => press(at(), SIGNED.press);
+  const stamped = () => straight(at(), SIGNED.stamp);
 
   return (
     <svg viewBox="0 0 400 440" aria-hidden="true">
@@ -610,11 +628,14 @@ function Sheet(props: { at: () => number }) {
           error states are done.
         </text>
       </G>
-      <Drawn d={LINES.needs} cls="l-s-pen l-s-frame" in={[4, 0.45, 0.7]} />
+      <g data-pen-frame>
+        <Drawn d={LINES.needs} cls="l-s-pen l-s-frame" in={[4, 0.45, 0.7]} erase={SIGNED.frame} />
+      </g>
       {/* On the title strip, at its right end where the board's rows keep their marks. */}
-      <Mark level="strong" text="needs you" tone="pen" right={372} y={33} in={[4, 0.5, 0.6]} />
+      <Mark level="strong" text="needs you" tone="pen" right={372} y={33} in={[4, 0.5, 0.6]} out={SIGNED.needs} />
+      <Mark level="strong" text="merged" tone="ok" right={372} y={33} in={SIGNED.merged} />
       {/* Merge or Later, until Merge presses in and the change merges: then it gives way. */}
-      <G in={[4, 0.6, 0.72]} out={[5, 0.22, 0.3]}>
+      <G in={[4, 0.6, 0.72]} out={SIGNED.buttons}>
         <g transform={`translate(103 341) scale(${(1 - 0.06 * pressed()).toFixed(3)}) translate(-103 -341)`}>
           <rect x="28" y="318" width="150" height="46" class="l-fill-ink" />
           <For each={LINES.merge}>{(d) => <path d={d} class="l-s-ink" />}</For>
@@ -634,8 +655,8 @@ function Sheet(props: { at: () => number }) {
         </text>
       </G>
 
-      {/* Signed off: Merge presses in, the buttons give way to merged into main, then the stamp
-          thumps down. */}
+      {/* Signed off (`SIGNED`): Merge presses in, the buttons give way to merged into main, the
+          pen frame and its mark clear away for merged, then the stamp thumps down. */}
       <g style={{ opacity: stamped() > 0 ? Math.min(1, stamped() * 4) : 0 }} data-stamp>
         <g transform={`translate(200 230) rotate(-7) scale(${(stamped() > 0 ? 1.9 - 0.9 * thump(stamped()) : 1.9).toFixed(3)})`}>
           <For each={LINES.stamp}>{(d) => <path d={d} class="l-s-ok" />}</For>
@@ -649,7 +670,7 @@ function Sheet(props: { at: () => number }) {
         </g>
       </g>
       {/* Where Merge and Later stood, once they have gone. */}
-      <Mark level="strong" text="merged into main" tone="ok" left={28} y={346} in={[5, 0.32, 0.42]} />
+      <Mark level="strong" text="merged into main" tone="ok" left={28} y={346} in={SIGNED.intoMain} />
     </svg>
   );
 }
