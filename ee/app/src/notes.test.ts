@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyWork } from "./live";
-import { type Draft, elsewhere, fromWhere, linkedWith, notesOn, onSide, regionBetween, sidesOf } from "./notes";
+import { type Draft, copyAsk, elsewhere, fromWhere, linkedWith, notesOn, onSide, regionBetween, sidesOf } from "./notes";
 import { parts } from "./pictures";
 import type { Shown as Picture } from "./pictures";
 import type { Note, Run, Snapshot } from "./proof";
@@ -48,6 +48,17 @@ describe("notesOn", () => {
       ["a", 1, true],
       ["b", 2, false],
     ]);
+  });
+});
+
+describe("notesOn a change", () => {
+  test("a note on a change shows on every picture of it, numbered there as one note", () => {
+    const s = state([note("change", { also: ["card-dark.png", "menu.png"] }), note("own", { picture: "menu.png", at: 20 })]);
+    const on = (picture: string) => notesOn(s, "screens", picture, run("r1", "aaa1111bbb")).map((n) => [n.note.id, n.n]);
+    expect(on("card.png")).toEqual([["change", 1]]);
+    expect(on("card-dark.png")).toEqual([["change", 1]]);
+    expect(on("menu.png")).toEqual([["change", 1], ["own", 2]]);
+    expect(notesOn(s, "other", "menu.png", run("r1", "aaa1111bbb"))).toEqual([]);
   });
 });
 
@@ -151,6 +162,16 @@ describe("elsewhere", () => {
     expect(from!.place).toBe(false);
     // A new picture has only its after.
     expect(from!.side).toBe("after");
+  });
+});
+
+describe("copyAsk", () => {
+  test("a copy of a copy links to the first note, so an edit reaches them all", () => {
+    const here = { key: "screens/c.png", check: "screens", look: {} as never, parts: parts("c.png"), picture: { name: "c.png" } } as unknown as Picture;
+    const copy = note("n2", { picture: "b.png", link: "n1", time: 1.5 });
+    const ask = copyAsk(here, { note: copy, where: "b", place: true, side: "after" });
+    expect(ask).toEqual({ check: "screens", picture: "c.png", side: "after", region: copy.region, time: 1.5, words: copy.words, link: "n1" });
+    expect(copyAsk(here, { note: note("n1"), where: "a", place: true, side: "both" }).link).toBe("n1");
   });
 });
 

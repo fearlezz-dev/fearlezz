@@ -534,6 +534,8 @@ pub struct NoteRow {
     state: String,
     resolved_by: Option<String>,
     link: Option<String>,
+    /// The other pictures it is on, as a JSON array; none for a note on one picture.
+    also: Option<String>,
 }
 
 impl NoteRow {
@@ -566,12 +568,16 @@ impl NoteRow {
             },
             resolved_by: self.resolved_by,
             link: self.link,
+            also: self
+                .also
+                .and_then(|a| serde_json::from_str(&a).ok())
+                .unwrap_or_default(),
         }
     }
 }
 
 /// Every column of a note, as `NoteRow` reads it.
-pub(crate) const NOTE_COLUMNS: &str = "id, work, check_id, picture, run, head, side, x, y, w, h, time, words, login, at, state, resolved_by, link";
+pub(crate) const NOTE_COLUMNS: &str = "id, work, check_id, picture, run, head, side, x, y, w, h, time, words, login, at, state, resolved_by, link, also";
 
 /// The work's open notes, oldest first.
 fn open_notes(db: &D1Database, work: &str) -> worker::Result<D1PreparedStatement> {

@@ -327,13 +327,18 @@ pub enum Change {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorkChange {
     /// Someone gave a verdict on a picture; it replaces one on the same content. Saying it
-    /// looks right settles what its open notes asked, so they are resolved with it.
+    /// looks right settles what the notes made on it asked, so they are resolved with it; a note
+    /// made on another picture showing the same change only lets go of this one
+    /// (`Note::looks_right_on`).
     Verdict {
         /// The verdict.
         verdict: Verdict,
         /// The picture's notes the verdict resolved, as they are now.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         resolved: Vec<Note>,
+        /// The notes that let go of the picture and stay open on the others, as they are now.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        narrowed: Vec<Note>,
     },
     /// Someone took back every verdict on a picture.
     Withdrawn {

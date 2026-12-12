@@ -284,7 +284,7 @@ fn lines(feedback: &Feedback) -> Vec<String> {
         feedback
             .notes
             .iter()
-            .filter(|n| n.note.check == check && n.note.picture == picture)
+            .filter(|n| n.note.on(check, picture))
             .count()
     };
     let mut shown: Vec<(String, String)> = Vec::new();
@@ -406,8 +406,9 @@ fn show(url: &str, login: &Login, dir: &Path, n: usize, noted: &Noted) {
         .time
         .map(|t| format!(", at {t:.2} s"))
         .unwrap_or_default();
+    let more = note.more();
     println!(
-        "note {n}  {}  {}  {}{at}",
+        "note {n}  {}  {}{more}  {}{at}",
         note.check,
         note.picture,
         note.side.label()

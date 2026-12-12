@@ -1,13 +1,15 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { notesOn } from "./notes";
+import { isPhone } from "./phone";
 import { type Screen, type Shown, isFilm, title } from "./pictures";
 import type { Run, Snapshot } from "./proof";
 import { MOVES, type Standing, moved, shape, shapeOf, standingFrom, tally, toggled } from "./board";
 import { SCOPES, type Scope, standingOf } from "./review";
 import { Thumb } from "./Thumb";
+import { Button } from "./parts/Button";
 
 /** Where the board of how far looks right reaches is open, if it is: beside its arrow, or
- * floating on the screen for a held Y, since Looks right may be out of view then. */
+ * floating on the screen for Shift+Y, since Looks right may be out of view then. */
 export type Menu = false | "here" | "float";
 
 /** The board of a screen's variants that a looks right reaches: a row per viewport, a tile per
@@ -24,7 +26,8 @@ export function Reach(props: {
   onMenu: (open: Menu) => void;
   /** A tile the cursor or a press lands on, to show behind the board. */
   onFocus: (key: string) => void;
-  onSay: (list: Shown[]) => void;
+  /** Says looks right on `list`, which is the shape `scope` when it is one. */
+  onSay: (list: Shown[], scope: Scope | undefined) => void;
 }) {
   const standing = (q: Shown): Standing => standingFrom(q, standingOf(props.state, props.run, q));
   const notes = (q: Shown) => notesOn(props.state, q.check, q.picture.name, props.run).length;
@@ -83,8 +86,66 @@ export function Reach(props: {
   };
   const say = () => {
     const list = told().marks;
-    if (list.length) props.onSay(list);
+    if (list.length) props.onSay(list, now());
   };
+
+  // The board opens above the row of the verdict that opened it, never over it: on a phone as wide
+  // as the screen, elsewhere from the split button's left edge, kept on the screen. However it
+  // was opened (the arrow, or a held Y), so Looks right always stays in sight.
+  let board: HTMLDivElement | undefined;
+  const place = () => {
+    if (!board || !props.menu) return;
+    const row = (board.closest(".decide") ?? board.parentElement)!.getBoundingClientRect();
+    // Not laid out yet (the review still settling): the sizes below would place it off the
+    // screen. The next change of size places it.
+    if (!row.height) return;
+    const from = (board.closest(".rv-split") ?? board.parentElement)!.getBoundingClientRect();
+    const phone = isPhone();
+    const s = board.style;
+    s.position = "fixed";
+    s.translate = "none";
+    s.top = "auto";
+    s.bottom = `${innerHeight - row.top + 8}px`;
+    s.maxHeight = `${Math.max(120, row.top - 16)}px`;
+    s.overflow = "auto";
+    if (phone) {
+      s.left = "0px";
+      s.right = "0px";
+    } else {
+      s.right = "auto";
+      s.left = `${Math.max(8, Math.min(from.left, innerWidth - board.offsetWidth - 8))}px`;
+    }
+  };
+  createEffect(
+    on(
+      () => props.menu,
+      (open) => {
+        if (!open) return;
+        place();
+        requestAnimationFrame(place);
+      },
+    ),
+  );
+  // Placed again whenever the row, the board or the review around them changes size while it is
+  // open, so it follows the verdict as the review settles.
+  onMount(() => {
+    const sizes = new ResizeObserver(() => place());
+    createEffect(
+      on(
+        () => props.menu,
+        (open) => {
+          sizes.disconnect();
+          if (!open || !board) return;
+          for (const e of [board, board.closest(".decide"), board.closest(".verdict"), board.closest("[data-review]")]) if (e) sizes.observe(e);
+        },
+      ),
+    );
+    addEventListener("resize", place);
+    onCleanup(() => {
+      sizes.disconnect();
+      removeEventListener("resize", place);
+    });
+  });
 
   onMount(() => {
     // While it is open the board takes these keys before the page does.
@@ -120,7 +181,7 @@ export function Reach(props: {
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
   return (
-    <div class="say-menu reach" data-say-menu role="dialog" aria-label="Looks right on" hidden={!props.menu} data-float={props.menu === "float" ? "" : undefined}>
+    <div ref={board} class="say-menu reach" data-say-menu role="dialog" aria-label="Looks right on" hidden={!props.menu} data-float={props.menu === "float" ? "" : undefined}>
       <p class="say-head">
         Looks right on <span class="esc">Esc closes</span>
       </p>
@@ -219,9 +280,9 @@ export function Reach(props: {
               <span class="reach-none">{told().already} already right</span>
             </Show>
           </p>
-          <button type="button" class="btn ok" data-say-reach disabled={!told().marks.length} onClick={say}>
-            Looks right <kbd>Y</kbd>
-          </button>
+          <Button kind="filled" keyHint="Y" data-say-reach disabled={!told().marks.length} onClick={say}>
+            Looks right
+          </Button>
         </div>
       </div>
       <p class="reach-keys">
