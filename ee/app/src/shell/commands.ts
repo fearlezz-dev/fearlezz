@@ -8,8 +8,9 @@ import type { Home, Listed } from "../proof";
 export type Kind = "page" | "work" | "repository" | "command";
 
 /** One line of the palette: its `title`, a quieter `detail`, and `words` a search also finds it
- * by without showing them. */
-export type Entry = { id: string; kind: Kind; title: string; detail?: string; words?: string; run: () => void };
+ * by without showing them. A command the person may not run, or that comes later, says `why`
+ * and does nothing. */
+export type Entry = { id: string; kind: Kind; title: string; detail?: string; words?: string; why?: string; run: () => void };
 
 /** The commands on offer now. A page adds its own while it is shown and takes them away after;
  * an id added again replaces the earlier command. */
@@ -82,4 +83,30 @@ export function matching(entries: Entry[], query: string): Entry[] {
     .map((e, i) => ({ e, i, r: rank(e) }))
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map(({ e }) => e);
+}
+
+/** The person's own commands, on every page: their settings, signing out, their share links, and
+ * notifications and quiet time, which come later. Without a sign in they say why. `go` follows
+ * a path and `signOutElsewhere` ends every other sign in. */
+export function personal(signedIn: boolean, go: (path: string) => void, signOutElsewhere: () => void): Entry[] {
+  const why = signedIn ? undefined : "Sign in first.";
+  const later = "comes later";
+  const entry = (id: string, title: string, detail: string, run: () => void, off?: string): Entry => ({
+    id,
+    kind: "command",
+    title,
+    detail,
+    ...(off ? { why: off } : {}),
+    run,
+  });
+  return [
+    entry("settings", "/settings", "where you are signed in, and your share links", () => go("/settings"), why),
+    entry("sign-out", "/sign out", "this browser", () => go("/logout"), why),
+    entry("sign-out-elsewhere", "/sign out everywhere else", "every CLI and every other browser", signOutElsewhere, why),
+    entry("shares", "/shares", "the share links you made", () => go("/settings#shares"), why),
+    entry("notify", "/notify", "what reaches you, and how", () => {}, later),
+    entry("quiet-hours", "/quiet 19:00 08:00", "hold what is not urgent between these hours", () => {}, later),
+    entry("quiet-for", "/quiet 2h", "hold what is not urgent for two hours", () => {}, later),
+    entry("quiet-off", "/quiet off", "let everything through again", () => {}, later),
+  ];
 }

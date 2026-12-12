@@ -81,9 +81,9 @@ describe("the repository page", () => {
 });
 
 describe("the repository page's sections", () => {
-  test("keys 1 to 5 name the sections in order; any other key names none", () => {
-    expect(["1", "2", "3", "4", "5"].map(sectionOfKey)).toEqual(["work", "time", "health", "checks", "releases"]);
-    expect(sectionOfKey("6")).toBeUndefined();
+  test("keys 1 to 6 name the sections in order; any other key names none", () => {
+    expect(["1", "2", "3", "4", "5", "6"].map(sectionOfKey)).toEqual(["work", "time", "health", "checks", "releases", "admin"]);
+    expect(sectionOfKey("7")).toBeUndefined();
     expect(sectionOfKey("j")).toBeUndefined();
   });
 

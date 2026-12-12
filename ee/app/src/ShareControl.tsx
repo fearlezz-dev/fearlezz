@@ -1,7 +1,9 @@
 // The share control on a work's page, for a person with write access: make a link that shows
-// anyone the work live, view only, see the live links, and revoke one.
+// anyone the work live, view only, see the live links, and revoke one. S opens it, as the
+// settings page says.
 
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
+import { paletteOpen, typing } from "./shell/Palette";
 import type { Share, Work } from "./proof";
 import { listShares, makeShare, revokeShare } from "./share";
 import { ago } from "./ago";
@@ -43,6 +45,17 @@ export function ShareControl(props: { work: Work }) {
     setError(refused ?? "");
     await load();
   };
+  onMount(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (e.key !== "s" || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      // The picture review over the page has keys of its own.
+      if (document.querySelector('[role="dialog"]:not([hidden])')) return;
+      e.preventDefault();
+      toggle();
+    };
+    document.addEventListener("keydown", keys);
+    onCleanup(() => document.removeEventListener("keydown", keys));
+  });
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(made());

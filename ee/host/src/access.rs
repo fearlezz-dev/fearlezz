@@ -111,6 +111,12 @@ pub(crate) enum Action<'a> {
     Share,
     Accept,
     LocalRun,
+    /// Ask GitHub again where a work stands, now.
+    CheckAgain,
+    /// Send what the repository owes GitHub, now.
+    SendOwed,
+    /// See who may review the repository.
+    Roles,
 }
 
 impl Action<'_> {
@@ -119,9 +125,14 @@ impl Action<'_> {
         match self {
             Action::Read { .. } => None,
             Action::Accept => Some(Role::Admin),
-            Action::Verdict | Action::Note | Action::Resolve | Action::Share | Action::LocalRun => {
-                Some(Role::Write)
-            }
+            Action::Verdict
+            | Action::Note
+            | Action::Resolve
+            | Action::Share
+            | Action::LocalRun
+            | Action::CheckAgain
+            | Action::SendOwed
+            | Action::Roles => Some(Role::Write),
         }
     }
 
@@ -135,6 +146,9 @@ impl Action<'_> {
             Action::Share => "share a work",
             Action::Accept => "accept a weakened proof",
             Action::LocalRun => "send local runs",
+            Action::CheckAgain => "check a work again",
+            Action::SendOwed => "send what GitHub is owed",
+            Action::Roles => "see who may review",
         }
     }
 }

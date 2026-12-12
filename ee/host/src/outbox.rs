@@ -456,10 +456,11 @@ async fn confirm(db: &D1Database, row: &Row, id: u64) -> worker::Result<()> {
             .as_deref()
             .map_or(wasm_bindgen::JsValue::NULL, Into::into),
         (id as f64).into(),
+        (now() as f64).into(),
     ]);
     db.prepare(format!(
         "UPDATE outbox SET sent_hash = ?6, sent_status = COALESCE(?7, sent_status), external = ?8, \
-         tries = 0, next_at = 0 {WHERE_KEY}"
+         tries = 0, next_at = 0, tried_at = ?9, last_error = NULL {WHERE_KEY}"
     ))
     .bind(&binds)?
     .run()
@@ -480,16 +481,32 @@ async fn failed_write(
         .retry_after
         .map_or(backoff, |seconds| seconds as f64)
         .clamp(FIRST_WAIT, LONGEST_WAIT);
-    let at = now() as f64 + wait;
+    let tried = now() as f64;
+    let at = tried + wait;
     let mut binds = key(row).to_vec();
-    binds.extend([row.desired_hash.as_str().into(), at.into()]);
+    binds.extend([
+        row.desired_hash.as_str().into(),
+        at.into(),
+        tried.into(),
+        answered(failed).into(),
+    ]);
     db.prepare(format!(
-        "UPDATE outbox SET tries = tries + 1, next_at = ?7 {WHERE_KEY} AND desired_hash = ?6"
+        "UPDATE outbox SET tries = tries + 1, next_at = ?7, tried_at = ?8, last_error = ?9 \
+         {WHERE_KEY} AND desired_hash = ?6"
     ))
     .bind(&binds)?
     .run()
     .await?;
     Ok(Some(at))
+}
+
+/// What GitHub answered a write that failed, in a few words a page shows: its status, never
+/// the path or the message, which name more than the page needs.
+pub(crate) fn answered(failed: &github::Unwritten) -> String {
+    match failed.status {
+        Some(status) => format!("GitHub answered {status}"),
+        None => "GitHub could not be reached".to_owned(),
+    }
 }
 
 /// Whether GitHub refused a write over the app's access to the repository, which the

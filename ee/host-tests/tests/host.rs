@@ -8,6 +8,8 @@
 // Beside this file, not in tests/, where cargo would take each for a test of its own.
 #[path = "host/access.rs"]
 mod access;
+#[path = "host/admin.rs"]
+mod admin;
 #[path = "host/browser.rs"]
 mod browser;
 #[path = "host/conflicts.rs"]
@@ -867,6 +869,13 @@ fn main() {
             "a_job_whose_end_never_came_cancels_its_run",
             reconcile::a_job_whose_end_never_came_cancels_its_run,
         ),
+        ("check_again_settles_a_review_stuck_on_ci_whose_job_ended", admin::check_again_settles_a_review_stuck_on_ci_whose_job_ended),
+        ("check_again_needs_write_access", admin::check_again_needs_write_access),
+        ("a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing", admin::a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing),
+        ("send_now_needs_write_access", admin::send_now_needs_write_access),
+        ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
+        ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
+        ("the_settings_page_asks_to_sign_in_first", admin::the_settings_page_asks_to_sign_in_first),
         (
             "the_schedule_wakes_only_works_that_are_due",
             reconcile::the_schedule_wakes_only_works_that_are_due,

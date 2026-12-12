@@ -9,7 +9,8 @@ use fearlezz_proof::look::{Change, Item, Look};
 use fearlezz_proof::media::{Comparison, Mark, Marks, Pair, Verdict as Likeness};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{
-    self, Accept, Actions, ActionsJob, Attempt, LegJob, Missing, Standing, State, Verdict,
+    self, Accept, Actions, ActionsJob, Attempt, LegJob, Missing, Standing, State, StuckCause,
+    Verdict,
 };
 use fearlezz_proof::{Check, Proof, Ran};
 
@@ -207,6 +208,7 @@ fn a_head_without_ci_that_conflicts_with_its_base_says_so_until_ci_comes() {
             run_id: 1,
             run_attempt: 1,
             ended: false,
+            heard: None,
         }],
         ..conflicting
     };
@@ -771,6 +773,7 @@ fn attempts(ended: &[(u64, u32)], going: &[(u64, u32)]) -> Actions {
         run_id,
         run_attempt,
         ended,
+        heard: Some(1000.0),
     };
     Actions {
         attempts: ended
@@ -792,6 +795,7 @@ fn with_jobs(actions: Actions, jobs: &[(u64, u64, u32, &str)]) -> Actions {
                 run_id,
                 run_attempt,
                 name: name.to_owned(),
+                conclusion: None,
             })
             .collect(),
         ..actions
@@ -1740,4 +1744,55 @@ fn a_film_only_a_little_late_waits_for_nobody_and_a_much_later_one_waits() {
         ["slower.webm", "longer.webm", "older.webm", "adds-up.webm"],
         "past the second of budget in a state, its tail or in all, or a comparison that did not say its tail"
     );
+}
+
+/// A review still waiting on CI while GitHub says every attempt of its head ended is stuck,
+/// from when GitHub said so; while an attempt still goes it only runs.
+#[test]
+fn a_run_that_never_said_done_after_its_attempt_ended_is_stuck() {
+    let runs = [run("r1", "aaa", RunState::Running, &[])];
+    let going = review::review("aaa", &runs, &attempts(&[], &[(7, 1)]), &[], &[], None);
+    assert_eq!(going.state, State::Running);
+    assert_eq!(going.stuck, None, "an attempt still goes");
+
+    let ended = review::review("aaa", &runs, &attempts(&[(7, 1)], &[]), &[], &[], None);
+    assert_eq!(ended.state, State::Running);
+    let stuck = ended.stuck.expect("stuck");
+    assert_eq!(stuck.cause, StuckCause::Proving);
+    assert_eq!(stuck.since, 1000.0);
+    assert!(
+        stuck.said.contains("still says CI is proving"),
+        "{}",
+        stuck.said
+    );
+    assert!(!stuck.shown(1000.0 + 60.0), "within the grace");
+    assert!(stuck.shown(1000.0 + 600.0));
+    assert!(
+        !stuck.past_sweep(1000.0 + 600.0),
+        "the sweep may not have looked yet"
+    );
+    assert!(stuck.past_sweep(1000.0 + 900.0));
+}
+
+/// A review that says cancelled though every job of the newest attempt passed is stuck: the
+/// proof never reached the host. One whose job failed or was cancelled is not.
+#[test]
+fn cancelled_while_every_job_passed_is_stuck() {
+    let runs = [run("r1", "aaa", RunState::Cancelled, &[])];
+    let jobs = |conclusion: &str| {
+        let mut actions = with_jobs(attempts(&[(7, 1)], &[]), &[(70, 7, 1, "proof")]);
+        actions.jobs[0].conclusion = Some(conclusion.to_owned());
+        actions
+    };
+    let passed = review::review("aaa", &runs, &jobs("success"), &[], &[], None);
+    assert_eq!(passed.state, State::Cancelled);
+    assert_eq!(passed.stuck.map(|s| s.cause), Some(StuckCause::Cancelled));
+    let cancelled = review::review("aaa", &runs, &jobs("cancelled"), &[], &[], None);
+    assert_eq!(cancelled.state, State::Cancelled);
+    assert_eq!(
+        cancelled.stuck, None,
+        "a cancelled job is cancelled, not stuck"
+    );
+    let settled = review::review("aaa", &[], &Actions::default(), &[], &[], None);
+    assert_eq!(settled.stuck, None);
 }

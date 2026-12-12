@@ -3,7 +3,9 @@
 // serves, and the clock stands still, so every still of a state comes out the same.
 
 import type { Page } from "@playwright/test";
+import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
+import type { Settings } from "../src/settings";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 import type { BoardMessage } from "../src/space";
 
@@ -29,6 +31,12 @@ export type World = {
   landing?: Showcase;
   gone?: string;
   viewer?: Viewer;
+  /** What a repository page's admin section is told; none is a person not signed in. */
+  admin?: Admin;
+  /** A signed in person's own settings; none answers that they must sign in. */
+  settings?: Settings;
+  /** What Check again answers; none says the host is still asking GitHub. */
+  checked?: Checked;
   files?: Files;
   runFiles?: Record<string, Files>;
 };
@@ -84,6 +92,11 @@ export async function serve(page: Page, world: World): Promise<Socket> {
       return route.fulfill({ json: { files: world.runFiles?.[run] ? `/files/${run}/` : "/files/", expires: NOW + 3600 } });
     }
     if (url.pathname === "/api/v2/shares") return route.fulfill({ json: { shares: [] } });
+    if (url.pathname.startsWith("/api/v2/admin/")) return world.admin ? route.fulfill({ json: world.admin }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    if (url.pathname === "/api/v2/check") return route.fulfill({ status: world.checked?.checked ? 200 : 202, json: world.checked ?? { checked: false } });
+    if (url.pathname === "/api/v2/owed/send") return route.fulfill({ status: 202, json: { works: 1 } });
+    if (url.pathname === "/api/v2/settings") return world.settings ? route.fulfill({ json: world.settings }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    if (url.pathname === "/api/v2/settings/sign-out") return route.fulfill({ json: { ended: 1 } });
     // A verdict is taken; the page then waits for the live event that carries it.
     if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });

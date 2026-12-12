@@ -10,6 +10,7 @@ import { DiffLines } from "./DiffLines";
 import { Failures, failedOf } from "./Failures";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, opening, signIn, signedIn, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
+import { StuckSheet } from "./StuckSheet";
 import { pageOf } from "./place";
 import { type Crumb, Placeholder, TopBar } from "./Shell";
 import { Icon, type IconName } from "./icons";
@@ -148,6 +149,9 @@ export function App(props: { shared?: string | undefined }) {
                     fallback={<Show when={shown()}>{(run) => <Standing run={run()} review={review()} viewer={viewer()} />}</Show>}
                   >
                     {(line) => <Line line={line()} />}
+                  </Show>
+                  <Show when={!props.shared}>
+                    <StuckSheet work={state().work} review={state().review} runs={state().runs} viewer={viewer()} now={now()} />
                   </Show>
                 </header>
                 <Show

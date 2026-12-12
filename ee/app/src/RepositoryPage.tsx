@@ -1,9 +1,10 @@
 // A repository's page, in the shell: its name and where its default branch stands, then its
 // sections stacked, each in the form that answers it best. 1 open work, live from the listing;
 // 2 how a run spends its time, one lane per CI job; 3 health with the flaky tests; 4 each check
-// with its time trend; 5 releases. Keys 1 to 5 jump to a section, in the page's one scrolling
-// region; the palette offers the same jumps. Health, time and checks read the host's stored
-// health of the repository; nothing here asks GitHub.
+// with its time trend; 5 releases; 6 admin, what the automation could not settle by itself
+// (`Admin.tsx`). Keys 1 to 6 jump to a section, in the page's one scrolling region; the palette
+// offers the same jumps. Health, time and checks read the host's stored health of the
+// repository; nothing here asks GitHub.
 
 import { For, type JSX, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
@@ -11,6 +12,8 @@ import { ago } from "./ago";
 import { passRate } from "./checks";
 import { Sketch } from "./draw/Sketch";
 import { type Rng, box, hatch, ln, seg } from "./draw/pencil";
+import { AdminSection, adminKeys } from "./AdminSection";
+import type { Admin } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
 import { inlined } from "./inline";
@@ -82,6 +85,7 @@ export function RepositoryPage(props: { repository: string }) {
     },
   );
   const [health, { refetch }] = createResource(() => props.repository, healthOf);
+  const [admin, setAdmin] = createSignal<Admin>();
   onCleanup(() => {
     stop();
     clearInterval(tick);
@@ -126,7 +130,7 @@ export function RepositoryPage(props: { repository: string }) {
     <Frame
       page="repository"
       live={status() === "connecting" ? undefined : status() === "live"}
-      keys={sectioned() ? [["1 to 5", "jump to a section"]] : []}
+      keys={sectioned() ? [["1 to 6", "jump to a section"], ...adminKeys(admin())] : []}
       head={<Head repository={name()} main={list.state && sections(list.state).main} now={now()} jumps={sectioned()} />}
     >
       <Switch>
@@ -176,6 +180,18 @@ export function RepositoryPage(props: { repository: string }) {
                 <Sheet n={5} title="Releases">
                   <Ghost shape={<GhostRows rows={2} />} fill={<Fill icon={<Icon name="commit" />}>The host keeps no releases yet.</Fill>} />
                 </Sheet>
+              </Section>
+              <Section id="admin" n={6}>
+                <AdminSection
+                  repository={name()}
+                  now={now()}
+                  onAdmin={setAdmin}
+                  sheet={(title, sum, body) => (
+                    <Sheet n={6} title={title} sum={sum}>
+                      {body}
+                    </Sheet>
+                  )}
+                />
               </Section>
             </div>
           )}
@@ -351,7 +367,7 @@ function Fresh(props: { repository: string; live: boolean }) {
         cells={[
           { label: "repository", value: props.repository },
           { label: "proof", value: "not proven yet" },
-          { label: "sections", value: "5" },
+          { label: "sections", value: "6" },
           { label: "live", value: props.live ? "yes" : "connecting", ok: props.live },
         ]}
       />
