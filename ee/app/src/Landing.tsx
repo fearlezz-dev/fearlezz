@@ -7,9 +7,9 @@
 // wider screen, so its words stay readable on a phone. Below the story only how to start and the
 // foot. Its classes start with `l-`.
 
-import { For, type JSX, Show, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { ago } from "./ago";
-import { type Rng, blob, box, seeded, tick, ticks } from "./draw/pencil";
+import { type Rng, blob, box, ln, seeded, tick, ticks } from "./draw/pencil";
 import { Icon } from "./icons";
 import { Button, LinkButton } from "./parts/Button";
 import "./parts/conventions.css";
@@ -151,10 +151,10 @@ function Story() {
       <div ref={stage} class="l-stage" data-stage>
         <div class="l-grid" style={{ top: `${place().top - 40}px` }} />
         <figure class="l-sheet" data-sheet style={{ left: `${place().left}px`, top: `${place().top}px`, width: `${place().w}px`, height: `${place().h}px` }}>
-          <Sheet at={drawnAt} />
+          <Sheet at={drawnAt} size={() => place().w} />
           <figcaption class="visually-hidden">{CAPTIONS[shown()]}</figcaption>
         </figure>
-        <div class="l-heads">
+        <div class="l-heads" style={{ "--l-measure": `${Math.round(place().w)}px` }}>
           <For each={HEADLINES}>
             {(words, i) => (
               <div
@@ -241,7 +241,7 @@ const CAPTIONS = [
   "Its proof: five checks tick in, a slow step is marked, and red before green shows the fix.",
   "Its pictures: the screen on main and with the change, the change marked, in 12 pictures.",
   "It is proven and needs you: Merge with Enter, or Later with L.",
-  "Merge is pressed and gives way to merged into main, the pen frame and its mark clear away, and the pictures are signed as looking right.",
+  "Merge is pressed and gives way to merged into main, the pen frame, its mark and the agent's word clear away, and the pictures are signed as looking right.",
 ];
 
 // The sheet's drawing, in a box 400 wide and 440 tall: a phone's width, so its words keep their
@@ -288,12 +288,17 @@ const SIGNED = {
   intoMain: [5, 0.21, 0.28],
   frame: [5, 0.3, 0.44],
   needs: [5, 0.45, 0.52],
-  stamp: [5, 0.55, 0.7],
+  quote: [5, 0.55, 0.62],
+  stamp: [5, 0.64, 0.8],
 } satisfies Record<string, Window>;
+
+/** Where the stamp lands once the agent's quote has cleared: between the proof's lines and
+ * merged into main, covering neither. */
+const STAMP = { x: 200, y: 256 };
 
 /** Where the sheet ends in each frame: as far under its lowest words as its first words sit
  * under the title strip (which ends at 46), measured from what each frame shows at rest. */
-const SHEET_BOTTOM = [399.5, 423, 380.5, 400, 390, 380];
+const SHEET_BOTTOM = [399.5, 423, 380.5, 412, 390, 380];
 
 /** Each frame's first motion, which the sheet's bottom moves with, so it never moves at rest. */
 const FIRST: Window[] = [[0, 0, 0], [1, 0, 0.25], [2, 0, 0.15], [3, 0, 0.15], [4, 0, 0.15], SIGNED.press];
@@ -310,34 +315,84 @@ const LINES = {
   needs: sides(10, 10, 380, SHEET_BOTTOM[4]! - 10, 12, 1.4),
   merge: sides(28, 318, 150, 46, 5, 0.7),
   later: sides(198, 318, 110, 46, 5, 0.7),
-  stamp: [...sides(-150, -52, 300, 104, 10, 1.2), ...sides(-140, -42, 280, 84, 5, 1)],
+  stamp: [...sides(-128, -42, 256, 84, 8, 1.2), ...sides(-119, -33, 238, 66, 4, 1)],
 };
+
+/** The views a check takes of the checkout: a desktop and a phone, light and dark. */
+const VIEWS = [
+  { w: 34, h: 22, theme: "light" },
+  { w: 16, h: 30, theme: "light" },
+  { w: 34, h: 22, theme: "dark" },
+  { w: 16, h: 30, theme: "dark" },
+] as const;
+
+/** Where the row of the change's pictures ends. */
+const THUMBS_BOTTOM = 398;
+
+/** The change's 12 pictures, each a small checkout in one of the views, its title and fields in
+ * a few pencil lines and its Pay bar marked in pen: the same change in every picture. */
+const THUMBS = (() => {
+  const gap = (352 - 3 * VIEWS.reduce((sum, v) => sum + v.w, 0)) / 11;
+  let x = 24;
+  return Array.from({ length: 12 }, (_, i) => {
+    const v = VIEWS[i % VIEWS.length]!;
+    const y = THUMBS_BOTTOM - v.h;
+    const left = x + 3;
+    const inner = v.w - 6;
+    const at = (share: number) => y + v.h * share;
+    const thumb = {
+      ...v,
+      x,
+      y,
+      title: ln(r, left, at(0.2), left + inner * 0.5, at(0.2), 0.3),
+      fields: [ln(r, left, at(0.38), left + inner, at(0.38), 0.3), ln(r, left, at(0.54), left + inner * 0.6, at(0.54), 0.3)],
+      pay: { x: left, y: at(0.68), w: inner, h: 4 },
+      mark: box(r, left - 1.5, at(0.68) - 1.5, inner + 3, 7, 1.2, 0.3),
+    };
+    x += v.w + gap;
+    return thumb;
+  });
+})();
 
 /** A mark drawn in pencil from the left edge `left`, or else to the right edge `right`, its
  * words on the baseline `y`. */
 type MarkAt = { level: "quiet" | "strong"; text: string; tone?: "pen" | "ok" | undefined; left?: number; right?: number; y: number };
 
+/** Where the title strip ends: a mark on it keeps its pencil lines inside, without running past
+ * its corners. */
+const STRIP_BOTTOM = 46;
+
+/** The room inside a mark around its words, the same on every screen. */
+const ROOM = 10;
+
 const MARKS = new Map<string, { d: string[]; fill?: string; x: number; w: number }>();
 
-function markOf(m: MarkAt) {
-  const key = `${m.level} ${m.text} ${m.left} ${m.right} ${m.y}`;
+/** A mark's pencil lines around words `words` wide, as the page sets them. Its lines run past its
+ * corners by `o`, and `left` and `right` are where they end, so every stroke keeps inside them. */
+function markOf(m: MarkAt, words: number) {
+  const key = `${m.level} ${m.text} ${m.left} ${m.right} ${m.y} ${words}`;
   let drawn = MARKS.get(key);
   if (!drawn) {
+    // Its own seed, so the same mark wobbles the same however wide its words come out.
+    const own = seeded(`${m.level} ${m.text} ${m.left} ${m.right} ${m.y}`);
+    const w = words + 2 * ROOM;
     if (m.level === "quiet") {
-      const w = wide(m.text, 13) + 16;
       const x = m.left ?? (m.right ?? 0) - w;
-      drawn = { d: [ticks(x, m.y - 16, w, 22, 6)], x, w };
+      drawn = { d: [ticks(x, m.y - 17, w, 25, 6)], x, w };
     } else {
-      const w = wide(m.text, 13, true) + 20;
-      const x = m.left ?? (m.right ?? 0) - w;
-      drawn = { d: sides(x, m.y - 17, w, 25, 8, 0.8), fill: blob(r, x, m.y - 17, w, 25, 1), x, w };
+      // On the strip it is shorter, and its lines meet at its corners instead of crossing.
+      const strip = m.y < STRIP_BOTTOM;
+      const o = strip ? 0 : 8;
+      const [top, h] = strip ? [m.y - 16, 22] : [m.y - 17, 25];
+      const x = m.left !== undefined ? m.left + o : (m.right ?? 0) - w - o;
+      drawn = { d: box(own, x, top, w, h, o, 0.8).split(/ (?=M)/), fill: blob(own, x, top, w, h, 1), x, w };
     }
     MARKS.set(key, drawn);
   }
   return drawn;
 }
 
-function Sheet(props: { at: () => number }) {
+function Sheet(props: { at: () => number; size: () => number }) {
   const at = props.at;
   const into = (w?: Window) => (w ? along(at(), w) : 1);
   const gone = (w?: Window) => (w ? 1 - along(at(), w) : 1);
@@ -372,14 +427,27 @@ function Sheet(props: { at: () => number }) {
     </g>
   );
 
+  /** A mark sized to its words as they are set, measured again when the sheet's size or its
+   * font changes, since a font's width at one size is not its width at another. */
   const Mark = (p: MarkAt & { in?: Window | undefined; out?: Window | undefined }) => {
-    const m = markOf(p);
+    let label!: SVGTextElement;
+    const [words, setWords] = createSignal(wide(p.text, 13, p.level === "strong"));
+    const measure = () => {
+      const w = label.getComputedTextLength();
+      if (w > 0) setWords(Math.ceil(w));
+    };
+    createEffect(() => {
+      props.size();
+      measure();
+    });
+    onMount(() => void document.fonts?.ready.then(measure));
+    const m = createMemo(() => markOf(p, words()));
     const ok = p.tone === "ok";
     return (
       <G in={p.in} out={p.out} mark>
-        <Show when={m.fill}>{(fill) => <path d={fill()} class={ok ? "l-fill-ok" : "l-fill-pen"} />}</Show>
-        <For each={m.d}>{(d) => <path d={d} class={p.level === "quiet" ? "l-s-soft" : ok ? "l-s-ok" : "l-s-pen"} />}</For>
-        <text x={m.x + (p.level === "quiet" ? 8 : 10)} y={p.y} font-size="13" class={p.level === "quiet" ? "l-t-soft" : ok ? "l-t-on-ok l-b" : "l-t-on-pen l-b"}>
+        <Show when={m().fill}>{(fill) => <path d={fill()} data-ground class={ok ? "l-fill-ok" : "l-fill-pen"} />}</Show>
+        <For each={m().d}>{(d) => <path d={d} class={p.level === "quiet" ? "l-s-soft" : ok ? "l-s-ok" : "l-s-pen"} />}</For>
+        <text ref={label} x={m().x + ROOM} y={p.y} font-size="13" class={p.level === "quiet" ? "l-t-soft" : ok ? "l-t-on-ok l-b" : "l-t-on-pen l-b"}>
           {p.text}
         </text>
       </G>
@@ -597,12 +665,15 @@ function Sheet(props: { at: () => number }) {
         <text x="24" y="356" font-size="13" class="l-t-soft">
           the same change, in 12 pictures
         </text>
-        <For each={Array.from({ length: 12 }, (_, i) => i)}>
-          {(i) => (
-            <>
-              <rect x={24 + i * 29.5} y="368" width="25" height="18" class="l-fill-sheet2" />
-              <rect x={27 + i * 29.5} y="379" width="19" height="4" class="l-fill-ink" />
-            </>
+        <For each={THUMBS}>
+          {(t) => (
+            <g data-thumb={t.theme} class={`l-thumb l-thumb-${t.theme}`}>
+              <rect x={t.x} y={t.y} width={t.w} height={t.h} data-screen class="l-thumb-screen" />
+              <path d={t.title} class="l-thumb-title" />
+              <For each={t.fields}>{(d) => <path d={d} data-field class="l-thumb-line" />}</For>
+              <rect x={t.pay.x} y={t.pay.y} width={t.pay.w} height={t.pay.h} data-pay class="l-thumb-pay" />
+              <For each={t.mark.split(/ (?=M)/)}>{(d) => <path d={d} class="l-s-pen l-thumb-mark" />}</For>
+            </g>
           )}
         </For>
       </G>
@@ -629,7 +700,8 @@ function Sheet(props: { at: () => number }) {
           );
         }}
       </For>
-      <G in={[4, 0.34, 0.48]}>
+      {/* The agent's word, which has done its job once merged: it clears to make room for the stamp. */}
+      <G in={[4, 0.34, 0.48]} out={SIGNED.quote}>
         <rect x="28" y="214" width="344" height="74" class="l-fill-sheet2" />
         <text x="42" y="236" font-size="12" class="l-t-soft">
           the agent, just now
@@ -669,15 +741,16 @@ function Sheet(props: { at: () => number }) {
       </G>
 
       {/* Signed off (`SIGNED`): Merge presses in, the buttons give way to merged into main, the
-          pen frame and its mark clear away, then the stamp thumps down. */}
+          pen frame and its mark clear away, the agent's word clears, then the stamp thumps down
+          in the room it left. */}
       <g style={{ opacity: stamped() > 0 ? Math.min(1, stamped() * 4) : 0 }} data-stamp>
-        <g transform={`translate(200 230) rotate(-7) scale(${(stamped() > 0 ? 1.9 - 0.9 * thump(stamped()) : 1.9).toFixed(3)})`}>
+        <g transform={`translate(${STAMP.x} ${STAMP.y}) rotate(-5) scale(${(stamped() > 0 ? 1.9 - 0.9 * thump(stamped()) : 1.9).toFixed(3)})`}>
           <For each={LINES.stamp}>{(d) => <path d={d} class="l-s-ok" />}</For>
-          <rect x="-139" y="-41" width="278" height="82" class="l-fill-sheet l-veil" />
-          <text x="0" y="6" font-size="36" text-anchor="middle" class="l-t-ok l-b">
+          <rect x="-118" y="-32" width="236" height="64" class="l-fill-sheet l-veil" />
+          <text x="0" y="5" font-size="30" text-anchor="middle" class="l-t-ok l-b">
             LOOKS RIGHT
           </text>
-          <text x="0" y="30" font-size="13" text-anchor="middle" class="l-t-ok l-m">
+          <text x="0" y="25" font-size="13" text-anchor="middle" class="l-t-ok l-m">
             12 PICTURES, SIGNED
           </text>
         </g>

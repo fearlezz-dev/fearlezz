@@ -183,12 +183,12 @@ test("in every frame the sheet's words and marks keep clear of each other", asyn
         for (let e: Element | null = el.classList.contains("l-rule") ? el.parentElement : el; e && e !== svg; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
         return o > 0.5;
       };
-      // A mark is one thing with its words; the rules between rows count too. The stamp is
-      // pressed over the sheet on purpose; the screen on main lies under the change's, cut away
+      // A mark is one thing with its words, and so is the stamp: it may cover no words either.
+      // The rules between rows count too; the screen on main lies under the change's, cut away
       // at rest.
       const things = [
         ...[...svg.querySelectorAll("text")].filter((t) => !t.closest("[data-mark], [data-stamp], [data-main]")),
-        ...svg.querySelectorAll("[data-mark]"),
+        ...svg.querySelectorAll("[data-mark], [data-stamp]"),
         ...svg.querySelectorAll(".l-rule"),
       ].filter(shows);
       const boxes = things.map((t) => ({ what: t.textContent || "rule", box: t.getBoundingClientRect() }));
@@ -200,6 +200,100 @@ test("in every frame the sheet's words and marks keep clear of each other", asyn
     });
   }
   expect(crossings).toEqual(Object.fromEntries(FRAMES.map((f) => [f, []])));
+});
+
+test("each subtitle wraps into lines of more than two words", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const short: string[] = [];
+  for (const i of FRAMES.keys()) {
+    await scrollTo(page, restOf(i));
+    short.push(
+      ...(await page.evaluate((i) => {
+        const p = document.querySelectorAll<HTMLElement>("[data-headline]")[i]!.querySelector("p");
+        if (!p) return [];
+        // Each word's box, grouped into lines by where it sits.
+        const lines: { top: number; words: string[] }[] = [];
+        const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          for (const m of (n.textContent ?? "").matchAll(/\S+/g)) {
+            const word = document.createRange();
+            word.setStart(n, m.index);
+            word.setEnd(n, m.index + m[0].length);
+            const top = Math.round(word.getBoundingClientRect().top);
+            const line = lines.find((l) => Math.abs(l.top - top) < 8);
+            if (line) line.words.push(m[0]);
+            else lines.push({ top, words: [m[0]] });
+          }
+        }
+        if (lines.length < 2) return [];
+        return lines.filter((l) => l.words.length <= 2).map((l) => `frame ${i + 1}: ${l.words.join(" ")}`);
+      }, i)),
+    );
+  }
+  expect(short).toEqual([]);
+});
+
+test("every mark keeps room around its words, and a mark on the title strip stays inside it", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const tight: Record<string, string[]> = {};
+  for (const [i, frame] of FRAMES.entries()) {
+    await scrollTo(page, restOf(i));
+    tight[frame] = await page.evaluate(() => {
+      const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
+      const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+      const shows = (el: Element) => {
+        let o = 1;
+        for (let e: Element | null = el; e && e !== svg; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+        return o > 0.5;
+      };
+      const strip = svg.querySelector(".l-fill-band")!.getBoundingClientRect();
+      const found: string[] = [];
+      for (const mark of svg.querySelectorAll("[data-mark]")) {
+        if (!shows(mark)) continue;
+        const words = mark.querySelector("text")!;
+        const t = words.getBoundingClientRect();
+        // Its frame: the ground of a strong mark, the corner ticks of a quiet one.
+        const ground = (mark.querySelector("[data-ground]") ?? mark.querySelector("path"))!.getBoundingClientRect();
+        // Inner room, in the sheet's own units, so a phone keeps the room a wide screen has.
+        const room = Math.min(t.left - ground.left, ground.right - t.right) / scale;
+        if (room < 6) found.push(`${words.textContent}: ${room.toFixed(1)} inside`);
+        // Every stroke of a mark on the title strip stays within the strip's own padding.
+        const middle = (t.top + t.bottom) / 2;
+        if (middle > strip.top && middle < strip.bottom) {
+          const all = [...mark.querySelectorAll("path")].map((e) => e.getBoundingClientRect());
+          const right = Math.max(...all.map((b) => b.right));
+          const top = Math.min(...all.map((b) => b.top));
+          const bottom = Math.max(...all.map((b) => b.bottom));
+          if ((strip.right - right) / scale < 16) found.push(`${words.textContent}: ${((strip.right - right) / scale).toFixed(1)} from the strip's end`);
+          if ((top - strip.top) / scale < 4 || (strip.bottom - bottom) / scale < 4) found.push(`${words.textContent}: leaves the strip's height`);
+        }
+      }
+      return found;
+    });
+  }
+  expect(tight).toEqual(Object.fromEntries(FRAMES.map((f) => [f, []])));
+});
+
+test("the change's pictures are each a small checkout with its Pay bar marked, as different views", async ({ page }) => {
+  await show(page, "/", LANDING);
+  await scrollTo(page, restOf(FRAMES.indexOf("pictures")));
+  const thumbs = await page.evaluate(() =>
+    [...document.querySelectorAll("[data-sheet] [data-thumb]")].map((t) => {
+      const b = t.querySelector("[data-screen]")!.getBoundingClientRect();
+      return {
+        shape: b.width > b.height ? "wide" : "tall",
+        theme: t.getAttribute("data-thumb"),
+        pay: t.querySelectorAll("[data-pay]").length,
+        marked: t.querySelectorAll(".l-s-pen").length > 0,
+        fields: t.querySelectorAll("[data-field]").length,
+      };
+    }),
+  );
+  expect(thumbs).toHaveLength(12);
+  for (const t of thumbs) expect(t).toMatchObject({ pay: 1, marked: true });
+  for (const t of thumbs) expect(t.fields).toBeGreaterThanOrEqual(2);
+  expect(new Set(thumbs.map((t) => t.shape))).toEqual(new Set(["wide", "tall"]));
+  expect(new Set(thumbs.map((t) => t.theme))).toEqual(new Set(["light", "dark"]));
 });
 
 test("the sheet ends as far under each frame's content as the content starts under its title strip", async ({ page }) => {
@@ -228,7 +322,7 @@ test("the sheet ends as far under each frame's content as the content starts und
       };
     });
   }
-  for (const [frame, gap] of Object.entries(gaps)) expect(Math.abs(gap.bottom - gap.top), `${frame}: ${JSON.stringify(gap)}`).toBeLessThanOrEqual(2);
+  for (const [frame, gap] of Object.entries(gaps)) expect.soft(Math.abs(gap.bottom - gap.top), `${frame}: ${JSON.stringify(gap)}`).toBeLessThanOrEqual(2);
   // The stage stays put: only the sheet's bottom moves, never its top.
 });
 
