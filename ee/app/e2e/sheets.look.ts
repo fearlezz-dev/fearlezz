@@ -78,6 +78,29 @@ test("the controls sit at the bottom and the drawing is centred in the room abov
   }
 });
 
+test("the pictures' fitted height holds still once settled, in every way to compare", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  for (const mode of ["1", "2", "3", "4", "5"]) {
+    await page.keyboard.press(mode);
+    await settled(page, true);
+    // Sixty frames of the height fitting gives the pictures: once it has come to a value, it holds
+    // it, never flipping between two nor creeping a pixel at a time.
+    const fits = await page.locator("[data-table]").evaluate(
+      (t) =>
+        new Promise<string[]>((done) => {
+          const seen: string[] = [];
+          const tick = () => {
+            seen.push((t as HTMLElement).style.getPropertyValue("--fit"));
+            if (seen.length < 60) requestAnimationFrame(tick);
+            else done([...new Set(seen.slice(30))]);
+          };
+          tick();
+        }),
+    );
+    expect(fits, `mode ${mode}`).toHaveLength(1);
+  }
+});
+
 test("before and after are revisions A and B, each with its own title strip", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await expect(stage(page).locator("figcaption [data-rev]")).toHaveText(["A", "B"]);
