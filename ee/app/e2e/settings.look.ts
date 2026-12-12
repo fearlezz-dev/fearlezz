@@ -32,8 +32,11 @@ test("each CLI says when it was used and when it ends, and signs out alone", asy
   await show(page, "/settings", SETTINGS_STATES.full!);
   await expect(page.getByText("this one")).toBeVisible();
   await expect(page.getByText("ends after 8h")).toBeVisible();
-  await expect(page.getByText("used 3h ago")).toBeVisible();
-  await expect(page.getByText("quiet 26 days, ends in 4 days")).toBeVisible();
+  // Two CLIs tell apart by which Fearlezz signed in, and when.
+  await expect(page.locator("[data-cli='4']")).toContainText("fearlezz 0.9.1");
+  await expect(page.locator("[data-cli='4']")).toContainText("signed in 12 days ago · used 3h ago");
+  await expect(page.locator("[data-cli='2']")).toContainText("fearlezz 0.8.4");
+  await expect(page.locator("[data-cli='2']")).toContainText("signed in 61 days ago · quiet 26 days, ends in 4 days");
   const ended = page.waitForRequest((r) => r.url().endsWith("/api/v2/settings/sign-out"));
   await page.locator("[data-cli='2']").getByRole("button", { name: "Sign out" }).click();
   expect((await ended).postDataJSON()).toEqual({ cli: 2 });
@@ -49,6 +52,17 @@ test("a share says how often it was opened, and Revoke takes it back", async ({ 
   await expect(shares).toContainText("not opened yet");
   const revoked = page.waitForRequest((r) => r.url().endsWith("/api/v2/shares/a1/revoke"));
   await shares.locator("[data-share='a1']").getByRole("button", { name: "Revoke" }).click();
+  await revoked;
+});
+
+test("a share of a repository its maker can no longer see names nothing of it, and still revokes", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  const hidden = page.locator("[data-share='c3']");
+  await expect(hidden).toHaveAttribute("data-hidden", "");
+  await expect(hidden).toContainText("repository you can no longer see");
+  await expect(hidden.locator("a")).toHaveCount(0);
+  const revoked = page.waitForRequest((r) => r.url().endsWith("/api/v2/shares/c3/revoke"));
+  await hidden.getByRole("button", { name: "Revoke" }).click();
   await revoked;
 });
 

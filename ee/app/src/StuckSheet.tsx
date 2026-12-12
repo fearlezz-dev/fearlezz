@@ -14,7 +14,7 @@ import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
-import type { Review, Run, Work } from "./proof";
+import type { Review, Run, Stuck, Work } from "./proof";
 import { type Looker, canSay, signedIn } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -24,14 +24,18 @@ import "./admin.css";
 /** Whether R checks again now: the sheet offers it, so it takes R from the picture review. */
 export const checksAgainOnR = () => document.querySelector("[data-stuck-sheet][data-offers-r]") !== null;
 
+/** The review's stuck, once past its grace: what the sheet shows, and what keeps the status
+ * banner from saying the work still proves. */
+export function stuckShown(review: Review | null | undefined, now: number): Stuck | undefined {
+  const s = review?.stuck;
+  return s && now - s.since >= STUCK_GRACE ? s : undefined;
+}
+
 export function StuckSheet(props: { work: Work; review: Review | null | undefined; runs: Run[]; viewer: Looker | undefined; now: number }) {
   const [checked, setChecked] = createSignal<Checked>();
   const [asking, setAsking] = createSignal(false);
   const [error, setError] = createSignal("");
-  const stuck = () => {
-    const s = props.review?.stuck;
-    return s && props.now - s.since >= STUCK_GRACE ? s : undefined;
-  };
+  const stuck = () => stuckShown(props.review, props.now);
   const may = () => canSay(props.viewer);
   // The newest CI run of the head, whose page on GitHub shows how its job ended.
   const runUrl = () => {

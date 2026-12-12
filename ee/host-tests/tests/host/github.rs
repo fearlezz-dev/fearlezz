@@ -112,6 +112,9 @@ pub struct State {
     /// Logins a person renamed themselves to, and the login they first had, which keeps their
     /// user id (`user_id`).
     pub renamed: BTreeMap<String, String>,
+    /// Logins a person gave up by renaming, which someone else may take: the new holder has
+    /// an id of their own.
+    pub retired: BTreeSet<String>,
     /// The Actions jobs of workflow runs, as GitHub lists them.
     pub jobs: Vec<ActionsJob>,
     /// Every job the app asked to run again: its repository, id and the token that asked.
@@ -315,6 +318,17 @@ impl FakeGitHub {
                         repo(true, Some(37), &["tracker"]),
                     ),
                     ("owner/space-theirs".to_owned(), repo(true, Some(38), &[])),
+                    // The settings tests: `sharer` writes it, makes a share, and loses it.
+                    (
+                        "owner/settled".to_owned(),
+                        Repo {
+                            private: true,
+                            installation: Some(21),
+                            readers: set(&["sharer", "mover"]),
+                            writers: set(&["sharer", "mover"]),
+                            admins: set(&[]),
+                        },
+                    ),
                     // The local run tests: each CLI test signs in as a login of its own.
                     (
                         "owner/local".to_owned(),
@@ -346,6 +360,9 @@ impl FakeGitHub {
                 // The settings tests: each signs in as a login of its own.
                 ("settler-code".to_owned(), "settler".to_owned()),
                 ("bystander-code".to_owned(), "bystander".to_owned()),
+                ("sharer-code".to_owned(), "sharer".to_owned()),
+                ("mover-code".to_owned(), "mover".to_owned()),
+                ("keeper-code".to_owned(), "keeper".to_owned()),
                 ("nosy-code".to_owned(), "nosy".to_owned()),
                 ("renamer-code".to_owned(), "renamer".to_owned()),
             ]),
@@ -360,6 +377,7 @@ impl FakeGitHub {
             devices: BTreeMap::new(),
             refreshes: BTreeMap::new(),
             renamed: BTreeMap::new(),
+            retired: BTreeSet::new(),
             jobs: Vec::new(),
             deleted: BTreeSet::new(),
             closed: BTreeSet::new(),
@@ -502,6 +520,7 @@ impl FakeGitHub {
             .cloned()
             .unwrap_or_else(|| old.to_owned());
         state.renamed.insert(new.to_owned(), first);
+        state.retired.insert(old.to_owned());
         let state = &mut *state;
         for login in state.tokens.values_mut().chain(state.codes.values_mut()) {
             if login == old {
@@ -705,10 +724,20 @@ impl FakeGitHub {
             .collect()
     }
 
-    /// `login` may no longer read `repo`.
+    /// `login` may no longer read `repo`, nor write it.
     pub fn stop_reading(&self, repo: &str, login: &str) {
         let mut state = self.state.lock().unwrap();
-        state.repos.get_mut(repo).unwrap().readers.remove(login);
+        let repo = state.repos.get_mut(repo).unwrap();
+        repo.readers.remove(login);
+        repo.writers.remove(login);
+        repo.admins.remove(login);
+    }
+
+    /// Someone new signs in under `login`, a login another person gave up by renaming: the
+    /// code `code` signs them in.
+    pub(crate) fn take_login(&self, code: &str, login: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.codes.insert(code.to_owned(), login.to_owned());
     }
 
     /// The jobs of workflow run `run` of `repo` the app asked to run again, in order, each with
@@ -1541,7 +1570,13 @@ fn answer(
 /// and its own comments.
 /// The GitHub user id of `login`: a number from the login it first had, so a rename keeps it.
 fn user_id(state: &State, login: &str) -> u64 {
-    let first = state.renamed.get(login).map_or(login, String::as_str);
+    // Someone who took a login another person gave up is someone else.
+    let taken = format!("{login}#taken");
+    let first = match state.renamed.get(login) {
+        Some(first) => first.as_str(),
+        None if state.retired.contains(login) => taken.as_str(),
+        None => login,
+    };
     // FNV-1a, kept below 2^40 so it reads exactly as a JavaScript number.
     let hash = first.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)

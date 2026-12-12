@@ -1,4 +1,4 @@
-// Cards by how much attention they ask: a pencil frame for what needs a person, a title strip
+// Cards by how much attention they ask: a pencil frame in pen for what needs a person, a title strip
 // for the normal, a hatched margin for the quiet, and a plain inner sheet inside a card.
 
 import { type JSX, Show } from "solid-js";
@@ -13,7 +13,7 @@ export function Card(props: { level: CardLevel; title: string; count?: JSX.Eleme
   const sheet = (
     <section class={`bp-card bp-card-${props.level}`}>
       <Show when={props.level === "needs"}>
-        <Sketch seed={props.seed ?? props.title} draw={({ w, h }, r) => [{ strokes: [{ d: box(r, 0, 0, w, h, 7, 1.4), width: 1.5, color: "var(--soft)" }] }]} />
+        <Sketch seed={props.seed ?? props.title} draw={({ w, h }, r) => [{ strokes: [{ d: box(r, 0, 0, w, h, 7, 1.4), width: 1.5, color: "var(--pen)" }] }]} />
       </Show>
       <h4 class="bp-card-title">
         <span>{props.title}</span>
