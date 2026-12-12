@@ -202,6 +202,37 @@ test("in every frame the sheet's words and marks keep clear of each other", asyn
   expect(crossings).toEqual(Object.fromEntries(FRAMES.map((f) => [f, []])));
 });
 
+test("once merged, merged into main takes the place of Merge and Later", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const shown = () =>
+    page.evaluate(() => {
+      const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
+      const shows = (el: Element) => {
+        let o = 1;
+        for (let e: Element | null = el; e && e !== svg; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+        return o > 0.5;
+      };
+      const at = (words: string) => [...svg.querySelectorAll("text")].find((t) => t.textContent === words)!;
+      const box = (words: string) => at(words).getBoundingClientRect();
+      return {
+        merge: shows(at("Merge")),
+        later: shows(at("Later")),
+        merged: shows(at("merged into main")),
+        // Where the merged mark's words sit against Merge's.
+        left: Math.round(box("merged into main").left - box("Merge").left),
+        middle: Math.round((box("merged into main").top + box("merged into main").bottom - box("Merge").top - box("Merge").bottom) / 2),
+      };
+    });
+  await scrollTo(page, restOf(FRAMES.indexOf("needs")));
+  expect(await shown()).toMatchObject({ merge: true, later: true, merged: false });
+  await scrollTo(page, restOf(FRAMES.indexOf("merged")));
+  const merged = await shown();
+  expect(merged).toMatchObject({ merge: false, later: false, merged: true });
+  // It stands where the buttons stood: in their row, from Merge's left edge.
+  expect(Math.abs(merged.middle)).toBeLessThan(4);
+  expect(merged.left).toBeLessThan(24);
+});
+
 test("the last frame signs in with GitHub on G, and leads to adding Fearlezz to a repository", async ({ page }) => {
   await page.route("**/login**", (route) => route.fulfill({ body: "signing in" }));
   await show(page, "/", LANDING);

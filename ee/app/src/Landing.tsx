@@ -241,7 +241,7 @@ const CAPTIONS = [
   "Its proof: five checks tick in, a slow step is marked, and red before green shows the fix.",
   "Its pictures: the screen on main and with the change, the change marked, in 12 pictures.",
   "It is proven and needs you: Merge with Enter, or Later with L.",
-  "Merge is pressed, the pictures are signed as looking right, and it is merged into main.",
+  "Merge is pressed and gives way to merged into main, and the pictures are signed as looking right.",
 ];
 
 // The sheet's drawing, in a box 400 wide and 440 tall: a phone's width, so its words keep their
@@ -422,7 +422,7 @@ function Sheet(props: { at: () => number }) {
   /** Where the cutting plane stands, sweeping from the right edge to the left. */
   const cut = () => 376 - 352 * along(at(), [3, 0.2, 0.68]);
   const pressed = () => press(at(), [5, 0.05, 0.2]);
-  const stamped = () => straight(at(), [5, 0.25, 0.4]);
+  const stamped = () => straight(at(), [5, 0.45, 0.6]);
 
   return (
     <svg viewBox="0 0 400 440" aria-hidden="true">
@@ -613,7 +613,8 @@ function Sheet(props: { at: () => number }) {
       <Drawn d={LINES.needs} cls="l-s-pen l-s-frame" in={[4, 0.45, 0.7]} />
       {/* On the title strip, at its right end where the board's rows keep their marks. */}
       <Mark level="strong" text="needs you" tone="pen" right={372} y={33} in={[4, 0.5, 0.6]} />
-      <G in={[4, 0.6, 0.72]}>
+      {/* Merge or Later, until Merge presses in and the change merges: then it gives way. */}
+      <G in={[4, 0.6, 0.72]} out={[5, 0.22, 0.3]}>
         <g transform={`translate(103 341) scale(${(1 - 0.06 * pressed()).toFixed(3)}) translate(-103 -341)`}>
           <rect x="28" y="318" width="150" height="46" class="l-fill-ink" />
           <For each={LINES.merge}>{(d) => <path d={d} class="l-s-ink" />}</For>
@@ -633,7 +634,8 @@ function Sheet(props: { at: () => number }) {
         </text>
       </G>
 
-      {/* Signed off: Merge presses in, the stamp thumps down, and it is merged. */}
+      {/* Signed off: Merge presses in, the buttons give way to merged into main, then the stamp
+          thumps down. */}
       <g style={{ opacity: stamped() > 0 ? Math.min(1, stamped() * 4) : 0 }} data-stamp>
         <g transform={`translate(200 230) rotate(-7) scale(${(stamped() > 0 ? 1.9 - 0.9 * thump(stamped()) : 1.9).toFixed(3)})`}>
           <For each={LINES.stamp}>{(d) => <path d={d} class="l-s-ok" />}</For>
@@ -646,7 +648,8 @@ function Sheet(props: { at: () => number }) {
           </text>
         </g>
       </g>
-      <Mark level="strong" text="merged into main" tone="ok" left={28} y={404} in={[5, 0.5, 0.62]} />
+      {/* Where Merge and Later stood, once they have gone. */}
+      <Mark level="strong" text="merged into main" tone="ok" left={28} y={346} in={[5, 0.32, 0.42]} />
     </svg>
   );
 }
