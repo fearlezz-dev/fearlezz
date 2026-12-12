@@ -23,6 +23,8 @@ import type {
   Viewer,
   Weakening,
 } from "../src/proof";
+import type { Admin } from "../src/admin";
+import type { Settings } from "../src/settings";
 import type { Shown } from "../src/space";
 import { NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
@@ -39,6 +41,7 @@ export const REPOSITORY_PATH = `/${REPOSITORY}`;
 export const SIGNED_OUT: Viewer = { login: null };
 export const WRITER: Viewer = { login: "mara", role: "write" };
 export const ADMIN: Viewer = { login: "jonas", role: "admin" };
+export const READER: Viewer = { login: "ines", role: "read" };
 
 const ci = (leg: string, run_id: number, job = leg === "linux" ? "proof" : `proof (${leg})`): Source => ({
   kind: "ci",
@@ -297,6 +300,30 @@ const WEAKENED: Weakening[] = [
 
 const earlierRun = run("r0", OLD_HEAD, "done", allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }), ci("linux", 1188), NOW - 5400);
 
+/** The cause a review stuck on CI says, as the proof model words it. */
+const STUCK_SAID = "Review still says CI is proving, though GitHub says the proof workflow ended";
+
+/** A work whose review still says CI is proving 41 minutes after GitHub said its run ended,
+ * shown to `viewer`. */
+function stuckWorld(viewer: Viewer): World {
+  return {
+    viewer,
+    live: live(
+      snapshot([run("r2", HEAD, "running", allPassed(), ci("linux", 1201), NOW - 2700), earlierRun], {
+        review: review("running", "CI is proving 8f3c2a1", { stuck: { cause: "proving", since: NOW - 41 * 60, said: STUCK_SAID } }),
+      }),
+    ),
+  };
+}
+
+/** The stuck work once Check again settled it: the run closed, its pictures wait for a look. */
+export const STUCK_SETTLED: Live = live(
+  snapshot([run("r2", HEAD, "done", allPassed(), ci("linux", 1201), NOW - 2700), earlierRun], {
+    seq: 41,
+    review: review("approved", "The proof of 8f3c2a1 passed"),
+  }),
+);
+
 /** The work page's states, by name: the still's screen is `work/<name>`. */
 /** The look whose changes are keyed, with `right` already said to look right. */
 function changesWorld(right: string[] = []): World {
@@ -541,6 +568,11 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       ),
     },
   },
+  // GitHub says the proof workflow ended 41 minutes ago, yet review still says CI is proving:
+  // the needs you sheet says so, with Check again for a person with write access.
+  stuck: { world: stuckWorld(WRITER) },
+  // The same, for a person who may only look: the button dashed, the sweep sentence instead.
+  "stuck-read-only": { world: stuckWorld(READER) },
   "weaker-proof": {
     world: {
       viewer: ADMIN,
@@ -1085,3 +1117,54 @@ export const BOARD_MANY: World = board(
     }),
   ),
 );
+
+/** What the admin section of the repository page is told, with something in every block. */
+export const ADMIN_FULL: Admin = {
+  role: "admin",
+  stuck: [
+    { path: `/${REPOSITORY}/pull/142`, branch: "feat/notes-on-films", pull: 142, title: "feat: notes on a moment of a film", stuck: { cause: "proving", since: NOW - 41 * 60, said: STUCK_SAID } },
+    {
+      path: `/${REPOSITORY}/pull/139`,
+      branch: "fix/queue-slot",
+      pull: 139,
+      title: "fix: a waiter names the check it waits behind",
+      stuck: { cause: "cancelled", since: NOW - 3 * 3600, said: "Review says the proof was cancelled, though GitHub says every job passed" },
+    },
+  ],
+  weaker: [{ path: `/${REPOSITORY}/pull/137`, branch: "feat/tests-on-one-leg", pull: 137, title: "feat: tests run on one leg", run: "r7", head: HEAD, weakened: WEAKENED.slice(0, 1) }],
+  owed: { check_runs: 2, comments: 1, tried_at: NOW - 180, error: "GitHub answered 502", next_at: NOW + 120, blocked: [] },
+  roles: { read_at: NOW - 240, admin: ["jonas"], write: ["mara", "claude"], read: ["ines"] },
+  swept: { at: NOW - 180, open: 14 },
+};
+
+/** The admin section's states, shown after key 6: `admin/<name>`. */
+export const ADMIN_STATES: Record<string, World> = {
+  full: { ...REPOSITORY_STATES.works!, admin: ADMIN_FULL },
+  // Nothing stuck, nothing owed, nothing to accept: one strip, and Check all again.
+  "all-clear": { ...REPOSITORY_STATES.works!, admin: { ...ADMIN_FULL, stuck: [], weaker: [], owed: { check_runs: 0, comments: 0, tried_at: NOW - 900, error: null, next_at: null, blocked: [] } } },
+  // Something waits, but this person may only look: every tool dashed with why, no roles.
+  "read-only": { ...REPOSITORY_STATES.works!, admin: { ...ADMIN_FULL, role: "read", weaker: [], roles: null } },
+  // Only something owed: the other blocks say they are empty.
+  "only-owed": { ...REPOSITORY_STATES.works!, admin: { ...ADMIN_FULL, stuck: [], weaker: [] } },
+  "signed-out": { ...REPOSITORY_STATES.works! },
+};
+
+/** A person's settings, with two CLIs signed in and two shares made. */
+const SETTINGS_FULL: Settings = {
+  login: "mara",
+  session: { ends: NOW + 8 * 3600 },
+  clis: [
+    { id: 4, used: NOW - 3 * 3600, ends: NOW - 3 * 3600 + 30 * 86400 },
+    { id: 2, used: NOW - 26 * 86400, ends: NOW + 4 * 86400 },
+  ],
+  shares: [
+    { id: "a1", repository: REPOSITORY, branch: "feat/profile-save", pull: 61, title: "feat: save the profile in one step", path: `/${REPOSITORY}/pull/61`, made_at: NOW - 2 * 86400, opened: 7, opened_at: NOW - 3600 },
+    { id: "b2", repository: "seamlezz/site", branch: "feat/pricing", pull: 12, title: "feat: a new pricing table", path: "/seamlezz/site/pull/12", made_at: NOW - 600, opened: 0, opened_at: null },
+  ],
+};
+
+/** The settings page's states: `settings/<name>`. The band names the person from their home. */
+export const SETTINGS_STATES: Record<string, World> = {
+  full: { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL },
+  empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] } },
+};

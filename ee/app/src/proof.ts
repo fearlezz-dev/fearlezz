@@ -516,10 +516,30 @@ missing?: Array<ReviewMissing>,
  */
 conflict?: string | null, 
 /**
+ * Why it has not settled though GitHub says nothing more of its CI will come.
+ */
+stuck?: Stuck | null, 
+/**
  * Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
  * review stored before the host sent it, until [`Review::titled`].
  */
 title: ReviewTitle, };
+
+export type Stuck = { 
+/**
+ * Why.
+ */
+cause: StuckCause, 
+/**
+ * When GitHub said the head's last attempt ended, in seconds since the epoch.
+ */
+since: number, 
+/**
+ * The cause in one plain sentence.
+ */
+said: string, };
+
+export type StuckCause = "proving" | "cancelled";
 
 export type ReviewState = "ci" | "conflict" | "running" | "failed" | "cancelled" | "needs_change" | "waits" | "approved";
 

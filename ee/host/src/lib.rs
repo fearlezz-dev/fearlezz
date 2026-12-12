@@ -15,6 +15,7 @@
 //! website.
 
 mod access;
+mod admin;
 mod api;
 mod cache;
 mod cli;
@@ -34,6 +35,7 @@ mod review;
 mod room;
 mod say;
 mod session;
+mod settings;
 mod share;
 mod showcase;
 #[expect(
@@ -140,6 +142,15 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["api", "v2", "shares", id, "revoke"]) => {
             share::revoke(req, env, config, id).await
         }
+        ("GET", ["api", "v2", "admin", owner, repo]) => {
+            admin::data(&req, env, config, owner, repo).await
+        }
+        ("POST", ["api", "v2", "check"]) => admin::check(req, env, config).await,
+        ("POST", ["api", "v2", "owed", "send"]) => admin::send(req, env, config).await,
+        ("GET", ["api", "v2", "settings"]) => settings::data(&req, env, config).await,
+        ("POST", ["api", "v2", "settings", "sign-out"]) => {
+            settings::sign_out(req, env, config).await
+        }
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "sql"]) => test_hooks::sql(req, env).await,
         #[cfg(feature = "test-hooks")]
@@ -156,6 +167,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,
         ("GET", ["board"]) => space::page(&req, env, config).await,
+        ("GET", ["settings"]) => settings::page(&req, env, config).await,
         ("GET", ["live", "board"]) => space::live(&req, env, config).await,
         // A GitHub owner never starts with a dash, so `/-/` names no repository.
         ("GET", ["-", "share", token]) => share::page(env, config, token).await,

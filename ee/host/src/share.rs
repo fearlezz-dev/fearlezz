@@ -50,7 +50,13 @@ pub async fn find(env: &Env, config: &Config, token: &str) -> worker::Result<Opt
 /// `/-/share/<token>`: the work's page, for anyone holding the link. An unknown or revoked
 /// token is a bare `404`, so it confirms no repository.
 pub async fn page(env: &Env, config: &Config, token: &str) -> Answer {
-    find(env, config, token).await?.ok_or_else(not_found)?;
+    let link = find(env, config, token).await?.ok_or_else(not_found)?;
+    // How often it was opened, and when last, for the settings of the person who made it.
+    env.d1("DB")?
+        .prepare("UPDATE shares SET opened = opened + 1, opened_at = ?2 WHERE id = ?1")
+        .bind(&[link.id.as_str().into(), (now() as f64).into()])?
+        .run()
+        .await?;
     let headers = Headers::new();
     headers.set("Referrer-Policy", "no-referrer")?;
     headers.set("X-Robots-Tag", "noindex, nofollow")?;

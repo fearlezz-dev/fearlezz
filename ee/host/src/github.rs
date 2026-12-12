@@ -524,6 +524,37 @@ pub async fn permission(
     })
 }
 
+/// Who may do what on `repo`, as GitHub lists its collaborators to the app with installation
+/// `token` (Metadata read): each login with its role, the first hundred.
+pub(crate) async fn collaborators(
+    token: &str,
+    config: &Config,
+    repo: &str,
+) -> Result<Vec<(String, Role)>> {
+    let url = format!(
+        "{}/repos/{repo}/collaborators?per_page=100",
+        config.github_api
+    );
+    let listed = listing(&url, token, None).await?;
+    Ok(listed
+        .iter()
+        .filter_map(|person| {
+            let login = person.get("login")?.as_str()?.to_owned();
+            let can = |what: &str| {
+                person.pointer(&format!("/permissions/{what}")) == Some(&Value::Bool(true))
+            };
+            let role = if can("admin") {
+                Role::Admin
+            } else if can("push") || can("maintain") {
+                Role::Write
+            } else {
+                Role::Less
+            };
+            Some((login, role))
+        })
+        .collect())
+}
+
 /// Why GitHub did not take a write, or answer what the write needs to know: what it answered,
 /// when it answered, how long it asked to wait, and the error.
 pub(crate) struct Unwritten {

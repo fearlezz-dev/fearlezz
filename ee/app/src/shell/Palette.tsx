@@ -11,7 +11,8 @@ import { type Rng, box } from "../draw/pencil";
 import { homeOf } from "../home";
 import { placeOf } from "../place";
 import type { Home } from "../proof";
-import { type Entry, type Kind, commands, jumps, matching } from "./commands";
+import { post } from "../api";
+import { type Entry, type Kind, commands, jumps, matching, personal } from "./commands";
 import { kept, leadsHome, opensPalette } from "./keys";
 import "../parts/drawing.css";
 import "./shell.css";
@@ -38,9 +39,10 @@ function covered(): boolean {
   return open() || unsent || document.fullscreenElement !== null || document.querySelector('dialog[open], [role="dialog"]:not([hidden])') !== null;
 }
 
-/** What a person signed in may jump to, read once on the first open. */
+/** What a person signed in may jump to, and who they are, read once for the page: the band names
+ * them, and the palette lists where they may go. */
 let home: Promise<Home | undefined> | undefined;
-const homeOnce = () =>
+export const homeOnce = () =>
   (home ??= homeOf().then((h) => {
     // A failed answer is asked again on the next open.
     if (h.kind === "failed") home = undefined;
@@ -69,6 +71,21 @@ export function Commands() {
         run: () => void navigator.clipboard?.writeText(location.href).catch(() => {}),
       }),
     );
+    // The person's own commands, once it is known whether they are signed in.
+    let gone = false;
+    let away: (() => void) | undefined;
+    void homeOnce().then((h) => {
+      if (gone) return;
+      const elsewhere = () =>
+        void post("/api/v2/settings/sign-out", { others: true }).then(() => {
+          if (placeOf(location.pathname).kind === "settings") location.reload();
+        });
+      away = commands.add(...personal(!!h, (path) => location.assign(path), elsewhere));
+    });
+    onCleanup(() => {
+      gone = true;
+      away?.();
+    });
     const keys = (e: KeyboardEvent) => {
       if (open()) return;
       if (opensPalette(e, { typing: typing(e.target) })) {
@@ -111,7 +128,8 @@ function Palette(props: { onClose: () => void }) {
     before?.focus?.();
   };
   const run = (entry: Entry | undefined) => {
-    if (!entry) return;
+    // A command the person may not run stays in the list, saying why.
+    if (!entry || entry.why) return;
     close();
     entry.run();
   };
@@ -224,6 +242,8 @@ function Palette(props: { onClose: () => void }) {
                 class="bp-palette-line"
                 role="option"
                 aria-selected={i() === at()}
+                aria-disabled={entry.why ? "true" : undefined}
+                classList={{ "is-off": !!entry.why }}
                 data-at={i()}
                 onPointerMove={() => setAt(i())}
                 onClick={() => run(entry)}
@@ -233,9 +253,12 @@ function Palette(props: { onClose: () => void }) {
                 </Show>
                 <span class={`over bp-palette-title is-${entry.kind}`}>{entry.title}</span>
                 <Show when={entry.detail}>
-                  <span class="over bp-palette-detail">{entry.detail}</span>
+                  {(detail) => <span class="over bp-palette-detail">{detail()}</span>}
                 </Show>
-                <span class="over bp-palette-kind">{KINDS[entry.kind]}</span>
+                {/* A command the person may not run says why where its kind would be. */}
+                <span class="over bp-palette-kind" classList={{ "is-why": !!entry.why }}>
+                  {entry.why ?? KINDS[entry.kind]}
+                </span>
               </li>
             )}
           </For>

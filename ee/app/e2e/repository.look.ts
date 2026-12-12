@@ -1,5 +1,5 @@
-// A repository's page in the shell: five sections drawn from what the host stores (open work
-// from the listing, time, health and checks from the stored health, releases), keys 1 to 5 that
+// A repository's page in the shell: six sections drawn from what the host stores (open work
+// from the listing, time, health and checks from the stored health, releases, admin), keys 1 to 6 that
 // jump to them, and a page that never scrolls but for its one region. Stills are
 // `repository/<state>/<theme>`, and `repository/<state>/<section>/<theme>` after a jump; the
 // project is the viewport.
@@ -27,11 +27,11 @@ const offset = (page: Page, id: string) =>
     return Math.round(section.getBoundingClientRect().top - region.getBoundingClientRect().top) + 0;
   }, id);
 
-test("the five sections render from what the host stores", async ({ page }) => {
+test("the six sections render from what the host stores", async ({ page }) => {
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
   const sections = page.locator("[data-section]");
-  await expect(sections).toHaveCount(5);
-  expect(await sections.evaluateAll((s) => s.map((e) => (e as HTMLElement).dataset.section))).toEqual(["work", "time", "health", "checks", "releases"]);
+  await expect(sections).toHaveCount(6);
+  expect(await sections.evaluateAll((s) => s.map((e) => (e as HTMLElement).dataset.section))).toEqual(["work", "time", "health", "checks", "releases", "admin"]);
   // 1: every open work but the default branch's, those that wait for a person first.
   const work = page.locator('[data-section="work"]');
   await expect(work.locator("[data-work]").first()).toHaveAttribute("data-work", "feat/profile-save");
@@ -59,6 +59,9 @@ test("the five sections render from what the host stores", async ({ page }) => {
   await expect(page.locator('[data-section="releases"] [data-empty] [data-fill]')).toHaveText("The host keeps no releases yet.");
 });
 
+/** What section 6 says to a person not signed in, with its button. */
+const SIGN_IN = "Sign in to see what waits on this repository.Sign in";
+
 /** The sentences the page's ghosts carry, in order. */
 const fills = (page: Page) => page.locator("[data-fill]").allTextContents();
 
@@ -67,7 +70,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
   // Nothing open, no job timed: the shapes they will take, each saying what fills it.
   await expect(page.locator('[data-section="work"] [data-empty]')).toBeVisible();
   await expect(page.locator('[data-section="time"] [data-empty]')).toBeVisible();
-  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No test passed only when run again.", "The host keeps no releases yet."]);
+  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No test passed only when run again.", "The host keeps no releases yet.", SIGN_IN]);
   // No check names its job, so the job column goes.
   await expect(page.locator(".rp-jobless")).toHaveCount(1);
   await expect(page.locator(".rp-jobless .rp-job").first()).toBeHidden();
@@ -76,7 +79,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
 test("one cause is said once, on the first section it empties", async ({ page }) => {
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES["no-runs"]!);
   for (const id of ["time", "health", "checks"]) await expect(page.locator(`[data-section="${id}"] [data-empty]`).first()).toBeVisible();
-  expect(await fills(page)).toEqual(["Fills after the first CI run.", "The host keeps no releases yet."]);
+  expect(await fills(page)).toEqual(["Fills after the first CI run.", "The host keeps no releases yet.", SIGN_IN]);
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES.unloaded!);
   await expect(page.locator("[data-retry]")).toHaveCount(1);
   await expect(page.locator('[data-section="time"] [data-fill]')).toContainText("The health could not be loaded.");
@@ -97,10 +100,10 @@ test("a repository nothing has proven is one fresh sheet", async ({ page }) => {
   await expect(page.locator("[data-fresh]")).toBeVisible();
   await expect(page.locator("[data-section]")).toHaveCount(0);
   await expect(page.locator("[data-jump]")).toHaveCount(1);
-  await expect(page.locator(".bp-shell-keys")).not.toContainText("1 to 5");
+  await expect(page.locator(".bp-shell-keys")).not.toContainText("1 to 6");
   await expect(page.locator("[data-fresh] [data-fill]")).toContainText("fearlezz setup init --ci host");
   await expect(page.locator("[data-fresh] .bp-footer")).toContainText("not proven yet");
-  // Keys 1 to 5 and the palette leave the page alone: there are no sections.
+  // Keys 1 to 6 and the palette leave the page alone: there are no sections.
   await page.evaluate(() => document.addEventListener("keydown", (e) => (document.body.dataset.taken = String(e.defaultPrevented))));
   await page.keyboard.press("3");
   await expect(page.locator("body")).toHaveAttribute("data-taken", "false");
@@ -109,12 +112,13 @@ test("a repository nothing has proven is one fresh sheet", async ({ page }) => {
   await expect(page.getByText("section 3")).toHaveCount(0);
 });
 
-test("keys 1 to 5 jump to a section", async ({ page }) => {
+test("keys 1 to 6 jump to a section", async ({ page }) => {
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
   for (const [key, id] of [
     ["4", "checks"],
     ["2", "time"],
     ["5", "releases"],
+    ["6", "admin"],
     ["1", "work"],
     ["3", "health"],
   ] as const) {

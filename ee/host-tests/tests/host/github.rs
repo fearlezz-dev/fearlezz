@@ -343,6 +343,9 @@ impl FakeGitHub {
                 ("tracker-code".to_owned(), "tracker".to_owned()),
                 // Signs in alone: its test counts what the host asks GitHub with its token.
                 ("elder-code".to_owned(), "elder".to_owned()),
+                // The settings tests: each signs in as a login of its own.
+                ("settler-code".to_owned(), "settler".to_owned()),
+                ("bystander-code".to_owned(), "bystander".to_owned()),
                 ("nosy-code".to_owned(), "nosy".to_owned()),
                 ("renamer-code".to_owned(), "renamer".to_owned()),
             ]),
@@ -1138,6 +1141,29 @@ fn answer(
                     "base": {"ref": "main"},
                 }),
             )
+        }
+        // The app lists who may do what (Metadata read).
+        ("GET", ["repos", owner, name, "collaborators"]) => {
+            let full = format!("{owner}/{name}");
+            let Some(repo) = state.repos.get(&full) else {
+                return (404, json!({"message": "Not Found"}));
+            };
+            let mut people: Vec<&String> = repo
+                .readers
+                .iter()
+                .chain(&repo.writers)
+                .chain(&repo.admins)
+                .collect();
+            people.sort();
+            people.dedup();
+            let listed: Vec<Value> = people
+                .into_iter()
+                .map(|login| {
+                    let (admin, push) = (repo.admins.contains(login), repo.writers.contains(login));
+                    json!({"login": login, "permissions": {"admin": admin, "maintain": false, "push": push || admin, "pull": true}})
+                })
+                .collect();
+            (200, Value::Array(listed))
         }
         ("GET", ["repos", owner, name, "collaborators", login, "permission"]) => {
             let full = format!("{owner}/{name}");

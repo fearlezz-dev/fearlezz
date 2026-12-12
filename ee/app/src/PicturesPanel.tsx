@@ -10,6 +10,7 @@
 // has its own layout: one plate, a tap flips A and B, a hold shows the redline, a swipe moves
 // between sheets, and the index pulls up from the bottom.
 
+import { checksAgainOnR } from "./StuckSheet";
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { fitting } from "./fit";
@@ -115,7 +116,9 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
     window.addEventListener("hashchange", hash);
     // R opens the review over the work page, as its button does.
     const key = (e: KeyboardEvent) => {
-      if (open() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== "r") return;
+      // While the work is stuck and the person may check it again, R checks again instead
+      // (`StuckSheet`); the review stays on its button and in the palette.
+      if (open() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== "r" || checksAgainOnR()) return;
       if ((e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable]")) return;
       e.preventDefault();
       show(true);

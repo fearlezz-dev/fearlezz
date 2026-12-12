@@ -42,7 +42,7 @@ const LATEST_SECONDS: i64 = 3600;
 const UNKNOWN_SECONDS: i64 = 600;
 
 /// How long a CLI token lives after its last use.
-const IDLE_SECONDS: i64 = 30 * 86400;
+pub(crate) const IDLE_SECONDS: i64 = 30 * 86400;
 
 /// How long before its GitHub token expires the host renews it, so a call never meets it
 /// expired.

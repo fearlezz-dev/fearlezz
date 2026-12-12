@@ -97,7 +97,7 @@ pub(crate) fn attempts_statement(
     head: &str,
 ) -> worker::Result<D1PreparedStatement> {
     db.prepare(
-        "SELECT a.workflow_run, a.run_attempt, a.status FROM attempts a JOIN works w ON w.repo = a.repo \
+        "SELECT a.workflow_run, a.run_attempt, a.status, a.heard FROM attempts a JOIN works w ON w.repo = a.repo \
          WHERE w.id = ?1 AND a.head = ?2",
     )
     .bind(&[work.into(), head.into()])
@@ -110,6 +110,7 @@ pub(crate) fn attempts(result: &D1Result) -> worker::Result<Vec<Attempt>> {
         workflow_run: f64,
         run_attempt: f64,
         status: String,
+        heard: Option<f64>,
     }
     Ok(result
         .results::<AttemptRow>()?
@@ -118,6 +119,7 @@ pub(crate) fn attempts(result: &D1Result) -> worker::Result<Vec<Attempt>> {
             run_id: row.workflow_run as u64,
             run_attempt: row.run_attempt as u32,
             ended: row.status == "completed",
+            heard: row.heard,
         })
         .collect())
 }
@@ -129,7 +131,7 @@ pub(crate) fn jobs_statement(
     head: &str,
 ) -> worker::Result<D1PreparedStatement> {
     db.prepare(
-        "SELECT j.id, j.workflow_run, j.run_attempt, j.name FROM jobs j JOIN works w ON w.repo = j.repo \
+        "SELECT j.id, j.workflow_run, j.run_attempt, j.name, j.conclusion FROM jobs j JOIN works w ON w.repo = j.repo \
          WHERE w.id = ?1 AND j.head = ?2 ORDER BY j.id",
     )
     .bind(&[work.into(), head.into()])
@@ -143,6 +145,7 @@ pub(crate) fn jobs(result: &D1Result) -> worker::Result<Vec<ActionsJob>> {
         workflow_run: f64,
         run_attempt: f64,
         name: String,
+        conclusion: Option<String>,
     }
     Ok(result
         .results::<JobRow>()?
@@ -152,6 +155,7 @@ pub(crate) fn jobs(result: &D1Result) -> worker::Result<Vec<ActionsJob>> {
             run_id: row.workflow_run as u64,
             run_attempt: row.run_attempt as u32,
             name: row.name,
+            conclusion: row.conclusion,
         })
         .collect())
 }

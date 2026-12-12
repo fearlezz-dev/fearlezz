@@ -108,6 +108,7 @@ request:
 | `/<owner>/<repo>/pull/<n>` | The same page, by its pull request. |
 | `/-/share/<token>` | The work's page through a share link: for anyone, view only (see Share links). A GitHub owner never starts with a dash, so `/-/` names no repository. |
 | `/live/...` | A page's live connection, at `/live` before the page's path. |
+| `/settings` | Your settings: where you are signed in and the share links you made, for the session's person only; signed out it leads to sign in first. |
 | `/login`, `/callback`, `/logout` | GitHub sign in. |
 
 The page is a Solid app (`ee/app`) the worker serves from its static assets: the same
@@ -402,6 +403,11 @@ longer installed, or GitHub answering `400`, `404` when it creates, `410` or `42
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
+| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each open work whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes and `null` for a reader; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
+| `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch every open work of the repository is asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
+| `POST /api/v2/owed/send` | Body `{"repository"}`: every record GitHub is owed for the repository is due now, and each work's room sends it. `202 {"works"}`. `403` without write access. |
+| `GET /api/v2/settings` | The session's person's own settings: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends"}], "shares": [{"id", "repository", "branch", "pull", "title", "path", "made_at", "opened", "opened_at"}]}`. `401` without a session. |
+| `POST /api/v2/settings/sign-out` | Body `{"cli": <id>}` ends that CLI sign in, `{"others": true}` every other browser session and every CLI sign in; only the person's own. `200 {"ended"}`; `404` for a CLI sign in that is not theirs or is gone. |
 
 Every write takes only a browser session: a request with an `Authorization` header is `403`
 (a CI token or any bearer never gives a verdict), one whose `Origin` is not the app origin is
@@ -451,6 +457,17 @@ trigger every 10 minutes only wakes a room whose observing is overdue. Each GET 
 makes asks with the ETag of GitHub's last answer to it (`If-None-Match`, kept in the isolate's
 memory), so an unchanged pull request, run list, attempt or job list is a `304` that costs no
 rate limit.
+
+Check again (`POST /api/v2/check`) is the same observing at once: it hints the work, as a
+webhook does, and waits until the room has observed a hint at least that new (`works.observed`
+and `works.observed_hinted`, counted, not timed, since isolates' clocks differ). An observing
+also closes a run whose job GitHub already said completed while the run still says running, so
+a run whose done never came settles instead of waiting on a job that will not move again. A
+review is stuck when it has not settled though GitHub says every attempt of the head's proof
+workflows ended, or when it says cancelled while every job of the newest attempts passed
+(`review::Stuck`, derived with the review and so sent live). Pages show it only past a grace of
+2 minutes; a needs you card for it, shown only once the sweep failed to settle it
+(`Stuck::past_sweep`), comes later.
 
 - `installation` and `installation_repositories`, of any action: the repositories the app is
   installed on and their default branches are listed again at once, so an install or a
@@ -561,8 +578,10 @@ request once it has one), not a run, so it follows new runs.
 - **The files** come from the files origin under the same one hour grant of one run as any
   other view, asked afresh by each page; the token never reaches the files origin. The page
   answers `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow`.
-- **The Share control** shows beside the work's name for a signed in person with write access:
-  it makes a link and shows it to copy, and lists the work's live links, each with Revoke.
+- **The Share control** shows beside the work's name for a signed in person with write access
+  (S opens it): it makes a link and shows it to copy, and lists the work's live links, each with
+  Revoke. The host counts how often each link was opened and when last, and a person's settings
+  page lists the links they made with those counts, to revoke; it cannot copy one again.
 
 Making and revoking take what a verdict takes (a session, `Origin` = `APP_ORIGIN`, a JSON body,
 no `Authorization` header); listing takes the session. Each needs write access to the

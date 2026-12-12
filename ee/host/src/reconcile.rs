@@ -405,17 +405,29 @@ async fn actions(
             let newer = held.is_none_or(|h| {
                 rank(state) > rank(&h.state) || (h.runner.is_none() && job.runner.is_some())
             });
-            if !newer {
+            // A job the host already holds as ended may still leave its run open: the run's
+            // done never came and the write that would have closed it was lost. Its run is
+            // closed now, as when the job's end was first heard.
+            let leaves_open = !newer
+                && state == "completed"
+                && streamed.iter().any(|s| {
+                    (s.run_id, s.run_attempt) == (*run, *attempt)
+                        && s.state == "running"
+                        && job.runner.as_deref() == Some(s.runner_name.as_str())
+                });
+            if !newer && !leaves_open {
                 continue;
             }
-            moved = true;
-            statements.push(keep_job(
-                &watched.repo,
-                &watched.branch,
-                *run,
-                *attempt,
-                job,
-            ));
+            if newer {
+                moved = true;
+                statements.push(keep_job(
+                    &watched.repo,
+                    &watched.branch,
+                    *run,
+                    *attempt,
+                    job,
+                ));
+            }
             if state == "completed" {
                 cancels
                     .extend(ended(db, &watched.repo, work, (*run, *attempt), job, &listed).await?);
@@ -566,10 +578,11 @@ fn keep_job(
 ) -> Statement {
     Statement::new(
         format!(
-            "INSERT INTO jobs (repo, id, workflow_run, run_attempt, runner, name, head, branch, state, url, since) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+            "INSERT INTO jobs (repo, id, workflow_run, run_attempt, runner, name, head, branch, state, url, since, conclusion) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
              ON CONFLICT (repo, id) DO UPDATE SET state = excluded.state, head = excluded.head, \
-             runner = COALESCE(excluded.runner, jobs.runner), url = COALESCE(excluded.url, jobs.url) \
+             runner = COALESCE(excluded.runner, jobs.runner), url = COALESCE(excluded.url, jobs.url), \
+             conclusion = COALESCE(excluded.conclusion, jobs.conclusion) \
              WHERE {} >= {}",
             rank_sql("excluded.state"),
             rank_sql("jobs.state")
@@ -586,6 +599,7 @@ fn keep_job(
             job.status.as_str().into(),
             job.url.clone().map_or(Value::Null, Into::into),
             (now() as f64).into(),
+            job.conclusion.clone().map_or(Value::Null, Into::into),
         ],
     )
 }
@@ -725,15 +739,18 @@ pub(crate) async fn schedule(
         (Some(due), Some(silent)) => Some(due.min(silent)),
         (due, _) => due,
     };
-    db.prepare("UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1 AND hinted = ?4")
-        .bind(&[
-            work.into(),
-            due.map_or(wasm_bindgen::JsValue::NULL, Into::into),
-            step.into(),
-            hinted.into(),
-        ])?
-        .run()
-        .await?;
+    db.batch(vec![
+        db.prepare("UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1 AND hinted = ?4")
+            .bind(&[
+                work.into(),
+                due.map_or(wasm_bindgen::JsValue::NULL, Into::into),
+                step.into(),
+                hinted.into(),
+            ])?,
+        db.prepare("UPDATE works SET observed = ?2, observed_hinted = MAX(COALESCE(observed_hinted, 0), ?3) WHERE id = ?1")
+            .bind(&[work.into(), now.into(), hinted.into()])?,
+    ])
+    .await?;
     // A hint that came between reading and storing keeps the time it set.
     Ok(self::due(db, work).await?.0)
 }
@@ -773,6 +790,36 @@ pub(crate) async fn hint(env: &Env, work: &str) -> worker::Result<()> {
         .run()
         .await?;
     room::wake(env, work).await
+}
+
+/// How long Check again waits for the room to observe its work before it answers that the page
+/// will show what GitHub says, in milliseconds, and how often it looks meanwhile.
+const CHECK_WAIT_MS: u64 = 20_000;
+const CHECK_STEP_MS: u64 = 250;
+
+/// Check again: work `work` is observed now, as the sweep observes it (`hint`), and this waits
+/// until its room did, so the answer says where review stands after. True once observed, false
+/// when the room did not finish in time (it still does, and the work's pages hear of it). Running
+/// it twice only observes twice: what observing writes compares rows, so a second time changes
+/// nothing GitHub did not change.
+pub(crate) async fn check(env: &Env, work: &str) -> worker::Result<bool> {
+    let db = env.d1("DB")?;
+    hint(env, work).await?;
+    let (_, hinted) = due(&db, work).await?;
+    let mut waited = 0;
+    while waited < CHECK_WAIT_MS {
+        worker::Delay::from(std::time::Duration::from_millis(CHECK_STEP_MS)).await;
+        waited += CHECK_STEP_MS;
+        let observed: Option<f64> = db
+            .prepare("SELECT observed_hinted FROM works WHERE id = ?1")
+            .bind(&[work.into()])?
+            .first(Some("observed_hinted"))
+            .await?;
+        if observed.is_some_and(|count| count >= hinted) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The hint for the work of branch `branch` of `repo` (lowercased), if there is one.
