@@ -158,7 +158,6 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 .rv .stage { gap: 8px; }
 .rv .against { background: var(--sheet); padding: 6px 8px; margin: 0; }
 .rv .plates { position: relative; }
-.rv .table[data-full] .plates:has(.diff, .text-diff) { overflow-y: auto; }
 .rv .layers { gap: 10px; }
 .rv figure.plate { margin: 0; background: var(--sheet); padding: 0 0 8px; min-width: 0; display: flex; flex-direction: column; gap: 0; }
 .rv .plate > .frame { margin-block: auto; margin-inline: 8px; }

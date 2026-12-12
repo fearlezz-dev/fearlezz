@@ -382,3 +382,29 @@ test("every control in the review is drawn in the blueprint style: a film's cont
   await expect(page.locator("textarea[data-words]")).toBeVisible();
   expect(await offStyle(page), "writing a note").toEqual([]);
 });
+
+test("grown, a long text scrolls within its sheet and the verdict stays at the bottom", async ({ page }) => {
+  const world = structuredClone(WORK["waits-for-you"]!.world);
+  const long = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    const item = node as { name?: string; diff?: unknown[] };
+    if (item.name === "manifests/deployment.yaml" && item.diff)
+      item.diff = Array.from({ length: 120 }, (_, k) => ({ kind: k % 9 ? "same" : "now", text: `    line: ${k}` }));
+    for (const v of Object.values(node)) long(v);
+  };
+  long(world);
+  await show(page, REVIEW_PATH, world);
+  await pick(page, "ee-page-look/manifests/deployment.yaml");
+  await page.keyboard.press("f");
+  const diff = page.locator("[data-stage] [data-diff]");
+  await expect(diff).toBeVisible();
+  const view = await page.locator("[data-review] .table").evaluate((t) => {
+    const pre = t.querySelector<HTMLElement>("[data-diff]")!;
+    let box: HTMLElement | null = pre;
+    while (box && box !== t && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    const verdict = t.querySelector<HTMLElement>(".verdict")!.getBoundingClientRect();
+    return { scrolls: box !== t && box !== null, verdict: verdict.bottom, room: t.getBoundingClientRect().bottom };
+  });
+  expect(view.scrolls, "the text scrolls within the drawing, not the whole table").toBe(true);
+  expect(Math.abs(view.verdict - view.room), "the verdict at the bottom").toBeLessThan(3);
+});
