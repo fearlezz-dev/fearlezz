@@ -35,6 +35,15 @@ describe("hoped", () => {
     expect(shown.seq).toBe(4);
   });
 
+  test("looks right on another picture a note is on lets go of it, and the note stays open on the rest", () => {
+    const shared = note("a", { also: ["b.png", "c.png"] });
+    const onB = { ...verdict, picture: "b.png" };
+    const shown = hoped({ ...state, notes: [shared] }, [verdictChange(onB, [shared])]);
+    expect(shown.notes).toEqual([{ ...shared, also: ["c.png"] }]);
+    const settled = hoped({ ...state, notes: [shared] }, [verdictChange(verdict, [shared])]);
+    expect(settled.notes).toEqual([]);
+  });
+
   test("with nothing said, the work is the host's own", () => {
     expect(hoped(state, [])).toBe(state);
   });

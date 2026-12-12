@@ -604,3 +604,73 @@ test("full screen fits the window, with a long review scrolling within itself", 
   await expect(page.locator('[data-say="looks_right"]')).toBeInViewport();
   await expect(page.locator('[data-stage] [data-side="after"]').first()).toBeInViewport({ ratio: 1 });
 });
+
+// The review is a dialog over the work page: the page under it takes no focus while it is open,
+// the review has the focus once it opens, and closing it gives the focus back to its button.
+test("the review holds the focus while open and gives it back to its button", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const button = page.locator("[data-open-review]");
+  await button.click();
+  const review = page.locator("[data-review]");
+  await expect(review).toBeFocused();
+  // Drawn as ever while it has the focus: square, unringed.
+  await expect(review).toHaveCSS("border-radius", "0px");
+  await expect(review).toHaveCSS("outline-style", "none");
+  expect(await button.evaluate((b) => b.closest("[inert]") !== null)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+  await expect(button).toBeFocused();
+  expect(await button.evaluate((b) => b.closest("[inert]") === null)).toBe(true);
+});
+
+test("Tab switches pass from the review, and moves the focus on from a control a person tabbed to", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  const review = page.locator("[data-review]");
+  await page.keyboard.press("Tab");
+  await expect(review).toHaveAttribute("data-pass", "rest");
+  // A control reached by the keyboard keeps Tab for the next control.
+  await page.keyboard.press("Shift+Tab");
+  const focused = () => page.evaluate(() => document.activeElement?.closest("[data-review]") !== null && document.activeElement !== document.querySelector("[data-review]"));
+  await expect.poll(focused).toBe(true);
+  const on = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80));
+  await page.keyboard.press("Tab");
+  await expect(review).toHaveAttribute("data-pass", "rest");
+  expect(await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))).not.toBe(on);
+});
+
+test("Esc closes the phone's sheet index before it leaves the review", async ({ page }) => {
+  test.skip(test.info().project.name !== "mobile", "only a phone pulls up its index");
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await page.locator("[data-open-index]").click();
+  await expect(page.locator("[data-open-index]")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-open-index]")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("[data-review]")).toBeVisible();
+});
+
+test("Esc lets go of a drawn region before it leaves the review", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone draws by its own gestures");
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const box = (await page.locator('[data-stage] [data-draw="after"]').boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator("form[data-compose]")).toBeVisible();
+  // The focus elsewhere in the review, Esc still lets go of the region first.
+  await page.locator("[data-review]").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("form[data-compose]")).toHaveCount(0);
+  await expect(page.locator("[data-review]")).toBeVisible();
+});
+
+test("words written outside the review never keep it open", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await page.evaluate(() => {
+    const words = document.createElement("textarea");
+    words.value = "a draft of the page's own";
+    document.body.append(words);
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+});

@@ -560,6 +560,10 @@ fn main() {
             notes::a_note_on_a_change_is_one_note_on_each_of_its_pictures,
         ),
         (
+            "looks_right_on_a_picture_split_off_a_note_leaves_it_on_the_others",
+            notes::looks_right_on_a_picture_split_off_a_note_leaves_it_on_the_others,
+        ),
+        (
             "a_note_takes_back_the_looks_right_on_its_picture",
             notes::a_note_takes_back_the_looks_right_on_its_picture,
         ),

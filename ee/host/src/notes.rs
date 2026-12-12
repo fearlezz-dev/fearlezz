@@ -53,32 +53,39 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                 format!("this run has no picture {} of `{}`", ask.picture, ask.check),
             )
         })?;
-    // A note on a change is on the other pictures of the check that show it, which the run has.
-    let mut also: Vec<String> = Vec::new();
-    for name in &ask.also {
-        let known = look
-            .as_ref()
-            .is_some_and(|l| l.items.iter().any(|i| &i.name == name));
-        if !known {
-            return Err(Refusal::new(
-                409,
-                format!("this run has no picture {name} of `{}`", ask.check),
-            ));
-        }
-        if name != &ask.picture && !also.contains(name) {
-            also.push(name.clone());
-        }
-    }
-    let has = match ask.side {
+    let has = |item: &fearlezz_proof::look::Item| match ask.side {
         Side::Before => item.before.is_some(),
         Side::After => item.after.is_some(),
         Side::Both => item.before.is_some() && item.after.is_some(),
     };
-    if !has {
-        return Err(Refusal::new(
+    let no_side = |name: &str| {
+        Refusal::new(
             400,
-            format!("{} has no {} side to mark", ask.picture, ask.side.label()),
-        ));
+            format!("{name} has no {} side to mark", ask.side.label()),
+        )
+    };
+    if !has(item) {
+        return Err(no_side(&ask.picture));
+    }
+    // A note on a change is on the other pictures of the check that show it, which the run has,
+    // each with the side the note marks.
+    let mut also: Vec<String> = Vec::new();
+    for name in &ask.also {
+        let other = look
+            .as_ref()
+            .and_then(|l| l.items.iter().find(|i| &i.name == name))
+            .ok_or_else(|| {
+                Refusal::new(
+                    409,
+                    format!("this run has no picture {name} of `{}`", ask.check),
+                )
+            })?;
+        if !has(other) {
+            return Err(no_side(name));
+        }
+        if name != &ask.picture && !also.contains(name) {
+            also.push(name.clone());
+        }
     }
     match ask.time {
         Some(_) if item.kind != "film" => {
@@ -346,6 +353,6 @@ async fn changed(
 
 /// The `also` column of a note on the pictures `also`: a JSON array, or none for a note on one
 /// picture.
-fn also_column(also: &[String]) -> Option<String> {
+pub(crate) fn also_column(also: &[String]) -> Option<String> {
     (!also.is_empty()).then(|| serde_json::Value::from(also).to_string())
 }

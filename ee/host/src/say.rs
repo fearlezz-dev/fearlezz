@@ -20,7 +20,7 @@ use worker::{D1Database, Env, Request, Response};
 
 use crate::access::{self, Action, Viewer};
 use crate::work::{self, Derive, Event, NOTE_COLUMNS, NoteRow, RunRow, Statement, Write, read};
-use crate::{Answer, Config, Refusal, github, jobs, not_found, now, room, session};
+use crate::{Answer, Config, Refusal, github, jobs, not_found, notes, now, room, session};
 
 #[derive(Deserialize)]
 struct Ask {
@@ -85,8 +85,9 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
         run: id.to_owned(),
         head: run.head,
     };
-    // Saying it looks right settles what the picture's open notes asked, a note on a change it
-    // shows too: they are resolved by the same person, in the same write.
+    // Saying it looks right settles what the notes made on the picture asked: they are resolved
+    // by the same person, in the same write. A note made on another picture showing the same
+    // change only lets go of this one and stays open on the rest.
     let open: Vec<NoteRow> = db
         .prepare(format!(
             "SELECT {NOTE_COLUMNS} FROM notes WHERE work = ?1 AND check_id = ?2 AND state = 'open' \
@@ -100,19 +101,31 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
         .all()
         .await?
         .results()?;
-    let resolved: Vec<Note> = open
-        .into_iter()
-        .map(|row| {
-            let mut note = row.note();
-            note.state = NoteState::Resolved;
-            note.resolved_by = Some(verdict.by.clone());
-            note
-        })
-        .collect();
+    let (mut resolved, mut narrowed) = (Vec::new(), Vec::new());
+    for row in open {
+        let mut note = row.note();
+        match note.looks_right_on(&verdict.picture) {
+            Some(left) => narrowed.push(left),
+            None => {
+                note.state = NoteState::Resolved;
+                note.resolved_by = Some(verdict.by.clone());
+                resolved.push(note);
+            }
+        }
+    }
     let resolves = resolved.iter().map(|note| {
         Statement::new(
             "UPDATE notes SET state = 'resolved', resolved_by = ?2 WHERE id = ?1 AND state = 'open'",
             [note.id.as_str().into(), verdict.by.as_str().into()],
+        )
+    });
+    let narrows = narrowed.iter().map(|note| {
+        Statement::new(
+            "UPDATE notes SET also = ?2 WHERE id = ?1 AND state = 'open'",
+            [
+                note.id.as_str().into(),
+                notes::also_column(&note.also).into(),
+            ],
         )
     });
     let write = Write {
@@ -132,16 +145,21 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
         )]
         .into_iter()
         .chain(resolves)
+        .chain(narrows)
         .collect(),
         event: Some(Event::work(WorkChange::Verdict {
             verdict: verdict.clone(),
             resolved: resolved.clone(),
+            narrowed: narrowed.clone(),
         })),
         wake: None,
         derive: Derive::Review,
     };
     room::write(env, &run.work, &write).await?;
-    Ok(Response::from_json(&json!({ "verdict": verdict, "resolved": resolved }))?.with_status(201))
+    Ok(Response::from_json(
+        &json!({ "verdict": verdict, "resolved": resolved, "narrowed": narrowed }),
+    )?
+    .with_status(201))
 }
 
 /// The content key of the picture `ask` names in run `id`, which a verdict is on: refused when

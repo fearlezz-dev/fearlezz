@@ -139,6 +139,30 @@ impl Note {
     pub fn pictures(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.picture.as_str()).chain(self.also.iter().map(String::as_str))
     }
+
+    /// What a looks right on `picture` leaves of it: none when that settles it (the picture it
+    /// was made on, where its region is drawn), else the note without `picture`, still asking on
+    /// the others. One picture judged apart settles nothing of the rest.
+    pub fn looks_right_on(&self, picture: &str) -> Option<Note> {
+        (picture != self.picture).then(|| Note {
+            also: self
+                .also
+                .iter()
+                .filter(|p| *p != picture)
+                .cloned()
+                .collect(),
+            ..self.clone()
+        })
+    }
+
+    /// The words naming the other pictures it is on, after its own: ` and k more showing the
+    /// same change`, or nothing for a note on one picture.
+    pub fn more(&self) -> String {
+        match self.also.len() {
+            0 => String::new(),
+            k => format!(" and {k} more showing the same change"),
+        }
+    }
 }
 
 /// What a person sends to make a note on a picture of a run.

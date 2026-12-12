@@ -60,9 +60,15 @@ export async function hoping<T>(
   return undefined;
 }
 
-/** Looks right on `verdict`'s content, which resolves the picture's open notes `open`. */
+/** Looks right on `verdict`'s content, as the host says it: of the picture's open notes `open`,
+ * those made on it are resolved, and one made on another picture showing the same change only
+ * lets go of this one and stays open on the rest. */
 export function verdictChange(verdict: PictureVerdict, open: Note[]): WorkChange {
-  return { kind: "verdict", verdict, resolved: open.map((n) => resolvedBy(n, verdict.by)) };
+  const own = open.filter((n) => n.picture === verdict.picture);
+  const narrowed = open
+    .filter((n) => n.picture !== verdict.picture)
+    .map((n) => ({ ...n, also: (n.also ?? []).filter((p) => p !== verdict.picture) }));
+  return { kind: "verdict", verdict, resolved: own.map((n) => resolvedBy(n, verdict.by)), narrowed };
 }
 
 /** Note `note` resolved by `by`. */

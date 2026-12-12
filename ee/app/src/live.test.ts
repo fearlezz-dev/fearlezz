@@ -107,6 +107,12 @@ describe("review", () => {
     expect(next.notes?.map((n) => n.id)).toEqual(["n2"]);
   });
 
+  test("a verdict that narrowed a note keeps it open on its other pictures", () => {
+    const note = { id: "n1", check: "screens", picture: "other.png", run: "r1", head: "abc1234", side: "after" as const, region: { x: 0, y: 0, w: 1, h: 1 }, words: "tight", by: "w", at: 1, state: "open" as const, also: ["card.png", "third.png"] };
+    const next = applyWork({ ...snapshot, notes: [note] }, 4, { kind: "verdict", verdict: verdict("writer"), narrowed: [{ ...note, also: ["third.png"] }] });
+    expect(next.notes).toEqual([{ ...note, also: ["third.png"] }]);
+  });
+
   test("a note takes back the looks right on its picture, only that picture's", () => {
     const other = { ...verdict("writer"), picture: "other.png" };
     const one = applyWork(applyWork(snapshot, 4, { kind: "verdict", verdict: verdict("writer") }), 5, { kind: "verdict", verdict: other });

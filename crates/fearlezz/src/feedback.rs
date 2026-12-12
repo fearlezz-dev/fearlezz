@@ -406,10 +406,7 @@ fn show(url: &str, login: &Login, dir: &Path, n: usize, noted: &Noted) {
         .time
         .map(|t| format!(", at {t:.2} s"))
         .unwrap_or_default();
-    let more = match note.also.len() {
-        0 => String::new(),
-        k => format!(" and {k} more showing the same change"),
-    };
+    let more = note.more();
     println!(
         "note {n}  {}  {}{more}  {}{at}",
         note.check,

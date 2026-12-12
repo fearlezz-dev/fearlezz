@@ -48,9 +48,11 @@ export function fitOf(table: HTMLElement): number | undefined {
   return Math.max(LEAST, Math.floor(Math.min(...rooms)));
 }
 
-/** Sets each sheet's `--hug`, the width its picture takes at height `fit` with the sheet's own
- * margins, so a sheet is no wider than its picture; and puts the grow button at the top right
- * corner of the first row of sheets, on their title strips. Neither changes the room. */
+/** Sets each sheet's `--hug`: the width its picture takes at height `fit`, with the picture
+ * frame's side margins and borders, so a sheet is as wide as its picture and no wider (the CSS
+ * keeps it within the room). Then puts the grow button at the top right corner of the first row
+ * of sheets, on their title strips. Neither feeds back into `fitOf`: a sheet's width moves no
+ * height it reads, since a title strip keeps its name on one line. */
 function hug(table: HTMLElement, fit: number) {
   const plates = [...table.querySelectorAll<HTMLElement>("figure.plate")].filter((p) => p.getClientRects().length > 0);
   for (const plate of plates) {

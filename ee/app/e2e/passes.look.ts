@@ -158,6 +158,30 @@ test("Shift+Y picks how far looks right reaches and y reuses it", async ({ page 
   for (const name of ["profile/mobile/light.png", "profile/mobile/dark.png"]) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
 });
 
+test("moving on the board shows a tile behind it only within what the stage steps through", async ({ page }) => {
+  await show(page, REVIEW_PATH, CHANGES);
+  await expect(page.locator("[data-review]")).toHaveAttribute("data-pass", "changes");
+  const was = await page.locator(current).getAttribute("data-picture");
+  await page.keyboard.press("Shift+Y");
+  await expect(page.locator("[data-say-menu]")).toBeVisible();
+  // The tile beside it is a picture of the other change: the board marks it, the stage stays.
+  const here = page.locator("[data-say-menu] [data-here]");
+  const tile = await here.getAttribute("data-reach-tile");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("[data-say-menu] [data-cursor]")).not.toHaveAttribute("data-reach-tile", tile!);
+  await expect(page.locator(current)).toHaveAttribute("data-picture", was!);
+  await expect(here).toHaveAttribute("data-reach-tile", tile!);
+});
+
+test("a change's spots take the phone's size as the window narrows to one", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a desk's window narrows to a phone's");
+  await show(page, REVIEW_PATH, CHANGES);
+  const cut = page.locator("[data-spots] .rv-spot-cut").first();
+  await expect.poll(() => cut.evaluate((c) => c.getBoundingClientRect().width)).toBe(148);
+  await page.setViewportSize({ width: 715, height: 900 });
+  await expect.poll(() => cut.evaluate((c) => c.getBoundingClientRect().width)).toBe(104);
+});
+
 test("the slider moves by keys", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await page.keyboard.press("2");

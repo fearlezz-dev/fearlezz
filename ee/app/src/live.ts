@@ -53,9 +53,13 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
     case "verdict": {
       const v = change.verdict;
       const same = (o: typeof v) => o.check === v.check && o.picture === v.picture && o.key === v.key;
-      // Looks right resolved the picture's open notes with it.
+      // Looks right resolved the notes made on the picture, and the others on it let go of it.
       const resolved = new Set((change.resolved ?? []).map((n) => n.id));
-      const notes = resolved.size ? { notes: (state.notes ?? []).filter((n) => !resolved.has(n.id)) } : {};
+      const narrowed = new Map((change.narrowed ?? []).map((n) => [n.id, n]));
+      const notes =
+        resolved.size || narrowed.size
+          ? { notes: (state.notes ?? []).filter((n) => !resolved.has(n.id)).map((n) => narrowed.get(n.id) ?? n) }
+          : {};
       return { ...next, ...notes, verdicts: [...(state.verdicts ?? []).filter((o) => !same(o)), v] };
     }
     case "withdrawn": {

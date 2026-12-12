@@ -1077,10 +1077,7 @@ impl Review {
             lines.push("\nPictures that need change, by their open notes:".into());
             lines.extend(self.notes.iter().map(|n| {
                 let at = n.time.map(|t| format!(" at {t:.2} s")).unwrap_or_default();
-                let more = match n.also.len() {
-                    0 => String::new(),
-                    k => format!(" and {k} more showing the same change"),
-                };
+                let more = n.more();
                 format!(
                     "- `{}` {}{more}, {}{at}: {} ({})",
                     n.check,

@@ -438,7 +438,11 @@ verdict: PictureVerdict,
 /**
  * The picture's notes the verdict resolved, as they are now.
  */
-resolved?: Array<Note>, } | { "kind": "withdrawn", 
+resolved?: Array<Note>, 
+/**
+ * The notes that let go of the picture and stay open on the others, as they are now.
+ */
+narrowed?: Array<Note>, } | { "kind": "withdrawn", 
 /**
  * The check that took the picture.
  */

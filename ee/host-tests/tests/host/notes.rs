@@ -762,13 +762,13 @@ pub(crate) fn a_note_on_a_change_is_one_note_on_each_of_its_pictures() {
         "{review:#}"
     );
 
-    // Looks right on one of its pictures settles the note, for all of them.
+    // Looks right on the picture it was made on settles the note, for all of them.
     let answer = say(
         &run,
         "verdicts",
         Some(&writer),
         &[],
-        &looks_right("card/dark.png"),
+        &looks_right("card/light.png"),
     );
     assert_eq!(answer.status, 201, "{}", answer.text());
     assert_eq!(
@@ -783,6 +783,117 @@ pub(crate) fn a_note_on_a_change_is_one_note_on_each_of_its_pictures() {
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     assert_eq!(open, 0, "{snapshot:#}");
+}
+
+/// Looks right on one of the other pictures a note on a change is on takes that picture off the
+/// note, which stays open on the rest: one picture judged apart settles nothing of the others.
+pub(crate) fn looks_right_on_a_picture_split_off_a_note_leaves_it_on_the_others() {
+    let job = Job::pull("owner/review", 321, "notes/split").at(&commit("a321"), 1321);
+    let names = ["a", "b", "c", "d", "e"].map(|n| format!("card/{n}.png"));
+    let files: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .flat_map(|name| {
+            ["before", "after"].map(|side| {
+                (
+                    format!("looks/screens/{side}/{name}"),
+                    format!("split {name} {side}").into_bytes(),
+                )
+            })
+        })
+        .collect();
+    let stills: Vec<Value> = names
+        .iter()
+        .enumerate()
+        .map(|(k, name)| {
+            still(
+                name,
+                "changed",
+                Some(&files[2 * k].0),
+                Some(&files[2 * k + 1].0),
+            )
+        })
+        .collect();
+    // A picture only the change has, with no before to mark.
+    let mut files = files;
+    files.push((
+        "looks/screens/after/card/added.png".to_owned(),
+        b"split added".to_vec(),
+    ));
+    let mut stills = stills;
+    stills.push(still("card/added.png", "new", None, Some(&files[10].0)));
+    let look = look_of("screens", &stills);
+    let files: Vec<(&str, Vec<u8>)> = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
+    let run = proven(&job, &look, &files, &json!({}));
+    let writer = sign_in("writer-code", "/");
+    // Every picture a note is on has the side it marks.
+    let mut body = ask(&names[0], "both", [0.0, 0.0, 1.0, 1.0], "Too loud");
+    body["also"] = json!(["card/added.png"]);
+    let answer = say(&run, "notes", Some(&writer), &[], &body);
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert!(
+        answer.text().contains("card/added.png has no"),
+        "{}",
+        answer.text()
+    );
+
+    let mut body = ask(&names[0], "after", [0.0, 0.0, 1.0, 1.0], "Too loud");
+    body["also"] = json!(names[1..]);
+    let answer = say(&run, "notes", Some(&writer), &[], &body);
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    let id = answer.json()["note"]["id"].as_str().unwrap().to_owned();
+
+    let answer = say(
+        &run,
+        "verdicts",
+        Some(&writer),
+        &[],
+        &looks_right(&names[2]),
+    );
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    let said = answer.json();
+    assert!(
+        said.pointer("/resolved")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "nothing resolved: {said:#}"
+    );
+    assert_eq!(
+        said.pointer("/narrowed/0/also"),
+        Some(&json!([&names[1], &names[3], &names[4]])),
+        "the answer names the note without the picture: {said:#}"
+    );
+
+    let snapshot = live("/owner/review/pull/321", &[]).json();
+    let notes = snapshot["notes"].as_array().cloned().unwrap_or_default();
+    assert_eq!(notes.len(), 1, "the note stays open: {snapshot:#}");
+    assert_eq!(notes[0]["id"], json!(id), "{snapshot:#}");
+    assert_eq!(
+        notes[0]["also"],
+        json!([&names[1], &names[3], &names[4]]),
+        "{snapshot:#}"
+    );
+    let review = review_of(321);
+    let standings: Vec<(String, String)> = review["pictures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap_or_default().to_owned(),
+                p["standing"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let needs: Vec<&str> = standings
+        .iter()
+        .filter(|(_, s)| s == "needs_change")
+        .map(|(n, _)| n.as_str())
+        .collect();
+    assert_eq!(
+        needs,
+        [&names[0], &names[1], &names[3], &names[4]],
+        "the note holds the other four: {review:#}"
+    );
 }
 
 pub(crate) fn a_note_takes_back_the_looks_right_on_its_picture() {

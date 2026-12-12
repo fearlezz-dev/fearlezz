@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { notesOn } from "./notes";
+import { isPhone } from "./phone";
 import { type Screen, type Shown, isFilm, title } from "./pictures";
 import type { Run, Snapshot } from "./proof";
 import { MOVES, type Standing, moved, shape, shapeOf, standingFrom, tally, toggled } from "./board";
@@ -99,7 +100,7 @@ export function Reach(props: {
     // screen. The next change of size places it.
     if (!row.height) return;
     const from = (board.closest(".rv-split") ?? board.parentElement)!.getBoundingClientRect();
-    const phone = innerWidth <= 700;
+    const phone = isPhone();
     const s = board.style;
     s.position = "fixed";
     s.translate = "none";

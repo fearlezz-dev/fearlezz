@@ -67,14 +67,29 @@ test("screens with nothing to look at fold behind a break line, still in the ind
 });
 
 test("fitting the drawing to the window settles without a resize loop", async ({ page }) => {
-  const loops: string[] = [];
-  page.on("pageerror", (e) => e.message.includes("ResizeObserver") && loops.push(e.message));
-  page.on("console", (m) => m.text().includes("ResizeObserver") && loops.push(m.text()));
-  await page.addInitScript(() => window.addEventListener("error", (e) => String(e.message).includes("ResizeObserver") && console.error(e.message)));
   await show(page, REVIEW_PATH, WORK.changes!.world);
   for (const key of ["j", "y", "Tab", "j", "2", "3", "4"]) await page.keyboard.press(key);
-  await page.waitForTimeout(500);
-  expect(loops).toEqual([]);
+  // The pictures' height and each sheet's width over `n` frames: once set, they hold still.
+  const frames = (n: number) =>
+    page.evaluate(
+      (n) =>
+        new Promise<string[]>((done) => {
+          const seen: string[] = [];
+          const table = document.querySelector<HTMLElement>("[data-table]")!;
+          const read = () => [table.style.getPropertyValue("--fit"), ...[...table.querySelectorAll<HTMLElement>("figure.plate")].map((p) => p.style.getPropertyValue("--hug"))].join(" ");
+          const next = () => {
+            seen.push(read());
+            if (seen.length < n) requestAnimationFrame(next);
+            else done(seen);
+          };
+          requestAnimationFrame(next);
+        }),
+      n,
+    );
+  await expect.poll(async () => (await frames(1))[0]).toMatch(/^\d+px/);
+  await expect.poll(async () => new Set(await frames(12)).size).toBe(1);
+  // And they hold where they settled.
+  expect(new Set([...(await frames(1)), ...(await frames(12))]).size).toBe(1);
 });
 
 /** Where each sheet of the drawing stands against its picture: "placed" when every sheet hugs

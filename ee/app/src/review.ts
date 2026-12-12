@@ -176,7 +176,8 @@ const say = async (run: string, what: "verdicts" | "accept", body: object) =>
   refusal(await post(`/api/v2/runs/${encodeURIComponent(run)}/${what}`, body));
 
 /** Says picture `p` of run `run` looks right, as `by`, shown at once with the picture's open
- * notes resolved. The error the host gave, if it refused. */
+ * notes made on it resolved and the others on it letting go of it. The error the host gave,
+ * if it refused. */
 export function verdict(state: Snapshot, run: Run, p: Shown, by: string): Promise<string | undefined> {
   const ask = () => post(`/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name });
   const key = keyOf(run, p);

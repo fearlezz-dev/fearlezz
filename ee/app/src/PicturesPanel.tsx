@@ -49,6 +49,7 @@ import { prefetch, preload } from "./preload";
 import { Icon } from "./icons";
 import { short } from "./short";
 import { commands } from "./shell/commands";
+import { narrow } from "./phone";
 import { paletteOpen } from "./shell/Palette";
 import { kept } from "./shell/keys";
 import { ProofSheet } from "./ProofSheet";
@@ -77,16 +78,6 @@ function grows(el: HTMLTextAreaElement) {
   queueMicrotask(fit);
 }
 
-/** Whether the window is a phone's, which gets the review's own layout, kept as it changes. */
-function narrow() {
-  const query = matchMedia("(max-width: 720px)");
-  const [is, setIs] = createSignal(query.matches);
-  const change = () => setIs(query.matches);
-  query.addEventListener("change", change);
-  onCleanup(() => query.removeEventListener("change", change));
-  return is;
-}
-
 /** Whether the page may move: a stamp then thumps down before the next sheet slides in. */
 const moves = () => matchMedia("(prefers-reduced-motion: no-preference)").matches;
 
@@ -98,6 +89,9 @@ const AHEAD = 3;
 
 /** How many pictures the work page shows at a glance. */
 const GLANCE = 6;
+
+/** What the focus stops on as Tab moves it. */
+const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** The address of a work page with its review open. */
 const REVIEW = "#review";
@@ -397,6 +391,13 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     if (restQuiet().some((p) => p.key === key)) setQuietOpen(true);
     setPicked((was) => ({ ...was, [pass()]: key }));
   };
+  /** Shows the tile the board's cursor is on behind it, when the stage steps through it here:
+   * a picture of the change on the stage in the first pass, of the pass's own in the second.
+   * Any other the board only marks, so the stage never jumps away under it. */
+  const behind = (key: string) => {
+    const here = pass() === "changes" ? (change()?.members ?? []) : order();
+    if (here.some((p) => p.key === key)) pick(key);
+  };
   /** Steps `by` items of the sidebar: changes in the first pass, pictures in the second. */
   const step = (by: number) => {
     if (pass() === "changes") {
@@ -499,16 +500,46 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     }
   });
 
+  let root!: HTMLDivElement;
+  onMount(() => {
+    // A dialog over the work page: the page under it takes no focus nor clicks while it is
+    // open, it has the focus, and closing it gives the focus back to the way in.
+    const under = [...(document.getElementById("app")?.children ?? [])].filter((e) => !e.contains(root) && !e.hasAttribute("inert"));
+    for (const e of under) e.setAttribute("inert", "");
+    root.focus({ preventScroll: true });
+    // The focus goes round its controls: back from the review itself or its first control to
+    // its last, on from its last to its first. Tab on the review itself switches pass (keys).
+    const round = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const stops = [...root.querySelectorAll<HTMLElement>(STOPS)].filter((s) => s.checkVisibility());
+      const [first, last] = [stops[0], stops.at(-1)];
+      const at = document.activeElement;
+      const to = e.shiftKey ? (at === root || at === first ? last : undefined) : at === last ? first : undefined;
+      if (!to) return;
+      e.preventDefault();
+      to.focus();
+    };
+    root.addEventListener("keydown", round);
+    onCleanup(() => {
+      root.removeEventListener("keydown", round);
+      for (const e of under) e.removeAttribute("inert");
+      document.querySelector<HTMLElement>("[data-open-review]")?.focus({ preventScroll: true });
+    });
+  });
+
   onMount(() => {
     // Keys press what a person could press, so they do only what the page offers them.
     const press = (selector: string) => document.querySelector<HTMLButtonElement>(selector)?.click();
+    const unsent = () => [...root.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
     const keys = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (target?.closest("input, textarea, select, [contenteditable]")) return;
       // The board, while open, takes its own keys first (see Reach).
       if (e.key === "Tab") {
-        if (e.shiftKey || !switchPass()) return;
+        // A control a person reached by the keyboard keeps Tab to move on through the controls.
+        const tabbing = target !== root && !!target && root.contains(target) && target.matches(":focus-visible");
+        if (e.shiftKey || tabbing || !switchPass()) return;
       } else if (e.key === "Y") {
         if (!e.repeat) setMenu(menu() ? false : "float");
       } else if (e.key === "y") {
@@ -550,8 +581,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       else if (e.key === "Escape" && keysShown()) setKeysShown(false);
       else if (e.key === "Escape" && proof()) setProof(false);
       else if (e.key === "Escape" && grown()) setGrown(false);
-      // Words a person wrote and has not sent keep the review open.
-      else if (e.key === "Escape" && ![...document.querySelectorAll("textarea")].some((t) => t.value.trim() !== "")) props.onClose();
+      else if (e.key === "Escape" && indexOpen()) setIndexOpen(false);
+      // Words a person wrote in the review and has not sent keep it open, and their note's region.
+      else if (e.key === "Escape" && draft() && !unsent()) {
+        setDraft(undefined);
+        setComposing(false);
+      } else if (e.key === "Escape" && !unsent()) props.onClose();
       else return;
       e.preventDefault();
     };
@@ -631,8 +666,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
 
   return (
     <div
+      ref={root}
       class="bp-drawing rv"
       data-review
+      tabIndex={-1}
       data-pass={pass()}
       data-grown={grown() ? "" : undefined}
       data-phone={phone() ? "" : undefined}
@@ -809,7 +846,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                         title={title(m.parts)}
                         onClick={() => pick(m.key)}
                       >
-                        <Spot shown={m} files={files()} />
+                        <Spot shown={m} files={files()} phone={phone()} />
                         <span class="rv-spot-name">{[m.parts.screen, m.parts.state, m.parts.viewport, m.parts.theme].filter(Boolean).join(" ") || m.picture.name}</span>
                       </button>
                     </li>
@@ -857,7 +894,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 files={files()}
                 menu={menu()}
                 onMenu={setMenu}
-                onFocus={pick}
+                onFocus={behind}
                 onDraft={(d) => {
                   setDraft(d);
                   setComposing(!!d);
@@ -927,7 +964,7 @@ const FOOT_REST: [string, string][] = [
 
 /** Every key of the review, as the list `?` shows says them. */
 const KEYS: [string[], string][] = [
-  [["Tab"], "The other pass: the changes many pictures show, or the rest one by one"],
+  [["Tab"], "The other pass: the changes many pictures show, or the rest one by one (from a control you tabbed to, the next control)"],
   [["J", "K"], "Next and previous change, or picture in the rest"],
   [["H", "L"], "Previous and next picture of the change"],
   [["X"], "Split the picture off its change: it waits in the rest"],
@@ -1116,28 +1153,29 @@ function RestList(props: {
 }
 
 /** Size of a changed spot's box, in CSS pixels, smaller on a phone. */
-const spotSize = (): [number, number] => (matchMedia("(max-width: 720px)").matches ? [104, 64] : [148, 92]);
+const spotSize = (phone: boolean): [number, number] => (phone ? [104, 64] : [148, 92]);
 
 /** A picture's changed spot, cut from its after: the box around its parts, as big as fits. */
-function Spot(props: { shown: Shown; files: string }) {
+function Spot(props: { shown: Shown; files: string; phone: boolean }) {
   const box = () => spotOf(props.shown);
   const size = () => props.shown.picture.comparison?.size_after ?? [1, 1];
-  const SPOT = spotSize();
+  const spot = () => spotSize(props.phone);
   const style = () => {
     const b = box();
     if (!b) return undefined;
     const [w, h] = size();
+    const [sw, sh] = spot();
     const [bw, bh] = [b[2] - b[0], b[3] - b[1]];
-    const s = Math.min(SPOT[0] / bw, SPOT[1] / bh);
+    const s = Math.min(sw / bw, sh / bh);
     return {
       width: `${w * s}px`,
       height: `${h * s}px`,
-      left: `${-b[0] * s + (SPOT[0] - bw * s) / 2}px`,
-      top: `${-b[1] * s + (SPOT[1] - bh * s) / 2}px`,
+      left: `${-b[0] * s + (sw - bw * s) / 2}px`,
+      top: `${-b[1] * s + (sh - bh * s) / 2}px`,
     };
   };
   return (
-    <span class="rv-spot-cut" style={{ width: `${SPOT[0]}px`, height: `${SPOT[1]}px` }}>
+    <span class="rv-spot-cut" style={{ width: `${spot()[0]}px`, height: `${spot()[1]}px` }}>
       <Show when={props.files && props.shown.picture.after && style()} fallback={<Thumb shown={props.shown} files={props.files} />}>
         {(s) => <img src={fileUrl(props.files, props.shown.picture.after!)} alt="" loading="lazy" decoding="async" style={s()} />}
       </Show>
