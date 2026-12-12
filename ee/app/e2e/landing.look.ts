@@ -202,6 +202,36 @@ test("in every frame the sheet's words and marks keep clear of each other", asyn
   expect(crossings).toEqual(Object.fromEntries(FRAMES.map((f) => [f, []])));
 });
 
+test("the sheet ends as far under each frame's content as the content starts under its title strip", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const gaps: Record<string, { top: number; bottom: number }> = {};
+  for (const [i, frame] of FRAMES.entries()) {
+    await scrollTo(page, restOf(i));
+    gaps[frame] = await page.evaluate(() => {
+      const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
+      const shows = (el: Element) => {
+        let o = 1;
+        for (let e: Element | null = el; e && e !== svg; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+        return o > 0.1;
+      };
+      const sheet = svg.querySelector(".l-fill-sheet")!.getBoundingClientRect();
+      const strip = svg.querySelector(".l-fill-band")!.getBoundingClientRect();
+      // What the sheet holds: words, panels and the fills of marks, below the title strip. The
+      // stamp is pressed over it and the cutting plane's arrows reach past it, on purpose.
+      const boxes = [...svg.querySelectorAll("text, rect, path[class^='l-fill']")]
+        .filter((e) => !e.matches(".l-fill-sheet, .l-fill-band") && !e.closest("[data-stamp], [data-plane], clipPath") && shows(e))
+        .map((e) => e.getBoundingClientRect())
+        .filter((b) => b.height > 0 && b.top >= strip.bottom - 1);
+      return {
+        top: Math.round(Math.min(...boxes.map((b) => b.top)) - strip.bottom),
+        bottom: Math.round(sheet.bottom - Math.max(...boxes.map((b) => b.bottom))),
+      };
+    });
+  }
+  for (const [frame, gap] of Object.entries(gaps)) expect(Math.abs(gap.bottom - gap.top), `${frame}: ${JSON.stringify(gap)}`).toBeLessThanOrEqual(2);
+  // The stage stays put: only the sheet's bottom moves, never its top.
+});
+
 test("once merged nothing needs a person: Merge and Later, the pen frame and its mark give way", async ({ page }) => {
   await show(page, "/", LANDING);
   const shown = () =>
@@ -231,6 +261,11 @@ test("once merged nothing needs a person: Merge and Later, the pen frame and its
         middle: Math.round((box("merged into main").top + box("merged into main").bottom - box("Merge").top - box("Merge").bottom) / 2),
       };
     });
+  // Before anything needs a person, no stroke of its pen frame shows.
+  for (const frame of FRAMES.slice(0, FRAMES.indexOf("needs"))) {
+    await scrollTo(page, restOf(FRAMES.indexOf(frame)));
+    expect((await shown()).frame, frame).toBe("erased");
+  }
   await scrollTo(page, restOf(FRAMES.indexOf("needs")));
   expect(await shown()).toMatchObject({ merge: true, later: true, mergedIntoMain: false, needsYou: true, mergedMarks: 0, frame: "drawn" });
   await scrollTo(page, restOf(FRAMES.indexOf("merged")));

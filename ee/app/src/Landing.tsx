@@ -291,6 +291,13 @@ const SIGNED = {
   stamp: [5, 0.55, 0.7],
 } satisfies Record<string, Window>;
 
+/** Where the sheet ends in each frame: as far under its lowest words as its first words sit
+ * under the title strip (which ends at 46), measured from what each frame shows at rest. */
+const SHEET_BOTTOM = [399.5, 423, 380.5, 400, 390, 380];
+
+/** Each frame's first motion, which the sheet's bottom moves with, so it never moves at rest. */
+const FIRST: Window[] = [[0, 0, 0], [1, 0, 0.25], [2, 0, 0.15], [3, 0, 0.15], [4, 0, 0.15], SIGNED.press];
+
 const DONE = ["6 checks passed", "fix proved, red before green", "1 change, in 12 pictures"];
 
 /** Strokes drawn once, in the order the frames use them. */
@@ -300,7 +307,7 @@ const LINES = {
   slow: sides(250, CHECK_Y[SLOW.at]! - 16, 54, 22, 4, 0.7),
   change: sides(38, 226, 324, 52, 7),
   done: DONE.map((_, i) => sides(28, 111 + i * 32, 17, 17, 2, 0.6)),
-  needs: sides(10, 10, 380, 420, 12, 1.4),
+  needs: sides(10, 10, 380, SHEET_BOTTOM[4]! - 10, 12, 1.4),
   merge: sides(28, 318, 150, 46, 5, 0.7),
   later: sides(198, 318, 110, 46, 5, 0.7),
   stamp: [...sides(-150, -52, 300, 104, 10, 1.2), ...sides(-140, -42, 280, 84, 5, 1)],
@@ -439,11 +446,18 @@ function Sheet(props: { at: () => number }) {
   /** Where the cutting plane stands, sweeping from the right edge to the left. */
   const cut = () => 376 - 352 * along(at(), [3, 0.2, 0.68]);
   const pressed = () => press(at(), SIGNED.press);
+  /** Where the sheet ends: the last frame's bottom, eased to this frame's over its first motion. */
+  const bottom = () => {
+    const f = Math.max(0, Math.min(LAST, Math.floor(at())));
+    if (f === 0) return SHEET_BOTTOM[0]!;
+    const was = SHEET_BOTTOM[f - 1]!;
+    return was + (SHEET_BOTTOM[f]! - was) * along(at(), FIRST[f]!);
+  };
   const stamped = () => straight(at(), SIGNED.stamp);
 
   return (
     <svg viewBox="0 0 400 440" aria-hidden="true">
-      <rect x="10" y="10" width="380" height="420" class="l-fill-sheet" />
+      <rect x="10" y="10" width="380" height={(bottom() - 10).toFixed(1)} class="l-fill-sheet" />
       <rect x="10" y="10" width="380" height="36" class="l-fill-band" />
       {/* The band: the board, then the change it follows. */}
       <G out={BOARD_OUT}>
@@ -567,7 +581,7 @@ function Sheet(props: { at: () => number }) {
         <g clip-path={`url(#${clipAfter})`}>
           <Screen after />
         </g>
-        <g transform={`translate(${cut().toFixed(1)} 0)`}>
+        <g transform={`translate(${cut().toFixed(1)} 0)`} data-plane>
           <line x1="0" y1="52" x2="0" y2="304" class="l-plane" />
           <path d="M-7 44H7L0 54Z M-7 312H7L0 302Z" class="l-fill-ink" />
         </g>
@@ -627,7 +641,8 @@ function Sheet(props: { at: () => number }) {
           error states are done.
         </text>
       </G>
-      <g data-pen-frame>
+      {/* Drawn to the needs you frame's sheet, and stretched with the sheet after, while it shows. */}
+      <g data-pen-frame transform={`translate(0 10) scale(1 ${((bottom() - 10) / (SHEET_BOTTOM[4]! - 10)).toFixed(4)}) translate(0 -10)`}>
         <Drawn d={LINES.needs} cls="l-s-pen l-s-frame" in={[4, 0.45, 0.7]} erase={SIGNED.frame} />
       </g>
       {/* On the title strip, at its right end where the board's rows keep their marks. */}
