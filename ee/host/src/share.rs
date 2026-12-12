@@ -51,12 +51,17 @@ pub async fn find(env: &Env, config: &Config, token: &str) -> worker::Result<Opt
 /// token is a bare `404`, so it confirms no repository.
 pub async fn page(env: &Env, config: &Config, token: &str) -> Answer {
     let link = find(env, config, token).await?.ok_or_else(not_found)?;
-    // How often it was opened, and when last, for the settings of the person who made it.
-    env.d1("DB")?
+    // How often it was opened, and when last, for the settings of the person who made it. A
+    // count is only a hint: one that could not be written never keeps the page from opening.
+    let counted = env
+        .d1("DB")?
         .prepare("UPDATE shares SET opened = opened + 1, opened_at = ?2 WHERE id = ?1")
         .bind(&[link.id.as_str().into(), (now() as f64).into()])?
         .run()
-        .await?;
+        .await;
+    if let Err(error) = counted {
+        worker::console_error!("share {} was not counted: {error}", link.id);
+    }
     let headers = Headers::new();
     headers.set("Referrer-Policy", "no-referrer")?;
     headers.set("X-Robots-Tag", "noindex, nofollow")?;

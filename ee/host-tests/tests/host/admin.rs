@@ -175,7 +175,11 @@ pub(crate) fn a_stuck_review_shows_in_the_admin_section_and_checking_again_twice
     assert_eq!(admin["role"], "read", "{admin:#}");
     assert!(admin["roles"].is_null(), "{admin:#}");
     // Nobody signed in sees none of it.
-    assert_eq!(get("/api/v2/admin/owner/review", &[]).status, 401);
+    assert_eq!(
+        get("/api/v2/admin/owner/review", &[]).status,
+        401,
+        "an admin section needs a session"
+    );
 }
 
 pub(crate) fn send_now_needs_write_access() {
@@ -226,28 +230,45 @@ pub(crate) fn a_person_sees_and_ends_only_their_own_sign_ins() {
     let other = settings(&bystander)["clis"][0]["id"].clone();
     let answer = tool("/api/v2/settings/sign-out", &here, &json!({"cli": other}));
     assert_eq!(answer.status, 404, "{}", answer.text());
-    assert_eq!(settings(&bystander)["clis"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        settings(&bystander)["clis"].as_array().unwrap().len(),
+        1,
+        "the bystander keeps their own CLI"
+    );
 
     // One CLI ends; the other still works.
     let one = clis[0]["id"].clone();
     let answer = tool("/api/v2/settings/sign-out", &here, &json!({"cli": one}));
     assert_eq!(answer.status, 200, "{}", answer.text());
-    assert_eq!(settings(&here)["clis"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        settings(&here)["clis"].as_array().unwrap().len(),
+        1,
+        "this browser keeps its CLI until asked"
+    );
 
     // Everywhere else: the other browser and every CLI end, this browser stays.
     let answer = tool("/api/v2/settings/sign-out", &here, &json!({"others": true}));
     assert_eq!(answer.status, 200, "{}", answer.text());
-    assert_eq!(settings(&here)["clis"], json!([]));
+    assert_eq!(
+        settings(&here)["clis"],
+        json!([]),
+        "every CLI of this person ended"
+    );
     assert_eq!(
         get("/api/v2/settings", &[("Cookie", &elsewhere)]).status,
-        401
+        401,
+        "the other browser is signed out"
     );
     for token in [&first, &second] {
         let answer = super::notes::feedback(token, "owner/review", "main");
         assert_eq!(answer.status, 401, "{}", answer.text());
     }
     // The other person's sign ins stay.
-    assert_eq!(settings(&bystander)["clis"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        settings(&bystander)["clis"].as_array().unwrap().len(),
+        1,
+        "the bystander keeps their own CLI"
+    );
     let _ = theirs;
 }
 
@@ -277,7 +298,7 @@ pub(crate) fn settings_list_the_share_links_a_person_made() {
         .unwrap()
         .replacen(&world().worker.url, "", 1);
     for _ in 0..2 {
-        assert_eq!(navigate(&path, &[]).status, 200);
+        assert_eq!(navigate(&path, &[]).status, 200, "the share page opens");
     }
     let settings = get("/api/v2/settings", &[("Cookie", &admin)]).json();
     let share = settings["shares"]
@@ -317,7 +338,11 @@ pub(crate) fn settings_list_the_share_links_a_person_made() {
 pub(crate) fn the_settings_page_asks_to_sign_in_first() {
     let answer = navigate("/settings", &[]);
     assert_eq!(answer.status, 302, "{}", answer.text());
-    assert_eq!(answer.header("location"), Some("/login?next=%2Fsettings"));
+    assert_eq!(
+        answer.header("location"),
+        Some("/login?next=%2Fsettings"),
+        "the settings page leads to sign in first"
+    );
     let reader = sign_in("reader-code", "/");
     let answer = navigate("/settings", &[("Cookie", &reader)]);
     assert_eq!(answer.status, 200, "{}", answer.text());

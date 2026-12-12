@@ -88,8 +88,8 @@ export function AdminSection(props: { repository: string; now: number; onAdmin?:
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
       if (paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-      const key = e.key.toLowerCase();
-      const button = key === "r" ? "[data-check-again]" : key === "a" ? "[data-admin-accept]" : undefined;
+      // Only the plain letters: Shift+A or a stray capital never accepts a weaker proof.
+      const button = e.key === "r" ? "[data-check-again]" : e.key === "a" ? "[data-admin-accept]" : undefined;
       const pressed = button && document.querySelector<HTMLButtonElement>(`${button}:not(:disabled)`);
       if (!pressed) return;
       e.preventDefault();

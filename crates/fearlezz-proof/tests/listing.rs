@@ -64,6 +64,7 @@ fn review(state: State) -> Review {
         missing: Vec::new(),
         conflict: None,
         title: Title::default(),
+        stuck: None,
     }
 }
 

@@ -17,7 +17,7 @@ use crate::work;
 use crate::{Answer, Config, Refusal, cli, not_found, now, pages, session};
 
 /// `/settings`: the person's settings page; someone not signed in signs in first.
-pub async fn page(req: &Request, env: &Env, config: &Config) -> Answer {
+pub(crate) async fn page(req: &Request, env: &Env, config: &Config) -> Answer {
     if session::read(req, env).await?.is_none() {
         return session::to_sign_in("/settings");
     }
@@ -56,7 +56,7 @@ struct Shared {
 /// `GET /api/v2/settings`: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends"}],
 /// "shares": [{"id", "repository", "branch", "pull", "title", "path", "made_at", "opened",
 /// "opened_at"}]}`, newest first.
-pub async fn data(req: &Request, env: &Env, config: &Config) -> Answer {
+pub(crate) async fn data(req: &Request, env: &Env, config: &Config) -> Answer {
     let person = signed_in(req, env).await?;
     let db = env.d1("DB")?;
     let [id, login] = mine(env, config, &person).await?;
@@ -130,7 +130,7 @@ enum Ending {
 /// `POST /api/v2/settings/sign-out`, `{"cli": <id>}` or `{"others": true}`: ends one of the
 /// person's CLI sign ins, or every one but this browser's session. `200 {"ended": <count>}`; a CLI
 /// that is not theirs, or gone, is `404`.
-pub async fn sign_out(mut req: Request, env: &Env, config: &Config) -> Answer {
+pub(crate) async fn sign_out(mut req: Request, env: &Env, config: &Config) -> Answer {
     let person = access::speaker(&req, env, config, "sign out").await?;
     let ending: Ending = req
         .json()
@@ -153,7 +153,13 @@ pub async fn sign_out(mut req: Request, env: &Env, config: &Config) -> Answer {
             }
             n
         }
-        Ending::Others(_) => {
+        Ending::Others(false) => {
+            return Err(Refusal::new(
+                400,
+                "send {\"others\": true} to sign out everywhere else",
+            ));
+        }
+        Ending::Others(true) => {
             let this = person.session().unwrap_or_default();
             let results = db
                 .batch(vec![

@@ -662,6 +662,7 @@ pub(crate) async fn schedule(
     db: &D1Database,
     work: &str,
     hinted: f64,
+    observed: bool,
 ) -> worker::Result<Option<f64>> {
     #[derive(Deserialize)]
     struct Standing {
@@ -702,12 +703,16 @@ pub(crate) async fn schedule(
     let now = now() as f64;
     // A silent local run is closed an hour after it last spoke.
     let silent = standing.silent_at.map(|at| at + SILENT_SECONDS + 1.0);
-    let state = standing
+    let review = standing
         .review
         .as_deref()
-        .and_then(|r| serde_json::from_str::<Review>(r).ok())
-        .map(|r| r.state);
-    let waits_on_ci = standing.running != 0.0 || matches!(state, Some(State::Ci | State::Running));
+        .and_then(|r| serde_json::from_str::<Review>(r).ok());
+    // A stuck review is watched as one waiting on CI, so the sweep looks again within 10
+    // minutes, as the pages promise a person who may not Check again.
+    let waits_on_ci = standing.running != 0.0
+        || review
+            .as_ref()
+            .is_some_and(|r| matches!(r.state, State::Ci | State::Running) || r.stuck.is_some());
     let mut step = standing.due_step.unwrap_or(FIRST_STEP);
     // A work with neither a head nor a pull request only local runs made: nothing on GitHub to
     // watch. One whose pull request GitHub has not yet told its head of is watched as one
@@ -739,7 +744,7 @@ pub(crate) async fn schedule(
         (Some(due), Some(silent)) => Some(due.min(silent)),
         (due, _) => due,
     };
-    db.batch(vec![
+    let mut writes = vec![
         db.prepare("UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1 AND hinted = ?4")
             .bind(&[
                 work.into(),
@@ -747,10 +752,16 @@ pub(crate) async fn schedule(
                 step.into(),
                 hinted.into(),
             ])?,
-        db.prepare("UPDATE works SET observed = ?2, observed_hinted = MAX(COALESCE(observed_hinted, 0), ?3) WHERE id = ?1")
-            .bind(&[work.into(), now.into(), hinted.into()])?,
-    ])
-    .await?;
+    ];
+    // Only an observing that read GitHub counts for Check again; a failed one is tried again
+    // at the next due time and Check again says GitHub has not answered.
+    if observed {
+        writes.push(
+            db.prepare("UPDATE works SET observed = ?2, observed_hinted = MAX(COALESCE(observed_hinted, 0), ?3) WHERE id = ?1")
+                .bind(&[work.into(), now.into(), hinted.into()])?,
+        );
+    }
+    db.batch(writes).await?;
     // A hint that came between reading and storing keeps the time it set.
     Ok(self::due(db, work).await?.0)
 }
