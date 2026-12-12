@@ -326,7 +326,7 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 /* A film's lanes are ruled tracks, a scale under the clock: the lane's name small above its
    rule, its marks as ticks rising from it, a span timed the same as a bracket, a free span
    hatched, where the films differ a pen stroke on the rule, and the playhead in chalk. */
-.rv .timeline { height: 26px; margin: 4px 0 0; border-radius: 0; }
+.rv .timeline { height: 26px; margin: 18px 0 0; border-radius: 0; }
 .rv .timeline:has(.lane + .lane) { height: 52px; }
 .rv .lane, .rv .lane[data-lane] { top: 2px; height: 22px; background: none; border-radius: 0; overflow: visible; }
 .rv .lane + .lane { top: 28px; }

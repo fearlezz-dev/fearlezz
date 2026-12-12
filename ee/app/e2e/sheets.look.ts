@@ -134,12 +134,16 @@ test("a film's sheet hugs it too, its clock and lane right under the picture", a
   await pick(page, "ee-page-look/checkout/desktop.webm");
   await settled(page, true);
   await expect.poll(() => hugged(page)).toBe("placed");
-  const gap = await page.locator("[data-stage] .film").evaluate((f) => {
-    const clock = f.querySelector(".clock")!.getBoundingClientRect();
-    const lane = f.querySelector(".lane")!.getBoundingClientRect();
-    return lane.top - clock.bottom;
+  // The lane is a row of its own: clear of the clock's pencil boxes, which overshoot their
+  // corners, and of the playhead's head (5px above the lane), yet right under them.
+  const row = await page.locator("[data-stage] .film").evaluate((f) => {
+    const clock = f.querySelector(".clock")!;
+    const drawn = Math.max(clock.getBoundingClientRect().bottom, ...[...clock.querySelectorAll("svg path")].filter((p) => getComputedStyle(p).opacity !== "0" && getComputedStyle(p.parentElement!).opacity !== "0").map((p) => p.getBoundingClientRect().bottom));
+    const top = f.querySelector(".timeline")!.getBoundingClientRect().top - 5;
+    return { clear: top - drawn, gap: top - clock.getBoundingClientRect().bottom };
   });
-  expect(gap, "the lane right under the clock").toBeLessThan(16);
+  expect(row.clear, "air between the clock's pencil lines and the lane").toBeGreaterThanOrEqual(8);
+  expect(row.gap, "the lane right under the clock").toBeLessThan(28);
   const lane = await page.locator("[data-stage] .lane").first().evaluate((l) => ({
     fill: getComputedStyle(l).backgroundColor,
     label: getComputedStyle(l.querySelector("em")!).fontWeight,
