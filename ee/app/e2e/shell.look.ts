@@ -92,9 +92,12 @@ test("Esc returns to the overview", async ({ page }) => {
 
 test("Esc first closes what the work page opened, then returns to the overview", async ({ page }) => {
   await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
-  await page.keyboard.press("?");
+  // What the work page opens is its review, over it.
+  await page.keyboard.press("r");
+  await expect(page.locator("[data-review]")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL((url) => url.pathname === WORK_PATH);
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect(page).toHaveURL((url) => url.pathname === WORK_PATH && url.hash === "");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL((url) => url.pathname === "/");
 });
