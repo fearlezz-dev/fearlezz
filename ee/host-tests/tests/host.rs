@@ -830,6 +830,10 @@ fn main() {
             access::the_policy_decides_who_reads_a_private_repository,
         ),
         (
+            "an_answer_github_never_finishes_is_no_answer",
+            access::an_answer_github_never_finishes_is_no_answer,
+        ),
+        (
             "the_policy_decides_who_reads_a_file_with_the_cli",
             access::the_policy_decides_who_reads_a_file_with_the_cli,
         ),

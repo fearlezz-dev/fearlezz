@@ -24,7 +24,7 @@ const QUEUE: (&str, &str) = ("FEARLEZZ_QUEUE", "1");
 /// appends its name to `runs` in the test's own folder. `shots` takes pictures, so it runs on
 /// the base commit too, and runs until the test opens it for the content of `src/a.txt`. `svc`
 /// needs the worktree's services. The light `snap` takes the still the test rendered for the
-/// content of `src/a.txt`.
+/// content of `src/a.txt`. `lone` runs alone until the test opens it.
 fn config(dir: &Path) -> String {
     let dir = dir.display();
     format!(
@@ -60,6 +60,12 @@ run = "echo quick >> {dir}/runs"
 stage = "working"
 inputs = ["src/**"]
 light = true
+
+[check.lone]
+run = "echo lone >> {dir}/runs; touch {dir}/started-lone; while [ ! -e {dir}/open-lone ]; do sleep 0.05; done"
+stage = "working"
+inputs = ["src/**"]
+alone = true
 
 [check.snap]
 run = "cp {dir}/snap-$(cat src/a.txt).png \"$FEARLEZZ_OUT/snap.png\""
@@ -139,7 +145,12 @@ impl Machine {
     /// Runs `args` in `dir` with the queue on, and returns once it says it waits. Its stderr
     /// goes to `<name>.stderr` in the test's folder.
     fn queued(&self, dir: &Path, args: &[&str], name: &str) -> JoinHandle<Output> {
-        let (mut child, stderr) = self.start(dir, args, name);
+        self.waiting(dir, args, name, true)
+    }
+
+    /// Runs `args` in `dir`, with the queue on or off, and returns once it says it waits.
+    fn waiting(&self, dir: &Path, args: &[&str], name: &str, queue: bool) -> JoinHandle<Output> {
+        let (mut child, stderr) = self.start(dir, args, name, queue);
         let deadline = Instant::now() + Duration::from_secs(60);
         while !stderr().contains("wait ") {
             if let Some(status) = child.try_wait().unwrap() {
@@ -151,13 +162,14 @@ impl Machine {
         finish(child, stderr)
     }
 
-    /// Starts `args` in `dir` with the queue on, its stderr in `<name>.stderr`, and how to
-    /// read that so far.
+    /// Starts `args` in `dir` with the queue on or off, its stderr in `<name>.stderr`, and
+    /// how to read that so far.
     fn start(
         &self,
         dir: &Path,
         args: &[&str],
         name: &str,
+        queue: bool,
     ) -> (std::process::Child, impl Fn() -> String + Send + 'static) {
         let log = self.path(&format!("{name}.stderr"));
         let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("fearlezz"));
@@ -172,7 +184,9 @@ impl Machine {
         for name in common::ACTIONS_ENV.iter().chain(common::QUEUE_ENV) {
             cmd.env_remove(name);
         }
-        cmd.env(QUEUE.0, QUEUE.1);
+        if queue {
+            cmd.env(QUEUE.0, QUEUE.1);
+        }
         let child = cmd.spawn().unwrap();
         (child, move || {
             std::fs::read_to_string(&log).unwrap_or_default()
@@ -286,6 +300,73 @@ fn heavy_work_runs_at_once_without_the_queue_on_ci_and_for_a_light_check() {
     m.open();
     assert!(held.join().unwrap().ok);
     assert_eq!(m.runs(), ["gate", "other", "other", "quick"]);
+}
+
+#[test]
+fn a_check_that_runs_alone_waits_for_its_own_run_in_another_worktree_queue_or_not() {
+    let m = Machine::new(false);
+    let root = m.repo.root.clone();
+    let cache = m.repo.cache.clone();
+    let held = thread::spawn(move || fz(&root, &cache, &["run", "lone"], &[]));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !m.path("started-lone").exists() {
+        assert!(!held.is_finished(), "lone ended before it started");
+        assert!(Instant::now() < deadline, "lone never started");
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    // Another check, and the same one on CI, run beside it at once.
+    for (args, env) in [
+        (&["run", "other"][..], &[][..]),
+        (&["run", "lone", "--fresh"][..], &[("CI", "true")][..]),
+    ] {
+        if args[1] == "lone" {
+            std::fs::write(m.path("open-lone"), "").unwrap();
+        }
+        let run = m.in_b(args, env);
+        assert!(
+            finishes(&run, Duration::from_secs(30)),
+            "{args:?} with {env:?} waited"
+        );
+        let out = run.join().unwrap();
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(!out.stderr.contains("wait "), "{}", out.stderr);
+    }
+    assert!(held.join().unwrap().ok);
+    std::fs::remove_file(m.path("open-lone")).unwrap();
+    std::fs::remove_file(m.path("started-lone")).unwrap();
+
+    // Held again: the same check in another worktree waits for it, with the queue off.
+    let root = m.repo.root.clone();
+    let cache = m.repo.cache.clone();
+    let held = thread::spawn(move || fz(&root, &cache, &["run", "lone", "--fresh"], &[]));
+    while !m.path("started-lone").exists() {
+        assert!(!held.is_finished(), "lone ended before it started again");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let waiting = m.waiting(&m.b.root, &["run", "lone", "--fresh"], "lone", false);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        m.runs(),
+        ["lone", "other", "lone", "lone"],
+        "the second lone waits before it runs"
+    );
+    std::fs::write(m.path("open-lone"), "").unwrap();
+    assert!(held.join().unwrap().ok);
+    let second = waiting.join().unwrap();
+    assert!(second.ok, "{}\n{}", second.stdout, second.stderr);
+    assert_eq!(m.runs(), ["lone", "other", "lone", "lone", "lone"]);
+    let folder = m.repo.root.file_name().unwrap().to_string_lossy();
+    assert!(
+        second
+            .stderr
+            .contains("wait lone: it runs alone on this machine, and another run of it holds it")
+            && second
+                .stderr
+                .contains(&format!("behind lone in {folder} (pid ")),
+        "{}",
+        second.stderr
+    );
 }
 
 #[test]
@@ -440,7 +521,7 @@ fn a_run_waiting_for_its_worktrees_services_holds_no_slot() {
     let held = m.hold();
     let first = m.queued(&m.repo.root, &["run", "svc"], "first");
 
-    let (child, stderr) = m.start(&m.repo.root, &["run", "svc", "--fresh"], "second");
+    let (child, stderr) = m.start(&m.repo.root, &["run", "svc", "--fresh"], "second", true);
     let deadline = Instant::now() + Duration::from_secs(60);
     while !stderr().contains("wait svc: another run in this worktree holds its services") {
         assert!(

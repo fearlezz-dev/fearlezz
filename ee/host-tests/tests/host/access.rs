@@ -479,3 +479,92 @@ pub(crate) fn the_policy_decides_who_writes_notes() {
         "writer list"
     );
 }
+
+/// An answer GitHub starts and never finishes within the host's budget says nothing: the host
+/// could not ask, so it tells a reader to try again, never that the repository is not there,
+/// never refuses a sign in or CI's run for it, and keeps no word of it. Once GitHub answers in
+/// full, each goes through at once.
+pub(crate) fn an_answer_github_never_finishes_is_no_answer() {
+    const REPO: &str = "owner/unfinished";
+    let github = &world().github;
+    let page = format!("/api/v2/viewer/{REPO}");
+    let unanswered = |answer: &Answer, what: &str| {
+        assert!(
+            answer.status >= 500,
+            "{what}: the host could not ask GitHub, so it says nothing of the repository: {} {}",
+            answer.status,
+            answer.text()
+        );
+    };
+    let given_up = |what: &str| {
+        assert!(
+            github.held_given_up(what) > 0,
+            "the host gave up on the unfinished answer to {what}"
+        );
+    };
+
+    // A reader: GitHub's answer on whether they read it never finishes.
+    let reader = sign_in("reader-code", "/");
+    let reading = [("Cookie", reader.as_str())];
+    let sight = format!("/repos/{REPO}");
+    github.hold(&sight);
+    unanswered(&get(&page, &reading), "a reader");
+    given_up(&sight);
+    let kept = world().worker.query(&format!(
+        "SELECT key FROM cache WHERE key LIKE '%{REPO}' \
+         UNION ALL SELECT repo FROM readable WHERE repo = '{REPO}'"
+    ));
+    assert_eq!(
+        kept,
+        Vec::<Value>::new(),
+        "no word is kept of what never came"
+    );
+    github.finish(&sight);
+    let viewer = get(&page, &reading);
+    assert_eq!(
+        viewer.status,
+        200,
+        "a reader once GitHub answers: {}",
+        viewer.text()
+    );
+    assert_eq!(viewer.json()["login"], "reader", "{}", viewer.text());
+
+    // A sign in: GitHub's answer to trading the code never finishes.
+    github.hold("unfinished-code");
+    let answer = get("/login?next=%2F", &[]);
+    assert_eq!(answer.status, 302, "{}", answer.text());
+    let state = answer
+        .header("location")
+        .unwrap()
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap()
+        .to_owned();
+    let signin = cookie(&answer, "signin").unwrap();
+    let callback = get(
+        &format!("/callback?code=unfinished-code&state={state}"),
+        &[("Cookie", &signin)],
+    );
+    unanswered(&callback, "a sign in");
+    given_up("unfinished-code");
+    github.finish("unfinished-code");
+    sign_in("unfinished-code", "/");
+
+    // CI: GitHub's answer on whether the app is installed never finishes.
+    let installation = format!("/repos/{REPO}/installation");
+    let job = Job::pull(REPO, 1, "unfinished/work").at(&commit("u001"), 3901);
+    github.hold(&installation);
+    unanswered(
+        &job.open_answer(&job.opening(&["tests"])),
+        "CI opening a run",
+    );
+    given_up(&installation);
+    github.finish(&installation);
+    let answer = job.open_answer(&job.opening(&["tests"]));
+    assert_eq!(
+        answer.status,
+        201,
+        "CI once GitHub answers: {}",
+        answer.text()
+    );
+}

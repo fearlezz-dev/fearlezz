@@ -29,9 +29,12 @@ on = ["linux"]
 run = "cargo clippy --all-targets --all-features --quiet --message-format=json"
 inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "crates/fearlezz-track/**"]
 
-# Builds the worker and drives it under wrangler dev against a fake GitHub.
+# Builds the worker and drives it under wrangler dev against a fake GitHub. It runs alone: a
+# second copy of the suite on the same machine starves the worker past the time budgets its
+# tests and the host keep.
 [check."tests/ee"]
 on = ["linux"]
+alone = true
 inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "crates/fearlezz-track/**"]
 
 # The picture comparison runs in the proof host's page too, so it must keep building for wasm:

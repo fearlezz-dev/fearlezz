@@ -133,6 +133,12 @@ pub struct State {
     /// Each hanging write the host gave up on, by repository: when it came and when the host
     /// closed its connection.
     pub(crate) given_up: BTreeMap<String, Vec<(Instant, Instant)>>,
+    /// The answers GitHub starts but never finishes: by path without its query, or by the
+    /// OAuth code a sign in trades. Their status and headers go out, their body never does,
+    /// until the host gives up on it.
+    pub(crate) held: BTreeSet<String>,
+    /// How many held answers the host gave up on, by what held them.
+    pub(crate) held_given_up: BTreeMap<String, usize>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
@@ -318,6 +324,12 @@ impl FakeGitHub {
                         repo(true, Some(37), &["tracker"]),
                     ),
                     ("owner/space-theirs".to_owned(), repo(true, Some(38), &[])),
+                    // GitHub starts its answers about it and never finishes them while a test
+                    // holds them: only `reader` reads it.
+                    (
+                        "owner/unfinished".to_owned(),
+                        repo(true, Some(39), &["reader"]),
+                    ),
                     // The settings tests: `sharer` writes it, makes a share, and loses it.
                     (
                         "owner/settled".to_owned(),
@@ -344,6 +356,8 @@ impl FakeGitHub {
                 .collect(),
             codes: BTreeMap::from([
                 ("reader-code".to_owned(), "reader".to_owned()),
+                // Its trade is held unfinished by the test of answers GitHub never finishes.
+                ("unfinished-code".to_owned(), "reader".to_owned()),
                 ("stranger-code".to_owned(), "stranger".to_owned()),
                 ("writer-code".to_owned(), "writer".to_owned()),
                 ("admin-code".to_owned(), "admin".to_owned()),
@@ -387,6 +401,8 @@ impl FakeGitHub {
             stalled: BTreeMap::new(),
             stalled_writes: BTreeMap::new(),
             given_up: BTreeMap::new(),
+            held: BTreeSet::new(),
+            held_given_up: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             pulls: BTreeMap::new(),
@@ -791,6 +807,25 @@ impl FakeGitHub {
         state.given_up.get(repo).cloned().unwrap_or_default()
     }
 
+    /// GitHub starts each answer `what` names (a path without its query, or the OAuth code a
+    /// sign in trades) and never sends its body, until `finish`.
+    pub(crate) fn hold(&self, what: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.held.insert(what.to_owned());
+    }
+
+    /// GitHub answers what `hold` named in full again.
+    pub(crate) fn finish(&self, what: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.held.remove(what);
+    }
+
+    /// How many answers `hold` held for `what` the host gave up on so far.
+    pub(crate) fn held_given_up(&self, what: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state.held_given_up.get(what).copied().unwrap_or_default()
+    }
+
     /// How many writes to `repo`'s check runs a stall failed so far.
     pub(crate) fn stalled(&self, repo: &str) -> usize {
         let state = self.state.lock().unwrap();
@@ -868,6 +903,45 @@ fn hang(mut stream: TcpStream, state: &Mutex<State>, repo: &str) {
     let mut state = state.lock().unwrap();
     let given_up = state.given_up.entry(repo.to_owned()).or_default();
     given_up.push((came, Instant::now()));
+}
+
+/// Sends an answer's status and headers, then holds its body back until the host closes the
+/// connection (counted in `held_given_up`) or the hold on `what` is lifted, when it sends the
+/// body after all.
+fn unfinished(mut stream: TcpStream, state: &Mutex<State>, what: &str, head: &str, body: &str) {
+    if write!(stream, "{head}")
+        .and_then(|()| stream.flush())
+        .is_err()
+    {
+        return;
+    }
+    // Short reads, only to notice the hold lifted: the host sends nothing more on the
+    // connection, so a read ends only when it closes it.
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut byte = [0; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                if !state.lock().unwrap().held.contains(what) {
+                    write!(stream, "{body}")
+                        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+                    return;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let mut state = state.lock().unwrap();
+    *state.held_given_up.entry(what.to_owned()).or_default() += 1;
 }
 
 fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
@@ -981,12 +1055,25 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         return;
     }
     let etag = etag.map(|e| format!("ETag: {e}\r\n")).unwrap_or_default();
-    write!(
-        stream,
-        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{etag}Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+    let head = format!(
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{etag}Content-Length: {}\r\nConnection: close\r\n\r\n",
         answer.len()
-    )
-    .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+    );
+    let bare = path.split_once('?').map_or(path.as_str(), |(p, _)| p);
+    let held = {
+        let state = state.lock().unwrap();
+        [Some(bare), body["code"].as_str()]
+            .into_iter()
+            .flatten()
+            .find(|what| state.held.contains(*what))
+            .map(str::to_owned)
+    };
+    if let Some(what) = held {
+        unfinished(stream, state, &what, &head, &answer);
+        return;
+    }
+    write!(stream, "{head}{answer}")
+        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
 }
 
 fn answer(

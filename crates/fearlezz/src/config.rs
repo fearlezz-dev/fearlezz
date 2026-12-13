@@ -263,6 +263,10 @@ pub(crate) struct Check {
     pub job: Option<String>,
     /// Quick enough never to wait in the machine's heavy queue (`light = true`).
     pub light: bool,
+    /// Never runs beside another run of itself on this machine, from any worktree of the
+    /// repository, whether the heavy queue is on or not (`alone = true`): a suite whose own
+    /// time budgets a second copy of it would starve.
+    pub alone: bool,
 }
 
 /// What pictures and texts a check takes, in one place: the check's inputs, the floor and
@@ -696,6 +700,8 @@ struct RawCheck {
     flaky_tests: Vec<String>,
     #[serde(default)]
     light: bool,
+    #[serde(default)]
+    alone: bool,
     record: Option<toml::Value>,
     #[serde(default)]
     on: Vec<String>,
@@ -1102,6 +1108,7 @@ impl RawCheck {
             generates: globs(&self.generates).context("generates")?,
             findings: self.findings.map(|f| f.resolve(at.lints)).transpose()?,
             light: self.light,
+            alone: self.alone,
             command: Command {
                 steps,
                 dir: self

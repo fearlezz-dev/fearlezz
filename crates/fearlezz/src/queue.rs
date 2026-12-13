@@ -49,8 +49,8 @@ impl Drop for Slot {
 
 /// What waiting for a slot gave: the slot (none when the queue is off), or what `done`
 /// found meanwhile.
-pub(crate) enum Turn<T> {
-    Go(Option<Slot>),
+pub(crate) enum Turn<T, G = Option<Slot>> {
+    Go(G),
     Done(T),
 }
 
@@ -144,11 +144,11 @@ fn queue<T>(what: &str, shown: &str, done: impl Fn() -> Option<T>) -> Result<Tur
 
 /// Waits for a slot for the heavy step `what`, which no other run can do instead.
 pub(crate) fn slot(what: &str) -> Result<Option<Slot>> {
-    alone(what, what)
+    slot_shown(what, what)
 }
 
 /// [`slot`], with the waiters behind it told `shown` for `what`.
-fn alone(what: &str, shown: &str) -> Result<Option<Slot>> {
+fn slot_shown(what: &str, shown: &str) -> Result<Option<Slot>> {
     match queue(what, shown, || None::<std::convert::Infallible>)? {
         Turn::Go(slot) => Ok(slot),
         Turn::Done(never) => match never {},
@@ -166,7 +166,7 @@ pub(crate) fn by_hand(command: &[String]) -> Result<u8> {
     let name = Path::new(program)
         .file_name()
         .map_or_else(|| program.clone(), |n| n.to_string_lossy().into_owned());
-    let slot = alone(&command.join(" "), &format!("{name} by hand"))?;
+    let slot = slot_shown(&command.join(" "), &format!("{name} by hand"))?;
     let mut cmd = Command::new(program);
     cmd.args(args);
     if slot.is_some() {
@@ -182,6 +182,69 @@ pub(crate) fn by_hand(command: &[String]) -> Result<u8> {
     Ok(status
         .code()
         .map_or(1, |code| u8::try_from(code).unwrap_or(1)))
+}
+
+/// The hold of a check that runs alone (`alone = true`), freed when dropped.
+pub(crate) struct Alone {
+    lease: Lease,
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        // Emptied, so no waiter names a run that has ended.
+        drop(self.lease.file().set_len(0));
+    }
+}
+
+/// Waits until no other run of check `id` of the repository whose git folder is `common`
+/// runs on this machine, whatever worktree it comes from and whether the heavy queue is on,
+/// asking `done` after every poll whether the run is no longer needed. Says once that it waits
+/// and behind what. Off on CI, where each job has a machine of its own.
+pub(crate) fn alone<T>(
+    common: &Path,
+    id: &str,
+    what: &str,
+    done: impl Fn() -> Option<T>,
+) -> Result<Turn<T, Option<Alone>>> {
+    if std::env::var_os("CI").is_some() {
+        return Ok(Turn::Go(None));
+    }
+    let key = crate::files::sha256_hex(format!("{}\n{id}", common.display()).as_bytes());
+    let path = crate::files::UserDir::Cache
+        .path()?
+        .join("queue")
+        .join(format!("alone-{key}.lock"));
+    let clock = Instant::now();
+    let mut waited = false;
+    loop {
+        if let Some(mut lease) = Lease::try_take(&path, Mode::Only)? {
+            if waited && let Some(found) = done() {
+                eprintln!("wait {what}: the same inputs ran meanwhile; reused");
+                return Ok(Turn::Done(found));
+            }
+            Holder::now(what).claim(lease.file())?;
+            if waited {
+                eprintln!(
+                    "wait {what}: its turn after {}",
+                    elapsed(clock.elapsed().as_secs())
+                );
+            }
+            return Ok(Turn::Go(Some(Alone { lease })));
+        }
+        if !waited {
+            eprintln!(
+                "wait {what}: it runs alone on this machine, and another run of it holds it; {}",
+                behind(Holder::read(&path), now_secs())
+            );
+            eprintln!("  fix: let it wait and never stop the holder");
+            waited = true;
+        }
+        std::thread::sleep(POLL);
+        if let Some(found) = done() {
+            eprintln!("wait {what}: the same inputs ran meanwhile; reused");
+            return Ok(Turn::Done(found));
+        }
+    }
 }
 
 /// A free slot, now leased by this process, if any.

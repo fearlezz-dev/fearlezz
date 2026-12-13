@@ -104,6 +104,7 @@ On a developer's machine that sets `FEARLEZZ_QUEUE=<slots>` (the developer's cho
 
 - A heavy tool you run by hand for quick feedback (`cargo test`, `flutter test`, a build) goes through `fearlezz run -- <command>`: it waits its turn, then runs with the terminal and exits with the command's code. Without the queue it just runs. It proves nothing.
 - A check quick enough never to wait (a formatter's check) says `light = true`, and none of its steps waits; Fearlezz's built in checks (`settings`, `rules` and the like) never wait.
+- A check that must never run beside another run of itself on the machine (a suite with time budgets that a second copy of it would starve) says `alone = true`: a second run of it, from any worktree, waits for the first and says what it waits behind, whether the heavy queue is on or not (never on CI).
 
 ## Seeing the work
 
