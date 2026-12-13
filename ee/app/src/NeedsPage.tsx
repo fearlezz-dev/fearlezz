@@ -19,7 +19,12 @@ import {
   conflictLine,
   effortOf,
   from,
-  githubPull,
+  askPull,
+  askWork,
+  askedBy,
+  askerKey,
+  askerName,
+  askerTool,
   heading,
   isFullSend,
   nextAfter,
@@ -27,8 +32,7 @@ import {
   quietLine,
   sendAnswer,
   sendFullSend,
-  sessionName,
-  sessionOf,
+  sessionFor,
   short,
   walk,
 } from "./needs";
@@ -43,7 +47,7 @@ import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
 import { Frame } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
-import { type Board, BoardFeed, type Shown, agentName, keyString } from "./space";
+import { type Board, BoardFeed, agentName } from "./space";
 import type { Answer, Detail, Effort, Wait } from "./track";
 import { eventRevisions, readEffort, readTree } from "./effort";
 import { linkLines, sessionMark, titlesOf } from "./tree";
@@ -130,7 +134,7 @@ export function NeedsPage() {
         if (v.mode !== "focus" || !b) return;
         if (b.waits.some((w) => w.id === v.id)) return;
         const closed = b.closed.find((w) => w.id === v.id);
-        if (closed && !done().has(v.id) && !sending().has(v.id)) setNote(conflictLine(closed, heading(closed, sessionOf(b, closed.session))));
+        if (closed && !done().has(v.id) && !sending().has(v.id)) setNote(conflictLine(closed, heading(closed, sessionFor(b, closed))));
         settle({ id: v.id });
       },
     ),
@@ -263,7 +267,7 @@ function Overview(props: { cols: Column[]; board: Board; now: number; at: number
           <h1 data-headline>Needs you</h1>
           <Mark level="strong">{asksLine(total())}</Mark>
         </div>
-        <Measure>{overviewMeasure(order(), props.board.tree, props.now)}</Measure>
+        <Measure>{overviewMeasure(order(), props.board, props.now)}</Measure>
       </header>
       <Show when={props.note}>
         <p class="ny-note" role="status" data-conflict>
@@ -298,8 +302,8 @@ function Overview(props: { cols: Column[]; board: Board; now: number; at: number
 
 /** One ask on the overview: what it is for, where it comes from, and what it asks. */
 function AskCard(props: { wait: Wait; board: Board; now: number; current: boolean; onOpen: () => void }) {
-  const s = () => sessionOf(props.board, props.wait.session);
-  const title = () => sessionName(s(), props.wait.session);
+  const s = () => sessionFor(props.board, props.wait);
+  const title = () => askerName(props.wait, s());
   const words = () => (props.wait.kind === "full_send" ? heading(props.wait, s()) : props.wait.ask.words);
   return (
     <button type="button" class="ny-card" data-ask={props.wait.id} data-current={props.current ? "" : undefined} aria-current={props.current ? "true" : undefined} onClick={() => props.onOpen()}>
@@ -363,9 +367,12 @@ function Focus(props: {
   onNote: (note: string) => void;
 }) {
   const w = () => props.wait;
-  const s = () => sessionOf(props.board, w().session);
+  const s = () => sessionFor(props.board, w());
   const title = () => heading(w(), s());
-  const effort = () => effortOf(props.board.tree, w().session);
+  const effort = () => {
+    const session = s();
+    return session ? effortOf(props.board.tree, session.key) : undefined;
+  };
   const [detail] = createResource(() => effort()?.row.effort.id, readEffort);
   const [unfolded, setUnfolded] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -409,7 +416,11 @@ function Focus(props: {
     );
   const fullSend = (approve: boolean) =>
     sendFor(
-      (wait) => sendFullSend(wait.session, approve),
+      (wait) => {
+        // Only a session asks for full send.
+        const key = askedBy(wait);
+        return key ? sendFullSend(key, approve) : Promise.resolve({ ok: false as const, error: "no session asked this" });
+      },
       (wait, _named, said) => {
         if (said.ok) props.onSettled(wait);
         else setError(`Not sent: ${said.error}.`);
@@ -445,7 +456,7 @@ function Focus(props: {
           </span>
         </div>
         <Measure>
-          asked {short(props.now - w().since)} ago · {agentName(w().session.agent)} · {effort()?.row.effort.title ?? sessionName(s(), w().session)}
+          asked {short(props.now - w().since)} ago · {askerTool(w(), s())} · {effort()?.row.effort.title ?? askerName(w(), s())}
         </Measure>
       </header>
       <Show when={props.note}>
@@ -456,27 +467,52 @@ function Focus(props: {
       <section class="ny-decide" aria-label="Decide">
         <Sketch seed={`decide ${w().id}`} pad={12} draw={({ w: width, h }, r) => [{ strokes: [{ d: box(r, 0, 0, width, h, 9, 1.4), width: 2, color: "var(--pen)" }] }]} />
         <div class="over ny-decide-in">
-          <Decide wait={w()} session={s()} busy={busy()} onAnswer={(a) => void answer(a)} onFullSend={(a) => void fullSend(a)} onLater={() => !busy() && props.onLater()} onSettled={() => props.onSettled(w())} />
+          <Decide wait={w()} pull={askPull(w(), s())} work={askWork(w(), s())} busy={busy()} onAnswer={(a) => void answer(a)} onFullSend={(a) => void fullSend(a)} onLater={() => !busy() && props.onLater()} onSettled={() => props.onSettled(w())} />
           <Show when={error()}>
             <p class="ny-error" role="alert">
               {error()}
             </p>
           </Show>
+          <Show when={!error() && w().refused}>
+            {(why) => (
+              <p class="ny-error" role="alert" data-refused>
+                GitHub refused it: {why()}
+              </p>
+            )}
+          </Show>
         </div>
       </section>
       <div class="ny-two">
         <div class="ny-sheet">
-          <h2 class="ny-strip">
-            The agent, just before it asked
-            <span class="ny-strip-sum">
-              {agentName(w().session.agent)} · {short(props.now - w().since)} ago
-            </span>
-          </h2>
-          <div class="ny-in ny-message" data-message>
-            <Show when={w().last_message} fallback={<span class="ny-soft">It said nothing before it asked.</span>}>
-              {(m) => m()}
-            </Show>
-          </div>
+          <Show
+            when={w().by === "session"}
+            fallback={
+              // A work asks, not an agent: what the agent on its branch said last, when one is.
+              <>
+                <h2 class="ny-strip">
+                  The agent's last word
+                  <Show when={s()}>{(session) => <span class="ny-strip-sum">{agentName(session().key.agent)}</span>}</Show>
+                </h2>
+                <div class="ny-in ny-message" data-message>
+                  <Show when={s()?.word?.words} fallback={<span class="ny-soft">No agent said anything on its branch.</span>}>
+                    {(m) => m()}
+                  </Show>
+                </div>
+              </>
+            }
+          >
+            <h2 class="ny-strip">
+              The agent, just before it asked
+              <span class="ny-strip-sum">
+                {askerTool(w(), s())} · {short(props.now - w().since)} ago
+              </span>
+            </h2>
+            <div class="ny-in ny-message" data-message>
+              <Show when={w().last_message} fallback={<span class="ny-soft">It said nothing before it asked.</span>}>
+                {(m) => m()}
+              </Show>
+            </div>
+          </Show>
         </div>
         <Context wait={w()} board={props.board} detail={detail()} now={props.now} />
       </div>
@@ -488,7 +524,9 @@ function Focus(props: {
 /** The decision of an ask, by its kind; a kind the page does not know yet is answered yes or no. */
 function Decide(props: {
   wait: Wait;
-  session: Shown | undefined;
+  /** The ask's pull request on GitHub, and its work's page on the host. */
+  pull: string | undefined;
+  work: string | undefined;
   busy: boolean;
   onAnswer: (a: Answer) => void;
   onFullSend: (approve: boolean) => void;
@@ -500,7 +538,8 @@ function Decide(props: {
       Later
     </Button>
   );
-  const pull = () => githubPull(props.session);
+  // A yes the host took waits for GitHub to carry it out.
+  const taken = () => !!props.wait.taken;
   const yesNo = (yes: string, no: string | undefined, about?: JSX.Element) => (
     <KeyedRow
       keys={{ Enter: () => props.onAnswer({ answer: "yes" }), ...(no ? { n: () => props.onAnswer({ answer: "no" }) } : {}) }}
@@ -526,45 +565,33 @@ function Decide(props: {
       </Match>
       <Match when={props.wait.kind === "permission"}>{yesNo("Allow", "Deny", "The agent waits in its tool until you answer, here or there.")}</Match>
       <Match when={props.wait.kind === "merge"}>
-        {/* TODO: merge through POST /api/track/v1/waits/<id>/merge once feat/repo-asks adds it;
-            until then Merge opens the pull request on GitHub, where it merges. */}
+        {/* The host squash merges exactly the head the ask names, through its outbox; the ask
+            closes once GitHub merged it. */}
         <KeyedRow
           keys={{
-            Enter: () => {
-              const url = pull();
-              if (!url) return;
-              window.open(url, "_blank", "noopener");
-              props.onSettled();
-            },
-            g: () => {
-              const url = pull();
-              if (url) window.open(url, "_blank", "noopener");
-            },
+            Enter: () => !taken() && props.onAnswer({ answer: "yes" }),
+            g: () => props.pull && window.open(props.pull, "_blank", "noopener"),
           }}
         >
-          <Show when={pull()} fallback={<Button kind="filled" disabled title="No pull request is known for this work yet">Merge</Button>}>
-            {(url) => (
-              <LinkButton kind="filled" keyHint="Enter" href={url()} target="_blank" rel="noopener noreferrer" onClick={() => props.onSettled()} data-merge>
-                Merge
-              </LinkButton>
-            )}
-          </Show>
+          <Button kind="filled" keyHint="Enter" disabled={props.busy || taken()} onClick={() => props.onAnswer({ answer: "yes" })} data-merge>
+            {taken() ? "Merging" : "Merge"}
+          </Button>
           {later}
-          <Show when={pull()}>
+          <Show when={props.pull}>
             {(url) => (
               <LinkButton kind="text" keyHint="G" href={url()} target="_blank" rel="noopener noreferrer">
                 Open on GitHub
               </LinkButton>
             )}
           </Show>
-          <span class="ny-about">Squash: the title becomes the commit.</span>
+          <span class="ny-about">{taken() ? "Sent: it closes once GitHub merged it." : "Squash: the title becomes the commit."}</span>
         </KeyedRow>
       </Match>
       <Match when={props.wait.kind === "accept"}>{yesNo("Accept", "Refuse", "Accept only if it still proves as much as before.")}</Match>
       <Match when={props.wait.kind === "by_hand"}>{yesNo("Done", undefined, "Say done once you did it; the agent goes on from there.")}</Match>
       <Match when={props.wait.kind === "look"}>
-        <KeyedRow keys={{ Enter: () => props.session?.work && location.assign(props.session.work) }}>
-          <Show when={props.session?.work} fallback={<Button kind="filled" disabled title="The host holds no work for this session yet">Look now</Button>}>
+        <KeyedRow keys={{ Enter: () => props.work && location.assign(props.work) }}>
+          <Show when={props.work} fallback={<Button kind="filled" disabled title="The host holds no work for this session yet">Look now</Button>}>
             {(work) => (
               <LinkButton kind="filled" keyHint="Enter" href={work()} data-look>
                 Look now
@@ -688,8 +715,11 @@ function Choose(props: { wait: Wait; busy: boolean; onAnswer: (a: Answer) => voi
 
 /** What an ask is for and linked to, where it works and how its agent stands. */
 function Context(props: { wait: Wait; board: Board; detail: Detail | undefined; now: number }) {
-  const s = () => sessionOf(props.board, props.wait.session);
-  const effort = () => effortOf(props.board.tree, props.wait.session);
+  const s = () => sessionFor(props.board, props.wait);
+  const effort = () => {
+    const session = s();
+    return session ? effortOf(props.board.tree, session.key) : undefined;
+  };
   const path = () => {
     const e = effort();
     return e ? [...e.path, e.row.effort].map((x) => x.title).join(" › ") : undefined;
@@ -700,12 +730,20 @@ function Context(props: { wait: Wait; board: Board; detail: Detail | undefined; 
     if (!d || !e) return [];
     return linkLines(e.row.effort.id, d.links, titlesOf(props.board.tree));
   };
-  const marked = () => isFullSend(props.board.marks, props.wait.session);
+  const marked = () => {
+    const key = s()?.key ?? askedBy(props.wait);
+    return !!key && isFullSend(props.board.marks, key);
+  };
   const standing = () => {
     const session = s();
     return session ? sessionMark(session, props.board.waits) : undefined;
   };
-  const otherAsks = () => props.board.waits.filter((o) => o.id !== props.wait.id && keyString(o.session) === keyString(props.wait.session)).length;
+  const asker = () => askerKey(props.wait, s());
+  const otherAsks = () => props.board.waits.filter((o) => o.id !== props.wait.id && askerKey(o, sessionFor(props.board, o)) === asker()).length;
+  const repository = () => s()?.place.repository ?? (props.wait.by === "work" ? props.wait.work.repository : undefined) ?? s()?.place.folder;
+  const branch = () => s()?.place.branch ?? (props.wait.by === "work" ? props.wait.work.branch : undefined);
+  const work = () => askWork(props.wait, s());
+  const pull = () => askPull(props.wait, s());
   return (
     <div class="ny-sheet" data-context>
       <h2 class="ny-strip">Context</h2>
@@ -722,13 +760,13 @@ function Context(props: { wait: Wait; board: Board; detail: Detail | undefined; 
           <dt>Linked</dt>
           <dd>{links().length ? links().join(" · ") : "nothing yet"}</dd>
         </Show>
-        <Show when={s()?.place.repository ?? s()?.place.folder}>
+        <Show when={repository()}>
           {(where) => (
             <>
               <dt>Where</dt>
               <dd>
                 {where()}
-                <Show when={s()?.place.branch}>
+                <Show when={branch()}>
                   {(branch) => (
                     <>
                       {" "}
@@ -740,7 +778,7 @@ function Context(props: { wait: Wait; board: Board; detail: Detail | undefined; 
             </>
           )}
         </Show>
-        <Show when={s()?.work}>
+        <Show when={work()}>
           {(work) => (
             <>
               <dt>Proof</dt>
@@ -748,7 +786,7 @@ function Context(props: { wait: Wait; board: Board; detail: Detail | undefined; 
                 <a class="ny-link" href={work()}>
                   Its work and pictures
                 </a>
-                <Show when={githubPull(s())}>
+                <Show when={pull()}>
                   {(url) => (
                     <>
                       {" · "}
@@ -768,10 +806,12 @@ function Context(props: { wait: Wait; board: Board; detail: Detail | undefined; 
           <Show when={marked()}>
             <Mark level="quiet">full send</Mark>
           </Show>
-          <span>
-            {agentName(props.wait.session.agent)}, waiting {short(props.now - props.wait.since)}
-            {otherAsks() ? `, ${otherAsks()} more ${otherAsks() === 1 ? "ask" : "asks"}` : ", nothing else asked"}
-          </span>
+          <Show when={s() || props.wait.by === "session"} fallback={<span>No agent works on its branch now.</span>}>
+            <span>
+              {askerTool(props.wait, s())}, waiting {short(props.now - props.wait.since)}
+              {otherAsks() ? `, ${otherAsks()} more ${otherAsks() === 1 ? "ask" : "asks"}` : ", nothing else asked"}
+            </span>
+          </Show>
         </dd>
       </dl>
     </div>

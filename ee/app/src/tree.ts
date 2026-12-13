@@ -79,7 +79,10 @@ export function effortMark(row: Row): Marked {
  * needs the person; else working, idle or ended as quiet ticks. */
 export function sessionMark(s: Session, waits: readonly Wait[]): Marked {
   if (s.standing === "needs_you") {
-    const wait = waits.find((w) => keyString(w.session) === keyOf(s));
+    // Its own asks, and those of the work on its repository and branch.
+    const wait = waits.find((w) =>
+      w.by === "session" ? keyString(w.session) === keyOf(s) : w.work.repository === s.place.repository && w.work.branch === s.place.branch,
+    );
     const words = wait ? KIND_WORDS[wait.kind].toLowerCase() : s.why === "permission" ? "permission" : s.why === "input" ? "answer" : "your turn";
     return { words, level: "normal" };
   }

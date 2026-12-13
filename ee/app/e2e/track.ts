@@ -35,7 +35,11 @@ export const SETTINGS = session("settings", "Settings and admin", {
   since: MS - 2 * HOUR,
   last: MS - 2 * HOUR,
   work: `/${FEARLEZZ}/pull/137`,
-  ...said("settings", "CI passed, 126 pictures wait for your look.", 2 * HOUR),
+  ...said(
+    "settings",
+    "CI passed on #137 and I checked its 126 pictures against the mockups. Merging needs your OK, since it's a new PR.",
+    2 * HOUR,
+  ),
 });
 const FLAKY = session("flaky", "Flaky host tests", { standing: "needs_you", why: "input", since: MS - 14 * MIN, work: `/${FEARLEZZ}/pull/138`, ...said("flaky", "400 of 400 green, PR 138 open.", 14 * MIN) });
 export const REDRAW = session("redraw", "Work page redraw", { standing: "working", last: MS - 3 * MIN, work: `/${FEARLEZZ}/pull/140`, ...said("redraw", "Drawing the stuck sheet in pen.", 3 * MIN) });
@@ -48,7 +52,13 @@ export const RELEASE = {
 const PICTURES = session("pictures", "Work page pictures", { standing: "needs_you", why: "input", since: MS - HOUR, work: `/${FEARLEZZ}/pull/141` });
 const DOCS = session("docs", "Docs site header", { standing: "needs_you", why: "input", since: MS - 40 * MIN, place: { repository: "seamlezz/site", branch: "feat/header", folder: "site" } });
 const BUMP = session("bump", "Nix shell bump", { standing: "needs_you", why: "input", since: MS - 8 * MIN, place: { repository: "seamlezz/nix-config", branch: "chore/shell", folder: "nix-config" } });
-const COMPARE = session("compare", "Drop old compare test", { standing: "needs_you", why: "input", since: MS - HOUR, work: `/${FEARLEZZ}/pull/139` });
+const COMPARE = session("compare", "Drop old compare test", {
+  standing: "needs_you",
+  why: "input",
+  since: MS - HOUR,
+  work: `/${FEARLEZZ}/pull/139`,
+  ...said("compare", "The old compare test duplicates the fixture test; dropping it makes the tests check read one file fewer.", HOUR),
+});
 export const HOME = session("home", "Home server apply", {
   standing: "needs_you",
   why: "input",
@@ -68,29 +78,42 @@ export const ENDED = session("shipped", "Release 0.9.1", { standing: "ended", si
 const SESSIONS = [SETTINGS, FLAKY, REDRAW, NOTIFY, WAITS, RELEASE, PICTURES, DOCS, BUMP, COMPARE, HOME, ROUTER, ENDED];
 
 let ids = 0;
-const wait = (s: Shown, kind: WaitKind, words: string, ago: number, more: Partial<Wait> = {}): Wait => ({
-  id: ++ids,
-  session: s.key,
-  n: ids,
-  kind,
-  ask: { words },
-  since: MS - ago,
-  closes: kind === "question" ? "choice" : "yes_no",
-  version: 1,
-  ...more,
-});
+const wait = (s: Shown, kind: WaitKind, words: string, ago: number, more: Partial<Wait> = {}): Wait =>
+  ({
+    id: ++ids,
+    by: "session",
+    session: s.key,
+    n: ids,
+    kind,
+    ask: { words },
+    since: MS - ago,
+    closes: kind === "question" ? "choice" : "yes_no",
+    version: 1,
+    ...more,
+  }) as Wait;
 
-export const MERGE = wait(SETTINGS, "merge", "Merge “Settings and admin”", 2 * HOUR, {
-  last_message:
-    "CI passed on the settings and admin PR (#137), and its 126 pictures are waiting for your look. I checked the main ones against the mockups myself. Merging needs your OK, since it's a new PR.",
-});
-const MERGE_FLAKY = wait(FLAKY, "merge", "Merge “Flaky host tests”", 14 * MIN, { last_message: "3 causes fixed, 400 of 400 runs green." });
-const LOOK = wait(PICTURES, "look", "84 pictures changed: 12 groups and 9 on their own.", HOUR);
-const LOOK_DOCS = wait(DOCS, "look", "Header colours changed in 6 pictures.", 40 * MIN);
-const LOOK_BUMP = wait(BUMP, "look", "Terminal prompt changed in 2 pictures.", 8 * MIN);
-const ACCEPT = wait(COMPARE, "accept", "Weaker proof: one check's tests run fewer files.", HOUR, {
-  last_message: "The old compare test duplicates the fixture test; dropping it makes the tests check read one file fewer.",
-});
+/** An ask of the pull request `pull` that session `s` works on, as the host's asks from works
+ * open it: no session asked, so no message of its own. */
+const ofWork = (s: Shown, pull: number, title: string, kind: WaitKind, words: string, ago: number): Wait => {
+  const repository = s.place.repository!;
+  return {
+    id: ++ids,
+    by: "work",
+    work: { work: `w${pull}`, repository, branch: s.place.branch!, pull, title, head: `${pull}`.padEnd(40, "a"), path: `/${repository}/pull/${pull}` },
+    kind,
+    ask: { words },
+    since: MS - ago,
+    closes: "yes_no",
+    version: 1,
+  };
+};
+
+export const MERGE = ofWork(SETTINGS, 137, "Settings and admin", "merge", "Merge “Settings and admin”", 2 * HOUR);
+const MERGE_FLAKY = ofWork(FLAKY, 138, "Flaky host tests", "merge", "Merge “Flaky host tests”", 14 * MIN);
+const LOOK = ofWork(PICTURES, 141, "Work page pictures", "look", "84 pictures changed: 12 groups and 9 on their own.", HOUR);
+const LOOK_DOCS = ofWork(DOCS, 12, "Docs site header", "look", "Header colours changed in 6 pictures.", 40 * MIN);
+const LOOK_BUMP = ofWork(BUMP, 31, "Nix shell bump", "look", "Terminal prompt changed in 2 pictures.", 8 * MIN);
+const ACCEPT = ofWork(COMPARE, 139, "Drop old compare test", "accept", "Weaker proof: one check's tests run fewer files.", HOUR);
 export const QUESTION = wait(NOTIFY, "question", "Email per ask, or one digest per hour?", 25 * MIN, {
   ask: {
     words: "Email per ask, or one digest per hour?",
@@ -217,6 +240,8 @@ export const NEEDS: Record<string, World> = {
   "full-send": world([FULL_SEND, ...WAITED]),
   permission: world([PERMISSION]),
   "one-ask": world([QUESTION]),
+  // GitHub refused the merge the person asked for; the ask is open again with its reason.
+  "merge-refused": world(WAITED.map((w) => (w.id === MERGE.id ? { ...w, refused: "the base branch requires a review from someone else" } : w))),
 };
 
 /** The board's states: plain, and with a session marked full send. */

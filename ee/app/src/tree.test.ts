@@ -67,8 +67,12 @@ describe("the board's tree", () => {
 
   test("a session that needs you is marked with what its oldest ask is for", () => {
     const b = session("b", { standing: "needs_you", why: "input" } as Partial<Shown>);
-    const merge = { id: 1, session: b.key, n: 1, kind: "merge", ask: { words: "Merge?" }, since: NOW, closes: "yes_no", version: 1 } as Wait;
+    const merge = { id: 1, by: "session", session: b.key, n: 1, kind: "merge", ask: { words: "Merge?" }, since: NOW, closes: "yes_no", version: 1 } as Wait;
     expect(sessionMark(b, [merge])).toEqual({ words: "merge", level: "normal" });
+    // A work's ask marks the session on its repository and branch.
+    const work = { repository: b.place.repository!, branch: b.place.branch!, work: "w1", pull: 1, title: "x", head: "a", path: "/p" };
+    const look = { id: 2, by: "work", work, kind: "look", ask: { words: "Look?" }, since: NOW, closes: "yes_no", version: 1 } as Wait;
+    expect(sessionMark(b, [look])).toEqual({ words: "look", level: "normal" });
     expect(sessionMark(b, [])).toEqual({ words: "answer", level: "normal" });
     expect(sessionMark(session("q", { standing: "quiet" } as Partial<Shown>), [])).toEqual({ words: "idle", level: "quiet" });
   });
