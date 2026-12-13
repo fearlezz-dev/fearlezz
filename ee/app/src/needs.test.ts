@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { columns, conflictLine, from, githubPull, heading, nextAfter, overviewMeasure, quietLine, short, walk } from "./needs";
+import { askPull, askWork, askerName, columns, conflictLine, from, githubPull, heading, nextAfter, overviewMeasure, quietLine, sessionFor, short, walk } from "./needs";
 import type { Shown } from "./space";
 import type { Tree, Wait, WaitKind } from "./track";
 
@@ -8,6 +8,7 @@ const MIN = 60_000;
 
 const wait = (id: number, kind: WaitKind, since: number, session = "s"): Wait => ({
   id,
+  by: "session",
   session: { agent: "claude_code", id: session },
   n: id,
   kind,
@@ -58,7 +59,7 @@ describe("the overview", () => {
       ],
     };
     const waits = [wait(1, "question", NOW - 2 * 60 * MIN, "a"), wait(2, "merge", NOW - MIN, "b")];
-    expect(overviewMeasure(waits, tree, NOW)).toBe("oldest waits 2h · from 2 agents in 1 effort");
+    expect(overviewMeasure(waits, { tree, sessions: [] }, NOW)).toBe("oldest waits 2h · from 2 agents in 1 effort");
   });
 
   test("with nothing open says what is running and when the last ask was answered", () => {
@@ -103,6 +104,28 @@ describe("the focus", () => {
     expect(conflictLine(answered("host", "full_send"), "Tag now?")).toBe("“Tag now?” was answered first by full send, so yours was not sent.");
     expect(conflictLine({ ...wait(1, "question", NOW), closed: { how: "moved_on", at: NOW } }, "Tag now?")).toBe("“Tag now?” closed before your answer: the agent moved on in Claude Code.");
     expect(conflictLine(wait(1, "question", NOW), "Tag now?")).toBe("“Tag now?” changed while you looked; here it is as it is now.");
+  });
+
+  test("a work's ask finds the agent on its branch, its pull request and its page", () => {
+    const ask = {
+      id: 9,
+      by: "work",
+      work: { work: "w1", repository: "owner/fearlezz", branch: "feat/x", pull: 137, title: "Settings", head: "a".repeat(40), path: "/owner/fearlezz/pull/137" },
+      kind: "merge",
+      ask: { words: "Merge “Settings”" },
+      since: NOW - 14 * MIN,
+      closes: "yes_no",
+      version: 1,
+    } as Wait;
+    const on = session("s");
+    expect(sessionFor({ sessions: [session("t", { place: { repository: "owner/fearlezz", branch: "main" } }), on] }, ask)).toBe(on);
+    expect(sessionFor({ sessions: [] }, ask)).toBeUndefined();
+    expect(askPull(ask, undefined)).toBe("https://github.com/owner/fearlezz/pull/137");
+    expect(askWork(ask, undefined)).toBe("/owner/fearlezz/pull/137");
+    // With no agent on its branch, the pull request names it.
+    expect(askerName(ask, undefined)).toBe("Settings");
+    expect(from(ask, undefined, NOW)).toBe("fearlezz · pull 137 · 14m");
+    expect(conflictLine({ ...ask, closed: { how: "settled", at: NOW } }, "Merge?")).toBe("“Merge?” closed before your answer: its work no longer asks it.");
   });
 
   test("a work with a pull request leads to it on GitHub", () => {

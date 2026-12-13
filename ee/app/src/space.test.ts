@@ -19,6 +19,7 @@ const session = (id: string, more: Partial<Shown> & Pick<Shown, "standing">): Sh
 
 const wait = (id: number, session: string, since: number): Wait => ({
   id,
+  by: "session",
   session: { agent: "claude_code", id: session },
   n: id,
   kind: "question",

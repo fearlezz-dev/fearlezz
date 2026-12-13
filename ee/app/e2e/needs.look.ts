@@ -71,14 +71,40 @@ test("needs: the overview with nothing open says what runs and when you last ans
 test("needs: a merge, decided first, with the agent's last message and the context", async ({ page }) => {
   await show(page, "/", NEEDS.asks!);
   await focus(page, MERGE.id);
+  // A work asks, so the message is what the agent on its branch said last.
   await expect(page.locator("[data-message]")).toContainText("Merging needs your OK, since it's a new PR.");
   await expect(page.locator("[data-context]")).toContainText("Host redesign › UX overhaul › u7 settings and admin");
   await expect(page.locator("[data-context]")).toContainText("came from s5 waits and inbox");
-  await expect(page.locator("[data-merge]")).toHaveAttribute("href", "https://github.com/seamlezz/fearlezz/pull/137");
+  await expect(page.locator("[data-context]")).toContainText("pull 137");
   await stills(page, "needs/focus-merge");
   await page.keyboard.press(" ");
   await expect(page.locator(".ny-happened table")).toContainText("Fixed the 4 notes on pictures.");
   await stills(page, "needs/focus-merge-happened");
+});
+
+test("needs: Merge asks the host to squash merge the asked head, a yes to the ask, and moves on", async ({ page }) => {
+  await show(page, "/", NEEDS.asks!);
+  await focus(page, MERGE.id);
+  let opened = 0;
+  page.on("popup", () => {
+    opened += 1;
+  });
+  const sent = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/waits/${MERGE.id}/answer`));
+  await page.locator("[data-merge]").click();
+  const body = (await sent).postDataJSON();
+  expect(body).toMatchObject({ answer: "yes", version: 1 });
+  expect(body.key).toMatch(new RegExp(`^${MERGE.id}-1-`));
+  // The host merges; nothing opens GitHub, and the focus moves to the next ask.
+  await expect(page.locator(`[data-wait="${MERGE.id}"]`)).toHaveCount(0);
+  expect(opened).toBe(0);
+});
+
+test("needs: a merge GitHub refused says why, and can be asked again", async ({ page }) => {
+  await show(page, "/", NEEDS["merge-refused"]!);
+  await focus(page, MERGE.id);
+  await expect(page.locator("[data-refused]")).toHaveText("GitHub refused it: the base branch requires a review from someone else");
+  await expect(page.locator("[data-merge]")).toBeEnabled();
+  await stills(page, "needs/focus-merge-refused");
 });
 
 test("needs: a question, its own options with keys and the recommended one marked", async ({ page }) => {

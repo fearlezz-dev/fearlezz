@@ -8,7 +8,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createResource, cre
 import { type Detail, type Read, type Worked, eventRevisions, picturesLine, readDetail, readTree, runFacts, runMark, workOf } from "./effort";
 import { fileUrl } from "./grant";
 import { type Status, connect } from "./live";
-import { githubPull, isFullSend, pullOf, sessionName, short } from "./needs";
+import { askedBy, githubPull, isFullSend, pullOf, sessionFor, sessionName, short } from "./needs";
 import { Card } from "./parts/Card";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
@@ -186,7 +186,13 @@ function Head(props: { detail: Detail; board: Board | undefined; now: number }) 
   const row = () => props.detail.row;
   const needs = () => {
     const keys = new Set(sessionsOf({ kind: "effort", key: "", row: row() }).map(keyOf));
-    return (props.board?.waits ?? []).filter((w) => keys.has(keyString(w.session))).length;
+    const board = props.board;
+    if (!board) return 0;
+    // A work's ask counts for the session on its branch.
+    return board.waits.filter((w) => {
+      const s = sessionFor(board, w);
+      return keys.has(s ? keyOf(s) : (w.by === "session" ? keyString(w.session) : ""));
+    }).length;
   };
   const parent = () => {
     const id = row().effort.parent;
@@ -288,7 +294,7 @@ function Picked(props: { part: Part; board: Board | undefined; detail: Detail | 
     if (props.part.kind === "effort") return all;
     const key = keyOf(props.part.session);
     return all.filter((e) => {
-      const session = e.what === "attached" ? e.attachment.session : e.what === "reported" ? e.report.session : e.what === "waited" ? e.wait.session : undefined;
+      const session = e.what === "attached" ? e.attachment.session : e.what === "reported" ? e.report.session : e.what === "waited" ? askedBy(e.wait) : undefined;
       return session && keyString(session) === key;
     });
   };
