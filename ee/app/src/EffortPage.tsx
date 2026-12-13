@@ -5,7 +5,8 @@
 // connection: the effort is read again whenever the tree or a wait changes.
 
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup } from "solid-js";
-import { type Read, eventRevisions, readDetail, readTree } from "./effort";
+import { type Detail, type Read, type Worked, eventRevisions, picturesLine, readDetail, readTree, runFacts, workOf } from "./effort";
+import { fileUrl } from "./grant";
 import { type Status, connect } from "./live";
 import { githubPull, isFullSend, pullOf, sessionName, short } from "./needs";
 import { Card } from "./parts/Card";
@@ -18,7 +19,8 @@ import { box } from "./draw/pencil";
 import { Frame } from "./shell/Frame";
 import { Sidebar } from "./shell/Sidebar";
 import { type Board, BoardFeed, type Shown, agentName, keyOf, keyString } from "./space";
-import type { Detail, Event, Row } from "./track";
+import { homeOnce } from "./shell/Palette";
+import type { Event, Row } from "./track";
 import { type Marked, effortMark, effortWord, linkLines, sessionMark, titlesOf } from "./tree";
 import "./effort.css";
 
@@ -245,12 +247,41 @@ function PartLine(props: { part: Part; board: Board | undefined; links: string[]
   );
 }
 
+/** How a run stands, as a mark: passed is good news, failed needs a person, the rest is quiet. */
+const runMark = (state: NonNullable<Worked["run"]>["state"]): Marked =>
+  state === "passed" ? { level: "normal", tone: "ok", words: "passed" } : state === "failed" ? { level: "normal", words: "failed" } : { level: "quiet", words: state };
+
+/** Why a part shows no proof: no agent, a session the host knows no work of, or none of its
+ * repository and branch. */
+function noWork(session: Shown | undefined): string {
+  if (!session) return "No agent attached.";
+  if (!session.place.repository || !session.place.branch) return "Its session names no repository and branch, so the host holds no proof of it.";
+  return "No proof on the host yet: no run of its branch has reached it.";
+}
+
+/** A pull request the session's work names when the host joined no work: a link to it on
+ * GitHub, or a quiet line. */
+function PullOf(props: { session: Shown | undefined }) {
+  const pull = () => pullOf(props.session);
+  return (
+    <Show when={githubPull(props.session)} fallback={<span class="ef-soft">No pull request yet.</span>}>
+      {(url) => (
+        <a class="ef-link-out" href={url()} target="_blank" rel="noopener noreferrer">
+          {pull()!.repository} pull {pull()!.number}
+        </a>
+      )}
+    </Show>
+  );
+}
+
 /** The part picked: its pull request, proof, agent, latest status and what happened. */
 function Picked(props: { part: Part; board: Board | undefined; detail: Detail | undefined; now: number }) {
   const sessions = () => sessionsOf(props.part).map((s) => props.board?.sessions.find((b) => keyOf(b) === keyOf(s)) ?? s);
   const lead = () => sessions()[0];
   const title = () => (props.part.kind === "effort" ? props.part.row.effort.title : sessionName(props.part.session, props.part.session.key));
+  const work = (): Worked | undefined => workOf(props.detail?.works, lead());
   const pull = () => pullOf(lead());
+  const [home] = createResource(homeOnce);
   const word = () =>
     sessions()
       .flatMap((s) => (s.word ? [s.word] : []))
@@ -269,26 +300,60 @@ function Picked(props: { part: Part; board: Board | undefined; detail: Detail | 
       <div class="ef-sheet">
         <h2 class="ef-strip">
           {title()}
-          <span>{[pull() ? `pull ${pull()!.number}` : undefined, lead() ? agentName(lead()!.key.agent) : undefined].filter(Boolean).join(" · ")}</span>
+          <span>{[work()?.pull ? `pull ${work()!.pull!.number}` : pull() ? `pull ${pull()!.number}` : undefined, lead() ? agentName(lead()!.key.agent) : undefined].filter(Boolean).join(" · ")}</span>
         </h2>
         <dl class="ef-rows">
           <dt>Pull</dt>
           <dd>
-            <Show when={githubPull(lead())} fallback={<span class="ef-soft">No pull request yet.</span>}>
-              {(url) => (
-                <a class="ef-link-out" href={url()} target="_blank" rel="noopener noreferrer">
-                  {pull()!.repository} pull {pull()!.number}
-                </a>
+            <Show when={work()?.pull} fallback={<PullOf session={lead()} />}>
+              {(p) => (
+                <span class="ef-facts">
+                  <Mark level="quiet">{p().open ? "open" : "closed"}</Mark>
+                  <Show when={p().url} fallback={<span>{p().title ?? `Pull request ${p().number}`}</span>}>
+                    {(url) => (
+                      <a class="ef-link-out" href={url()} target="_blank" rel="noopener noreferrer">
+                        {p().title ?? `Pull request ${p().number}`}
+                      </a>
+                    )}
+                  </Show>
+                  <span class="ef-soft">#{p().number}</span>
+                </span>
               )}
             </Show>
           </dd>
           <dt>Proof</dt>
-          <dd>
-            <Show when={lead()?.work} fallback={<span class="ef-soft">The host holds no proof of its work yet.</span>}>
-              {(work) => (
-                <a class="ef-link-out" href={work()}>
-                  Its proof and pictures
-                </a>
+          <dd data-proof>
+            <Show when={work()} fallback={<span class="ef-soft">{noWork(lead())}</span>}>
+              {(w) => (
+                <Show when={w().run} fallback={<span class="ef-soft">Its work is on the host, with no run yet.</span>}>
+                  {(run) => (
+                    <span class="ef-facts">
+                      <MarkOf mark={runMark(run().state)} />
+                      <a class="ef-link-out" href={w().page}>
+                        {runFacts(w())}
+                      </a>
+                    </span>
+                  )}
+                </Show>
+              )}
+            </Show>
+          </dd>
+          <dt>Pictures</dt>
+          <dd data-pictures>
+            <Show when={work()} fallback={<span class="ef-soft">{noWork(lead())}</span>}>
+              {(w) => (
+                <Show when={w().pictures} fallback={<span class="ef-soft">{w().run ? "Its newest run took no pictures." : "No run, so no pictures yet."}</span>}>
+                  {(pics) => (
+                    <span class="ef-pictures">
+                      <Show when={pics().files && pics().thumbs.length}>
+                        <a class="ef-thumbs" href={w().page} aria-label="Its pictures">
+                          <For each={pics().thumbs}>{(path) => <img src={fileUrl(pics().files!, path)} alt="" loading="lazy" decoding="async" />}</For>
+                        </a>
+                      </Show>
+                      <span class="ef-soft">{picturesLine(pics(), home()?.login, props.now)}</span>
+                    </span>
+                  )}
+                </Show>
               )}
             </Show>
           </dd>

@@ -6,7 +6,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { NOW, serve, settled, show } from "./host";
-import { ENDED, NOTIFY, REDRAW, ROUTER, TRACK_BOARD } from "./track";
+import { ENDED, NOTIFY, REDRAW, ROUTER, TRACK_BOARD, TRACK_EFFORT } from "./track";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -17,6 +17,22 @@ async function stills(page: Page, screen: string) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await expect(page).toHaveScreenshot([...screen.split("/"), `${theme}.png`]);
   }
+}
+
+/** Opens effort `id`'s page; its pictures load only once a part with a work is picked. */
+async function effort(page: Page, id: number) {
+  await serve(page, TRACK_EFFORT);
+  await page.goto(`/-/efforts/${id}`);
+  await settled(page, false);
+}
+
+/** Waits until every thumbnail the picked part shows has loaded: they load lazily, so on a
+ * phone only once scrolled to, as a person would; then the page goes back to its top. */
+async function thumbs(page: Page) {
+  await page.locator("[data-pictures]").scrollIntoViewIfNeeded();
+  await expect(page.locator("[data-pictures] img").first()).toBeVisible();
+  await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("[data-pictures] img")].every((i) => i.complete && i.naturalWidth > 0));
+  await page.evaluate(() => document.querySelectorAll(".bp-shell-content, .bp-side").forEach((e) => e.scrollTo(0, 0)));
 }
 
 /** Makes the row of `session` current, by keys. */
@@ -106,24 +122,57 @@ test("board: Enter on an effort opens its page", async ({ page }) => {
 });
 
 test("effort: its parts on the left with their links, the part picked on the right", async ({ page }) => {
-  await show(page, "/-/efforts/2", TRACK_BOARD.tree!);
+  await effort(page, 2);
   await expect(page.locator("[data-headline]")).toHaveText("UX overhaul");
   await expect(page.locator("[data-part='e8']")).toContainText("waits on s5 waits and inbox");
+  // A part with no agent says so where its proof and pictures would be.
+  await expect(page.locator("[data-picked='e7'] [data-proof]")).toHaveText("No agent attached.");
   await page.keyboard.press("j");
-  await expect(page.locator("[data-picked='e5']")).toContainText("seamlezz/fearlezz pull 137");
-  await expect(page.locator("[data-picked='e5'] table")).toContainText("Fixed the 4 notes on pictures.");
+  const picked = page.locator("[data-picked='e5']");
+  await expect(picked).toContainText("Settings and the repository's admin section");
+  await expect(picked.locator("[data-proof]")).toHaveText("passed6 checks · 18m · 1 round");
+  await expect(picked.locator("[data-pictures]")).toContainText("126, not looked at yet");
+  await expect(picked.locator("table")).toContainText("Fixed the 4 notes on pictures.");
+  await thumbs(page);
   await stills(page, "effort/part");
 });
 
+test("effort: a part whose session has no work on the host says so in a quiet line", async ({ page }) => {
+  await effort(page, 2);
+  await page.locator(`[data-part='sclaude_code/${NOTIFY.key.id}']`).click();
+  const picked = page.locator("[data-picked]");
+  await expect(picked.locator("[data-proof]")).toHaveText("No proof on the host yet: no run of its branch has reached it.");
+  await expect(picked.locator("[data-pictures]")).toHaveText("No proof on the host yet: no run of its branch has reached it.");
+  await expect(picked.locator("a[href]")).toHaveCount(0);
+});
+
 test("effort: a session attached to the effort is a part of its own", async ({ page }) => {
-  await show(page, "/-/efforts/2", TRACK_BOARD["full-send"]!);
+  await effort(page, 2);
   await page.locator(`[data-part='sclaude_code/${REDRAW.key.id}']`).click();
   await expect(page.locator("[data-picked]")).toContainText("Drawing the stuck sheet in pen.");
   await expect(page.locator("[data-picked]")).toContainText("full send");
+  await expect(page.locator("[data-picked] [data-proof]")).toHaveText("passed4 checks · 12m · 2 rounds");
+  await expect(page.locator("[data-picked] [data-pictures]")).toContainText("12, looked by you 1h ago");
+  await thumbs(page);
   await stills(page, "effort/session");
 });
 
 test("effort: one that is not in the space says so", async ({ page }) => {
   await show(page, "/-/efforts/99", TRACK_BOARD.tree!);
   await expect(page.getByText("This effort is not here")).toBeVisible();
+});
+
+test("board: the last row, current with its status open, is whole above the keys", async ({ page }) => {
+  await show(page, "/board", TRACK_BOARD.tree!);
+  await page.keyboard.press("End");
+  await page.keyboard.press("s");
+  const node = page.locator(".b-node").last();
+  await expect(node.locator("[data-status]")).toBeVisible();
+  await page.waitForFunction(() => {
+    const side = document.querySelector(".bp-side")!.getBoundingClientRect();
+    const node = [...document.querySelectorAll(".b-node")].at(-1)!.getBoundingClientRect();
+    const keys = document.querySelector(".bp-shell-keys")!.getBoundingClientRect();
+    // A phone shows no keys.
+    return node.top >= side.top && node.bottom <= side.bottom && (keys.height === 0 || side.bottom <= keys.top);
+  });
 });

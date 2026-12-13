@@ -3,9 +3,11 @@
 // they are attached to and what happened in them. Times are milliseconds, as the track model
 // keeps them; every world shares the same clock (`NOW`).
 
+import type { Detail, Worked } from "../src/effort";
 import type { Shown } from "../src/space";
-import type { Detail, Event, Row, Tree, Wait, WaitKind } from "../src/track";
+import type { Event, Row, Tree, Wait, WaitKind } from "../src/track";
 import { NOW, type World } from "./host";
+import { SVG, screen } from "./screens";
 import { HOME_STATES } from "./states";
 
 const MS = NOW * 1000;
@@ -142,15 +144,46 @@ const U7_EVENTS: Event[] = [
   event(5 * HOUR, { what: "attached", attachment: { session: SETTINGS.key, effort: 5, by: "told", at: MS - 5 * HOUR } }),
 ];
 
-const detail = (r: Row, links: Detail["links"], events: Event[]): Detail => ({ now: MS, row: r, links, events });
+const detail = (r: Row, links: Detail["links"], events: Event[], works: Worked[] = []): Detail => ({ now: MS, row: r, links, events, works });
+
+/** The pictures the works' thumbnails show, served under `/files/`. */
+const THUMBS = ["Work page", "Stuck sheet", "Pictures panel", "Review"];
+const THUMB_FILES: NonNullable<World["files"]> = Object.fromEntries(
+  THUMBS.map((title, i) => [`looks/pages/${i}.svg`, { type: SVG, body: screen({ accent: ["#4f46e5", "#be185d", "#0f766e", "#b45309"][i]!, rows: [title, "Checks", "Pictures"] }) }]),
+);
+
+/** A work the host joined to a session: its pull request open, its newest run and pictures. */
+const worked = (s: Shown, pull: number, title: string, run: Worked["run"], runs: number, pictures: Worked["pictures"]): Worked => ({
+  repository: s.place.repository!,
+  branch: s.place.branch!,
+  page: `/${FEARLEZZ}/pull/${pull}`,
+  pull: { number: pull, title, url: `https://github.com/${FEARLEZZ}/pull/${pull}`, open: true },
+  run,
+  runs,
+  pictures,
+});
+const REDRAW_WORK = worked(REDRAW, 140, "The work page, redrawn in pen", { state: "passed", checks: 4, failed: 0, at: MS - 40 * MIN, took: 12 * MIN }, 2, {
+  count: 12,
+  files: "/files/",
+  thumbs: THUMBS.map((_, i) => `looks/pages/${i}.svg`),
+  // The signed in person of the fixtures' home.
+  looked: { by: "mara", at: MS - HOUR },
+});
+const FLAKY_WORK = worked(FLAKY, 138, "Host tests that hold under load", { state: "failed", checks: 5, failed: 1, at: MS - 20 * MIN, took: 9 * MIN }, 3, null);
+const SETTINGS_WORK = worked(SETTINGS, 137, "Settings and the repository's admin section", { state: "passed", checks: 6, failed: 0, at: MS - 3 * HOUR, took: 18 * MIN }, 1, {
+  count: 126,
+  files: "/files/",
+  thumbs: THUMBS.slice(0, 3).map((_, i) => `looks/pages/${i}.svg`),
+  looked: null,
+});
 
 export const EFFORTS: Record<number, Detail> = {
   2: detail(UX, [{ from: 2, link: "part_of", to: 1, by: "person", at: MS - 9 * 24 * HOUR }], [
     event(3 * MIN, { what: "reported", report: { session: REDRAW.key, words: "Drawing the stuck sheet in pen.", at: MS - 3 * MIN } }),
     event(14 * MIN, { what: "reported", report: { session: FLAKY.key, words: "400 of 400 green, PR 138 open.", at: MS - 14 * MIN } }),
     event(25 * MIN, { what: "waited", wait: QUESTION }),
-  ]),
-  5: detail(U7, [{ from: 5, link: "came_from", to: 3, by: "told", at: MS - 5 * HOUR }], U7_EVENTS),
+  ], [REDRAW_WORK, FLAKY_WORK]),
+  5: detail(U7, [{ from: 5, link: "came_from", to: 3, by: "told", at: MS - 5 * HOUR }], U7_EVENTS, [SETTINGS_WORK]),
   7: detail(LANDED, [], []),
   8: detail(U9, [{ from: 8, link: "waits_on", to: 3, by: "person", at: MS - 2 * 24 * HOUR }], []),
   4: detail(NIX, [], [event(HOUR, { what: "waited", wait: BY_HAND })]),
@@ -191,3 +224,7 @@ export const TRACK_BOARD: Record<string, World> = {
   tree: world(WAITED),
   "full-send": world(WAITED, [REDRAW.key]),
 };
+
+/** The effort page's world: the board's, with a session marked full send and the files its
+ * works' thumbnails show. */
+export const TRACK_EFFORT: World = { ...world(WAITED, [REDRAW.key]), files: THUMB_FILES };

@@ -532,6 +532,21 @@ pub(crate) fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
         "window.seen.some((m) => m.kind === 'full_send' && !m.full_send.some((k) => k.id === 'live-3'))",
     );
 
+    // The person answers an ask on the host, so a board opened later can say when.
+    sent(
+        &token,
+        &[signal("live-4", 1, now_ms(), asked("permission"))],
+    );
+    let of_4 = "window.seen.flatMap((m) => m.kind === 'waits' ? m.waits : []).find((w) => w.session.id === 'live-4')";
+    browser.wait_for(&format!("!!{of_4}"));
+    let id = browser.eval(&format!("{of_4}.id"));
+    let answered = say(
+        &cookie,
+        &format!("/api/track/v1/waits/{id}/answer"),
+        &json!({"answer": "yes", "version": 1, "key": "live-4-yes"}),
+    );
+    assert_eq!(answered.status, 200, "{}", answered.text());
+
     // A board opened now names the marks and when an ask was last answered.
     say(
         &cookie,
@@ -552,7 +567,7 @@ pub(crate) fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
     assert_eq!(
         browser.eval("typeof window.again[0].answered"),
         json!("number"),
-        "and when an ask was last answered, since live-3's closed"
+        "and when an ask was last answered, since live-4's was"
     );
 
     // Logged out, the board closes at the next change.
@@ -585,5 +600,121 @@ pub(crate) fn an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page() 
     assert!(
         repositories.text().contains(r#""kind":"home""#),
         "the list of works and repositories is in the page, as the home page had it"
+    );
+}
+
+pub(crate) fn an_effort_names_the_works_its_sessions_are_on_with_their_proof_and_pictures() {
+    let job = Job::pull("owner/space-mine", 61, "space/effort-work");
+    let (look, files) = one_still(b"effort work before", b"effort work after");
+    let run = proven(&job, &look, &files, &json!({}));
+    Job::push("owner/space-theirs", "space/effort-hidden").open(&["tests"]);
+    world().worker.sql(&format!(
+        "INSERT INTO verdicts (work, check_id, picture, key, login, at, run, head) \
+         SELECT work, 'screens', 'card/light.png', 'k', 'tracker', 1800000000, id, head FROM runs WHERE id = '{run}'"
+    ));
+    let at = now_ms() - MINUTE;
+    let place = |repository: &str, branch: &str| json!({"kind": "started", "place": {"repository": repository, "branch": branch, "folder": "space"}});
+    let token = cli_token("tracker");
+    sent(
+        &token,
+        &[
+            signal(
+                "effort-mine",
+                1,
+                at,
+                place("owner/space-mine", "space/effort-work"),
+            ),
+            signal(
+                "effort-theirs",
+                1,
+                at,
+                place("owner/space-theirs", "space/effort-hidden"),
+            ),
+            signal(
+                "effort-none",
+                1,
+                at,
+                place("owner/space-mine", "space/no-work"),
+            ),
+        ],
+    );
+    let cookie = sign_in("tracker-code", "/");
+    let made = say(
+        &cookie,
+        "/api/track/v1/efforts",
+        &json!({"title": "Effort with works"}),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let id = made.json()["id"].clone();
+    for session in ["effort-mine", "effort-theirs", "effort-none"] {
+        let attached = say(
+            &cookie,
+            "/api/track/v1/attachments",
+            &json!({"session": {"agent": "claude_code", "id": session}, "effort": id}),
+        );
+        assert_eq!(attached.status, 200, "{}", attached.text());
+    }
+
+    let answer = get(
+        &format!("/api/track/v1/efforts/{id}"),
+        &[("Cookie", &cookie)],
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let read = answer.json();
+    assert_eq!(
+        read["row"]["effort"]["title"], "Effort with works",
+        "the effort itself as before: {read:#}"
+    );
+    let works = read["works"].as_array().expect("its works");
+    assert_eq!(
+        works.len(),
+        1,
+        "only a work the person may read, and only where the host holds one: {read:#}"
+    );
+    let work = &works[0];
+    assert_eq!(work["branch"], "space/effort-work", "{work:#}");
+    assert_eq!(
+        work["page"], "/owner/space-mine/pull/61",
+        "its page on the host"
+    );
+    assert_eq!(work["pull"]["number"], 61, "{work:#}");
+    assert_eq!(
+        work["pull"]["title"], "Pull request 61",
+        "the pull request's title"
+    );
+    assert_eq!(work["pull"]["open"], true, "an open pull request");
+    assert_eq!(
+        work["run"]["state"], "passed",
+        "its newest run passed: {work:#}"
+    );
+    assert_eq!(work["run"]["checks"], 1, "with its one check");
+    assert!(
+        work["run"]["took"].is_i64(),
+        "a done run says how long it took"
+    );
+    assert_eq!(work["runs"], 1, "one run so far");
+    let pictures = &work["pictures"];
+    assert_eq!(pictures["count"], 1, "its one still: {pictures:#}");
+    assert_eq!(
+        pictures["thumbs"],
+        json!(["looks/screens/after/card/light.png"]),
+        "shown small by its after"
+    );
+    assert!(
+        pictures["files"].as_str().is_some_and(|f| f.ends_with('/')),
+        "under a grant to the run's files"
+    );
+    assert_eq!(
+        pictures["looked"],
+        json!({"by": "tracker", "at": 1_800_000_000_000_i64}),
+        "the newest look a person gave"
+    );
+
+    let missing = get("/api/track/v1/efforts/999999", &[("Cookie", &cookie)]);
+    assert_eq!(
+        missing.status,
+        404,
+        "an effort the space lacks is still not found: {}",
+        missing.text()
     );
 }

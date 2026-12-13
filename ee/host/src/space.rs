@@ -26,6 +26,7 @@
 //! it: whose space a work's asks go to.
 
 mod store;
+mod worked;
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -267,12 +268,30 @@ pub(crate) fn id(text: &str) -> Result<u64, Refusal> {
     text.parse::<u64>().ok().ok_or_else(crate::not_found)
 }
 
-/// `GET /api/track/v1/efforts/<id>`: one effort in full (`fearlezz_track::Detail`); `404`
-/// for one the space does not have.
+/// `GET /api/track/v1/efforts/<id>`: one effort in full (`fearlezz_track::Detail`) with the
+/// works its sessions are on that the person may read (`works`); `404` for one the space does
+/// not have.
 pub(crate) async fn effort(req: &Request, env: &Env, config: &Config, id: &str) -> Answer {
+    #[derive(Serialize)]
+    struct Full {
+        #[serde(flatten)]
+        detail: Detail,
+        works: Vec<worked::Worked>,
+    }
     let person = signed_in(req, env).await?;
     let path = format!("/effort?id={}", self::id(id)?);
-    forward(env, config, &person, Method::Get, &path, None).await
+    let (status, text) = asked(env, config, &person, Method::Get, &path, None).await?;
+    if status != 200 {
+        return answered(status, text);
+    }
+    let detail: Detail = serde_json::from_str(&text)
+        .map_err(|e| worker::Error::RustError(format!("the space's effort: {e}")))?;
+    let works = worked::works(env, config, &person, &detail).await?;
+    answered(
+        200,
+        serde_json::to_string(&Full { detail, works })
+            .map_err(|e| worker::Error::RustError(e.to_string()))?,
+    )
 }
 
 /// `POST /api/track/v1/waits/<id>/answer`, `POST /api/track/v1/status`, `POST /api/track/v1/efforts`,
@@ -308,6 +327,29 @@ pub(crate) async fn forward(
     path: &str,
     body: Option<String>,
 ) -> Answer {
+    let (status, text) = asked(env, config, person, method, path, body).await?;
+    answered(status, text)
+}
+
+/// `text` as JSON with `status`, never kept by a cache.
+fn answered(status: u16, text: String) -> Answer {
+    let headers = Headers::new();
+    headers.set("Content-Type", "application/json")?;
+    headers.set("Cache-Control", "no-store")?;
+    Ok(Response::ok(text)?
+        .with_status(status)
+        .with_headers(headers))
+}
+
+/// Hands `person`'s call to their space: what it answers, its status and its body.
+async fn asked(
+    env: &Env,
+    config: &Config,
+    person: &Person,
+    method: Method,
+    path: &str,
+    body: Option<String>,
+) -> Result<(u16, String), Refusal> {
     let id = person.id(env, config).await?;
     let mut init = RequestInit::new();
     let headers = Headers::new();
@@ -318,13 +360,7 @@ pub(crate) async fn forward(
     }
     let mut answer = fetch(env, id, &format!("https://space{path}"), &init).await?;
     let status = answer.status_code();
-    let text = answer.text().await?;
-    let headers = Headers::new();
-    headers.set("Content-Type", "application/json")?;
-    headers.set("Cache-Control", "no-store")?;
-    Ok(Response::ok(text)?
-        .with_status(status)
-        .with_headers(headers))
+    Ok((status, answer.text().await?))
 }
 
 /// The header the worker names the person's login in, for the space to record who answered.
@@ -1341,16 +1377,27 @@ impl DurableObject for SpaceRoom {
                 let Some(person) = session::find(&self.env, &browser).await? else {
                     return Response::error(SIGN_IN, 401);
                 };
+                // The links are read first: the room serves other requests while it awaits, and
+                // a board must be told its snapshot before any change. So the sessions are read
+                // again after, and the links read once more if a signal changed them meanwhile;
+                // from that read on nothing awaits until the board is accepted and told.
+                let now = now_ms();
+                let config = Config::from(&self.env)?;
+                let mut sessions = Self::read(&store, now)?;
+                let shown = loop {
+                    let shown = shown(&self.env, &config, &person, sessions.clone())
+                        .await
+                        .map_err(|r| worker::Error::RustError(format!("{r:?}")))?;
+                    let again = Self::read(&store, now)?;
+                    if again == sessions {
+                        break shown;
+                    }
+                    sessions = again;
+                };
                 let pair = WebSocketPair::new()?;
                 self.state.accept_web_socket(&pair.server);
                 pair.server
                     .serialize_attachment(Held::Board { session: browser })?;
-                let now = now_ms();
-                let sessions = Self::read(&store, now)?;
-                let config = Config::from(&self.env)?;
-                let shown = shown(&self.env, &config, &person, sessions.clone())
-                    .await
-                    .map_err(|r| worker::Error::RustError(format!("{r:?}")))?;
                 pair.server
                     .send_with_str(serde_json::to_string(&Live::Board {
                         now,

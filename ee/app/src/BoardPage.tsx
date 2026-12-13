@@ -5,7 +5,7 @@
 // word, ended, or what it reported itself. F on a session marked full send asks to turn the
 // mark off. Enter opens an effort's page. The tree is the sidebar, which j and k move through.
 
-import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { post } from "./api";
 import { readTree } from "./effort";
 import { type Status, connect } from "./live";
@@ -251,8 +251,21 @@ function TreeLine(props: {
 }) {
   const r = () => props.row;
   const pad = () => ({ "--depth": String(r().depth) });
+  // What opens under the current row (its status, or the full send prompt) is part of it, so
+  // the row with it stays in view, the last row of the tree too. The sidebar keeps the row
+  // itself in view as it moves; this only follows what opens, once it is drawn.
+  let node!: HTMLLIElement;
+  createEffect(
+    on(
+      [() => props.status, () => props.ending, () => props.endError],
+      () => {
+        if (props.current) requestAnimationFrame(() => props.current && node.scrollIntoView({ block: "nearest" }));
+      },
+      { defer: true },
+    ),
+  );
   return (
-    <li class="b-node" data-row={r().key} data-kind={r().kind}>
+    <li class="b-node" ref={node} data-row={r().key} data-kind={r().kind}>
       <div
         class="b-line"
         classList={{ "b-faded": r().kind === "session" && (r() as { session: Shown }).session.standing === "ended" }}
