@@ -138,8 +138,24 @@ async fn send(
         TOKENS.with(|tokens| tokens.borrow_mut().retain(|_, (token, _)| token != auth));
     }
     let etag = response.headers().get("ETag").ok().flatten();
-    let text = response.text().await.unwrap_or_default();
-    let body = serde_json::from_str(&text).unwrap_or(Value::Null);
+    // An answer whose body never came whole (the budget ran out after its status) says
+    // nothing: it is an error the caller tries again or reports, never an empty answer it
+    // would read as a no.
+    let text = response.text().await.map_err(|error| {
+        worker::Error::RustError(format!(
+            "GitHub's answer {status} did not arrive whole: {error}"
+        ))
+    })?;
+    let body = match serde_json::from_str(&text) {
+        Ok(body) => body,
+        Err(error) if (200..300).contains(&status) && !text.trim().is_empty() => {
+            return Err(worker::Error::RustError(format!(
+                "GitHub's answer {status} is no JSON: {error}"
+            )));
+        }
+        // A failure's body may be a page rather than JSON; its status says what it is.
+        Err(_) => Value::Null,
+    };
     Ok(Reply {
         status,
         body,

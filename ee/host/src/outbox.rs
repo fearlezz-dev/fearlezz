@@ -274,14 +274,7 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
     let token = match github::installation_token(&config, &repository).await {
         Ok(Some(token)) => Some(token),
         Ok(None) => None,
-        Err(error) => {
-            // GitHub did not hand out a token: every record waits as a failed write does.
-            for row in &due {
-                let failed = github::Unwritten::from(worker::Error::RustError(error.to_string()));
-                next = min(next, failed_write(&db, row, &failed).await?);
-            }
-            return Ok(next);
-        }
+        Err(error) => return no_token(&db, &due, &repository, work, &error, next).await,
     };
     for row in &due {
         let Some(token) = &token else {
@@ -466,6 +459,27 @@ async fn confirm(db: &D1Database, row: &Row, id: u64) -> worker::Result<()> {
     .run()
     .await?;
     Ok(())
+}
+
+/// GitHub did not hand out an installation token for `repository`: said in the log, and every
+/// record due waits as a failed write does. Answers when the alarm is next needed.
+async fn no_token(
+    db: &D1Database,
+    due: &[Row],
+    repository: &str,
+    work: &str,
+    error: &worker::Error,
+    mut next: Option<f64>,
+) -> worker::Result<Option<f64>> {
+    worker::console_error!(
+        "no installation token for {repository}, so what work {work} owes GitHub waits: {error}; \
+         it is tried again"
+    );
+    for row in due {
+        let failed = github::Unwritten::from(worker::Error::RustError(error.to_string()));
+        next = min(next, failed_write(db, row, &failed).await?);
+    }
+    Ok(next)
 }
 
 /// A write failed in a way that may pass: tried again after the wait GitHub asked for, else five

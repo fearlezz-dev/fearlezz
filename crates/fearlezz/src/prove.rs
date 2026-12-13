@@ -147,6 +147,18 @@ pub(crate) fn prove(
         Of::Base => format!("{} on the base commit", check.id),
         Of::Change { .. } => check.id.clone(),
     };
+    // A check that runs alone waits for its own run in another worktree first, holding no
+    // slot meanwhile.
+    let _alone = if check.alone {
+        match queue::alone(&site.wt.git.common, &check.id, &label, || {
+            reuse.found(store, &inputs.key)
+        })? {
+            Turn::Go(alone) => alone,
+            Turn::Done(found) => return Ok((found, true)),
+        }
+    } else {
+        None
+    };
     let _slot = if check.light {
         None
     } else {
