@@ -2111,12 +2111,14 @@ fn a_page_opened_mid_run_shows_the_current_state() {
     assert_eq!(browser.eval(&shows("lint", "planned")), json!(true));
     assert_eq!(
         browser.eval("document.querySelector('[data-title]').textContent"),
-        json!("Pull request 40")
+        json!("Pull request 40"),
+        "the title is the pull request's own"
     );
     // Its number stands above the title, where the page says which repository it is in.
     assert_eq!(
         browser.eval("document.querySelector('[data-repository]').textContent"),
-        json!("owner/repo · pull 40")
+        json!("owner/repo · pull 40"),
+        "the line above the title names the repository and the pull request"
     );
     // And it goes on live from there.
     job.finished(&run.id, &entry("tests", "passed"), &[]);
