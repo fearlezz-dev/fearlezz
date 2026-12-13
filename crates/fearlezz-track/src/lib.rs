@@ -6,7 +6,8 @@
 //! agent tools (Claude Code, Codex, and others) into [`Signal`]s, keeps them in a local journal
 //! and sends them to the person's own space on the proof host in a [`Batch`]. The host keeps
 //! them and derives each [`Session`] from them with [`Session::derive`], opens a [`Wait`] for
-//! each ask, and shows the waits as the person's [`Inbox`] and the [`Effort`]s as a [`Tree`].
+//! each ask (and for what a work the host proves asks of the person, [`WorkAsk`]), and shows
+//! the waits as the person's [`Inbox`] and the [`Effort`]s as a [`Tree`].
 //!
 //! These types are the allow list of what may leave a machine. A signal says which agent and
 //! session, when, what kind of moment it was, and where (a GitHub repository, a branch and a
@@ -43,6 +44,6 @@ pub use effort::{
 pub use session::{Need, QUIET_MS, Session, Standing, TURN_MS};
 pub use signal::{Accepted, Agent, Ask, Batch, Kind, Place, SessionKey, Signal};
 pub use wait::{
-    Answer, Choice, Closed, Closes, FullSend, Group, Inbox, Question, Refused, Requester, Rule,
-    Wait, WaitKind, Where, Who,
+    Answer, Asker, Choice, Closed, Closes, FullSend, Group, Inbox, Question, Refused, Requester,
+    Rule, Taken, Wait, WaitKind, Where, Who, WorkAsk,
 };

@@ -659,6 +659,16 @@ impl Unwritten {
         }
     }
 
+    /// GitHub's own message, when it answered with one: what `of` put after the path.
+    pub(crate) fn said(&self) -> Option<&str> {
+        self.status?;
+        let worker::Error::RustError(text) = &self.error else {
+            return None;
+        };
+        let (_, said) = text.split_once(": ")?;
+        (!said.is_empty()).then_some(said)
+    }
+
     fn of(reply: &Reply, path: &str) -> Unwritten {
         Unwritten {
             status: Some(reply.status),
@@ -703,6 +713,24 @@ pub(crate) async fn write(
     match (reply.status, reply.body["id"].as_u64()) {
         (200 | 201, Some(id)) => Ok(id),
         _ => Err(Unwritten::of(&reply, path)),
+    }
+}
+
+/// Merges pull request `pull` of `repo` as the app, as `body` asks (`merge_method`, the `sha`
+/// it must still be at, `commit_title`): done once GitHub answers that it merged.
+pub(crate) async fn merge(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    pull: u64,
+    body: &Value,
+) -> std::result::Result<(), Unwritten> {
+    let path = format!("/repos/{repo}/pulls/{pull}/merge");
+    let url = format!("{}{path}", config.github_api);
+    let reply = call(Method::Put, &url, Some(token), Some(body)).await?;
+    match (reply.status, reply.body["merged"].as_bool()) {
+        (200, Some(true)) => Ok(()),
+        _ => Err(Unwritten::of(&reply, &path)),
     }
 }
 

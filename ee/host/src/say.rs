@@ -129,24 +129,11 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
         )
     });
     let write = Write {
-        statements: [Statement::new(
-            "INSERT INTO verdicts (work, check_id, picture, key, login, at, run, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-             ON CONFLICT (work, check_id, picture, key) DO UPDATE SET login = excluded.login, at = excluded.at, run = excluded.run, head = excluded.head",
-            [
-                run.work.as_str().into(),
-                verdict.check.as_str().into(),
-                verdict.picture.as_str().into(),
-                verdict.key.as_str().into(),
-                verdict.by.as_str().into(),
-                verdict.at.into(),
-                verdict.run.as_str().into(),
-                verdict.head.as_str().into(),
-            ],
-        )]
-        .into_iter()
-        .chain(resolves)
-        .chain(narrows)
-        .collect(),
+        statements: [verdict_statement(&run.work, &verdict)]
+            .into_iter()
+            .chain(resolves)
+            .chain(narrows)
+            .collect(),
         event: Some(Event::work(WorkChange::Verdict {
             verdict: verdict.clone(),
             resolved: resolved.clone(),
@@ -238,6 +225,33 @@ pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answe
     let run = run(env, config, &db, viewer, id).await?;
     reviewed(&run, "weakenings are accepted")?;
     access::can(env, config, viewer, Action::Accept, &run.repository).await?;
+    let accept = accept_as(env, config, &db, &run, &person.login).await?;
+    Ok(Response::from_json(&json!({ "accept": accept }))?.with_status(201))
+}
+
+/// `login`, an admin, accepts what CI run `run` weakens at its head: kept in its work's room,
+/// then the failed proof job runs again. `409` unless the run is done with weakenings; `502`
+/// when the accept is kept but GitHub did not run the job again.
+pub(crate) async fn accept_as(
+    env: &Env,
+    config: &Config,
+    db: &D1Database,
+    run: &RunRow,
+    login: &str,
+) -> Result<review::Accept, Refusal> {
+    let (accept, write) = accept_write(db, run, login).await?;
+    room::write(env, &run.work, &write).await?;
+    rerun_or_say(config, run).await?;
+    Ok(accept)
+}
+
+/// What accepting the weakenings of CI run `run` at its head as `login` writes: `409` unless
+/// the run is done with weakenings. The accept is no event of its own: the review it moves is.
+pub(crate) async fn accept_write(
+    db: &D1Database,
+    run: &RunRow,
+    login: &str,
+) -> Result<(review::Accept, Write), Refusal> {
     // Read with its state, as the done that wrote it left both.
     #[derive(Deserialize)]
     struct Closed {
@@ -246,7 +260,7 @@ pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answe
     }
     let closed: Option<Closed> = db
         .prepare("SELECT state, proof FROM runs WHERE id = ?1")
-        .bind(&[id.into()])?
+        .bind(&[run.id.as_str().into()])?
         .first(None)
         .await?;
     let closed = closed.ok_or_else(not_found)?;
@@ -258,10 +272,9 @@ pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answe
     let accept = review::Accept {
         head: run.head.clone(),
         weakened,
-        by: person.login,
+        by: login.to_owned(),
         at: now() as f64,
     };
-    // The accept is no event of its own: the review it moves is.
     let write = Write {
         statements: vec![Statement::new(
             "INSERT INTO accepts (work, head, weakened, login, at) VALUES (?1, ?2, ?3, ?4, ?5) \
@@ -278,8 +291,13 @@ pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answe
         wake: None,
         derive: Derive::Review,
     };
-    room::write(env, &run.work, &write).await?;
-    if let Err(error) = rerun(config, &run).await {
+    Ok((accept, write))
+}
+
+/// Runs the failed proof job of `run` again, or says to run it on GitHub: `502`, the accept
+/// already kept.
+pub(crate) async fn rerun_or_say(config: &Config, run: &RunRow) -> Result<(), Refusal> {
+    if let Err(error) = rerun(config, run).await {
         worker::console_error!(
             "the proof job of {} did not run again: {error}",
             run.repository
@@ -291,7 +309,68 @@ pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answe
             ),
         ));
     }
-    Ok(Response::from_json(&json!({ "accept": accept }))?.with_status(201))
+    Ok(())
+}
+
+/// What saying every picture of `review` that waits for a look looks right writes, as `login`,
+/// on work `work`: a verdict on each picture's content, on the newest CI run of the head that
+/// shows its check. A picture that waits has no open note to resolve.
+pub(crate) async fn looks_right_writes(
+    db: &D1Database,
+    work: &str,
+    review: &review::Review,
+    login: &str,
+) -> worker::Result<Vec<Write>> {
+    let mut writes = Vec::new();
+    for picture in review.waiting() {
+        let run: Option<String> = db
+            .prepare(
+                "SELECT c.run FROM checks c JOIN runs r ON r.id = c.run WHERE r.work = ?1 AND r.head = ?2 \
+                 AND c.id = ?3 AND json_extract(r.source, '$.kind') = 'ci' ORDER BY r.rowid DESC LIMIT 1",
+            )
+            .bind(&[work.into(), review.head.as_str().into(), picture.check.as_str().into()])?
+            .first(Some("run"))
+            .await?;
+        let Some(run) = run else { continue };
+        let verdict = Verdict {
+            check: picture.check.clone(),
+            picture: picture.name.clone(),
+            key: picture.key.clone(),
+            by: login.to_owned(),
+            at: now() as f64,
+            run,
+            head: review.head.clone(),
+        };
+        writes.push(Write {
+            statements: vec![verdict_statement(work, &verdict)],
+            event: Some(Event::work(WorkChange::Verdict {
+                verdict,
+                resolved: Vec::new(),
+                narrowed: Vec::new(),
+            })),
+            wake: None,
+            derive: Derive::Review,
+        });
+    }
+    Ok(writes)
+}
+
+/// The statement that keeps `verdict` on work `work`.
+fn verdict_statement(work: &str, verdict: &Verdict) -> Statement {
+    Statement::new(
+        "INSERT INTO verdicts (work, check_id, picture, key, login, at, run, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+         ON CONFLICT (work, check_id, picture, key) DO UPDATE SET login = excluded.login, at = excluded.at, run = excluded.run, head = excluded.head",
+        [
+            work.into(),
+            verdict.check.as_str().into(),
+            verdict.picture.as_str().into(),
+            verdict.key.as_str().into(),
+            verdict.by.as_str().into(),
+            verdict.at.into(),
+            verdict.run.as_str().into(),
+            verdict.head.as_str().into(),
+        ],
+    )
 }
 
 /// Runs the failed proof job of a CI run again, as the app: the one job of its workflow run's

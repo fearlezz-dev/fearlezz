@@ -154,6 +154,11 @@ pub struct State {
     /// Where each attempt of a workflow run stands, by repository, run and attempt. GitHub
     /// knows no other attempt, but those its jobs name (`runs`).
     pub attempts: BTreeMap<(String, u64, u32), Attempt>,
+    /// Every pull request the app merged: its repository, number and what it asked.
+    pub(crate) merges: Vec<(String, u64, Value)>,
+    /// How GitHub answers a merge of a pull request instead of merging it, by repository and
+    /// number: a status and its message.
+    pub(crate) merge_answers: BTreeMap<(String, u64), (u16, String)>,
 }
 
 /// A pull request as GitHub holds it.
@@ -466,6 +471,8 @@ impl FakeGitHub {
             mergeable: BTreeMap::new(),
             pulls: BTreeMap::new(),
             attempts: BTreeMap::new(),
+            merges: Vec::new(),
+            merge_answers: BTreeMap::new(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -733,6 +740,32 @@ impl FakeGitHub {
         });
         head.clone_into(&mut pull.head);
         branch.clone_into(&mut pull.branch);
+    }
+
+    /// What the app asked to merge pull request `number` of `repo`, each merge GitHub made.
+    pub(crate) fn merges(&self, repo: &str, number: u64) -> Vec<Value> {
+        let state = self.state.lock().unwrap();
+        state
+            .merges
+            .iter()
+            .filter(|(r, n, _)| r == repo && *n == number)
+            .map(|(_, _, asked)| asked.clone())
+            .collect()
+    }
+
+    /// GitHub answers a merge of pull request `number` of `repo` with `status` and `message`
+    /// instead of merging it, until `merges_again`.
+    pub(crate) fn refuse_merge(&self, repo: &str, number: u64, status: u16, message: &str) {
+        let mut state = self.state.lock().unwrap();
+        state
+            .merge_answers
+            .insert((repo.to_owned(), number), (status, message.to_owned()));
+    }
+
+    /// GitHub merges pull request `number` of `repo` again when asked.
+    pub(crate) fn merges_again(&self, repo: &str, number: u64) {
+        let mut state = self.state.lock().unwrap();
+        state.merge_answers.remove(&(repo.to_owned(), number));
     }
 
     /// Job `id` of `repo` stands at `status` (ending with `conclusion` once completed), while no
@@ -1629,6 +1662,41 @@ fn answer(
                 ),
                 None => (404, json!({"message": "Not Found"})),
             }
+        }
+        // A squash merge of the head the app names, as the app (Contents and Pull requests write).
+        ("PUT", ["repos", owner, name, "pulls", number, "merge"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (
+                    403,
+                    json!({"message": "Resource not accessible by integration"}),
+                );
+            }
+            let number: u64 = number.parse().unwrap_or_default();
+            let key = (repo.clone(), number);
+            if let Some((status, message)) = state.merge_answers.get(&key) {
+                return (*status, json!({ "message": message }));
+            }
+            if state.closed.contains(&key) {
+                return (405, json!({"message": "Pull Request is not mergeable"}));
+            }
+            let pull = state.pulls.get(&key).cloned().unwrap_or_default();
+            let head = state
+                .mergeable
+                .get(&key)
+                .map_or(pull.head.clone(), |(head, _)| head.clone());
+            if body["sha"].as_str() != Some(head.as_str()) {
+                return (
+                    409,
+                    json!({"message": "Head branch was modified. Review and try the merge again."}),
+                );
+            }
+            state.closed.insert(key);
+            state.merges.push((repo, number, body.clone()));
+            (
+                200,
+                json!({"sha": "f00d", "merged": true, "message": "Pull Request successfully merged"}),
+            )
         }
         ("POST", ["repos", owner, name, "actions", "jobs", id, "rerun"]) => {
             let repo = format!("{owner}/{name}");

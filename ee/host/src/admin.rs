@@ -180,7 +180,11 @@ async fn open(db: &D1Database, repo: &str) -> worker::Result<Vec<OpenRow>> {
 }
 
 /// The newest finished CI run of `head` of work `work`, which an accept is of.
-async fn accepted_run(db: &D1Database, work: &str, head: &str) -> worker::Result<Option<String>> {
+pub(crate) async fn accepted_run(
+    db: &D1Database,
+    work: &str,
+    head: &str,
+) -> worker::Result<Option<String>> {
     db.prepare(
         "SELECT id FROM runs WHERE work = ?1 AND head = ?2 AND state = 'done' \
          AND json_extract(source, '$.kind') = 'ci' ORDER BY rowid DESC LIMIT 1",
@@ -190,7 +194,7 @@ async fn accepted_run(db: &D1Database, work: &str, head: &str) -> worker::Result
     .await
 }
 
-/// What the repository `repo` (lowercased) owes GitHub: how many check runs and comments, the
+/// What the repository `repo` (lowercased) owes GitHub: how many check runs, comments and merges, the
 /// last try that failed and what GitHub answered, the next try, and what GitHub refused for good.
 async fn owed(db: &D1Database, repo: &str) -> worker::Result<serde_json::Value> {
     let rows: Vec<OwedRow> = db
@@ -221,6 +225,7 @@ async fn owed(db: &D1Database, repo: &str) -> worker::Result<serde_json::Value> 
     Ok(json!({
         "check_runs": count("check_run"),
         "comments": count("comment"),
+        "merges": count("merge"),
         "tried_at": failed.and_then(|r| r.tried_at),
         "error": failed.and_then(|r| r.last_error.clone()),
         "next_at": next,
@@ -233,7 +238,11 @@ async fn owed(db: &D1Database, repo: &str) -> worker::Result<serde_json::Value> 
 
 /// Who may review `repository`, as GitHub lists its collaborators: logins by role, and when
 /// GitHub was asked. Kept for `ROLES_SECONDS`.
-async fn roles(env: &Env, config: &Config, repository: &str) -> Result<serde_json::Value, Refusal> {
+pub(crate) async fn roles(
+    env: &Env,
+    config: &Config,
+    repository: &str,
+) -> Result<serde_json::Value, Refusal> {
     let key = format!("roles:{}", repository.to_lowercase());
     if let Some(kept) = cache::get(env, &key).await? {
         return Ok(serde_json::from_str(&kept)?);

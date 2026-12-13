@@ -117,14 +117,6 @@ export type Wait = {
  */
 id: number, 
 /**
- * The session that waits.
- */
-session: SessionKey, 
-/**
- * The place in the session of the signal that opened it.
- */
-n: number, 
-/**
  * What it is for.
  */
 kind: WaitKind, 
@@ -145,13 +137,99 @@ since: number,
  */
 closes: Closes, 
 /**
+ * The answer taken while it waits for GitHub to carry it out; it stays open until then.
+ */
+taken?: Taken | null, 
+/**
+ * Why GitHub last refused to carry out an answer, in plain words; the wait stays open.
+ */
+refused?: string | null, 
+/**
  * How it closed; none while it is open.
  */
 closed?: Closed | null, 
 /**
  * Counts up from 1 with each change; an answer names the version it answers.
  */
-version: number, };
+version: number, } & ({ "by": "session", 
+/**
+ * The session.
+ */
+session: SessionKey, 
+/**
+ * The place in the session of the signal that asked.
+ */
+n: number, } | { "by": "work", 
+/**
+ * The work.
+ */
+work: WorkAsk, });
+
+export type Asker = { "by": "session", 
+/**
+ * The session.
+ */
+session: SessionKey, 
+/**
+ * The place in the session of the signal that asked.
+ */
+n: number, } | { "by": "work", 
+/**
+ * The work.
+ */
+work: WorkAsk, };
+
+export type WorkAsk = { 
+/**
+ * The work's id on the host.
+ */
+work: string, 
+/**
+ * Its GitHub repository, `owner/name`.
+ */
+repository: string, 
+/**
+ * Its branch.
+ */
+branch: string, 
+/**
+ * Its pull request.
+ */
+pull: number, 
+/**
+ * The pull request's title.
+ */
+title: string, 
+/**
+ * The head the ask is about: a merge merges exactly this commit.
+ */
+head: string, 
+/**
+ * The work's page on the host.
+ */
+path: string, };
+
+export type Taken = { 
+/**
+ * Where.
+ */
+where: Where, 
+/**
+ * When, in milliseconds since the epoch.
+ */
+at: number, } & ({ "answer": "option", 
+/**
+ * Its place in the ask's options.
+ */
+index: number, } | { "answer": "words", 
+/**
+ * What they said.
+ */
+words: string, } | { "answer": "yes" } | { "answer": "no" }) & ({ "who": "person" } | { "who": "full_send", 
+/**
+ * The rule that chose the answer.
+ */
+rule: Rule, });
 
 export type WaitKind = "question" | "permission" | "merge" | "accept" | "look" | "by_hand" | "full_send";
 
@@ -202,6 +280,10 @@ words: string, } | { "answer": "yes" } | { "answer": "no" }) & ({ "who": "person
  * The rule that chose the answer.
  */
 rule: Rule, }) | { "how": "moved_on", 
+/**
+ * When, in milliseconds since the epoch.
+ */
+at: number, } | { "how": "settled", 
 /**
  * When, in milliseconds since the epoch.
  */

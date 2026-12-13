@@ -294,7 +294,7 @@ impl Facts<'_> {
         let asking = sessions.iter().any(|m| {
             self.waits
                 .iter()
-                .any(|w| w.is_open() && w.session == m.session.key)
+                .any(|w| w.is_open() && w.session() == Some(&m.session.key))
         });
         let standing = Rolled::up(
             sessions
@@ -426,10 +426,15 @@ impl Detail {
                 at: r.at,
                 happened: Happened::Reported { report: r.clone() },
             }))
-            .chain(waits.iter().filter(|w| ours(&w.session)).map(|w| Event {
-                at: w.since,
-                happened: Happened::Waited { wait: w.clone() },
-            }))
+            .chain(
+                waits
+                    .iter()
+                    .filter(|w| w.session().is_some_and(ours))
+                    .map(|w| Event {
+                        at: w.since,
+                        happened: Happened::Waited { wait: w.clone() },
+                    }),
+            )
             .collect();
         events.sort_by_key(|e| std::cmp::Reverse(e.at));
         Detail {
