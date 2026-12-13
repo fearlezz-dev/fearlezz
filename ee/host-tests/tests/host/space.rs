@@ -6,6 +6,7 @@
 //! another test signing in as them asks GitHub too.
 
 use super::notes::cli_token;
+use super::waits::say;
 use super::*;
 
 /// Milliseconds since the epoch.
@@ -512,9 +513,77 @@ pub(crate) fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
     sent(&token, &[signal("live-3", 2, now_ms(), kind("working"))]);
     browser.wait_for(&format!("window.seen.some({wait}w.closed))"));
 
+    // A full send mark is told to the board as the person sets it and as they end it.
+    let marks = "(m) => m.kind === 'full_send' && m.full_send.some((k) => k.id === 'live-3')";
+    let marked = say(
+        &cookie,
+        "/api/track/v1/full-send",
+        &json!({"session": {"agent": "claude_code", "id": "live-3"}, "approve": true}),
+    );
+    assert_eq!(marked.status, 200, "{}", marked.text());
+    browser.wait_for(&format!("window.seen.some({marks})"));
+    let ended = say(
+        &cookie,
+        "/api/track/v1/full-send",
+        &json!({"session": {"agent": "claude_code", "id": "live-3"}, "approve": false}),
+    );
+    assert_eq!(ended.status, 200, "{}", ended.text());
+    browser.wait_for(
+        "window.seen.some((m) => m.kind === 'full_send' && !m.full_send.some((k) => k.id === 'live-3'))",
+    );
+
+    // A board opened now names the marks and when an ask was last answered.
+    say(
+        &cookie,
+        "/api/track/v1/full-send",
+        &json!({"session": {"agent": "claude_code", "id": "live-3"}, "approve": true}),
+    );
+    browser.eval(
+        "new Promise((done) => { window.again = []; \
+         const s = new WebSocket(`ws://${location.host}/live/board`); \
+         s.onmessage = (m) => { window.again.push(JSON.parse(m.data)); done(true); }; })",
+    );
+    browser.wait_for("window.again.length >= 1");
+    assert_eq!(
+        browser.eval("window.again[0].full_send.some((k) => k.id === 'live-3')"),
+        json!(true),
+        "the first message names the sessions marked full send"
+    );
+    assert_eq!(
+        browser.eval("typeof window.again[0].answered"),
+        json!("number"),
+        "and when an ask was last answered, since live-3's closed"
+    );
+
     // Logged out, the board closes at the next change.
     let answer = get("/logout", &[("Cookie", &cookie)]);
     assert_eq!(answer.status, 302, "logging out sends the person on");
     sent(&token, &[signal("live-2", 1, now_ms(), kind("started"))]);
     browser.wait_for("window.socket.readyState === 3");
+}
+
+pub(crate) fn an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page() {
+    let answer = navigate("/-/efforts/12", &[]);
+    assert_eq!(answer.status, 302, "{}", answer.text());
+    assert_eq!(
+        answer.header("location"),
+        Some("/login?next=%2F-%2Fefforts%2F12"),
+        "an effort's page leads to sign in first, and back"
+    );
+    let cookie = sign_in("tracker-code", "/");
+    let page = navigate("/-/efforts/12", &[("Cookie", &cookie)]);
+    assert_eq!(
+        page.status,
+        200,
+        "the page reads its effort itself: {}",
+        page.text()
+    );
+    let other = navigate("/-/efforts/twelve", &[("Cookie", &cookie)]);
+    assert_eq!(other.status, 404, "an effort is named by its number");
+    let repositories = navigate("/repositories", &[("Cookie", &cookie)]);
+    assert_eq!(repositories.status, 200, "{}", repositories.text());
+    assert!(
+        repositories.text().contains(r#""kind":"home""#),
+        "the list of works and repositories is in the page, as the home page had it"
+    );
 }

@@ -42,7 +42,7 @@ fn open_wait(cookie: &str, id: &str) -> Value {
 }
 
 /// What the person says in their space at `path`, as the app's page sends it.
-fn say(cookie: &str, path: &str, body: &Value) -> Answer {
+pub(crate) fn say(cookie: &str, path: &str, body: &Value) -> Answer {
     let origin = world().worker.url.clone();
     request(
         "POST",

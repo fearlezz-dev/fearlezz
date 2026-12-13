@@ -33,19 +33,20 @@ describe("the palette's jumps", () => {
     const went: string[] = [];
     const all = jumps(home, (path) => went.push(path));
     expect(all.map((e) => [e.kind, e.title])).toEqual([
-      ["page", "Overview"],
+      ["page", "Needs you"],
       ["page", "Board"],
+      ["page", "Repositories"],
       ["work", "feat/pricing"],
       ["work", "fix/queue"],
       ["repository", "owner/site"],
       ["repository", "owner/tool"],
     ]);
     for (const e of all) e.run();
-    expect(went).toEqual(["/", "/board", "/owner/site/pull/12", "/owner/tool/work/fix/queue", "/owner/site", "/owner/tool"]);
+    expect(went).toEqual(["/", "/board", "/repositories", "/owner/site/pull/12", "/owner/tool/work/fix/queue", "/owner/site", "/owner/tool"]);
   });
 
   test("with nobody signed in, only the pages", () => {
-    expect(titles(jumps(undefined, () => {}))).toEqual(["Overview", "Board"]);
+    expect(titles(jumps(undefined, () => {}))).toEqual(["Needs you", "Board", "Repositories"]);
   });
 
   test("a work says its repository and pull request, so a search finds it by either", () => {

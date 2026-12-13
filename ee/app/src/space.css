@@ -1,34 +1,47 @@
-/* The board of agent sessions, drawn in the blueprint style inside the shell. A row is no link
-   of its own, since it holds two (its work and the session that started it). Classes start
-   with `b-`. */
+/* The board: one tree of efforts and agent sessions, drawn in the blueprint style inside the
+   shell, on one sheet with a title strip. A row is no link of its own, since it holds others
+   (its effort's page, its work). Classes start with `b-`. */
 
 /* The headline sits on the page colour, so the grid never shows behind its words. */
-.b-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-.b-head h1, .b-head p { margin: 0; background: var(--page); padding: 0 6px; }
-.b-head h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
-.b-head p { color: var(--soft); font-weight: 600; }
+.b-head { display: grid; gap: 6px; }
+.b-head h1 { margin: 0; justify-self: start; background: var(--page); padding: 0 6px; font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.b-head .bp-measure { background: var(--page); padding: 0 6px; }
 
-.b-groups { display: grid; gap: 14px; padding: 8px 8px 16px; }
-.b-rows { list-style: none; margin: 0; padding: 0 4px; }
-.b-row {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px;
-  padding: 10px 10px; margin: 3px 0; cursor: default;
+.b-sheet { background: var(--sheet); margin: 4px 4px 16px; }
+.b-strip {
+  margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 7px 14px;
+  background: var(--band); color: var(--band-ink); font-size: 12.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
 }
-.b-row + .b-row::before {
-  content: ""; position: absolute; left: 10px; right: 10px; top: -2px; height: 1px; background: var(--hatch);
+.b-strip span { color: var(--band-soft); font-weight: 600; letter-spacing: 0; text-transform: none; }
+.b-tree { list-style: none; margin: 0; padding: 0 0 6px; }
+.b-node + .b-node > .b-line::before {
+  content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--hatch);
 }
-.b-what { display: grid; gap: 2px; min-width: 0; }
-.b-where { font-weight: 700; font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.b-owner { color: var(--soft); font-weight: 600; }
-.b-sub { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--soft); font-size: 13px; font-weight: 600; }
-.b-branch { font-size: 12.5px; }
-.b-work, .b-parent { color: inherit; text-decoration: none; }
-.b-work:hover, .b-parent:hover { text-decoration: underline; text-underline-offset: 3px; }
-.b-work:focus-visible, .b-parent:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
-.b-parent { text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 3px; }
-.b-standing { font-size: 13.5px; font-weight: 800; padding: 2px 5px; color: var(--soft); white-space: nowrap; }
-.b-standing.is-working { color: var(--ok); }
-.b-ago { min-width: 5.5em; color: var(--soft); font-size: 13px; text-align: right; white-space: nowrap; }
+.b-line {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 170px minmax(0, 1.15fr); align-items: center; gap: 12px;
+  padding: 8px 14px; min-height: 42px; cursor: default; font-size: 14px;
+}
+/* Only the name moves in with depth, so the marks and words keep their columns. */
+.b-name { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: calc(var(--depth) * 24px); }
+.b-fold { flex: none; width: 14px; color: var(--soft); font-size: 12px; text-align: center; }
+.b-title { min-width: 0; font-weight: 800; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.b-title:hover, .b-session a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.b-title:focus-visible, .b-session a:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.b-session { font-weight: 600; }
+.b-session a { color: inherit; text-decoration: none; }
+.b-agent { margin-left: 8px; color: var(--soft); font-size: 12.5px; font-weight: 600; }
+.b-mark { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
+.b-word { min-width: 0; color: var(--soft); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-word q { color: var(--ink); quotes: "“" "”"; }
+.b-faded { opacity: 0.55; }
+.b-soft { color: var(--soft); }
+
+/* What a status request answered, opened under its row on a thin sketched sheet. */
+.b-status { position: relative; margin: 0 14px 10px calc(42px + var(--depth) * 24px); padding: 9px 12px; background: var(--sheet2); font-size: 13.5px; }
+/* Turning full send off needs the person: a pen frame under the row. */
+.b-confirm { position: relative; margin: 6px 18px 14px calc(46px + var(--depth) * 24px); background: var(--sheet2); }
+.b-confirm-in { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 12px; }
+.b-confirm-in > span { flex: 1 1 260px; }
 
 /* With nothing to list, the board says so in the middle of the page. */
 .b-alone { min-height: 100%; display: grid; align-content: center; justify-items: center; gap: 16px; padding: 16px 0; }
@@ -37,17 +50,13 @@
 .b-command { font-size: 16px; }
 .b-note { margin: 6px 10px 8px; }
 
-/* A row that changes while the page is open flashes once. */
-@media (prefers-reduced-motion: no-preference) {
-  .b-row.b-fresh { animation: b-flash 1.6s ease-out; }
-}
-@keyframes b-flash {
-  from { background: var(--sheet2); }
-  to { background: transparent; }
-}
-
+/* A phone: the tree stays one column; a row's word goes under its name. */
 @media (max-width: 720px) {
   .b-head h1, .b-alone-title { font-size: 22px; }
-  .b-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
-  .b-row .b-what { grid-column: 1 / -1; grid-row: 2; }
+  /* A phone has no keys to show. */
+  .b-strip span { display: none; }
+  .b-line { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 10px; gap: 4px 8px; }
+  .b-name { padding-left: calc(var(--depth) * 14px); }
+  .b-word { grid-column: 1 / -1; padding-left: calc(22px + var(--depth) * 14px); white-space: normal; }
+  .b-status, .b-confirm { margin-left: calc(26px + var(--depth) * 14px); margin-right: 8px; }
 }

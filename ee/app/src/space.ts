@@ -1,45 +1,107 @@
-// What the board page knows: a person's agent sessions as their space on the host derives them
-// (`ee/host/src/space.rs`), kept up to date from its live connection, and how the page groups
-// them: what needs the person, what works, what went quiet, and what ended today.
+// What the person's space on the host says (`ee/host/src/space.rs`), kept up to date from the
+// board's live connection: their agent sessions, what waits for them, the sessions marked full
+// send and their efforts; and how sessions group by what they ask of the person.
 
-import type { Agent, Need, Session } from "./track";
+import type { Agent, Inbox, Need, Session, SessionKey, Tree, Wait } from "./track";
 
 /** A session as the board shows it: the session, and the path of the work it is on when the host
  * holds one and the person may read it. */
 export type Shown = Session & { work?: string | null };
 
-/** The board: when the host read it (milliseconds since the epoch), and its sessions, newest
- * activity first. */
-export type Board = { now: number; sessions: Shown[] };
+/** What the person's space says now: when the host read it (milliseconds since the epoch), its
+ * sessions, newest activity first; the waits open now, oldest first; the sessions marked full
+ * send; when the person last answered an ask; and the efforts' tree once it was read. */
+export type Board = {
+  now: number;
+  sessions: Shown[];
+  waits: Wait[];
+  /** Waits that closed while the page was open, newest last, so a page can say who answered. */
+  closed: Wait[];
+  marks: SessionKey[];
+  answered: number | null;
+  tree?: Tree | undefined;
+};
 
-/** What the board's live connection sends: the board first, then sessions as they change; and
- * waits and efforts as they change, which the board does not show yet. */
+/** What the board's live connection sends: the board first, with the inbox, the full send marks
+ * and when the person last answered; then sessions, waits, the efforts' tree and the marks as
+ * they change. */
 export type BoardMessage =
-  | (({ kind: "board" } | { kind: "sessions" }) & Board)
-  | { kind: "waits" }
-  | { kind: "efforts" };
+  | { kind: "board"; now: number; sessions: Shown[]; inbox?: Inbox; full_send?: SessionKey[]; answered?: number | null }
+  | { kind: "sessions"; now: number; sessions: Shown[] }
+  | { kind: "waits"; now: number; waits: Wait[] }
+  | { kind: "efforts"; tree: Tree }
+  | { kind: "full_send"; full_send: SessionKey[] };
 
 /** One session's key, as the page tells sessions apart. */
 export const keyOf = (s: Pick<Session, "key">): string => `${s.key.agent}/${s.key.id}`;
 
+/** A session key as the page tells sessions apart. */
+export const keyString = (k: SessionKey): string => `${k.agent}/${k.id}`;
+
 /** Newest activity first; a tie by key, so the order holds still. */
 const newest = (a: Shown, b: Shown) => b.last - a.last || keyOf(a).localeCompare(keyOf(b));
 
-/** The board as its live connection builds it: the board replaces what the page held, a
- * changed session replaces its row or joins the board, and anything else leaves it as it is. */
+/** How many closed waits the board keeps to say who answered them. */
+const CLOSED_KEPT = 50;
+
+/** Oldest first; a tie by id. */
+const oldest = (a: Wait, b: Wait) => a.since - b.since || a.id - b.id;
+
+/** The board as its live connection builds it: the board replaces what the page held; a changed
+ * session replaces its row or joins the board; a wait that opened joins the waits and one that
+ * closed leaves them (and says when the person answered); the tree and the marks replace theirs.
+ * The tree, read once over HTTP (`withTree`), is kept across a fresh board. */
 export class BoardFeed {
   private board: Board | undefined;
+  private tree: Tree | undefined;
 
   take(message: BoardMessage): Board | undefined {
     if (message.kind === "board") {
-      this.board = { now: message.now, sessions: [...message.sessions].sort(newest) };
+      this.board = {
+        now: message.now,
+        sessions: [...message.sessions].sort(newest),
+        waits: (message.inbox?.groups ?? []).flatMap((g) => g.waits).sort(oldest),
+        closed: this.board?.closed ?? [],
+        marks: message.full_send ?? [],
+        answered: message.answered ?? null,
+        tree: this.tree,
+      };
+      return this.board;
+    }
+    if (message.kind === "efforts") {
+      this.tree = message.tree;
+      if (this.board) this.board = { ...this.board, tree: message.tree };
       return this.board;
     }
     if (!this.board) return undefined;
-    if (message.kind !== "sessions") return this.board;
-    const changed = new Map(message.sessions.map((s) => [keyOf(s), s]));
-    const kept = this.board.sessions.filter((s) => !changed.has(keyOf(s)));
-    this.board = { now: message.now, sessions: [...kept, ...changed.values()].sort(newest) };
+    if (message.kind === "sessions") {
+      const changed = new Map(message.sessions.map((s) => [keyOf(s), s]));
+      const kept = this.board.sessions.filter((s) => !changed.has(keyOf(s)));
+      this.board = { ...this.board, now: message.now, sessions: [...kept, ...changed.values()].sort(newest) };
+    } else if (message.kind === "waits") {
+      const changed = new Map(message.waits.map((w) => [w.id, w]));
+      const kept = this.board.waits.filter((w) => !changed.has(w.id));
+      const open = message.waits.filter((w) => !w.closed);
+      const answered = message.waits.flatMap((w) => (w.closed?.how === "answered" ? [w.closed.at] : []));
+      this.board = {
+        ...this.board,
+        now: message.now,
+        waits: [...kept, ...open].sort(oldest),
+        closed: [...this.board.closed.filter((w) => !changed.has(w.id)), ...message.waits.filter((w) => !!w.closed)].slice(-CLOSED_KEPT),
+        answered: Math.max(this.board.answered ?? 0, ...answered) || null,
+      };
+    } else if (message.kind === "full_send") {
+      this.board = { ...this.board, marks: message.full_send };
+    }
+    return this.board;
+  }
+
+  /** Takes the tree read over HTTP, unless the live connection already sent a newer one. */
+  withTree(tree: Tree): Board | undefined {
+    if (!this.tree || this.tree.now < tree.now) {
+      this.tree = tree;
+      if (this.board) this.board = { ...this.board, tree };
+    }
     return this.board;
   }
 }

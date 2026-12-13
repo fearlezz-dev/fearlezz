@@ -672,6 +672,26 @@ impl Store {
         )
     }
 
+    /// When the newest answer was given to a wait that opened after `after` (milliseconds since
+    /// the epoch), if any was; the `(open, since)` index finds them.
+    pub(crate) fn answered_since(&self, after: i64) -> Result<Option<i64>> {
+        #[derive(Deserialize)]
+        struct Found {
+            at: Option<i64>,
+        }
+        Ok(self
+            .sql
+            .exec(
+                "SELECT MAX(json_extract(body, '$.closed.at')) AS at FROM waits \
+                 WHERE open = 0 AND since > ?1 AND json_extract(body, '$.closed.how') = 'answered'",
+                Some(vec![SqlStorageValue::from(after)]),
+            )?
+            .to_array::<Found>()?
+            .into_iter()
+            .next()
+            .and_then(|f| f.at))
+    }
+
     /// Every effort, each `parent` set from its part of link.
     pub(crate) fn efforts(&self) -> Result<Vec<Effort>> {
         Tx(&self.sql).efforts()

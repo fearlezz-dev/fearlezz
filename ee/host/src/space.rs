@@ -362,6 +362,16 @@ pub(crate) async fn page(req: &Request, env: &Env, config: &Config) -> Answer {
     }
 }
 
+/// `GET /-/efforts/<id>`: an effort's page, for a signed in person, which reads the effort from
+/// their space itself; anyone else signs in first and comes back.
+pub(crate) async fn effort_page(req: &Request, env: &Env, config: &Config, id: &str) -> Answer {
+    let id = self::id(id)?;
+    match session::read(req, env).await? {
+        Some(_) => pages::app(env, config, &Headers::new()).await,
+        None => session::to_sign_in(&format!("/-/efforts/{id}")),
+    }
+}
+
 /// `GET /live/board`: the board's live connection, handed to the person's space, which sends
 /// the board and then each session as it changes (`Live`).
 pub(crate) async fn live(req: &Request, env: &Env, config: &Config) -> Answer {
@@ -474,6 +484,10 @@ enum Live<'a> {
         now: i64,
         sessions: &'a [Shown],
         inbox: &'a Inbox,
+        /// The sessions marked full send.
+        full_send: &'a [SessionKey],
+        /// When the person last answered an ask in the past week, if they did.
+        answered: Option<i64>,
     },
     Sessions {
         now: i64,
@@ -487,6 +501,10 @@ enum Live<'a> {
     /// The efforts' tree, when an effort, a link or an attached session changed.
     Efforts {
         tree: &'a Tree,
+    },
+    /// Every session marked full send, when the person set or ended a mark.
+    FullSend {
+        full_send: &'a [SessionKey],
     },
 }
 
@@ -794,6 +812,22 @@ impl SpaceRoom {
         }
     }
 
+    /// Tells the open boards every session marked full send, after a mark was set or ended.
+    async fn tell_marks(&self, store: &Store) {
+        if !self.watched() {
+            return;
+        }
+        let told = async {
+            let text = serde_json::to_string(&Live::FullSend {
+                full_send: &store.marked()?,
+            })?;
+            self.broadcast(&text).await
+        };
+        if let Err(error) = told.await {
+            worker::console_error!("the boards were not told of a full send mark: {error}");
+        }
+    }
+
     /// Whether any of `waits` is of a session attached to an effort, so the tree changed.
     fn touches_efforts(store: &Store, waits: &[Wait]) -> Result<bool> {
         if waits.is_empty() {
@@ -923,6 +957,7 @@ impl SpaceRoom {
                         session: session.clone(),
                         on: true,
                     });
+                    self.tell_marks(store).await;
                 }
                 self.tell_companions(&downs).await;
                 match changed.first() {
@@ -1088,6 +1123,7 @@ impl SpaceRoom {
         let (mark, changed) = store.full_send(said.session.clone(), said.approve, login, now)?;
         let efforts = Self::touches_efforts(store, &changed)?;
         self.tell_waits(store, now, &changed, efforts).await;
+        self.tell_marks(store).await;
         let mut downs = vec![Down::FullSend {
             session: said.session,
             on: mark.is_some(),
@@ -1320,6 +1356,8 @@ impl DurableObject for SpaceRoom {
                         now,
                         sessions: &shown,
                         inbox: &Inbox::of(store.open_waits(MOST_WAITS)?, now),
+                        full_send: &store.marked()?,
+                        answered: store.answered_since(now - 7 * DAY_MS)?,
                     })?)?;
                 // A mark already kept stays: moving it would lose a quiet session the alarm has
                 // yet to tell the boards already open.

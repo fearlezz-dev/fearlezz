@@ -10,9 +10,9 @@ import "../parts/drawing.css";
 import { homeOnce, openPalette } from "./Palette";
 import "./shell.css";
 
-/** The page shown: the overview, where Esc leads, and the board, which the band names, a
- * repository's page, which it does not, or the person's settings, which their name in the band
- * leads to. */
+/** The page shown: the overview of what needs the person, where Esc leads, and the board (an
+ * effort's page is under it), which the band names, a repository's page, which it does not, or
+ * the person's settings, which their name in the band leads to. */
 export type Page = "overview" | "board" | "repository" | "settings";
 
 /** A key and what it does, for the foot. */
@@ -36,10 +36,13 @@ export function Frame(props: { page: Page; live?: boolean | undefined; head?: JS
         items={
           <>
             <MenuItem href="/" current={props.page === "overview"}>
-              Overview
+              Needs you
             </MenuItem>
             <MenuItem href="/board" current={props.page === "board"}>
               Board
+            </MenuItem>
+            <MenuItem href="/repositories" current={false}>
+              Repositories
             </MenuItem>
           </>
         }

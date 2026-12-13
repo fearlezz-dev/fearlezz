@@ -25,7 +25,8 @@ async function placed(page: Page) {
     const item = side.querySelector<HTMLElement>("[data-current]")!;
     const s = side.getBoundingClientRect();
     const i = item.getBoundingClientRect();
-    return { inView: i.top >= s.top - 1 && i.bottom <= s.bottom + 1, scrolled: side.scrollTop, item: item.dataset.session };
+    const session = item.querySelector<HTMLElement>("[data-session]")?.dataset.session ?? item.closest<HTMLElement>("[data-row]")?.dataset.row;
+    return { inView: i.top >= s.top - 1 && i.bottom <= s.bottom + 1, scrolled: side.scrollTop, item: session };
   });
 }
 
@@ -35,7 +36,7 @@ test("/ opens one palette that jumps to a repository", async ({ page }) => {
   await expect(palette(page)).toBeVisible();
   await expect(palette(page).getByRole("combobox")).toBeFocused();
   // Pages, works and repositories, in one list.
-  for (const name of ["Overview", "Board", "feat/profile-save", "seamlezz/infra"]) {
+  for (const name of ["Needs you", "Board", "Repositories", "feat/profile-save", "seamlezz/infra"]) {
     await expect(palette(page).getByRole("option", { name })).toBeVisible();
   }
   await page.keyboard.type("infra");
@@ -120,22 +121,24 @@ test("the page never scrolls; only the sidebar does", async ({ page }) => {
 
 test("a sidebar keeps its current item in view as it moves", async ({ page }) => {
   await show(page, "/board", BOARD_MANY);
-  expect(await placed(page)).toEqual({ inView: true, scrolled: 0, item: "many-2" });
-  for (let i = 0; i < 23; i++) await page.keyboard.press(i % 2 ? "j" : "ArrowDown");
+  // The sessions no effort holds come under their own heading, newest activity first.
+  expect(await placed(page)).toEqual({ inView: true, scrolled: 0, item: "loose" });
+  for (let i = 0; i < 24; i++) await page.keyboard.press(i % 2 ? "j" : "ArrowDown");
   const bottom = await placed(page);
   expect(bottom.item).toBe("many-23");
   expect(bottom.inView).toBe(true);
   expect(bottom.scrolled).toBeGreaterThan(0);
-  for (let i = 0; i < 23; i++) await page.keyboard.press(i % 2 ? "k" : "ArrowUp");
-  expect(await placed(page)).toEqual({ inView: true, scrolled: 0, item: "many-2" });
+  for (let i = 0; i < 24; i++) await page.keyboard.press(i % 2 ? "k" : "ArrowUp");
+  expect(await placed(page)).toEqual({ inView: true, scrolled: 0, item: "loose" });
 });
 
-test("Enter opens the current session's work", async ({ page }) => {
+test("Enter opens the work of a session no effort holds", async ({ page }) => {
   const world = BOARD_STATES.mixed!;
   await serve(page, world);
   await page.goto("/board");
   await settled(page, false);
-  // The session waiting longest comes first, and it is on a work.
+  // Under the heading of sessions no effort holds, the newest comes first, and it is on a work.
+  await page.keyboard.press("j");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL((url) => url.pathname === WORK_PATH);
 });
