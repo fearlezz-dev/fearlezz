@@ -584,7 +584,7 @@ pub fn an_old_note_shows_dashed_with_its_run_on_a_later_run() {
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     browser.open(&url);
     browser.wait_for(&format!(
-        r#"document.querySelector('section.run')?.dataset.run === "{}""#,
+        r#"document.querySelector('[data-run]')?.dataset.run === "{}""#,
         next.id
     ));
     // The page opens on what waits for a look; the noted picture needs change.
@@ -619,7 +619,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
     writer.open(&url);
     writer.view(1280, 900, false, false);
     writer.wait_for(&format!(
-        r#"document.querySelector('section.run')?.dataset.run === "{}""#,
+        r#"document.querySelector('[data-run]')?.dataset.run === "{}""#,
         next.id
     ));
     writer.eval(r#"document.querySelector('[data-picture="screens/card/light.png"]').click()"#);

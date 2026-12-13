@@ -2061,7 +2061,7 @@ fn a_look_of_another_check_is_refused() {
 /// Whether check `id` of the newest run shows in state `state` on the page.
 fn shows(id: &str, state: &str) -> String {
     format!(
-        r#"document.querySelector('section.run [data-check="{id}"]')?.dataset.state === "{state}""#
+        r#"document.querySelector('[data-checks] [data-check="{id}"]')?.dataset.state === "{state}""#
     )
 }
 
@@ -2083,7 +2083,7 @@ fn a_page_shows_a_check_move_from_running_to_passed_live() {
     job.finished(&run.id, &entry("fmt", "passed"), &[]);
     browser.wait_for(&shows("fmt", "passed"));
     browser.wait_for(
-        r#"document.querySelector('[data-check="fmt"] .seconds').textContent === "1.5 s""#,
+        r#"document.querySelector('[data-check="fmt"] .wk-time').textContent === "2s""#,
     );
     job.done(
         &run.id,
@@ -2091,7 +2091,7 @@ fn a_page_shows_a_check_move_from_running_to_passed_live() {
         &[],
     );
     browser.wait_for(&shows("tests", "failed"));
-    browser.wait_for(r#"document.querySelector('section.run').dataset.state === "done""#);
+    browser.wait_for(r#"document.querySelector('[data-run]').dataset.state === "done""#);
     assert_eq!(
         browser.eval("window.stayed === true"),
         json!(true),
@@ -2141,12 +2141,12 @@ fn two_pages_both_update() {
     for page in [&first, &second] {
         browser.on(page);
         browser.wait_for(&format!(
-            r#"document.querySelector('section.run').dataset.run === "{}""#,
+            r#"document.querySelector('[data-run]').dataset.run === "{}""#,
             next.id
         ));
         browser.wait_for(&shows("tests", "passed"));
         assert_eq!(
-            browser.eval("document.querySelectorAll('section.run').length"),
+            browser.eval("document.querySelectorAll('[data-run]').length"),
             json!(2)
         );
     }
@@ -4967,13 +4967,13 @@ fn the_page_says_what_each_person_can_do() {
         reader.eval("document.querySelector('[data-said] [data-cannot]').textContent.includes('write access')"),
         json!(true)
     );
-    reader.wait_for(r#"!!document.querySelector('[data-weakenings] [data-cannot]')"#);
+    reader.wait_for(r#"!!document.querySelector('[data-now] [data-cannot]')"#);
     // A writer gives verdicts but cannot accept.
     let mut writer = browser::Browser::start();
     writer.sign_in(&app, &sign_in("writer-code", "/"));
     writer.open(&url);
     writer.wait_for(r#"!!document.querySelector('button[data-say="looks_right"]')"#);
-    writer.wait_for(r#"!!document.querySelector('[data-weakenings] [data-cannot]')"#);
+    writer.wait_for(r#"!!document.querySelector('[data-now] [data-cannot]')"#);
     assert_eq!(
         writer.eval("!!document.querySelector('button[data-accept]')"),
         json!(false)
@@ -4982,7 +4982,7 @@ fn the_page_says_what_each_person_can_do() {
     let mut admin = browser::Browser::start();
     admin.sign_in(&app, &sign_in("admin-code", "/"));
     admin.open(&url);
-    admin.wait_for(r#"!!document.querySelector('[data-weakenings] button[data-accept]')"#);
+    admin.wait_for(r#"!!document.querySelector('[data-now] button[data-accept]')"#);
     assert_eq!(
         admin.eval("document.querySelector('[data-weakenings]').textContent.includes('runs another command')"),
         json!(true)
@@ -5029,7 +5029,7 @@ fn fits(code: &str, card: &str) -> String {
         "(() => {{
             const code = document.querySelector('{code}').getBoundingClientRect();
             const card = document.querySelector('{card}').getBoundingClientRect();
-            const runs = document.querySelector('aside.runs').getBoundingClientRect();
+            const runs = document.querySelector('aside.wk-side').getBoundingClientRect();
             const page = document.documentElement;
             const beside = runs.top < card.bottom && runs.left > card.left;
             return JSON.stringify({{
@@ -5218,7 +5218,7 @@ fn pictures() {
     reader.sign_in(&world().worker.url, &sign_in("reader-code", "/"));
     reader.open(&url);
     reader.view(1280, 900, false, false);
-    reader.wait_for(r#"!!document.querySelector('[data-weakenings] [data-cannot]')"#);
+    reader.wait_for(r#"!!document.querySelector('[data-now] [data-cannot]')"#);
     reader.wait_for(&loaded("img", "after"));
     shoot(&mut reader, "review-light-reader");
 
