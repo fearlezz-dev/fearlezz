@@ -26,6 +26,36 @@ struct Reply {
     size: usize,
 }
 
+impl Reply {
+    /// Whether GitHub said nothing to the question: it failed itself (`5xx`) or limited the
+    /// rate (`429`, or `403` asking to wait). Such an answer is never read as a no: the caller
+    /// gets an error, which it tries again or reports as try again, and keeps nothing of it.
+    fn silent(&self) -> bool {
+        self.status >= 500
+            || self.status == 429
+            || (self.status == 403 && self.retry_after.is_some())
+    }
+
+    /// The error of an answer that says nothing to `what`.
+    fn unanswered(&self, what: &str) -> worker::Error {
+        worker::Error::RustError(format!("GitHub answered {} for {what}", self.status))
+    }
+
+    /// GitHub's OAuth answer: its `access_token` when it gave one, its `error` when it refused,
+    /// and an error when it said neither (a failure or rate limit, or a body without either).
+    fn oauth(&self, what: &str) -> Result<std::result::Result<&Value, &str>> {
+        if !self.silent() {
+            if self.body["access_token"].is_string() {
+                return Ok(Ok(&self.body));
+            }
+            if let Some(error) = self.body["error"].as_str() {
+                return Ok(Err(error));
+            }
+        }
+        Err(self.unanswered(what))
+    }
+}
+
 /// What every call to GitHub carries: it gives up after 10 seconds, so a GitHub that hangs
 /// never holds the host.
 pub fn timeout() -> AbortSignal {
@@ -209,11 +239,9 @@ pub async fn installation(config: &Config, repo: &str) -> Result<Option<u64>> {
     let url = format!("{}/repos/{repo}/installation", config.github_api);
     let reply = call(Method::Get, &url, Some(&jwt), None).await?;
     match reply.status {
-        200 => Ok(reply.body["id"].as_u64()),
+        200 if reply.body["id"].is_u64() => Ok(reply.body["id"].as_u64()),
         404 => Ok(None),
-        status => Err(worker::Error::RustError(format!(
-            "GitHub answered {status} for the installation on {repo}"
-        ))),
+        _ => Err(reply.unanswered(&format!("the installation on {repo}"))),
     }
 }
 
@@ -238,11 +266,18 @@ pub(crate) async fn latest_release(config: &Config, repo: &str) -> Result<Option
 }
 
 /// Whether anyone may read a repository. Only the app can tell for someone without a session;
-/// a repository it is not installed on counts as private.
+/// a repository it is not installed on, or that is gone, counts as private. An answer that
+/// does not say is an error.
 pub async fn public(config: &Config, repo: &str) -> Result<bool> {
-    Ok(as_app(config, repo)
-        .await?
-        .is_some_and(|body| body["private"] == false))
+    let Some(body) = as_app(config, repo).await? else {
+        return Ok(false);
+    };
+    body["private"]
+        .as_bool()
+        .map(|private| !private)
+        .ok_or_else(|| {
+            worker::Error::RustError(format!("GitHub did not say whether {repo} is private"))
+        })
 }
 
 /// A repository the app is installed on, as GitHub lists it to the app.
@@ -353,14 +388,18 @@ async fn listing(url: &str, auth: &str, field: Option<&str>) -> Result<Vec<Value
 }
 
 /// GitHub's answer on a repository, as the app sees it; None when the app is not installed
-/// there or GitHub does not answer 200.
+/// there or the repository is gone (`404`). Any other answer is an error.
 async fn as_app(config: &Config, repo: &str) -> Result<Option<Value>> {
     let Some(token) = installation_token(config, repo).await? else {
         return Ok(None);
     };
     let url = format!("{}/repos/{repo}", config.github_api);
     let reply = call(Method::Get, &url, Some(&token), None).await?;
-    Ok((reply.status == 200).then_some(reply.body))
+    match reply.status {
+        200 => Ok(Some(reply.body)),
+        404 => Ok(None),
+        _ => Err(reply.unanswered(repo)),
+    }
 }
 
 /// What a branch name's path segments must escape in a URL to GitHub: everything but letters,
@@ -479,7 +518,13 @@ pub async fn sight(config: &Config, repo: &str, token: &str) -> Result<Sight> {
     Ok(match reply.status {
         200 => match serde_json::from_value::<Repo>(reply.body) {
             Ok(repo) if !repo.private || repo.permissions.pull => Sight::Reads,
-            _ => Sight::Nothing,
+            Ok(_) => Sight::Nothing,
+            // An answer that does not say whether it is private says nothing of who reads it.
+            Err(error) => {
+                return Err(worker::Error::RustError(format!(
+                    "GitHub's answer for {repo} does not say who reads it: {error}"
+                )));
+            }
         },
         401 => Sight::BadToken,
         404 => Sight::Nothing,
@@ -492,7 +537,7 @@ pub async fn sight(config: &Config, repo: &str, token: &str) -> Result<Sight> {
     })
 }
 
-/// Trades an OAuth code for the person's token.
+/// Trades an OAuth code for the person's token; None when GitHub refuses the code.
 pub async fn exchange(config: &Config, code: &str, redirect_uri: &str) -> Result<Option<String>> {
     let url = format!("{}/login/oauth/access_token", config.github_web);
     let body = json!({
@@ -502,16 +547,27 @@ pub async fn exchange(config: &Config, code: &str, redirect_uri: &str) -> Result
         "redirect_uri": redirect_uri,
     });
     let reply = call(Method::Post, &url, None, Some(&body)).await?;
-    Ok(reply.body["access_token"].as_str().map(str::to_owned))
+    Ok(reply
+        .oauth("a sign in code")?
+        .ok()
+        .and_then(|body| body["access_token"].as_str())
+        .map(str::to_owned))
 }
 
-/// The person a token belongs to; None when GitHub does not say.
+/// The person a token belongs to; None when GitHub no longer takes the token (`401`). Any
+/// other answer that does not name them is an error.
 pub(crate) async fn user(config: &Config, token: &str) -> Result<Option<User>> {
     let url = format!("{}/user", config.github_api);
     let reply = call(Method::Get, &url, Some(token), None).await?;
+    if reply.status == 401 {
+        return Ok(None);
+    }
     let login = reply.body["login"].as_str().map(str::to_owned);
     let id = reply.body["id"].as_u64();
-    Ok(login.zip(id).map(|(login, id)| User { login, id }))
+    match login.zip(id) {
+        Some((login, id)) if reply.status == 200 => Ok(Some(User { login, id })),
+        _ => Err(reply.unanswered("who signed in")),
+    }
 }
 
 /// A GitHub user: their login, which they may change, and their id, which never changes.
@@ -521,7 +577,8 @@ pub(crate) struct User {
 }
 
 /// What a person may do on a repository, as GitHub's collaborator permission says it with
-/// their own token; None when the token no longer works.
+/// their own token; None when the token no longer works. GitHub refusing to tell them (`403`,
+/// `404`) is less than write; an answer that says nothing is an error.
 pub async fn permission(
     config: &Config,
     repo: &str,
@@ -536,7 +593,8 @@ pub async fn permission(
     Ok(match (reply.status, reply.body["permission"].as_str()) {
         (401, _) => None,
         (200, Some(permission)) => Some(Role::of(permission)),
-        _ => Some(Role::Less),
+        (403 | 404, _) if !reply.silent() => Some(Role::Less),
+        _ => return Err(reply.unanswered(&format!("the role of {login} on {repo}"))),
     })
 }
 
@@ -935,12 +993,22 @@ pub(crate) async fn rerun_failed_jobs(
 
 /// Starts GitHub's device flow for the app: the codes a person enters on GitHub, as GitHub
 /// answers them (`device_code`, `user_code`, `verification_uri`, `expires_in`, `interval`); None
-/// when GitHub refuses, as it does while the app's device flow is off.
+/// when GitHub refuses, as it does while the app's device flow is off. An answer that is
+/// neither is an error.
 pub async fn device_code(config: &Config) -> Result<Option<Value>> {
     let url = format!("{}/login/device/code", config.github_web);
     let body = json!({"client_id": config.client_id});
     let reply = call(Method::Post, &url, None, Some(&body)).await?;
-    Ok((reply.status == 200 && reply.body["device_code"].is_string()).then_some(reply.body))
+    if reply.silent() {
+        return Err(reply.unanswered("a device sign in"));
+    }
+    if reply.status == 200 && reply.body["device_code"].is_string() {
+        return Ok(Some(reply.body));
+    }
+    if reply.body["error"].is_string() || (400..500).contains(&reply.status) {
+        return Ok(None);
+    }
+    Err(reply.unanswered("a device sign in"))
 }
 
 /// Where a device flow stands.
@@ -962,15 +1030,12 @@ pub async fn device_token(config: &Config, device_code: &str) -> Result<Device> 
         "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
     });
     let reply = call(Method::Post, &url, None, Some(&body)).await?;
-    if let Some(token) = UserToken::of(&reply.body) {
-        return Ok(Device::Token(token));
-    }
     let interval = reply.body["interval"].as_u64().unwrap_or(5);
-    Ok(match reply.body["error"].as_str() {
-        Some("authorization_pending") => Device::Pending { interval },
-        Some("slow_down") => Device::Pending { interval },
-        Some(error) => Device::Refused(error.to_owned()),
-        None => Device::Refused(format!("GitHub answered {}", reply.status)),
+    Ok(match reply.oauth("a device sign in")? {
+        Ok(body) => UserToken::of(body)
+            .map_or_else(|| Device::Refused("no token".to_owned()), Device::Token),
+        Err("authorization_pending" | "slow_down") => Device::Pending { interval },
+        Err(error) => Device::Refused(error.to_owned()),
     })
 }
 
@@ -993,7 +1058,8 @@ impl UserToken {
 }
 
 /// Renews a person's user token with its refresh token, as GitHub lets an app; None when
-/// GitHub refuses it (the refresh token expired, or the person revoked the app).
+/// GitHub refuses it (the refresh token expired, or the person revoked the app). An answer
+/// that is neither is an error, so a GitHub that fails never ends a sign in.
 pub async fn refresh(config: &Config, refresh_token: &str) -> Result<Option<UserToken>> {
     let url = format!("{}/login/oauth/access_token", config.github_web);
     let body = json!({
@@ -1003,5 +1069,8 @@ pub async fn refresh(config: &Config, refresh_token: &str) -> Result<Option<User
         "refresh_token": refresh_token,
     });
     let reply = call(Method::Post, &url, None, Some(&body)).await?;
-    Ok(UserToken::of(&reply.body))
+    Ok(reply
+        .oauth("renewing a sign in")?
+        .ok()
+        .and_then(UserToken::of))
 }

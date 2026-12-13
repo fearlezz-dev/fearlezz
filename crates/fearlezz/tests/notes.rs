@@ -193,6 +193,20 @@ fn login_keeps_a_token_only_the_user_can_read_and_logout_removes_it() {
 }
 
 #[test]
+fn login_keeps_asking_while_the_host_cannot_say() {
+    let host = FakeHost::start();
+    host.state.lock().unwrap().unsure_polls = 2;
+    let repo = repo(&host.url);
+    let config = tempfile::tempdir().unwrap();
+    let out = fz(&repo, config.path(), &["setup", "login"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("signed in as writer"), "{}", out.stdout);
+    assert_eq!(host.state.lock().unwrap().polls, 4);
+    let file = config.path().join("fearlezz/logins.json");
+    assert!(std::fs::read_to_string(&file).unwrap().contains(HOST_TOKEN));
+}
+
+#[test]
 fn login_says_whether_the_app_is_installed_on_the_repository() {
     let host = FakeHost::start();
     let repo = repo(&host.url);

@@ -139,6 +139,8 @@ pub struct State {
     pub(crate) held: BTreeSet<String>,
     /// How many held answers the host gave up on, by what held them.
     pub(crate) held_given_up: BTreeMap<String, usize>,
+    /// The answers GitHub fails, by what `marks` names of their requests, and how.
+    pub(crate) failing: BTreeMap<String, Failure>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
@@ -191,6 +193,17 @@ pub enum Stall {
     Lose,
     /// It refuses the write with `422`, as it does one that is wrong.
     Refuse,
+}
+
+/// How GitHub fails an answer without saying anything of what was asked.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Failure {
+    /// It fails itself: `502`.
+    Down,
+    /// It limits the rate: `403` with no calls left until a reset a minute on.
+    Limited,
+    /// It answers `200` with an empty object, which says nothing of what was asked.
+    Empty,
 }
 
 /// An Actions job of a workflow run.
@@ -325,11 +338,19 @@ impl FakeGitHub {
                     ),
                     ("owner/space-theirs".to_owned(), repo(true, Some(38), &[])),
                     // GitHub starts its answers about it and never finishes them while a test
-                    // holds them: only `reader` reads it.
+                    // holds them: `reader` reads it and `writer` writes it.
                     (
                         "owner/unfinished".to_owned(),
-                        repo(true, Some(39), &["reader"]),
+                        Repo {
+                            private: true,
+                            installation: Some(39),
+                            readers: set(&["reader", "writer"]),
+                            writers: set(&["writer"]),
+                            admins: set(&[]),
+                        },
                     ),
+                    // Public with the app, which GitHub fails to tell about while a test says so.
+                    ("owner/unsure".to_owned(), repo(false, Some(40), &[])),
                     // The settings tests: `sharer` writes it, makes a share, and loses it.
                     (
                         "owner/settled".to_owned(),
@@ -347,8 +368,8 @@ impl FakeGitHub {
                         Repo {
                             private: false,
                             installation: Some(7),
-                            readers: set(&["reader", "writer", "dev", "refresher"]),
-                            writers: set(&["writer", "dev", "refresher"]),
+                            readers: set(&["reader", "writer", "dev", "refresher", "faltering"]),
+                            writers: set(&["writer", "dev", "refresher", "faltering"]),
                             admins: set(&[]),
                         },
                     ),
@@ -358,6 +379,8 @@ impl FakeGitHub {
                 ("reader-code".to_owned(), "reader".to_owned()),
                 // Its trade is held unfinished by the test of answers GitHub never finishes.
                 ("unfinished-code".to_owned(), "reader".to_owned()),
+                // Signs in while GitHub fails to answer, by the test of GitHub failing.
+                ("unsteady-code".to_owned(), "unsteady".to_owned()),
                 ("stranger-code".to_owned(), "stranger".to_owned()),
                 ("writer-code".to_owned(), "writer".to_owned()),
                 ("admin-code".to_owned(), "admin".to_owned()),
@@ -403,6 +426,7 @@ impl FakeGitHub {
             given_up: BTreeMap::new(),
             held: BTreeSet::new(),
             held_given_up: BTreeMap::new(),
+            failing: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             pulls: BTreeMap::new(),
@@ -814,10 +838,17 @@ impl FakeGitHub {
         state.held.insert(what.to_owned());
     }
 
-    /// GitHub answers what `hold` named in full again.
+    /// GitHub answers what `hold` or `fail` named in full again.
     pub(crate) fn finish(&self, what: &str) {
         let mut state = self.state.lock().unwrap();
         state.held.remove(what);
+        state.failing.remove(what);
+    }
+
+    /// GitHub fails each answer `what` names (see `marks`) as `how` says, until `finish`.
+    pub(crate) fn fail(&self, what: &str, how: Failure) {
+        let mut state = self.state.lock().unwrap();
+        state.failing.insert(what.to_owned(), how);
     }
 
     /// How many answers `hold` held for `what` the host gave up on so far.
@@ -903,6 +934,30 @@ fn hang(mut stream: TcpStream, state: &Mutex<State>, repo: &str) {
     let mut state = state.lock().unwrap();
     let given_up = state.given_up.entry(repo.to_owned()).or_default();
     given_up.push((came, Instant::now()));
+}
+
+/// What a test may name a request by, to hold or fail it alone: its path without its query,
+/// the OAuth code, refresh token or device code it trades, and `@<login>` for the person whose
+/// token asks or whose refresh token or approved device code it trades.
+fn marks(state: &State, path: &str, body: &Value, token: &str) -> Vec<String> {
+    let bare = path.split_once('?').map_or(path, |(p, _)| p);
+    let field = |name: &str| body.get(name).and_then(Value::as_str);
+    let login = state
+        .tokens
+        .get(token)
+        .or_else(|| state.refreshes.get(field("refresh_token")?))
+        .or_else(|| state.devices.get(field("device_code")?)?.1.as_ref());
+    [
+        Some(bare),
+        field("code"),
+        field("refresh_token"),
+        field("device_code"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::to_owned)
+    .chain(login.map(|login| format!("@{login}")))
+    .collect()
 }
 
 /// Sends an answer's status and headers, then holds its body back until the host closes the
@@ -1027,6 +1082,42 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         .strip_prefix("Bearer ")
         .or_else(|| auth.strip_prefix("token "))
         .unwrap_or_default();
+    // What a test names this request by, before answering it changes what GitHub holds.
+    let (held, failing) = {
+        let state = state.lock().unwrap();
+        let marks = marks(&state, &path, &body, token);
+        let held = marks.iter().find(|m| state.held.contains(*m)).cloned();
+        let failing = marks.iter().find_map(|m| state.failing.get(m).copied());
+        (held, failing)
+    };
+    match failing {
+        Some(Failure::Down) => {
+            refuse(stream, 502, r#"{"message":"Server Error"}"#);
+            return;
+        }
+        Some(Failure::Limited) => {
+            let reset = crate::now() + 60;
+            let answer = r#"{"message":"API rate limit exceeded"}"#;
+            let mut stream = stream;
+            write!(
+                stream,
+                "HTTP/1.1 403 X\r\nContent-Type: application/json\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+            return;
+        }
+        Some(Failure::Empty) => {
+            let mut stream = stream;
+            write!(
+                stream,
+                "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            )
+            .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+            return;
+        }
+        None => {}
+    }
     let (status, answer) = answer(
         &mut state.lock().unwrap(),
         keys,
@@ -1059,15 +1150,6 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{etag}Content-Length: {}\r\nConnection: close\r\n\r\n",
         answer.len()
     );
-    let bare = path.split_once('?').map_or(path.as_str(), |(p, _)| p);
-    let held = {
-        let state = state.lock().unwrap();
-        [Some(bare), body["code"].as_str()]
-            .into_iter()
-            .flatten()
-            .find(|what| state.held.contains(*what))
-            .map(str::to_owned)
-    };
     if let Some(what) = held {
         unfinished(stream, state, &what, &head, &answer);
         return;

@@ -834,6 +834,10 @@ fn main() {
             access::an_answer_github_never_finishes_is_no_answer,
         ),
         (
+            "github_failing_is_no_answer",
+            access::github_failing_is_no_answer,
+        ),
+        (
             "the_policy_decides_who_reads_a_file_with_the_cli",
             access::the_policy_decides_who_reads_a_file_with_the_cli,
         ),
