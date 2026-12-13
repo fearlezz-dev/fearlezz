@@ -303,7 +303,7 @@ fn heavy_work_runs_at_once_without_the_queue_on_ci_and_for_a_light_check() {
 }
 
 #[test]
-fn a_check_that_runs_alone_waits_for_its_own_run_in_another_worktree_queue_or_not() {
+fn a_check_that_runs_alone_waits_for_its_own_run_in_another_worktree_without_the_queue() {
     let m = Machine::new(false);
     let root = m.repo.root.clone();
     let cache = m.repo.cache.clone();
@@ -315,23 +315,33 @@ fn a_check_that_runs_alone_waits_for_its_own_run_in_another_worktree_queue_or_no
         thread::sleep(Duration::from_millis(20));
     }
 
-    // Another check, and the same one on CI, run beside it at once.
-    for (args, env) in [
-        (&["run", "other"][..], &[][..]),
-        (&["run", "lone", "--fresh"][..], &[("CI", "true")][..]),
-    ] {
-        if args[1] == "lone" {
-            std::fs::write(m.path("open-lone"), "").unwrap();
-        }
-        let run = m.in_b(args, env);
+    // Another check runs beside it at once.
+    let other = m.in_b(&["run", "other"], &[]);
+    assert!(
+        finishes(&other, Duration::from_secs(30)),
+        "another check waited"
+    );
+    let out = other.join().unwrap();
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(!out.stderr.contains("wait "), "{}", out.stderr);
+
+    // The same check on CI reaches its command while the first still holds it.
+    let ci = m.in_b(&["run", "lone", "--fresh"], &[("CI", "true")]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while m.runs() != ["lone", "other", "lone"] {
+        assert!(!ci.is_finished(), "lone on CI ended before its command ran");
         assert!(
-            finishes(&run, Duration::from_secs(30)),
-            "{args:?} with {env:?} waited"
+            Instant::now() < deadline,
+            "lone on CI waited: {:?}",
+            m.runs()
         );
-        let out = run.join().unwrap();
-        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
-        assert!(!out.stderr.contains("wait "), "{}", out.stderr);
+        thread::sleep(Duration::from_millis(20));
     }
+    assert!(!held.is_finished(), "the first lone still holds it");
+    std::fs::write(m.path("open-lone"), "").unwrap();
+    let out = ci.join().unwrap();
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(!out.stderr.contains("wait "), "{}", out.stderr);
     assert!(held.join().unwrap().ok);
     std::fs::remove_file(m.path("open-lone")).unwrap();
     std::fs::remove_file(m.path("started-lone")).unwrap();

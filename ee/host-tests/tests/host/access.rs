@@ -496,11 +496,17 @@ pub(crate) fn an_answer_github_never_finishes_is_no_answer() {
             answer.text()
         );
     };
+    // The fake counts a give up once it sees the connection close, which may come just after
+    // the host's answer.
     let given_up = |what: &str| {
-        assert!(
-            github.held_given_up(what) > 0,
-            "the host gave up on the unfinished answer to {what}"
-        );
+        let until = Instant::now() + Duration::from_secs(5);
+        while github.held_given_up(what) == 0 {
+            assert!(
+                Instant::now() < until,
+                "the host gave up on the unfinished answer to {what}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     };
 
     // A reader: GitHub's answer on whether they read it never finishes.
