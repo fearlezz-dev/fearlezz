@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::effort::Report;
 use crate::signal::{Ask, Kind, Place, SessionKey, Signal};
 
 /// How long a working session may say nothing before it reads as quiet: the agent tool may
@@ -66,6 +67,12 @@ pub struct Session {
     pub since: i64,
     /// How many prompts the person sent it.
     pub turns: u32,
+    /// Its title, as its chat is named, when the agent said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The agent's latest word on what it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<Report>,
 }
 
 impl Session {
@@ -86,6 +93,8 @@ impl Session {
             standing: Standing::Working,
             since: first.at,
             turns: 0,
+            title: None,
+            word: None,
         };
         for signal in ordered {
             session.read(signal);
@@ -105,13 +114,13 @@ impl Session {
         if signal.parent.is_some() {
             self.parent.clone_from(&signal.parent);
         }
-        let standing = match signal.kind {
-            Kind::Started | Kind::Working => Standing::Working,
+        let standing = match &signal.kind {
+            Kind::Started | Kind::Working | Kind::Answered { .. } => Standing::Working,
             Kind::Prompted => {
                 self.turns += 1;
                 Standing::Working
             }
-            Kind::Asked { why } => Standing::NeedsYou {
+            Kind::Asked { why, .. } => Standing::NeedsYou {
                 why: match why {
                     Ask::Permission => Need::Permission,
                     Ask::Input => Need::Input,
@@ -119,6 +128,22 @@ impl Session {
             },
             Kind::Stopped => Standing::NeedsYou { why: Need::Turn },
             Kind::Ended => Standing::Ended,
+            // What the agent tells leaves where it stands as it was.
+            Kind::Reported { words } => {
+                self.word = Some(Report {
+                    session: signal.session.clone(),
+                    at: signal.at,
+                    words: words.clone(),
+                });
+                return;
+            }
+            Kind::Titled { title } => {
+                self.title = Some(title.clone());
+                return;
+            }
+            Kind::Attached { .. } | Kind::Linked { .. } | Kind::FullSendRequested { .. } => {
+                return;
+            }
         };
         // A heartbeat keeps a session at work without moving since when.
         if standing != self.standing || signal.kind == Kind::Prompted {

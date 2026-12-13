@@ -9,7 +9,7 @@ use super::notes::cli_token;
 use super::*;
 
 /// Milliseconds since the epoch.
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -19,12 +19,12 @@ fn now_ms() -> i64 {
     .unwrap()
 }
 
-const MINUTE: i64 = 60 * 1000;
+pub(crate) const MINUTE: i64 = 60 * 1000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// Signal `n` of the Claude Code session `id`, at `at`, of `kind` (with its fields).
-fn signal(id: &str, n: u64, at: i64, kind: Value) -> Value {
+pub(crate) fn signal(id: &str, n: u64, at: i64, kind: Value) -> Value {
     let mut signal = json!({"session": {"agent": "claude_code", "id": id}, "n": n, "at": at});
     for (key, value) in kind.as_object().unwrap() {
         signal[key] = value.clone();
@@ -32,16 +32,16 @@ fn signal(id: &str, n: u64, at: i64, kind: Value) -> Value {
     signal
 }
 
-fn kind(kind: &str) -> Value {
+pub(crate) fn kind(kind: &str) -> Value {
     json!({"kind": kind})
 }
 
-fn asked(why: &str) -> Value {
+pub(crate) fn asked(why: &str) -> Value {
     json!({"kind": "asked", "why": why})
 }
 
 /// Sends `signals` in one batch with `token`, as the companion does.
-fn send(token: &str, signals: &[Value]) -> Answer {
+pub(crate) fn send(token: &str, signals: &[Value]) -> Answer {
     let body = json!({"signals": signals}).to_string().into_bytes();
     let auth = format!("Bearer {token}");
     request(
@@ -57,21 +57,21 @@ fn send(token: &str, signals: &[Value]) -> Answer {
 }
 
 /// Sends `signals` and expects them taken.
-fn sent(token: &str, signals: &[Value]) -> Value {
+pub(crate) fn sent(token: &str, signals: &[Value]) -> Value {
     let answer = send(token, signals);
     assert_eq!(answer.status, 200, "{}", answer.text());
     answer.json()
 }
 
 /// The board of the person whose browser session `cookie` holds.
-fn board(cookie: &str) -> Value {
+pub(crate) fn board(cookie: &str) -> Value {
     let answer = get("/api/track/v1/board", &[("Cookie", cookie)]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     answer.json()
 }
 
 /// The session `id` as the board shows it, if it does.
-fn on_board(board: &Value, id: &str) -> Option<Value> {
+pub(crate) fn on_board(board: &Value, id: &str) -> Option<Value> {
     board["sessions"]
         .as_array()?
         .iter()
@@ -481,6 +481,11 @@ pub(crate) fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
         json!("board"),
         "the board comes first"
     );
+    assert_eq!(
+        browser.eval("Array.isArray(window.seen[0].inbox.groups)"),
+        json!(true),
+        "with the inbox"
+    );
 
     // At work, with its last word three seconds short of the half hour that makes it quiet.
     let at = now_ms() - 30 * MINUTE + 3000;
@@ -496,6 +501,16 @@ pub(crate) fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
         json!(1),
         "the board stays open"
     );
+
+    // An ask opens a wait the board is told of, and so does its close.
+    sent(
+        &token,
+        &[signal("live-3", 1, now_ms(), asked("permission"))],
+    );
+    let wait = "(m) => m.kind === 'waits' && m.waits.some((w) => w.session.id === 'live-3' && ";
+    browser.wait_for(&format!("window.seen.some({wait}!w.closed))"));
+    sent(&token, &[signal("live-3", 2, now_ms(), kind("working"))]);
+    browser.wait_for(&format!("window.seen.some({wait}w.closed))"));
 
     // Logged out, the board closes at the next change.
     let answer = get("/logout", &[("Cookie", &cookie)]);

@@ -70,6 +70,13 @@ describe("the board", () => {
     ]);
   });
 
+  test("waits and efforts on the live connection leave the board as it is", () => {
+    const feed = new BoardFeed();
+    const board = feed.take({ kind: "board", now: NOW, sessions: [session("a", { standing: "working" })] });
+    expect(feed.take({ kind: "waits" })).toBe(board);
+    expect(feed.take({ kind: "efforts" })).toBe(board);
+  });
+
   test("a session names what it needs in a few words", () => {
     expect(standingWord(session("p", { standing: "needs_you", why: "permission" }))).toBe("Asks permission");
     expect(standingWord(session("i", { standing: "needs_you", why: "input" }))).toBe("Asks you");

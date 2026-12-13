@@ -19,7 +19,10 @@ mod store;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use fearlezz_track::{Batch, Need, QUIET_MS, Session, Signal, Standing, TURN_MS};
+use fearlezz_track::{
+    Answer as Reply, Batch, Detail, Facts, Inbox, Kind, LinkKind, Need, QUIET_MS, Refused, Session,
+    SessionKey, Signal, Standing, TURN_MS, Tree, Wait,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast as _, JsValue};
 use worker::worker_sys::DurableObjectState;
@@ -30,7 +33,7 @@ use worker::{
 
 use crate::access::{self, Action, Person, Viewer};
 use crate::{Answer, Config, Refusal, cli, pages, session, work};
-use store::Store;
+use store::{NewEffort, NotLinked, NotTaken, Store};
 
 /// The most signals one batch may carry; the companion sends more in several.
 pub(crate) const MOST_SIGNALS: usize = 500;
@@ -44,6 +47,9 @@ pub(crate) const LONGEST_NAME: usize = 256;
 /// The largest number a signal's place and time may be: they are JavaScript numbers on the page
 /// and in the store.
 const SAFE: u64 = (1 << 53) - 1;
+
+/// The most open waits the inbox shows, oldest first.
+const MOST_WAITS: usize = 500;
 
 /// The most sessions the board shows.
 const MOST_SESSIONS: usize = 200;
@@ -132,6 +138,9 @@ fn bounded(batch: &Batch) -> Result<(), Refusal> {
                 .flatten()
                 .map(String::as_str)
         });
+        if let Some(why) = said_too_much(&signal.kind) {
+            return Err(Refusal::new(400, why));
+        }
         let parent = signal.parent.iter().map(|p| p.id.as_str());
         let long = std::iter::once(signal.session.id.as_str())
             .chain(place)
@@ -148,6 +157,147 @@ fn bounded(batch: &Batch) -> Result<(), Refusal> {
     }
     Ok(())
 }
+
+/// The longest an ask's words, one of its options, a report or why full send is asked for may
+/// be, in characters.
+pub(crate) const LONGEST_WORDS: usize = 4096;
+
+/// The longest the agent's last message or an answer's words may be, in characters.
+pub(crate) const LONGEST_MESSAGE: usize = 16 * 1024;
+
+/// The most options an ask may have.
+pub(crate) const MOST_OPTIONS: usize = 32;
+
+/// Why the text `kind` carries is beyond what a signal may carry, if it is.
+fn said_too_much(kind: &Kind) -> Option<String> {
+    let over = |text: &str, most: usize| text.chars().count() > most;
+    let words = format!(
+        "an ask's words, an option, a report or why full send is asked for is at most {LONGEST_WORDS} characters"
+    );
+    let named = format!("a title or an effort's title is at most {LONGEST_NAME} characters");
+    let message =
+        format!("the last message or an answer's words are at most {LONGEST_MESSAGE} characters");
+    let effort = |e: &fearlezz_track::EffortRef| match e {
+        fearlezz_track::EffortRef::Title(t) => over(t, LONGEST_NAME),
+        fearlezz_track::EffortRef::Id(_) => false,
+    };
+    match kind {
+        Kind::Asked {
+            ask, last_message, ..
+        } => {
+            if last_message
+                .as_deref()
+                .is_some_and(|m| over(m, LONGEST_MESSAGE))
+            {
+                return Some(message);
+            }
+            let ask = ask.as_ref()?;
+            if ask.options.len() > MOST_OPTIONS {
+                return Some(format!("an ask has at most {MOST_OPTIONS} options"));
+            }
+            let long = over(&ask.words, LONGEST_WORDS)
+                || ask.options.iter().any(|o| {
+                    over(&o.label, LONGEST_WORDS)
+                        || o.about.as_deref().is_some_and(|a| over(a, LONGEST_WORDS))
+                });
+            long.then_some(words)
+        }
+        Kind::Answered {
+            answer: Reply::Words { words },
+            ..
+        } => over(words, LONGEST_MESSAGE).then_some(message),
+        Kind::Reported { words: said } | Kind::FullSendRequested { words: Some(said) } => {
+            over(said, LONGEST_WORDS).then_some(words)
+        }
+        Kind::Titled { title } => over(title, LONGEST_NAME).then_some(named),
+        Kind::Attached { effort: e } => effort(e).then_some(named),
+        Kind::Linked { from, to, .. } => (effort(from) || effort(to)).then_some(named),
+        Kind::Started
+        | Kind::Prompted
+        | Kind::Working
+        | Kind::Answered { .. }
+        | Kind::Stopped
+        | Kind::Ended
+        | Kind::FullSendRequested { words: None } => None,
+    }
+}
+
+/// The largest body a person's call to their space may have, in bytes.
+const MOST_CALL_BYTES: usize = 64 * 1024;
+
+/// `GET /api/track/v1/inbox`: what waits for the person (`fearlezz_track::Inbox`); `401`
+/// without a browser session.
+pub(crate) async fn inbox(req: &Request, env: &Env, config: &Config) -> Answer {
+    let person = signed_in(req, env).await?;
+    forward(env, config, &person, Method::Get, "/inbox", None).await
+}
+
+/// `GET /api/track/v1/efforts`: the person's efforts as a tree (`fearlezz_track::Tree`).
+pub(crate) async fn efforts(req: &Request, env: &Env, config: &Config) -> Answer {
+    let person = signed_in(req, env).await?;
+    forward(env, config, &person, Method::Get, "/efforts", None).await
+}
+
+/// An id a path names; `404` for anything but a number.
+pub(crate) fn id(text: &str) -> Result<u64, Refusal> {
+    text.parse::<u64>().ok().ok_or_else(crate::not_found)
+}
+
+/// `GET /api/track/v1/efforts/<id>`: one effort in full (`fearlezz_track::Detail`); `404`
+/// for one the space does not have.
+pub(crate) async fn effort(req: &Request, env: &Env, config: &Config, id: &str) -> Answer {
+    let person = signed_in(req, env).await?;
+    let path = format!("/effort?id={}", self::id(id)?);
+    forward(env, config, &person, Method::Get, &path, None).await
+}
+
+/// `POST /api/track/v1/waits/<id>/answer`, `POST /api/track/v1/efforts`,
+/// `POST /api/track/v1/efforts/<id>/links`, `POST /api/track/v1/attachments` and
+/// `POST /api/track/v1/full-send`: what the person says in their space, as JSON from the app's
+/// own page with their browser session; never with a token, so no agent says any of it.
+pub(crate) async fn say(mut req: Request, env: &Env, config: &Config, path: &str) -> Answer {
+    let person = access::speaker(&req, env, config, "answer for your agents").await?;
+    let body = req.bytes().await?;
+    if body.len() > MOST_CALL_BYTES {
+        return Err(Refusal::new(
+            413,
+            format!("a call carries at most {} KiB", MOST_CALL_BYTES / 1024),
+        ));
+    }
+    let body = String::from_utf8(body).map_err(|e| Refusal::new(400, format!("send JSON: {e}")))?;
+    forward(env, config, &person, Method::Post, path, Some(body)).await
+}
+
+/// Hands `person`'s call to their space and answers what it answers: its status and its JSON.
+async fn forward(
+    env: &Env,
+    config: &Config,
+    person: &Person,
+    method: Method,
+    path: &str,
+    body: Option<String>,
+) -> Answer {
+    let id = person.id(env, config).await?;
+    let mut init = RequestInit::new();
+    let headers = Headers::new();
+    headers.set(LOGIN, &person.login)?;
+    init.with_method(method).with_headers(headers);
+    if let Some(body) = body {
+        init.with_body(Some(body.into()));
+    }
+    let mut answer = fetch(env, id, &format!("https://space{path}"), &init).await?;
+    let status = answer.status_code();
+    let text = answer.text().await?;
+    let headers = Headers::new();
+    headers.set("Content-Type", "application/json")?;
+    headers.set("Cache-Control", "no-store")?;
+    Ok(Response::ok(text)?
+        .with_status(status)
+        .with_headers(headers))
+}
+
+/// The header the worker names the person's login in, for the space to record who answered.
+const LOGIN: &str = "X-Fearlezz-Login";
 
 /// `GET /api/track/v1/board`: the board of the person whose browser session the request holds
 /// (`Board`); `401` without one.
@@ -241,8 +391,24 @@ struct Shown {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Live<'a> {
-    Board { now: i64, sessions: &'a [Shown] },
-    Sessions { now: i64, sessions: &'a [Shown] },
+    Board {
+        now: i64,
+        sessions: &'a [Shown],
+        inbox: &'a Inbox,
+    },
+    Sessions {
+        now: i64,
+        sessions: &'a [Shown],
+    },
+    /// Waits that opened or closed.
+    Waits {
+        now: i64,
+        waits: &'a [Wait],
+    },
+    /// The efforts' tree, when an effort, a link or an attached session changed.
+    Efforts {
+        tree: &'a Tree,
+    },
 }
 
 /// `sessions` with the work each is on, for `person`: the work of the session's repository and
@@ -327,6 +493,67 @@ fn on_board(session: &Session, now: i64) -> bool {
 /// Milliseconds since the epoch, by the runtime's clock.
 fn now_ms() -> i64 {
     js_sys::Date::now() as i64
+}
+
+/// A person's answer to a wait, as the space receives it.
+#[derive(Deserialize)]
+struct Answered {
+    #[serde(flatten)]
+    answer: Reply,
+    version: u64,
+    key: String,
+}
+
+/// The login the worker named in `LOGIN`.
+fn login(req: &Request) -> Result<String> {
+    req.headers()
+        .get(LOGIN)?
+        .ok_or_else(|| worker::Error::RustError("the worker named no login".to_owned()))
+}
+
+/// The number the query parameter `name` of `req` holds, if it holds one.
+fn number(req: &Request, name: &str) -> Option<u64> {
+    req.url()
+        .ok()?
+        .query_pairs()
+        .find(|(n, _)| n == name)
+        .and_then(|(_, v)| v.parse().ok())
+}
+
+/// The space's refusal: `{"error"}` with `status`.
+fn refuse(status: u16, error: impl Into<String>) -> Result<Response> {
+    Ok(Response::from_json(&serde_json::json!({"error": error.into()}))?.with_status(status))
+}
+
+/// What a closed wait says to an answer that came after the first.
+fn closed_by(wait: &Wait) -> String {
+    use fearlezz_track::{Closed, Where, Who};
+    match &wait.closed {
+        Some(Closed::Answered { who, place, .. }) => {
+            let who = match who {
+                Who::Person => "the person",
+                Who::FullSend { .. } => "full send",
+            };
+            let place = match place {
+                Where::Host => "on the host",
+                Where::Tool => "in the agent's tool",
+            };
+            format!("the wait was answered first, by {who} {place}")
+        }
+        Some(Closed::MovedOn { .. }) => {
+            "the wait closed first: the session moved on in its tool".to_owned()
+        }
+        None => "the wait is open".to_owned(),
+    }
+}
+
+/// Why a link, an attachment or an effort was not made, as the space answers it.
+fn not_linked(not: &NotLinked) -> Result<Response> {
+    match not {
+        NotLinked::Missing => refuse(404, "no such effort"),
+        NotLinked::ToItself => refuse(400, "an effort does not link to itself"),
+        NotLinked::Loop => refuse(409, "that would make an effort part of itself"),
+    }
 }
 
 /// The moment up to which the open boards were told what time alone changed.
@@ -422,6 +649,277 @@ impl SpaceRoom {
         Ok(())
     }
 
+    /// Tells every open board whose session still lasts `text`, and closes those whose session
+    /// ended.
+    async fn broadcast(&self, text: &str) -> Result<()> {
+        for socket in self.state.get_websockets() {
+            let Some(held) = socket.deserialize_attachment::<Held>().ok().flatten() else {
+                continue;
+            };
+            let sent = match session::find(&self.env, &held.session).await? {
+                Some(_) => socket.send_with_str(text),
+                None => socket.close(Some(1008), Some(SIGNED_OUT)),
+            };
+            if let Err(error) = sent {
+                worker::console_log!("a board missed a change: {error}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells the open boards the waits that changed, and the efforts' tree when `efforts`
+    /// changed (an effort, a link, an attachment, or an attached session or its wait). A board that missed it reads it again when it opens.
+    async fn tell_waits(&self, store: &Store, now: i64, waits: &[Wait], efforts: bool) {
+        if !self.watched() {
+            return;
+        }
+        let told = async {
+            if !waits.is_empty() {
+                let text = serde_json::to_string(&Live::Waits { now, waits })?;
+                self.broadcast(&text).await?;
+            }
+            if efforts {
+                let tree = Self::tree(store, now)?;
+                if !tree.efforts.is_empty() {
+                    let text = serde_json::to_string(&Live::Efforts { tree: &tree })?;
+                    self.broadcast(&text).await?;
+                }
+            }
+            Ok::<(), worker::Error>(())
+        };
+        if let Err(error) = told.await {
+            worker::console_error!("the boards were not told of waits or efforts: {error}");
+        }
+    }
+
+    /// Whether any of `waits` is of a session attached to an effort, so the tree changed.
+    fn touches_efforts(store: &Store, waits: &[Wait]) -> Result<bool> {
+        if waits.is_empty() {
+            return Ok(false);
+        }
+        Ok(store
+            .attachments()?
+            .iter()
+            .any(|a| waits.iter().any(|w| w.session == a.session)))
+    }
+
+    /// The efforts' tree at `now`.
+    fn tree(store: &Store, now: i64) -> Result<Tree> {
+        let efforts = store.efforts()?;
+        let attachments = store.attachments()?;
+        let (sessions, waits) = Self::attached(store, &attachments, now)?;
+        Ok(Facts {
+            efforts: &efforts,
+            attachments: &attachments,
+            sessions: &sessions,
+            waits: &waits,
+        }
+        .tree(now))
+    }
+
+    /// The attached sessions that said anything in the board's window (`SHOWN_MS` and
+    /// `TURN_MS`) where they stand at `now`, and their open waits: an effort shows its recent
+    /// sessions, so reading it never grows with every session it ever had.
+    fn attached(
+        store: &Store,
+        attachments: &[fearlezz_track::Attachment],
+        now: i64,
+    ) -> Result<(Vec<Session>, Vec<Wait>)> {
+        let mut keys: Vec<SessionKey> = attachments.iter().map(|a| a.session.clone()).collect();
+        keys.sort();
+        keys.dedup();
+        let sessions: Vec<Session> = store
+            .sessions_since(&keys, now - SHOWN_MS - TURN_MS)?
+            .iter()
+            .filter_map(|signals| Session::derive(signals, now))
+            .collect();
+        let recent: Vec<SessionKey> = sessions.iter().map(|s| s.key.clone()).collect();
+        let waits = store
+            .waits_of(&recent)?
+            .into_iter()
+            .filter(Wait::is_open)
+            .collect();
+        Ok((sessions, waits))
+    }
+
+    /// Effort `id` in full at `now`, if the space has it.
+    fn detail(store: &Store, id: u64, now: i64) -> Result<Option<Detail>> {
+        let efforts = store.efforts()?;
+        let Some(effort) = efforts.iter().find(|e| e.id == id) else {
+            return Ok(None);
+        };
+        let attachments = store.attachments()?;
+        let (sessions, open) = Self::attached(store, &attachments, now)?;
+        let facts = Facts {
+            efforts: &efforts,
+            attachments: &attachments,
+            sessions: &sessions,
+            waits: &open,
+        };
+        let row = facts.row(effort, &mut std::collections::BTreeSet::new());
+        let keys: Vec<SessionKey> = row.sessions.iter().map(|m| m.session.key.clone()).collect();
+        let reports = Store::reports(&store.sessions(&keys)?);
+        let waits = store.waits_of(&keys)?;
+        Ok(Some(Detail::of(
+            now,
+            row,
+            store.links()?,
+            &attachments,
+            &reports,
+            &waits,
+        )))
+    }
+
+    /// `/answer?id=<id>`: the person's answer to wait `id` (`Answered`, with their login in `LOGIN`).
+    /// Answers the wait as it now is; `409` with the wait when it closed before (naming the
+    /// answer that won) or changed since the version the answer names, `400` for an answer
+    /// that does not fit it, `404` for no such wait.
+    async fn answer(&self, store: &Store, mut req: Request) -> Result<Response> {
+        let login = login(&req)?;
+        let Some(id) = number(&req, "id") else {
+            return refuse(400, "name the wait by its id");
+        };
+        let Ok(said) = req.json::<Answered>().await else {
+            return refuse(
+                400,
+                "send {\"answer\", \"version\", \"key\"} with the answer's fields",
+            );
+        };
+        if said.key.is_empty() || said.key.chars().count() > LONGEST_NAME {
+            return refuse(
+                400,
+                format!("an answer's key is 1 to {LONGEST_NAME} characters"),
+            );
+        }
+        if let Reply::Words { words } = &said.answer
+            && words.chars().count() > LONGEST_MESSAGE
+        {
+            return refuse(
+                400,
+                format!("an answer's words are at most {LONGEST_MESSAGE} characters"),
+            );
+        }
+        let now = now_ms();
+        match store.answer(id, said.answer, said.version, said.key, login, now)? {
+            Ok(changed) => {
+                let efforts = Self::touches_efforts(store, &changed)?;
+                self.tell_waits(store, now, &changed, efforts).await;
+                match changed.first() {
+                    Some(wait) => Response::from_json(wait),
+                    None => refuse(404, "no such wait"),
+                }
+            }
+            Err(NotTaken::Missing) => refuse(404, "no such wait"),
+            Err(NotTaken::Refused(why, wait)) => {
+                let (status, error) = match why {
+                    Refused::Closed => (409, closed_by(&wait)),
+                    Refused::Stale => (
+                        409,
+                        format!(
+                            "the wait changed since version {}; it is at version {}",
+                            said.version, wait.version
+                        ),
+                    ),
+                    Refused::Unfit => (
+                        400,
+                        "the answer does not fit the wait: a question takes an option or words, anything else yes or no".to_owned(),
+                    ),
+                };
+                Ok(
+                    Response::from_json(&serde_json::json!({"error": error, "wait": wait}))?
+                        .with_status(status),
+                )
+            }
+        }
+    }
+
+    /// `/efforts` (POST): makes an effort the person names (`NewEffort`).
+    async fn make_effort(&self, store: &Store, mut req: Request) -> Result<Response> {
+        let Ok(new) = req.json::<NewEffort>().await else {
+            return refuse(
+                400,
+                "send {\"title\"} and, if you like, \"parent\" and \"done\"",
+            );
+        };
+        let count = new.title.trim().chars().count();
+        if count == 0 || count > LONGEST_NAME {
+            return refuse(
+                400,
+                format!("an effort's title is 1 to {LONGEST_NAME} characters"),
+            );
+        }
+        let now = now_ms();
+        match store.make_effort(new, now)? {
+            Ok(effort) => {
+                self.tell_waits(store, now, &[], true).await;
+                Response::from_json(&effort)
+            }
+            Err(not) => not_linked(&not),
+        }
+    }
+
+    /// `/link?from=<id>`: links effort `from` to another as the person says (`{"link", "to"}`).
+    async fn link(&self, store: &Store, mut req: Request) -> Result<Response> {
+        #[derive(Deserialize)]
+        struct Linking {
+            link: LinkKind,
+            to: u64,
+        }
+        let Some(from) = number(&req, "from") else {
+            return refuse(400, "name the effort the link is from by its id");
+        };
+        let Ok(said) = req.json::<Linking>().await else {
+            return refuse(400, "send {\"link\", \"to\"}, the link one of the eight");
+        };
+        let now = now_ms();
+        match store.link(from, said.link, said.to, now)? {
+            Ok(link) => {
+                self.tell_waits(store, now, &[], true).await;
+                Response::from_json(&link)
+            }
+            Err(not) => not_linked(&not),
+        }
+    }
+
+    /// `/attach`: attaches a session to an effort as the person says (`{"session", "effort"}`).
+    async fn attach(&self, store: &Store, mut req: Request) -> Result<Response> {
+        #[derive(Deserialize)]
+        struct Attaching {
+            session: SessionKey,
+            effort: u64,
+        }
+        let Ok(said) = req.json::<Attaching>().await else {
+            return refuse(400, "send {\"session\": {\"agent\", \"id\"}, \"effort\"}");
+        };
+        let now = now_ms();
+        match store.attach(said.session, said.effort, now)? {
+            Ok(attachment) => {
+                self.tell_waits(store, now, &[], true).await;
+                Response::from_json(&attachment)
+            }
+            Err(not) => not_linked(&not),
+        }
+    }
+
+    /// `/full-send`: the person marks a session full send or refuses it
+    /// (`{"session", "approve"}`). Answers `{"full_send"}`, the mark as it now is or null.
+    async fn full_send(&self, store: &Store, mut req: Request) -> Result<Response> {
+        #[derive(Deserialize)]
+        struct Marking {
+            session: SessionKey,
+            approve: bool,
+        }
+        let login = login(&req)?;
+        let Ok(said) = req.json::<Marking>().await else {
+            return refuse(400, "send {\"session\": {\"agent\", \"id\"}, \"approve\"}");
+        };
+        let now = now_ms();
+        let (mark, changed) = store.full_send(said.session, said.approve, login, now)?;
+        let efforts = Self::touches_efforts(store, &changed)?;
+        self.tell_waits(store, now, &changed, efforts).await;
+        Response::from_json(&serde_json::json!({"full_send": mark, "closed": changed}))
+    }
+
     /// Whether a board is open on the space.
     fn watched(&self) -> bool {
         !self.state.get_websockets().is_empty()
@@ -462,22 +960,48 @@ impl DurableObject for SpaceRoom {
         match req.path().as_str() {
             "/signals" => {
                 let batch: Batch = req.json().await?;
-                let (accepted, changed) = store.keep(&batch.signals)?;
                 let now = now_ms();
+                let kept = store.keep(batch.signals, now)?;
                 let changed: Vec<Session> = store
-                    .sessions(&changed)?
+                    .sessions(&kept.sessions)?
                     .iter()
                     .filter_map(|signals: &Vec<Signal>| Session::derive(signals, now))
                     .collect();
+                let attached = store
+                    .attachments()?
+                    .iter()
+                    .any(|a| kept.sessions.contains(&a.session));
                 if let Err(error) = self.push(now, changed).await {
                     worker::console_error!("the boards were not told of new signals: {error}");
                 }
+                self.tell_waits(&store, now, &kept.waits, kept.efforts || attached)
+                    .await;
                 // The board is read again only for a board that is open.
                 if self.watched() {
                     self.arm(&Self::read(&store, now)?, now).await?;
                 }
-                Response::from_json(&accepted)
+                Response::from_json(&kept.accepted)
             }
+            "/inbox" => {
+                let now = now_ms();
+                Response::from_json(&Inbox::of(store.open_waits(MOST_WAITS)?, now))
+            }
+            "/answer" => self.answer(&store, req).await,
+            "/efforts" if req.method() == Method::Post => self.make_effort(&store, req).await,
+            "/efforts" => Response::from_json(&Self::tree(&store, now_ms())?),
+            "/effort" => {
+                let Some(id) = number(&req, "id") else {
+                    return refuse(400, "name the effort by its id");
+                };
+                let now = now_ms();
+                match Self::detail(&store, id, now)? {
+                    Some(detail) => Response::from_json(&detail),
+                    None => refuse(404, "no such effort"),
+                }
+            }
+            "/link" => self.link(&store, req).await,
+            "/attach" => self.attach(&store, req).await,
+            "/full-send" => self.full_send(&store, req).await,
             "/board" => {
                 let now = now_ms();
                 Response::from_json(&Read {
@@ -511,6 +1035,7 @@ impl DurableObject for SpaceRoom {
                     .send_with_str(serde_json::to_string(&Live::Board {
                         now,
                         sessions: &shown,
+                        inbox: &Inbox::of(store.open_waits(MOST_WAITS)?, now),
                     })?)?;
                 // A mark already kept stays: moving it would lose a quiet session the alarm has
                 // yet to tell the boards already open.

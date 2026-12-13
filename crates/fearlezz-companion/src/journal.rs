@@ -70,7 +70,7 @@ pub(crate) fn append(
     // later signal for one it has.
     .map_or_else(|| recovered(state, &session), Ok)?;
     let at = now_ms();
-    let this = serde_json::to_value(kind)?;
+    let this = serde_json::to_value(&kind)?;
     let repeats = matches!(kind, Kind::Working | Kind::Asked { .. })
         && count.last.as_ref() == Some(&this)
         && at - count.at < HEARTBEAT_MS;

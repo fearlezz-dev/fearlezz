@@ -36,6 +36,8 @@ mod showcase;
 mod space;
 #[path = "host/versions.rs"]
 mod versions;
+#[path = "host/waits.rs"]
+mod waits;
 #[path = "host/worker.rs"]
 mod worker;
 
@@ -688,6 +690,38 @@ fn main() {
         (
             "a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet",
             space::a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet,
+        ),
+        (
+            "an_ask_opens_a_wait_in_the_inbox_under_its_kind",
+            waits::an_ask_opens_a_wait_in_the_inbox_under_its_kind,
+        ),
+        (
+            "the_first_answer_wins_and_a_later_one_names_it",
+            waits::the_first_answer_wins_and_a_later_one_names_it,
+        ),
+        (
+            "an_answer_seen_in_the_tool_closes_the_hosts_wait",
+            waits::an_answer_seen_in_the_tool_closes_the_hosts_wait,
+        ),
+        (
+            "what_an_agent_tells_never_closes_a_wait",
+            waits::what_an_agent_tells_never_closes_a_wait,
+        ),
+        (
+            "a_full_send_session_answers_its_own_asks",
+            waits::a_full_send_session_answers_its_own_asks,
+        ),
+        (
+            "efforts_nest_link_and_roll_up_where_their_sessions_stand",
+            waits::efforts_nest_link_and_roll_up_where_their_sessions_stand,
+        ),
+        (
+            "links_of_all_eight_kinds_round_trip",
+            waits::links_of_all_eight_kinds_round_trip,
+        ),
+        (
+            "another_person_reads_and_answers_none_of_it",
+            waits::another_person_reads_and_answers_none_of_it,
         ),
         (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",

@@ -123,7 +123,7 @@ fn declarations() -> String {
     text
 }
 
-/// Every type of the track model the board page reads, each declared once.
+/// Every type of the track model the board, inbox and efforts pages read, each declared once.
 fn track_declarations() -> String {
     let cfg = Config::new().with_large_int("number");
     let decls = [
@@ -133,6 +133,35 @@ fn track_declarations() -> String {
         track::SessionKey::decl(&cfg),
         track::Agent::decl(&cfg),
         track::Place::decl(&cfg),
+        track::Report::decl(&cfg),
+        track::Inbox::decl(&cfg),
+        track::Group::decl(&cfg),
+        track::Wait::decl(&cfg),
+        track::WaitKind::decl(&cfg),
+        track::Question::decl(&cfg),
+        track::Choice::decl(&cfg),
+        track::Closes::decl(&cfg),
+        track::Closed::decl(&cfg),
+        track::Answer::decl(&cfg),
+        track::Who::decl(&cfg),
+        track::Where::decl(&cfg),
+        track::Rule::decl(&cfg),
+        track::FullSend::decl(&cfg),
+        track::Requester::decl(&cfg),
+        track::Tree::decl(&cfg),
+        track::Row::decl(&cfg),
+        track::Member::decl(&cfg),
+        track::Rolled::decl(&cfg),
+        track::Effort::decl(&cfg),
+        track::Done::decl(&cfg),
+        track::Source::decl(&cfg),
+        track::Detail::decl(&cfg),
+        track::Event::decl(&cfg),
+        track::Happened::decl(&cfg),
+        track::Link::decl(&cfg),
+        track::LinkKind::decl(&cfg),
+        track::LinkGroup::decl(&cfg),
+        track::Attachment::decl(&cfg),
     ];
     let mut text = String::from(
         "// Generated from crates/fearlezz-track by ee/host-tests/tests/types.rs; do not edit.\n\
