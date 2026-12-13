@@ -5,7 +5,7 @@
 // connection: the effort is read again whenever the tree or a wait changes.
 
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup } from "solid-js";
-import { type Detail, type Read, type Worked, eventRevisions, picturesLine, readDetail, readTree, runFacts, workOf } from "./effort";
+import { type Detail, type Read, type Worked, eventRevisions, picturesLine, readDetail, readTree, runFacts, runMark, workOf } from "./effort";
 import { fileUrl } from "./grant";
 import { type Status, connect } from "./live";
 import { githubPull, isFullSend, pullOf, sessionName, short } from "./needs";
@@ -246,10 +246,6 @@ function PartLine(props: { part: Part; board: Board | undefined; links: string[]
     </li>
   );
 }
-
-/** How a run stands, as a mark: passed is good news, failed needs a person, the rest is quiet. */
-const runMark = (state: NonNullable<Worked["run"]>["state"]): Marked =>
-  state === "passed" ? { level: "normal", tone: "ok", words: "passed" } : state === "failed" ? { level: "normal", words: "failed" } : { level: "quiet", words: state };
 
 /** Why a part shows no proof: no agent, a session the host knows no work of, or none of its
  * repository and branch. */

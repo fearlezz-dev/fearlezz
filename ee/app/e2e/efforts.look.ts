@@ -32,7 +32,7 @@ async function thumbs(page: Page) {
   await page.locator("[data-pictures]").scrollIntoViewIfNeeded();
   await expect(page.locator("[data-pictures] img").first()).toBeVisible();
   await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("[data-pictures] img")].every((i) => i.complete && i.naturalWidth > 0));
-  await page.evaluate(() => document.querySelectorAll(".bp-shell-content, .bp-side").forEach((e) => e.scrollTo(0, 0)));
+  await page.evaluate(() => document.querySelectorAll(".bp-shell-body, .bp-shell-content, .bp-side").forEach((e) => e.scrollTo(0, 0)));
 }
 
 /** Makes the row of `session` current, by keys. */
@@ -175,4 +175,37 @@ test("board: the last row, current with its status open, is whole above the keys
     // A phone shows no keys.
     return node.top >= side.top && node.bottom <= side.bottom && (keys.height === 0 || side.bottom <= keys.top);
   });
+});
+
+test("board: a tree longer than its sidebar ends on a fold at a row's edge, counting the rows below", async ({ page }) => {
+  await show(page, "/board", TRACK_BOARD.tree!);
+  const said = await page.evaluate(() => {
+    const side = document.querySelector(".bp-side")!;
+    const fold = side.querySelector<HTMLElement>(".bp-side-fold");
+    if (!fold) return { fits: side.scrollHeight <= side.clientHeight + 1 };
+    const top = fold.getBoundingClientRect().top;
+    const rows = [...side.querySelectorAll("[data-item]")].map((row) => row.getBoundingClientRect());
+    return {
+      cut: rows.filter((row) => row.top < top - 1 && row.bottom > top + 1).length,
+      hidden: rows.filter((row) => row.top >= top - 1).length,
+      words: fold.textContent,
+    };
+  });
+  // On a phone the tree may fit whole; then there is no fold to judge.
+  if ("fits" in said) return expect(said.fits, "a tree with no fold fits its sidebar").toBe(true);
+  expect(said.cut, "no row is cut by the fold").toBe(0);
+  expect(said.words).toBe(said.hidden === 1 ? "1 more below" : `${said.hidden} more below`);
+  await page.keyboard.press("End");
+  await expect(page.locator(".bp-side-fold"), "at the tree's end every row fits and the fold goes").toHaveCount(0);
+});
+
+test("effort: on a phone the parts show whole, the picked part under them", async ({ page }, info) => {
+  test.skip(!info.project.name.includes("mobile"), "a phone's layout");
+  await effort(page, 2);
+  const parts = await page.evaluate(() => {
+    const side = document.querySelector(".bp-side")!;
+    return { scrolls: side.scrollHeight > side.clientHeight + 1 };
+  });
+  expect(parts.scrolls, "the parts list is never cut to scroll on its own").toBe(false);
+  await expect(page.locator(".ef-part").last()).toContainText("Notifications design");
 });

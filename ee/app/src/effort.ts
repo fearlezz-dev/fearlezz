@@ -6,7 +6,7 @@ import { KIND_WORDS, short } from "./needs";
 import { agentName } from "./space";
 import type { Shown } from "./space";
 import type { Detail as Told, Effort, Event, Source, Tree } from "./track";
-import { LINK_WORDS } from "./tree";
+import { LINK_WORDS, type Marked } from "./tree";
 
 /** The efforts' tree, or none when it could not be read; the page says so by showing no tree. */
 export async function readTree(): Promise<Tree | undefined> {
@@ -45,6 +45,15 @@ export function workOf(works: readonly Worked[] | undefined, session: Shown | un
 
 /** A run's facts after its mark: its checks, how long it took and how many rounds the work
  * had, as "4 checks · 12m · 2 rounds". */
+/** How a run stands, as a mark, the same as a work on its repository's page: passed is good
+ * news filled in ok, failed asks for a person filled in pen, a run still going or cancelled is
+ * quiet. */
+export function runMark(state: NonNullable<Worked["run"]>["state"]): Marked {
+  if (state === "passed") return { level: "strong", tone: "ok", words: "passed" };
+  if (state === "failed") return { level: "strong", tone: "pen", words: "failed" };
+  return { level: "quiet", words: state };
+}
+
 export function runFacts(work: Worked): string {
   const run = work.run;
   if (!run) return "";
@@ -80,7 +89,10 @@ export async function readEffort(id: number): Promise<Detail | undefined> {
   return read.kind === "effort" ? read.detail : undefined;
 }
 
-const BY: Record<Source, string> = { seen: "seen", told: "agent", person: "you" };
+/** Who made a change, one word per actor: an agent's own word is "agent" on every row, since a
+ * link it told names no session to take its name from. */
+const AGENT = "agent";
+const BY: Record<Source, string> = { seen: "seen", told: AGENT, person: "you" };
 
 /** One event, as a revision's change and who made it. */
 function said(e: Event, titles: ReadonlyMap<number, Effort>): { change: string; by: string } {
@@ -93,12 +105,12 @@ function said(e: Event, titles: ReadonlyMap<number, Effort>): { change: string; 
         by: BY[e.link.by],
       };
     case "reported":
-      return { change: `“${e.report.words}”`, by: agentName(e.report.session.agent) };
+      return { change: `“${e.report.words}”`, by: AGENT };
     case "waited": {
       const closed = e.wait.closed;
       const ask = e.wait.ask.words;
-      if (!closed) return { change: `Asked you (${KIND_WORDS[e.wait.kind].toLowerCase()}): ${ask}`, by: agentName(e.wait.session.agent) };
-      if (closed.how === "moved_on") return { change: `${ask}: it moved on`, by: agentName(e.wait.session.agent) };
+      if (!closed) return { change: `Asked you (${KIND_WORDS[e.wait.kind].toLowerCase()}): ${ask}`, by: AGENT };
+      if (closed.how === "moved_on") return { change: `${ask}: it moved on`, by: AGENT };
       return { change: `${ask}: answered`, by: closed.who === "full_send" ? "full send" : "you" };
     }
   }
