@@ -28,8 +28,9 @@ struct Reply {
 
 impl Reply {
     /// Whether GitHub said nothing to the question: it failed itself (`5xx`) or limited the
-    /// rate (`429`, or `403` asking to wait or saying it is a rate limit). Such an answer is never read as a no: the caller
-    /// gets an error, which it tries again or reports as try again, and keeps nothing of it.
+    /// rate (`429`, or `403` asking to wait or saying it is a rate limit). Such an answer is
+    /// never read as a no: the caller gets an error, which it tries again or reports as try
+    /// again, and keeps nothing of it.
     fn silent(&self) -> bool {
         // GitHub's secondary rate limit may come as a `403` with no header to wait by, only
         // its message saying so.
