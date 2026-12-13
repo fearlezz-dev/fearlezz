@@ -723,8 +723,9 @@ is stored.
   each full send mark or its end, and each status request. A request for a session's status
   stays open (`status_asks`) until the session reports.
 - **Live.** `/live/board` hands the page's WebSocket to the person's space, which sends the
-  board with the inbox, then each session a batch changed, each wait that opened or closed, the
-  efforts' tree when an effort, a link, an attachment or a wait changed, and on an alarm each
+  board with the inbox, the sessions marked full send and when the person last answered an ask,
+  then each session a batch changed, each wait that opened or closed, the efforts' tree when an
+  effort, a link, an attachment or a wait changed, every mark when one was set or ended, and on an alarm each
   session that went quiet with no new signal (set for the next moment time alone moves a session,
   while a board is open). A board whose sign in ended is closed with `1008` at the next change.
 
@@ -745,12 +746,21 @@ Track protocol, version 1. The companion names itself in `User-Agent` as
 | `POST /api/track/v1/attachments` | `{"session": {"agent", "id"}, "effort"}` from the app's page: attaches a session as the person says (`Attachment`). |
 | `GET /api/track/v1/companion` | The companion's WebSocket, with a CLI token: first `{"kind": "now", "full_send": [SessionKey], "answers": [Delivered], "status": [StatusAsk]}`, then `{"kind": "answered", "session", "n", "answer", …, "who", "rule"?}`, `{"kind": "full_send", "session", "on"}` and `{"kind": "status_asked", "session", "at"}` (`fearlezz_track::Down`; a kind a companion does not know it passes over). Closed with `1008` once the token no longer holds. `401` without a token that holds, a browser session included; `426` without upgrading. |
 | `POST /api/track/v1/status` | `{"session": {"agent", "id"}}` from the app's page: `StatusAnswer`, `{"status": "delivered"}` once a working session's request is kept, told to its companion now or when it next connects (its agent reports after its current step; a stop or end without a report closes it), `{"status": "idle", "last_word"?}` for one that is not at work, `{"status": "ended", "last_word"?}`, or `{"status": "reported", "words", "at"}` when it reported since it last moved on. `404` for a session the space lacks. |
-| `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions", "inbox"}`, then `{"kind": "sessions", "now", "sessions"}` with each session that changed, `{"kind": "waits", "now", "waits"}` with each wait that opened or closed, and `{"kind": "efforts", "tree"}`. Without upgrading, the board as JSON. |
+| `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions", "inbox", "full_send", "answered"}` (`full_send` the sessions marked full send, `answered` when the person last answered an ask in the past week, or null), then `{"kind": "sessions", "now", "sessions"}` with each session that changed, `{"kind": "waits", "now", "waits"}` with each wait that opened or closed, `{"kind": "efforts", "tree"}`, and `{"kind": "full_send", "full_send"}` with every mark after one was set or ended. Without upgrading, the board as JSON. |
 
-`/board` is the page (`ee/app/src/BoardPage.tsx`), linked from the home page's bar for a signed
-in person; anyone else signs in first. It groups the sessions as Needs you (permission, an answer
-or the person's turn, longest waiting first), Working, Quiet and Ended today. The page's types of
-the track model are generated into `ee/app/src/track.ts` (`host-tests/tests/types.rs`).
+Three pages read the space, each for a signed in person (anyone else signs in first):
+
+- `/` is what needs the person (`ee/app/src/NeedsPage.tsx`), where every page's Esc leads: one
+  column per kind of ask, oldest first, and a focus that decides one ask at a time and moves on.
+  Signed out, `/` is the landing; the list of works and repositories the home page showed is at
+  `/repositories`.
+- `/board` is one tree of efforts (`ee/app/src/BoardPage.tsx`): each session with its latest
+  word and how it stands, S asks it for its status in place, F turns its full send off.
+- `/-/efforts/<id>` is an effort's page (`ee/app/src/EffortPage.tsx`): its parts and the part
+  picked, with its pull request, proof, agent, latest status and what happened.
+
+The page's types of the track model are generated into `ee/app/src/track.ts`
+(`host-tests/tests/types.rs`).
 
 ### Two origins
 

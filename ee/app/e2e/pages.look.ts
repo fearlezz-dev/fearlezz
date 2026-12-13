@@ -60,7 +60,8 @@ for (const [name, { path, world }] of Object.entries(WORK)) {
 
 for (const [name, world] of Object.entries(HOME_STATES)) {
   test(`home page: ${name}`, async ({ page }) => {
-    await show(page, "/", world);
+    // Signed in, `/` is what needs the person; the home page's list is at `/repositories`.
+    await show(page, world.home === "signed-out" ? "/" : "/repositories", world);
     // Signed out the window holds the landing's story, which only scrolling plays, so a still of
     // the whole page shows only its first frame drawn tall; the window shows that frame as it is.
     await stills(page, `home/${name}`, world.home !== "signed-out");
@@ -74,22 +75,22 @@ for (const [name, world] of Object.entries(BOARD_STATES)) {
   });
 }
 
-// A session that comes to need the person while the board is open joins the top group live.
+// A session that comes to need the person while the board is open joins it live.
 test("board page: live arrival", async ({ page }) => {
   const world = BOARD_STATES.mixed!;
   const socket = await serve(page, world);
   await page.goto("/board");
   await settled(page, false);
   socket.send({ kind: "sessions", now: NOW * 1000, sessions: [BOARD_ARRIVAL] });
-  const arrived = page.locator('[data-group="needs"] [data-session="arrives"]');
+  const arrived = page.locator('[data-session="arrives"]');
   await expect(arrived).toBeVisible();
-  await expect(page.locator("[data-headline]")).toHaveText("4 agents need you");
+  await expect(page.locator(".b-head .bp-measure")).toContainText("4 need you");
   await stills(page, "board/live-arrival");
 });
 
-// The home page leads a signed in person to their board.
-test("the home page leads to the board", async ({ page }) => {
-  await show(page, "/", HOME_STATES.calm!);
+// The list of works and repositories leads a signed in person to their board.
+test("the list of works and repositories leads to the board", async ({ page }) => {
+  await show(page, "/repositories", HOME_STATES.calm!);
   await page.locator("[data-board-link]").click();
   await expect(page).toHaveURL((url) => url.pathname === "/board");
 });

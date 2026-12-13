@@ -8,6 +8,7 @@ import type { Showcase } from "../src/Landing";
 import type { Settings } from "../src/settings";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 import type { BoardMessage } from "../src/space";
+import type { Detail, StatusAnswer, Tree } from "../src/track";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -39,6 +40,15 @@ export type World = {
   checked?: Checked;
   files?: Files;
   runFiles?: Record<string, Files>;
+  /** The person's space as `/api/track/v1` answers it: the efforts' tree, each effort in full by
+   * id, what a status request of a session (by its id) answers, and what an answer to a wait (by
+   * its id) gets; an answer not named is taken. */
+  track?: {
+    tree?: Tree;
+    efforts?: Record<number, Detail>;
+    status?: Record<string, StatusAnswer>;
+    answers?: Record<number, { status: number; json: unknown }>;
+  };
 };
 
 /** The page's live connection, to send it more as the host would. */
@@ -77,6 +87,26 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     const path = new URL(route.request().url()).pathname.slice("/live".length);
     const work = world.works?.[decodeURIComponent(path)];
     return work ? route.fulfill({ json: work }) : route.fulfill({ status: 404, json: { error: "not in this world" } });
+  });
+  await page.route("**/api/track/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.slice("/api/track/v1/".length).split("/");
+    const track = world.track ?? {};
+    if (path[0] === "efforts" && path.length === 1) return track.tree ? route.fulfill({ json: track.tree }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    if (path[0] === "efforts" && path.length === 2) {
+      const effort = track.efforts?.[Number(path[1])];
+      return effort ? route.fulfill({ json: effort }) : route.fulfill({ status: 404, json: { error: "no such effort" } });
+    }
+    if (path[0] === "waits" && path[2] === "answer") {
+      const answer = track.answers?.[Number(path[1])];
+      return answer ? route.fulfill({ status: answer.status, json: answer.json }) : route.fulfill({ json: { id: Number(path[1]) } });
+    }
+    if (path[0] === "status") {
+      const asked = route.request().postDataJSON() as { session: { id: string } };
+      return route.fulfill({ json: track.status?.[asked.session.id] ?? { status: "delivered" } });
+    }
+    if (path[0] === "full-send") return route.fulfill({ json: { full_send: null, closed: [] } });
+    return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());

@@ -1,0 +1,45 @@
+/* An effort's page, in the blueprint style inside the shell: its parts on a sheet in the sidebar,
+   the part picked on sheets beside it. Text sits on sheets or the page colour, never on the
+   grid. Classes start with `ef-`. */
+
+.ef-head { display: grid; gap: 6px; }
+.ef-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.ef-title h1 { margin: 0; padding: 0 6px; background: var(--page); font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; overflow-wrap: anywhere; }
+.ef-head .bp-measure { background: var(--page); padding: 0 6px; }
+
+.ef-sheet { background: var(--sheet); min-width: 0; }
+.bp-side .ef-sheet { margin: 4px 4px 16px; }
+.ef-strip {
+  margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 7px 12px;
+  background: var(--band); color: var(--band-ink); font-size: 12.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+}
+.ef-strip span { color: var(--band-soft); font-weight: 600; letter-spacing: 0; text-transform: none; }
+
+.ef-parts { list-style: none; margin: 0; padding: 0 0 6px; }
+.ef-part { position: relative; display: grid; gap: 2px; padding: 8px 12px; cursor: default; }
+.ef-part + .ef-part::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--hatch); }
+.ef-part-line { display: flex; align-items: center; gap: 4px 8px; min-width: 0; font-size: 14px; }
+.ef-part-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.ef-link { padding-left: 18px; color: var(--soft); font-size: 12.5px; font-weight: 600; }
+
+.ef-picked { display: grid; gap: 14px; align-content: start; padding: 4px 4px 16px; }
+.ef-rows { margin: 0; padding: 6px 12px 10px; display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 0 10px; font-size: 14px; }
+.ef-rows dt, .ef-rows dd { margin: 0; padding: 7px 0; border-top: 1px solid var(--hatch); }
+.ef-rows dt:first-of-type, .ef-rows dt:first-of-type + dd { border-top: 0; }
+.ef-rows dt { color: var(--soft); font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding-top: 9px; }
+.ef-rows q { quotes: "“" "”"; }
+.ef-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.ef-soft { color: var(--soft); }
+.ef-link-out { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--soft); }
+.ef-link-out:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.ef-note { margin: 10px 12px; }
+.ef-alone { max-width: 560px; margin: 8vh auto 0; }
+
+@media (max-width: 720px) {
+  .ef-title h1 { font-size: 22px; }
+}
+/* A phone: the parts above, the part picked below. */
+@media (max-width: 720px) {
+  .bp-shell-body:has(.ef-parts) { flex-direction: column; }
+  .bp-shell-body:has(.ef-parts) > .bp-side { flex: 0 1 auto; max-height: 42%; }
+}

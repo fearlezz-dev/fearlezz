@@ -736,6 +736,10 @@ fn main() {
             asks::someone_without_write_access_never_gets_a_merge,
         ),
         (
+            "an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page",
+            space::an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page,
+        ),
+        (
             "an_ask_opens_a_wait_in_the_inbox_under_its_kind",
             waits::an_ask_opens_a_wait_in_the_inbox_under_its_kind,
         ),
