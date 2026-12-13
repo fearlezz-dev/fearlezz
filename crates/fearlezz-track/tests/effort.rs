@@ -135,8 +135,8 @@ fn a_part_of_cycle_never_loops() {
     };
     let mut seen = BTreeSet::new();
     let row = facts.row(&efforts[0], &mut seen);
-    assert_eq!(row.parts.len(), 1);
-    assert!(row.parts[0].parts.is_empty());
+    assert_eq!(row.parts.len(), 1, "the other effort once");
+    assert_eq!(row.parts[0].parts, [], "and never the first again");
 }
 
 #[test]

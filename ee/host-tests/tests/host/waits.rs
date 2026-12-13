@@ -115,19 +115,26 @@ pub(crate) fn an_ask_opens_a_wait_in_the_inbox_under_its_kind() {
     let asked = waits_of(&inbox, "ask-question");
     assert_eq!(asked.len(), 1, "a resent ask is one wait: {asked:#?}");
     let (group, wait) = &asked[0];
-    assert_eq!(group, "question");
+    assert_eq!(group, "question", "an input ask waits as a question");
     assert_eq!(
         wait["ask"],
-        json!({"words": "Which store?", "options": [{"label": "SQLite"}, {"label": "D1"}], "recommended": 0})
+        json!({"words": "Which store?", "options": [{"label": "SQLite"}, {"label": "D1"}], "recommended": 0}),
+        "the ask as the tool put it",
     );
-    assert_eq!(wait["last_message"], "Both would do; I lean to SQLite.");
-    assert_eq!(wait["since"], at + 1000);
-    assert_eq!(wait["version"], 1);
-    assert_eq!(wait["closes"], "choice");
+    assert_eq!(
+        wait["last_message"], "Both would do; I lean to SQLite.",
+        "the last message as it is"
+    );
+    assert_eq!(wait["since"], at + 1000, "since the ask");
+    assert_eq!(wait["version"], 1, "a new wait is at version 1");
+    assert_eq!(
+        wait["closes"], "choice",
+        "a question takes an option or words"
+    );
     let old = waits_of(&inbox, "ask-old");
-    assert_eq!(old.len(), 1);
+    assert_eq!(old.len(), 1, "one wait for the old ask");
     assert_eq!(old[0].0, "permission", "an old companion's ask still waits");
-    assert_eq!(old[0].1["closes"], "yes_no");
+    assert_eq!(old[0].1["closes"], "yes_no", "a permission takes yes or no");
     let kinds: Vec<&str> = inbox["groups"]
         .as_array()
         .unwrap()
@@ -175,9 +182,10 @@ pub(crate) fn the_first_answer_wins_and_a_later_one_names_it() {
     let answered = answered.json();
     assert_eq!(
         answered["closed"],
-        json!({"how": "answered", "answer": "option", "index": 1, "who": "person", "where": "host", "at": answered["closed"]["at"]})
+        json!({"how": "answered", "answer": "option", "index": 1, "who": "person", "where": "host", "at": answered["closed"]["at"]}),
+        "answered by the person on the host",
     );
-    assert_eq!(answered["version"], 2);
+    assert_eq!(answered["version"], 2, "an answer moves the version on");
     let again = answer(&cookie, &wait["id"], &first);
     assert_eq!(
         again.status,
@@ -185,14 +193,14 @@ pub(crate) fn the_first_answer_wins_and_a_later_one_names_it() {
         "the same key again is the same answer: {}",
         again.text()
     );
-    assert_eq!(again.json(), answered);
+    assert_eq!(again.json(), answered, "the same answer as the first time");
     let later = json!({"answer": "option", "index": 0, "version": 2, "key": "win-later"});
     let later = answer(&cookie, &wait["id"], &later);
     assert_eq!(later.status, 409, "{}", later.text());
     let later = later.json();
     assert_eq!(
-        later["error"],
-        "the wait was answered first, by the person on the host"
+        later["error"], "the wait was answered first, by the person on the host",
+        "the error names who won",
     );
     assert_eq!(later["wait"]["closed"]["index"], 1, "it names the winner");
     assert!(
@@ -220,7 +228,11 @@ pub(crate) fn the_first_answer_wins_and_a_later_one_names_it() {
     assert_eq!(unfit.status, 400, "a question takes an option or words");
     let words =
         json!({"answer": "words", "words": "Neither: a file.", "version": 1, "key": "win-words"});
-    assert_eq!(answer(&cookie, &other["id"], &words).status, 200);
+    assert_eq!(
+        answer(&cookie, &other["id"], &words).status,
+        200,
+        "words of the person's own answer a question"
+    );
     let missing = answer(
         &cookie,
         &json!(9_999_999),
@@ -250,7 +262,11 @@ pub(crate) fn an_answer_seen_in_the_tool_closes_the_hosts_wait() {
             json!({"kind": "answered", "ask": 2, "answer": "yes"}),
         )],
     );
-    assert!(waits_of(&inbox(&cookie), "tool-1").is_empty());
+    assert_eq!(
+        waits_of(&inbox(&cookie), "tool-1"),
+        Vec::<(String, Value)>::new(),
+        "the tool's answer closed it"
+    );
     let late = answer(
         &cookie,
         &wait["id"],
@@ -259,11 +275,18 @@ pub(crate) fn an_answer_seen_in_the_tool_closes_the_hosts_wait() {
     assert_eq!(late.status, 409, "{}", late.text());
     let late = late.json();
     assert_eq!(
-        late["error"],
-        "the wait was answered first, by the person in the agent's tool"
+        late["error"], "the wait was answered first, by the person in the agent's tool",
+        "the error names the tool",
     );
-    assert_eq!(late["wait"]["closed"]["answer"], "yes");
-    assert_eq!(late["wait"]["closed"]["at"], at + 2000);
+    assert_eq!(
+        late["wait"]["closed"]["answer"], "yes",
+        "the tool's answer is kept"
+    );
+    assert_eq!(
+        late["wait"]["closed"]["at"],
+        at + 2000,
+        "when the tool saw it"
+    );
 
     // The agent at work again says the person answered in the tool, though no answer was seen.
     sent(&token, &[signal("tool-2", 1, at, question(Some(1)))]);
@@ -275,7 +298,11 @@ pub(crate) fn an_answer_seen_in_the_tool_closes_the_hosts_wait() {
         &json!({"answer": "option", "index": 0, "version": 1, "key": "tool-2"}),
     );
     assert_eq!(late.status, 409, "{}", late.text());
-    assert_eq!(late.json()["wait"]["closed"]["how"], "moved_on");
+    assert_eq!(
+        late.json()["wait"]["closed"]["how"],
+        "moved_on",
+        "working again closes it as moved on"
+    );
 
     // Signals may come out of order: the session went on before its ask arrived.
     sent(&token, &[signal("tool-3", 3, at + 2000, kind("working"))]);
@@ -331,8 +358,11 @@ pub(crate) fn what_an_agent_tells_never_closes_a_wait() {
     let board = board(&cookie);
     let session = on_board(&board, "told-1").unwrap();
     assert_eq!(session["standing"], "needs_you", "told leaves the standing");
-    assert_eq!(session["title"], "Told test");
-    assert_eq!(session["word"]["words"], "the person said yes");
+    assert_eq!(session["title"], "Told test", "the session's title");
+    assert_eq!(
+        session["word"]["words"], "the person said yes",
+        "the agent's latest word"
+    );
     sent(&token, &[signal("told-1", 6, at + 5, kind("working"))]);
     assert!(
         waits_of(&inbox(&cookie), "told-1").is_empty(),
@@ -357,15 +387,15 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
     );
     let cookie = sign_in("tracker-code", "/");
     let waits = waits_of(&inbox(&cookie), "full-1");
-    assert_eq!(waits.len(), 1);
+    assert_eq!(waits.len(), 1, "one request");
     let (group, request) = &waits[0];
     assert_eq!(
         group, "full_send",
         "the agent's request waits for the person"
     );
     assert_eq!(
-        request["ask"]["words"],
-        "A long refactor, proven step by step."
+        request["ask"]["words"], "A long refactor, proven step by step.",
+        "the request's words",
     );
 
     // Only the person approves: never a token, never another site.
@@ -419,7 +449,7 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
     );
     let left = waits_of(&inbox(&cookie), "full-1");
     assert_eq!(left.len(), 1, "{left:#?}");
-    assert_eq!(left[0].1["n"], 5);
+    assert_eq!(left[0].1["n"], 5, "only the unrecommended question waits");
     let closed_by = |n: u64| {
         // A wait the inbox no longer shows is named by the refusal of a later answer.
         let id = left[0].1["id"].as_u64().unwrap() - (5 - n);
@@ -430,10 +460,10 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
         );
         assert_eq!(late.status, 409, "{}", late.text());
         let late = late.json();
-        assert_eq!(late["wait"]["n"], n);
+        assert_eq!(late["wait"]["n"], n, "the wait the refusal names");
         assert_eq!(
-            late["error"],
-            "the wait was answered first, by full send on the host"
+            late["error"], "the wait was answered first, by full send on the host",
+            "full send answered it",
         );
         late["wait"]["closed"].clone()
     };
@@ -444,7 +474,8 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
             &permission["who"],
             &permission["rule"]
         ),
-        (&json!("yes"), &json!("full_send"), &json!("allow"))
+        (&json!("yes"), &json!("full_send"), &json!("allow")),
+        "allowed by full send",
     );
     let question = closed_by(4);
     assert_eq!(
@@ -462,19 +493,27 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
     );
     assert_eq!(marked.status, 200, "{}", marked.text());
     let mark = marked.json()["full_send"].clone();
-    assert_eq!(mark["approved_by"], "tracker");
+    assert_eq!(mark["approved_by"], "tracker", "the person approved it");
     assert_eq!(mark["requested_by"], Value::Null, "nobody asked");
     sent(&token, &[signal("full-2", 1, at, asked("permission"))]);
-    assert!(waits_of(&inbox(&cookie), "full-2").is_empty());
+    assert_eq!(
+        waits_of(&inbox(&cookie), "full-2"),
+        Vec::<(String, Value)>::new(),
+        "a marked session's ask closes at once"
+    );
     let ended = say(
         &cookie,
         "/api/track/v1/full-send",
         &json!({"session": session, "approve": false}),
     );
     assert_eq!(ended.status, 200, "{}", ended.text());
-    assert_eq!(ended.json()["full_send"], Value::Null);
+    assert_eq!(ended.json()["full_send"], Value::Null, "the mark ended");
     sent(&token, &[signal("full-2", 2, at + 1, asked("permission"))]);
-    assert_eq!(waits_of(&inbox(&cookie), "full-2").len(), 1);
+    assert_eq!(
+        waits_of(&inbox(&cookie), "full-2").len(),
+        1,
+        "without the mark the ask waits"
+    );
 
     // A request the person refuses closes, and asks keep waiting.
     sent(
@@ -492,18 +531,22 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
     );
     let waits = waits_of(&inbox(&cookie), "full-3");
     assert_eq!(waits.len(), 1, "still the person's: {waits:#?}");
-    assert_eq!(waits[0].0, "full_send");
+    assert_eq!(waits[0].0, "full_send", "a request for full send");
     let refused = say(
         &cookie,
         "/api/track/v1/full-send",
         &json!({"session": {"agent": "claude_code", "id": "full-3"}, "approve": false}),
     );
     assert_eq!(refused.status, 200, "{}", refused.text());
-    assert_eq!(refused.json()["closed"][0]["closed"]["answer"], "no");
+    assert_eq!(
+        refused.json()["closed"][0]["closed"]["answer"],
+        "no",
+        "a refused request is answered no"
+    );
     sent(&token, &[signal("full-3", 3, at + 2, asked("permission"))]);
     let waits = waits_of(&inbox(&cookie), "full-3");
-    assert_eq!(waits.len(), 1);
-    assert_eq!(waits[0].0, "permission");
+    assert_eq!(waits.len(), 1, "one ask waits");
+    assert_eq!(waits[0].0, "permission", "a permission");
 }
 
 /// POSTs `body` as JSON to `path` with `headers`.
@@ -517,8 +560,8 @@ pub(crate) fn efforts_nest_link_and_roll_up_where_their_sessions_stand() {
     let token = cli_token("tracker");
     let cookie = sign_in("tracker-code", "/");
     let top = effort(&cookie, &json!({"title": "Nest top"}));
-    assert_eq!(top["by"], "person");
-    assert_eq!(top["done"], "by_hand");
+    assert_eq!(top["by"], "person", "the person made it");
+    assert_eq!(top["done"], "by_hand", "done by hand unless said");
     let middle = effort(
         &cookie,
         &json!({"title": "Nest middle", "parent": top["id"]}),
@@ -527,8 +570,8 @@ pub(crate) fn efforts_nest_link_and_roll_up_where_their_sessions_stand() {
         &cookie,
         &json!({"title": "Nest leaf", "parent": middle["id"], "done": "proven"}),
     );
-    assert_eq!(leaf["parent"], middle["id"]);
-    assert_eq!(leaf["done"], "proven");
+    assert_eq!(leaf["parent"], middle["id"], "part of the middle effort");
+    assert_eq!(leaf["done"], "proven", "done when proven");
 
     let at = now_ms() - MINUTE;
     sent(
@@ -565,17 +608,23 @@ pub(crate) fn efforts_nest_link_and_roll_up_where_their_sessions_stand() {
 
     let read = tree(&cookie);
     let top_row = row(&read["efforts"], &top["id"]).expect("the top effort");
-    assert_eq!(top_row["standing"], "working");
+    assert_eq!(top_row["standing"], "working", "its sessions are at work");
     let leaf_row = row(&top_row["parts"], &leaf["id"]).expect("nested under top");
     let member = &leaf_row["sessions"][0];
-    assert_eq!(member["by"], "told");
-    assert_eq!(member["session"]["key"]["id"], "nest-work");
+    assert_eq!(member["by"], "told", "the agent attached it");
+    assert_eq!(
+        member["session"]["key"]["id"], "nest-work",
+        "the session that reported"
+    );
     assert_eq!(
         member["session"]["word"]["words"], "writing the tests",
         "each session's latest word"
     );
     let middle_row = row(&top_row["parts"], &middle["id"]).unwrap();
-    assert_eq!(middle_row["sessions"][0]["by"], "person");
+    assert_eq!(
+        middle_row["sessions"][0]["by"], "person",
+        "the person attached it"
+    );
 
     // A session asking makes its effort and every effort it is part of need the person.
     sent(
@@ -584,7 +633,10 @@ pub(crate) fn efforts_nest_link_and_roll_up_where_their_sessions_stand() {
     );
     let read = tree(&cookie);
     let top_row = row(&read["efforts"], &top["id"]).unwrap();
-    assert_eq!(top_row["standing"], "needs_you");
+    assert_eq!(
+        top_row["standing"], "needs_you",
+        "a part's asking session needs the person"
+    );
     assert_eq!(
         row(&top_row["parts"], &leaf["id"]).unwrap()["standing"],
         "working",
@@ -686,7 +738,8 @@ pub(crate) fn links_of_all_eight_kinds_round_trip() {
         let made = made.json();
         assert_eq!(
             (&made["from"], &made["link"], &made["to"], &made["by"]),
-            (&from["id"], &json!(link), &to["id"], &json!("person"))
+            (&from["id"], &json!(link), &to["id"], &json!("person")),
+            "each link reads as sent",
         );
     }
     let detail = get(
@@ -719,10 +772,15 @@ pub(crate) fn another_person_reads_and_answers_none_of_it() {
     let effort = effort(&mine, &json!({"title": "Hidden effort"}));
 
     let theirs = sign_in("nosy-code", "/");
-    assert!(waits_of(&inbox(&theirs), "hidden-wait").is_empty());
+    assert_eq!(
+        waits_of(&inbox(&theirs), "hidden-wait"),
+        Vec::<(String, Value)>::new(),
+        "another person's inbox lacks it"
+    );
     assert!(
         row(&tree(&theirs)["efforts"], &effort["id"])
-            .is_none_or(|r| r["effort"]["title"] != "Hidden effort")
+            .is_none_or(|r| r["effort"]["title"] != "Hidden effort"),
+        "another person's tree lacks the effort"
     );
     let path = format!("/api/track/v1/efforts/{}", effort["id"]);
     let read = get(&path, &[("Cookie", &theirs)]);
@@ -763,14 +821,22 @@ pub(crate) fn another_person_reads_and_answers_none_of_it() {
     );
     // The second ask moved the session past the first, which closed as moved on, never by
     // another person's full send.
-    assert_eq!(open_wait(&mine, "hidden-wait")["n"], 2);
+    assert_eq!(
+        open_wait(&mine, "hidden-wait")["n"],
+        2,
+        "the second ask waits"
+    );
     let first = answer(
         &mine,
         &wait["id"],
         &json!({"answer": "yes", "version": 1, "key": "hidden-first"}),
     );
     assert_eq!(first.status, 409, "{}", first.text());
-    assert_eq!(first.json()["wait"]["closed"]["how"], "moved_on");
+    assert_eq!(
+        first.json()["wait"]["closed"]["how"],
+        "moved_on",
+        "the first closed as moved on"
+    );
     let wait = open_wait(&mine, "hidden-wait");
 
     // Each door takes only a browser session, and a saying only from the app's page.
