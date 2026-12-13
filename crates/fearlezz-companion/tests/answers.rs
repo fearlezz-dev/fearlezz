@@ -133,8 +133,8 @@ fn decision(printed: &str) -> Value {
         panic!("a decision is JSON ({e}): {printed:?}");
     });
     assert_eq!(
-        out["hookSpecificOutput"]["hookEventName"],
-        "PermissionRequest"
+        out["hookSpecificOutput"]["hookEventName"], "PermissionRequest",
+        "the decision answers the permission prompt"
     );
     out["hookSpecificOutput"]["decision"].clone()
 }
@@ -261,7 +261,10 @@ fn an_ask_hook_opens_a_wait_with_the_last_message() {
         asked["ask"]["words"], "Bash: touch a.txt",
         "the tool and the command the prompt shows"
     );
-    assert_eq!(asked["last_message"], "I will create the file.");
+    assert_eq!(
+        asked["last_message"], "I will create the file.",
+        "the ask carries the last message"
+    );
 }
 
 #[test]
@@ -429,7 +432,8 @@ fn a_panel_answer_is_told_so_the_hosts_wait_closes() {
     let told = signal_of(&m, "answered");
     assert_eq!(
         (told["ask"].clone(), told["answer"].clone()),
-        (json!(n), json!("yes"))
+        (json!(n), json!("yes")),
+        "the permission was allowed in the panel"
     );
 
     // One declined in the panel never runs: the turn's stop tells the no.
@@ -459,7 +463,8 @@ fn a_panel_answer_is_told_so_the_hosts_wait_closes() {
     let told = signal_of(&m, "answered");
     assert_eq!(
         (told["ask"].clone(), told["answer"].clone()),
-        (json!(n), json!("no"))
+        (json!(n), json!("no")),
+        "the permission was refused in the panel"
     );
     let stopped = signal_of(&m, "stopped");
     assert_eq!(
@@ -520,7 +525,7 @@ fn full_send_allows_at_once_and_a_question_takes_its_recommended_option() {
         &json!({"tool_name": "AskUserQuestion", "tool_input": drink()}),
     );
     let decided = decision(&hook(&m, Some(&host), &ask, &[]));
-    assert_eq!(decided["behavior"], "allow");
+    assert_eq!(decided["behavior"], "allow", "a question is allowed");
     assert_eq!(
         decided["updatedInput"]["answers"],
         json!({"Tea or coffee?": "Coffee (Recommended)"}),
@@ -679,8 +684,8 @@ fn a_status_request_adds_its_context_once_and_the_status_line_becomes_a_report()
     );
     let printed: Value = serde_json::from_str(hook(&m, None, &post, &[]).trim()).unwrap();
     assert_eq!(
-        printed["hookSpecificOutput"]["hookEventName"],
-        "PostToolUse"
+        printed["hookSpecificOutput"]["hookEventName"], "PostToolUse",
+        "the context is for the tool call"
     );
     assert!(
         printed["hookSpecificOutput"]["additionalContext"]
@@ -733,7 +738,10 @@ fn a_status_request_adds_its_context_once_and_the_status_line_becomes_a_report()
         "PostToolUse",
         &json!({"tool_name": "Bash", "tool_use_id": "toolu_2", "tool_response": {}, "transcript_path": t}),
     );
-    assert!(hook(&m, None, &post, &[]).contains("STATUS:"));
+    assert!(
+        hook(&m, None, &post, &[]).contains("STATUS:"),
+        "the status context is added"
+    );
     let stop_hook = payload(
         &m,
         "Stop",
@@ -746,7 +754,10 @@ fn a_status_request_adds_its_context_once_and_the_status_line_becomes_a_report()
         .filter(|s| s["kind"] == "reported")
         .collect();
     assert_eq!(reports.len(), 2, "one report per request");
-    assert_eq!(reports[1]["words"], "finished all three.");
+    assert_eq!(
+        reports[1]["words"], "finished all three.",
+        "the status line is the report"
+    );
     stop(sync);
 }
 
@@ -769,7 +780,7 @@ fn sync_stays_up_while_an_ask_is_open() {
         &json!({"tool_name": "Bash", "tool_input": bash()}),
     );
     let mut waiting = spawn_hook(&m, &host, &ask, &quick);
-    assert!(host.wait_for_socket(10));
+    assert!(host.wait_for_socket(10), "sync opened its socket");
     std::thread::sleep(Duration::from_secs(4));
     let n = signal_of(&m, "asked")["n"].as_u64().unwrap();
     assert_eq!(
@@ -780,7 +791,7 @@ fn sync_stays_up_while_an_ask_is_open() {
         "the socket is still open past the quiet time"
     );
     let decided = decision(&finish(&mut waiting, 5).expect("the answer arrives"));
-    assert_eq!(decided["behavior"], "allow");
+    assert_eq!(decided["behavior"], "allow", "the permission is allowed");
     // With nothing open any more, it ends.
     let closed = Instant::now() + Duration::from_secs(10);
     while host.push(&json!({"kind": "ping"})) != 0 {

@@ -17,17 +17,23 @@ type Socket = tungstenite::WebSocket<TcpStream>;
 fn open(token: Option<&str>) -> Result<Socket, u16> {
     use tungstenite::client::IntoClientRequest as _;
     let url = world().worker.url.replace("http://", "ws://") + "/api/track/v1/companion";
-    let mut request = url.into_client_request().unwrap();
+    let mut request = url
+        .into_client_request()
+        .unwrap_or_else(|e| panic!("the companion's address is a request: {e}"));
     if let Some(token) = token {
-        request
-            .headers_mut()
-            .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+        request.headers_mut().insert(
+            "Authorization",
+            format!("Bearer {token}")
+                .parse()
+                .unwrap_or_else(|e| panic!("a token is a header: {e}")),
+        );
     }
     let address = world().worker.url.trim_start_matches("http://").to_owned();
-    let stream = TcpStream::connect(address).unwrap();
+    let stream = TcpStream::connect(address)
+        .unwrap_or_else(|e| panic!("the worker takes a connection: {e}"));
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
+        .unwrap_or_else(|e| panic!("a read can time out: {e}"));
     match tungstenite::client(request, stream) {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
@@ -110,7 +116,8 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
     let hello = next(&mut socket);
     assert_eq!(hello["kind"], "now", "first, what holds now");
     assert!(
-        hello["full_send"].is_array() && hello["answers"].is_array() && hello["status"].is_array()
+        hello["full_send"].is_array() && hello["answers"].is_array() && hello["status"].is_array(),
+        "what holds now has every part"
     );
 
     // A question the person answers on the host reaches the companion.
@@ -132,7 +139,9 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
         &json!({"answer": "option", "index": 1, "version": wait["version"], "key": "back-1-a"}),
     );
     assert_eq!(answer.status, 200, "{}", answer.text());
-    let told = next_where(&mut socket, "the answer", |m| m["kind"] == "answered");
+    let told = next_where(&mut socket, "the answer", |m| {
+        m["kind"] == "answered" && m["session"]["id"] == "back-1"
+    });
     assert_eq!(
         told,
         json!({"kind": "answered", "session": session("back-1"), "n": 2, "answer": "option", "index": 1, "who": "person"}),
@@ -158,10 +167,13 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
         &json!({"session": session("back-2"), "approve": true}),
     );
     assert_eq!(marked.status, 200, "{}", marked.text());
-    let mark = next_where(&mut socket, "the mark", |m| m["kind"] == "full_send");
+    let mark = next_where(&mut socket, "the mark", |m| {
+        m["kind"] == "full_send" && m["session"]["id"] == "back-2"
+    });
     assert_eq!(
         mark,
-        json!({"kind": "full_send", "session": session("back-2"), "on": true})
+        json!({"kind": "full_send", "session": session("back-2"), "on": true}),
+        "the mark is on for its session"
     );
     let allowed = next_where(&mut socket, "full send's answer", |m| {
         m["kind"] == "answered" && m["session"]["id"] == "back-2"
@@ -179,16 +191,27 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
 
     // A working session's status request reaches its companion.
     sent(&token, &[signal("back-3", 1, now_ms(), kind("working"))]);
-    assert_eq!(status(&cookie, "back-3"), json!({"status": "delivered"}));
+    assert_eq!(
+        status(&cookie, "back-3"),
+        json!({"status": "delivered"}),
+        "a working session is asked"
+    );
     let asked = next_where(&mut socket, "the status request", |m| {
-        m["kind"] == "status_asked"
+        m["kind"] == "status_asked" && m["session"]["id"] == "back-3"
     });
-    assert_eq!(asked["session"], session("back-3"));
+    assert_eq!(
+        asked["session"],
+        session("back-3"),
+        "the request names its session"
+    );
 
     // A companion that was away is told all of it when it connects.
     let mut later = open(Some(&token)).unwrap();
     let now = next(&mut later);
-    assert_eq!(now["kind"], "now");
+    assert_eq!(
+        now["kind"], "now",
+        "a companion that connects is first told what holds"
+    );
     assert!(
         now["full_send"]
             .as_array()
@@ -225,7 +248,10 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
     );
     let again = status(&cookie, "back-3");
     assert_eq!(again["status"], "reported", "{again}");
-    assert_eq!(again["words"], "halfway through the store");
+    assert_eq!(
+        again["words"], "halfway through the store",
+        "the report is its words"
+    );
     let mut third = open(Some(&token)).unwrap();
     let now = next(&mut third);
     assert!(
@@ -239,7 +265,11 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
 
     // A turn that ends without a report closes it too, so no later turn is asked.
     sent(&token, &[signal("back-4", 1, now_ms(), kind("working"))]);
-    assert_eq!(status(&cookie, "back-4"), json!({"status": "delivered"}));
+    assert_eq!(
+        status(&cookie, "back-4"),
+        json!({"status": "delivered"}),
+        "a working session is asked"
+    );
     sent(&token, &[signal("back-4", 2, now_ms(), kind("stopped"))]);
     let mut fourth = open(Some(&token)).unwrap();
     let now = next(&mut fourth);
@@ -260,9 +290,13 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
     );
     assert_eq!(unmarked.status, 200, "{}", unmarked.text());
     let off = next_where(&mut socket, "the mark's end", |m| {
-        m["kind"] == "full_send" && m["on"] == false
+        m["kind"] == "full_send" && m["session"]["id"] == "back-2" && m["on"] == false
     });
-    assert_eq!(off["session"], session("back-2"));
+    assert_eq!(
+        off["session"],
+        session("back-2"),
+        "the mark ends for its session"
+    );
 }
 
 pub(crate) fn a_status_request_answers_an_idle_or_ended_session_with_its_last_word() {
