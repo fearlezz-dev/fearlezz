@@ -195,6 +195,19 @@ pub enum Stall {
     Refuse,
 }
 
+/// What `fail` named, failing until dropped.
+#[must_use = "GitHub answers again once this is dropped"]
+pub(crate) struct Failing<'a> {
+    github: &'a FakeGitHub,
+    what: String,
+}
+
+impl Drop for Failing<'_> {
+    fn drop(&mut self) {
+        self.github.finish(&self.what);
+    }
+}
+
 /// How GitHub fails an answer without saying anything of what was asked.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Failure {
@@ -204,6 +217,11 @@ pub(crate) enum Failure {
     Limited,
     /// It answers `200` with an empty object, which says nothing of what was asked.
     Empty,
+    /// It limits the rate as its secondary limit does: `403` with only a message saying so.
+    Secondary,
+    /// It refuses the host's own client credentials, as it does a host set up wrong: an OAuth
+    /// `error` that says nothing of the person.
+    Unconfigured,
 }
 
 /// An Actions job of a workflow run.
@@ -338,19 +356,35 @@ impl FakeGitHub {
                     ),
                     ("owner/space-theirs".to_owned(), repo(true, Some(38), &[])),
                     // GitHub starts its answers about it and never finishes them while a test
-                    // holds them: `reader` reads it and `writer` writes it.
+                    // holds them: only `reader` reads it.
                     (
                         "owner/unfinished".to_owned(),
+                        repo(true, Some(39), &["reader"]),
+                    ),
+                    // Public with the app, which GitHub fails to tell about while a test says so;
+                    // `faltering` writes it.
+                    (
+                        "owner/unsure".to_owned(),
                         Repo {
-                            private: true,
-                            installation: Some(39),
-                            readers: set(&["reader", "writer"]),
-                            writers: set(&["writer"]),
+                            private: false,
+                            installation: Some(40),
+                            readers: set(&["faltering"]),
+                            writers: set(&["faltering"]),
                             admins: set(&[]),
                         },
                     ),
-                    // Public with the app, which GitHub fails to tell about while a test says so.
-                    ("owner/unsure".to_owned(), repo(false, Some(40), &[])),
+                    // GitHub fails to say what `wavering`, who writes it, may do while a test says
+                    // so.
+                    (
+                        "owner/wavering".to_owned(),
+                        Repo {
+                            private: true,
+                            installation: Some(41),
+                            readers: set(&["wavering"]),
+                            writers: set(&["wavering"]),
+                            admins: set(&[]),
+                        },
+                    ),
                     // The settings tests: `sharer` writes it, makes a share, and loses it.
                     (
                         "owner/settled".to_owned(),
@@ -381,6 +415,7 @@ impl FakeGitHub {
                 ("unfinished-code".to_owned(), "reader".to_owned()),
                 // Signs in while GitHub fails to answer, by the test of GitHub failing.
                 ("unsteady-code".to_owned(), "unsteady".to_owned()),
+                ("wavering-code".to_owned(), "wavering".to_owned()),
                 ("stranger-code".to_owned(), "stranger".to_owned()),
                 ("writer-code".to_owned(), "writer".to_owned()),
                 ("admin-code".to_owned(), "admin".to_owned()),
@@ -845,10 +880,15 @@ impl FakeGitHub {
         state.failing.remove(what);
     }
 
-    /// GitHub fails each answer `what` names (see `marks`) as `how` says, until `finish`.
-    pub(crate) fn fail(&self, what: &str, how: Failure) {
+    /// GitHub fails each answer `what` names (see `marks`) as `how` says, until the answer
+    /// is dropped: a test that panics first never leaves it failing for the others.
+    pub(crate) fn fail(&self, what: &str, how: Failure) -> Failing<'_> {
         let mut state = self.state.lock().unwrap();
         state.failing.insert(what.to_owned(), how);
+        Failing {
+            github: self,
+            what: what.to_owned(),
+        }
     }
 
     /// How many answers `hold` held for `what` the host gave up on so far.
@@ -1107,11 +1147,20 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
             .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
             return;
         }
-        Some(Failure::Empty) => {
+        Some(how @ (Failure::Empty | Failure::Secondary | Failure::Unconfigured)) => {
+            let (status, answer) = match how {
+                Failure::Secondary => (
+                    403,
+                    r#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#,
+                ),
+                Failure::Unconfigured => (200, r#"{"error":"incorrect_client_credentials"}"#),
+                Failure::Empty | Failure::Down | Failure::Limited => (200, "{}"),
+            };
             let mut stream = stream;
             write!(
                 stream,
-                "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
             )
             .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
             return;

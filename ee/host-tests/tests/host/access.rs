@@ -610,7 +610,7 @@ fn device_sign_in_through(how: github::Failure) {
             Some(json!({"device_code": code}).to_string().into_bytes()),
         )
     };
-    github.fail(&code, how);
+    let failing = github.fail(&code, how);
     let answer = poll();
     assert!(
         answer.status >= 500,
@@ -618,7 +618,7 @@ fn device_sign_in_through(how: github::Failure) {
         answer.status,
         answer.text()
     );
-    github.finish(&code);
+    drop(failing);
     let answer = poll();
     assert_eq!(
         answer.status,
@@ -629,11 +629,12 @@ fn device_sign_in_through(how: github::Failure) {
     assert!(answer.json()["token"].is_string(), "{}", answer.text());
 }
 
-/// GitHub failing itself, limiting the rate, or answering 200 with nothing in it says nothing of
-/// what was asked: a writer's role, whether a repository is public, a sign in by the web or the
-/// CLI, the renewal of a CLI's GitHub token, and whether the app is installed. The host says to
-/// try again, keeps no word of it, and keeps the CLI's sign in; once GitHub answers, each goes
-/// through.
+/// GitHub failing itself, limiting the rate (its primary or secondary limit), or answering 200
+/// with nothing in it says nothing of what was asked: a writer's role, whether a repository is
+/// public, a sign in by the web or the CLI, the renewal of a CLI's GitHub token, and whether
+/// the app is installed. Nor does GitHub refusing the host's own credentials say anything of a
+/// renewal. The host says to try again, keeps no word of it, and keeps the CLI's sign in; once
+/// GitHub answers, each goes through. Every repository and login here is this test's own.
 pub(crate) fn github_failing_is_no_answer() {
     use github::Failure;
     let github = &world().github;
@@ -651,31 +652,49 @@ pub(crate) fn github_failing_is_no_answer() {
             .query(&format!("SELECT key FROM cache WHERE key = '{key}'"))
     };
 
-    let writer = sign_in("writer-code", "/");
-    let writing = [("Cookie", writer.as_str())];
-    let viewer = "/api/v2/viewer/owner/unfinished";
-    let role = "/repos/owner/unfinished/collaborators/writer/permission";
+    let wavering = sign_in("wavering-code", "/");
+    let writing = [("Cookie", wavering.as_str())];
+    let viewer = "/api/v2/viewer/owner/wavering";
+    let role = "/repos/owner/wavering/collaborators/wavering/permission";
     let unsure = Job::push("owner/unsure", "main").at(&commit("s001"), 4001);
     unsure.open(&["tests"]);
     let cli = notes::cli_token("faltering");
-    let installed = "/api/v2/installed?repository=owner/local";
+    let installed = "/api/v2/installed?repository=owner/unsure";
+    let renewal = |how: Failure| {
+        let what = format!("a renewal ({how:?})");
+        github.expire("faltering");
+        world()
+            .worker
+            .sql("UPDATE cli_tokens SET token_expires = 0 WHERE login = 'faltering'");
+        let failing = github.fail("@faltering", how);
+        try_again(&api("GET", installed, &cli, None), &what);
+        drop(failing);
+        let answer = api("GET", installed, &cli, None);
+        assert_eq!(answer.status, 200, "{what}: {}", answer.text());
+        assert_eq!(answer.json(), json!({"installed": true}), "{what}");
+    };
 
-    for how in [Failure::Down, Failure::Limited, Failure::Empty] {
+    for how in [
+        Failure::Down,
+        Failure::Limited,
+        Failure::Secondary,
+        Failure::Empty,
+    ] {
         let what = |part: &str| format!("{part} ({how:?})");
 
         // A writer's role, which a failure must never make less.
         world()
             .worker
-            .sql("DELETE FROM cache WHERE key = 'role:writer:owner/unfinished'");
-        github.fail(role, how);
+            .sql("DELETE FROM cache WHERE key = 'role:wavering:owner/wavering'");
+        let failing = github.fail(role, how);
         try_again(&get(viewer, &writing), &what("a role"));
         assert_eq!(
-            kept("role:writer:owner/unfinished"),
+            kept("role:wavering:owner/wavering"),
             Vec::<Value>::new(),
             "{}",
             what("no role kept")
         );
-        github.finish(role);
+        drop(failing);
         let answer = get(viewer, &writing);
         assert_eq!(answer.status, 200, "{}: {}", what("a role"), answer.text());
         assert_eq!(answer.json()["role"], "write", "{}", what("a role"));
@@ -684,7 +703,7 @@ pub(crate) fn github_failing_is_no_answer() {
         world()
             .worker
             .sql("DELETE FROM cache WHERE key = 'public:owner/unsure'");
-        github.fail("/repos/owner/unsure", how);
+        let failing = github.fail("/repos/owner/unsure", how);
         try_again(&navigate("/owner/unsure", &[]), &what("public"));
         assert_eq!(
             kept("public:owner/unsure"),
@@ -692,18 +711,18 @@ pub(crate) fn github_failing_is_no_answer() {
             "{}",
             what("no public kept")
         );
-        github.finish("/repos/owner/unsure");
+        drop(failing);
         let answer = navigate("/owner/unsure", &[]);
         assert_eq!(answer.status, 200, "{}: {}", what("public"), answer.text());
 
         // A sign in: trading its code, then asking who signed in.
-        for failing in ["unsteady-code", "@unsteady"] {
-            github.fail(failing, how);
+        for mark in ["unsteady-code", "@unsteady"] {
+            let failing = github.fail(mark, how);
             try_again(
                 &callback_of("unsteady-code"),
-                &what(&format!("a sign in failing {failing}")),
+                &what(&format!("a sign in failing {mark}")),
             );
-            github.finish(failing);
+            drop(failing);
         }
         sign_in("unsteady-code", "/");
 
@@ -711,33 +730,12 @@ pub(crate) fn github_failing_is_no_answer() {
         device_sign_in_through(how);
 
         // Renewing a CLI's GitHub token: the CLI keeps its sign in.
-        github.expire("faltering");
-        world()
-            .worker
-            .sql("UPDATE cli_tokens SET token_expires = 0 WHERE login = 'faltering'");
-        github.fail("@faltering", how);
-        try_again(&api("GET", installed, &cli, None), &what("a renewal"));
-        github.finish("@faltering");
-        let answer = api("GET", installed, &cli, None);
-        assert_eq!(
-            answer.status,
-            200,
-            "{}: {}",
-            what("a renewal"),
-            answer.text()
-        );
-        assert_eq!(
-            answer.json(),
-            json!({"installed": true}),
-            "{}",
-            what("a renewal")
-        );
+        renewal(how);
 
         // Whether the app is installed: never not installed for an answer without one.
-        let installation = "/repos/owner/local/installation";
-        github.fail(installation, how);
+        let failing = github.fail("/repos/owner/unsure/installation", how);
         try_again(&api("GET", installed, &cli, None), &what("an installation"));
-        github.finish(installation);
+        drop(failing);
         let answer = api("GET", installed, &cli, None);
         assert_eq!(
             answer.json(),
@@ -746,4 +744,5 @@ pub(crate) fn github_failing_is_no_answer() {
             what("an installation")
         );
     }
+    renewal(Failure::Unconfigured);
 }
