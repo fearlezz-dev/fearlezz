@@ -161,6 +161,28 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["__test", "query"]) => test_hooks::query(req, env).await,
         ("POST", ["api", "track", "v1", "signals"]) => space::signals(req, env, config).await,
         ("GET", ["api", "track", "v1", "board"]) => space::board(&req, env, config).await,
+        ("GET", ["api", "track", "v1", "inbox"]) => space::inbox(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "waits", id, "answer"]) => {
+            let path = format!("/answer?id={}", space::id(id)?);
+            space::say(req, env, config, &path).await
+        }
+        ("GET", ["api", "track", "v1", "efforts"]) => space::efforts(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "efforts"]) => {
+            space::say(req, env, config, "/efforts").await
+        }
+        ("GET", ["api", "track", "v1", "efforts", id]) => {
+            space::effort(&req, env, config, id).await
+        }
+        ("POST", ["api", "track", "v1", "efforts", id, "links"]) => {
+            let path = format!("/link?from={}", space::id(id)?);
+            space::say(req, env, config, &path).await
+        }
+        ("POST", ["api", "track", "v1", "attachments"]) => {
+            space::say(req, env, config, "/attach").await
+        }
+        ("POST", ["api", "track", "v1", "full-send"]) => {
+            space::say(req, env, config, "/full-send").await
+        }
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
         ("GET", [""]) => home::page(&req, env, config).await,
         ("GET", ["login"]) => session::login(&req, config).await,

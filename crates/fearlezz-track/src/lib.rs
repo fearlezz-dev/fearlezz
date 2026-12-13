@@ -1,18 +1,42 @@
-//! What the Fearlezz companion says about agent sessions, and where each session stands.
+//! What the Fearlezz companion says about agent sessions, and what the person's space on the
+//! proof host derives from it: where each session stands, what waits for the person, and the
+//! efforts the sessions work toward.
 //!
 //! The companion, installed once per machine apart from the proving CLI, turns the hooks of
 //! agent tools (Claude Code, Codex, and others) into [`Signal`]s, keeps them in a local journal
 //! and sends them to the person's own space on the proof host in a [`Batch`]. The host keeps
-//! them and derives each [`Session`] from them with [`Session::derive`], which the board page
-//! shows.
+//! them and derives each [`Session`] from them with [`Session::derive`], opens a [`Wait`] for
+//! each ask, and shows the waits as the person's [`Inbox`] and the [`Effort`]s as a [`Tree`].
 //!
-//! These types are the allow list of what may leave a machine: a signal says which agent and
+//! These types are the allow list of what may leave a machine. A signal says which agent and
 //! session, when, what kind of moment it was, and where (a GitHub repository, a branch and a
-//! folder's name). It never carries a prompt, code, a transcript, a tool's input or a path.
-//! Only serde, so the proof host builds it to wasm.
+//! folder's name). The only text of the agent's own a signal carries is this, each as the agent
+//! or its tool put it:
+//!
+//! - an ask: the question or what a permission prompt asks to allow, its options and the one
+//!   the agent recommends ([`Question`]), and the answer the tool saw ([`Answer`]);
+//! - the agent's last chat message before it asked, the one exception to sending no
+//!   transcript;
+//! - the agent's status reports ([`Report`]);
+//! - the session's title, kept only in the person's own space;
+//! - the titles of efforts it names and the links between them ([`EffortRef`], [`LinkKind`]),
+//!   and why it asks for full send.
+//!
+//! Nothing else: never a prompt, code, any other part of a transcript, a tool's input or a
+//! path. Only serde, so the proof host builds it to wasm.
 
+mod effort;
 mod session;
 mod signal;
+mod wait;
 
+pub use effort::{
+    Attachment, Detail, Done, Effort, EffortRef, Event, Facts, Happened, Link, LinkGroup, LinkKind,
+    Member, Report, Rolled, Row, Source, Tree,
+};
 pub use session::{Need, QUIET_MS, Session, Standing, TURN_MS};
 pub use signal::{Accepted, Agent, Ask, Batch, Kind, Place, SessionKey, Signal};
+pub use wait::{
+    Answer, Choice, Closed, Closes, FullSend, Group, Inbox, Question, Refused, Requester, Rule,
+    Wait, WaitKind, Where, Who,
+};

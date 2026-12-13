@@ -95,20 +95,14 @@ pub(crate) fn moment(agent: Agent, payload: &Value) -> Option<Moment> {
         "SessionStart" | "SubagentStart" => Kind::Started,
         "UserPromptSubmit" => Kind::Prompted,
         // Claude Code asks the person its questions through a tool of its own.
-        "PreToolUse" if text("tool_name") == Some("AskUserQuestion") => {
-            Kind::Asked { why: Ask::Input }
-        }
+        "PreToolUse" if text("tool_name") == Some("AskUserQuestion") => Kind::asked(Ask::Input),
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure" => Kind::Working,
-        "PermissionRequest" => Kind::Asked {
-            why: Ask::Permission,
-        },
+        "PermissionRequest" => Kind::asked(Ask::Permission),
         // Idle after a turn says nothing its stop did not; other notifications are not about
         // the session's standing.
         "Notification" => match text("notification_type")? {
-            "permission_prompt" => Kind::Asked {
-                why: Ask::Permission,
-            },
-            "elicitation_dialog" | "elicitation_url_dialog" => Kind::Asked { why: Ask::Input },
+            "permission_prompt" => Kind::asked(Ask::Permission),
+            "elicitation_dialog" | "elicitation_url_dialog" => Kind::asked(Ask::Input),
             _ => return None,
         },
         "Stop" | "Interrupt" => Kind::Stopped,

@@ -1,40 +1,94 @@
 //! What a person's space keeps, in its Durable Object's own SQLite: every signal their
 //! companion sent, once each, and per session when its newest signal was, so the board reads
-//! the sessions of the last days without reading every signal ever kept. All of the space's SQL
-//! lives here, so efforts and waits can sit beside the sessions later.
+//! the sessions of the last days without reading every signal ever kept; the waits their
+//! sessions opened and how each closed; their efforts, the links between them and the sessions
+//! attached to them; and the sessions marked full send. All of the space's SQL lives here.
 //!
-//! Nothing derived is kept: a session's standing is `Session::derive` over its signals at the
-//! moment it is asked.
+//! A session's standing is derived, never kept: `Session::derive` over its signals at the
+//! moment it is asked. A wait is kept, since who answered first must hold: each batch of
+//! signals, each answer and each mark settles the waits it touches in the same transaction.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use fearlezz_track::{Accepted, Agent, SessionKey, Signal};
+use fearlezz_track::{
+    Accepted, Agent, Answer, Attachment, Done, Effort, EffortRef, FullSend, Kind, Link, LinkKind,
+    Refused, Report, Requester, SessionKey, Signal, Source, Wait, Where, Who,
+};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast as _, JsValue};
 use worker::{Result, SqlStorage, SqlStorageValue, State};
 
-/// The tables, made the first time the object runs; `IF NOT EXISTS` makes it safe on every
-/// start. A signal is kept as the JSON it came as, under the key that makes a resend the same
-/// row: its session (agent and id) and its place in the session.
-const SCHEMA: [&str; 3] = [
-    "CREATE TABLE IF NOT EXISTS signals (
-       agent TEXT NOT NULL,
-       session TEXT NOT NULL,
-       n INTEGER NOT NULL,
-       body TEXT NOT NULL,
-       PRIMARY KEY (agent, session, n)
-     ) WITHOUT ROWID",
-    "CREATE TABLE IF NOT EXISTS sessions (
-       agent TEXT NOT NULL,
-       session TEXT NOT NULL,
-       last INTEGER NOT NULL,
-       PRIMARY KEY (agent, session)
-     ) WITHOUT ROWID",
-    "CREATE INDEX IF NOT EXISTS sessions_by_last ON sessions (last)",
+/// The migrations, in order; each runs once, in the transaction that records it. The first is
+/// what the space kept before migrations were counted, made with `IF NOT EXISTS` so a space
+/// that has those tables takes it as it is. A signal is kept as the JSON it came as, under the
+/// key that makes a resend the same row: its session (agent and id) and its place in the
+/// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
+/// they are found by.
+const MIGRATIONS: [&[&str]; 2] = [
+    &[
+        "CREATE TABLE IF NOT EXISTS signals (
+           agent TEXT NOT NULL,
+           session TEXT NOT NULL,
+           n INTEGER NOT NULL,
+           body TEXT NOT NULL,
+           PRIMARY KEY (agent, session, n)
+         ) WITHOUT ROWID",
+        "CREATE TABLE IF NOT EXISTS sessions (
+           agent TEXT NOT NULL,
+           session TEXT NOT NULL,
+           last INTEGER NOT NULL,
+           PRIMARY KEY (agent, session)
+         ) WITHOUT ROWID",
+        "CREATE INDEX IF NOT EXISTS sessions_by_last ON sessions (last)",
+    ],
+    &[
+        "CREATE TABLE waits (
+           id INTEGER PRIMARY KEY,
+           agent TEXT NOT NULL,
+           session TEXT NOT NULL,
+           n INTEGER NOT NULL,
+           open INTEGER NOT NULL,
+           since INTEGER NOT NULL,
+           answer_key TEXT,
+           body TEXT NOT NULL,
+           UNIQUE (agent, session, n)
+         )",
+        "CREATE INDEX waits_open ON waits (open, since)",
+        "CREATE TABLE efforts (
+           id INTEGER PRIMARY KEY,
+           title TEXT NOT NULL,
+           made INTEGER NOT NULL,
+           body TEXT NOT NULL
+         )",
+        "CREATE INDEX efforts_by_title ON efforts (title, made)",
+        "CREATE TABLE links (
+           from_effort INTEGER NOT NULL,
+           link TEXT NOT NULL,
+           to_effort INTEGER NOT NULL,
+           by TEXT NOT NULL,
+           at INTEGER NOT NULL,
+           PRIMARY KEY (from_effort, link, to_effort)
+         ) WITHOUT ROWID",
+        "CREATE TABLE attachments (
+           agent TEXT NOT NULL,
+           session TEXT NOT NULL,
+           effort INTEGER NOT NULL,
+           by TEXT NOT NULL,
+           at INTEGER NOT NULL,
+           PRIMARY KEY (agent, session, effort)
+         ) WITHOUT ROWID",
+        "CREATE TABLE full_sends (
+           agent TEXT NOT NULL,
+           session TEXT NOT NULL,
+           body TEXT NOT NULL,
+           PRIMARY KEY (agent, session)
+         ) WITHOUT ROWID",
+    ],
 ];
 
 #[wasm_bindgen]
@@ -55,69 +109,101 @@ pub(crate) struct Store {
     sql: SqlStorage,
 }
 
+/// What a batch of signals changed.
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// How many signals were new.
+    pub accepted: Accepted,
+    /// The sessions that got a new signal.
+    pub sessions: Vec<SessionKey>,
+    /// The waits that opened or closed.
+    pub waits: Vec<Wait>,
+    /// Whether an effort, link or attachment was made.
+    pub efforts: bool,
+}
+
+/// Why an answer was not taken, with the wait as it stands.
+pub(crate) enum NotTaken {
+    /// No wait has that id.
+    Missing,
+    /// The wait refused it.
+    Refused(Refused, Box<Wait>),
+}
+
+/// Why a link was not made.
+pub(crate) enum NotLinked {
+    /// An effort it names is not in the space.
+    Missing,
+    /// An effort linked to itself.
+    ToItself,
+    /// A part of link that would make an effort part of itself.
+    Loop,
+}
+
+/// What a person may set of a new effort.
+#[derive(Deserialize)]
+pub(crate) struct NewEffort {
+    pub title: String,
+    #[serde(default)]
+    pub parent: Option<u64>,
+    #[serde(default)]
+    pub done: Done,
+}
+
 impl Store {
-    /// Opens the store of the object `state` is of, making its tables if they are not there.
+    /// Opens the store of the object `state` is of, running the migrations it has not run.
     pub(crate) fn open(state: State) -> Result<Store> {
         let sql = state.storage().sql();
-        for statement in SCHEMA {
-            sql.exec(statement, None)?;
-        }
-        Ok(Store { state, sql })
+        let store = Store { state, sql };
+        store.migrate()?;
+        Ok(store)
     }
 
-    /// Keeps `signals`, each once however often it was sent, in one transaction: either all of
-    /// them are kept or none. Answers how many were new and the sessions that got a new one.
-    pub(crate) fn keep(&self, signals: &[Signal]) -> Result<(Accepted, Vec<SessionKey>)> {
-        let mut rows = Vec::with_capacity(signals.len());
-        for signal in signals {
-            rows.push((
-                agent(signal.session.agent)?,
-                signal.session.id.clone(),
-                i64::try_from(signal.n).map_err(|e| worker::Error::RustError(e.to_string()))?,
-                signal.at,
-                serde_json::to_string(signal)?,
-                signal.session.clone(),
-            ));
+    fn migrate(&self) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Ran {
+            n: Option<i64>,
         }
-        let sql = self.sql.clone();
-        let kept: Rc<RefCell<(usize, Vec<SessionKey>)>> = Rc::default();
-        let out = Rc::clone(&kept);
-        let write = move || -> std::result::Result<(), JsValue> {
-            let error = |e: worker::Error| JsValue::from_str(&e.to_string());
-            for (agent, session, n, at, body, key) in rows {
-                #[derive(Deserialize)]
-                struct New {
-                    #[expect(dead_code, reason = "only its presence is read")]
-                    n: i64,
-                }
-                let new = sql
-                    .exec(
-                        "INSERT INTO signals (agent, session, n, body) VALUES (?1, ?2, ?3, ?4)
-                         ON CONFLICT DO NOTHING RETURNING n",
-                        vec![
-                            agent.as_str().into(),
-                            session.as_str().into(),
-                            SqlStorageValue::from(n),
-                            body.into(),
-                        ],
-                    )
-                    .and_then(|c| c.to_array::<New>())
-                    .map_err(error)?;
-                if new.is_empty() {
-                    continue;
+        self.sql.exec(
+            "CREATE TABLE IF NOT EXISTS migrations (n INTEGER PRIMARY KEY)",
+            None,
+        )?;
+        let ran = self
+            .sql
+            .exec("SELECT max(n) AS n FROM migrations", None)?
+            .one::<Ran>()?
+            .n
+            .unwrap_or(0);
+        for (i, statements) in MIGRATIONS.iter().enumerate() {
+            let n = i64::try_from(i).unwrap_or(i64::MAX) + 1;
+            if n <= ran {
+                continue;
+            }
+            self.transaction(move |sql| {
+                for statement in *statements {
+                    sql.exec(statement, None)?;
                 }
                 sql.exec(
-                    "INSERT INTO sessions (agent, session, last) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (agent, session) DO UPDATE SET last = max(last, excluded.last)",
-                    vec![agent.into(), session.into(), SqlStorageValue::from(at)],
-                )
-                .map_err(error)?;
-                let mut out = out.borrow_mut();
-                out.0 += 1;
-                if !out.1.contains(&key) {
-                    out.1.push(key);
-                }
-            }
+                    "INSERT INTO migrations (n) VALUES (?1)",
+                    vec![SqlStorageValue::from(n)],
+                )?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Runs `f` in one transaction: what it writes is kept only when it returns `Ok`.
+    fn transaction<T: 'static>(
+        &self,
+        f: impl FnOnce(&SqlStorage) -> Result<T> + 'static,
+    ) -> Result<T> {
+        let sql = self.sql.clone();
+        let out: Rc<RefCell<Option<T>>> = Rc::default();
+        let put = Rc::clone(&out);
+        let write = move || -> std::result::Result<(), JsValue> {
+            let value = f(&sql).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            *put.borrow_mut() = Some(value);
             Ok(())
         };
         let storage = self.state.storage();
@@ -125,12 +211,46 @@ impl Store {
         let f = Closure::once_into_js(write);
         ext.transaction_sync(f.unchecked_ref())
             .map_err(worker::Error::from)?;
-        let (new, sessions) = kept.take();
-        let accepted = Accepted {
-            new,
-            known: signals.len() - new,
-        };
-        Ok((accepted, sessions))
+        out.take()
+            .ok_or_else(|| worker::Error::RustError("the transaction gave nothing".to_owned()))
+    }
+
+    /// Keeps `signals`, each once however often it was sent, and what the new ones say, in one
+    /// transaction: either all of them are kept or none. An ask opens a wait (answered at once
+    /// by full send when its session is marked so); an answer the tool saw, or the session
+    /// moving on, closes one; what an agent tells attaches its session and links efforts.
+    pub(crate) fn keep(&self, signals: Vec<Signal>, now: i64) -> Result<Kept> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            let mut kept = Kept::default();
+            let mut new: Vec<&Signal> = Vec::new();
+            for signal in &signals {
+                if tx.insert_signal(signal)? {
+                    new.push(signal);
+                    if !kept.sessions.contains(&signal.session) {
+                        kept.sessions.push(signal.session.clone());
+                    }
+                }
+            }
+            kept.accepted = Accepted {
+                new: new.len(),
+                known: signals.len() - new.len(),
+            };
+            for signal in &new {
+                kept.efforts |= tx.told(signal)?;
+                if let Some((kind, ask, last)) = signal.kind.opens()
+                    && let Some(wait) = tx.open_wait(signal, kind, ask, last)?
+                {
+                    remember(&mut kept.waits, wait);
+                }
+            }
+            for key in &kept.sessions {
+                for wait in tx.settle(key, now)? {
+                    remember(&mut kept.waits, wait);
+                }
+            }
+            Ok(kept)
+        })
     }
 
     /// The signals of the `limit` sessions whose newest signal is the newest, among those with
@@ -160,6 +280,233 @@ impl Store {
         grouped(rows)
     }
 
+    /// Every open wait.
+    pub(crate) fn open_waits(&self) -> Result<Vec<Wait>> {
+        waits(
+            &self.sql,
+            "SELECT id, body FROM waits WHERE open = 1 ORDER BY since, id",
+            vec![],
+        )
+    }
+
+    /// Every wait of the sessions `keys`, open or closed.
+    pub(crate) fn waits_of(&self, keys: &[SessionKey]) -> Result<Vec<Wait>> {
+        let mut all = Vec::new();
+        for key in keys {
+            all.extend(waits(
+                &self.sql,
+                "SELECT id, body FROM waits WHERE agent = ?1 AND session = ?2 ORDER BY since, id",
+                vec![agent(key.agent)?.into(), key.id.as_str().into()],
+            )?);
+        }
+        Ok(all)
+    }
+
+    /// Takes the person's `answer` to wait `id` at `version`, given on the host. The first
+    /// answer wins; the same `key` again answers as the first time did. A yes to a request for
+    /// full send marks the session, and full send then answers its open waits.
+    pub(crate) fn answer(
+        &self,
+        id: u64,
+        answer: Answer,
+        version: u64,
+        key: String,
+        login: String,
+        now: i64,
+    ) -> Result<std::result::Result<Vec<Wait>, NotTaken>> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            let Some((mut wait, kept_key)) = tx.wait(id)? else {
+                return Ok(Err(NotTaken::Missing));
+            };
+            if !wait.is_open() && kept_key.as_deref() == Some(key.as_str()) {
+                return Ok(Ok(vec![wait]));
+            }
+            if let Err(refused) =
+                wait.answer(answer.clone(), Who::Person, Where::Host, version, now)
+            {
+                return Ok(Err(NotTaken::Refused(refused, Box::new(wait))));
+            }
+            tx.save_wait(&wait, Some(&key))?;
+            let mut changed = vec![wait.clone()];
+            if wait.kind == fearlezz_track::WaitKind::FullSend && answer == Answer::Yes {
+                tx.mark(&wait.session, Some(Requester::Agent), &login, now)?;
+                changed.extend(tx.settle(&wait.session, now)?);
+            }
+            Ok(Ok(changed))
+        })
+    }
+
+    /// Marks `session` full send for the person `login` (`approve`), answering its request for
+    /// it yes and its other open waits by full send's rules; or refuses it, answering its
+    /// request no and ending a mark it held. Answers the mark as it now is and the waits that
+    /// closed.
+    pub(crate) fn full_send(
+        &self,
+        session: SessionKey,
+        approve: bool,
+        login: String,
+        now: i64,
+    ) -> Result<(Option<FullSend>, Vec<Wait>)> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            let mut changed = Vec::new();
+            let mut requested = None;
+            for mut wait in tx.session_waits(&session, true)? {
+                if wait.kind != fearlezz_track::WaitKind::FullSend {
+                    continue;
+                }
+                let answer = if approve { Answer::Yes } else { Answer::No };
+                let version = wait.version;
+                if wait
+                    .answer(answer, Who::Person, Where::Host, version, now)
+                    .is_ok()
+                {
+                    tx.save_wait(&wait, None)?;
+                    requested = Some(Requester::Agent);
+                    changed.push(wait);
+                }
+            }
+            if !approve {
+                sql.exec(
+                    "DELETE FROM full_sends WHERE agent = ?1 AND session = ?2",
+                    vec![agent(session.agent)?.into(), session.id.as_str().into()],
+                )?;
+                return Ok((None, changed));
+            }
+            let mark = match tx.full_send_of(&session)? {
+                Some(held) => held,
+                None => tx.mark(&session, requested, &login, now)?,
+            };
+            changed.extend(tx.settle(&session, now)?);
+            Ok((Some(mark), changed))
+        })
+    }
+
+    /// Every effort, each `parent` set from its part of link.
+    pub(crate) fn efforts(&self) -> Result<Vec<Effort>> {
+        Tx(&self.sql).efforts()
+    }
+
+    /// Every link.
+    pub(crate) fn links(&self) -> Result<Vec<Link>> {
+        Tx(&self.sql).links()
+    }
+
+    /// Every attachment.
+    pub(crate) fn attachments(&self) -> Result<Vec<Attachment>> {
+        #[derive(Deserialize)]
+        struct Found {
+            agent: String,
+            session: String,
+            effort: i64,
+            by: String,
+            at: i64,
+        }
+        let rows = self
+            .sql
+            .exec(
+                "SELECT agent, session, effort, by, at FROM attachments",
+                None,
+            )?
+            .to_array::<Found>()?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(Attachment {
+                    session: SessionKey {
+                        agent: named(&r.agent)?,
+                        id: r.session,
+                    },
+                    effort: id_of(r.effort),
+                    by: named(&r.by)?,
+                    at: r.at,
+                })
+            })
+            .collect()
+    }
+
+    /// Makes an effort the person named.
+    pub(crate) fn make_effort(
+        &self,
+        new: NewEffort,
+        now: i64,
+    ) -> Result<std::result::Result<Effort, NotLinked>> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            if let Some(parent) = new.parent
+                && !tx.has_effort(parent)?
+            {
+                return Ok(Err(NotLinked::Missing));
+            }
+            let mut effort = tx.insert_effort(&new.title, new.done, Source::Person, now)?;
+            if let Some(parent) = new.parent {
+                // A new effort is in no loop and links to another: the link is made.
+                if let Err(not) =
+                    tx.link(effort.id, LinkKind::PartOf, parent, Source::Person, now)?
+                {
+                    return Ok(Err(not));
+                }
+                effort.parent = Some(parent);
+            }
+            Ok(Ok(effort))
+        })
+    }
+
+    /// Links effort `from` to `to`, as the person says.
+    pub(crate) fn link(
+        &self,
+        from: u64,
+        kind: LinkKind,
+        to: u64,
+        now: i64,
+    ) -> Result<std::result::Result<Link, NotLinked>> {
+        self.transaction(move |sql| Tx(sql).link(from, kind, to, Source::Person, now))
+    }
+
+    /// Attaches `session` to effort `effort`, as the person says.
+    pub(crate) fn attach(
+        &self,
+        session: SessionKey,
+        effort: u64,
+        now: i64,
+    ) -> Result<std::result::Result<Attachment, NotLinked>> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            if !tx.has_effort(effort)? {
+                return Ok(Err(NotLinked::Missing));
+            }
+            Ok(Ok(tx.attach(&session, effort, Source::Person, now)?))
+        })
+    }
+
+    /// The reports among `signals`, oldest first.
+    pub(crate) fn reports(signals: &[Vec<Signal>]) -> Vec<Report> {
+        let mut reports: Vec<Report> = signals
+            .iter()
+            .flatten()
+            .filter_map(|s| match &s.kind {
+                Kind::Reported { words } => Some(Report {
+                    session: s.session.clone(),
+                    at: s.at,
+                    words: words.clone(),
+                }),
+                Kind::Started
+                | Kind::Prompted
+                | Kind::Working
+                | Kind::Asked { .. }
+                | Kind::Answered { .. }
+                | Kind::Stopped
+                | Kind::Ended
+                | Kind::Titled { .. }
+                | Kind::Attached { .. }
+                | Kind::Linked { .. }
+                | Kind::FullSendRequested { .. } => None,
+            })
+            .collect();
+        reports.sort_by_key(|r| r.at);
+        reports
+    }
+
     /// A value the space keeps beside its tables, by name.
     pub(crate) async fn get(&self, name: &str) -> Result<Option<i64>> {
         self.state.storage().get::<i64>(name).await
@@ -169,6 +516,516 @@ impl Store {
     pub(crate) async fn put(&self, name: &str, value: i64) -> Result<()> {
         self.state.storage().put(name, value).await
     }
+}
+
+/// The space's SQL inside a transaction.
+struct Tx<'a>(&'a SqlStorage);
+
+impl Tx<'_> {
+    /// Keeps `signal` unless it is kept; whether it was new.
+    fn insert_signal(&self, signal: &Signal) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct New {
+            #[expect(dead_code, reason = "only its presence is read")]
+            n: i64,
+        }
+        let agent = agent(signal.session.agent)?;
+        let n = i64::try_from(signal.n).map_err(|e| worker::Error::RustError(e.to_string()))?;
+        let new = self
+            .0
+            .exec(
+                "INSERT INTO signals (agent, session, n, body) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO NOTHING RETURNING n",
+                vec![
+                    agent.as_str().into(),
+                    signal.session.id.as_str().into(),
+                    SqlStorageValue::from(n),
+                    serde_json::to_string(signal)?.into(),
+                ],
+            )?
+            .to_array::<New>()?;
+        if new.is_empty() {
+            return Ok(false);
+        }
+        self.0.exec(
+            "INSERT INTO sessions (agent, session, last) VALUES (?1, ?2, ?3)
+             ON CONFLICT (agent, session) DO UPDATE SET last = max(last, excluded.last)",
+            vec![
+                agent.into(),
+                signal.session.id.as_str().into(),
+                SqlStorageValue::from(signal.at),
+            ],
+        )?;
+        Ok(true)
+    }
+
+    /// Keeps what `signal` tells of efforts: a session attached, a link. Whether it made any.
+    /// What names an effort that is not in the space, or would make an effort part of itself,
+    /// is left out; the signal is kept either way.
+    fn told(&self, signal: &Signal) -> Result<bool> {
+        match &signal.kind {
+            Kind::Attached { effort } => {
+                let Some(effort) = self.resolve(effort, signal.at)? else {
+                    return Ok(false);
+                };
+                self.attach(&signal.session, effort, Source::Told, signal.at)?;
+                Ok(true)
+            }
+            Kind::Linked { from, link, to } => {
+                let (Some(from), Some(to)) =
+                    (self.resolve(from, signal.at)?, self.resolve(to, signal.at)?)
+                else {
+                    return Ok(false);
+                };
+                Ok(self.link(from, *link, to, Source::Told, signal.at)?.is_ok())
+            }
+            Kind::Started
+            | Kind::Prompted
+            | Kind::Working
+            | Kind::Asked { .. }
+            | Kind::Answered { .. }
+            | Kind::Stopped
+            | Kind::Ended
+            | Kind::Reported { .. }
+            | Kind::Titled { .. }
+            | Kind::FullSendRequested { .. } => Ok(false),
+        }
+    }
+
+    /// The effort `named`: by id when the space has it, by title the newest of that title, or
+    /// one made for it as told.
+    fn resolve(&self, named: &EffortRef, at: i64) -> Result<Option<u64>> {
+        match named {
+            EffortRef::Id(id) => Ok(self.has_effort(*id)?.then_some(*id)),
+            EffortRef::Title(title) => {
+                #[derive(Deserialize)]
+                struct Found {
+                    id: i64,
+                }
+                let found = self
+                    .0
+                    .exec(
+                        "SELECT id FROM efforts WHERE title = ?1 ORDER BY made DESC, id DESC LIMIT 1",
+                        vec![title.as_str().into()],
+                    )?
+                    .to_array::<Found>()?;
+                if let Some(found) = found.first() {
+                    return Ok(Some(id_of(found.id)));
+                }
+                Ok(Some(
+                    self.insert_effort(title, Done::default(), Source::Told, at)?
+                        .id,
+                ))
+            }
+        }
+    }
+
+    fn has_effort(&self, id: u64) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Found {
+            #[expect(dead_code, reason = "only its presence is read")]
+            id: i64,
+        }
+        Ok(!self
+            .0
+            .exec(
+                "SELECT id FROM efforts WHERE id = ?1",
+                vec![SqlStorageValue::from(sql_id(id))],
+            )?
+            .to_array::<Found>()?
+            .is_empty())
+    }
+
+    fn insert_effort(&self, title: &str, done: Done, by: Source, at: i64) -> Result<Effort> {
+        #[derive(Deserialize)]
+        struct Made {
+            id: i64,
+        }
+        let mut effort = Effort {
+            id: 0,
+            title: title.to_owned(),
+            parent: None,
+            done,
+            made: at,
+            by,
+        };
+        let made = self
+            .0
+            .exec(
+                "INSERT INTO efforts (title, made, body) VALUES (?1, ?2, ?3) RETURNING id",
+                vec![
+                    title.into(),
+                    SqlStorageValue::from(at),
+                    serde_json::to_string(&effort)?.into(),
+                ],
+            )?
+            .one::<Made>()?;
+        effort.id = id_of(made.id);
+        Ok(effort)
+    }
+
+    fn efforts(&self) -> Result<Vec<Effort>> {
+        #[derive(Deserialize)]
+        struct Found {
+            id: i64,
+            body: String,
+        }
+        let parents: BTreeMap<u64, u64> = self
+            .links()?
+            .into_iter()
+            .filter(|l| l.link == LinkKind::PartOf)
+            .map(|l| (l.from, l.to))
+            .collect();
+        self.0
+            .exec("SELECT id, body FROM efforts ORDER BY id", None)?
+            .to_array::<Found>()?
+            .into_iter()
+            .map(|row| {
+                let mut effort: Effort = serde_json::from_str(&row.body)?;
+                effort.id = id_of(row.id);
+                effort.parent = parents.get(&effort.id).copied();
+                Ok(effort)
+            })
+            .collect()
+    }
+
+    fn links(&self) -> Result<Vec<Link>> {
+        #[derive(Deserialize)]
+        struct Found {
+            from_effort: i64,
+            link: String,
+            to_effort: i64,
+            by: String,
+            at: i64,
+        }
+        self.0
+            .exec(
+                "SELECT from_effort, link, to_effort, by, at FROM links ORDER BY at",
+                None,
+            )?
+            .to_array::<Found>()?
+            .into_iter()
+            .map(|r| {
+                Ok(Link {
+                    from: id_of(r.from_effort),
+                    link: named(&r.link)?,
+                    to: id_of(r.to_effort),
+                    by: named(&r.by)?,
+                    at: r.at,
+                })
+            })
+            .collect()
+    }
+
+    /// Links `from` to `to`. An effort is part of one effort at most: a new part of link
+    /// replaces the one it had, except that what is told never replaces what the person set.
+    fn link(
+        &self,
+        from: u64,
+        kind: LinkKind,
+        to: u64,
+        by: Source,
+        at: i64,
+    ) -> Result<std::result::Result<Link, NotLinked>> {
+        if from == to {
+            return Ok(Err(NotLinked::ToItself));
+        }
+        if !self.has_effort(from)? || !self.has_effort(to)? {
+            return Ok(Err(NotLinked::Missing));
+        }
+        let link = Link {
+            from,
+            link: kind,
+            to,
+            by,
+            at,
+        };
+        if kind == LinkKind::PartOf {
+            let parents: BTreeMap<u64, Link> = self
+                .links()?
+                .into_iter()
+                .filter(|l| l.link == LinkKind::PartOf)
+                .map(|l| (l.from, l))
+                .collect();
+            if let Some(held) = parents.get(&from)
+                && held.by == Source::Person
+                && by != Source::Person
+            {
+                return Ok(Ok(held.clone()));
+            }
+            // `to` and every effort it is part of: `from` among them would loop.
+            let mut up = Some(to);
+            while let Some(at) = up {
+                if at == from {
+                    return Ok(Err(NotLinked::Loop));
+                }
+                up = parents.get(&at).map(|l| l.to);
+            }
+            self.0.exec(
+                "DELETE FROM links WHERE from_effort = ?1 AND link = ?2",
+                vec![
+                    SqlStorageValue::from(sql_id(from)),
+                    name(&LinkKind::PartOf)?.into(),
+                ],
+            )?;
+        }
+        self.0.exec(
+            "INSERT INTO links (from_effort, link, to_effort, by, at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT DO UPDATE SET by = excluded.by, at = excluded.at
+             WHERE links.by != 'person' OR excluded.by = 'person'",
+            vec![
+                SqlStorageValue::from(sql_id(from)),
+                name(&kind)?.into(),
+                SqlStorageValue::from(sql_id(to)),
+                name(&by)?.into(),
+                SqlStorageValue::from(at),
+            ],
+        )?;
+        Ok(Ok(link))
+    }
+
+    /// Attaches `session` to `effort`; what the person set is never replaced by what is told.
+    fn attach(&self, session: &SessionKey, effort: u64, by: Source, at: i64) -> Result<Attachment> {
+        self.0.exec(
+            "INSERT INTO attachments (agent, session, effort, by, at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT DO UPDATE SET by = excluded.by, at = excluded.at
+             WHERE attachments.by != 'person' AND excluded.by = 'person'",
+            vec![
+                agent(session.agent)?.into(),
+                session.id.as_str().into(),
+                SqlStorageValue::from(sql_id(effort)),
+                name(&by)?.into(),
+                SqlStorageValue::from(at),
+            ],
+        )?;
+        Ok(Attachment {
+            session: session.clone(),
+            effort,
+            by,
+            at,
+        })
+    }
+
+    /// Opens the wait `signal` asks for, unless it is open already; the wait when it opened.
+    fn open_wait(
+        &self,
+        signal: &Signal,
+        kind: fearlezz_track::WaitKind,
+        ask: fearlezz_track::Question,
+        last: Option<String>,
+    ) -> Result<Option<Wait>> {
+        #[derive(Deserialize)]
+        struct Made {
+            id: i64,
+        }
+        let mut wait = Wait::open(
+            0,
+            signal.session.clone(),
+            signal.n,
+            kind,
+            ask,
+            last,
+            signal.at,
+        );
+        let made = self
+            .0
+            .exec(
+                "INSERT INTO waits (agent, session, n, open, since, body) VALUES (?1, ?2, ?3, 1, ?4, ?5)
+                 ON CONFLICT DO NOTHING RETURNING id",
+                vec![
+                    agent(signal.session.agent)?.into(),
+                    signal.session.id.as_str().into(),
+                    SqlStorageValue::from(sql_id(signal.n)),
+                    SqlStorageValue::from(signal.at),
+                    serde_json::to_string(&wait)?.into(),
+                ],
+            )?
+            .to_array::<Made>()?;
+        let Some(made) = made.first() else {
+            return Ok(None);
+        };
+        wait.id = id_of(made.id);
+        Ok(Some(wait))
+    }
+
+    /// Closes what the session `key`'s open waits are closed by now: full send by its rules
+    /// when the session is marked so, else an answer its tool saw, else the session moving on
+    /// past the ask. The waits that closed.
+    fn settle(&self, key: &SessionKey, now: i64) -> Result<Vec<Wait>> {
+        let open = self.session_waits(key, true)?;
+        let Some(first) = open.iter().map(|w| w.n).min() else {
+            return Ok(Vec::new());
+        };
+        let marked = self.full_send_of(key)?.is_some();
+        let later: Vec<Signal> = self
+            .0
+            .exec(
+                "SELECT body FROM signals WHERE agent = ?1 AND session = ?2 AND n > ?3 ORDER BY n",
+                vec![
+                    agent(key.agent)?.into(),
+                    key.id.as_str().into(),
+                    SqlStorageValue::from(sql_id(first)),
+                ],
+            )?
+            .to_array::<Body>()?
+            .into_iter()
+            .map(|b| serde_json::from_str(&b.body))
+            .collect::<std::result::Result<_, _>>()?;
+        let mut closed = Vec::new();
+        for mut wait in open {
+            let by_itself = marked.then(|| wait.by_full_send()).flatten();
+            let changed = if let Some((answer, rule)) = by_itself {
+                let version = wait.version;
+                wait.answer(answer, Who::FullSend { rule }, Where::Host, version, now)
+                    .is_ok()
+            } else if let Some((answer, at)) = later.iter().find_map(|s| match &s.kind {
+                Kind::Answered { ask, answer } if *ask == wait.n => Some((answer.clone(), s.at)),
+                Kind::Answered { .. }
+                | Kind::Started
+                | Kind::Prompted
+                | Kind::Working
+                | Kind::Asked { .. }
+                | Kind::Stopped
+                | Kind::Ended
+                | Kind::Reported { .. }
+                | Kind::Titled { .. }
+                | Kind::Attached { .. }
+                | Kind::Linked { .. }
+                | Kind::FullSendRequested { .. } => None,
+            }) {
+                wait.answered_in_tool(answer, at)
+            } else if let Some(on) = later.iter().find(|s| s.n > wait.n && s.kind.moves_on()) {
+                wait.moved_on(on.at)
+            } else {
+                false
+            };
+            if changed {
+                self.save_wait(&wait, None)?;
+                closed.push(wait);
+            }
+        }
+        Ok(closed)
+    }
+
+    /// The waits of the session `key`, only the open ones when `open`.
+    fn session_waits(&self, key: &SessionKey, open: bool) -> Result<Vec<Wait>> {
+        let query = if open {
+            "SELECT id, body FROM waits WHERE agent = ?1 AND session = ?2 AND open = 1 ORDER BY n"
+        } else {
+            "SELECT id, body FROM waits WHERE agent = ?1 AND session = ?2 ORDER BY n"
+        };
+        waits(
+            self.0,
+            query,
+            vec![agent(key.agent)?.into(), key.id.as_str().into()],
+        )
+    }
+
+    /// Wait `id` and the key its answer came with.
+    fn wait(&self, id: u64) -> Result<Option<(Wait, Option<String>)>> {
+        #[derive(Deserialize)]
+        struct Found {
+            body: String,
+            answer_key: Option<String>,
+        }
+        let found = self
+            .0
+            .exec(
+                "SELECT body, answer_key FROM waits WHERE id = ?1",
+                vec![SqlStorageValue::from(sql_id(id))],
+            )?
+            .to_array::<Found>()?;
+        let Some(found) = found.into_iter().next() else {
+            return Ok(None);
+        };
+        let mut wait: Wait = serde_json::from_str(&found.body)?;
+        wait.id = id;
+        Ok(Some((wait, found.answer_key)))
+    }
+
+    /// Keeps `wait` as it now is, with the key its answer came with when it has one.
+    fn save_wait(&self, wait: &Wait, key: Option<&str>) -> Result<()> {
+        self.0.exec(
+            "UPDATE waits SET open = ?2, body = ?3, answer_key = coalesce(?4, answer_key) WHERE id = ?1",
+            vec![
+                SqlStorageValue::from(sql_id(wait.id)),
+                SqlStorageValue::from(i64::from(wait.is_open())),
+                serde_json::to_string(wait)?.into(),
+                key.map_or(SqlStorageValue::Null, SqlStorageValue::from),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn full_send_of(&self, key: &SessionKey) -> Result<Option<FullSend>> {
+        let found = self
+            .0
+            .exec(
+                "SELECT body FROM full_sends WHERE agent = ?1 AND session = ?2",
+                vec![agent(key.agent)?.into(), key.id.as_str().into()],
+            )?
+            .to_array::<Body>()?;
+        found
+            .first()
+            .map(|b| serde_json::from_str(&b.body).map_err(worker::Error::from))
+            .transpose()
+    }
+
+    fn mark(
+        &self,
+        key: &SessionKey,
+        requested_by: Option<Requester>,
+        login: &str,
+        now: i64,
+    ) -> Result<FullSend> {
+        let mark = FullSend {
+            session: key.clone(),
+            requested_by,
+            approved_by: login.to_owned(),
+            since: now,
+        };
+        self.0.exec(
+            "INSERT INTO full_sends (agent, session, body) VALUES (?1, ?2, ?3)
+             ON CONFLICT DO NOTHING",
+            vec![
+                agent(key.agent)?.into(),
+                key.id.as_str().into(),
+                serde_json::to_string(&mark)?.into(),
+            ],
+        )?;
+        Ok(mark)
+    }
+}
+
+/// Remembers `wait` as it now is among `waits`.
+fn remember(waits: &mut Vec<Wait>, wait: Wait) {
+    match waits.iter_mut().find(|w| w.id == wait.id) {
+        Some(kept) => *kept = wait,
+        None => waits.push(wait),
+    }
+}
+
+#[derive(Deserialize)]
+struct Body {
+    body: String,
+}
+
+/// The waits `query` finds, each with its id.
+fn waits(sql: &SqlStorage, query: &str, bindings: Vec<SqlStorageValue>) -> Result<Vec<Wait>> {
+    #[derive(Deserialize)]
+    struct Found {
+        id: i64,
+        body: String,
+    }
+    sql.exec(query, Some(bindings))?
+        .to_array::<Found>()?
+        .into_iter()
+        .map(|row| {
+            let mut wait: Wait = serde_json::from_str(&row.body)?;
+            wait.id = id_of(row.id);
+            Ok(wait)
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -193,14 +1050,37 @@ fn grouped(rows: Vec<Row>) -> Result<Vec<Vec<Signal>>> {
 
 /// An agent as the store keys it: its name in the protocol.
 fn agent(agent: Agent) -> Result<String> {
-    match serde_json::to_value(agent)? {
+    name(&agent)
+}
+
+/// A unit enum's name in the protocol.
+fn name<T: serde::Serialize>(value: &T) -> Result<String> {
+    match serde_json::to_value(value)? {
         serde_json::Value::String(name) => Ok(name),
         other @ (serde_json::Value::Null
         | serde_json::Value::Bool(_)
         | serde_json::Value::Number(_)
         | serde_json::Value::Array(_)
         | serde_json::Value::Object(_)) => {
-            Err(worker::Error::RustError(format!("an agent named {other}")))
+            Err(worker::Error::RustError(format!("no name: {other}")))
         }
     }
+}
+
+/// A unit enum from its name in the protocol.
+fn named<T: DeserializeOwned>(name: &str) -> Result<T> {
+    Ok(serde_json::from_value(serde_json::Value::String(
+        name.to_owned(),
+    ))?)
+}
+
+/// A row id as the protocol's id; SQLite's are positive.
+fn id_of(id: i64) -> u64 {
+    u64::try_from(id).unwrap_or(0)
+}
+
+/// An id or a place in a session as SQLite keeps it; the protocol bounds both to a JavaScript
+/// number.
+fn sql_id(id: u64) -> i64 {
+    i64::try_from(id).unwrap_or(i64::MAX)
 }

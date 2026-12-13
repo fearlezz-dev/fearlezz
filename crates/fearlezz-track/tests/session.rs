@@ -61,13 +61,7 @@ fn a_heartbeat_keeps_it_at_work_without_moving_since() {
 fn an_ask_mid_turn_needs_the_person_until_the_agent_works_again() {
     let asked = [
         signal(1, 0, Kind::Prompted),
-        signal(
-            2,
-            10,
-            Kind::Asked {
-                why: Ask::Permission,
-            },
-        ),
+        signal(2, 10, Kind::asked(Ask::Permission)),
     ];
     let session = derive(&asked, 20);
     assert_eq!(
@@ -132,7 +126,7 @@ fn a_turn_not_taken_up_for_a_day_goes_quiet_but_an_ask_waits() {
 
     let asked = [
         signal(1, 0, Kind::Prompted),
-        signal(2, 10, Kind::Asked { why: Ask::Input }),
+        signal(2, 10, Kind::asked(Ask::Input)),
     ];
     assert_eq!(
         derive(&asked, 10 + TURN_MS * 3).standing,
@@ -181,12 +175,7 @@ fn a_signal_reads_as_the_companion_sends_it() {
         "parent": {"agent": "codex", "id": "root"},
     });
     let signal: Signal = serde_json::from_value(sent.clone()).unwrap();
-    assert_eq!(
-        signal.kind,
-        Kind::Asked {
-            why: Ask::Permission
-        }
-    );
+    assert_eq!(signal.kind, Kind::asked(Ask::Permission));
     assert_eq!(serde_json::to_value(&signal).unwrap(), sent, "round trips");
 }
 

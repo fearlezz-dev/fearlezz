@@ -641,24 +641,55 @@ is stored.
 - **Private.** The worker finds the space by the id of the person the CLI token or browser session
   speaks for; nothing a request names reaches another person's space. Signals are written only
   with a CLI token (a browser session is refused), and the board is read only with a browser
-  session (a token is refused). Titles and anything an organization could see come with slice 5.
+  session (a token is refused); what the person says (an answer, an effort, a link, an attachment,
+  full send) also only from the app's own page as JSON (`access::speaker`), so no agent's token
+  ever answers or approves. Chat titles stay in this space; an organization sees nothing of it yet.
 - **The board** is "what is happening now": the person's sessions, newest activity first, at
   most 200, those ended or quiet for over 7 days left out (and any session silent for 8 days).
   A session whose repository and branch the host holds a work of names that work's page, only
   when the person may read the repository (`access::can`, GitHub's word kept 5 minutes).
+- **Waits.** An ask (`asked`, with the tool's question, its options and the recommended one, and
+  the agent's last chat message, all optional so an older companion's ask still opens one) or a
+  request for full send opens a `fearlezz_track::Wait`, kept in the space's `waits` table. It
+  closes once: by the person's answer on the host, by an answer the tool saw (`answered`), by the
+  session moving on in its tool (a later started, prompted, working, asked, stopped or ended;
+  only for a question or a permission), or at once by full send. Each batch settles the waits of
+  the sessions it touched in its own transaction, so signals may come in any order. What the agent
+  tells (a report, a title, an attachment, a link) never closes a wait.
+- **Full send.** A session the person marks (`full_sends`) answers its waits by itself, the rule
+  kept with each answer: a permission is allowed, a question takes the recommended option (one
+  without stays the person's), a merge, accept, look or full send request is approved; by hand
+  stays the person's. Approving marks the session and answers its open waits; refusing answers
+  its request no and ends the mark.
+- **Efforts.** `efforts`, `links` (the eight `LinkKind`s; part of is the parent, one per effort,
+  never a loop, a told one never replacing the person's) and `attachments` (a session to an
+  effort, seen, told or by the person, a told one never replacing the person's). An agent names
+  an effort by id or title; a title the space lacks makes one. The tree rolls up where each
+  effort stands from its sessions, their open waits and its parts.
+- **Migrations.** The space counts the migrations it ran in `migrations`, each in the
+  transaction that records it; the first is the tables made before they were counted.
 - **Live.** `/live/board` hands the page's WebSocket to the person's space, which sends the
-  board, then each session a batch changed, and on an alarm each session that went quiet with
-  no new signal (set for the next moment time alone moves a session, while a board is open). A
-  board whose sign in ended is closed with `1008` at the next change.
+  board with the inbox, then each session a batch changed, each wait that opened or closed, the
+  efforts' tree when an effort, a link, an attachment or a wait changed, and on an alarm each
+  session that went quiet with no new signal (set for the next moment time alone moves a session,
+  while a board is open). A board whose sign in ended is closed with `1008` at the next change.
 
 Track protocol, version 1. The companion names itself in `User-Agent` as
 `fearlezz-companion/<version>`.
 
 | Call | Does |
 | --- | --- |
-| `POST /api/track/v1/signals` | With a CLI token (`Authorization: Bearer fzh_…`), body `fearlezz_track::Batch` (`{"signals": [...]}`, oldest first). `200 {"new", "known"}` (`Accepted`): every signal is kept either way, so the companion may drop them. `401` with what to do when the token does not hold; `413` for more than 500 signals or a body over 1 MiB; `400` for a body that is no batch, an `n` of 0, a time beyond a JavaScript number, or a session id, repository, branch or folder name over 256 characters. A refused batch keeps nothing. |
+| `POST /api/track/v1/signals` | With a CLI token (`Authorization: Bearer fzh_…`), body `fearlezz_track::Batch` (`{"signals": [...]}`, oldest first). `200 {"new", "known"}` (`Accepted`): every signal is kept either way, so the companion may drop them. `401` with what to do when the token does not hold; `413` for more than 500 signals or a body over 1 MiB; `400` for a body that is no batch, an `n` of 0, a time beyond a JavaScript number, a session id, repository, branch, folder name, title or effort title over 256 characters, an ask's words, an option, a report or why full send is asked for over 4096, a last message or an answer's words over 16384, or an ask with over 32 options. A refused batch keeps nothing. |
 | `GET /api/track/v1/board` | With a browser session: `{"now", "sessions": [Session & {"work"?}]}`, `now` and every time in milliseconds since the epoch, `work` the path of the session's work. `401` without a session. |
-| `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions"}`, then `{"kind": "sessions", "now", "sessions"}` with each session that changed. Without upgrading, the board as JSON. |
+| `GET /api/track/v1/inbox` | With a browser session: `Inbox`, `{"now", "groups": [{"kind", "waits": [Wait]}]}`, the open waits by kind (question, permission, merge, accept, look, by hand, full send), oldest first. `401` without a session. |
+| `POST /api/track/v1/waits/<id>/answer` | The person's answer, as JSON from the app's page with a browser session: `{"answer": "option", "index"}`, `{"answer": "words", "words"}`, `{"answer": "yes"}` or `{"answer": "no"}`, with `"version"` (the wait's) and `"key"` (1 to 256 characters). `200` the wait as it now is; the same key again answers the same. `409 {"error", "wait"}` when it closed first (the error names who answered and where) or changed since that version; `400` for an answer it does not take; `404` for no such wait. A yes to a request for full send marks the session. |
+| `POST /api/track/v1/full-send` | `{"session": {"agent", "id"}, "approve"}` from the app's page: marks the session full send or refuses and ends it. `200 {"full_send", "closed"}`, the mark (`FullSend`) or null, and the waits that closed. |
+| `GET /api/track/v1/efforts` | With a browser session: `Tree`, `{"now", "efforts": [Row]}`, each row its effort, where it stands rolled up, its sessions (each with the agent's latest word) and its parts. |
+| `POST /api/track/v1/efforts` | `{"title", "parent"?, "done"?}` from the app's page: makes an effort (`Effort`); `404` for a parent the space lacks. |
+| `GET /api/track/v1/efforts/<id>` | `Detail`: the effort's row, its links either way and what happened to it, newest first. `404` for one the space lacks. |
+| `POST /api/track/v1/efforts/<id>/links` | `{"link", "to"}` from the app's page: the link (`Link`). `400` to itself, `404` for an effort the space lacks, `409` for a part of that would loop. |
+| `POST /api/track/v1/attachments` | `{"session": {"agent", "id"}, "effort"}` from the app's page: attaches a session as the person says (`Attachment`). |
+| `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions", "inbox"}`, then `{"kind": "sessions", "now", "sessions"}` with each session that changed, `{"kind": "waits", "now", "waits"}` with each wait that opened or closed, and `{"kind": "efforts", "tree"}`. Without upgrading, the board as JSON. |
 
 `/board` is the page (`ee/app/src/BoardPage.tsx`), linked from the home page's bar for a signed
 in person; anyone else signs in first. It groups the sessions as Needs you (permission, an answer
