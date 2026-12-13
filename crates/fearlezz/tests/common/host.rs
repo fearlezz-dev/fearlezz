@@ -36,6 +36,9 @@ pub(crate) struct State {
     pub forget_before_done: bool,
     /// How often the CLI asked whether its device sign in went through.
     pub polls: usize,
+    /// How many of those asks the host first answers as one that could not ask GitHub (`500`,
+    /// then `429`, in turn), before it says the person has not entered the code yet.
+    pub unsure_polls: usize,
     /// What `GET /api/v2/work/...` answers a CLI token: what waits for the work; none is 404.
     pub feedback: Option<Value>,
     /// The pictures a CLI token reads at `/api/v2/runs/<run>/files/<path>`, by that path.
@@ -210,7 +213,14 @@ fn answer(
         }
         ("POST", "/api/v2/login/token") => {
             s.polls += 1;
-            return if s.polls == 1 {
+            if s.polls <= s.unsure_polls {
+                return if s.polls % 2 == 1 {
+                    (500, json!({"error": "the proof host failed; try again"}))
+                } else {
+                    (429, json!({"error": "slow down"}))
+                };
+            }
+            return if s.polls == s.unsure_polls + 1 {
                 (200, json!({"pending": true, "interval": 0}))
             } else {
                 (200, json!({"token": HOST_TOKEN, "login": "writer"}))
