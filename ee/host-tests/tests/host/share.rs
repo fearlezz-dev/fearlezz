@@ -156,7 +156,7 @@ pub fn a_share_link_shows_the_live_work_and_follows_a_new_run() {
     );
     let next = job.at(&commit("s301b"), 302).open(&["screens"]);
     browser.wait_for(&format!(
-        r#"!!document.querySelector('[data-run][data-run="{}"]')"#,
+        r#"!!document.querySelector('[data-run="{}"]')"#,
         next.id
     ));
     assert_eq!(live(&path, &[]).json()["runs"][0]["id"], next.id.as_str());

@@ -2082,9 +2082,8 @@ fn a_page_shows_a_check_move_from_running_to_passed_live() {
     browser.wait_for(&shows("fmt", "running"));
     job.finished(&run.id, &entry("fmt", "passed"), &[]);
     browser.wait_for(&shows("fmt", "passed"));
-    browser.wait_for(
-        r#"document.querySelector('[data-check="fmt"] .wk-time').textContent === "2s""#,
-    );
+    browser
+        .wait_for(r#"document.querySelector('[data-check="fmt"] .wk-time').textContent === "2s""#);
     job.done(
         &run.id,
         &[entry("fmt", "passed"), entry("tests", "failed")],
@@ -2112,7 +2111,12 @@ fn a_page_opened_mid_run_shows_the_current_state() {
     assert_eq!(browser.eval(&shows("lint", "planned")), json!(true));
     assert_eq!(
         browser.eval("document.querySelector('[data-title]').textContent"),
-        json!("#40 Pull request 40")
+        json!("Pull request 40")
+    );
+    // Its number stands above the title, where the page says which repository it is in.
+    assert_eq!(
+        browser.eval("document.querySelector('[data-repository]').textContent"),
+        json!("owner/repo · pull 40")
     );
     // And it goes on live from there.
     job.finished(&run.id, &entry("tests", "passed"), &[]);
@@ -2147,7 +2151,8 @@ fn two_pages_both_update() {
         browser.wait_for(&shows("tests", "passed"));
         assert_eq!(
             browser.eval("document.querySelectorAll('[data-run]').length"),
-            json!(2)
+            json!(2),
+            "both runs listed"
         );
     }
 }
@@ -4967,13 +4972,13 @@ fn the_page_says_what_each_person_can_do() {
         reader.eval("document.querySelector('[data-said] [data-cannot]').textContent.includes('write access')"),
         json!(true)
     );
-    reader.wait_for(r#"!!document.querySelector('[data-now] [data-cannot]')"#);
+    reader.wait_for("!!document.querySelector('[data-now] [data-cannot]')");
     // A writer gives verdicts but cannot accept.
     let mut writer = browser::Browser::start();
     writer.sign_in(&app, &sign_in("writer-code", "/"));
     writer.open(&url);
     writer.wait_for(r#"!!document.querySelector('button[data-say="looks_right"]')"#);
-    writer.wait_for(r#"!!document.querySelector('[data-now] [data-cannot]')"#);
+    writer.wait_for("!!document.querySelector('[data-now] [data-cannot]')");
     assert_eq!(
         writer.eval("!!document.querySelector('button[data-accept]')"),
         json!(false)
@@ -4982,7 +4987,7 @@ fn the_page_says_what_each_person_can_do() {
     let mut admin = browser::Browser::start();
     admin.sign_in(&app, &sign_in("admin-code", "/"));
     admin.open(&url);
-    admin.wait_for(r#"!!document.querySelector('[data-now] button[data-accept]')"#);
+    admin.wait_for("!!document.querySelector('[data-now] button[data-accept]')");
     assert_eq!(
         admin.eval("document.querySelector('[data-weakenings]').textContent.includes('runs another command')"),
         json!(true)
@@ -5218,7 +5223,7 @@ fn pictures() {
     reader.sign_in(&world().worker.url, &sign_in("reader-code", "/"));
     reader.open(&url);
     reader.view(1280, 900, false, false);
-    reader.wait_for(r#"!!document.querySelector('[data-now] [data-cannot]')"#);
+    reader.wait_for("!!document.querySelector('[data-now] [data-cannot]')");
     reader.wait_for(&loaded("img", "after"));
     shoot(&mut reader, "review-light-reader");
 
