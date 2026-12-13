@@ -55,7 +55,7 @@ export function Pictures(props: { run: Run; state: Snapshot; onReview: () => voi
               {(c, i) => (
                 <span data-count={c.change}>
                   {i() ? " · " : ""}
-                  {c.n} {WORDS[c.change].toLowerCase()}
+                  <b>{c.n}</b> {WORDS[c.change].toLowerCase()}
                 </span>
               )}
             </For>

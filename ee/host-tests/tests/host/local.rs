@@ -345,25 +345,25 @@ pub fn the_page_marks_a_local_run_unproven_and_offers_only_notes() {
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     browser.open(&url);
     browser.wait_for(&format!(
-        r#"document.querySelector('section.run[data-shown="true"]')?.dataset.run === "{local}""#
+        r#"document.querySelector('[data-run][data-shown="true"]')?.dataset.run === "{local}""#
     ));
     browser.wait_for(&loaded("img", "after"));
-    // Marked in the runs list and over its pictures.
+    // Marked in the runs list and in what the page says needs the person now.
     assert_eq!(
         browser.eval(&format!(
-            r#"document.querySelector('section.run[data-run="{local}"]').dataset.source"#
+            r#"document.querySelector('[data-run][data-run="{local}"]').dataset.source"#
         )),
         json!("local")
     );
     assert_eq!(
         browser.eval(&format!(
-            r#"!!document.querySelector('section.run[data-run="{local}"] [data-unproven]')"#
+            r#"!!document.querySelector('[data-run][data-run="{local}"] [data-unproven]')"#
         )),
         json!(true)
     );
     assert_eq!(
         browser.eval(
-            "document.querySelector('[data-pictures] [data-unproven]')?.textContent.includes('writer')"
+            "document.querySelector('[data-now] [data-unproven]')?.textContent.includes('writer')"
         ),
         json!(true)
     );
@@ -390,7 +390,7 @@ pub fn the_page_marks_a_local_run_unproven_and_offers_only_notes() {
     let notes = snapshot("/owner/review/pull/132")["notes"].clone();
     assert_eq!(notes[0]["run"], local.as_str(), "{notes:#}");
     // The CI run beside it still offers the verdict.
-    browser.eval("document.querySelector('section.run[data-source=\"ci\"] .run-head').click()");
+    browser.eval("document.querySelector('[data-run][data-source=\"ci\"] button').click()");
     browser.wait_for(r#"!!document.querySelector('button[data-say="looks_right"]')"#);
 }
 
@@ -417,7 +417,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
         for dark in [false, true] {
             browser.view(width, height, mobile, dark);
             browser.wait_for(&format!(
-                r#"document.querySelector('section.run[data-shown="true"]')?.dataset.run === "{local}""#
+                r#"document.querySelector('[data-run][data-shown="true"]')?.dataset.run === "{local}""#
             ));
             browser.wait_for(&loaded("img", "after"));
             let scheme = if dark { "dark" } else { "light" };
