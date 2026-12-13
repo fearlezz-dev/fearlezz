@@ -121,6 +121,12 @@ fn mark(state: &Path, session: &SessionKey, on: bool) -> io::Result<()> {
     }
 }
 
+/// Drops every full send mark: a mark holds only while a socket the space told it on is open,
+/// since the person may turn it off while none is.
+pub(crate) fn forget_marks(state: &Path) {
+    drop(fs::remove_dir_all(dir(state, FULL_SEND)));
+}
+
 /// The host's answer to ask `n` of `session`, when it gave one.
 pub(crate) fn answer(state: &Path, session: &SessionKey, n: u64) -> Option<Delivered> {
     let bytes = fs::read(answer_file(state, session, n).ok()?).ok()?;

@@ -72,8 +72,8 @@ pub struct StatusAsk {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum StatusAnswer {
-    /// The session is at work: its companion is told, and the agent reports after its current
-    /// step.
+    /// The session is at work: the request is kept and told to its companion now or when it
+    /// next connects, and the agent reports after its current step.
     Delivered,
     /// The session is not at work (its turn ended, it asks, or it went quiet): its last word.
     Idle {

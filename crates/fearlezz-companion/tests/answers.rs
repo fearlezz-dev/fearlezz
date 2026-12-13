@@ -561,6 +561,50 @@ fn full_send_allows_at_once_and_a_question_takes_its_recommended_option() {
 }
 
 #[test]
+fn a_full_send_mark_holds_only_while_the_space_can_say_it_ended() {
+    let m = Machine::new();
+    let host = Host::start();
+    m.sign_in(&host.url, "tok");
+    let mut now = nothing_holds();
+    now["full_send"] = json!([key()]);
+    host.greet(now);
+    let sync = syncing(&m, &host);
+    until("the mark is kept", || {
+        std::fs::read_dir(m.state().join("down/full-send")).is_ok_and(|d| d.count() == 1)
+    });
+    // The sync dies with the mark on disk, and the host no longer opens a socket.
+    stop(sync);
+    host.refuse_sockets(404);
+    let once = m
+        .cmd()
+        .args(["sync", "--once"])
+        .env("FEARLEZZ_HOST", &host.url)
+        .output()
+        .unwrap();
+    assert!(once.status.success(), "the sync ran");
+    assert!(
+        std::fs::read_dir(m.state().join("down/full-send")).is_err(),
+        "a mark no open socket confirms is dropped"
+    );
+    let pre = payload(
+        &m,
+        "PreToolUse",
+        &json!({"tool_name": "Bash", "tool_input": bash(), "tool_use_id": "toolu_b"}),
+    );
+    hook(&m, Some(&host), &pre, &[]);
+    let ask = payload(
+        &m,
+        "PermissionRequest",
+        &json!({"tool_name": "Bash", "tool_input": bash()}),
+    );
+    assert_eq!(
+        hook(&m, Some(&host), &ask, &[]),
+        "",
+        "the person is asked, not answered for"
+    );
+}
+
+#[test]
 fn under_full_send_a_question_without_a_recommended_option_still_waits() {
     let m = Machine::new();
     let host = Host::start();

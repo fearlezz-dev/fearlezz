@@ -100,7 +100,7 @@ struct Held {
 
 impl Held {
     /// Opens the socket when it is closed and due; Err when the host refuses the sign in.
-    fn keep_open(&mut self, host: &str, token: &str) -> Result<(), ()> {
+    fn keep_open(&mut self, state: &Path, host: &str, token: &str) -> Result<(), ()> {
         if self.socket.is_some() || Instant::now() < self.next {
             return Ok(());
         }
@@ -111,13 +111,14 @@ impl Held {
             }
             Opened::Refused => return Err(()),
             Opened::Missing => self.next = Instant::now() + NO_SOCKET,
-            Opened::Failed => self.failed(),
+            Opened::Failed => self.failed(state),
         }
         Ok(())
     }
 
-    fn failed(&mut self) {
+    fn failed(&mut self, state: &Path) {
         self.socket = None;
+        down::forget_marks(state);
         self.next = Instant::now() + self.backoff;
         self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
     }
@@ -129,7 +130,7 @@ impl Held {
             return false;
         };
         let Ok(said) = socket.read(wait) else {
-            self.failed();
+            self.failed(state);
             return false;
         };
         for down in &said {
@@ -141,6 +142,13 @@ impl Held {
 }
 
 fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
+    down::forget_marks(state);
+    let sent = sending(state, host, mode);
+    down::forget_marks(state);
+    sent
+}
+
+fn sending(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
     let idle = idle();
     let mut progress = Instant::now();
     let mut backoff = Duration::from_secs(1);
@@ -171,7 +179,7 @@ fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
                 login.login
             )
         };
-        if mode == Mode::Background && held.keep_open(host, &login.token).is_err() {
+        if mode == Mode::Background && held.keep_open(state, host, &login.token).is_err() {
             return Err(refused());
         }
         let unsent =

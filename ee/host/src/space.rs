@@ -219,6 +219,9 @@ fn said_too_much(kind: &Kind) -> Option<String> {
         Kind::Reported { words: said } | Kind::FullSendRequested { words: Some(said) } => {
             over(said, LONGEST_WORDS).then_some(words)
         }
+        Kind::Stopped {
+            last_message: Some(m),
+        } => over(m, LONGEST_MESSAGE).then_some(message),
         Kind::Titled { title } => over(title, LONGEST_NAME).then_some(named),
         Kind::Attached { effort: e } => effort(e).then_some(named),
         Kind::Linked { from, to, .. } => (effort(from) || effort(to)).then_some(named),
@@ -226,7 +229,7 @@ fn said_too_much(kind: &Kind) -> Option<String> {
         | Kind::Prompted
         | Kind::Working
         | Kind::Answered { .. }
-        | Kind::Stopped { .. }
+        | Kind::Stopped { last_message: None }
         | Kind::Ended
         | Kind::FullSendRequested { words: None } => None,
     }
@@ -1066,7 +1069,8 @@ impl SpaceRoom {
 
     /// `/status`: the person asks session `{"session"}` for its status. Answers its last word
     /// when it is not at work, the report it gave since it last moved on, or `delivered` once
-    /// its companion is told (`fearlezz_track::StatusAnswer`); `404` for a session the space
+    /// the request is kept, told to its companion now or when it next connects
+    /// (`fearlezz_track::StatusAnswer`); `404` for a session the space
     /// does not have.
     async fn status(&self, store: &Store, mut req: Request) -> Result<Response> {
         #[derive(Deserialize)]

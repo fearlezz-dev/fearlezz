@@ -380,7 +380,8 @@ pub(crate) fn moment(agent: Agent, payload: &Value) -> Option<Moment> {
             _ => return None,
         },
         "Stop" | "Interrupt" => Kind::Stopped {
-            last_message: text("last_assistant_message").map(str::to_owned),
+            last_message: text("last_assistant_message")
+                .map(|m| transcript::cut(m, transcript::LONGEST_MESSAGE)),
         },
         "SubagentStop" | "SessionEnd" => Kind::Ended,
         _ => return None,

@@ -248,7 +248,12 @@ impl Store {
             };
             for signal in &new {
                 kept.efforts |= tx.told(signal)?;
-                if matches!(signal.kind, Kind::Reported { .. }) {
+                // A request is for the turn it was asked in: a report answers it, and a turn
+                // that ends without one leaves nothing to ask in a later turn.
+                if matches!(
+                    signal.kind,
+                    Kind::Reported { .. } | Kind::Stopped { .. } | Kind::Ended
+                ) {
                     tx.close_status(&signal.session)?;
                 }
                 if let Some((kind, ask, last)) = signal.kind.opens()

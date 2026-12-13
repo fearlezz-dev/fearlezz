@@ -237,6 +237,21 @@ pub(crate) fn a_companion_hears_answers_full_send_and_status_requests() {
         "a report closes the request: {now:#}"
     );
 
+    // A turn that ends without a report closes it too, so no later turn is asked.
+    sent(&token, &[signal("back-4", 1, now_ms(), kind("working"))]);
+    assert_eq!(status(&cookie, "back-4"), json!({"status": "delivered"}));
+    sent(&token, &[signal("back-4", 2, now_ms(), kind("stopped"))]);
+    let mut fourth = open(Some(&token)).unwrap();
+    let now = next(&mut fourth);
+    assert!(
+        !now["status"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["session"]["id"] == "back-4"),
+        "a stop closes the request: {now:#}"
+    );
+
     // Ending the mark reaches it too.
     let unmarked = say(
         &cookie,
