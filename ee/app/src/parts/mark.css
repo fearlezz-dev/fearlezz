@@ -5,3 +5,14 @@
 .bp-mark-strong { color: var(--on-pen); }
 .bp-mark-normal.is-ok { color: var(--ok); }
 .bp-mark-strong.is-ok { color: var(--on-ok); }
+/* The room before what follows: a mark's drawn corners and ticks reach past its box (the
+   strongest's furthest), so whatever comes after it on the line, words, another mark or a
+   button, starts clear of them, and a mark after a button starts clear of the button's. The
+   room is the next one's, so a mark that ends its line keeps its place; words after a mark go
+   in an element of their own. Each weighs one class at most, so a page that places a mark or
+   what follows it itself still does. */
+.bp-mark + * { margin-inline-start: 10px; }
+.bp-mark-strong + * { margin-inline-start: 14px; }
+:where(.bp-btn) + .bp-mark { margin-inline-start: 6px; }
+/* Two marks side by side each reach past their box toward the other. */
+:where(.bp-mark) + .bp-mark { margin-inline-start: 16px; }

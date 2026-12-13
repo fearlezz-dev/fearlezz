@@ -4,7 +4,8 @@
 import type { Revision } from "./parts/Revision";
 import { KIND_WORDS, short } from "./needs";
 import { agentName } from "./space";
-import type { Detail, Effort, Event, Source, Tree } from "./track";
+import type { Shown } from "./space";
+import type { Detail as Told, Effort, Event, Source, Tree } from "./track";
 import { LINK_WORDS } from "./tree";
 
 /** The efforts' tree, or none when it could not be read; the page says so by showing no tree. */
@@ -15,6 +16,47 @@ export async function readTree(): Promise<Tree | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/** A work a session of the effort is on, as the host joins it (`ee/host/src/space/worked.rs`):
+ * its pull request, its newest run, how many runs it had, and its pictures. Times are
+ * milliseconds since the epoch. */
+export type Worked = {
+  repository: string;
+  branch: string;
+  page: string;
+  pull: { number: number; title: string | null; url: string | null; open: boolean } | null;
+  run: { state: "passed" | "failed" | "running" | "cancelled"; checks: number; failed: number; at: number; took: number | null } | null;
+  runs: number;
+  pictures: { count: number; files: string | null; thumbs: string[]; looked: { by: string; at: number } | null } | null;
+};
+
+/** An effort in full, with the works its sessions are on that the person may read. */
+export type Detail = Told & { works?: Worked[] };
+
+/** The work `session` is on, when the effort's works hold it: GitHub ignores a repository's
+ * case, and so does the host. */
+export function workOf(works: readonly Worked[] | undefined, session: Shown | undefined): Worked | undefined {
+  const repo = session?.place.repository?.toLowerCase();
+  const branch = session?.place.branch;
+  if (!repo || !branch) return undefined;
+  return works?.find((w) => w.repository.toLowerCase() === repo && w.branch === branch);
+}
+
+/** A run's facts after its mark: its checks, how long it took and how many rounds the work
+ * had, as "4 checks · 12m · 2 rounds". */
+export function runFacts(work: Worked): string {
+  const run = work.run;
+  if (!run) return "";
+  const checks = run.failed ? `${run.failed} of ${run.checks} checks failed` : run.checks === 1 ? "1 check" : `${run.checks} checks`;
+  return [checks, run.took === null ? "still running" : short(run.took), work.runs === 1 ? "1 round" : `${work.runs} rounds`].join(" · ");
+}
+
+/** What the pictures' line says: how many, and who last said one looks right and when. */
+export function picturesLine(pictures: NonNullable<Worked["pictures"]>, me: string | undefined, now: number): string {
+  const looked = pictures.looked;
+  if (!looked) return `${pictures.count}, not looked at yet`;
+  return `${pictures.count}, looked by ${looked.by === me ? "you" : looked.by} ${short(now - looked.at)} ago`;
 }
 
 /** What reading an effort came to: the effort, or why there is none. */

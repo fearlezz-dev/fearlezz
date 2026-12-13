@@ -28,7 +28,10 @@
 .ef-rows dt:first-of-type, .ef-rows dt:first-of-type + dd { border-top: 0; }
 .ef-rows dt { color: var(--soft); font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding-top: 9px; }
 .ef-rows q { quotes: "“" "”"; }
-.ef-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.ef-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+/* The gap is the room after a mark on its line, so words that wrap start at the edge. */
+.ef-agent > :not(.bp-mark + .bp-mark), .ef-facts > * { margin-inline-start: 0; }
+.ef-agent > .bp-mark + .bp-mark { margin-inline-start: 4px; }
 .ef-soft { color: var(--soft); }
 .ef-link-out { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--soft); }
 .ef-link-out:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
@@ -43,3 +46,9 @@
   .bp-shell-body:has(.ef-parts) { flex-direction: column; }
   .bp-shell-body:has(.ef-parts) > .bp-side { flex: 0 1 auto; max-height: 42%; }
 }
+/* A mark and its facts on one line, the mark snug to its words with room before the rest. */
+.ef-facts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ef-pictures { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ef-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ef-thumbs img { width: 96px; height: 60px; object-fit: cover; object-position: top; display: block; background: var(--page); outline: 1px solid var(--hatch); }
+.ef-thumbs:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }

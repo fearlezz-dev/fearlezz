@@ -50,7 +50,7 @@
 /* A question: its options, the recommended one marked, and a field of the person's own. */
 .ny-choose { display: grid; gap: 12px; }
 .ny-options { display: flex; flex-wrap: wrap; gap: 10px 14px; }
-.ny-option { display: inline-flex; align-items: center; gap: 2px; }
+.ny-option { display: inline-flex; align-items: center; gap: 8px; }
 .ny-field textarea {
   display: block; width: 100%; resize: vertical; min-height: 44px; padding: 10px 12px; border: 1px solid var(--soft); border-radius: 0;
   background: var(--sheet2); color: var(--ink); font: 15px/1.45 var(--sans);
@@ -74,7 +74,10 @@
 .ny-rows dt, .ny-rows dd { margin: 0; padding: 6px 0; border-top: 1px solid var(--hatch); }
 .ny-rows dt:first-of-type, .ny-rows dt:first-of-type + dd { border-top: 0; }
 .ny-rows dt { color: var(--soft); font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding-top: 8px; }
-.ny-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.ny-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+/* The gap is the room after a mark on its line, so words that wrap start at the edge. */
+.ny-agent > :not(.bp-mark + .bp-mark) { margin-inline-start: 0; }
+.ny-agent > .bp-mark + .bp-mark { margin-inline-start: 4px; }
 .ny-branch { font-size: 12.5px; }
 .ny-link { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--soft); }
 .ny-link:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }

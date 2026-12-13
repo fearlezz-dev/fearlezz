@@ -740,6 +740,10 @@ fn main() {
             space::an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page,
         ),
         (
+            "an_effort_names_the_works_its_sessions_are_on_with_their_proof_and_pictures",
+            space::an_effort_names_the_works_its_sessions_are_on_with_their_proof_and_pictures,
+        ),
+        (
             "an_ask_opens_a_wait_in_the_inbox_under_its_kind",
             waits::an_ask_opens_a_wait_in_the_inbox_under_its_kind,
         ),
