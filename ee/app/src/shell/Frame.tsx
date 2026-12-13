@@ -24,14 +24,16 @@ const SHARED: Key[] = [
   ["Esc", "overview"],
 ];
 
-/** The pages the band names, each with the short word and the icon its tab shows on a phone. */
-const PAGES: { href: string; page: Page | undefined; name: string; tab: string; icon: string }[] = [
+/** The pages the band names, each with the short word and the icon its tab shows on a phone.
+ * `page` is the page the band marks as current; a tab also marks `under`, the pages under it
+ * that have no place in the band of their own. */
+const PAGES: { href: string; page: Page | undefined; under?: Page; name: string; tab: string; icon: string }[] = [
   // A bell.
   { href: "/", page: "overview", name: "Needs you", tab: "Needs you", icon: "M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0" },
   // Three columns of different heights.
   { href: "/board", page: "board", name: "Board", tab: "Board", icon: "M4 5h4v15H4zM10 5h4v9h-4zM16 5h4v12h-4z" },
   // A folder.
-  { href: "/repositories", page: undefined, name: "Repositories", tab: "Repos", icon: "M3 6.5A1.5 1.5 0 014.5 5h4.5l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" },
+  { href: "/repositories", page: undefined, under: "repository", name: "Repositories", tab: "Repos", icon: "M3 6.5A1.5 1.5 0 014.5 5h4.5l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" },
 ];
 
 /** On a phone the pages leave the band for tabs along the foot of the window: each an icon over
@@ -45,7 +47,7 @@ function Tabs(props: { page: Page; asks?: number | undefined }) {
           <a
             class="bp-tab"
             href={p.href}
-            aria-current={p.page === props.page ? "page" : undefined}
+            aria-current={p.page === props.page || p.under === props.page ? "page" : undefined}
             aria-label={p.page === "overview" && props.asks ? `${p.name}, ${props.asks === 1 ? "1 ask" : `${props.asks} asks`}` : p.name}
           >
             <span class="bp-tab-icon">

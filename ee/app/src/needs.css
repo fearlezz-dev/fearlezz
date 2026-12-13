@@ -2,7 +2,8 @@
    focus on one ask, and the empty overview. Text sits on sheets, the band or the page colour,
    never on the grid. Classes start with `ny-`. */
 
-.ny-overview, .ny-focus { display: grid; gap: 14px; padding: 2px 10px 16px; align-content: start; }
+/* One column as wide as the page, so a long line wraps instead of widening it. */
+.ny-overview, .ny-focus { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 2px 10px 16px; align-content: start; }
 
 /* The head: the headline and its mark on the page colour, a measure line under it. */
 .ny-head { display: grid; gap: 6px; }
@@ -84,6 +85,9 @@
 
 /* What happened, folded behind a break line on the band. */
 .ny-happened { display: grid; gap: 10px; }
+/* Its label wraps before it widens the page; the break line keeps a little room. */
+.ny-fold .bp-break-label { white-space: normal; min-width: 0; }
+.ny-fold .bp-break-line { flex: 1 0 32px; }
 .ny-fold { display: block; width: 100%; border: 0; padding: 6px 12px; background: var(--band); color: var(--band-soft); font: inherit; cursor: pointer; text-align: left; }
 .ny-fold .bp-break-label { color: var(--band-soft); }
 .ny-fold:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
@@ -103,5 +107,7 @@
   .ny-where { margin-left: 0; }
   .ny-two { grid-template-columns: minmax(0, 1fr); }
   .ny-about { margin-left: 0; flex-basis: 100%; }
+  /* A phone has no Space key to name. */
+  .ny-fold-key { display: none; }
   .ny-decide { margin: 10px 8px 6px; }
 }

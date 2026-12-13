@@ -32,6 +32,8 @@ test("the six sections render from what the host stores", async ({ page }) => {
   const sections = page.locator("[data-section]");
   await expect(sections).toHaveCount(6);
   expect(await sections.evaluateAll((s) => s.map((e) => (e as HTMLElement).dataset.section))).toEqual(["work", "time", "health", "checks", "releases", "admin"]);
+  // On a phone the Repos tab is where this page is.
+  await expect(page.locator(".bp-tab[aria-current='page']")).toHaveAttribute("aria-label", "Repositories");
   // 1: every open work but the default branch's, those that wait for a person first.
   const work = page.locator('[data-section="work"]');
   await expect(work.locator("[data-work]").first()).toHaveAttribute("data-work", "feat/profile-save");
