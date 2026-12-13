@@ -10,9 +10,9 @@ import "../parts/drawing.css";
 import { homeOnce, openPalette } from "./Palette";
 import "./shell.css";
 
-/** The page shown: the overview of what needs the person, where Esc leads, and the board (an
- * effort's page is under it), which the band names, a repository's page, which it does not, or
- * the person's settings, which their name in the band leads to. */
+/** The page shown: the overview of what needs the person, where Esc leads, the board (an
+ * effort's page is under it), a repository's page, under Repositories, or the person's settings,
+ * which their name in the band leads to. */
 export type Page = "overview" | "board" | "repository" | "settings";
 
 /** A key and what it does, for the foot. */
@@ -24,17 +24,19 @@ const SHARED: Key[] = [
   ["Esc", "overview"],
 ];
 
-/** The pages the band names, each with the short word and the icon its tab shows on a phone.
- * `page` is the page the band marks as current; a tab also marks `under`, the pages under it
- * that have no place in the band of their own. */
-const PAGES: { href: string; page: Page | undefined; under?: Page; name: string; tab: string; icon: string }[] = [
+/** The places the band names, each with the pages that are in it, and the short word and the
+ * icon its tab shows on a phone. */
+const PAGES: { href: string; pages: Page[]; name: string; tab: string; icon: string }[] = [
   // A bell.
-  { href: "/", page: "overview", name: "Needs you", tab: "Needs you", icon: "M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0" },
+  { href: "/", pages: ["overview"], name: "Needs you", tab: "Needs you", icon: "M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0" },
   // Three columns of different heights.
-  { href: "/board", page: "board", name: "Board", tab: "Board", icon: "M4 5h4v15H4zM10 5h4v9h-4zM16 5h4v12h-4z" },
+  { href: "/board", pages: ["board"], name: "Board", tab: "Board", icon: "M4 5h4v15H4zM10 5h4v9h-4zM16 5h4v12h-4z" },
   // A folder.
-  { href: "/repositories", page: undefined, under: "repository", name: "Repositories", tab: "Repos", icon: "M3 6.5A1.5 1.5 0 014.5 5h4.5l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" },
+  { href: "/repositories", pages: ["repository"], name: "Repositories", tab: "Repos", icon: "M3 6.5A1.5 1.5 0 014.5 5h4.5l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" },
 ];
+
+/** Whether `place` is where `page` is: the one rule the band and the phone's tabs mark it by. */
+const here = (place: (typeof PAGES)[number], page: Page) => place.pages.includes(page);
 
 /** On a phone the pages leave the band for tabs along the foot of the window: each an icon over
  * a short word, the current one full strength with an ink bar on its top edge, and Needs you
@@ -47,14 +49,14 @@ function Tabs(props: { page: Page; asks?: number | undefined }) {
           <a
             class="bp-tab"
             href={p.href}
-            aria-current={p.page === props.page || p.under === props.page ? "page" : undefined}
-            aria-label={p.page === "overview" && props.asks ? `${p.name}, ${props.asks === 1 ? "1 ask" : `${props.asks} asks`}` : p.name}
+            aria-current={here(p, props.page) ? "page" : undefined}
+            aria-label={here(p, "overview") && props.asks ? `${p.name}, ${props.asks === 1 ? "1 ask" : `${props.asks} asks`}` : p.name}
           >
             <span class="bp-tab-icon">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
                 <path d={p.icon} fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" />
               </svg>
-              <Show when={p.page === "overview" && props.asks}>
+              <Show when={here(p, "overview") && props.asks}>
                 {(n) => (
                   <span class="bp-tab-badge" aria-hidden="true" data-asks>
                     {n() > 99 ? "99+" : n()}
@@ -94,7 +96,7 @@ export function Frame(props: {
         items={
           <For each={PAGES}>
             {(p) => (
-              <MenuItem href={p.href} current={p.page !== undefined && p.page === props.page}>
+              <MenuItem href={p.href} current={here(p, props.page)}>
                 {p.name}
               </MenuItem>
             )}
