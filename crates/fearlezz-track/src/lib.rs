@@ -13,8 +13,9 @@
 //! folder's name). The only text of the agent's own a signal carries is this, each as the agent
 //! or its tool put it:
 //!
-//! - an ask: the question or what a permission prompt asks to allow, its options and the one
-//!   the agent recommends ([`Question`]), and the answer the tool saw ([`Answer`]);
+//! - an ask: the question, or what a permission prompt shows the person (which names the tool
+//!   call it asks to allow, such as its command), its options and the one the agent recommends
+//!   ([`Question`]), and the answer the tool saw ([`Answer`]);
 //! - the agent's last chat message before it asked, the one exception to sending no
 //!   transcript;
 //! - the agent's status reports ([`Report`]);
@@ -22,8 +23,8 @@
 //! - the titles of efforts it names and the links between them ([`EffortRef`], [`LinkKind`]),
 //!   and why it asks for full send.
 //!
-//! Nothing else: never a prompt, code, any other part of a transcript, a tool's input or a
-//! path. Only serde, so the proof host builds it to wasm.
+//! Nothing else: never a prompt, code, any other part of a transcript, a tool's input beyond
+//! what a permission prompt shows, or a path. Only serde, so the proof host builds it to wasm.
 
 mod effort;
 mod session;

@@ -12,8 +12,12 @@ export type Shown = Session & { work?: string | null };
  * activity first. */
 export type Board = { now: number; sessions: Shown[] };
 
-/** What the board's live connection sends: the board first, then sessions as they change. */
-export type BoardMessage = ({ kind: "board" } | { kind: "sessions" }) & Board;
+/** What the board's live connection sends: the board first, then sessions as they change; and
+ * waits and efforts as they change, which the board does not show yet. */
+export type BoardMessage =
+  | (({ kind: "board" } | { kind: "sessions" }) & Board)
+  | { kind: "waits" }
+  | { kind: "efforts" };
 
 /** One session's key, as the page tells sessions apart. */
 export const keyOf = (s: Pick<Session, "key">): string => `${s.key.agent}/${s.key.id}`;
@@ -21,8 +25,8 @@ export const keyOf = (s: Pick<Session, "key">): string => `${s.key.agent}/${s.ke
 /** Newest activity first; a tie by key, so the order holds still. */
 const newest = (a: Shown, b: Shown) => b.last - a.last || keyOf(a).localeCompare(keyOf(b));
 
-/** The board as its live connection builds it: the board replaces what the page held, and a
- * changed session replaces its row or joins the board. */
+/** The board as its live connection builds it: the board replaces what the page held, a
+ * changed session replaces its row or joins the board, and anything else leaves it as it is. */
 export class BoardFeed {
   private board: Board | undefined;
 
@@ -32,6 +36,7 @@ export class BoardFeed {
       return this.board;
     }
     if (!this.board) return undefined;
+    if (message.kind !== "sessions") return this.board;
     const changed = new Map(message.sessions.map((s) => [keyOf(s), s]));
     const kept = this.board.sessions.filter((s) => !changed.has(keyOf(s)));
     this.board = { now: message.now, sessions: [...kept, ...changed.values()].sort(newest) };

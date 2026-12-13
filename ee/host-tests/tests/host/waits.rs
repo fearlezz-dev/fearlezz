@@ -479,13 +479,20 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
     // A request the person refuses closes, and asks keep waiting.
     sent(
         &token,
-        &[signal(
-            "full-3",
-            1,
-            at,
-            json!({"kind": "full_send_requested"}),
-        )],
+        &[
+            signal("full-3", 1, at, json!({"kind": "full_send_requested"})),
+            // A yes from the tool never approves what only the person may.
+            signal(
+                "full-3",
+                2,
+                at + 1,
+                json!({"kind": "answered", "ask": 1, "answer": "yes"}),
+            ),
+        ],
     );
+    let waits = waits_of(&inbox(&cookie), "full-3");
+    assert_eq!(waits.len(), 1, "still the person's: {waits:#?}");
+    assert_eq!(waits[0].0, "full_send");
     let refused = say(
         &cookie,
         "/api/track/v1/full-send",
@@ -493,7 +500,7 @@ pub(crate) fn a_full_send_session_answers_its_own_asks() {
     );
     assert_eq!(refused.status, 200, "{}", refused.text());
     assert_eq!(refused.json()["closed"][0]["closed"]["answer"], "no");
-    sent(&token, &[signal("full-3", 2, at + 1, asked("permission"))]);
+    sent(&token, &[signal("full-3", 3, at + 2, asked("permission"))]);
     let waits = waits_of(&inbox(&cookie), "full-3");
     assert_eq!(waits.len(), 1);
     assert_eq!(waits[0].0, "permission");

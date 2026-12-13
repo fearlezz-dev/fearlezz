@@ -48,6 +48,9 @@ pub(crate) const LONGEST_NAME: usize = 256;
 /// and in the store.
 const SAFE: u64 = (1 << 53) - 1;
 
+/// The most open waits the inbox shows, oldest first.
+const MOST_WAITS: usize = 500;
+
 /// The most sessions the board shows.
 const MOST_SESSIONS: usize = 200;
 
@@ -665,7 +668,7 @@ impl SpaceRoom {
     }
 
     /// Tells the open boards the waits that changed, and the efforts' tree when `efforts`
-    /// changed. A board that missed it reads it again when it opens.
+    /// changed (an effort, a link, an attachment, or an attached session or its wait). A board that missed it reads it again when it opens.
     async fn tell_waits(&self, store: &Store, now: i64, waits: &[Wait], efforts: bool) {
         if !self.watched() {
             return;
@@ -675,7 +678,7 @@ impl SpaceRoom {
                 let text = serde_json::to_string(&Live::Waits { now, waits })?;
                 self.broadcast(&text).await?;
             }
-            if efforts || !waits.is_empty() {
+            if efforts {
                 let tree = Self::tree(store, now)?;
                 if !tree.efforts.is_empty() {
                     let text = serde_json::to_string(&Live::Efforts { tree: &tree })?;
@@ -687,6 +690,17 @@ impl SpaceRoom {
         if let Err(error) = told.await {
             worker::console_error!("the boards were not told of waits or efforts: {error}");
         }
+    }
+
+    /// Whether any of `waits` is of a session attached to an effort, so the tree changed.
+    fn touches_efforts(store: &Store, waits: &[Wait]) -> Result<bool> {
+        if waits.is_empty() {
+            return Ok(false);
+        }
+        Ok(store
+            .attachments()?
+            .iter()
+            .any(|a| waits.iter().any(|w| w.session == a.session)))
     }
 
     /// The efforts' tree at `now`.
@@ -703,7 +717,9 @@ impl SpaceRoom {
         .tree(now))
     }
 
-    /// The attached sessions where they stand at `now`, and their open waits.
+    /// The attached sessions that said anything in the board's window (`SHOWN_MS` and
+    /// `TURN_MS`) where they stand at `now`, and their open waits: an effort shows its recent
+    /// sessions, so reading it never grows with every session it ever had.
     fn attached(
         store: &Store,
         attachments: &[fearlezz_track::Attachment],
@@ -712,13 +728,14 @@ impl SpaceRoom {
         let mut keys: Vec<SessionKey> = attachments.iter().map(|a| a.session.clone()).collect();
         keys.sort();
         keys.dedup();
-        let sessions = store
-            .sessions(&keys)?
+        let sessions: Vec<Session> = store
+            .sessions_since(&keys, now - SHOWN_MS - TURN_MS)?
             .iter()
             .filter_map(|signals| Session::derive(signals, now))
             .collect();
+        let recent: Vec<SessionKey> = sessions.iter().map(|s| s.key.clone()).collect();
         let waits = store
-            .waits_of(&keys)?
+            .waits_of(&recent)?
             .into_iter()
             .filter(Wait::is_open)
             .collect();
@@ -785,7 +802,7 @@ impl SpaceRoom {
         let now = now_ms();
         match store.answer(id, said.answer, said.version, said.key, login, now)? {
             Ok(changed) => {
-                let efforts = !store.efforts()?.is_empty();
+                let efforts = Self::touches_efforts(store, &changed)?;
                 self.tell_waits(store, now, &changed, efforts).await;
                 match changed.first() {
                     Some(wait) => Response::from_json(wait),
@@ -898,7 +915,7 @@ impl SpaceRoom {
         };
         let now = now_ms();
         let (mark, changed) = store.full_send(said.session, said.approve, login, now)?;
-        let efforts = !store.efforts()?.is_empty();
+        let efforts = Self::touches_efforts(store, &changed)?;
         self.tell_waits(store, now, &changed, efforts).await;
         Response::from_json(&serde_json::json!({"full_send": mark, "closed": changed}))
     }
@@ -967,7 +984,7 @@ impl DurableObject for SpaceRoom {
             }
             "/inbox" => {
                 let now = now_ms();
-                Response::from_json(&Inbox::of(store.open_waits()?, now))
+                Response::from_json(&Inbox::of(store.open_waits(MOST_WAITS)?, now))
             }
             "/answer" => self.answer(&store, req).await,
             "/efforts" if req.method() == Method::Post => self.make_effort(&store, req).await,
@@ -1018,7 +1035,7 @@ impl DurableObject for SpaceRoom {
                     .send_with_str(serde_json::to_string(&Live::Board {
                         now,
                         sessions: &shown,
-                        inbox: &Inbox::of(store.open_waits()?, now),
+                        inbox: &Inbox::of(store.open_waits(MOST_WAITS)?, now),
                     })?)?;
                 // A mark already kept stays: moving it would lose a quiet session the alarm has
                 // yet to tell the boards already open.

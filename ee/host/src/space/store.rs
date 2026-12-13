@@ -280,13 +280,38 @@ impl Store {
         grouped(rows)
     }
 
-    /// Every open wait.
-    pub(crate) fn open_waits(&self) -> Result<Vec<Wait>> {
+    /// The `limit` oldest open waits.
+    pub(crate) fn open_waits(&self, limit: usize) -> Result<Vec<Wait>> {
         waits(
             &self.sql,
-            "SELECT id, body FROM waits WHERE open = 1 ORDER BY since, id",
-            vec![],
+            "SELECT id, body FROM waits WHERE open = 1 ORDER BY since, id LIMIT ?1",
+            vec![SqlStorageValue::from(
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            )],
         )
+    }
+
+    /// The signals of those of the sessions `keys` with a signal after `after` (milliseconds
+    /// since the epoch), each session's together: an effort reads only its recent sessions.
+    pub(crate) fn sessions_since(
+        &self,
+        keys: &[SessionKey],
+        after: i64,
+    ) -> Result<Vec<Vec<Signal>>> {
+        let mut rows = Vec::new();
+        for key in keys {
+            let cursor = self.sql.exec(
+                "SELECT agent, session, body FROM signals WHERE agent = ?1 AND session = ?2
+                   AND EXISTS (SELECT 1 FROM sessions WHERE agent = ?1 AND session = ?2 AND last > ?3)",
+                vec![
+                    agent(key.agent)?.into(),
+                    key.id.as_str().into(),
+                    SqlStorageValue::from(after),
+                ],
+            )?;
+            rows.extend(cursor.to_array::<Row>()?);
+        }
+        grouped(rows)
     }
 
     /// Every wait of the sessions `keys`, open or closed.
@@ -438,7 +463,7 @@ impl Store {
             {
                 return Ok(Err(NotLinked::Missing));
             }
-            let mut effort = tx.insert_effort(&new.title, new.done, Source::Person, now)?;
+            let mut effort = tx.insert_effort(new.title.trim(), new.done, Source::Person, now)?;
             if let Some(parent) = new.parent {
                 // A new effort is in no loop and links to another: the link is made.
                 if let Err(not) =
@@ -848,8 +873,8 @@ impl Tx<'_> {
         Ok(Some(wait))
     }
 
-    /// Closes what the session `key`'s open waits are closed by now: full send by its rules
-    /// when the session is marked so, else an answer its tool saw, else the session moving on
+    /// Closes what the session `key`'s open waits are closed by now: an answer its tool saw,
+    /// else full send by its rules when the session is marked so, else the session moving on
     /// past the ask. The waits that closed.
     fn settle(&self, key: &SessionKey, now: i64) -> Result<Vec<Wait>> {
         let open = self.session_waits(key, true)?;
@@ -873,12 +898,7 @@ impl Tx<'_> {
             .collect::<std::result::Result<_, _>>()?;
         let mut closed = Vec::new();
         for mut wait in open {
-            let by_itself = marked.then(|| wait.by_full_send()).flatten();
-            let changed = if let Some((answer, rule)) = by_itself {
-                let version = wait.version;
-                wait.answer(answer, Who::FullSend { rule }, Where::Host, version, now)
-                    .is_ok()
-            } else if let Some((answer, at)) = later.iter().find_map(|s| match &s.kind {
+            let in_tool = later.iter().find_map(|s| match &s.kind {
                 Kind::Answered { ask, answer } if *ask == wait.n => Some((answer.clone(), s.at)),
                 Kind::Answered { .. }
                 | Kind::Started
@@ -892,13 +912,25 @@ impl Tx<'_> {
                 | Kind::Attached { .. }
                 | Kind::Linked { .. }
                 | Kind::FullSendRequested { .. } => None,
-            }) {
-                wait.answered_in_tool(answer, at)
-            } else if let Some(on) = later.iter().find(|s| s.n > wait.n && s.kind.moves_on()) {
-                wait.moved_on(on.at)
-            } else {
-                false
-            };
+            });
+            // What the person chose in the tool wins over what full send would choose.
+            let mut changed = in_tool.is_some_and(|(answer, at)| wait.answered_in_tool(answer, at));
+            if !changed
+                && marked
+                && let Some((answer, rule)) = wait.by_full_send()
+            {
+                let version = wait.version;
+                changed = wait
+                    .answer(answer, Who::FullSend { rule }, Where::Host, version, now)
+                    .is_ok();
+            }
+            if !changed
+                && let Some(on) = later
+                    .iter()
+                    .find(|s| s.n > wait.n && wait.clone().moved_on(&s.kind, s.at))
+            {
+                changed = wait.moved_on(&on.kind, on.at);
+            }
             if changed {
                 self.save_wait(&wait, None)?;
                 closed.push(wait);

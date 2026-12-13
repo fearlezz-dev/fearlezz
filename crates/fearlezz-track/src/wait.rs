@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::signal::SessionKey;
+use crate::signal::{Kind, SessionKey};
 
 /// What a wait is for. The inbox groups waits by kind, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -175,7 +175,7 @@ pub enum Closed {
         at: i64,
     },
     /// The session moved on in its tool without the answer being seen: the person answered
-    /// there, or the ask was set aside.
+    /// there, or the ask was set aside; or it ended with its request for full send open.
     MovedOn {
         /// When, in milliseconds since the epoch.
         at: i64,
@@ -292,10 +292,12 @@ impl Wait {
         Ok(())
     }
 
-    /// Closes the wait as answered in the tool: what the agent's hooks saw wins over nothing,
-    /// never over an answer already given.
+    /// Closes the wait as answered in the tool, as its hooks saw: only an ask the tool itself
+    /// put to the person (a question, a permission), only with an answer that fits it, and
+    /// never over an answer already given. What only the person may approve (a merge, a weaker
+    /// proof, pictures, full send, something by hand) is never answered by what a tool says.
     pub fn answered_in_tool(&mut self, answer: Answer, at: i64) -> bool {
-        if !self.is_open() {
+        if !self.is_open() || !self.kind.settled_in_tool() || !self.fits(&answer) {
             return false;
         }
         self.closed = Some(Closed::Answered {
@@ -308,9 +310,14 @@ impl Wait {
         true
     }
 
-    /// Closes the wait because its session moved on in its tool, when that settles it.
-    pub fn moved_on(&mut self, at: i64) -> bool {
-        if !self.is_open() || !self.kind.settled_in_tool() {
+    /// Closes the wait because its session moved on to the moment `by` (seen by a hook, see
+    /// `Kind::moves_on`): an ask the tool put to the person settles once the session goes on,
+    /// and a request for full send once the session ended, since nothing is left to mark.
+    pub fn moved_on(&mut self, by: &Kind, at: i64) -> bool {
+        let settles = by.moves_on()
+            && (self.kind.settled_in_tool()
+                || (self.kind == WaitKind::FullSend && *by == Kind::Ended));
+        if !self.is_open() || !settles {
             return false;
         }
         self.closed = Some(Closed::MovedOn { at });

@@ -651,9 +651,11 @@ is stored.
 - **Waits.** An ask (`asked`, with the tool's question, its options and the recommended one, and
   the agent's last chat message, all optional so an older companion's ask still opens one) or a
   request for full send opens a `fearlezz_track::Wait`, kept in the space's `waits` table. It
-  closes once: by the person's answer on the host, by an answer the tool saw (`answered`), by the
+  closes once: by the person's answer on the host, by an answer the tool saw (`answered`, only for a question or a permission and only an
+  answer that fits it; what the tool saw wins over full send), by the
   session moving on in its tool (a later started, prompted, working, asked, stopped or ended;
-  only for a question or a permission), or at once by full send. Each batch settles the waits of
+  only for a question or a permission; a request for full send closes when its session ends), or
+  at once by full send. Each batch settles the waits of
   the sessions it touched in its own transaction, so signals may come in any order. What the agent
   tells (a report, a title, an attachment, a link) never closes a wait.
 - **Full send.** A session the person marks (`full_sends`) answers its waits by itself, the rule
@@ -665,7 +667,9 @@ is stored.
   never a loop, a told one never replacing the person's) and `attachments` (a session to an
   effort, seen, told or by the person, a told one never replacing the person's). An agent names
   an effort by id or title; a title the space lacks makes one. The tree rolls up where each
-  effort stands from its sessions, their open waits and its parts.
+  effort stands from its sessions, their open waits and its parts. An effort reads only its
+  sessions that said anything in the board's window (8 days), so reading it never grows with
+  every session it ever had; the inbox shows the 500 oldest open waits.
 - **Migrations.** The space counts the migrations it ran in `migrations`, each in the
   transaction that records it; the first is the tables made before they were counted.
 - **Live.** `/live/board` hands the page's WebSocket to the person's space, which sends the

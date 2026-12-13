@@ -220,14 +220,48 @@ fn only_what_a_hook_saw_moves_a_session_past_its_ask() {
         assert!(kind.moves_on(), "{kind:?}");
     }
     let mut asked = wait(1, WaitKind::Question, 0);
-    assert!(asked.moved_on(T + 1));
+    let report = Kind::Reported {
+        words: "answered".to_owned(),
+    };
+    assert!(!asked.moved_on(&report, T + 1), "told never moves it on");
+    assert!(asked.moved_on(&Kind::Working, T + 1));
     assert_eq!(asked.closed, Some(Closed::MovedOn { at: T + 1 }));
     let mut request = wait(2, WaitKind::FullSend, 0);
-    assert!(
-        !request.moved_on(T + 1),
-        "a request for full send waits for the person, however the session goes on"
-    );
+    for kind in [Kind::Working, Kind::Stopped, Kind::Prompted] {
+        assert!(
+            !request.moved_on(&kind, T + 1),
+            "a request for full send waits for the person, however the session goes on"
+        );
+    }
     assert!(request.is_open());
+    assert!(
+        request.moved_on(&Kind::Ended, T + 2),
+        "a session that ended has nothing left to mark"
+    );
+}
+
+#[test]
+fn a_tool_answers_only_what_it_asked_and_only_with_what_fits() {
+    for kind in [
+        WaitKind::FullSend,
+        WaitKind::Merge,
+        WaitKind::Accept,
+        WaitKind::Look,
+        WaitKind::ByHand,
+    ] {
+        let mut w = wait(1, kind, 0);
+        assert!(
+            !w.answered_in_tool(Answer::Yes, T + 1),
+            "only the person approves {kind:?}"
+        );
+        assert!(w.is_open());
+    }
+    let mut q = wait(2, WaitKind::Question, 0);
+    assert!(
+        !q.answered_in_tool(Answer::Option { index: 9 }, T + 1),
+        "an option the question lacks"
+    );
+    assert!(q.answered_in_tool(Answer::Option { index: 0 }, T + 1));
 }
 
 #[test]
