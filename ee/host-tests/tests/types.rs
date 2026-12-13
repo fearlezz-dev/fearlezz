@@ -148,6 +148,7 @@ fn track_declarations() -> String {
         track::Rule::decl(&cfg),
         track::FullSend::decl(&cfg),
         track::Requester::decl(&cfg),
+        track::StatusAnswer::decl(&cfg),
         track::Tree::decl(&cfg),
         track::Row::decl(&cfg),
         track::Member::decl(&cfg),

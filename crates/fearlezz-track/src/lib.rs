@@ -16,21 +16,26 @@
 //! - an ask: the question, or what a permission prompt shows the person (which names the tool
 //!   call it asks to allow, such as its command), its options and the one the agent recommends
 //!   ([`Question`]), and the answer the tool saw ([`Answer`]);
-//! - the agent's last chat message before it asked, the one exception to sending no
-//!   transcript;
+//! - the agent's last chat message before it asked, and the last of its turn when it stops (its
+//!   last word while idle): the one exception to sending no transcript;
 //! - the agent's status reports ([`Report`]);
 //! - the session's title, kept only in the person's own space;
 //! - the titles of efforts it names and the links between them ([`EffortRef`], [`LinkKind`]),
 //!   and why it asks for full send.
 //!
+//! The space tells the companion back only what the person said there ([`Down`]): answers to
+//! asks, full send marks and requests for status.
+//!
 //! Nothing else: never a prompt, code, any other part of a transcript, a tool's input beyond
 //! what a permission prompt shows, or a path. Only serde, so the proof host builds it to wasm.
 
+mod channel;
 mod effort;
 mod session;
 mod signal;
 mod wait;
 
+pub use channel::{Delivered, Down, StatusAnswer, StatusAsk};
 pub use effort::{
     Attachment, Detail, Done, Effort, EffortRef, Event, Facts, Happened, Link, LinkGroup, LinkKind,
     Member, Report, Rolled, Row, Source, Tree,

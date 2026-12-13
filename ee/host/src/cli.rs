@@ -249,6 +249,23 @@ pub async fn person(req: &Request, env: &Env, config: &Config) -> Result<Person,
     Ok(person)
 }
 
+/// Whether the CLI token whose hash is `hash` still holds: not logged out of, nor idle past
+/// `IDLE_SECONDS`.
+pub(crate) async fn holds(env: &Env, hash: &str) -> worker::Result<bool> {
+    #[derive(Deserialize)]
+    struct Row {
+        #[expect(dead_code, reason = "only its presence is read")]
+        used: f64,
+    }
+    let row: Option<Row> = env
+        .d1("DB")?
+        .prepare("SELECT used FROM cli_tokens WHERE hash = ?1 AND used > ?2")
+        .bind(&[hash.into(), ((now() - IDLE_SECONDS) as f64).into()])?
+        .first(None)
+        .await?;
+    Ok(row.is_some())
+}
+
 /// Refuses the request unless its CLI token speaks for a person who may read `repo`
 /// (lowercased): `401` without a token that holds, `404` for a repository they may not read.
 async fn reads(req: &Request, env: &Env, config: &Config, repo: &str) -> Result<(), Refusal> {

@@ -247,6 +247,24 @@ since: number, };
 
 export type Requester = "agent";
 
+export type StatusAnswer = { "status": "delivered" } | { "status": "idle", 
+/**
+ * The agent's last chat message, when its companion sent one.
+ */
+last_word?: string | null, } | { "status": "ended", 
+/**
+ * The agent's last chat message, when its companion sent one.
+ */
+last_word?: string | null, } | { "status": "reported", 
+/**
+ * What it said.
+ */
+words: string, 
+/**
+ * When, in milliseconds since the epoch.
+ */
+at: number, };
+
 export type Tree = { 
 /**
  * When it was read, in milliseconds since the epoch.

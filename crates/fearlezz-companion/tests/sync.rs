@@ -41,7 +41,7 @@ fn sync_sends_the_unsent_signals_as_a_batch_with_the_sign_in() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let requests = host.requests();
+    let requests = host.posts();
     assert_eq!(requests.len(), 1);
     let r = &requests[0];
     assert_eq!(r.method, "POST");
@@ -62,7 +62,7 @@ fn sync_sends_the_unsent_signals_as_a_batch_with_the_sign_in() {
 
     // Nothing new: nothing sent.
     assert!(sync_once(&m, &host).status.success());
-    assert_eq!(host.requests().len(), 1);
+    assert_eq!(host.posts().len(), 1);
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn a_failed_send_is_sent_again_and_nothing_twice() {
     assert!(String::from_utf8_lossy(&failed.stderr).contains("500"));
     assert!(sync_once(&m, &host).status.success());
 
-    let requests = host.requests();
+    let requests = host.posts();
     assert_eq!(requests.len(), 3);
     // What the host accepted (the first and the third call) holds every signal once.
     let mut kept: Vec<(String, u64)> = Vec::new();
@@ -118,7 +118,7 @@ fn without_a_sign_in_nothing_is_sent_and_the_journal_is_kept() {
     prompt(&m, "a");
     let out = sync_once(&m, &host);
     assert!(out.status.success());
-    assert!(host.requests().is_empty());
+    assert!(host.posts().is_empty());
     assert_eq!(m.journal().len(), 1);
 }
 
@@ -137,18 +137,18 @@ fn a_sign_in_the_host_refuses_keeps_every_signal_unsent() {
     let started = Instant::now();
     hook_naming(&m, &host, "a");
     std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(host.requests().len(), 1);
+    assert_eq!(host.posts().len(), 1);
 
     m.sign_in(&host.url, "fresh");
     hook_naming(&m, &host, "a");
-    while host.requests().len() < 2 {
+    while host.posts().len() < 2 {
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "no sync started"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    let requests = host.requests();
+    let requests = host.posts();
     assert_eq!(requests[1].header("authorization"), Some("Bearer fresh"));
     assert_eq!(requests[1].json()["signals"].as_array().unwrap().len(), 3);
     sign_out(&m);
@@ -187,7 +187,7 @@ fn a_signal_the_host_rejects_is_passed_over_and_holds_up_nothing() {
         String::from_utf8_lossy(&out.stderr)
     );
     let mut kept = Vec::new();
-    for r in host.requests() {
+    for r in host.posts() {
         let ids: Vec<String> = r.json()["signals"]
             .as_array()
             .unwrap()
@@ -199,9 +199,9 @@ fn a_signal_the_host_rejects_is_passed_over_and_holds_up_nothing() {
         }
     }
     assert_eq!(kept, ["a", "c"]);
-    let calls = host.requests().len();
+    let calls = host.posts().len();
     assert!(sync_once(&m, &host).status.success());
-    assert_eq!(host.requests().len(), calls, "nothing left to send");
+    assert_eq!(host.posts().len(), calls, "nothing left to send");
 }
 
 #[test]
@@ -232,10 +232,7 @@ fn sent_signals_older_than_a_week_are_trimmed() {
 
     assert!(sync_once(&m, &host).status.success());
     assert_eq!(
-        host.requests()[0].json()["signals"]
-            .as_array()
-            .unwrap()
-            .len(),
+        host.posts()[0].json()["signals"].as_array().unwrap().len(),
         2
     );
     let left: Vec<Value> = m.journal();
@@ -245,7 +242,7 @@ fn sent_signals_older_than_a_week_are_trimmed() {
     // What was trimmed stays sent; what comes after still goes.
     prompt(&m, "z");
     assert!(sync_once(&m, &host).status.success());
-    let last = host.requests().last().unwrap().json();
+    let last = host.posts().last().unwrap().json();
     assert_eq!(last["signals"].as_array().unwrap().len(), 1);
     assert_eq!(last["signals"][0]["session"]["id"], "z");
 }
@@ -267,16 +264,13 @@ fn a_hook_starts_a_sync_when_signed_in() {
         started.elapsed() < Duration::from_secs(2),
         "the hook waited for its sync"
     );
-    while host.requests().is_empty() {
+    while host.posts().is_empty() {
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "no sync started"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(
-        host.requests()[0].json()["signals"][0]["session"]["id"],
-        "s"
-    );
+    assert_eq!(host.posts()[0].json()["signals"][0]["session"]["id"], "s");
     sign_out(&m);
 }

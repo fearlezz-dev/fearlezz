@@ -126,7 +126,7 @@ impl Session {
                     Ask::Input => Need::Input,
                 },
             },
-            Kind::Stopped => Standing::NeedsYou { why: Need::Turn },
+            Kind::Stopped { .. } => Standing::NeedsYou { why: Need::Turn },
             Kind::Ended => Standing::Ended,
             // What the agent tells leaves where it stands as it was.
             Kind::Reported { words } => {

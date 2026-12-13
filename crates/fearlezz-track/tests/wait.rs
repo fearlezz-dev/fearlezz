@@ -215,7 +215,7 @@ fn only_what_a_hook_saw_moves_a_session_past_its_ask() {
         assert_eq!(kind.source(), Source::Told, "{kind:?}");
         assert!(!kind.moves_on(), "told never closes a wait: {kind:?}");
     }
-    for kind in [Kind::Working, Kind::Stopped, Kind::Ended, Kind::Prompted] {
+    for kind in [Kind::Working, Kind::stopped(), Kind::Ended, Kind::Prompted] {
         assert_eq!(kind.source(), Source::Seen);
         assert!(kind.moves_on(), "{kind:?}");
     }
@@ -227,7 +227,7 @@ fn only_what_a_hook_saw_moves_a_session_past_its_ask() {
     assert!(asked.moved_on(&Kind::Working, T + 1));
     assert_eq!(asked.closed, Some(Closed::MovedOn { at: T + 1 }));
     let mut request = wait(2, WaitKind::FullSend, 0);
-    for kind in [Kind::Working, Kind::Stopped, Kind::Prompted] {
+    for kind in [Kind::Working, Kind::stopped(), Kind::Prompted] {
         assert!(
             !request.moved_on(&kind, T + 1),
             "a request for full send waits for the person, however the session goes on"

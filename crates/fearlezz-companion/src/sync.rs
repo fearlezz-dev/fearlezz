@@ -1,6 +1,9 @@
 //! `sync`: sends the journal's unsent signals to the person's space on the proof host, one
-//! process per machine. A hook starts it when none runs; it ends after a minute with nothing
-//! sent. The host keeps each signal once by its session and `n`, so sending again is safe.
+//! process per machine, and holds a socket to the space that tells what the person said there,
+//! kept for hooks to read (`down.rs`). A hook starts it when none runs; it ends after a minute
+//! with nothing sent or heard, unless a hook waits on an ask or a session at work is marked full
+//! send or asked for its status. The host keeps each signal once by its session and `n`, so
+//! sending again is safe.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -9,12 +12,14 @@ use std::time::{Duration, Instant};
 
 use fearlezz_track::Batch;
 
-use crate::{VERSION, dirs, journal};
+use crate::socket::{Opened, Socket};
+use crate::{VERSION, dirs, down, journal, socket};
 
 /// The most signals in one call.
 const BATCH: usize = 200;
 
-/// How long a background sync runs on without sending anything.
+/// How long a background sync runs on without sending or hearing anything, when nothing it
+/// holds the socket for is open.
 const IDLE: Duration = Duration::from_secs(60);
 
 /// How often a background sync looks for new signals.
@@ -23,10 +28,14 @@ const POLL: Duration = Duration::from_secs(1);
 /// The longest wait before trying the host again.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
+/// How long before asking a host that has no socket route again.
+const NO_SOCKET: Duration = Duration::from_mins(10);
+
 /// How a sync runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// Started by a hook: sends as signals come, until a minute passes without sending.
+    /// Started by a hook: sends as signals come and holds the socket, until a minute passes
+    /// without sending or hearing anything and nothing it holds the socket for is open.
     Background,
     /// Sends what is unsent now and ends, failing on the first error.
     Once,
@@ -40,6 +49,15 @@ enum Answer {
     Refused,
     /// It will never take this batch as it is (a 4xx other than 401, 408 and 429).
     Rejected(u16),
+}
+
+/// How long a background sync stays up with nothing to do: `FEARLEZZ_COMPANION_IDLE_SECS`
+/// when set (the tests shorten it), else a minute.
+fn idle() -> Duration {
+    std::env::var("FEARLEZZ_COMPANION_IDLE_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(IDLE, Duration::from_secs)
 }
 
 /// Runs a sync.
@@ -57,23 +75,90 @@ pub(crate) fn run(mode: Mode) -> Result<(), String> {
         };
         let sent = send(&state, &host, mode);
         let trimmed = journal::trim(&state).map_err(|e| format!("trimming the journal: {e}"));
+        down::trim(&state);
         drop(held);
         let result = sent.and(trimmed);
-        // A hook that appended while this sync was ending saw it running and started none.
+        // A hook that appended, or began to wait, while this sync was ending saw it running
+        // and started none.
         let more = mode == Mode::Background
             && result.is_ok()
             && dirs::login(&host).is_some()
-            && journal::unsent(&state, 1).is_ok_and(|u| !u.signals.is_empty());
+            && (journal::unsent(&state, 1).is_ok_and(|u| !u.signals.is_empty())
+                || down::needed(&state));
         if !more {
             return result;
         }
     }
 }
 
+/// The socket of a background sync, opened again after it fails.
+struct Held {
+    socket: Option<Socket>,
+    next: Instant,
+    backoff: Duration,
+}
+
+impl Held {
+    /// Opens the socket when it is closed and due; Err when the host refuses the sign in.
+    fn keep_open(&mut self, state: &Path, host: &str, token: &str) -> Result<(), ()> {
+        if self.socket.is_some() || Instant::now() < self.next {
+            return Ok(());
+        }
+        match socket::open(host, token) {
+            Opened::Open(socket) => {
+                self.socket = Some(*socket);
+                self.backoff = Duration::from_secs(1);
+            }
+            Opened::Refused => return Err(()),
+            Opened::Missing => self.next = Instant::now() + NO_SOCKET,
+            Opened::Failed => self.failed(state),
+        }
+        Ok(())
+    }
+
+    fn failed(&mut self, state: &Path) {
+        self.socket = None;
+        down::forget_marks(state);
+        self.next = Instant::now() + self.backoff;
+        self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
+    }
+
+    /// Waits up to `wait` for what the space says and keeps it; whether it said anything.
+    fn listen(&mut self, state: &Path, wait: Duration) -> bool {
+        let Some(socket) = self.socket.as_mut() else {
+            std::thread::sleep(wait);
+            return false;
+        };
+        let Ok(said) = socket.read(wait) else {
+            self.failed(state);
+            return false;
+        };
+        for down in &said {
+            drop(down::apply(state, down));
+        }
+        // What this build does not know is not heard.
+        said.iter().any(|d| *d != fearlezz_track::Down::Other)
+    }
+}
+
 fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
+    down::forget_marks(state);
+    let sent = sending(state, host, mode);
+    down::forget_marks(state);
+    sent
+}
+
+fn sending(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
+    let idle = idle();
     let mut progress = Instant::now();
     let mut backoff = Duration::from_secs(1);
+    let mut retry = Instant::now();
     let mut size = BATCH;
+    let mut held = Held {
+        socket: None,
+        next: Instant::now(),
+        backoff: Duration::from_secs(1),
+    };
     loop {
         // Read each time, so signing in or out while it runs counts.
         let stamp = dirs::login_stamp();
@@ -86,17 +171,33 @@ fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
             }
             return Ok(());
         };
+        let refused = || {
+            // Hooks start no sync again until the sign in changes.
+            drop(journal::note_refused(state, stamp.as_deref()));
+            format!(
+                "{host} does not take the sign in of {}; the journal keeps every signal: run fearlezz setup login",
+                login.login
+            )
+        };
+        if mode == Mode::Background && held.keep_open(state, host, &login.token).is_err() {
+            return Err(refused());
+        }
         let unsent =
             journal::unsent(state, size).map_err(|e| format!("reading the journal: {e}"))?;
-        if unsent.signals.is_empty() {
-            if unsent.end > unsent.start {
+        if unsent.signals.is_empty() || Instant::now() < retry {
+            if unsent.signals.is_empty() && unsent.end > unsent.start {
                 // Only lines that are no signal: pass them over.
                 journal::mark_sent(state, unsent.end).map_err(|e| e.to_string())?;
             }
-            if mode == Mode::Once || progress.elapsed() >= IDLE {
+            if mode == Mode::Once {
                 return Ok(());
             }
-            std::thread::sleep(POLL);
+            if held.listen(state, POLL) {
+                progress = Instant::now();
+            }
+            if unsent.signals.is_empty() && progress.elapsed() >= idle && !down::needed(state) {
+                return Ok(());
+            }
             continue;
         }
         let count = unsent.signals.len();
@@ -114,14 +215,7 @@ fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
                 backoff = Duration::from_secs(1);
                 size = BATCH;
             }
-            Ok(Answer::Refused) => {
-                // Hooks start no sync again until the sign in changes.
-                drop(journal::note_refused(state, stamp.as_deref()));
-                return Err(format!(
-                    "{host} does not take the sign in of {}; the journal keeps every signal: run fearlezz setup login",
-                    login.login
-                ));
-            }
+            Ok(Answer::Refused) => return Err(refused()),
             // Halved until the one signal it will not take is found, which is passed over, so
             // it never holds up the signals after it.
             Ok(Answer::Rejected(_)) if count > 1 => size = count / 2,
@@ -132,9 +226,13 @@ fn send(state: &Path, host: &str, mode: Mode) -> Result<(), String> {
                 }
                 size = BATCH;
             }
-            Err(e) if mode == Mode::Once || progress.elapsed() >= IDLE => return Err(e),
+            Err(e)
+                if mode == Mode::Once || (progress.elapsed() >= idle && !down::needed(state)) =>
+            {
+                return Err(e);
+            }
             Err(_) => {
-                std::thread::sleep(backoff);
+                retry = Instant::now() + backoff;
                 backoff = (backoff * 2).min(MAX_BACKOFF);
             }
         }

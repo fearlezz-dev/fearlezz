@@ -3,16 +3,21 @@
 //! them in a local journal and sends them to the person's own space on the proof host.
 //!
 //! Its faces: `hook <agent>`, which an agent tool runs on each of its hooks and which never
-//! fails or says anything; `sync`, which one process per machine runs to send the journal;
+//! fails and answers only what the tool asks of it (`hook.rs`); `sync`, which one process per
+//! machine runs to send the journal and hear back what the person said on the host;
 //! `setup`, the hook entries for each agent tool; and `show`, what would leave the machine.
 
+mod ask;
 mod dirs;
+mod down;
 mod hook;
 mod journal;
 mod place;
 mod setup;
 mod show;
+mod socket;
 mod sync;
+mod transcript;
 
 use std::process::ExitCode;
 
@@ -26,7 +31,9 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["hook", agent] => {
-            hook::run(agent);
+            if let Some(answer) = hook::run(agent) {
+                println!("{answer}");
+            }
             ExitCode::SUCCESS
         }
         ["hook", ..] => ExitCode::SUCCESS,

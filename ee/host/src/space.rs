@@ -9,6 +9,12 @@
 //! request says can name another person's space. The board's live connection stays open only
 //! while the session it was opened with lasts.
 //!
+//! The person's companion holds one socket to the space too (`GET /api/track/v1/companion`,
+//! opened with their CLI token and held only while it lasts), down which the space tells what
+//! the person said (`fearlezz_track::Down`): an answer to an ask, a full send mark, a request
+//! for a session's status. The space greets it with what holds now, so a companion that was
+//! away misses nothing.
+//!
 //! The board is "what is happening now": each session's standing and since when, newest
 //! activity first, and for a session whose repository and branch the host holds a work of, the
 //! work's page when the person may read that repository. The space pushes a session to the
@@ -20,8 +26,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use fearlezz_track::{
-    Answer as Reply, Batch, Detail, Facts, Inbox, Kind, LinkKind, Need, QUIET_MS, Refused, Session,
-    SessionKey, Signal, Standing, TURN_MS, Tree, Wait,
+    Answer as Reply, Batch, Closed, Delivered, Detail, Down, Facts, Inbox, Kind, LinkKind, Need,
+    QUIET_MS, Refused, Session, SessionKey, Signal, Standing, StatusAnswer, TURN_MS, Tree, Wait,
+    Where,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -31,7 +38,7 @@ use worker::{
     WebSocketIncomingMessage, WebSocketPair, durable_object,
 };
 
-use crate::access::{self, Action, Person, Viewer};
+use crate::access::{self, Action, Person, Via, Viewer};
 use crate::{Answer, Config, Refusal, cli, pages, session, work};
 use store::{NewEffort, NotLinked, NotTaken, Store};
 
@@ -62,6 +69,9 @@ const SHOWN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// What a board whose session ended is told.
 const SIGNED_OUT: &str = "Your sign in ended; sign in again to see your board.";
+
+/// What a companion whose token no longer holds is told.
+const TOKEN_ENDED: &str = "Your sign in ended; run fearlezz setup login.";
 
 /// What the board's live connection and its API say to someone not signed in.
 const SIGN_IN: &str = "sign in to see your board";
@@ -209,6 +219,9 @@ fn said_too_much(kind: &Kind) -> Option<String> {
         Kind::Reported { words: said } | Kind::FullSendRequested { words: Some(said) } => {
             over(said, LONGEST_WORDS).then_some(words)
         }
+        Kind::Stopped {
+            last_message: Some(m),
+        } => over(m, LONGEST_MESSAGE).then_some(message),
         Kind::Titled { title } => over(title, LONGEST_NAME).then_some(named),
         Kind::Attached { effort: e } => effort(e).then_some(named),
         Kind::Linked { from, to, .. } => (effort(from) || effort(to)).then_some(named),
@@ -216,7 +229,7 @@ fn said_too_much(kind: &Kind) -> Option<String> {
         | Kind::Prompted
         | Kind::Working
         | Kind::Answered { .. }
-        | Kind::Stopped
+        | Kind::Stopped { last_message: None }
         | Kind::Ended
         | Kind::FullSendRequested { words: None } => None,
     }
@@ -251,7 +264,7 @@ pub(crate) async fn effort(req: &Request, env: &Env, config: &Config, id: &str) 
     forward(env, config, &person, Method::Get, &path, None).await
 }
 
-/// `POST /api/track/v1/waits/<id>/answer`, `POST /api/track/v1/efforts`,
+/// `POST /api/track/v1/waits/<id>/answer`, `POST /api/track/v1/status`, `POST /api/track/v1/efforts`,
 /// `POST /api/track/v1/efforts/<id>/links`, `POST /api/track/v1/attachments` and
 /// `POST /api/track/v1/full-send`: what the person says in their space, as JSON from the app's
 /// own page with their browser session; never with a token, so no agent says any of it.
@@ -298,6 +311,14 @@ async fn forward(
 
 /// The header the worker names the person's login in, for the space to record who answered.
 const LOGIN: &str = "X-Fearlezz-Login";
+
+/// The header the worker names the hash of the companion's CLI token in, for the space to hold
+/// its socket only while the token does.
+const TOKEN: &str = "X-Fearlezz-Token";
+
+/// How far back a companion that connects is told the answers given on the host: as long as
+/// a permission prompt's hook may wait.
+const ANSWERS_MS: i64 = DAY_MS;
 
 /// `GET /api/track/v1/board`: the board of the person whose browser session the request holds
 /// (`Board`); `401` without one.
@@ -346,6 +367,29 @@ pub(crate) async fn live(req: &Request, env: &Env, config: &Config) -> Answer {
     let mut init = RequestInit::new();
     init.with_headers(req.headers().clone());
     Ok(fetch(env, id, url.as_str(), &init).await?)
+}
+
+/// `GET /api/track/v1/companion`: the person's companion's socket, opened with their CLI token
+/// and handed to their space, which greets it with what holds now (`Down::Now`) and then tells
+/// it each answer, full send mark and status request as the person gives them. `401` without a
+/// token that holds; `426` for a request that does not open a WebSocket.
+pub(crate) async fn companion(req: &Request, env: &Env, config: &Config) -> Answer {
+    let person = cli::person(req, env, config).await?;
+    if !pages::upgrades(req)? {
+        return Err(Refusal::new(
+            426,
+            "open a WebSocket to hear back from your space",
+        ));
+    }
+    let Via::Cli(hash) = &person.via else {
+        return Err(Refusal::new(401, SIGN_IN));
+    };
+    let id = person.id(env, config).await?;
+    let headers = req.headers().clone();
+    headers.set(TOKEN, hash)?;
+    let mut init = RequestInit::new();
+    init.with_headers(headers);
+    Ok(fetch(env, id, "https://space/companion", &init).await?)
 }
 
 async fn signed_in(req: &Request, env: &Env) -> Result<Person, Refusal> {
@@ -527,7 +571,7 @@ fn refuse(status: u16, error: impl Into<String>) -> Result<Response> {
 
 /// What a closed wait says to an answer that came after the first.
 fn closed_by(wait: &Wait) -> String {
-    use fearlezz_track::{Closed, Where, Who};
+    use fearlezz_track::Who;
     match &wait.closed {
         Some(Closed::Answered { who, place, .. }) => {
             let who = match who {
@@ -559,10 +603,37 @@ fn not_linked(not: &NotLinked) -> Result<Response> {
 /// The moment up to which the open boards were told what time alone changed.
 const SETTLED: &str = "settled";
 
-/// Who a board's live connection is held for: the browser session it was opened with.
+/// Who a live connection is held for.
 #[derive(Serialize, Deserialize)]
-struct Held {
-    session: String,
+#[serde(untagged)]
+enum Held {
+    /// A board, for the browser session it was opened with.
+    Board { session: String },
+    /// The companion, for the hash of the CLI token it was opened with.
+    Companion { companion: String },
+}
+
+/// What the space tells companions of `waits` that closed: the answers given on the host to
+/// asks a session's tool put to the person, which a hook may be waiting on.
+fn delivered(waits: &[Wait]) -> Vec<Down> {
+    waits
+        .iter()
+        .filter(|w| w.kind.settled_in_tool())
+        .filter_map(|w| match &w.closed {
+            Some(Closed::Answered {
+                answer,
+                who,
+                place: Where::Host,
+                ..
+            }) => Some(Down::Answered(Delivered {
+                session: w.session.clone(),
+                n: w.n,
+                answer: answer.clone(),
+                who: *who,
+            })),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A person's space: their signals in its SQLite, and the live connections of their boards.
@@ -605,15 +676,7 @@ impl SpaceRoom {
         if sessions.is_empty() {
             return Ok(());
         }
-        let sockets: Vec<(WebSocket, String)> = self
-            .state
-            .get_websockets()
-            .into_iter()
-            .filter_map(|socket| {
-                let held = socket.deserialize_attachment::<Held>().ok()??;
-                Some((socket, held.session))
-            })
-            .collect();
+        let sockets = self.boards();
         // What each browser session's boards are told: the sessions with that person's links,
         // or nothing once the session ended.
         let mut told: BTreeMap<&str, Option<String>> = BTreeMap::new();
@@ -652,11 +715,8 @@ impl SpaceRoom {
     /// Tells every open board whose session still lasts `text`, and closes those whose session
     /// ended.
     async fn broadcast(&self, text: &str) -> Result<()> {
-        for socket in self.state.get_websockets() {
-            let Some(held) = socket.deserialize_attachment::<Held>().ok().flatten() else {
-                continue;
-            };
-            let sent = match session::find(&self.env, &held.session).await? {
+        for (socket, browser) in self.boards() {
+            let sent = match session::find(&self.env, &browser).await? {
                 Some(_) => socket.send_with_str(text),
                 None => socket.close(Some(1008), Some(SIGNED_OUT)),
             };
@@ -804,6 +864,23 @@ impl SpaceRoom {
             Ok(changed) => {
                 let efforts = Self::touches_efforts(store, &changed)?;
                 self.tell_waits(store, now, &changed, efforts).await;
+                let mut downs = delivered(&changed);
+                if let Some(marked) = changed.iter().find(|w| {
+                    w.kind == fearlezz_track::WaitKind::FullSend
+                        && matches!(
+                            &w.closed,
+                            Some(Closed::Answered {
+                                answer: Reply::Yes,
+                                ..
+                            })
+                        )
+                }) {
+                    downs.push(Down::FullSend {
+                        session: marked.session.clone(),
+                        on: true,
+                    });
+                }
+                self.tell_companions(&downs).await;
                 match changed.first() {
                     Some(wait) => Response::from_json(wait),
                     None => refuse(404, "no such wait"),
@@ -914,15 +991,105 @@ impl SpaceRoom {
             return refuse(400, "send {\"session\": {\"agent\", \"id\"}, \"approve\"}");
         };
         let now = now_ms();
-        let (mark, changed) = store.full_send(said.session, said.approve, login, now)?;
+        let (mark, changed) = store.full_send(said.session.clone(), said.approve, login, now)?;
         let efforts = Self::touches_efforts(store, &changed)?;
         self.tell_waits(store, now, &changed, efforts).await;
+        let mut downs = vec![Down::FullSend {
+            session: said.session,
+            on: mark.is_some(),
+        }];
+        downs.extend(delivered(&changed));
+        self.tell_companions(&downs).await;
         Response::from_json(&serde_json::json!({"full_send": mark, "closed": changed}))
+    }
+
+    /// The open boards, each with the browser session it is held for.
+    fn boards(&self) -> Vec<(WebSocket, String)> {
+        self.state
+            .get_websockets()
+            .into_iter()
+            .filter_map(
+                |socket| match socket.deserialize_attachment::<Held>().ok()?? {
+                    Held::Board { session } => Some((socket, session)),
+                    Held::Companion { .. } => None,
+                },
+            )
+            .collect()
     }
 
     /// Whether a board is open on the space.
     fn watched(&self) -> bool {
-        !self.state.get_websockets().is_empty()
+        !self.boards().is_empty()
+    }
+
+    /// Tells the person's open companions `downs`, and closes those whose token ended. A
+    /// companion that missed it is told again when it connects.
+    async fn tell_companions(&self, downs: &[Down]) {
+        if downs.is_empty() {
+            return;
+        }
+        for socket in self.state.get_websockets() {
+            let Some(Held::Companion { companion }) =
+                socket.deserialize_attachment::<Held>().ok().flatten()
+            else {
+                continue;
+            };
+            let told = async {
+                if !cli::holds(&self.env, &companion).await? {
+                    return socket.close(Some(1008), Some(TOKEN_ENDED));
+                }
+                for down in downs {
+                    socket.send_with_str(serde_json::to_string(down)?)?;
+                }
+                Ok::<(), worker::Error>(())
+            };
+            if let Err(error) = told.await {
+                worker::console_log!("a companion missed what the person said: {error}");
+            }
+        }
+    }
+
+    /// What holds now, which a companion is greeted with.
+    fn now(store: &Store, now: i64) -> Result<Down> {
+        Ok(Down::Now {
+            full_send: store.marked()?,
+            answers: delivered(&store.closed_since(now - ANSWERS_MS)?)
+                .into_iter()
+                .filter_map(|d| match d {
+                    Down::Answered(answer) => Some(answer),
+                    Down::Now { .. }
+                    | Down::FullSend { .. }
+                    | Down::StatusAsked(_)
+                    | Down::Other => None,
+                })
+                .collect(),
+            status: store.status_asks()?,
+        })
+    }
+
+    /// `/status`: the person asks session `{"session"}` for its status. Answers its last word
+    /// when it is not at work, the report it gave since it last moved on, or `delivered` once
+    /// the request is kept, told to its companion now or when it next connects
+    /// (`fearlezz_track::StatusAnswer`); `404` for a session the space
+    /// does not have.
+    async fn status(&self, store: &Store, mut req: Request) -> Result<Response> {
+        #[derive(Deserialize)]
+        struct Asking {
+            session: SessionKey,
+        }
+        let Ok(said) = req.json::<Asking>().await else {
+            return refuse(400, "send {\"session\": {\"agent\", \"id\"}}");
+        };
+        let now = now_ms();
+        let Some(signals) = store.sessions(std::slice::from_ref(&said.session))?.pop() else {
+            return refuse(404, "no such session");
+        };
+        let answer = StatusAnswer::of(&signals, now);
+        if answer == StatusAnswer::Delivered {
+            let ask = store.ask_status(&said.session, now)?;
+            self.tell_companions(&[Down::StatusAsked(ask)]).await;
+        }
+        Response::from_json(&answer)
     }
 
     /// Has the alarm run when time alone next moves a session on the board, while a board is
@@ -954,7 +1121,8 @@ impl DurableObject for SpaceRoom {
 
     /// `/signals` keeps a batch and pushes the sessions it changed; `/board` answers the board
     /// without links (`Read`); `/connect?session=<id>` takes a board's live connection, held
-    /// for that browser session. Only the worker reaches these.
+    /// for that browser session; `/companion` takes the companion's socket, held for the token
+    /// hash in `TOKEN`. Only the worker reaches these.
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let store = self.store()?;
         match req.path().as_str() {
@@ -976,6 +1144,8 @@ impl DurableObject for SpaceRoom {
                 }
                 self.tell_waits(&store, now, &kept.waits, kept.efforts || attached)
                     .await;
+                // Full send answers an ask as its signal arrives; a hook may be waiting on it.
+                self.tell_companions(&delivered(&kept.waits)).await;
                 // The board is read again only for a board that is open.
                 if self.watched() {
                     self.arm(&Self::read(&store, now)?, now).await?;
@@ -1002,6 +1172,19 @@ impl DurableObject for SpaceRoom {
             "/link" => self.link(&store, req).await,
             "/attach" => self.attach(&store, req).await,
             "/full-send" => self.full_send(&store, req).await,
+            "/status" => self.status(&store, req).await,
+            "/companion" => {
+                let Some(hash) = req.headers().get(TOKEN)? else {
+                    return Response::error("the worker named no token", 400);
+                };
+                let pair = WebSocketPair::new()?;
+                self.state.accept_web_socket(&pair.server);
+                pair.server
+                    .serialize_attachment(Held::Companion { companion: hash })?;
+                pair.server
+                    .send_with_str(serde_json::to_string(&Self::now(&store, now_ms())?)?)?;
+                Response::from_websocket(pair.client)
+            }
             "/board" => {
                 let now = now_ms();
                 Response::from_json(&Read {
@@ -1024,7 +1207,7 @@ impl DurableObject for SpaceRoom {
                 let pair = WebSocketPair::new()?;
                 self.state.accept_web_socket(&pair.server);
                 pair.server
-                    .serialize_attachment(Held { session: browser })?;
+                    .serialize_attachment(Held::Board { session: browser })?;
                 let now = now_ms();
                 let sessions = Self::read(&store, now)?;
                 let config = Config::from(&self.env)?;
@@ -1067,7 +1250,7 @@ impl DurableObject for SpaceRoom {
         Response::empty()
     }
 
-    /// Boards only listen; what they send is ignored.
+    /// Boards and companions only listen; what they send is ignored.
     #[expect(
         clippy::unused_async_trait_impl,
         reason = "the trait's signature is async"

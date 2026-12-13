@@ -140,3 +140,41 @@ fn setup_write_leaves_managed_and_unreadable_settings_alone() {
     assert!(text.contains("link"), "{text}");
     assert!(text.contains("hooks.json"), "{text}");
 }
+
+/// The timeout of the companion's entry for `event`.
+fn timeout(settings: &Value, event: &str) -> Value {
+    settings["hooks"][event][0]["hooks"][0]["timeout"].clone()
+}
+
+#[test]
+fn a_permission_prompts_hook_may_wait_a_day_for_the_person() {
+    let m = Machine::new();
+    let claude = m.home().join(".claude/settings.json");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    // What an older companion wrote: every hook five seconds.
+    let old = json!({ "hooks": { "PermissionRequest": [{ "hooks": [
+        { "type": "command", "command": "fearlezz-companion hook claude-code", "timeout": 5 }
+    ] }] } });
+    std::fs::write(&claude, old.to_string()).unwrap();
+
+    let out = m.cmd().args(["setup", "--write"]).output().unwrap();
+    assert!(out.status.success());
+    let settings = read(&claude);
+    assert_eq!(
+        timeout(&settings, "PermissionRequest"),
+        json!(86400),
+        "the older entry is given the day it may wait"
+    );
+    assert_eq!(
+        ours(&settings, "PermissionRequest", "claude-code"),
+        1,
+        "still one entry"
+    );
+    assert_eq!(
+        timeout(&settings, "Stop"),
+        json!(5),
+        "every other hook takes milliseconds"
+    );
+    let codex = read(&m.home().join(".codex/hooks.json"));
+    assert_eq!(timeout(&codex, "PermissionRequest"), json!(86400));
+}
