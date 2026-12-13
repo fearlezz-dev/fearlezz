@@ -8,17 +8,15 @@
 // (`PicturesPanel`), which stays on its button and in the palette.
 
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { type Checked, SWEEP_SENTENCE, checkedLine, span } from "./admin";
+import { type Checked, SWEEP_SENTENCE, checkedLine } from "./admin";
 import { post } from "./api";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
-import { Measure } from "./parts/Measure";
 import type { Review, Run, Stuck, Work } from "./proof";
 import { type Looker, canSay, signedIn } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
-import "./parts/drawing.css";
 import "./admin.css";
 
 /** Whether R checks again now: the sheet offers it, so it takes R from the picture review. */
@@ -86,12 +84,10 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
     return checkedLine(c.review.state, c.review.stuck);
   };
   return (
-    <div class="bp-drawing ad-stuck" data-stuck-sheet data-offers-r={stuck() && may() ? "" : undefined}>
+    <div class="ad-stuck" data-stuck-sheet data-offers-r={stuck() && may() ? "" : undefined}>
       <Show when={stuck()}>
         {(s) => (
-          <>
-            <Measure>stuck for {span(props.now - s().since)}</Measure>
-            <Card
+          <Card
               level="needs"
               title="Review is stuck"
               count={
@@ -128,7 +124,6 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
                 </Show>
               </div>
             </Card>
-          </>
         )}
       </Show>
       <Show when={result()}>

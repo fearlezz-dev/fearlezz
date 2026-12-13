@@ -1,12 +1,13 @@
-// The share control on a work's page, for a person with write access: make a link that shows
-// anyone the work live, view only, see the live links, and revoke one. S opens it, as the
-// settings page says.
+// The share control on a work's page, for a person with write access, as a cell of its title
+// block: make a link that shows anyone the work live, view only, see the live links, and revoke
+// one. S opens it, as the settings page says.
 
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { paletteOpen, typing } from "./shell/Palette";
 import type { Share, Work } from "./proof";
 import { listShares, makeShare, revokeShare } from "./share";
 import { ago } from "./ago";
+import { Button } from "./parts/Button";
 
 export function ShareControl(props: { work: Work }) {
   const [open, setOpen] = createSignal(false);
@@ -65,47 +66,50 @@ export function ShareControl(props: { work: Work }) {
     }
   };
   return (
-    <div class="share">
-      <button type="button" class="plain" data-share aria-expanded={open()} onClick={toggle}>
+    <div class="wk-cell wk-share">
+      <span class="wk-cell-label">share</span>
+      <Button kind="text" keyHint="S" data-share aria-expanded={open()} onClick={toggle}>
         Share
-      </button>
+      </Button>
       <Show when={open()}>
-        <section class="share-panel" data-shares aria-label="Share links">
-          <p class="hint">Anyone with a link sees this work live, view only, until someone revokes it.</p>
+        <section class="wk-share-panel" data-shares aria-label="Share links">
+          <p class="wk-soft">Anyone with a link sees this work live, view only, until someone revokes it.</p>
           <Show
             when={made()}
             fallback={
-              <button type="button" class="btn" data-make-share disabled={busy()} onClick={() => void make()}>
-                Make a link
-              </button>
+              <div class="wk-act">
+                <Button kind="outline" data-make-share disabled={busy()} onClick={() => void make()}>
+                  Make a link
+                </Button>
+              </div>
             }
           >
-            <div class="made" data-made>
+            <div class="wk-made" data-made>
               <input readonly value={made()} aria-label="The new link" onFocus={(e) => e.currentTarget.select()} />
-              <button type="button" class="btn" onClick={() => void copy()}>
+              <Button kind="outline" onClick={() => void copy()}>
                 {copied() ? "Copied" : "Copy"}
-              </button>
+              </Button>
             </div>
-            <p class="hint">Copy it now: it is shown only once.</p>
+            <p class="wk-soft">Copy it now: it is shown only once.</p>
           </Show>
           <Show when={shares().length}>
-            <ul class="share-list">
+            <ul class="wk-share-list">
               <For each={shares()}>
                 {(share) => (
                   <li data-share-id={share.id}>
                     <span>
                       Made by <b>{share.made_by}</b>, {ago(Date.now() / 1000 - share.made_at)}
                     </span>
-                    <button type="button" class="plain" data-revoke onClick={() => void revoke(share.id)}>
+                    <Button kind="text" data-revoke onClick={() => void revoke(share.id)}>
                       Revoke
-                    </button>
+                    </Button>
                   </li>
                 )}
               </For>
             </ul>
           </Show>
           <Show when={error()}>
-            <p class="error" role="alert">
+            <p class="wk-error" role="alert">
               {error()}
             </p>
           </Show>

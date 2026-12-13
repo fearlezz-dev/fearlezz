@@ -3,6 +3,7 @@
 // (desktop or mobile) is its viewport.
 
 import { type Page, expect, test } from "@playwright/test";
+import { cutOff } from "./fit";
 import { NOW, pick, serve, settled, show } from "./host";
 import { BOARD_ARRIVAL, BOARD_STATES, HOME_STATES, LONG_STRIP, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
@@ -95,11 +96,30 @@ test("the list of works and repositories leads to the board", async ({ page }) =
   await expect(page).toHaveURL((url) => url.pathname === "/board");
 });
 
-// Fearlezz in the bar on top leads home, as on most sites.
-test("the logo leads to the home page", async ({ page }) => {
+// A work is in a repository: the band marks Repositories as where the page is, and on a phone
+// the Repos tab does.
+test("work page: the band marks Repositories", async ({ page, isMobile }) => {
   await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
-  await page.getByRole("link", { name: "Fearlezz home" }).click();
-  await expect(page).toHaveURL((url) => url.pathname === "/");
+  if (isMobile) await expect(page.locator(".bp-tab[aria-current='page']")).toHaveAttribute("aria-label", "Repositories");
+  else await expect(page.locator(".bp-menu-item[aria-current='page']")).toHaveText("Repositories");
+  await expect(page.locator("[data-repository]")).toHaveAttribute("href", "/seamlezz/fearlezz");
+});
+
+// Nothing on the work page runs past the window's edge in any state, on a phone too, nor with
+// sharing open.
+for (const [name, { path, world }] of Object.entries(WORK)) {
+  test(`work page: ${name} fits the window`, async ({ page }) => {
+    await show(page, path ?? WORK_PATH, world);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await cutOff(page), "nothing runs past the window's edge").toEqual([]);
+  });
+}
+
+test("work page: sharing fits the window", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  await page.keyboard.press("s");
+  await expect(page.locator("[data-make-share]")).toBeVisible();
+  expect(await cutOff(page), "nothing runs past the window's edge").toEqual([]);
 });
 
 test("work page: how far looks right reaches", async ({ page }) => {

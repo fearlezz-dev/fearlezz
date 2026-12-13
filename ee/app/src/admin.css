@@ -62,13 +62,12 @@
 .ad-clear-in p { margin: 0; display: grid; gap: 2px; }
 
 /* A work's page: the stuck sheet in its pencil frame, and what Check again found. */
-.ad-stuck.bp-drawing { background: none; margin: 14px 0 0; display: grid; gap: 4px; }
+.ad-stuck { display: grid; gap: 14px; }
 .ad-stuck:empty { display: none; }
 .ad-stuck .bp-card-needs { margin: 8px 6px 4px; }
 .ad-stuck-in { display: grid; gap: 10px; padding: 4px 10px 8px; }
 .ad-stuck-in p { margin: 0; }
 .ad-cause { font-size: 15px; font-weight: 700; }
-.ad-stuck .bp-measure { max-width: 260px; }
 .ad-result { display: grid; gap: 6px; padding: 4px 10px 8px; }
 .ad-result p { margin: 0; }
 

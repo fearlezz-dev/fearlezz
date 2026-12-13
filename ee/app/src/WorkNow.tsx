@@ -1,0 +1,320 @@
+// What the work needs now, first on its page, as one card drawn by how much it asks of the person
+// looking: the pencil frame only when it needs them (pictures wait for their look, review is
+// stuck, a weaker proof waits for their accept), a title strip when something is to be fixed or
+// waits for someone else, and a hatched margin while it proves or when all is well.
+
+import { For, type JSX, Match, Show, Switch, createSignal } from "solid-js";
+import { dur } from "./repository";
+import { failedOf } from "./Failures";
+import { Button, LinkButton } from "./parts/Button";
+import { Card } from "./parts/Card";
+import { Mark } from "./parts/Mark";
+import { WORDS, counts, picturesOf } from "./pictures";
+import { changesCount } from "./PicturesPanel";
+import type { Review, Run, Snapshot } from "./proof";
+import { type Looker, accept, canAccept, canSay, localBy, maySignIn, signIn, signedIn } from "./review";
+import { short } from "./short";
+import type { Headline } from "./standing";
+import { StuckSheet, stuckShown } from "./StuckSheet";
+import { lastOf, webAddress } from "./work";
+
+type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "calm";
+
+/** Names in a list as a sentence says them: `a`, `a and b`, `a, b and c`. */
+const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** A full stop at the end of `text`, unless it ends a sentence already. */
+const stopped = (text: string) => `${text}${/[.!?]$/.test(text) ? "" : "."}`;
+
+/** The first letter up, as a sentence starts, and a full stop at its end. */
+const sentence = (text: string) => stopped(`${text.charAt(0).toUpperCase()}${text.slice(1)}`);
+
+export function Now(props: {
+  state: Snapshot;
+  run: Run;
+  review: Review | undefined;
+  line: Headline;
+  viewer: Looker | undefined;
+  shared: string | undefined;
+  now: number;
+  onReview: () => void;
+}) {
+  const stuck = () => (props.shared ? undefined : stuckShown(props.state.review, props.now));
+  const kind = (): Kind => {
+    if (props.state.review?.state === "conflict") return "conflict";
+    if (props.run.state === "running") return "running";
+    const r = props.review;
+    if (r?.weakened.length && !r.accept) return "accept";
+    if (props.line.tone === "local") return "local";
+    if (props.line.tone === "look") return "look";
+    if (props.line.tone === "bad") return "failed";
+    return "calm";
+  };
+  const pictured = () => props.run.checks.some((c) => c.look);
+  const preview = () => (props.review?.head === props.run.head ? webAddress(props.review?.preview) : undefined);
+  // The kinds of change among the pictures, as the pictures card counts them.
+  const kinds = () =>
+    counts(picturesOf(props.run))
+      .filter((c) => c.change !== "same")
+      .map((c) => `${c.n} ${WORDS[c.change].toLowerCase()}`)
+      .join(", ");
+  const review = (kind: "filled" | "outline") => (
+    <Show when={pictured()}>
+      <Button kind={kind} keyHint="R" onClick={() => props.onReview()} data-open-review>
+        Review
+      </Button>
+    </Show>
+  );
+  return (
+    <div class="wk-now" data-now={stuck() ? "stuck" : kind()}>
+      <Show when={!props.shared}>
+        <StuckSheet work={props.state.work} review={props.state.review} runs={props.state.runs} viewer={props.viewer} now={props.now} />
+      </Show>
+      <Show when={!stuck()}>
+        <div data-standing={props.line.tone} title={props.line.title} role="status">
+          <Switch>
+            <Match when={kind() === "conflict"}>
+              <Sheet title="Now" end="the agent's to fix">
+                <p class="wk-big">{sentence(props.line.detail)}</p>
+                <p class="wk-soft">{props.line.title || "Rebase on the base branch or merge it in; the proof runs again on the next push."}</p>
+              </Sheet>
+            </Match>
+            <Match when={kind() === "running"}>
+              <Proving run={props.run} state={props.state} line={props.line} now={props.now} />
+            </Match>
+            <Match when={kind() === "accept"}>
+              <Accept review={props.review!} run={props.run} runs={props.state.runs} viewer={props.viewer} repository={props.state.work.repository} />
+            </Match>
+            <Match when={kind() === "look" && canSay(props.viewer)}>
+              <Card level="needs" title="Waits for you" count={<Mark level="strong">look</Mark>} seed="now">
+                <div class="wk-in">
+                  <p class="wk-big">{sentence(props.line.detail)}</p>
+                  <p class="wk-soft">
+                    <Show when={kinds()}>{(k) => <>{sentence(k())} </>}</Show>
+                    <Show when={changesCount(props.run) > 1}>The review shows the changes many pictures share first. </Show>
+                    The proof is done when the pictures are looked at.
+                  </p>
+                  <div class="wk-act">
+                    {review("filled")}
+                    <Show when={preview()}>
+                      {(url) => (
+                        <LinkButton kind="text" href={url()} target="_blank" rel="noopener noreferrer">
+                          Open the preview
+                        </LinkButton>
+                      )}
+                    </Show>
+                  </div>
+                </div>
+              </Card>
+            </Match>
+            <Match when={kind() === "look"}>
+              <Sheet title="Now" end={signedIn(props.viewer) || props.shared ? "waits for a look" : undefined}>
+                <p class="wk-big">{sentence(props.line.detail)}</p>
+                <p class="wk-soft">
+                  {props.shared ? "A person with write access looks at them on the work's own page." : maySignIn(props.viewer) ? "Sign in with write access to say how they look." : "Saying how they look needs write access on GitHub."}
+                </p>
+                <div class="wk-act">
+                  {review("outline")}
+                  <Show when={maySignIn(props.viewer)}>
+                    <LinkButton kind="text" href={signIn()} data-sign-in>
+                      Sign in to review
+                    </LinkButton>
+                  </Show>
+                </div>
+              </Sheet>
+            </Match>
+            <Match when={kind() === "failed"}>
+              <Sheet title="Now" end="the agent's to fix">
+                <Show
+                  when={failedOf(props.run).length}
+                  fallback={
+                    <>
+                      <p class="wk-big">{sentence(props.line.detail)}</p>
+                      <p class="wk-soft">The agent reads the notes on its pictures and pushes again; the proof runs on that push.</p>
+                      <div class="wk-act">{review("outline")}</div>
+                    </>
+                  }
+                >
+                  <p class="wk-big">
+                    {list(failedOf(props.run).map((c) => c.id))} failed on {short(props.run.head)}.
+                  </p>
+                  <p class="wk-soft">Why each failed is below. The proof runs again on the agent's next push.</p>
+                </Show>
+              </Sheet>
+            </Match>
+            <Match when={kind() === "local"}>
+              <Sheet
+                title="Now"
+                end={
+                  <span data-unproven title="A local run is the agent's word: notes reach the agent now, verdicts wait for CI">
+                    <Mark level="quiet">{localBy(props.run)}'s local run, notes only</Mark>
+                  </span>
+                }
+              >
+                {/* It starts with who ran it, whose login keeps its case. */}
+                <p class="wk-big">{stopped(props.line.detail)}</p>
+                <p class="wk-soft">A local run is the agent's word: notes on its pictures reach the agent now, verdicts wait for CI.</p>
+                <div class="wk-act">{review("outline")}</div>
+              </Sheet>
+            </Match>
+            <Match when={kind() === "calm"}>
+              <div class="bp-hatched wk-quiet">
+                <section class="wk-sheet wk-in">
+                  <p class="wk-big">{props.line.word}</p>
+                  <p class="wk-soft">{sentence(props.line.detail)}</p>
+                  <Show when={pictured()}>
+                    <div class="wk-act">{review("outline")}</div>
+                  </Show>
+                </section>
+              </div>
+            </Match>
+          </Switch>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/** A plain sheet with its title strip: the title on the band, and what it says at the end. */
+export function Sheet(props: { title: JSX.Element; end?: JSX.Element; class?: string; children: JSX.Element; data?: Record<string, string> }) {
+  return (
+    <section class={`wk-sheet ${props.class ?? ""}`} {...(props.data ?? {})}>
+      <h2 class="wk-strip">
+        <span class="wk-strip-title">{props.title}</span>
+        <Show when={props.end}>
+          <span class="wk-strip-end">{props.end}</span>
+        </Show>
+      </h2>
+      <div class="wk-in">{props.children}</div>
+    </section>
+  );
+}
+
+/** The newest finished CI run of the same job and leg before `run`: how long it usually takes. */
+function usualOf(run: Run, runs: Run[]): number | undefined {
+  const s = run.source;
+  if (s.kind !== "ci") return undefined;
+  const before = runs.find((r) => r.id !== run.id && r.state === "done" && r.source.kind === "ci" && r.source.job === s.job && (r.source.leg ?? null) === (s.leg ?? null));
+  return before ? lastOf(before) - before.opened : undefined;
+}
+
+/** Round spans a scale bar steps by, in seconds. */
+const UNITS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+
+/** A scale bar's length for `seconds`: about four round steps past them, each named. */
+function scaleOf(seconds: number): { length: number; steps: { at: number; label: string }[] } {
+  const unit = UNITS.find((u) => seconds / u <= 4) ?? 3600;
+  const n = Math.max(1, Math.ceil(seconds / unit));
+  return { length: n * unit, steps: Array.from({ length: n + 1 }, (_, i) => ({ at: i / n, label: i === 0 ? "0" : dur(i * unit) })) };
+}
+
+/** A run that proves: how far it is, what runs, what waits for a runner, and its time so far on
+ * a scale bar against the time the same job took last. */
+function Proving(props: { run: Run; state: Snapshot; line: Headline; now: number }) {
+  const elapsed = () => Math.max(0, props.now - props.run.opened);
+  const usual = () => usualOf(props.run, props.state.runs);
+  const scale = () => {
+    const u = usual();
+    return u == null ? undefined : { ...scaleOf(Math.max(u, elapsed())), usual: u };
+  };
+  const queued = () => (props.state.waiting ?? []).filter((j) => j.head === props.run.head).map((j) => `${j.name} queued`);
+  const at = (f: number) => `${Math.min(100, f * 100)}%`;
+  return (
+    <div class="bp-hatched wk-quiet">
+      <section class="wk-sheet wk-in">
+        <div class="wk-row">
+          <p class="wk-big">{props.line.word}</p>
+          <Mark level="quiet">running</Mark>
+        </div>
+        <p class="wk-soft">{[props.line.detail, ...queued()].filter(Boolean).join(" · ")}</p>
+        <Show when={scale()}>
+          {(s) => (
+            <div class="wk-scale" data-scale title={`Running ${dur(elapsed())}; the last run of this job took ${dur(s().usual)}`}>
+              <div class="wk-scale-bar">
+                <i class="wk-scale-now" style={{ width: at(elapsed() / s().length) }} />
+                <i class="wk-scale-usual" style={{ left: at(s().usual / s().length) }} />
+                <For each={s().steps}>
+                  {(step) => (
+                    <span class="wk-scale-step" style={{ left: at(step.at) }}>
+                      {step.label}
+                    </span>
+                  )}
+                </For>
+              </div>
+              <span class="wk-scale-said">
+                {dur(elapsed())} so far, usually {dur(s().usual)}
+              </span>
+            </div>
+          )}
+        </Show>
+      </section>
+    </div>
+  );
+}
+
+/** A weaker proof that waits for an admin's accept of its head: the accept itself for an admin,
+ * and who can give it for anyone else. */
+function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker | undefined; repository: string }) {
+  const [error, setError] = createSignal("");
+  const [sending, setSending] = createSignal(false);
+  // The newest finished CI run of the head: what the accept is of.
+  const target = () => props.runs.find((r) => r.head === props.review.head && r.state === "done" && r.source.kind === "ci");
+  const send = async () => {
+    const run = target();
+    if (!run) return;
+    setSending(true);
+    setError((await accept(run.id)) ?? "");
+    setSending(false);
+  };
+  const n = () => props.review.weakened.length;
+  const what = () => `${n()} ${n() === 1 ? "part" : "parts"} of the proof ${n() === 1 ? "is" : "are"} weaker than on ${props.run.base}.`;
+  return (
+    <Show
+      when={canAccept(props.viewer)}
+      fallback={
+        <Sheet title="Now" end="waits for an admin">
+          <p class="wk-big">{what()}</p>
+          <p class="wk-soft">An admin of {props.repository} accepts a weaker proof, or the agent puts the proof back.</p>
+          <Switch>
+            <Match when={signedIn(props.viewer)}>
+              <p class="wk-soft" data-cannot title={`Only an admin of ${props.repository} can accept a weaker proof`}>
+                Needs an admin.
+              </p>
+            </Match>
+            <Match when={maySignIn(props.viewer)}>
+              <div class="wk-act">
+                <LinkButton kind="text" href={signIn()} data-sign-in title={`Accepting needs admin rights on ${props.repository}`}>
+                  Sign in to accept
+                </LinkButton>
+              </div>
+            </Match>
+          </Switch>
+        </Sheet>
+      }
+    >
+      <Card level="needs" title="A weaker proof waits for your accept" count={<Mark level="strong">accept</Mark>} seed="now">
+        <div class="wk-in">
+          <p class="wk-big">{what()}</p>
+          <p class="wk-soft">Fearlezz can't tell whether it proves as much as before. Read each change below and accept only if it does.</p>
+          <div class="wk-act">
+            <Button
+              kind="filled"
+              data-accept
+              disabled={sending() || !target()}
+              title={`Accepts exactly these weakenings of ${short(props.review.head)} and runs its proof job again`}
+              onClick={() => void send()}
+            >
+              Accept
+            </Button>
+          </div>
+          <Show when={error()}>
+            <p class="wk-error" role="alert">
+              {error()}
+            </p>
+          </Show>
+        </div>
+      </Card>
+    </Show>
+  );
+}
+

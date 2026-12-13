@@ -1,6 +1,6 @@
 // A work whose review is stuck: GitHub says its CI ended, yet review has not settled. The page
 // says so in a needs you sheet with the cause, Check again on R for a person with write access,
-// and what checking found in a sheet after it. Without write access the button is dashed and the
+// and what checking found in a sheet after it, and how long it has been stuck under the title. Without write access the button is dashed and the
 // sweep sentence says what happens by itself. R opens the picture review on every other page.
 // Stills are `work/<state>/<theme>`; the project is the viewport.
 
@@ -24,7 +24,8 @@ test("a stuck review says its cause and how long, with Check again on R", async 
   await show(page, WORK_PATH, WORK.stuck!.world);
   // The stuck sheet takes the status banner's place: nothing says the work is still proving.
   await expect(page.getByText(/Proving \d+ of \d+/)).toHaveCount(0);
-  await expect(sheet(page)).toContainText("stuck for 41m");
+  // How long it has been stuck stands under the title, where the page says how long it stood so.
+  await expect(page.locator("[data-age]")).toContainText("stuck for 41m");
   await expect(sheet(page)).toContainText("Review is stuck");
   await expect(sheet(page)).toContainText("needs you");
   await expect(sheet(page).locator("[data-cause]")).toHaveText("Review still says CI is proving, though GitHub says the proof workflow ended.");
