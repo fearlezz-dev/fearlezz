@@ -25,9 +25,9 @@ is installed on the repository it runs in. The app needs these repository permis
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
-| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, and reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base) |
+| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
-| **Contents** read | the `delete` webhook, and asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work |
+| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging) |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
 `<APP_ORIGIN>/api/github/webhook` with the webhook secret. GitHub also sends every app the
@@ -339,7 +339,10 @@ never makes a second. A write GitHub did not answer, failed or limited stays owe
 confirms one: the alarm tries it again after 5 seconds, doubling each time up to an hour, or
 after GitHub's `Retry-After` or rate limit reset. One GitHub refuses for good (the app no
 longer installed, or GitHub answering `400`, `404` when it creates, `410` or `422`) is
-`blocked` with its reason, until the review asks for another body.
+`blocked` with its reason, until the review asks for another body. The outbox also holds the
+merge a person asked for (see Asks from works): owed until GitHub says it merged, and one GitHub
+refuses is blocked with its reason in plain words, which the person's wait says. A merge whose
+review no longer passes when it is due is withdrawn, never sent.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is
@@ -403,7 +406,7 @@ longer installed, or GitHub answering `400`, `404` when it creates, `410` or `42
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
-| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
+| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
 | `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch the 100 most active open works of the repository are asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
 | `POST /api/v2/owed/send` | Body `{"repository"}`: every record GitHub is owed for the repository is due now, and each work's room sends it. `202 {"works"}`. `403` without write access. |
 | `GET /api/v2/settings` | The session's person's own settings: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends", "signed_in", "client"}], "shares": [{"id", "hidden", "repository", "branch", "pull", "title", "path", "made_at", "opened", "opened_at"}]}`. A CLI says when it signed in and which Fearlezz its `User-Agent` named (`null` for one older than those columns). A share of a repository the person can no longer read is `"hidden": true` and names nothing of it, so they can still revoke it. Sign ins and shares are the person's by their GitHub user id, never their login, so someone who takes a login another person gave up sees nothing of theirs; rows from before ids were kept learned them from a sign in of the same login (`0021_people_by_id.sql`), and one nothing knew the id of is nobody's. `401` without a session. |
@@ -467,8 +470,8 @@ review is stuck when it has not settled though GitHub says every attempt of the 
 workflows ended, or when it says cancelled while every job of the newest attempts passed
 (`review::Stuck`, derived with the review and so sent live). A stuck work is observed as one
 waiting on CI, so the sweep looks again within 10 minutes. The work page and the admin section
-show it only past a grace of 2 minutes; a needs you card for it on the home page, shown only
-once the sweep failed to settle it (`Stuck::past_sweep`), comes later. An observing that could
+show it only past a grace of 2 minutes; it asks a person by hand, in the inbox of who works on
+it (see Asks from works), only once the sweep failed to settle it (`Stuck::past_sweep`). An observing that could
 not read GitHub does not count as one for Check again.
 
 - `installation` and `installation_repositories`, of any action: the repositories the app is
@@ -547,7 +550,9 @@ pushed into the Worker); the
 deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema of protocol 2
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
 keeps the attempts of proof workflows the **Workflow run** event names, and
-`0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges. The deploy also applies the
+`0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges, and
+`0022_asks.sql`, which keeps where each person's sessions work and what each work asked of
+each space. The deploy also applies the
 watchdog schedule (`[triggers]` in `wrangler.toml`), and `0017_outbox_and_due.sql`, which moves
 the records the app wrote into the outbox and makes every work due once. After that, every push to `main` whose proof passes
 deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
@@ -662,8 +667,45 @@ is stored.
 - **Full send.** A session the person marks (`full_sends`) answers its waits by itself, the rule
   kept with each answer: a permission is allowed, a question takes the recommended option (one
   without stays the person's), a merge, accept, look or full send request is approved; by hand
-  stays the person's. Approving marks the session and answers its open waits; refusing answers
-  its request no and ends the mark.
+  stays the person's, and so does an answer GitHub refused, which full send would only send
+  again, or one full send could not carry out (the wait says why). A session that ended answers
+  nothing more. Approving marks the session and answers its open waits, and the works on its
+  repository and branch hand out their asks again, which it answers too; refusing answers its
+  request no and ends the mark.
+- **Asks from works** (`ee/host/src/asks.rs`). A pull request the host proves asks too, never
+  an agent for it: a look while a picture of its head waits for one, an accept while what it
+  weakens waits for an admin, a merge once its proof passed, every picture looks right and
+  GitHub says it merges (and, while its review still passes, while that merge is owed GitHub
+  or GitHub refused it), and
+  something by hand once its review stayed stuck after the sweep looked again. Nothing once its
+  pull request merged or closed. Its asks go to each person with write access whose sessions
+  work on its repository and branch (`places` in D1, from their signals, within the board's
+  8 days), else to its pull request's author when they use the host; each ask only to who may
+  answer it (an accept to an admin, the rest to write access), as GitHub lists the repository's
+  collaborators to the app, kept 5 minutes. A wait from a work names it (`by` is `work`, and
+  `work`: its
+  repository, branch, pull request, title, the head it asks about and its page), one open wait
+  of each kind per work. The work's room hands them out on its alarm, after every write that
+  can move its review and on every observing, so the sweep repairs a space it could not reach;
+  what each space took is kept (`asked`), so asking the same again sends nothing, a person it
+  no longer asks is told so once, and a space settles the same asks twice to the same waits. A
+  wait settles (`settled`) once the work no longer asks it, or asks it of another head, also
+  one whose yes was taken but never carried out (GitHub never merged it); an ask the person
+  already answered for that head is not asked again.
+- **Answering a work's ask.** A look is given on the work's page, picture by picture (R there),
+  so a yes to it in the inbox is `409` naming the page. A yes to an accept or a merge is checked
+  first: the person's rights as for an accept today (admin) or write access for a merge, the
+  head unchanged since the ask (a head that moved opens the wait again saying so, and nothing
+  is merged), and the work still asking it (a merge also only while GitHub says it merges); then the space takes it (the first answer wins) and
+  the host carries it out, the wait staying open with the answer `taken` until GitHub shows it.
+  An accept is kept and runs the failed proof job again (`say::accept_as`). A merge is a squash
+  merge of exactly the head the ask was about (GitHub refuses one whose head moved), its
+  commit the pull request's title and number, owed through the outbox; the wait closes as
+  answered once GitHub merged it, and a refusal (not mergeable, a required check missing, the
+  app may not) opens it again with GitHub's reason in plain words (`refused`). A full send
+  session's look gives the looks right verdicts in the person's name, its accept accepts, and
+  its merge goes through the outbox and the head check as the person's would. What full send
+  could not carry out opens its wait again, saying why.
 - **Efforts.** `efforts`, `links` (the eight `LinkKind`s; part of is the parent, one per effort,
   never a loop, a told one never replacing the person's) and `attachments` (a session to an
   effort, seen, told or by the person, a told one never replacing the person's). An agent names
@@ -693,8 +735,8 @@ Track protocol, version 1. The companion names itself in `User-Agent` as
 | --- | --- |
 | `POST /api/track/v1/signals` | With a CLI token (`Authorization: Bearer fzh_…`), body `fearlezz_track::Batch` (`{"signals": [...]}`, oldest first). `200 {"new", "known"}` (`Accepted`): every signal is kept either way, so the companion may drop them. `401` with what to do when the token does not hold; `413` for more than 500 signals or a body over 1 MiB; `400` for a body that is no batch, an `n` of 0, a time beyond a JavaScript number, a session id, repository, branch, folder name, title or effort title over 256 characters, an ask's words, an option, a report or why full send is asked for over 4096, a last message or an answer's words over 16384, or an ask with over 32 options. A refused batch keeps nothing. |
 | `GET /api/track/v1/board` | With a browser session: `{"now", "sessions": [Session & {"work"?}]}`, `now` and every time in milliseconds since the epoch, `work` the path of the session's work. `401` without a session. |
-| `GET /api/track/v1/inbox` | With a browser session: `Inbox`, `{"now", "groups": [{"kind", "waits": [Wait]}]}`, the open waits by kind (question, permission, merge, accept, look, by hand, full send), oldest first. `401` without a session. |
-| `POST /api/track/v1/waits/<id>/answer` | The person's answer, as JSON from the app's page with a browser session: `{"answer": "option", "index"}`, `{"answer": "words", "words"}`, `{"answer": "yes"}` or `{"answer": "no"}`, with `"version"` (the wait's) and `"key"` (1 to 256 characters). `200` the wait as it now is; the same key again answers the same. `409 {"error", "wait"}` when it closed first (the error names who answered and where) or changed since that version; `400` for an answer it does not take; `404` for no such wait. A yes to a request for full send marks the session. |
+| `GET /api/track/v1/inbox` | With a browser session: `Inbox`, `{"now", "groups": [{"kind", "waits": [Wait]}]}`, the open waits by kind (question, permission, merge, accept, look, by hand, full send), oldest first, each naming who asks (`from`: a session and its signal, or a work). `401` without a session. |
+| `POST /api/track/v1/waits/<id>/answer` | The person's answer, as JSON from the app's page with a browser session: `{"answer": "option", "index"}`, `{"answer": "words", "words"}`, `{"answer": "yes"}` or `{"answer": "no"}`, with `"version"` (the wait's) and `"key"` (1 to 256 characters). `200` the wait as it now is; the same key again answers the same. `409 {"error", "wait"}` when it closed first (the error names who answered and where), was answered first and waits for GitHub, or changed since that version; `400` for an answer it does not take; `404` for no such wait. A yes to a request for full send marks the session. A work's ask: a yes to a look is `409` naming the work's page; a yes to an accept or a merge is `403` without the rights, `409` saying why when its head moved since the ask or it no longer asks it, and otherwise the wait with the answer `taken`, open until GitHub shows it carried out. |
 | `POST /api/track/v1/full-send` | `{"session": {"agent", "id"}, "approve"}` from the app's page: marks the session full send or refuses and ends it. `200 {"full_send", "closed"}`, the mark (`FullSend`) or null, and the waits that closed. |
 | `GET /api/track/v1/efforts` | With a browser session: `Tree`, `{"now", "efforts": [Row]}`, each row its effort, where it stands rolled up, its sessions (each with the agent's latest word) and its parts. |
 | `POST /api/track/v1/efforts` | `{"title", "parent"?, "done"?}` from the app's page: makes an effort (`Effort`); `404` for a parent the space lacks. |

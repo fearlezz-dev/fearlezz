@@ -2,8 +2,9 @@
 //! companion sent, once each, and per session when its newest signal was, so the board reads
 //! the sessions of the last days without reading every signal ever kept; the waits their
 //! sessions opened and how each closed; their efforts, the links between them and the sessions
-//! attached to them; the sessions marked full send; and the open requests for a session's
-//! status. All of the space's SQL lives here.
+//! attached to them; the asks of works the host proves (a look, an accept, a merge, a stuck
+//! review), kept as waits beside the sessions' own; the sessions marked full send; and the open
+//! requests for a session's status. All of the space's SQL lives here.
 //!
 //! A session's standing is derived, never kept: `Session::derive` over its signals at the
 //! moment it is asked. A wait is kept, since who answered first must hold: each batch of
@@ -15,10 +16,11 @@ use std::rc::Rc;
 
 use fearlezz_track::{
     Accepted, Agent, Answer, Attachment, Done, Effort, EffortRef, FullSend, Kind, Link, LinkKind,
-    Refused, Report, Requester, SessionKey, Signal, Source, StatusAsk, Wait, Where, Who,
+    Question, Refused, Report, Requester, SessionKey, Signal, Source, StatusAsk, Wait, WaitKind,
+    Where, Who,
 };
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -30,7 +32,7 @@ use worker::{Result, SqlStorage, SqlStorageValue, State};
 /// key that makes a resend the same row: its session (agent and id) and its place in the
 /// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
 /// they are found by.
-const MIGRATIONS: [&[&str]; 3] = [
+const MIGRATIONS: [&[&str]; 4] = [
     &[
         "CREATE TABLE IF NOT EXISTS signals (
            agent TEXT NOT NULL,
@@ -99,6 +101,34 @@ const MIGRATIONS: [&[&str]; 3] = [
            PRIMARY KEY (agent, session)
          ) WITHOUT ROWID",
     ],
+    // A wait may come from a work instead of a session: it is found by the work, its kind and
+    // the head it asks about, and a work has one open wait of each kind at most. A wait kept
+    // before is a session's, said by `by`.
+    &[
+        "CREATE TABLE waits_new (
+           id INTEGER PRIMARY KEY,
+           agent TEXT,
+           session TEXT,
+           n INTEGER,
+           work TEXT,
+           kind TEXT,
+           head TEXT,
+           open INTEGER NOT NULL,
+           since INTEGER NOT NULL,
+           answer_key TEXT,
+           body TEXT NOT NULL,
+           UNIQUE (agent, session, n)
+         )",
+        "INSERT INTO waits_new (id, agent, session, n, open, since, answer_key, body)
+           SELECT id, agent, session, n, open, since, answer_key,
+             json_set(body, '$.by', 'session')
+           FROM waits",
+        "DROP TABLE waits",
+        "ALTER TABLE waits_new RENAME TO waits",
+        "CREATE INDEX waits_open ON waits (open, since)",
+        "CREATE UNIQUE INDEX waits_open_of_work ON waits (work, kind) WHERE open = 1 AND work IS NOT NULL",
+        "CREATE INDEX waits_of_work ON waits (work, kind, head)",
+    ],
 ];
 
 #[wasm_bindgen]
@@ -158,6 +188,35 @@ pub(crate) struct NewEffort {
     pub parent: Option<u64>,
     #[serde(default)]
     pub done: Done,
+}
+
+/// What a work asks of the person now, as the host derives it from where its review stands:
+/// the work as it stands and each ask. A kind it does not name it no longer asks.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Asks {
+    pub work: fearlezz_track::WorkAsk,
+    pub each: Vec<Ask>,
+    /// GitHub merged its pull request, so a merge taken was carried out.
+    #[serde(default)]
+    pub merged: bool,
+}
+
+/// One ask of a work: its kind, in plain words, and why GitHub refused to carry out the answer
+/// it was given, when it did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Ask {
+    pub kind: WaitKind,
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// What a work's asks changed in the space: the waits that opened, changed or closed, and
+/// those full send took, which the host carries out.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Settled {
+    pub changed: Vec<Wait>,
+    pub taken: Vec<Wait>,
 }
 
 impl Store {
@@ -345,6 +404,122 @@ impl Store {
         Ok(all)
     }
 
+    /// Wait `id`, if the space has it.
+    pub(crate) fn wait(&self, id: u64) -> Result<Option<Wait>> {
+        Ok(Tx(&self.sql).wait(id)?.map(|(wait, _)| wait))
+    }
+
+    /// What GitHub said, in plain words, when it would not carry out the answer taken for wait
+    /// `id`: the wait waits for the person again. The wait as it now is, if the space has it.
+    pub(crate) fn refuse(&self, id: u64, why: String) -> Result<Option<Wait>> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            let Some((mut wait, _)) = tx.wait(id)? else {
+                return Ok(None);
+            };
+            if wait.refuse(&why) {
+                tx.save_wait(&wait, None)?;
+            }
+            Ok(Some(wait))
+        })
+    }
+
+    /// Settles what work `asks.work` asks of the person now, in one transaction, so running it
+    /// twice changes nothing: an open wait it no longer asks, or asks of another head, closes
+    /// (as answered when an answer taken was carried out); one GitHub refused says why; an ask
+    /// with no open wait opens one, unless the person already answered that ask of that head.
+    /// When `full_send` (a session marked so works on the work's branch), full send answers each
+    /// open wait it may by itself. Answers what changed and what full send took.
+    pub(crate) fn asks(&self, asks: Asks, full_send: bool, now: i64) -> Result<Settled> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            let mut settled = Settled::default();
+            let head = asks.work.head.clone();
+            let mut open = Vec::new();
+            for mut wait in tx.work_waits(&asks.work.work)? {
+                let asked = asks.each.iter().find(|a| a.kind == wait.kind);
+                let same_head = wait.work().is_some_and(|w| w.head == head);
+                let changed = match asked {
+                    Some(ask) if same_head => {
+                        ask.refused.as_deref().is_some_and(|why| wait.refuse(why))
+                    }
+                    // A merge was carried out once GitHub merged; an accept or a look once the
+                    // work stopped asking it of the same head.
+                    Some(_) | None => {
+                        let carried = if wait.kind == WaitKind::Merge {
+                            asks.merged
+                        } else {
+                            same_head
+                        };
+                        wait.settle(carried, now)
+                    }
+                };
+                if changed {
+                    tx.save_wait(&wait, None)?;
+                    remember(&mut settled.changed, wait.clone());
+                }
+                if wait.is_open() {
+                    open.push(wait);
+                }
+            }
+            for ask in &asks.each {
+                if open.iter().any(|w| w.kind == ask.kind)
+                    || tx.answered(&asks.work.work, ask.kind, &head)?
+                {
+                    continue;
+                }
+                let question = Question {
+                    words: ask.words.clone(),
+                    ..Question::default()
+                };
+                let mut wait = Wait::of_work(0, asks.work.clone(), ask.kind, question, now);
+                wait.refused.clone_from(&ask.refused);
+                wait.id = tx.insert_work_wait(&wait)?;
+                remember(&mut settled.changed, wait.clone());
+                open.push(wait);
+            }
+            if full_send {
+                for mut wait in open {
+                    let Some((answer, rule)) = wait.by_full_send() else {
+                        continue;
+                    };
+                    let version = wait.version;
+                    if wait
+                        .answer(answer, Who::FullSend { rule }, Where::Host, version, now)
+                        .is_ok()
+                    {
+                        tx.save_wait(&wait, None)?;
+                        remember(&mut settled.changed, wait.clone());
+                        if wait.taken.is_some() {
+                            settled.taken.push(wait);
+                        }
+                    }
+                }
+            }
+            Ok(settled)
+        })
+    }
+
+    /// The sessions marked full send.
+    pub(crate) fn full_sends(&self) -> Result<Vec<SessionKey>> {
+        #[derive(Deserialize)]
+        struct Found {
+            agent: String,
+            session: String,
+        }
+        self.sql
+            .exec("SELECT agent, session FROM full_sends", None)?
+            .to_array::<Found>()?
+            .into_iter()
+            .map(|f| {
+                Ok(SessionKey {
+                    agent: named(&f.agent)?,
+                    id: f.session,
+                })
+            })
+            .collect()
+    }
+
     /// Takes the person's `answer` to wait `id` at `version`, given on the host. The first
     /// answer wins; the same `key` again answers as the first time did. A yes to a request for
     /// full send marks the session, and full send then answers its open waits.
@@ -372,9 +547,12 @@ impl Store {
             }
             tx.save_wait(&wait, Some(&key))?;
             let mut changed = vec![wait.clone()];
-            if wait.kind == fearlezz_track::WaitKind::FullSend && answer == Answer::Yes {
-                tx.mark(&wait.session, Some(Requester::Agent), &login, now)?;
-                changed.extend(tx.settle(&wait.session, now)?);
+            if wait.kind == WaitKind::FullSend
+                && answer == Answer::Yes
+                && let Some(session) = wait.session().cloned()
+            {
+                tx.mark(&session, Some(Requester::Agent), &login, now)?;
+                changed.extend(tx.settle(&session, now)?);
             }
             Ok(Ok(changed))
         })
@@ -396,7 +574,7 @@ impl Store {
             let mut changed = Vec::new();
             let mut requested = None;
             for mut wait in tx.session_waits(&session, true)? {
-                if wait.kind != fearlezz_track::WaitKind::FullSend {
+                if wait.kind != WaitKind::FullSend {
                     continue;
                 }
                 let answer = if approve { Answer::Yes } else { Answer::No };
@@ -921,8 +1099,8 @@ impl Tx<'_> {
     fn open_wait(
         &self,
         signal: &Signal,
-        kind: fearlezz_track::WaitKind,
-        ask: fearlezz_track::Question,
+        kind: WaitKind,
+        ask: Question,
         last: Option<String>,
     ) -> Result<Option<Wait>> {
         #[derive(Deserialize)]
@@ -964,7 +1142,7 @@ impl Tx<'_> {
     /// past the ask. The waits that closed.
     fn settle(&self, key: &SessionKey, now: i64) -> Result<Vec<Wait>> {
         let open = self.session_waits(key, true)?;
-        let Some(first) = open.iter().map(|w| w.n).min() else {
+        let Some(first) = open.iter().filter_map(Wait::n).min() else {
             return Ok(Vec::new());
         };
         let marked = self.full_send_of(key)?.is_some();
@@ -985,7 +1163,9 @@ impl Tx<'_> {
         let mut closed = Vec::new();
         for mut wait in open {
             let in_tool = later.iter().find_map(|s| match &s.kind {
-                Kind::Answered { ask, answer } if *ask == wait.n => Some((answer.clone(), s.at)),
+                Kind::Answered { ask, answer } if Some(*ask) == wait.n() => {
+                    Some((answer.clone(), s.at))
+                }
                 Kind::Answered { .. }
                 | Kind::Started
                 | Kind::Prompted
@@ -1013,7 +1193,7 @@ impl Tx<'_> {
             if !changed
                 && let Some(on) = later
                     .iter()
-                    .find(|s| s.n > wait.n && wait.clone().moved_on(&s.kind, s.at))
+                    .find(|s| Some(s.n) > wait.n() && wait.clone().moved_on(&s.kind, s.at))
             {
                 changed = wait.moved_on(&on.kind, on.at);
             }
@@ -1082,6 +1262,50 @@ impl Tx<'_> {
             vec![agent(session.agent)?.into(), session.id.as_str().into()],
         )?;
         Ok(())
+    }
+
+    /// The open waits of work `work`.
+    fn work_waits(&self, work: &str) -> Result<Vec<Wait>> {
+        waits(
+            self.0,
+            "SELECT id, body FROM waits WHERE work = ?1 AND open = 1 ORDER BY id",
+            vec![work.into()],
+        )
+    }
+
+    /// Whether the person or full send answered the ask `kind` of work `work` at `head`.
+    fn answered(&self, work: &str, kind: WaitKind, head: &str) -> Result<bool> {
+        let found = waits(
+            self.0,
+            "SELECT id, body FROM waits WHERE work = ?1 AND kind = ?2 AND head = ?3 AND open = 0",
+            vec![work.into(), name(&kind)?.into(), head.into()],
+        )?;
+        Ok(found.iter().any(Wait::was_answered))
+    }
+
+    /// Keeps `wait`, a work's, new; its id.
+    fn insert_work_wait(&self, wait: &Wait) -> Result<u64> {
+        #[derive(Deserialize)]
+        struct Made {
+            id: i64,
+        }
+        let work = wait
+            .work()
+            .ok_or_else(|| worker::Error::RustError("a work's wait names no work".to_owned()))?;
+        let made = self
+            .0
+            .exec(
+                "INSERT INTO waits (work, kind, head, open, since, body) VALUES (?1, ?2, ?3, 1, ?4, ?5) RETURNING id",
+                vec![
+                    work.work.as_str().into(),
+                    name(&wait.kind)?.into(),
+                    work.head.as_str().into(),
+                    SqlStorageValue::from(wait.since),
+                    serde_json::to_string(wait)?.into(),
+                ],
+            )?
+            .one::<Made>()?;
+        Ok(id_of(made.id))
     }
 
     fn full_send_of(&self, key: &SessionKey) -> Result<Option<FullSend>> {

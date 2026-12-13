@@ -1,5 +1,10 @@
-//! A wait: something a session needs from the person, until it is answered or the session moves
-//! on. The person's inbox is every open wait, by kind, oldest first.
+//! A wait: something a session or a work needs from the person, until it is answered or what it
+//! asked moves on. The person's inbox is every open wait, by kind, oldest first.
+//!
+//! A session asks through its agent's tool: a question, a permission, a request for full send.
+//! A work the host proves (a pull request) asks too: a look at its pictures, an accept of a
+//! weaker proof, a merge, or something by hand when its review is stuck. Those come from the
+//! work, never from an agent.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +19,8 @@ pub enum WaitKind {
     Question,
     /// A tool call its tool asks the person to allow.
     Permission,
-    /// A pull request ready to merge.
+    /// A pull request ready to merge: its proof passed, its pictures were looked at and GitHub
+    /// says it merges.
     Merge,
     /// A proof weaker than its base requires, to accept or not.
     Accept,
@@ -180,6 +186,70 @@ pub enum Closed {
         /// When, in milliseconds since the epoch.
         at: i64,
     },
+    /// The work it asked about no longer asks it, with no answer of the person's: it was
+    /// merged or closed, pushed again, looked at on its page, or settled by itself.
+    Settled {
+        /// When, in milliseconds since the epoch.
+        at: i64,
+    },
+}
+
+/// An answer taken that waits for GitHub: a yes to a merge, an accept or a look, which closes
+/// the wait once GitHub shows it carried out (the merge confirmed, the accept or the looks in
+/// the review).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Taken {
+    /// The answer.
+    #[serde(flatten)]
+    pub answer: Answer,
+    /// Who answered.
+    #[serde(flatten)]
+    pub who: Who,
+    /// Where.
+    #[serde(rename = "where")]
+    pub place: Where,
+    /// When, in milliseconds since the epoch.
+    pub at: i64,
+}
+
+/// Who asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub enum Asker {
+    /// An agent session, through its tool.
+    Session {
+        /// The session.
+        session: SessionKey,
+        /// The place in the session of the signal that asked.
+        n: u64,
+    },
+    /// A work the host proves: a pull request.
+    Work {
+        /// The work.
+        work: WorkAsk,
+    },
+}
+
+/// The work a wait asks about, as it stood when it asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WorkAsk {
+    /// The work's id on the host.
+    pub work: String,
+    /// Its GitHub repository, `owner/name`.
+    pub repository: String,
+    /// Its branch.
+    pub branch: String,
+    /// Its pull request.
+    pub pull: u64,
+    /// The pull request's title.
+    pub title: String,
+    /// The head the ask is about: a merge merges exactly this commit.
+    pub head: String,
+    /// The work's page on the host.
+    pub path: String,
 }
 
 /// One wait.
@@ -188,10 +258,9 @@ pub enum Closed {
 pub struct Wait {
     /// Its id in the person's space.
     pub id: u64,
-    /// The session that waits.
-    pub session: SessionKey,
-    /// The place in the session of the signal that opened it.
-    pub n: u64,
+    /// Who asks: a session, or a work, its fields beside the wait's own.
+    #[serde(flatten)]
+    pub from: Asker,
     /// What it is for.
     pub kind: WaitKind,
     /// The ask, as the agent's tool put it.
@@ -203,6 +272,12 @@ pub struct Wait {
     pub since: i64,
     /// How it is answered.
     pub closes: Closes,
+    /// The answer taken while it waits for GitHub to carry it out; it stays open until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<Taken>,
+    /// Why GitHub last refused to carry out an answer, in plain words; the wait stays open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
     /// How it closed; none while it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
@@ -215,6 +290,8 @@ pub struct Wait {
 pub enum Refused {
     /// The wait closed before: the first answer won.
     Closed,
+    /// The wait was answered first and waits for GitHub to carry the answer out.
+    Taken,
     /// The wait changed since the version the answer names.
     Stale,
     /// The answer does not fit how the wait is answered.
@@ -222,7 +299,7 @@ pub enum Refused {
 }
 
 impl Wait {
-    /// A wait opened now, at version 1.
+    /// A wait a session's signal `n` opened, at version 1.
     pub fn open(
         id: u64,
         session: SessionKey,
@@ -234,21 +311,74 @@ impl Wait {
     ) -> Wait {
         Wait {
             id,
-            session,
-            n,
+            from: Asker::Session { session, n },
             kind,
             ask,
             last_message,
             since,
             closes: kind.closes(),
+            taken: None,
+            refused: None,
             closed: None,
             version: 1,
+        }
+    }
+
+    /// A wait `work` opened, at version 1.
+    pub fn of_work(id: u64, work: WorkAsk, kind: WaitKind, ask: Question, since: i64) -> Wait {
+        Wait {
+            id,
+            from: Asker::Work { work },
+            kind,
+            ask,
+            last_message: None,
+            since,
+            closes: kind.closes(),
+            taken: None,
+            refused: None,
+            closed: None,
+            version: 1,
+        }
+    }
+
+    /// The session that waits, when a session asked.
+    pub fn session(&self) -> Option<&SessionKey> {
+        match &self.from {
+            Asker::Session { session, .. } => Some(session),
+            Asker::Work { .. } => None,
+        }
+    }
+
+    /// The place in its session of the signal that opened it, when a session asked.
+    pub fn n(&self) -> Option<u64> {
+        match &self.from {
+            Asker::Session { n, .. } => Some(*n),
+            Asker::Work { .. } => None,
+        }
+    }
+
+    /// The work that asks, when a work asked.
+    pub fn work(&self) -> Option<&WorkAsk> {
+        match &self.from {
+            Asker::Work { work } => Some(work),
+            Asker::Session { .. } => None,
         }
     }
 
     /// Whether it still waits.
     pub fn is_open(&self) -> bool {
         self.closed.is_none()
+    }
+
+    /// Whether `answer` waits for GitHub before it closes the wait: a yes to a work's merge,
+    /// accept or look, which the host carries out and GitHub then shows.
+    pub fn waits_for_github(&self, answer: &Answer) -> bool {
+        self.work().is_some()
+            && *answer == Answer::Yes
+            && matches!(
+                self.kind,
+                WaitKind::Merge | WaitKind::Accept | WaitKind::Look
+            )
     }
 
     /// Whether `answer` is one this wait takes.
@@ -264,7 +394,9 @@ impl Wait {
         }
     }
 
-    /// Takes `answer` for the wait at `version`: the first answer wins and closes it.
+    /// Takes `answer` for the wait at `version`: the first answer wins. It closes the wait,
+    /// unless it waits for GitHub (`waits_for_github`): then it is taken, and the wait closes
+    /// once GitHub shows it carried out (`confirm`), or opens again if GitHub refuses (`refuse`).
     pub fn answer(
         &mut self,
         answer: Answer,
@@ -276,20 +408,75 @@ impl Wait {
         if !self.is_open() {
             return Err(Refused::Closed);
         }
+        if self.taken.is_some() {
+            return Err(Refused::Taken);
+        }
         if version != self.version {
             return Err(Refused::Stale);
         }
         if !self.fits(&answer) {
             return Err(Refused::Unfit);
         }
-        self.closed = Some(Closed::Answered {
-            answer,
-            who,
-            place,
-            at,
-        });
+        if self.waits_for_github(&answer) {
+            self.taken = Some(Taken {
+                answer,
+                who,
+                place,
+                at,
+            });
+            self.refused = None;
+        } else {
+            self.closed = Some(Closed::Answered {
+                answer,
+                who,
+                place,
+                at,
+            });
+        }
         self.version += 1;
         Ok(())
+    }
+
+    /// GitHub refused to carry out the answer taken, for `why` in plain words: the wait waits
+    /// for the person again, saying why. Whether it changed.
+    pub fn refuse(&mut self, why: &str) -> bool {
+        if !self.is_open() || (self.taken.is_none() && self.refused.as_deref() == Some(why)) {
+            return false;
+        }
+        self.taken = None;
+        self.refused = Some(why.to_owned());
+        self.version += 1;
+        true
+    }
+
+    /// What the work asked no longer needs anyone. When the answer taken was `carried` out it
+    /// closes as answered then; otherwise it settled without one, also when an answer taken was
+    /// never carried out (the work moved on first). Whether it changed.
+    pub fn settle(&mut self, carried: bool, at: i64) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        self.closed = Some(match self.taken.take().filter(|_| carried) {
+            Some(Taken {
+                answer,
+                who,
+                place,
+                at,
+            }) => Closed::Answered {
+                answer,
+                who,
+                place,
+                at,
+            },
+            None => Closed::Settled { at },
+        });
+        self.version += 1;
+        true
+    }
+
+    /// Whether a person or full send answered it, as against it settling or moving on.
+    pub fn was_answered(&self) -> bool {
+        matches!(self.closed, Some(Closed::Answered { .. }))
     }
 
     /// Closes the wait as answered in the tool, as its hooks saw: only an ask the tool itself
@@ -328,8 +515,12 @@ impl Wait {
     /// The answer full send gives this wait by itself, with the rule that chose it: a
     /// permission is allowed, a question takes the recommended option, and a merge, a weaker
     /// proof, pictures or a request for full send are approved. None for what only the person
-    /// can do: a question with no recommended option, or something by hand.
+    /// can do: a question with no recommended option, something by hand, or an answer GitHub
+    /// refused, which full send would only send again.
     pub fn by_full_send(&self) -> Option<(Answer, Rule)> {
+        if self.refused.is_some() || self.taken.is_some() {
+            return None;
+        }
         match self.kind {
             WaitKind::Permission => Some((Answer::Yes, Rule::Allow)),
             WaitKind::Question => {

@@ -1,9 +1,9 @@
-//! Waits: what an ask opens, how the first answer closes it, what full send answers by itself,
+//! Waits: what an ask or a work opens, how the first answer closes it, what full send answers by itself,
 //! and the inbox they make.
 
 use fearlezz_track::{
     Agent, Answer, Ask, Choice, Closed, Closes, Inbox, Kind, Question, Refused, Rule, SessionKey,
-    Signal, Source, Wait, WaitKind, Where, Who,
+    Signal, Source, Wait, WaitKind, Where, Who, WorkAsk,
 };
 use serde_json::json;
 
@@ -346,4 +346,104 @@ fn a_wait_reads_flat_with_how_it_closed() {
     assert_eq!(shown["closes"], "yes_no");
     let back: Wait = serde_json::from_value(shown).unwrap();
     assert_eq!(back, w);
+}
+
+fn work_wait(kind: WaitKind) -> Wait {
+    let work = WorkAsk {
+        work: "w1".to_owned(),
+        repository: "owner/repo".to_owned(),
+        branch: "feat/x".to_owned(),
+        pull: 7,
+        title: "feat: x".to_owned(),
+        head: "abc".to_owned(),
+        path: "/owner/repo/pull/7".to_owned(),
+    };
+    let ask = Question {
+        words: "Merge pull request #7".to_owned(),
+        ..Question::default()
+    };
+    Wait::of_work(4, work, kind, ask, T)
+}
+
+#[test]
+fn a_yes_to_a_merge_waits_for_github_and_closes_once_it_is_carried_out() {
+    let mut w = work_wait(WaitKind::Merge);
+    assert_eq!(w.session(), None, "a work asks, not a session");
+    w.answer(Answer::Yes, Who::Person, Where::Host, 1, T + 1)
+        .unwrap();
+    assert!(w.is_open(), "it stays open until GitHub merged");
+    assert!(w.taken.is_some(), "the answer is taken");
+    assert_eq!(
+        w.answer(Answer::No, Who::Person, Where::Host, 2, T + 2),
+        Err(Refused::Taken),
+        "the first answer wins while it waits for GitHub"
+    );
+    assert!(w.settle(true, T + 3), "GitHub merged it");
+    assert_eq!(
+        w.closed,
+        Some(Closed::Answered {
+            answer: Answer::Yes,
+            who: Who::Person,
+            place: Where::Host,
+            at: T + 1
+        }),
+        "closed as the person answered it"
+    );
+    assert!(w.was_answered());
+}
+
+#[test]
+fn a_refusal_opens_the_wait_again_with_why_and_full_send_leaves_it_to_the_person() {
+    let mut w = work_wait(WaitKind::Merge);
+    let (answer, rule) = w.by_full_send().unwrap();
+    assert_eq!((answer.clone(), rule), (Answer::Yes, Rule::Approve));
+    w.answer(answer, Who::FullSend { rule }, Where::Host, 1, T + 1)
+        .unwrap();
+    assert!(w.refuse("GitHub refused the merge: it is not mergeable"));
+    assert!(
+        w.is_open() && w.taken.is_none(),
+        "it waits for the person again"
+    );
+    assert_eq!(
+        w.refused.as_deref(),
+        Some("GitHub refused the merge: it is not mergeable")
+    );
+    assert!(
+        !w.refuse("GitHub refused the merge: it is not mergeable"),
+        "the same refusal changes nothing"
+    );
+    assert_eq!(w.by_full_send(), None, "full send would only send it again");
+    let version = w.version;
+    w.answer(Answer::No, Who::Person, Where::Host, version, T + 4)
+        .unwrap();
+    assert!(!w.is_open(), "a no closes it at once");
+}
+
+#[test]
+fn a_work_wait_that_no_longer_asks_settles_and_something_by_hand_closes_on_yes() {
+    let mut look = work_wait(WaitKind::Look);
+    assert!(look.settle(false, T + 1));
+    assert_eq!(look.closed, Some(Closed::Settled { at: T + 1 }));
+    assert!(!look.was_answered());
+    let mut merge = work_wait(WaitKind::Merge);
+    merge
+        .answer(Answer::Yes, Who::Person, Where::Host, 1, T + 1)
+        .unwrap();
+    assert!(
+        merge.settle(false, T + 2),
+        "the work moved on before GitHub merged"
+    );
+    assert_eq!(
+        merge.closed,
+        Some(Closed::Settled { at: T + 2 }),
+        "a yes never carried out is no answer"
+    );
+    let mut stuck = work_wait(WaitKind::ByHand);
+    stuck
+        .answer(Answer::Yes, Who::Person, Where::Host, 1, T + 1)
+        .unwrap();
+    assert!(!stuck.is_open(), "done closes it");
+    let shown = serde_json::to_value(work_wait(WaitKind::Accept)).unwrap();
+    assert_eq!(shown["by"], "work", "{shown:#}");
+    assert_eq!(shown["work"]["head"], "abc", "{shown:#}");
 }

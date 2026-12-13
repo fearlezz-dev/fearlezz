@@ -37,7 +37,7 @@ use worker::{
 
 use crate::access::{self, Asking, GITHUB_SECONDS, Viewer};
 use crate::work::Derive;
-use crate::{Config, outbox, reconcile, repository, session, share, work};
+use crate::{Config, asks, outbox, reconcile, repository, session, share, work};
 
 /// Who a page's live connection is held for, which says how long it stays open: the viewer as
 /// the socket keeps it, with no token, so a session that ends ends its pages.
@@ -339,16 +339,70 @@ impl WorkRoom {
         }
         // Stored even when sending failed, so a failed send never makes the work observed again.
         let owed = outbox::send(&self.env, work).await;
+        // What the work asks of people now, after what GitHub said and confirmed; what a space
+        // could not take is handed out again on the next alarm, as the sweep sets one.
+        let acted = match self.ask(work).await {
+            Ok(acted) => acted,
+            Err(error) => {
+                worker::console_error!("what work {work} asks was not handed out: {error}");
+                false
+            }
+        };
         let due = if observing {
             reconcile::schedule(&db, work, hinted, observed).await?
         } else {
             due
         };
         let owed = owed?;
+        // What full send carried out moves the review, or owes GitHub a merge: at once again.
+        let owed = if acted {
+            Some(crate::now() as f64)
+        } else {
+            owed
+        };
         Ok(match (due, owed) {
             (Some(due), Some(owed)) => Some(due.min(owed)),
             (due, owed) => due.or(owed),
         })
+    }
+
+    /// Hands out what work `work` asks of people (`asks::fan_out`) and carries out what full
+    /// send took, one write at a time while no other write to the work runs, then runs the
+    /// failed proof jobs an accept runs again. Whether it carried out anything.
+    async fn ask(&self, work: &str) -> Result<bool> {
+        let config = Config::from(&self.env)?;
+        let acted = asks::fan_out(&self.env, &config, work).await?;
+        if acted.writes.is_empty() && acted.reruns.is_empty() {
+            return Ok(false);
+        }
+        let (pages, env) = (Pages::of(&self.state, &self.env), self.env.clone());
+        let (writes, owned) = (acted.writes, work.to_owned());
+        let done = self
+            .state
+            .block_concurrency_while(async move {
+                let applied = async {
+                    for write in writes {
+                        work::apply(&env, &pages, &owned, write).await?;
+                    }
+                    Ok::<_, worker::Error>(())
+                };
+                Ok(applied.await.map_err(|e| e.to_string()))
+            })
+            .await?;
+        if let Err(error) = done {
+            // What full send took waits for its person again, saying why.
+            let why = format!("full send could not carry it out: {error}");
+            for (user, wait) in &acted.taken {
+                asks::reopen(&self.env, *user, *wait, &why).await;
+            }
+            return Err(worker::Error::RustError(error));
+        }
+        for run in &acted.reruns {
+            if let Err(refusal) = crate::say::rerun_or_say(&config, run).await {
+                worker::console_error!("full send's accept: {}", refusal.message);
+            }
+        }
+        Ok(true)
     }
 
     /// Asks GitHub where work `work` stands and runs what it found as writes, one at a time

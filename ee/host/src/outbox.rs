@@ -1,5 +1,6 @@
 //! What the host tells GitHub, kept as a desired state beside what GitHub confirmed: the review
-//! of a work's head as its pull request's check run, `Fearlezz review`, and as its one comment.
+//! of a work's head as its pull request's check run, `Fearlezz review`, and as its one comment;
+//! and the merge of its pull request a person asked for (`merge`).
 //!
 //! Deriving a review (`review::refresh`) stores what it asks GitHub to show (`desire`), each
 //! record with the hash of its body; nothing waits for GitHub there. A record is owed while its
@@ -17,6 +18,12 @@
 //! one completed): its generation counts up. Once the pull request is closed only its head's
 //! check run is still updated, and the review asks for no other comment; one it asked for before
 //! is still sent.
+//!
+//! A merge is a squash merge of exactly the head it was asked for (GitHub refuses it once the
+//! head moved), whose commit is the pull request's title. It is owed until GitHub says it
+//! merged; one GitHub refuses (not mergeable, the head moved, the app may not) is blocked with
+//! GitHub's reason in plain words, which the person's wait says (`asks.rs`). One whose review no
+//! longer passes when it is due is withdrawn, never sent.
 //!
 //! Every query of the outbox is here, so the store under it can move.
 
@@ -40,6 +47,7 @@ const LONGEST_WAIT: f64 = 3600.0;
 enum Kind {
     CheckRun,
     Comment,
+    Merge,
 }
 
 impl Kind {
@@ -47,6 +55,7 @@ impl Kind {
         match self {
             Kind::CheckRun => "check_run",
             Kind::Comment => "comment",
+            Kind::Merge => "merge",
         }
     }
 }
@@ -185,6 +194,56 @@ pub(crate) async fn desire(
     Ok(statements)
 }
 
+/// The statement that owes GitHub the squash merge of the pull request of `of` at `head`, its
+/// commit titled as GitHub titles one: the pull request's `title` and its number. Owed at once,
+/// also when an earlier merge was refused.
+pub(crate) async fn merge(of: &Of<'_>, head: &str, title: &str) -> worker::Result<Statement> {
+    let desired = json!({
+        "merge_method": "squash",
+        "sha": head,
+        "commit_title": format!("{title} (#{})", of.pull),
+    })
+    .to_string();
+    let hash = hash(&[head, &desired]).await?;
+    Ok(upsert(of, Kind::Merge, head, 0, true, &desired, &hash))
+}
+
+/// A merge the pull request of work `work` owes or owed GitHub at its head, as it stands.
+pub(crate) struct Merge {
+    pub head: String,
+    /// GitHub merged it.
+    pub merged: bool,
+    /// Why GitHub would not merge it, in plain words.
+    pub refused: Option<String>,
+}
+
+/// The merge the pull request `pull` of `repo` owes or owed GitHub, if one was asked for.
+pub(crate) async fn merge_of(
+    db: &D1Database,
+    repo: &str,
+    pull: u64,
+) -> worker::Result<Option<Merge>> {
+    #[derive(Deserialize)]
+    struct Found {
+        head: Option<String>,
+        merged: f64,
+        blocked: Option<String>,
+    }
+    let found: Option<Found> = db
+        .prepare(
+            "SELECT head, COALESCE(sent_hash = desired_hash, 0) AS merged, blocked FROM outbox \
+             WHERE repo = ?1 AND pull = ?2 AND kind = 'merge'",
+        )
+        .bind(&[repo.into(), (pull as f64).into()])?
+        .first(None)
+        .await?;
+    Ok(found.map(|f| Merge {
+        head: f.head.unwrap_or_default(),
+        merged: f.merged != 0.0,
+        refused: f.blocked,
+    }))
+}
+
 /// The SHA-256 of `parts`, each on a line of its own.
 async fn hash(parts: &[&str]) -> worker::Result<String> {
     crypto::sha256_hex(parts.join("\n").as_bytes()).await
@@ -270,6 +329,7 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
     if due.is_empty() {
         return Ok(next);
     }
+    let due = withdrawn(&db, work, due).await?;
     let config = Config::from(env)?;
     let token = match github::installation_token(&config, &repository).await {
         Ok(Some(token)) => Some(token),
@@ -290,6 +350,7 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
         let sent = match kind(row) {
             Some(Kind::CheckRun) => send_check_run(&config, token, &repository, work, row).await,
             Some(Kind::Comment) => send_comment(&config, token, &repository, row).await,
+            Some(Kind::Merge) => send_merge(&config, token, &repository, row).await,
             None => continue,
         };
         match sent {
@@ -324,7 +385,11 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
                 } else {
                     Access::Given
                 };
-                block(&db, row, by, &refused.error.to_string()).await?;
+                let why = match kind(row) {
+                    Some(Kind::Merge) => merge_refused(&refused),
+                    Some(Kind::CheckRun | Kind::Comment) | None => refused.error.to_string(),
+                };
+                block(&db, row, by, &why).await?;
             }
         }
     }
@@ -342,8 +407,85 @@ fn kind(row: &Row) -> Option<Kind> {
     match row.kind.as_str() {
         "check_run" => Some(Kind::CheckRun),
         "comment" => Some(Kind::Comment),
+        "merge" => Some(Kind::Merge),
         _ => None,
     }
+}
+
+/// Why GitHub would not merge a pull request, in plain words: its own message when it gave
+/// one, else what its answer means.
+fn merge_refused(refused: &github::Unwritten) -> String {
+    let meant = match refused.status {
+        Some(403 | 404) => {
+            "the Fearlezz app may not merge in this repository; it needs Contents and Pull requests write"
+        }
+        Some(405) => "the pull request cannot be merged now",
+        Some(409) => "its head moved since it was proven",
+        _ => "GitHub refused the merge",
+    };
+    let why = refused.said().unwrap_or(meant);
+    format!("GitHub would not merge it: {why}")
+}
+
+/// Whether the merge `row` owes is still wanted: the review of the work's head, the head it is
+/// of, still passes. GitHub alone judges whether it merges.
+async fn still_merges(db: &D1Database, work: &str, row: &Row) -> worker::Result<bool> {
+    #[derive(Deserialize)]
+    struct Found {
+        head: Option<String>,
+        review: Option<String>,
+    }
+    let found: Option<Found> = db
+        .prepare("SELECT head, review FROM works WHERE id = ?1")
+        .bind(&[work.into()])?
+        .first(None)
+        .await?;
+    let Some(Found {
+        head: Some(head),
+        review: Some(review),
+    }) = found
+    else {
+        return Ok(false);
+    };
+    let review: Review = serde_json::from_str(&review)?;
+    Ok(row.head.as_deref() == Some(head.as_str())
+        && review.head == head
+        && review.state == State::Approved)
+}
+
+/// The records of `due` still to send: a merge whose review no longer passes is taken back,
+/// since the yes it was given no longer stands, and a person is asked again once it passes.
+async fn withdrawn(db: &D1Database, work: &str, due: Vec<Row>) -> worker::Result<Vec<Row>> {
+    let mut kept = Vec::with_capacity(due.len());
+    for row in due {
+        if kind(&row) != Some(Kind::Merge) || still_merges(db, work, &row).await? {
+            kept.push(row);
+            continue;
+        }
+        let mut binds = key(&row).to_vec();
+        binds.push(row.desired_hash.as_str().into());
+        db.prepare(format!(
+            "DELETE FROM outbox {WHERE_KEY} AND desired_hash = ?6"
+        ))
+        .bind(&binds)?
+        .run()
+        .await?;
+    }
+    Ok(kept)
+}
+
+/// Merges the pull request as `row` desires. GitHub holds no record of a merge, so its id is
+/// none.
+async fn send_merge(
+    config: &Config,
+    token: &str,
+    repository: &str,
+    row: &Row,
+) -> Result<u64, Unsent> {
+    let body: Value = serde_json::from_str(&row.desired)
+        .map_err(|e| Unsent::Failed(worker::Error::from(e).into()))?;
+    github::merge(token, config, repository, row.pull, &body).await?;
+    Ok(0)
 }
 
 /// Why a record did not reach GitHub.

@@ -110,6 +110,8 @@ pub(crate) enum Action<'a> {
     Resolve,
     Share,
     Accept,
+    /// Merge a pull request the host proved.
+    Merge,
     LocalRun,
     /// Ask GitHub again where a work stands, now.
     CheckAgain,
@@ -129,6 +131,7 @@ impl Action<'_> {
             | Action::Note
             | Action::Resolve
             | Action::Share
+            | Action::Merge
             | Action::LocalRun
             | Action::CheckAgain
             | Action::SendOwed
@@ -145,6 +148,7 @@ impl Action<'_> {
             Action::Resolve => "resolve notes",
             Action::Share => "share a work",
             Action::Accept => "accept a weakened proof",
+            Action::Merge => "merge a pull request",
             Action::LocalRun => "send local runs",
             Action::CheckAgain => "check a work again",
             Action::SendOwed => "send what GitHub is owed",

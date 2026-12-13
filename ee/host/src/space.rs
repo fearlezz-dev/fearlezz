@@ -19,6 +19,11 @@
 //! activity first, and for a session whose repository and branch the host holds a work of, the
 //! work's page when the person may read that repository. The space pushes a session to the
 //! open boards as its signals arrive, and its alarm pushes one that went quiet without a word.
+//!
+//! A work the host proves asks the person too (`asks.rs`): its room hands the space what the work
+//! asks now, and the space keeps it as waits beside the sessions' own (`/asks`). Where a session
+//! works is kept in D1 as well (`places`), the one thing the host reads of a space from outside
+//! it: whose space a work's asks go to.
 
 mod store;
 
@@ -39,7 +44,8 @@ use worker::{
 };
 
 use crate::access::{self, Action, Person, Via, Viewer};
-use crate::{Answer, Config, Refusal, cli, pages, session, work};
+use crate::{Answer, Config, Refusal, asks, cli, pages, session, work};
+pub(crate) use store::{Ask, Asks, Settled};
 use store::{NewEffort, NotLinked, NotTaken, Store};
 
 /// The most signals one batch may carry; the companion sends more in several.
@@ -112,6 +118,11 @@ pub(crate) async fn signals(mut req: Request, env: &Env, config: &Config) -> Ans
             answer.text().await?
         ))
         .into());
+    }
+    // Where the sessions work, so a work there asks this person; a host that missed it only
+    // asks them later, so it never fails the batch.
+    if let Err(error) = asks::worked(env, id, &person.login, &batch).await {
+        worker::console_error!("where the sessions work was not kept: {error}");
     }
     Ok(Response::from_json(
         &answer.json::<fearlezz_track::Accepted>().await?,
@@ -278,11 +289,18 @@ pub(crate) async fn say(mut req: Request, env: &Env, config: &Config, path: &str
         ));
     }
     let body = String::from_utf8(body).map_err(|e| Refusal::new(400, format!("send JSON: {e}")))?;
-    forward(env, config, &person, Method::Post, path, Some(body)).await
+    if let Some(id) = path.strip_prefix("/answer?id=") {
+        return asks::answer(env, config, &person, id, body).await;
+    }
+    let answer = forward(env, config, &person, Method::Post, path, Some(body)).await?;
+    if path == "/full-send" {
+        asks::marked(env, config, &person).await;
+    }
+    Ok(answer)
 }
 
 /// Hands `person`'s call to their space and answers what it answers: its status and its JSON.
-async fn forward(
+pub(crate) async fn forward(
     env: &Env,
     config: &Config,
     person: &Person,
@@ -396,6 +414,23 @@ async fn signed_in(req: &Request, env: &Env) -> Result<Person, Refusal> {
     session::read(req, env)
         .await?
         .ok_or_else(|| Refusal::new(401, SIGN_IN))
+}
+
+/// Calls the space of the person with GitHub user id `id` at `path`, with `body` as JSON when
+/// there is one: only the worker and a work's room call a space.
+pub(crate) async fn call(
+    env: &Env,
+    id: u64,
+    method: Method,
+    path: &str,
+    body: Option<String>,
+) -> Result<Response> {
+    let mut init = RequestInit::new();
+    init.with_method(method);
+    if let Some(body) = body {
+        init.with_body(Some(body.into()));
+    }
+    fetch(env, id, &format!("https://space{path}"), &init).await
 }
 
 async fn fetch(env: &Env, id: u64, url: &str, init: &RequestInit) -> Result<Response> {
@@ -584,6 +619,12 @@ fn closed_by(wait: &Wait) -> String {
             };
             format!("the wait was answered first, by {who} {place}")
         }
+        Some(Closed::Settled { .. }) => {
+            "the wait closed first: the work no longer asks it".to_owned()
+        }
+        None if wait.taken.is_some() => {
+            "the wait was answered first, and waits for GitHub to carry it out".to_owned()
+        }
         Some(Closed::MovedOn { .. }) => {
             "the wait closed first: the session moved on in its tool".to_owned()
         }
@@ -614,7 +655,8 @@ enum Held {
 }
 
 /// What the space tells companions of `waits` that closed: the answers given on the host to
-/// asks a session's tool put to the person, which a hook may be waiting on.
+/// asks a session's tool put to the person, which a hook may be waiting on. A work's ask has
+/// no session and no hook waits on it.
 fn delivered(waits: &[Wait]) -> Vec<Down> {
     waits
         .iter()
@@ -626,8 +668,8 @@ fn delivered(waits: &[Wait]) -> Vec<Down> {
                 place: Where::Host,
                 ..
             }) => Some(Down::Answered(Delivered {
-                session: w.session.clone(),
-                n: w.n,
+                session: w.session()?.clone(),
+                n: w.n()?,
                 answer: answer.clone(),
                 who: *who,
             })),
@@ -760,7 +802,7 @@ impl SpaceRoom {
         Ok(store
             .attachments()?
             .iter()
-            .any(|a| waits.iter().any(|w| w.session == a.session)))
+            .any(|a| waits.iter().any(|w| w.session() == Some(&a.session))))
     }
 
     /// The efforts' tree at `now`.
@@ -865,18 +907,20 @@ impl SpaceRoom {
                 let efforts = Self::touches_efforts(store, &changed)?;
                 self.tell_waits(store, now, &changed, efforts).await;
                 let mut downs = delivered(&changed);
-                if let Some(marked) = changed.iter().find(|w| {
-                    w.kind == fearlezz_track::WaitKind::FullSend
+                if let Some(session) = changed.iter().find_map(|w| {
+                    (w.kind == fearlezz_track::WaitKind::FullSend
                         && matches!(
                             &w.closed,
                             Some(Closed::Answered {
                                 answer: Reply::Yes,
                                 ..
                             })
-                        )
+                        ))
+                    .then(|| w.session())
+                    .flatten()
                 }) {
                     downs.push(Down::FullSend {
-                        session: marked.session.clone(),
+                        session: session.clone(),
                         on: true,
                     });
                 }
@@ -889,7 +933,7 @@ impl SpaceRoom {
             Err(NotTaken::Missing) => refuse(404, "no such wait"),
             Err(NotTaken::Refused(why, wait)) => {
                 let (status, error) = match why {
-                    Refused::Closed => (409, closed_by(&wait)),
+                    Refused::Closed | Refused::Taken => (409, closed_by(&wait)),
                     Refused::Stale => (
                         409,
                         format!(
@@ -908,6 +952,56 @@ impl SpaceRoom {
                 )
             }
         }
+    }
+
+    /// Where the sessions marked full send work, by repository (lowercased) and branch; a
+    /// session that ended answers nothing any more.
+    fn marked(store: &Store, now: i64) -> Result<Vec<(String, String)>> {
+        let keys = store.full_sends()?;
+        Ok(store
+            .sessions(&keys)?
+            .iter()
+            .filter_map(|signals| Session::derive(signals, now))
+            .filter(|session| session.standing != Standing::Ended)
+            .filter_map(|session| place(&session))
+            .collect())
+    }
+
+    /// `/asks`: settles what a work asks of the person now (`Asks`), answering what changed
+    /// and what full send took (`Settled`), which the work's room carries out. Full send answers
+    /// a work's asks when a session marked so works on its repository and branch.
+    async fn asks(&self, store: &Store, mut req: Request) -> Result<Response> {
+        let asks: Asks = req.json().await?;
+        let now = now_ms();
+        let at = (
+            asks.work.repository.to_lowercase(),
+            asks.work.branch.clone(),
+        );
+        let full_send = Self::marked(store, now)?.contains(&at);
+        let settled = store.asks(asks, full_send, now)?;
+        self.tell_waits(store, now, &settled.changed, false).await;
+        Response::from_json(&settled)
+    }
+
+    /// `/refuse?id=<id>`: GitHub would not carry out the answer taken for wait `id`, for
+    /// `{"why"}` in plain words, so it waits for the person again.
+    async fn refuse_wait(&self, store: &Store, mut req: Request) -> Result<Response> {
+        #[derive(Deserialize)]
+        struct Why {
+            why: String,
+        }
+        let Some(id) = number(&req, "id") else {
+            return refuse(400, "name the wait by its id");
+        };
+        let why: Why = req.json().await?;
+        let Some(wait) = store.refuse(id, why.why)? else {
+            return refuse(404, "no such wait");
+        };
+        let now = now_ms();
+        let changed = std::slice::from_ref(&wait);
+        let efforts = Self::touches_efforts(store, changed)?;
+        self.tell_waits(store, now, changed, efforts).await;
+        Response::from_json(&wait)
     }
 
     /// `/efforts` (POST): makes an effort the person names (`NewEffort`).
@@ -1169,6 +1263,13 @@ impl DurableObject for SpaceRoom {
                     None => refuse(404, "no such effort"),
                 }
             }
+            "/asks" => self.asks(&store, req).await,
+            "/wait" => match number(&req, "id").map(|id| store.wait(id)).transpose()? {
+                Some(Some(wait)) => Response::from_json(&wait),
+                Some(None) | None => refuse(404, "no such wait"),
+            },
+            "/refuse" => self.refuse_wait(&store, req).await,
+            "/marked" => Response::from_json(&Self::marked(&store, now_ms())?),
             "/link" => self.link(&store, req).await,
             "/attach" => self.attach(&store, req).await,
             "/full-send" => self.full_send(&store, req).await,

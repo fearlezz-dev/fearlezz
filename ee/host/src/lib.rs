@@ -17,6 +17,7 @@
 mod access;
 mod admin;
 mod api;
+mod asks;
 mod cache;
 mod cli;
 mod crypto;
