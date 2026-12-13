@@ -180,6 +180,8 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["api", "track", "v1", "attachments"]) => {
             space::say(req, env, config, "/attach").await
         }
+        ("GET", ["api", "track", "v1", "companion"]) => space::companion(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "status"]) => space::say(req, env, config, "/status").await,
         ("POST", ["api", "track", "v1", "full-send"]) => {
             space::say(req, env, config, "/full-send").await
         }

@@ -69,8 +69,13 @@ pub enum Kind {
         #[serde(flatten)]
         answer: Answer,
     },
-    /// The agent's turn ended: the next move is the person's.
-    Stopped,
+    /// The agent's turn ended: the next move is the person's. An older companion sends no
+    /// message.
+    Stopped {
+        /// The agent's last chat message of its turn, as it is: its last word while it is idle.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_message: Option<String>,
+    },
     /// The session ended.
     Ended,
     /// Told: the agent's status, its latest word on what it does.
@@ -107,6 +112,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// A stop with no last message, as a hook that sees none sends it.
+    pub fn stopped() -> Kind {
+        Kind::Stopped { last_message: None }
+    }
+
     /// An ask that says only what it asked, as a hook that sees no more sends it.
     pub fn asked(why: Ask) -> Kind {
         Kind::Asked {
@@ -125,7 +135,7 @@ impl Kind {
             | Kind::Working
             | Kind::Asked { .. }
             | Kind::Answered { .. }
-            | Kind::Stopped
+            | Kind::Stopped { .. }
             | Kind::Ended => Source::Seen,
             Kind::Reported { .. }
             | Kind::Titled { .. }
@@ -144,7 +154,7 @@ impl Kind {
             | Kind::Prompted
             | Kind::Working
             | Kind::Asked { .. }
-            | Kind::Stopped
+            | Kind::Stopped { .. }
             | Kind::Ended => true,
             Kind::Answered { .. }
             | Kind::Reported { .. }
@@ -184,7 +194,7 @@ impl Kind {
             | Kind::Prompted
             | Kind::Working
             | Kind::Answered { .. }
-            | Kind::Stopped
+            | Kind::Stopped { .. }
             | Kind::Ended
             | Kind::Reported { .. }
             | Kind::Titled { .. }

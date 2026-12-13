@@ -224,6 +224,9 @@ fn codex_hooks_become_the_moments_of_a_session() {
     );
 }
 
+/// Only what the track model's allow list names leaves the machine: a permission prompt's
+/// command and the agent's last message of a turn may; a prompt, a tool's input or answer, the
+/// transcript, a path or a credential never.
 #[test]
 fn no_prompt_tool_input_path_or_credential_reaches_the_journal() {
     let m = Machine::new();
@@ -232,7 +235,6 @@ fn no_prompt_tool_input_path_or_credential_reaches_the_journal() {
         "PROMPT_TEXT_SECRET",
         "TOOL_INPUT_SECRET",
         "TOOL_RESPONSE_SECRET",
-        "LAST_MESSAGE_SECRET",
         "secret-transcript",
         "ghs_TOPSECRET",
         "x-access-token",
@@ -252,7 +254,7 @@ fn no_prompt_tool_input_path_or_credential_reaches_the_journal() {
     );
     c(
         "PermissionRequest",
-        json!({ "tool_name": "Bash", "tool_input": { "command": "TOOL_INPUT_SECRET" } }),
+        json!({ "tool_name": "Bash", "tool_input": { "command": "make it" }, "transcript_path": "/tmp/secret-transcript.jsonl" }),
     );
     c(
         "PostToolUse",
@@ -260,11 +262,21 @@ fn no_prompt_tool_input_path_or_credential_reaches_the_journal() {
     );
     c(
         "Stop",
-        json!({ "last_assistant_message": "LAST_MESSAGE_SECRET" }),
+        json!({ "last_assistant_message": "the last word", "transcript_path": "/tmp/secret-transcript.jsonl" }),
     );
 
     let text = m.journal_text();
     assert_eq!(m.journal().len(), 6);
+    assert_eq!(
+        m.journal()[3]["ask"]["words"],
+        "Bash: make it",
+        "a permission prompt's command is what it shows the person"
+    );
+    assert_eq!(
+        m.journal()[5]["last_message"],
+        "the last word",
+        "the turn's last message is its last word"
+    );
     for secret in secrets {
         assert!(!text.contains(secret), "{secret} leaked: {text}");
     }

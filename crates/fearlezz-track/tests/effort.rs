@@ -66,7 +66,7 @@ fn efforts_nest_and_roll_up_the_most_pressing_standing() {
     let sessions = [
         session("top", vec![Kind::Started, Kind::Ended]),
         session("middle", vec![Kind::Working]),
-        session("deep", vec![Kind::Prompted, Kind::Stopped]),
+        session("deep", vec![Kind::Prompted, Kind::stopped()]),
     ];
     let attachments = [
         attach("top", 1, Source::Person),

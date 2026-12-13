@@ -12,6 +12,8 @@ mod access;
 mod admin;
 #[path = "host/browser.rs"]
 mod browser;
+#[path = "host/companion.rs"]
+mod companion;
 #[path = "host/conflicts.rs"]
 mod conflicts;
 #[path = "host/github.rs"]
@@ -722,6 +724,18 @@ fn main() {
         (
             "another_person_reads_and_answers_none_of_it",
             waits::another_person_reads_and_answers_none_of_it,
+        ),
+        (
+            "a_companion_hears_answers_full_send_and_status_requests",
+            companion::a_companion_hears_answers_full_send_and_status_requests,
+        ),
+        (
+            "a_status_request_answers_an_idle_or_ended_session_with_its_last_word",
+            companion::a_status_request_answers_an_idle_or_ended_session_with_its_last_word,
+        ),
+        (
+            "another_persons_companion_hears_none_of_it",
+            companion::another_persons_companion_hears_none_of_it,
         ),
         (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",

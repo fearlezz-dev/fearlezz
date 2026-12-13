@@ -69,6 +69,19 @@ const TOOLS: [Tool; 2] = [
 /// How long an agent tool lets the hook run, in seconds. It takes milliseconds.
 const TIMEOUT: u64 = 5;
 
+/// How long a permission prompt's hook may wait for the person's answer on the host, in
+/// seconds: a day. The tool's own prompt answers it sooner, and ends the hook.
+const ASK_TIMEOUT: u64 = 24 * 60 * 60;
+
+/// How long the tool lets the hook of `event` run.
+fn timeout(event: &str) -> u64 {
+    if event == "PermissionRequest" {
+        ASK_TIMEOUT
+    } else {
+        TIMEOUT
+    }
+}
+
 impl Tool {
     fn command(&self) -> String {
         format!("fearlezz-companion hook {}", self.agent)
@@ -86,13 +99,13 @@ impl Tool {
     fn entries(&self) -> Value {
         let mut hooks = Map::new();
         for event in self.events {
-            hooks.insert((*event).to_owned(), json!([self.group()]));
+            hooks.insert((*event).to_owned(), json!([self.group(event)]));
         }
         json!({ "hooks": hooks })
     }
 
-    fn group(&self) -> Value {
-        json!({ "hooks": [{ "type": "command", "command": self.command(), "timeout": TIMEOUT }] })
+    fn group(&self, event: &str) -> Value {
+        json!({ "hooks": [{ "type": "command", "command": self.command(), "timeout": timeout(event) }] })
     }
 }
 
@@ -112,7 +125,10 @@ pub(crate) fn run(write: bool) -> Result<(), String> {
                 .and_then(|p| merge(tool, p))
             {
                 Ok(0) => println!("{}: {shown} already runs the companion", tool.name),
-                Ok(n) => println!("{}: added {n} hook entries to {shown}", tool.name),
+                Ok(n) => println!(
+                    "{}: added or updated {n} hook entries in {shown}",
+                    tool.name
+                ),
                 Err(e) => {
                     println!("{}: left {shown} alone: {e}", tool.name);
                     failed.push(shown);
@@ -142,8 +158,9 @@ pub(crate) fn run(write: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds the companion's entries to the settings at `path` where they are missing; how many it
-/// added. Every other key and entry stays as it was.
+/// Adds the companion's entries to the settings at `path` where they are missing, and gives an
+/// entry of its own the timeout it needs; how many it added or changed. Every other key and
+/// entry stays as it was.
 fn merge(tool: &Tool, path: &Path) -> Result<usize, String> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err("it is a link, so something else manages it".into());
@@ -168,14 +185,25 @@ fn merge(tool: &Tool, path: &Path) -> Result<usize, String> {
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .ok_or_else(|| format!("its {event} hooks are not a list"))?;
-        let ours = groups.iter().any(|g| {
-            g.get("hooks").and_then(Value::as_array).is_some_and(|hs| {
-                hs.iter()
-                    .any(|h| h.get("command").and_then(Value::as_str) == Some(&command))
-            })
-        });
+        let wanted = json!(timeout(event));
+        let mut ours = false;
+        for hook in groups
+            .iter_mut()
+            .filter_map(|g| g.get_mut("hooks").and_then(Value::as_array_mut))
+            .flatten()
+            .filter(|h| h.get("command").and_then(Value::as_str) == Some(&command))
+        {
+            ours = true;
+            // An entry an older companion wrote gets the timeout this one needs.
+            if hook.get("timeout") != Some(&wanted)
+                && let Some(hook) = hook.as_object_mut()
+            {
+                hook.insert("timeout".to_owned(), wanted.clone());
+                added += 1;
+            }
+        }
         if !ours {
-            groups.push(tool.group());
+            groups.push(tool.group(event));
             added += 1;
         }
     }

@@ -49,14 +49,15 @@ struct Count {
 }
 
 /// Numbers the moment `kind` of `session` and appends it to the journal in `state`, placed by
-/// `place`, unless it repeats a working or asking moment of the last minute; whether it did.
+/// `place`, unless it repeats a working moment of the last minute, or is an ask that says only
+/// what it asked (a notification of a prompt) within a minute of an ask; its `n` when it did.
 pub(crate) fn append(
     state: &Path,
     session: SessionKey,
     kind: Kind,
     parent: Option<SessionKey>,
     place: impl FnOnce() -> Option<Place>,
-) -> io::Result<bool> {
+) -> io::Result<Option<u64>> {
     let counts = state.join(SESSIONS);
     fs::create_dir_all(&counts)?;
     let file = counts.join(count_name(&session)?);
@@ -71,11 +72,29 @@ pub(crate) fn append(
     .map_or_else(|| recovered(state, &session), Ok)?;
     let at = now_ms();
     let this = serde_json::to_value(&kind)?;
-    let repeats = matches!(kind, Kind::Working | Kind::Asked { .. })
-        && count.last.as_ref() == Some(&this)
-        && at - count.at < HEARTBEAT_MS;
+    let last_kind = count
+        .last
+        .as_ref()
+        .and_then(|l| l.get("kind"))
+        .and_then(serde_json::Value::as_str);
+    let repeats = match &kind {
+        Kind::Working => count.last.as_ref() == Some(&this),
+        // A prompt's notification after the ask its hook already told, or the same again.
+        Kind::Asked { ask: None, .. } => last_kind == Some("asked"),
+        Kind::Started
+        | Kind::Prompted
+        | Kind::Asked { .. }
+        | Kind::Answered { .. }
+        | Kind::Stopped { .. }
+        | Kind::Ended
+        | Kind::Reported { .. }
+        | Kind::Titled { .. }
+        | Kind::Attached { .. }
+        | Kind::Linked { .. }
+        | Kind::FullSendRequested { .. } => false,
+    } && at - count.at < HEARTBEAT_MS;
     if repeats {
-        return Ok(false);
+        return Ok(None);
     }
     count.n += 1;
     count.last = Some(this);
@@ -102,7 +121,14 @@ pub(crate) fn append(
         line.insert(0, b'\n');
     }
     journal.write_all(&line)?;
-    Ok(true)
+    Ok(Some(count.n))
+}
+
+/// Runs `f` holding the journal's lock, waited for at most two seconds.
+pub(crate) fn locked<T>(state: &Path, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    fs::create_dir_all(state)?;
+    let _lock = lock(state, LOCK_WAIT)?;
+    f()
 }
 
 /// Whether `journal` is empty or ends with a newline.
@@ -136,7 +162,7 @@ fn recovered(state: &Path, session: &SessionKey) -> io::Result<Count> {
 
 /// The file of a session's count: the agent and its id, with anything but letters, digits,
 /// `-` and `_` escaped, so an id never names another folder.
-fn count_name(session: &SessionKey) -> io::Result<String> {
+pub(crate) fn count_name(session: &SessionKey) -> io::Result<String> {
     let agent = serde_json::to_value(session.agent)?;
     let mut name = format!("{}-", agent.as_str().unwrap_or("other"));
     for byte in session.id.bytes() {
@@ -336,7 +362,7 @@ fn sent(state: &Path, journal: &[u8]) -> usize {
 }
 
 /// Writes `path` whole through a file beside it, so a reader never sees half of it.
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = PathBuf::from(path);
     tmp.as_mut_os_string()
         .push(format!(".{}.tmp", std::process::id()));

@@ -649,7 +649,8 @@ is stored.
   A session whose repository and branch the host holds a work of names that work's page, only
   when the person may read the repository (`access::can`, GitHub's word kept 5 minutes).
 - **Waits.** An ask (`asked`, with the tool's question, its options and the recommended one, and
-  the agent's last chat message, all optional so an older companion's ask still opens one) or a
+  the agent's last chat message (a stop carries the turn's last message too, the session's last
+  word), all optional so an older companion's ask still opens one) or a
   request for full send opens a `fearlezz_track::Wait`, kept in the space's `waits` table. It
   closes once: by the person's answer on the host, by an answer the tool saw (`answered`, only for a question or a permission and only an
   answer that fits it; what the tool saw wins over full send), by the
@@ -672,6 +673,13 @@ is stored.
   every session it ever had; the inbox shows the 500 oldest open waits.
 - **Migrations.** The space counts the migrations it ran in `migrations`, each in the
   transaction that records it; the first is the tables made before they were counted.
+- **The way back.** The companion holds one socket to the person's space
+  (`/api/track/v1/companion`, opened with their CLI token and kept only while it holds), down
+  which the space tells `fearlezz_track::Down`: first what holds now (the sessions marked full
+  send, the answers given on the host in the last day to asks a tool put, the open status
+  requests), then each answer given on the host or by full send to a question or permission,
+  each full send mark or its end, and each status request. A request for a session's status
+  stays open (`status_asks`) until the session reports.
 - **Live.** `/live/board` hands the page's WebSocket to the person's space, which sends the
   board with the inbox, then each session a batch changed, each wait that opened or closed, the
   efforts' tree when an effort, a link, an attachment or a wait changed, and on an alarm each
@@ -693,6 +701,8 @@ Track protocol, version 1. The companion names itself in `User-Agent` as
 | `GET /api/track/v1/efforts/<id>` | `Detail`: the effort's row, its links either way and what happened to it, newest first. `404` for one the space lacks. |
 | `POST /api/track/v1/efforts/<id>/links` | `{"link", "to"}` from the app's page: the link (`Link`). `400` to itself, `404` for an effort the space lacks, `409` for a part of that would loop. |
 | `POST /api/track/v1/attachments` | `{"session": {"agent", "id"}, "effort"}` from the app's page: attaches a session as the person says (`Attachment`). |
+| `GET /api/track/v1/companion` | The companion's WebSocket, with a CLI token: first `{"kind": "now", "full_send": [SessionKey], "answers": [Delivered], "status": [StatusAsk]}`, then `{"kind": "answered", "session", "n", "answer", …, "who", "rule"?}`, `{"kind": "full_send", "session", "on"}` and `{"kind": "status_asked", "session", "at"}` (`fearlezz_track::Down`; a kind a companion does not know it passes over). Closed with `1008` once the token no longer holds. `401` without a token that holds, a browser session included; `426` without upgrading. |
+| `POST /api/track/v1/status` | `{"session": {"agent", "id"}}` from the app's page: `StatusAnswer`, `{"status": "delivered"}` once a working session's companion is told (its agent reports after its current step), `{"status": "idle", "last_word"?}` for one that is not at work, `{"status": "ended", "last_word"?}`, or `{"status": "reported", "words", "at"}` when it reported since it last moved on. `404` for a session the space lacks. |
 | `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions", "inbox"}`, then `{"kind": "sessions", "now", "sessions"}` with each session that changed, `{"kind": "waits", "now", "waits"}` with each wait that opened or closed, and `{"kind": "efforts", "tree"}`. Without upgrading, the board as JSON. |
 
 `/board` is the page (`ee/app/src/BoardPage.tsx`), linked from the home page's bar for a signed

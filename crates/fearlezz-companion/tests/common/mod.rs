@@ -153,14 +153,26 @@ impl Request {
     }
 }
 
+type Socket = tungstenite::WebSocket<std::net::TcpStream>;
+
 /// A proof host on a local port that answers each request with the next status of its plan
 /// (200 once the plan is spent), rejects with 422 a batch holding a signal of a session it was
-/// told to reject, and keeps what it received.
+/// told to reject, and keeps what it received. It takes the companion's socket, greets it with
+/// `greeting` (what holds now) and sends it what a test pushes; or, told to, answers the socket
+/// as an older host would.
 pub(crate) struct Host {
     pub(crate) url: String,
     pub(crate) received: Arc<Mutex<Vec<Request>>>,
     pub(crate) plan: Arc<Mutex<Vec<u16>>>,
     pub(crate) rejected: Arc<Mutex<Option<String>>>,
+    sockets: Arc<Mutex<Vec<Socket>>>,
+    greeting: Arc<Mutex<Value>>,
+    no_socket: Arc<Mutex<Option<u16>>>,
+}
+
+/// What a space greets a socket with when nothing holds.
+pub(crate) fn nothing_holds() -> Value {
+    json!({ "kind": "now", "full_send": [], "answers": [], "status": [] })
 }
 
 impl Host {
@@ -170,10 +182,18 @@ impl Host {
         let received = Arc::new(Mutex::new(Vec::new()));
         let plan: Arc<Mutex<Vec<u16>>> = Arc::new(Mutex::new(Vec::new()));
         let rejected: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let sockets: Arc<Mutex<Vec<Socket>>> = Arc::default();
+        let greeting = Arc::new(Mutex::new(nothing_holds()));
+        let no_socket: Arc<Mutex<Option<u16>>> = Arc::default();
         let (r, p, x) = (
             Arc::clone(&received),
             Arc::clone(&plan),
             Arc::clone(&rejected),
+        );
+        let (so, g, ns) = (
+            Arc::clone(&sockets),
+            Arc::clone(&greeting),
+            Arc::clone(&no_socket),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -201,6 +221,43 @@ impl Host {
                     .iter()
                     .find(|(n, _)| n.eq_ignore_ascii_case("content-length"))
                     .map_or(0, |(_, v)| v.parse().unwrap());
+                let upgrade = headers.iter().any(|(n, v)| {
+                    n.eq_ignore_ascii_case("upgrade") && v.eq_ignore_ascii_case("websocket")
+                });
+                if upgrade {
+                    let key = headers
+                        .iter()
+                        .find(|(n, _)| n.eq_ignore_ascii_case("sec-websocket-key"))
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_default();
+                    r.lock().unwrap().push(Request {
+                        method,
+                        path,
+                        headers,
+                        body: Vec::new(),
+                    });
+                    if let Some(status) = *ns.lock().unwrap() {
+                        drop(write!(
+                            stream,
+                            "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        ));
+                        continue;
+                    }
+                    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+                    drop(write!(
+                        stream,
+                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ));
+                    let mut socket = tungstenite::WebSocket::from_raw_socket(
+                        stream,
+                        tungstenite::protocol::Role::Server,
+                        None,
+                    );
+                    let hello = g.lock().unwrap().to_string();
+                    drop(socket.send(tungstenite::Message::text(hello)));
+                    so.lock().unwrap().push(socket);
+                    continue;
+                }
                 let mut body = vec![0; len];
                 reader.read_exact(&mut body).unwrap();
                 let request = Request {
@@ -243,7 +300,50 @@ impl Host {
             received,
             plan,
             rejected,
+            sockets,
+            greeting,
+            no_socket,
         }
+    }
+
+    /// What the host greets each new socket with.
+    pub(crate) fn greet(&self, now: Value) {
+        *self.greeting.lock().unwrap() = now;
+    }
+
+    /// Answers the companion's socket with `status`, as a host from before the socket does.
+    pub(crate) fn refuse_sockets(&self, status: u16) {
+        *self.no_socket.lock().unwrap() = Some(status);
+    }
+
+    /// Sends `message` down every open socket; how many took it.
+    pub(crate) fn push(&self, message: &Value) -> usize {
+        let mut sockets = self.sockets.lock().unwrap();
+        sockets.retain_mut(|s| {
+            s.send(tungstenite::Message::text(message.to_string()))
+                .is_ok()
+        });
+        sockets.len()
+    }
+
+    /// Waits until a socket is open, up to `secs` seconds.
+    pub(crate) fn wait_for_socket(&self, secs: u64) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        while std::time::Instant::now() < end {
+            if !self.sockets.lock().unwrap().is_empty() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// The requests that opened a socket.
+    pub(crate) fn socket_requests(&self) -> Vec<Request> {
+        self.requests()
+            .into_iter()
+            .filter(|r| r.header("upgrade").is_some())
+            .collect()
     }
 
     pub(crate) fn answer(&self, statuses: &[u16]) {
@@ -254,7 +354,16 @@ impl Host {
         *self.rejected.lock().unwrap() = Some(id.to_owned());
     }
 
+    /// The requests that sent signals, and those that opened a socket.
     pub(crate) fn requests(&self) -> Vec<Request> {
         self.received.lock().unwrap().clone()
+    }
+
+    /// The requests that sent signals.
+    pub(crate) fn posts(&self) -> Vec<Request> {
+        self.requests()
+            .into_iter()
+            .filter(|r| r.method == "POST")
+            .collect()
     }
 }

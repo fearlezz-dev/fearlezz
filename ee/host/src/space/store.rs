@@ -2,7 +2,8 @@
 //! companion sent, once each, and per session when its newest signal was, so the board reads
 //! the sessions of the last days without reading every signal ever kept; the waits their
 //! sessions opened and how each closed; their efforts, the links between them and the sessions
-//! attached to them; and the sessions marked full send. All of the space's SQL lives here.
+//! attached to them; the sessions marked full send; and the open requests for a session's
+//! status. All of the space's SQL lives here.
 //!
 //! A session's standing is derived, never kept: `Session::derive` over its signals at the
 //! moment it is asked. A wait is kept, since who answered first must hold: each batch of
@@ -14,7 +15,7 @@ use std::rc::Rc;
 
 use fearlezz_track::{
     Accepted, Agent, Answer, Attachment, Done, Effort, EffortRef, FullSend, Kind, Link, LinkKind,
-    Refused, Report, Requester, SessionKey, Signal, Source, Wait, Where, Who,
+    Refused, Report, Requester, SessionKey, Signal, Source, StatusAsk, Wait, Where, Who,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -29,7 +30,7 @@ use worker::{Result, SqlStorage, SqlStorageValue, State};
 /// key that makes a resend the same row: its session (agent and id) and its place in the
 /// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
 /// they are found by.
-const MIGRATIONS: [&[&str]; 2] = [
+const MIGRATIONS: [&[&str]; 3] = [
     &[
         "CREATE TABLE IF NOT EXISTS signals (
            agent TEXT NOT NULL,
@@ -86,6 +87,15 @@ const MIGRATIONS: [&[&str]; 2] = [
            agent TEXT NOT NULL,
            session TEXT NOT NULL,
            body TEXT NOT NULL,
+           PRIMARY KEY (agent, session)
+         ) WITHOUT ROWID",
+    ],
+    &[
+        // A request for a session's status, open until the session reports.
+        "CREATE TABLE status_asks (
+           agent TEXT NOT NULL,
+           session TEXT NOT NULL,
+           at INTEGER NOT NULL,
            PRIMARY KEY (agent, session)
          ) WITHOUT ROWID",
     ],
@@ -238,6 +248,9 @@ impl Store {
             };
             for signal in &new {
                 kept.efforts |= tx.told(signal)?;
+                if matches!(signal.kind, Kind::Reported { .. }) {
+                    tx.close_status(&signal.session)?;
+                }
                 if let Some((kind, ask, last)) = signal.kind.opens()
                     && let Some(wait) = tx.open_wait(signal, kind, ask, last)?
                 {
@@ -408,6 +421,74 @@ impl Store {
         })
     }
 
+    /// Opens a request for the status of `session`, made `at`, unless one is open; the
+    /// request as it stands.
+    pub(crate) fn ask_status(&self, session: &SessionKey, at: i64) -> Result<StatusAsk> {
+        self.sql.exec(
+            "INSERT INTO status_asks (agent, session, at) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            vec![
+                agent(session.agent)?.into(),
+                session.id.as_str().into(),
+                SqlStorageValue::from(at),
+            ],
+        )?;
+        Ok(self
+            .status_asks()?
+            .into_iter()
+            .find(|a| a.session == *session)
+            .unwrap_or(StatusAsk {
+                session: session.clone(),
+                at,
+            }))
+    }
+
+    /// The open requests for a session's status.
+    pub(crate) fn status_asks(&self) -> Result<Vec<StatusAsk>> {
+        #[derive(Deserialize)]
+        struct Found {
+            agent: String,
+            session: String,
+            at: i64,
+        }
+        self.sql
+            .exec(
+                "SELECT agent, session, at FROM status_asks ORDER BY at",
+                None,
+            )?
+            .to_array::<Found>()?
+            .into_iter()
+            .map(|row| {
+                Ok(StatusAsk {
+                    session: SessionKey {
+                        agent: named(&row.agent)?,
+                        id: row.session,
+                    },
+                    at: row.at,
+                })
+            })
+            .collect()
+    }
+
+    /// The sessions marked full send.
+    pub(crate) fn marked(&self) -> Result<Vec<SessionKey>> {
+        self.sql
+            .exec("SELECT body FROM full_sends", None)?
+            .to_array::<Body>()?
+            .into_iter()
+            .map(|b| Ok(serde_json::from_str::<FullSend>(&b.body)?.session))
+            .collect()
+    }
+
+    /// The waits that opened after `after` (milliseconds since the epoch) and are closed (the
+    /// `(open, since)` index finds them).
+    pub(crate) fn closed_since(&self, after: i64) -> Result<Vec<Wait>> {
+        waits(
+            &self.sql,
+            "SELECT id, body FROM waits WHERE open = 0 AND since > ?1 ORDER BY since, id",
+            vec![SqlStorageValue::from(after)],
+        )
+    }
+
     /// Every effort, each `parent` set from its part of link.
     pub(crate) fn efforts(&self) -> Result<Vec<Effort>> {
         Tx(&self.sql).efforts()
@@ -520,7 +601,7 @@ impl Store {
                 | Kind::Working
                 | Kind::Asked { .. }
                 | Kind::Answered { .. }
-                | Kind::Stopped
+                | Kind::Stopped { .. }
                 | Kind::Ended
                 | Kind::Titled { .. }
                 | Kind::Attached { .. }
@@ -609,7 +690,7 @@ impl Tx<'_> {
             | Kind::Working
             | Kind::Asked { .. }
             | Kind::Answered { .. }
-            | Kind::Stopped
+            | Kind::Stopped { .. }
             | Kind::Ended
             | Kind::Reported { .. }
             | Kind::Titled { .. }
@@ -905,7 +986,7 @@ impl Tx<'_> {
                 | Kind::Prompted
                 | Kind::Working
                 | Kind::Asked { .. }
-                | Kind::Stopped
+                | Kind::Stopped { .. }
                 | Kind::Ended
                 | Kind::Reported { .. }
                 | Kind::Titled { .. }
@@ -985,6 +1066,15 @@ impl Tx<'_> {
                 serde_json::to_string(wait)?.into(),
                 key.map_or(SqlStorageValue::Null, SqlStorageValue::from),
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Ends the request for the status of `session`: it reported.
+    fn close_status(&self, session: &SessionKey) -> Result<()> {
+        self.0.exec(
+            "DELETE FROM status_asks WHERE agent = ?1 AND session = ?2",
+            vec![agent(session.agent)?.into(), session.id.as_str().into()],
         )?;
         Ok(())
     }

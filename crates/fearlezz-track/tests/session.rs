@@ -83,7 +83,7 @@ fn an_ask_mid_turn_needs_the_person_until_the_agent_works_again() {
 #[test]
 fn a_stop_is_the_persons_turn() {
     let session = derive(
-        &[signal(1, 0, Kind::Prompted), signal(2, 10, Kind::Stopped)],
+        &[signal(1, 0, Kind::Prompted), signal(2, 10, Kind::stopped())],
         20,
     );
     assert_eq!(session.standing, Standing::NeedsYou { why: Need::Turn });
@@ -93,9 +93,9 @@ fn a_stop_is_the_persons_turn() {
 fn signals_read_in_order_of_n_once_each() {
     let session = derive(
         &[
-            signal(2, 10, Kind::Stopped),
+            signal(2, 10, Kind::stopped()),
             signal(1, 0, Kind::Prompted),
-            signal(2, 10, Kind::Stopped),
+            signal(2, 10, Kind::stopped()),
         ],
         20,
     );
@@ -117,7 +117,7 @@ fn a_silent_working_session_goes_quiet() {
 
 #[test]
 fn a_turn_not_taken_up_for_a_day_goes_quiet_but_an_ask_waits() {
-    let stopped = [signal(1, 0, Kind::Prompted), signal(2, 10, Kind::Stopped)];
+    let stopped = [signal(1, 0, Kind::Prompted), signal(2, 10, Kind::stopped())];
     assert_eq!(
         derive(&stopped, 10 + TURN_MS - 1).standing,
         Standing::NeedsYou { why: Need::Turn }
@@ -194,7 +194,7 @@ fn an_agent_the_host_does_not_know_reads_as_other() {
 #[test]
 fn a_session_reads_flat_for_the_board() {
     let session = derive(
-        &[signal(1, 0, Kind::Prompted), signal(2, 10, Kind::Stopped)],
+        &[signal(1, 0, Kind::Prompted), signal(2, 10, Kind::stopped())],
         20,
     );
     let shown = serde_json::to_value(&session).unwrap();
