@@ -351,21 +351,24 @@ pub fn the_page_marks_a_local_run_unproven_and_offers_only_notes() {
     // Marked in the runs list and in what the page says needs the person now.
     assert_eq!(
         browser.eval(&format!(
-            r#"document.querySelector('[data-run][data-run="{local}"]').dataset.source"#
+            r#"document.querySelector('[data-run="{local}"]').dataset.source"#
         )),
-        json!("local")
+        json!("local"),
+        "the local run's row says where it ran"
     );
     assert_eq!(
         browser.eval(&format!(
-            r#"!!document.querySelector('[data-run][data-run="{local}"] [data-unproven]')"#
+            r#"!!document.querySelector('[data-run="{local}"] [data-unproven]')"#
         )),
-        json!(true)
+        json!(true),
+        "the local run's row marks it unproven"
     );
     assert_eq!(
         browser.eval(
             "document.querySelector('[data-now] [data-unproven]')?.textContent.includes('writer')"
         ),
-        json!(true)
+        json!(true),
+        "what needs the person now names who ran it locally"
     );
     assert_eq!(
         browser.eval("document.querySelector('[data-standing]').dataset.standing"),
