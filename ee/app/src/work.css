@@ -1,0 +1,178 @@
+/* A work's page, in the blueprint style inside the shell: its head, then two columns of sheets
+   (by attention on the left, runs and checks on the right), one column on a phone. Text sits on
+   sheets or the band, never on the grid. Classes start with `wk-`. */
+
+/* Positioned, so what it places absolutely (a hidden label, a drawing) stays in the region that
+   scrolls and never stretches the window. */
+.wk-page { position: relative; display: grid; gap: 14px; padding: 2px 2px 16px; min-width: 0; }
+.wk-alone { max-width: 560px; margin: 8vh auto 0; }
+
+/* The head: where it is, the title with its state, how long it has stood so, its cells. */
+.wk-head { position: relative; display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.wk-crumb { padding: 0 6px; background: var(--page); color: var(--soft); font-size: 13px; font-weight: 700; text-decoration: none; }
+a.wk-crumb:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.wk-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; min-width: 0; max-width: 100%; }
+.wk-title h1 {
+  margin: 0; padding: 0 6px; background: var(--page); font-size: 26px; font-weight: 800; line-height: 1.2; letter-spacing: -0.01em;
+  overflow-wrap: anywhere; min-width: 0;
+}
+.wk-state { margin-inline-start: 10px; }
+.wk-state .bp-mark { font-size: 14px; }
+.wk-age { width: min(100%, 420px); }
+.wk-age .bp-measure { padding: 0 2px; }
+.wk-age .bp-measure > :not(span) { background: var(--page); }
+.wk-cells { position: relative; display: flex; flex-wrap: wrap; gap: 3px; max-width: 100%; }
+.wk-cell { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; padding: 5px 12px; background: var(--band); color: var(--band-ink); font-size: 13px; font-weight: 700; }
+.wk-cell-label { color: var(--band-soft); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.wk-cell-value { overflow-wrap: anywhere; }
+.wk-cell a { color: inherit; text-underline-offset: 3px; }
+.wk-cell code { font-size: 12.5px; }
+.wk-share .bp-btn { padding: 0; color: var(--band-ink); font-size: 13px; line-height: inherit; }
+.wk-share .bp-btn .over { gap: 4px; }
+.wk-share-panel {
+  position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; width: min(440px, 100%); box-sizing: border-box; display: grid; gap: 10px;
+  padding: 12px 14px; background: var(--sheet); color: var(--ink); font-weight: 400; box-shadow: 0 0 0 1px var(--hatch), 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.wk-made { display: flex; gap: 8px; align-items: center; }
+.wk-made input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--soft); border-radius: 0; background: var(--sheet2); color: var(--ink); font: 600 13px var(--mono); }
+.wk-share-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13.5px; }
+.wk-share-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.wk-shared { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; padding: 7px 12px; background: var(--sheet); font-weight: 700; }
+.wk-shared a { color: var(--ink); text-underline-offset: 3px; }
+
+/* Two columns: by attention on the left, the runs and checks on the right. */
+.wk-cols { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 16px; align-items: start; }
+.wk-main, .wk-side { display: grid; gap: 14px; min-width: 0; }
+.wk-now:empty { display: none; }
+.wk-now { display: grid; gap: 14px; min-width: 0; }
+.wk-now .bp-card-needs { margin: 8px 8px 4px; }
+.wk-now .bp-card-title { padding: 2px 10px 4px; font-size: 15px; align-items: center; }
+
+/* A sheet with its title strip. */
+.wk-sheet { background: var(--sheet); min-width: 0; margin: 0; }
+.wk-strip {
+  margin: 0; display: flex; justify-content: space-between; align-items: center; gap: 6px 14px; flex-wrap: wrap;
+  padding: 7px 12px; background: var(--band); color: var(--band-ink); font-size: 14px; font-weight: 800;
+}
+.wk-strip-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.wk-strip-end { color: var(--band-soft); font-size: 12.5px; font-weight: 600; }
+.wk-strip .bp-mark { font-size: 12.5px; padding: 1px 6px; }
+/* The mark after a check's name keeps clear of it, as its corners reach past its box. */
+.wk-strip-title > .bp-mark { margin-inline-start: 12px; }
+.wk-in { padding: 10px 12px 12px; margin: 0; }
+.wk-big { margin: 0 0 4px; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.wk-soft { margin: 0; color: var(--soft); font-size: 13.5px; }
+.wk-error { margin: 8px 0 0; color: var(--pen); font-size: 13.5px; font-weight: 700; }
+.wk-act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
+.wk-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.wk-row .wk-big { margin: 0; }
+.wk-quiet .wk-big { font-size: 15px; }
+.wk-check { font-size: 13px; overflow-wrap: anywhere; }
+.wk-time { color: var(--soft); font-size: 12.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wk-fold { display: block; width: 100%; margin: 6px 0 0; padding: 4px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.wk-fold:hover .bp-break-label { color: var(--ink); }
+.wk-fold:focus-visible, .wk-job button:focus-visible, .wk-plate button:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; border-radius: 0; }
+
+/* While it proves: its time so far on a scale bar, against the time the job usually takes. */
+.wk-scale { position: relative; margin: 12px 0 0; }
+.wk-scale-bar { position: relative; height: 12px; border: 1px solid var(--soft); }
+.wk-scale-now { position: absolute; left: 0; top: 0; bottom: 0; background: repeating-linear-gradient(-45deg, var(--soft) 0 1.4px, transparent 1.4px 5px); }
+.wk-scale-usual { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--ink); }
+.wk-scale-step { position: absolute; top: 16px; transform: translateX(-50%); color: var(--soft); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.wk-scale-step:first-of-type { transform: none; }
+.wk-scale-step:last-of-type { transform: translateX(-100%); }
+.wk-scale-said { display: block; margin-top: 24px; color: var(--soft); font-size: 12px; font-weight: 700; }
+
+/* Ruled tables: findings, runs. */
+.wk-table { min-width: 0; }
+.wk-table table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.wk-table th { background: var(--band); color: var(--band-soft); text-align: left; padding: 6px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.wk-table td { padding: 7px 8px; border-top: 1px solid var(--hatch); vertical-align: middle; overflow-wrap: break-word; }
+.wk-table tbody tr:first-child td { border-top: 0; }
+.wk-failure .wk-table { margin-top: 10px; }
+.wk-where { font-size: 12.5px; }
+.wk-rule { color: var(--soft); font-size: 12.5px; }
+.wk-tests { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
+.wk-tests li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-width: 0; }
+.wk-tests code { font-size: 12.5px; overflow-wrap: anywhere; min-width: 0; }
+.wk-tests code + .bp-mark, .wk-flaky code + .bp-mark { margin-inline-start: 12px; font-size: 12px; }
+.wk-output pre {
+  margin: 6px 0 0; padding: 10px 12px; max-height: 360px; overflow: auto; background: var(--sheet2); color: var(--ink);
+  font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* What the change weakens. */
+.wk-weakened { list-style: none; margin: 0; padding: 0; }
+.wk-weakened > li + li { border-top: 1px solid var(--hatch); }
+.wk-weakening { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 0; }
+.wk-hows { flex: 1; min-width: 12ch; color: var(--soft); font-size: 13.5px; }
+.wk-weakening .bp-btn { padding: 4px 8px; }
+.wk-change { display: grid; gap: 8px; padding: 0 0 10px; }
+.wk-change .diff-lines { margin: 0; }
+
+/* Pictures: the counts on the strip, the first ones on plates. */
+.wk-counts { text-align: right; }
+.wk-plates { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.wk-plate { min-width: 0; }
+.wk-plate button {
+  display: grid; gap: 6px; width: 100%; padding: 8px; border: 0; background: var(--sheet2); color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.wk-plate button:hover .wk-plate-name b { text-decoration: underline; text-underline-offset: 3px; }
+.wk-shot { display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--sheet); }
+.wk-shot img, .wk-shot video, .wk-shot .blank { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.wk-shot .text-thumb { display: block; padding: 8px; font: 11px/1.4 var(--mono); color: var(--soft); overflow: hidden; height: 100%; box-sizing: border-box; }
+/* The name and where it was taken, a line each, so every plate in a row stands as tall. */
+.wk-plate-name { display: grid; font-size: 12.5px; line-height: 1.3; min-width: 0; }
+.wk-plate-name b, .wk-plate-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-plate-name span { color: var(--soft); font-weight: 600; }
+.wk-plate-mark .bp-mark { font-size: 12px; padding: 1px 5px; margin-left: 2px; }
+
+/* Runs: a revision table, the run picked on sheet2. */
+.wk-runs .wk-in { padding: 0 0 8px; }
+.wk-runs .wk-fold { padding: 4px 12px 0; box-sizing: border-box; }
+.wk-rev { width: 34px; }
+.wk-n { width: 54px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wk-result { width: 76px; text-align: right; }
+.wk-table td.wk-result { padding-right: 16px; }
+.wk-result .bp-mark { font-size: 12px; padding: 1px 5px; }
+.wk-run.is-shown td { background: var(--sheet2); }
+.wk-job b { display: block; font-size: 13.5px; overflow-wrap: anywhere; }
+.wk-job small { display: block; color: var(--soft); font-size: 12px; font-weight: 600; }
+.wk-job button { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wk-job button:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.wk-run.is-waiting { color: var(--soft); }
+
+/* Checks of the run picked: a block per check, then each group. */
+.wk-blocks { display: flex; gap: 3px; margin: 2px 0 10px; }
+.wk-blocks i { flex: 1; height: 7px; min-width: 2px; background: var(--hatch); }
+.wk-blocks i.is-passed { background: var(--ok); }
+.wk-blocks i.is-failed { background: var(--pen); }
+.wk-blocks i.is-running { background: var(--soft); }
+.wk-group + .wk-group { margin-top: 10px; }
+.wk-group-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-left: 6px; }
+.wk-group-head .bp-mark { font-size: 12.5px; padding: 1px 6px; }
+.wk-check-rows { list-style: none; margin: 4px 0 0; padding: 0; }
+.wk-check-rows > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; padding: 4px 0 4px 8px; }
+.wk-check-rows > li + li { border-top: 1px solid var(--hatch); }
+.wk-check-rows:empty { display: none; }
+.wk-flaky { list-style: none; flex-basis: 100%; margin: 2px 0 0; padding: 0 0 0 10px; display: grid; gap: 2px; }
+.wk-flaky li { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+.wk-flaky code { font-size: 12px; color: var(--soft); overflow-wrap: anywhere; min-width: 0; }
+.wk-checks .wk-act { margin-top: 10px; }
+
+.wk-page > .bp-footer { margin-top: 4px; }
+
+@media (max-width: 900px) {
+  .wk-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .wk-title h1 { font-size: 21px; }
+  .wk-cell { padding: 4px 9px; }
+  .wk-plates { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .wk-page > .bp-footer { grid-template-columns: 1fr 1fr; }
+  /* The findings table stacks: where on its own line, then what it says and its rule. */
+  .wk-failure .wk-table thead { display: none; }
+  .wk-failure .wk-table tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 6px 0; border-top: 1px solid var(--hatch); }
+  .wk-failure .wk-table tbody tr:first-child { border-top: 0; }
+  .wk-failure .wk-table td { padding: 1px 0; border: 0; }
+}

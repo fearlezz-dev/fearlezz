@@ -288,12 +288,12 @@ test("film: a note edited on every note linked with it", async ({ page }, info) 
 
 test("film: a failed run, read to its cause", async ({ page }, info) => {
   await open(page, WORK.failed!.world);
-  const output = page.locator("[data-failure] details.output summary").first();
+  const output = page.locator("[data-failure] [data-output] button").first();
   await output.scrollIntoViewIfNeeded();
   await pause(page, 700);
   await output.click();
   await pause(page, 1200);
-  const fold = page.locator("[data-fold] summary").first();
+  const fold = page.locator("[data-fold]").first();
   await fold.scrollIntoViewIfNeeded();
   await fold.click();
   await pause(page, 1200);

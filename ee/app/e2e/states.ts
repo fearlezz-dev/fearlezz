@@ -298,7 +298,15 @@ const WEAKENED: Weakening[] = [
   { setting: "no_proof", hows: ["it newly says docs/** needs no proof"], was: 'no_proof = ["*.md"]\n', now: 'no_proof = ["*.md", "docs/**"]\n' },
 ];
 
-const earlierRun = run("r0", OLD_HEAD, "done", allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }), ci("linux", 1188), NOW - 5400);
+// Its checks started as it opened, an hour and a half ago, so it took as long as they did.
+const earlierRun = run(
+  "r0",
+  OLD_HEAD,
+  "done",
+  allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }).map((c) => ({ ...c, started: NOW - 5380 })),
+  ci("linux", 1188),
+  NOW - 5400,
+);
 
 /** The cause a review stuck on CI says, as the proof model words it. */
 const STUCK_SAID = "Review still says CI is proving, though GitHub says the proof workflow ended";

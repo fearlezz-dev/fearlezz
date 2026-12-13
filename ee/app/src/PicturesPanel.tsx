@@ -17,7 +17,7 @@ import { fitting } from "./fit";
 import { type Menu, Reach } from "./Reach";
 import { Thumb } from "./Thumb";
 import { fileUrl, grantOf, granted } from "./grant";
-import { type Shown, WORDS, counts, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
+import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
 import { type Change, type Pass, changesOf, restOf, spotOf } from "./changes";
 import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
 import type { Note, Run, Snapshot } from "./proof";
@@ -87,23 +87,15 @@ const STAMPED = 700;
 /** How many pictures after the one shown are fetched ahead. */
 const AHEAD = 3;
 
-/** How many pictures the work page shows at a glance. */
-const GLANCE = 6;
-
 /** What the focus stops on as Tab moves it. */
 const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** The address of a work page with its review open. */
 const REVIEW = "#review";
 
-/** The work page's part for a run's pictures: how many there are and wait, and the way into the
- * review, which also opens from the palette and from a link to the page with `#review`. */
-export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker | undefined }) {
-  const pictures = createMemo(() => picturesOf(props.run));
-  const changes = createMemo(() => changesOf(props.run, pictures(), new Set()));
-  const waiting = () => pictures().filter((p) => toLookAt(p) && standingOf(props.state, props.run, p) === "none").length;
-  const files = grantOf(() => props.run.id);
-  const glance = () => pictures().filter((p) => !isText(p.picture)).slice(0, GLANCE);
+/** Whether the review is open over the work page, kept in its address as `#review` so a link
+ * opens it. */
+export function reviewDoor() {
   const [open, setOpen] = createSignal(location.hash === REVIEW);
   const show = (on: boolean) => {
     setOpen(on);
@@ -111,80 +103,42 @@ export function PicturesPanel(props: { run: Run; state: Snapshot; viewer: Looker
     history.replaceState(history.state, "", url);
   };
   onMount(() => {
-    const away = commands.add({ id: "review", kind: "command", title: "Review pictures", detail: `${pictures().length} pictures`, run: () => show(true) });
     const hash = () => setOpen(location.hash === REVIEW);
     window.addEventListener("hashchange", hash);
+    onCleanup(() => window.removeEventListener("hashchange", hash));
+  });
+  return { open, show };
+}
+
+/** How many changes many pictures show the review's first pass judges at once. */
+export const changesCount = (run: Run) => changesOf(run, picturesOf(run), new Set()).length;
+
+/** The review of a run's pictures over the work page, and the ways into it besides its button
+ * (`data-open-review`, which the focus returns to): R, the palette, and a link ending `#review`. */
+export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker | undefined; open: boolean; show: (on: boolean) => void }) {
+  onMount(() => {
+    const away = commands.add({ id: "review", kind: "command", title: "Review pictures", detail: `${picturesOf(props.run).length} pictures`, run: () => props.show(true) });
     // R opens the review over the work page, as its button does.
     const key = (e: KeyboardEvent) => {
       // While the work is stuck and the person may check it again, R checks again instead
       // (`StuckSheet`); the review stays on its button and in the palette.
-      if (open() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== "r" || checksAgainOnR()) return;
+      if (props.open || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== "r" || checksAgainOnR()) return;
       if ((e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable]")) return;
       e.preventDefault();
-      show(true);
+      props.show(true);
     };
     document.addEventListener("keydown", key);
     onCleanup(() => {
       away();
-      window.removeEventListener("hashchange", hash);
       document.removeEventListener("keydown", key);
     });
   });
   return (
-    <section class="pictures" data-pictures aria-labelledby="pictures-title">
-      <div class="pictures-head">
-        <h2 id="pictures-title">Pictures</h2>
-        <p class="counts" aria-label="Pictures by change">
-          <For each={counts(pictures())}>
-            {(c) => (
-              <span class={`count ${c.change}`} data-count={c.change}>
-                <b class="num">{c.n}</b> <span>{WORDS[c.change].toLowerCase()}</span>
-              </span>
-            )}
-          </For>
-        </p>
-        <button type="button" class="btn ok" data-open-review onClick={() => show(true)}>
-          Review
-          <Show when={waiting()}>
-            {(n) => (
-              <span class="num">
-                {n()} wait{changes().length ? `, ${changes().length} ${changes().length === 1 ? "change" : "changes"}` : ""}
-              </span>
-            )}
-          </Show>
-        </button>
-        <Show when={localBy(props.run)}>
-          {(who) => (
-            <p class="unproven" data-unproven title="A local run is the agent's word: notes reach the agent now, verdicts wait for CI">
-              {who()}'s local run, notes only
-            </p>
-          )}
-        </Show>
-      </div>
-      {/* A glance at what waits: the first pictures to look at, each opening the review on it. */}
-      <ul class="sheet glance" aria-label="Some of the pictures">
-        <For each={glance()}>
-          {(p) => (
-            <li class="tile">
-              <button type="button" class="thumb" data-glance={p.key} title={title(p.parts)} onClick={() => show(true)}>
-                <span class="shot">
-                  <Thumb shown={p} files={files() ?? ""} />
-                </span>
-                <span class="name">
-                  <span class={`dot ${p.picture.change}`} aria-hidden="true" />
-                  {title(p.parts)}
-                </span>
-              </button>
-            </li>
-          )}
-        </For>
-      </ul>
-      <Show when={open()}>
-        <Portal>
-          <Review run={props.run} state={props.state} viewer={props.viewer} onClose={() => show(false)} />
-        </Portal>
-      </Show>
-    </section>
+    <Show when={props.open}>
+      <Portal>
+        <Review run={props.run} state={props.state} viewer={props.viewer} onClose={() => props.show(false)} />
+      </Portal>
+    </Show>
   );
 }
 
