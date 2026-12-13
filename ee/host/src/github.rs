@@ -28,12 +28,19 @@ struct Reply {
 
 impl Reply {
     /// Whether GitHub said nothing to the question: it failed itself (`5xx`) or limited the
-    /// rate (`429`, or `403` asking to wait). Such an answer is never read as a no: the caller
+    /// rate (`429`, or `403` asking to wait or saying it is a rate limit). Such an answer is never read as a no: the caller
     /// gets an error, which it tries again or reports as try again, and keeps nothing of it.
     fn silent(&self) -> bool {
+        // GitHub's secondary rate limit may come as a `403` with no header to wait by, only
+        // its message saying so.
+        let limited = || {
+            self.body["message"]
+                .as_str()
+                .is_some_and(|message| message.to_lowercase().contains("rate limit"))
+        };
         self.status >= 500
             || self.status == 429
-            || (self.status == 403 && self.retry_after.is_some())
+            || (self.status == 403 && (self.retry_after.is_some() || limited()))
     }
 
     /// The error of an answer that says nothing to `what`.
@@ -341,7 +348,7 @@ async fn repositories(config: &Config, jwt: &str, installation: u64) -> Result<V
     let reply = call(Method::Post, &url, Some(jwt), Some(&json!({}))).await?;
     // Removed or suspended since it was listed: nothing of it is installed any more. A `403`
     // that asks to wait is a rate limit, which fails the listing so nothing stored is dropped.
-    if reply.status == 404 || (reply.status == 403 && reply.retry_after.is_none()) {
+    if reply.status == 404 || (reply.status == 403 && !reply.silent()) {
         return Ok(Vec::new());
     }
     let Some(token) = reply.body["token"].as_str() else {
@@ -388,7 +395,8 @@ async fn listing(url: &str, auth: &str, field: Option<&str>) -> Result<Vec<Value
 }
 
 /// GitHub's answer on a repository, as the app sees it; None when the app is not installed
-/// there or the repository is gone (`404`). Any other answer is an error.
+/// there, may not see it (`403`, as with a token of an installation suspended since), the
+/// repository is gone (`404`) or blocked (`451`). Any other answer is an error.
 async fn as_app(config: &Config, repo: &str) -> Result<Option<Value>> {
     let Some(token) = installation_token(config, repo).await? else {
         return Ok(None);
@@ -397,7 +405,7 @@ async fn as_app(config: &Config, repo: &str) -> Result<Option<Value>> {
     let reply = call(Method::Get, &url, Some(&token), None).await?;
     match reply.status {
         200 => Ok(Some(reply.body)),
-        404 => Ok(None),
+        403 | 404 | 451 if !reply.silent() => Ok(None),
         _ => Err(reply.unanswered(repo)),
     }
 }
@@ -483,7 +491,7 @@ pub async fn installation_token(config: &Config, repo: &str) -> Result<Option<St
             Ok(Some(token.to_owned()))
         }
         // A suspended installation; a `403` that asks to wait is a rate limit, an error.
-        None if reply.status == 403 && reply.retry_after.is_none() => Ok(None),
+        None if reply.status == 403 && !reply.silent() => Ok(None),
         None => Err(worker::Error::RustError(format!(
             "GitHub answered {} for an installation token",
             reply.status
@@ -653,7 +661,10 @@ impl Unwritten {
     fn of(reply: &Reply, path: &str) -> Unwritten {
         Unwritten {
             status: Some(reply.status),
-            retry_after: reply.retry_after,
+            // A secondary rate limit that names no wait is waited a minute, as GitHub asks.
+            retry_after: reply
+                .retry_after
+                .or_else(|| (reply.status == 403 && reply.silent()).then_some(60)),
             error: worker::Error::RustError(format!(
                 "GitHub answered {} to {path}: {}",
                 reply.status,
@@ -1058,8 +1069,9 @@ impl UserToken {
 }
 
 /// Renews a person's user token with its refresh token, as GitHub lets an app; None when
-/// GitHub refuses it (the refresh token expired, or the person revoked the app). An answer
-/// that is neither is an error, so a GitHub that fails never ends a sign in.
+/// GitHub refuses it (`bad_refresh_token`: it expired, or the person revoked the app). Any
+/// other answer is an error, so neither a GitHub that fails nor one refusing the host's own
+/// credentials ever ends a sign in.
 pub async fn refresh(config: &Config, refresh_token: &str) -> Result<Option<UserToken>> {
     let url = format!("{}/login/oauth/access_token", config.github_web);
     let body = json!({
@@ -1069,8 +1081,11 @@ pub async fn refresh(config: &Config, refresh_token: &str) -> Result<Option<User
         "refresh_token": refresh_token,
     });
     let reply = call(Method::Post, &url, None, Some(&body)).await?;
-    Ok(reply
-        .oauth("renewing a sign in")?
-        .ok()
-        .and_then(UserToken::of))
+    match reply.oauth("renewing a sign in")? {
+        Ok(body) => Ok(UserToken::of(body)),
+        Err("bad_refresh_token") => Ok(None),
+        Err(error) => Err(worker::Error::RustError(format!(
+            "GitHub did not renew a sign in: {error}"
+        ))),
+    }
 }

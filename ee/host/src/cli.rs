@@ -95,8 +95,17 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
         }
         Device::Token(token) => token,
     };
+    // GitHub gave the device code's one token, so a GitHub that could not say who it was
+    // ends this sign in: polling again would only hear that the code is spent.
     let user = github::user(config, &github_token.token)
-        .await?
+        .await
+        .map_err(|error| {
+            worker::console_error!("{error}");
+            Refusal::new(
+                400,
+                "GitHub could not say who signed in; run fearlezz setup login again",
+            )
+        })?
         .ok_or_else(|| Refusal::new(400, "GitHub did not say who signed in"))?;
     let login = user.login;
     let token = format!("{PREFIX}{}{}", crypto::random_id()?, crypto::random_id()?);

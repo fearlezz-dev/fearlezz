@@ -96,8 +96,14 @@ pub async fn callback(req: &Request, env: &Env, config: &Config) -> Answer {
     let token = github::exchange(config, &code, &callback_url(config))
         .await?
         .ok_or_else(|| Refusal::new(400, "GitHub refused the sign in; sign in again"))?;
+    // GitHub took the code, which works once, so a GitHub that could not say who it was
+    // leaves nothing to try again with but a new sign in.
     let user = github::user(config, &token)
-        .await?
+        .await
+        .map_err(|error| {
+            worker::console_error!("{error}");
+            Refusal::new(502, "GitHub could not say who signed in; sign in again")
+        })?
         .ok_or_else(|| Refusal::new(400, "GitHub did not say who signed in"))?;
 
     let id = crypto::random_id()?;
