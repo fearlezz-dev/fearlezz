@@ -786,7 +786,11 @@ function Happened(props: { wait: Wait; detail: Detail | undefined; titles: Reado
     <section class="ny-happened" aria-label="What happened">
       <button type="button" class="ny-fold" aria-expanded={props.unfolded} onClick={() => props.onToggle()} data-happened>
         <BreakLine seed={`happened ${props.wait.id}`}>
-          What happened · {steps() === 0 ? "nothing recorded yet" : steps() === 1 ? "1 step" : `${steps()} steps`} · <kbd>Space</kbd> {props.unfolded ? "folds" : "unfolds"}
+          What happened · {steps() === 0 ? "nothing recorded yet" : steps() === 1 ? "1 step" : `${steps()} steps`}
+          <span class="ny-fold-key">
+            {" "}
+            · <kbd>Space</kbd> {props.unfolded ? "folds" : "unfolds"}
+          </span>
         </BreakLine>
       </button>
       <Show when={props.unfolded && steps()}>
