@@ -86,6 +86,7 @@ export function EffortPage(props: { id: number }) {
     <Frame
       page="board"
       live={status() === "connecting" ? undefined : status() === "live"}
+      asks={board()?.waits.length}
       keys={detail() ? [["j k", "pick a part"], ["Enter", "open its work"]] : []}
       head={<Show when={detail()}>{(d) => <Head detail={d()} board={board()} now={now()} />}</Show>}
       side={

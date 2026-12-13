@@ -3,7 +3,10 @@ html:has(.bp-shell), html:has(.bp-shell) body { height: 100%; overflow: hidden; 
 /* The glass page's glow is taller than a phone's window; a shell page has none. */
 body:has(.bp-shell)::before { display: none; }
 .bp-shell {
-  height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden;
+  height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; overflow: hidden;
+  /* One column the window's width, so content too wide for it never pushes the band or the tabs
+     off the screen. */
+  grid-template-columns: minmax(0, 1fr);
   font: 15px/1.45 var(--sans);
 }
 .bp-shell-main {
@@ -30,12 +33,33 @@ body:has(.bp-shell)::before { display: none; }
   display: inline; min-width: 0; height: auto; margin: 0 3px 0 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
   font: 700 12px var(--mono); color: var(--chalk);
 }
-/* A phone has no keys to show. */
+/* The pages as tabs along the foot, on a phone only. They are the shell's last row, not laid
+   over the page, so nothing (a fold, a sticky part) ever sits under them. */
+.bp-tabs { display: none; }
+/* A phone has no keys to show, and its band keeps only Fearlezz, Live and Jump on one line. */
 @media (max-width: 720px) {
   .bp-shell-keys { display: none; }
-  .bp-shell .bp-band { flex-wrap: wrap; gap: 6px 8px; padding: 10px 8px 10px 14px; }
-  .bp-shell .bp-menu { gap: 4px; }
+  .bp-shell .bp-band { flex-wrap: nowrap; gap: 8px; padding: 10px 8px 10px 14px; }
+  .bp-shell .bp-menu { display: none; }
   .bp-shell .bp-band-end .bp-btn { padding: 8px 10px; }
+  .bp-tabs {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--band);
+    padding-bottom: env(safe-area-inset-bottom, 0px); box-shadow: 0 -1px 0 color-mix(in srgb, var(--band-soft) 35%, transparent);
+  }
+  .bp-tab {
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 52px; padding: 8px 4px 7px;
+    color: var(--band-soft); opacity: 0.72; text-decoration: none; font: 700 11.5px/1.1 var(--sans); -webkit-tap-highlight-color: transparent;
+  }
+  .bp-tab[aria-current="page"] { color: var(--band-ink); opacity: 1; }
+  /* The current place: a short ink bar on the tab's top edge. */
+  .bp-tab[aria-current="page"]::before { content: ""; position: absolute; top: 0; left: 50%; width: 32px; height: 3px; margin-left: -16px; background: var(--band-ink); }
+  .bp-tab:focus-visible { outline: 2px solid var(--chalk); outline-offset: -4px; }
+  .bp-tab-icon { position: relative; display: block; width: 22px; height: 22px; }
+  .bp-tab-icon svg { display: block; }
+  .bp-tab-badge {
+    position: absolute; top: -5px; left: 14px; min-width: 17px; height: 17px; box-sizing: border-box; padding: 0 4px; display: grid; place-items: center;
+    background: var(--pen); color: var(--on-pen); font: 800 10.5px/1 var(--sans); outline: 2px solid var(--band);
+  }
 }
 
 /* The palette: one plain sheet over the page, held near the top so it never moves as it

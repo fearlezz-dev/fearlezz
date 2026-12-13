@@ -159,7 +159,7 @@ export function NeedsPage() {
     return open().length ? [["1 to 7", "jump to a column"], ["j k", "move"], ["Enter", "decide"]] : [["B", "the board"]];
   };
   return (
-    <Frame page="overview" live={live()} keys={keys()}>
+    <Frame page="overview" live={live()} asks={board() ? open().length : undefined} keys={keys()}>
       <Switch>
         <Match when={status() === "gone"}>
           <div class="ny-alone">
