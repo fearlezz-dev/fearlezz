@@ -41,10 +41,10 @@
 @media (max-width: 720px) {
   .ef-title h1 { font-size: 22px; }
 }
-/* A phone: the parts above, the part picked below. */
+/* A phone: the parts whole above, the part picked below, scrolling as one. */
 @media (max-width: 720px) {
-  .bp-shell-body:has(.ef-parts) { flex-direction: column; }
-  .bp-shell-body:has(.ef-parts) > .bp-side { flex: 0 1 auto; max-height: 42%; }
+  .bp-shell-body:has(.ef-parts) { flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+  .bp-shell-body:has(.ef-parts) > .bp-side, .bp-shell-body:has(.ef-parts) > .bp-shell-content { flex: none; max-height: none; overflow: visible; }
 }
 /* A mark and its facts on one line, the mark snug to its words with room before the rest. */
 .ef-facts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

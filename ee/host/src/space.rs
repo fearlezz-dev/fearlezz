@@ -1259,15 +1259,28 @@ impl SpaceRoom {
     }
 
     /// Has the alarm run when time alone next moves a session on the board, while a board is
-    /// open; none is needed when nobody looks, since a board reads the time it opens at.
-    async fn arm(&self, sessions: &[Session], now: i64) -> Result<()> {
+    /// open; none is needed when nobody looks, since a board reads the time it opens at. A session
+    /// that went quiet after `told` (when the boards were last told; by default the time the last
+    /// alarm kept) has it run at once: it may have gone quiet while its signal was being pushed,
+    /// after the push read it at work. The sessions are read after anything awaited, since
+    /// setting the alarm replaces the one set before, and a read from before another request's
+    /// signal would put that signal's change off; an older `told` only runs it sooner.
+    async fn arm(&self, store: &Store, told: Option<i64>) -> Result<()> {
         if !self.watched() {
             return Ok(());
         }
-        let Some(next) = sessions
+        let told = match told {
+            Some(told) => told,
+            None => store.get(SETTLED).await?.unwrap_or(0),
+        };
+        let now = now_ms();
+        let Some(next) = Self::read(store, now)?
             .iter()
-            .filter_map(next_change)
-            .filter(|&at| at > now)
+            .filter_map(|s| match next_change(s) {
+                Some(at) if at > now => Some(at),
+                _ if s.standing == Standing::Quiet && s.since > told => Some(now),
+                _ => None,
+            })
             .min()
         else {
             return Ok(());
@@ -1312,10 +1325,7 @@ impl DurableObject for SpaceRoom {
                     .await;
                 // Full send answers an ask as its signal arrives; a hook may be waiting on it.
                 self.tell_companions(&delivered(&kept.waits)).await;
-                // The board is read again only for a board that is open.
-                if self.watched() {
-                    self.arm(&Self::read(&store, now)?, now).await?;
-                }
+                self.arm(&store, None).await?;
                 Response::from_json(&kept.accepted)
             }
             "/inbox" => {
@@ -1411,7 +1421,7 @@ impl DurableObject for SpaceRoom {
                 if store.get(SETTLED).await?.is_none() {
                     store.put(SETTLED, now).await?;
                 }
-                self.arm(&sessions, now).await?;
+                self.arm(&store, None).await?;
                 Response::from_websocket(pair.client)
             }
             _ => Response::error("not found", 404),
@@ -1425,7 +1435,7 @@ impl DurableObject for SpaceRoom {
         let store = self.store()?;
         let now = now_ms();
         let sessions = Self::read(&store, now)?;
-        self.arm(&sessions, now).await?;
+        self.arm(&store, Some(now)).await?;
         let settled = store.get(SETTLED).await?.unwrap_or(0);
         let quiet: Vec<Session> = sessions
             .into_iter()
