@@ -107,6 +107,7 @@ export function BoardPage() {
     <Frame
       page="board"
       live={status() === "connecting" ? undefined : status() === "live"}
+      asks={board()?.waits.length}
       keys={
         shown()
           ? [
