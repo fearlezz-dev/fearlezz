@@ -42,7 +42,9 @@ export function Runs(props: { state: Snapshot; shown: Run | undefined; now: numb
   const [unfolded, setUnfolded] = createSignal(false);
   // The earlier rounds show when a person unfolds them, or when the run picked is among them.
   const open = () => unfolded() || earlier().some((r) => r.id === props.shown?.id);
-  const row = (run: Run) => <RunRow run={run} round={roundOf(props.state.runs, run.head)} now={props.now} shown={props.shown?.id === run.id} onShow={() => props.onShow(run.id)} />;
+  const row = (run: Run, hidden: boolean) => (
+    <RunRow run={run} round={roundOf(props.state.runs, run.head)} now={props.now} shown={props.shown?.id === run.id} hidden={hidden} onShow={() => props.onShow(run.id)} />
+  );
   return (
     <Sheet class="wk-runs" title="Runs" end="newest first" data={{ "data-runs": "" }}>
       <div class="wk-table">
@@ -59,10 +61,9 @@ export function Runs(props: { state: Snapshot; shown: Run | undefined; now: numb
           </thead>
           <tbody>
             <For each={props.state.waiting ?? []}>{(job) => <Waiting job={job} round={roundOf(props.state.runs, job.head)} now={props.now} />}</For>
-            <For each={latest()}>{row}</For>
-            <Show when={open()}>
-              <For each={earlier()}>{row}</For>
-            </Show>
+            <For each={latest()}>{(run) => row(run, false)}</For>
+            {/* Folded rows stay in the page, hidden, as a closed fold keeps its contents. */}
+            <For each={earlier()}>{(run) => row(run, !open())}</For>
           </tbody>
         </table>
       </div>
@@ -101,7 +102,7 @@ function Result(props: { run: Run }) {
 
 /** A run in one row: its round, its job (or who ran it locally) and how long it took, how many
  * checks ended, and how it came out. Picking it shows its checks below and its pictures. */
-function RunRow(props: { run: Run; round: number; now: number; shown: boolean; onShow: () => void }) {
+function RunRow(props: { run: Run; round: number; now: number; shown: boolean; hidden: boolean; onShow: () => void }) {
   const done = () => props.run.checks.filter((c) => c.entry).length;
   const by = () => localBy(props.run);
   // A local run proves nothing: it ran, it did not prove.
@@ -119,6 +120,7 @@ function RunRow(props: { run: Run; round: number; now: number; shown: boolean; o
       data-state={props.run.state}
       data-source={props.run.source.kind}
       data-shown={String(props.shown)}
+      hidden={props.hidden}
     >
       <td class="wk-rev">
         <RevisionMark n={props.round} />
@@ -235,10 +237,8 @@ function Group(props: { state: CheckState; checks: RunCheck[]; now: number }) {
         </Show>
       </div>
       <ul class="wk-check-rows">
-        <For each={listed()}>{(check) => <CheckRow check={check} now={props.now} />}</For>
-        <Show when={open()}>
-          <For each={folded()}>{(check) => <CheckRow check={check} now={props.now} />}</For>
-        </Show>
+        <For each={listed()}>{(check) => <CheckRow check={check} now={props.now} hidden={false} />}</For>
+        <For each={folded()}>{(check) => <CheckRow check={check} now={props.now} hidden={!open()} />}</For>
       </ul>
       <Show when={folded().length}>
         <button type="button" class="wk-fold" data-fold={props.state} aria-expanded={open()} onClick={() => setOpen(!open())}>
@@ -249,7 +249,7 @@ function Group(props: { state: CheckState; checks: RunCheck[]; now: number }) {
   );
 }
 
-function CheckRow(props: { check: RunCheck; now: number }) {
+function CheckRow(props: { check: RunCheck; now: number; hidden: boolean }) {
   const state = () => stateOf(props.check);
   // Seconds it took, or, while it runs, how long it has run so far.
   const seconds = () => {
@@ -259,7 +259,7 @@ function CheckRow(props: { check: RunCheck; now: number }) {
     return started == null ? "" : dur(Math.max(0, props.now - started));
   };
   return (
-    <li data-check={props.check.id} data-state={state()}>
+    <li data-check={props.check.id} data-state={state()} hidden={props.hidden}>
       <code class="wk-check">{props.check.id}</code>
       <span class="wk-time">{seconds()}</span>
       <Show when={listedFlaky(props.check).length}>

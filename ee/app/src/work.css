@@ -155,7 +155,7 @@ a.wk-crumb:hover { color: var(--ink); text-decoration: underline; text-underline
 .wk-check-rows { list-style: none; margin: 4px 0 0; padding: 0; }
 .wk-check-rows > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; padding: 4px 0 4px 8px; }
 .wk-check-rows > li + li { border-top: 1px solid var(--hatch); }
-.wk-check-rows:empty { display: none; }
+.wk-check-rows:not(:has(> li:not([hidden]))) { display: none; }
 .wk-flaky { list-style: none; flex-basis: 100%; margin: 2px 0 0; padding: 0 0 0 10px; display: grid; gap: 2px; }
 .wk-flaky li { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
 .wk-flaky code { font-size: 12px; color: var(--soft); overflow-wrap: anywhere; min-width: 0; }
