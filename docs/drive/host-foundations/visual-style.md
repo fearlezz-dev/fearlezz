@@ -24,7 +24,9 @@ wobble a little and cross at the corners. Colour always means something.
 | chalk | `#FFE27A` | code, revision triangles, keyboard focus |
 | ok | `#7DE3B1` | proven, live, a ticked box |
 
-The grid never shows behind text: the menu sits on a solid band and text sits on sheets.
+The grid never shows behind text: the menu sits on a solid band and text sits on sheets. Any
+run of text longer than a label (a description, an agent's message, a timeline) sits on a
+sheet; text on the grid is visual noise.
 
 ## Colour (light: the whiteprint)
 
@@ -66,7 +68,11 @@ Snug to the words, with room before what follows.
 - **Strongest:** a pen fill with the box drawn over it, corners crossing far, the words on top
   in a dark ink.
 
-Marks are pink and never show a key; buttons are white and show their key, so the two never
+- **Good news:** the strongest mark filled in ok green for an outcome worth seeing (passed);
+  what is fine but not important (running, steady) takes the quiet mark. A status
+  label is always a mark, never a hand made filled box and never a plain word in its place.
+
+Marks are pink (or ok green for good news) and never show a key; buttons are white and show their key, so the two never
 look alike.
 
 ## Buttons
@@ -81,6 +87,13 @@ look alike.
 - **Focus:** a chalk pencil box around it.
 - **Disabled:** a dashed box, like a hidden line.
 - The words always sit above every drawn layer.
+- **Icons over words** for actions an icon says plainly (close is an X, search a magnifier);
+  the word stays as the accessible name, and the tap target is at least 44px.
+- **An input reads as an input:** a white field (sheet in dark) with a quiet frame and, for
+  search, a magnifier.
+- **Floating sheets** (the palette) keep a thin, quiet frame so they stand off the page; the
+  strong crossing frame stays for "needs you". On a phone they open as a full screen sheet
+  from the bottom with a close X and swipe down to close.
 
 ## Menu
 
