@@ -32,8 +32,32 @@ const STARTED: &str = "started";
 
 /// A leased slot: a copy of this binary no other live capture runs from.
 pub(crate) struct Slot {
-    _lease: Lease,
+    lease: Lease,
     pub exe: PathBuf,
+}
+
+impl Slot {
+    /// Lets `cmd`'s process hold the slot's lock as well, so the slot stays taken while the
+    /// helper runs, also when this process lets go of it first or is killed.
+    #[expect(
+        unsafe_code,
+        reason = "handing the lock's descriptor to the helper needs pre_exec and fcntl"
+    )]
+    fn share_with(&mut self, cmd: &mut Command) {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::process::CommandExt as _;
+        let fd = self.lease.file().as_raw_fd();
+        // SAFETY: the closure runs in the child between fork and exec and only calls fcntl,
+        // which is async signal safe, on a descriptor this process keeps open until then.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
 }
 
 /// The first slot below `dir` no other capture holds, with an up to date copy of `exe`.
@@ -43,10 +67,7 @@ pub(crate) fn slot(dir: &Path, exe: &Path) -> Result<Slot> {
         if let Some(lease) = Lease::try_take(&dir.join(format!("{n}.lock")), Mode::Only)? {
             let copy = dir.join(n.to_string()).join("fearlezz");
             fresh(exe, &copy)?;
-            return Ok(Slot {
-                _lease: lease,
-                exe: copy,
-            });
+            return Ok(Slot { lease, exe: copy });
         }
         n += 1;
     }
@@ -55,6 +76,8 @@ pub(crate) fn slot(dir: &Path, exe: &Path) -> Result<Slot> {
 /// Copies `exe` to `copy` unless the copy beside its stamp came from this very file. Only
 /// the slot's holder writes it, so no capture runs from it meanwhile.
 fn fresh(exe: &Path, copy: &Path) -> Result<()> {
+    // Resolved, so an install through a symlink (a Nix profile) names the build it runs.
+    let exe = &std::fs::canonicalize(exe).with_context(|| format!("reading {}", exe.display()))?;
     let meta = std::fs::metadata(exe).with_context(|| format!("reading {}", exe.display()))?;
     let stamp = format!(
         "{}\n{}\n{:?}\n",
@@ -78,8 +101,9 @@ fn fresh(exe: &Path, copy: &Path) -> Result<()> {
 /// A slot for a capture of this binary, and the helper's command from its copy.
 fn helper(kind: &str, window: u32, path: &Path, frame: &Frame) -> Result<(Slot, Command)> {
     let exe = std::env::current_exe().context("finding this binary to copy for a capture")?;
-    let slot = slot(&crate::files::UserDir::Cache.path()?.join("capture"), &exe)?;
+    let mut slot = slot(&crate::files::UserDir::Cache.path()?.join("capture"), &exe)?;
     let mut cmd = Command::new(&slot.exe);
+    slot.share_with(&mut cmd);
     cmd.args(["setup", "capture", kind, &window.to_string()])
         .arg(path)
         .arg(format!("--crop-top={}", frame.crop_top));
@@ -257,6 +281,25 @@ mod tests {
         drop(first);
         let third = slot(&slots, &exe).unwrap();
         assert_ne!(third.exe, second.exe, "a held slot is never handed out");
+    }
+
+    #[test]
+    fn a_helper_keeps_its_slot_after_this_process_lets_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = exe(dir.path(), "build one");
+        let slots = dir.path().join("capture");
+        let mut held = slot(&slots, &exe).unwrap();
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        held.share_with(&mut cmd);
+        let mut helper = cmd.spawn().unwrap();
+        let path = held.exe.clone();
+        drop(held);
+        let next = slot(&slots, &exe).unwrap();
+        assert_ne!(next.exe, path, "the helper still runs from its copy");
+        drop(next);
+        helper.kill().unwrap();
+        helper.wait().unwrap();
     }
 
     #[test]
