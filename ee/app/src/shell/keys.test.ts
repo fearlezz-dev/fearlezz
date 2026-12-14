@@ -6,12 +6,18 @@ const press = (key: string, more: Partial<Pressed> = {}): Pressed => ({ key, met
 const calm = { typing: false, covered: false };
 
 describe("slash", () => {
+  const board = placeOf("/board");
   test("opens the palette anywhere a person is not typing", () => {
-    expect(opensPalette(press("/"), calm)).toBe(true);
-    expect(opensPalette(press("/"), { ...calm, typing: true })).toBe(false);
-    expect(opensPalette(press("/", { ctrlKey: true }), calm)).toBe(false);
-    expect(opensPalette(press("/", { defaultPrevented: true }), calm)).toBe(false);
-    expect(opensPalette(press("?"), calm)).toBe(false);
+    expect(opensPalette(press("/"), board, calm)).toBe(true);
+    expect(opensPalette(press("/"), placeOf("/"), calm)).toBe(true);
+    expect(opensPalette(press("/"), board, { ...calm, typing: true })).toBe(false);
+    expect(opensPalette(press("/", { ctrlKey: true }), board, calm)).toBe(false);
+    expect(opensPalette(press("/", { defaultPrevented: true }), board, calm)).toBe(false);
+    expect(opensPalette(press("?"), board, calm)).toBe(false);
+  });
+
+  test("does nothing on a share link, which leads nowhere else", () => {
+    expect(opensPalette(press("/"), placeOf("/-/share/abc"), calm)).toBe(false);
   });
 });
 

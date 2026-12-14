@@ -484,3 +484,22 @@ test("a share says once that it only looks, with a sign in to review", async ({ 
   await expect(signIn).toHaveAttribute("href", `/login?next=${encodeURIComponent("/seamlezz/fearlezz/pull/61")}`);
   await expect(page.getByText("Only views")).toHaveCount(0);
 });
+
+test("a share's bar names only Fearlezz and whether it is live, with no way to other pages", async ({ page }) => {
+  await show(page, SHARE_PATH, WORK.shared!.world);
+  await expect(page.locator("[data-title]")).toBeVisible();
+  const band = page.locator(".bp-band");
+  await expect(band).toContainText("Fearlezz");
+  await expect(band.locator(".bp-live")).toHaveText("Live");
+  // No places, no Jump, no tabs along a phone's foot.
+  await expect(page.locator("a[href='/'], a[href='/board'], a[href='/repositories'], a[href='/settings']")).toHaveCount(0);
+  await expect(page.locator("[data-jump]")).toHaveCount(0);
+  await expect(page.locator(".bp-tabs")).toHaveCount(0);
+  // Nor keys in the foot that lead to them.
+  const keys = page.locator(".bp-shell-keys");
+  await expect(keys).not.toContainText("jump or run");
+  await expect(keys).not.toContainText("overview");
+  // And `/` opens no palette to jump from.
+  await page.keyboard.press("/");
+  await expect(page.locator(".bp-palette")).toHaveCount(0);
+});

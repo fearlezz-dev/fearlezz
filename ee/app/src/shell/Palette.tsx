@@ -88,7 +88,7 @@ export function Commands() {
     });
     const keys = (e: KeyboardEvent) => {
       if (open()) return;
-      if (opensPalette(e, { typing: typing(e.target) })) {
+      if (opensPalette(e, placeOf(location.pathname), { typing: typing(e.target) })) {
         e.preventDefault();
         setOpen(true);
       } else if (leadsHome(e, placeOf(location.pathname), { typing: typing(e.target), covered: covered() })) {
