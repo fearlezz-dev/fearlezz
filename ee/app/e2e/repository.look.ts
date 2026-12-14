@@ -143,6 +143,42 @@ test("keys 1 to 6 jump to a section", async ({ page }) => {
   await expect(page.locator("#section-health")).toBeFocused();
 });
 
+/** WCAG contrast of `color` against the band and the sheet, both read from the drawing's tokens. */
+const contrasts = (page: Page, selector: string) =>
+  page.locator(selector).first().evaluate((key) => {
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+    const lum = (c: string) => {
+      const [r, g, b] = rgb(c).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const ratio = (a: string, b: string) => {
+      const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+      return Math.round(((x! + 0.05) / (y! + 0.05)) * 100) / 100;
+    };
+    // A token read as a colour: a probe inside the drawing resolves it.
+    const token = (name: string) => {
+      const probe = document.createElement("i");
+      probe.style.color = `var(${name})`;
+      key.appendChild(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    };
+    const color = getComputedStyle(key).color;
+    return { band: ratio(color, token("--band")), sheet: ratio(color, token("--sheet")) };
+  });
+
+test("on light, section keys and footer keys read on the band and the sheet", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "a phone shows no keys");
+  await page.emulateMedia({ colorScheme: "light" });
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
+  for (const selector of [".rp-jumps kbd", ".rp-strip .rp-n", ".bp-shell-keys kbd"]) {
+    const ratio = await contrasts(page, selector);
+    expect(ratio.band, `${selector} on the band`).toBeGreaterThanOrEqual(4.5);
+    expect(ratio.sheet, `${selector} on the sheet`).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test("the page never scrolls; only its region does", async ({ page }) => {
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
   const sizes = () =>

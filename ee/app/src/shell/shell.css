@@ -31,7 +31,7 @@ body:has(.bp-shell)::before { display: none; }
 }
 .bp-shell-keys kbd, .bp-palette kbd {
   display: inline; min-width: 0; height: auto; margin: 0 3px 0 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
-  font: 700 12px var(--mono); color: var(--chalk);
+  font: 700 12px var(--mono); color: var(--key);
 }
 /* The pages as tabs along the foot, on a phone only. They are the shell's last row, not laid
    over the page, so nothing (a fold, a sticky part) ever sits under them. */

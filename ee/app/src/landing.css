@@ -29,7 +29,7 @@ html.l-snapping { scroll-snap-type: y proximity; }
 /* The words under a headline run as wide as the sheet and wrap evenly, never leaving a word alone. */
 .l-head p { margin: 12px auto 0; max-width: var(--l-measure, 30ch); font-size: 19px; line-height: 1.4; color: var(--soft); text-wrap: balance; }
 .l-head p kbd {
-  font: 700 15px var(--mono); color: var(--code); padding: 1px 7px; background: none; border: 0; border-radius: 0;
+  font: 700 15px var(--mono); color: var(--key); padding: 1px 7px; background: none; border: 0; border-radius: 0;
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--soft) 50%, transparent);
 }
 .l-buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 20px; }
