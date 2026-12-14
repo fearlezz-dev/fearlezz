@@ -540,3 +540,103 @@ by: Source,
  * When, in milliseconds since the epoch.
  */
 at: number, };
+
+export type Recent = { 
+/**
+ * When it was read, in milliseconds since the epoch.
+ */
+now: number, 
+/**
+ * How many days it reaches back.
+ */
+days: number, 
+/**
+ * Where the window starts: `days` before now.
+ */
+from: number, 
+/**
+ * Where this week starts: `WEEK_DAYS` before now, or the window's start if later.
+ */
+week: number, 
+/**
+ * The efforts part of none shown, by when they started; each with its parts.
+ */
+lines: Array<Line>, };
+
+export type Line = { 
+/**
+ * The effort.
+ */
+effort: number, 
+/**
+ * Its title.
+ */
+title: string, 
+/**
+ * Where the line starts: when the effort started (its first fact, which may come before it
+ * was named), or the window's start when that was before it.
+ */
+from: number, 
+/**
+ * Whether it started inside the window, so a part's line branches off its effort's there.
+ */
+began: boolean, 
+/**
+ * When it was done, where the line ends (and a part's joins its effort's); none while it
+ * is open, and its line goes on past now.
+ */
+to?: number | null, 
+/**
+ * Its stations, oldest first.
+ */
+stations: Array<Station>, 
+/**
+ * Its parts, by when they started.
+ */
+parts: Array<Line>, };
+
+export type Station = { 
+/**
+ * When, in milliseconds since the epoch.
+ */
+at: number, 
+/**
+ * What it marks.
+ */
+kind: StationKind, 
+/**
+ * What it was, in a few words: the ask that waited, the pull request.
+ */
+words?: string | null, 
+/**
+ * Whether it still waits: an ask nobody answered yet.
+ */
+open?: boolean, };
+
+export type StationKind = "started" | "pull_opened" | "proved" | "needs_you" | "merged" | "landed" | "working";
+
+export type WorkFacts = { 
+/**
+ * Its GitHub repository, `owner/name`, in any case.
+ */
+repository: string, 
+/**
+ * Its branch.
+ */
+branch: string, 
+/**
+ * Its pull request's number, when it has one.
+ */
+pull?: number | null, 
+/**
+ * When its pull request was first seen open, in milliseconds since the epoch.
+ */
+opened?: number | null, 
+/**
+ * When each run of its proof that passed ended, in milliseconds since the epoch.
+ */
+passed: Array<number>, 
+/**
+ * When its pull request merged, in milliseconds since the epoch.
+ */
+merged?: number | null, };

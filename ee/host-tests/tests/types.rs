@@ -123,7 +123,8 @@ fn declarations() -> String {
     text
 }
 
-/// Every type of the track model the board, inbox and efforts pages read, each declared once.
+/// Every type of the track model the board, inbox, efforts and recent pages read, each declared
+/// once.
 fn track_declarations() -> String {
     let cfg = Config::new().with_large_int("number");
     let decls = [
@@ -167,6 +168,11 @@ fn track_declarations() -> String {
         track::LinkKind::decl(&cfg),
         track::LinkGroup::decl(&cfg),
         track::Attachment::decl(&cfg),
+        track::Recent::decl(&cfg),
+        track::Line::decl(&cfg),
+        track::Station::decl(&cfg),
+        track::StationKind::decl(&cfg),
+        track::WorkFacts::decl(&cfg),
     ];
     let mut text = String::from(
         "// Generated from crates/fearlezz-track by ee/host-tests/tests/types.rs; do not edit.\n\
