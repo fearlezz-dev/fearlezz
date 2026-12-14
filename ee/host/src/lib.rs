@@ -183,6 +183,10 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
             let path = format!("/link?from={}", space::id(id)?);
             space::say(req, env, config, &path).await
         }
+        ("POST", ["api", "track", "v1", "efforts", id, "done"]) => {
+            let path = format!("/done?id={}", space::id(id)?);
+            space::say(req, env, config, &path).await
+        }
         ("POST", ["api", "track", "v1", "attachments"]) => {
             space::say(req, env, config, "/attach").await
         }

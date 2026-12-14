@@ -60,4 +60,15 @@ describe("eventRevisions", () => {
     ] as unknown as Event[];
     expect(eventRevisions(events, NOW).map((r) => r.by)).toEqual(["agent", "agent"]);
   });
+
+  test("an effort done says whether its pull request merged or the person said so", () => {
+    const events = [
+      { at: NOW, what: "finished", by: "seen" },
+      { at: NOW - 1000, what: "finished", by: "person" },
+    ] as Event[];
+    expect(eventRevisions(events, NOW).map((r) => [r.change, r.by])).toEqual([
+      ["Done: its pull request merged", "seen"],
+      ["Done", "you"],
+    ]);
+  });
 });

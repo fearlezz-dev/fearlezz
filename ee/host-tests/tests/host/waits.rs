@@ -698,6 +698,65 @@ pub(crate) fn efforts_nest_link_and_roll_up_where_their_sessions_stand() {
     );
 }
 
+pub(crate) fn the_person_says_an_effort_is_done_or_not() {
+    let cookie = sign_in("tracker-code", "/");
+    let made = effort(&cookie, &json!({"title": "Done by hand"}));
+    assert_eq!(made.get("finished"), None, "a new effort is open: {made:#}");
+    let done = say(
+        &cookie,
+        &format!("/api/track/v1/efforts/{}/done", made["id"]),
+        &json!({"done": true}),
+    );
+    assert_eq!(done.status, 200, "{}", done.text());
+    let done = done.json();
+    assert_eq!(done["finished"]["by"], "person", "{done:#}");
+    let at = done["finished"]["at"].as_i64().unwrap();
+    assert!((now_ms() - at).abs() < 10 * MINUTE, "done now: {done:#}");
+    let row = row(&tree(&cookie)["efforts"], &made["id"]).unwrap();
+    assert_eq!(
+        row["effort"]["finished"], done["finished"],
+        "the tree shows it"
+    );
+    let detail = get(
+        &format!("/api/track/v1/efforts/{}", made["id"]),
+        &[("Cookie", &cookie)],
+    )
+    .json();
+    assert_eq!(
+        detail["events"][0]["what"], "finished",
+        "its page says it was done: {detail:#}"
+    );
+
+    // Saying it again keeps when it was first done.
+    let again = say(
+        &cookie,
+        &format!("/api/track/v1/efforts/{}/done", made["id"]),
+        &json!({"done": true}),
+    )
+    .json();
+    assert_eq!(again["finished"], done["finished"], "{again:#}");
+    let open = say(
+        &cookie,
+        &format!("/api/track/v1/efforts/{}/done", made["id"]),
+        &json!({"done": false}),
+    );
+    assert_eq!(open.status, 200, "{}", open.text());
+    assert_eq!(open.json().get("finished"), None, "open again");
+
+    let missing = say(
+        &cookie,
+        "/api/track/v1/efforts/9999999/done",
+        &json!({"done": true}),
+    );
+    assert_eq!(missing.status, 404, "{}", missing.text());
+    let unsaid = say(
+        &cookie,
+        &format!("/api/track/v1/efforts/{}/done", made["id"]),
+        &json!({}),
+    );
+    assert_eq!(unsaid.status, 400, "{}", unsaid.text());
+}
+
 /// Every effort's title and who made it, anywhere in `rows`.
 fn tree_titles(rows: &Value) -> Vec<(String, String)> {
     rows.as_array()

@@ -158,6 +158,7 @@ fn track_declarations() -> String {
         track::Rolled::decl(&cfg),
         track::Effort::decl(&cfg),
         track::Done::decl(&cfg),
+        track::Finished::decl(&cfg),
         track::Source::decl(&cfg),
         track::Detail::decl(&cfg),
         track::Event::decl(&cfg),
