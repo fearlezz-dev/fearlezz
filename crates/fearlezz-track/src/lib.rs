@@ -7,7 +7,8 @@
 //! and sends them to the person's own space on the proof host in a [`Batch`]. The host keeps
 //! them and derives each [`Session`] from them with [`Session::derive`], opens a [`Wait`] for
 //! each ask (and for what a work the host proves asks of the person, [`WorkAsk`]), and shows
-//! the waits as the person's [`Inbox`] and the [`Effort`]s as a [`Tree`].
+//! the waits as the person's [`Inbox`] and the [`Effort`]s as a [`Tree`], and what happened to
+//! them lately as [`Recent`] lines.
 //!
 //! These types are the allow list of what may leave a machine. A signal says which agent and
 //! session, when, what kind of moment it was, and where (a GitHub repository, a branch and a
@@ -32,6 +33,7 @@
 
 mod channel;
 mod effort;
+mod recent;
 mod session;
 mod signal;
 mod wait;
@@ -40,6 +42,9 @@ pub use channel::{Delivered, Down, StatusAnswer, StatusAsk};
 pub use effort::{
     Attachment, Detail, Done, Effort, EffortRef, Event, Facts, Finished, Happened, Link, LinkGroup,
     LinkKind, Member, Report, Rolled, Row, Source, Tree,
+};
+pub use recent::{
+    DAY_MS, Line, RECENT_DAYS, Recent, RecentFacts, Station, StationKind, WEEK_DAYS, WorkFacts,
 };
 pub use session::{Need, QUIET_MS, Session, Standing, TURN_MS};
 pub use signal::{Accepted, Agent, Ask, Batch, Kind, Place, SessionKey, Signal};
