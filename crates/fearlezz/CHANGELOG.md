@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.6.1...v0.7.0) (2026-12-14)
+
+
+### Features
+
+* group changed pictures by change ([#131](https://github.com/fearlezz-dev/fearlezz/issues/131)) ([ebceeb3](https://github.com/fearlezz-dev/fearlezz/commit/ebceeb31e58485801e75e0e6195e50ecfbaac341))
+* name pattern for a check's pictures ([#130](https://github.com/fearlezz-dev/fearlezz/issues/130)) ([ffb2f58](https://github.com/fearlezz-dev/fearlezz/commit/ffb2f5826e62b429271a0e2f177fe21e9b624c24))
+* review changes in two passes ([#136](https://github.com/fearlezz-dev/fearlezz/issues/136)) ([b898d2e](https://github.com/fearlezz-dev/fearlezz/commit/b898d2e722b61de6c9c4e8b5299deea8f24c1812))
+
+
+### Bug Fixes
+
+* a check step the host fails no longer keeps the run from closing ([#148](https://github.com/fearlezz-dev/fearlezz/issues/148)) ([fdeff45](https://github.com/fearlezz-dev/fearlezz/commit/fdeff45008f7d7a94a716feb4ccf6b001d645e7f))
+* a check that could not run blocks the proof, a failed review publish is tried again, sign in stays on the host, and a lowered findings level weakens ([#122](https://github.com/fearlezz-dev/fearlezz/issues/122)) ([c038820](https://github.com/fearlezz-dev/fearlezz/commit/c038820f56d8c450f4264702d855425d4afee734))
+* an answer GitHub never finishes is no answer, and the host suite runs alone ([#138](https://github.com/fearlezz-dev/fearlezz/issues/138)) ([520997f](https://github.com/fearlezz-dev/fearlezz/commit/520997f1e0f5d2034db92a6300bb5a2d1f24da70))
+* each window still and film runs in a helper from a copy of its own, so two Fearlezz runs no longer stall replayd ([#157](https://github.com/fearlezz-dev/fearlezz/issues/157)) ([a276bbf](https://github.com/fearlezz-dev/fearlezz/commit/a276bbf82769747cdff1785880155fb19e3d6225))
+* GitHub saying nothing is never a no to a role, a public repository, a sign in or its renewal ([6823851](https://github.com/fearlezz-dev/fearlezz/commit/6823851295764deb4686c889bffa9682d6af7413))
+* the agents piece no longer makes Claude Code ask before every git push and curl ([#120](https://github.com/fearlezz-dev/fearlezz/issues/120)) ([189fda1](https://github.com/fearlezz-dev/fearlezz/commit/189fda1b1b2a04497dd14019588695adc85cf00e))
+* wrap the doc of a silent answer ([ad24a06](https://github.com/fearlezz-dev/fearlezz/commit/ad24a062b9ec777bff6f14f651bc443075246928))
+
 ## [0.6.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.6.0...v0.6.1) (2026-11-30)
 
 
