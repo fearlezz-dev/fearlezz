@@ -295,7 +295,8 @@ pub(crate) async fn effort(req: &Request, env: &Env, config: &Config, id: &str) 
 }
 
 /// `POST /api/track/v1/waits/<id>/answer`, `POST /api/track/v1/status`, `POST /api/track/v1/efforts`,
-/// `POST /api/track/v1/efforts/<id>/links`, `POST /api/track/v1/attachments` and
+/// `POST /api/track/v1/efforts/<id>/links`, `POST /api/track/v1/efforts/<id>/done`,
+/// `POST /api/track/v1/attachments` and
 /// `POST /api/track/v1/full-send`: what the person says in their space, as JSON from the app's
 /// own page with their browser session; never with a token, so no agent says any of it.
 pub(crate) async fn say(mut req: Request, env: &Env, config: &Config, path: &str) -> Answer {
@@ -1049,9 +1050,57 @@ impl SpaceRoom {
             asks.work.branch.clone(),
         );
         let full_send = Self::marked(store, now)?.contains(&at);
+        let merged = asks.merged.then(|| asks.work.clone());
         let settled = store.asks(asks, full_send, now)?;
-        self.tell_waits(store, now, &settled.changed, false).await;
+        let closed = match merged {
+            Some(work) => store.merged(work, Self::working_at(store, &at, now)?, now)?,
+            None => Vec::new(),
+        };
+        self.tell_waits(store, now, &settled.changed, !closed.is_empty())
+            .await;
         Response::from_json(&settled)
+    }
+
+    /// The attached sessions that work at `place` (a repository lowercased and a branch): the
+    /// ones whose efforts that place's merge closes.
+    fn working_at(store: &Store, place: &(String, String), now: i64) -> Result<Vec<SessionKey>> {
+        let mut keys: Vec<SessionKey> = store
+            .attachments()?
+            .into_iter()
+            .map(|a| a.session)
+            .collect();
+        keys.sort();
+        keys.dedup();
+        Ok(store
+            .sessions(&keys)?
+            .iter()
+            .filter_map(|signals| Session::derive(signals, now))
+            .filter(|session| self::place(session).as_ref() == Some(place))
+            .map(|session| session.key)
+            .collect())
+    }
+
+    /// `/done?id=<id>`: the person says effort `id` is done or not (`{"done"}`). Answers the
+    /// effort as it now is; `404` for one the space does not have.
+    async fn done(&self, store: &Store, mut req: Request) -> Result<Response> {
+        #[derive(Deserialize)]
+        struct Saying {
+            done: bool,
+        }
+        let Some(id) = number(&req, "id") else {
+            return refuse(400, "name the effort by its id");
+        };
+        let Ok(said) = req.json::<Saying>().await else {
+            return refuse(400, "send {\"done\": true} or {\"done\": false}");
+        };
+        let now = now_ms();
+        match store.finish(id, said.done, now)? {
+            Some(effort) => {
+                self.tell_waits(store, now, &[], true).await;
+                Response::from_json(&effort)
+            }
+            None => refuse(404, "no such effort"),
+        }
     }
 
     /// `/refuse?id=<id>`: GitHub would not carry out the answer taken for wait `id`, for
@@ -1353,6 +1402,7 @@ impl DurableObject for SpaceRoom {
             "/refuse" => self.refuse_wait(&store, req).await,
             "/marked" => Response::from_json(&Self::marked(&store, now_ms())?),
             "/link" => self.link(&store, req).await,
+            "/done" => self.done(&store, req).await,
             "/attach" => self.attach(&store, req).await,
             "/full-send" => self.full_send(&store, req).await,
             "/status" => self.status(&store, req).await,

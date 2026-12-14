@@ -518,6 +518,96 @@ pub(crate) fn someone_without_write_access_never_gets_a_merge() {
     );
 }
 
+/// The effort titled `title` in the efforts' tree of the person whose browser session `cookie`
+/// holds, anywhere in it.
+fn effort_titled(cookie: &str, title: &str) -> Value {
+    fn find(rows: &Value, title: &str) -> Option<Value> {
+        rows.as_array()?.iter().find_map(|r| {
+            if r["effort"]["title"] == title {
+                Some(r["effort"].clone())
+            } else {
+                find(&r["parts"], title)
+            }
+        })
+    }
+    let answer = get("/api/track/v1/efforts", &[("Cookie", cookie)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    find(&answer.json()["efforts"], title).unwrap_or_else(|| panic!("no effort {title}"))
+}
+
+pub(crate) fn a_merge_closes_the_efforts_of_its_branch_that_land_once() {
+    let token = cli_token("writer");
+    let at = now_ms() - MINUTE;
+    let place = json!({"repository": "owner/review", "branch": "asks/closes", "folder": "review"});
+    sent(
+        &token,
+        &[
+            signal(
+                "asks-closes",
+                1,
+                at,
+                json!({"kind": "started", "place": place}),
+            ),
+            signal(
+                "asks-closes",
+                2,
+                at + 1,
+                json!({"kind": "attached", "effort": {"title": "Closes on merge"}}),
+            ),
+        ],
+    );
+    let writer = sign_in("writer-code", "/");
+    let by_hand = super::waits::say(
+        &writer,
+        "/api/track/v1/efforts",
+        &json!({"title": "Closes by hand only"}),
+    );
+    assert_eq!(by_hand.status, 200, "{}", by_hand.text());
+    let by_hand = by_hand.json();
+    let attached = super::waits::say(
+        &writer,
+        "/api/track/v1/attachments",
+        &json!({"session": {"agent": "claude_code", "id": "asks-closes"}, "effort": by_hand["id"]}),
+    );
+    assert_eq!(attached.status, 200, "{}", attached.text());
+    let told = effort_titled(&writer, "Closes on merge");
+    assert_eq!(told["done"], "landed", "an agent's effort lands: {told:#}");
+    assert_eq!(told["finished"], Value::Null, "open before the merge");
+
+    passed(712, "asks/closes");
+    let merge = ask(&writer, 712, "merge");
+    let said = answer(&writer, &merge, "yes", "asks-closes-yes");
+    assert_eq!(said.status, 200, "{}", said.text());
+    room_wakes(712);
+    let finished = eventually(|| {
+        let effort = effort_titled(&writer, "Closes on merge");
+        match effort["finished"].clone() {
+            Value::Null => Err(format!("not closed yet: {effort:#}")),
+            finished => Ok(finished),
+        }
+    });
+    assert_eq!(finished["by"], "seen", "GitHub merged it: {finished:#}");
+    assert_eq!(
+        effort_titled(&writer, "Closes by hand only")["finished"],
+        Value::Null,
+        "by hand stays the person's"
+    );
+
+    // The person opens it again; the work merged once, so it stays open.
+    let reopened = super::waits::say(
+        &writer,
+        &format!("/api/track/v1/efforts/{}/done", told["id"]),
+        &json!({"done": false}),
+    );
+    assert_eq!(reopened.status, 200, "{}", reopened.text());
+    room_wakes(712);
+    assert_eq!(
+        effort_titled(&writer, "Closes on merge")["finished"],
+        Value::Null,
+        "a merge closes an effort once"
+    );
+}
+
 /// Wakes the room of pull request `pull` of `owner/review`, as its alarm would, and waits until
 /// it looked.
 fn room_wakes(pull: u64) {
