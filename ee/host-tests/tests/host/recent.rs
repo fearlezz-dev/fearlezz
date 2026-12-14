@@ -138,3 +138,16 @@ pub(crate) fn recent_draws_the_persons_efforts_with_the_stations_of_their_works(
 fn kind_prompted() -> Value {
     json!({"kind": "prompted"})
 }
+
+pub(crate) fn the_recent_page_asks_to_sign_in_first() {
+    let answer = navigate("/recent", &[]);
+    assert_eq!(answer.status, 302, "{}", answer.text());
+    assert_eq!(
+        answer.header("location"),
+        Some("/login?next=%2Frecent"),
+        "Recent leads to sign in first, and back"
+    );
+    let cookie = sign_in("recaller-code", "/");
+    let page = navigate("/recent?days=30", &[("Cookie", &cookie)]);
+    assert_eq!(page.status, 200, "{}", page.text());
+}
