@@ -825,7 +825,9 @@ impl SpaceRoom {
 
     /// Tells the open boards the waits that changed, and the efforts' tree when `efforts`
     /// changed (an effort, a link, an attachment, or an attached session or its wait). A board that missed it reads it again when it opens.
+    /// Every change of waits passes here, so it pushes the person's browsers too, board or none.
     async fn tell_waits(&self, store: &Store, now: i64, waits: &[Wait], efforts: bool) {
+        self.notify(store, now, waits).await;
         if !self.watched() {
             return;
         }
@@ -846,6 +848,87 @@ impl SpaceRoom {
         if let Err(error) = told.await {
             worker::console_error!("the boards were not told of waits or efforts: {error}");
         }
+    }
+
+    /// Pushes what of `waits` changed for the person's browsers: an ask that needs them now and
+    /// was not pushed (new, or open again after GitHub refused the answer taken) is shown, if its
+    /// kind pushes; one pushed that no longer needs them (answered anywhere, taken, moved on) is
+    /// closed. What full send answered as it arrived was never shown, so nothing is sent for it.
+    /// A push that fails never fails what changed the waits.
+    async fn notify(&self, store: &Store, now: i64, waits: &[Wait]) {
+        if waits.is_empty() {
+            return;
+        }
+        let pushed = async {
+            let browsers = store.browsers()?;
+            if browsers.is_empty() {
+                return Ok(());
+            }
+            let config = Config::from(&self.env)?;
+            let Some(pusher) = push::Pusher::of(&config).await? else {
+                return Ok(());
+            };
+            let preferences = store.preferences()?;
+            for wait in waits {
+                let needs = wait.is_open() && wait.taken.is_none();
+                let shown = store.shown(wait.id)?;
+                let (message, urgency, ttl) = if needs && !shown {
+                    if preferences.off.contains(&wait.kind) {
+                        continue;
+                    }
+                    store.show(wait.id, true)?;
+                    let repository = Self::repository_of(store, wait, now)?;
+                    (
+                        push::asking(wait, repository.as_deref()),
+                        push::Urgency::High,
+                        push::ASK_TTL,
+                    )
+                } else if !needs && shown {
+                    store.show(wait.id, false)?;
+                    let close = push::Message::Close {
+                        tag: push::tag(wait.id),
+                    };
+                    (close, push::Urgency::Low, push::CLOSE_TTL)
+                } else {
+                    continue;
+                };
+                for (browser, subscription) in &browsers {
+                    if matches!(message, push::Message::Close { .. })
+                        && push::shows_every_push(subscription)
+                    {
+                        continue;
+                    }
+                    match pusher
+                        .send(subscription, &message, urgency, ttl, crate::now())
+                        .await?
+                    {
+                        push::Sent::Taken => {}
+                        push::Sent::Gone => {
+                            store.drop_browser(&browser.id)?;
+                        }
+                        push::Sent::Failed(why) => {
+                            worker::console_log!("a push to {} failed: {why}", browser.id);
+                        }
+                    }
+                }
+            }
+            Ok::<(), worker::Error>(())
+        };
+        if let Err(error) = pushed.await {
+            worker::console_error!("the person's browsers were not pushed to: {error}");
+        }
+    }
+
+    /// The repository the session that asks `wait` works in, when a session asks and says.
+    fn repository_of(store: &Store, wait: &Wait, now: i64) -> Result<Option<String>> {
+        let Some(key) = wait.session() else {
+            return Ok(None);
+        };
+        Ok(store
+            .sessions(std::slice::from_ref(key))?
+            .iter()
+            .filter_map(|signals| Session::derive(signals, now))
+            .find_map(|session| session.place.repository))
     }
 
     /// Tells the open boards every session marked full send, after a mark was set or ended.

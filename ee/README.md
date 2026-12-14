@@ -784,6 +784,19 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
   `404` or `410` forgets the browser. The page never reads an endpoint back.
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
   (`push_settings`), so a kind added later pushes from the start.
+- **Asks.** Every change of the space's waits passes `notify` (`ee/host/src/space.rs`), board
+  open or not. A wait that needs the person now (open, no answer taken) and was not pushed is
+  pushed to each browser, unless its kind is off: `Urgency: high`, kept a day, tagged
+  `wait-<id>` (its `Topic` too, so a later push of it replaces one not yet delivered), and Open
+  goes to `/?ask=<id>`, which the needs page opens on that ask's focus. Its title says what it
+  asks (`Merge “Settings and admin”?`, `Look at “…”`, `Allow …?`, or a question's own words)
+  and its body where and who waits (`owner/repo #137 · Checks passed.`, `owner/repo · Claude
+  Code waits.`, or why GitHub refused). A wait pushed that no longer needs the person (answered
+  anywhere, its yes taken, moved on) is closed: a `close` push, `Urgency: low`, kept an hour.
+  The space keeps which waits it pushed (`push_shown`), so a merge GitHub refused, open again,
+  pushes again, and an ask answered before its push (full send, or moved on in the same batch)
+  pushes nothing. Apple's push service gets no `close`, since Safari ends a subscription that
+  is pushed to without a notification shown; there the notification stays until it is opened.
 - **Served from the root.** The service worker (`ee/app/public/sw.js`) is `/sw.js`, so its scope
   is the whole app, and `/manifest.webmanifest` lets a phone open the page from its home screen
   (iOS pushes only there). Each push is JSON: `show` (title, body, tag, where Open leads, and
@@ -800,7 +813,8 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
 with Turn off and this one marked, the note for phones, Send a test (T), What pushes, and how a
-push looks.
+push looks. `tests/ee` drives it against a fake push service that decrypts what it got with the
+browser's keys.
 
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
 ec_paramgen_curve:P-256`, put the PEM in 1Password as `VAPID_KEY` (declared in

@@ -95,7 +95,12 @@ export function NeedsPage() {
   const open = createMemo(() => (board()?.waits ?? []).filter((w) => !done().has(w.id)));
   const cols = createMemo(() => columns(open()));
   const order = createMemo(() => walk(cols()));
-  const [view, setView] = createSignal<View>({ mode: "overview" });
+  // A push's Open comes as `/?ask=<id>`: the page opens on that ask's focus and drops the id from
+  // the address, so a reload shows the overview. An ask no longer open moves on as one that
+  // closed while in focus does.
+  const asked = Number(new URLSearchParams(location.search).get("ask"));
+  if (location.search) history.replaceState(history.state, "", location.pathname + location.hash);
+  const [view, setView] = createSignal<View>(Number.isSafeInteger(asked) && asked > 0 ? { mode: "focus", id: asked } : { mode: "overview" });
 
   const focused = createMemo(() => {
     const v = view();

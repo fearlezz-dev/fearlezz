@@ -34,7 +34,7 @@ use crate::push::{Browser, MOST_BROWSERS, Preferences, Subscription};
 /// key that makes a resend the same row: its session (agent and id) and its place in the
 /// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
 /// they are found by.
-const MIGRATIONS: [&[&str]; 5] = [
+const MIGRATIONS: [&[&str]; 6] = [
     &[
         "CREATE TABLE IF NOT EXISTS signals (
            agent TEXT NOT NULL,
@@ -144,6 +144,9 @@ const MIGRATIONS: [&[&str]; 5] = [
            body TEXT NOT NULL
          ) WITHOUT ROWID",
     ],
+    // The waits whose ask was pushed and not yet closed, so each is pushed once while it needs
+    // the person and closed once when it no longer does.
+    &["CREATE TABLE push_shown (wait INTEGER PRIMARY KEY)"],
 ];
 
 #[wasm_bindgen]
@@ -943,6 +946,30 @@ impl Store {
                ON CONFLICT (name) DO UPDATE SET body = excluded.body",
             vec![serde_json::to_string(preferences)?.into()],
         )?;
+        Ok(())
+    }
+
+    /// Whether wait `id`'s ask was pushed and not yet closed.
+    pub(crate) fn shown(&self, id: u64) -> Result<bool> {
+        let found = self
+            .sql
+            .exec(
+                "SELECT wait FROM push_shown WHERE wait = ?1",
+                vec![SqlStorageValue::from(sql_id(id))],
+            )?
+            .to_array::<serde_json::Value>()?;
+        Ok(!found.is_empty())
+    }
+
+    /// Notes wait `id`'s ask as pushed, or as closed when `shown` is false.
+    pub(crate) fn show(&self, id: u64, shown: bool) -> Result<()> {
+        let statement = if shown {
+            "INSERT INTO push_shown (wait) VALUES (?1) ON CONFLICT (wait) DO NOTHING"
+        } else {
+            "DELETE FROM push_shown WHERE wait = ?1"
+        };
+        self.sql
+            .exec(statement, vec![SqlStorageValue::from(sql_id(id))])?;
         Ok(())
     }
 
