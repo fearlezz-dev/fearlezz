@@ -47,6 +47,9 @@ pub(crate) struct Report {
     pub proof: Proof,
     /// The run on the proof host, while it takes it.
     stream: Option<host::Stream>,
+    /// Whether the host failed to take a check's step: it is sent no more steps, but the
+    /// close still goes, since done carries the whole proof.
+    behind: bool,
     /// The host's page of the work, once the host opened the run.
     page: Option<String>,
     /// Why a job that could have had the host's page sent nothing, for the job summary.
@@ -126,6 +129,7 @@ impl Report {
             page: stream.as_ref().map(|s| s.url.clone()),
             unsent,
             stream,
+            behind: false,
             proof,
             bundle: out.proof,
             ci: true,
@@ -165,6 +169,7 @@ impl Report {
             page: stream.as_ref().map(|s| s.url.clone()),
             unsent: None,
             stream,
+            behind: false,
             proof,
             bundle: None,
             ci: false,
@@ -175,7 +180,7 @@ impl Report {
 
     /// A check starts.
     pub(crate) fn starts(&mut self, check: &Check) {
-        sent(&mut self.stream, |s| s.started(&check.id));
+        self.step(|s| s.started(&check.id));
     }
 
     /// What `check` came to, as the terminal says it at once and the proof holds it.
@@ -197,8 +202,19 @@ impl Report {
             }
         };
         entry.platform.clone_from(&self.platform);
-        sent(&mut self.stream, |s| s.finished(&entry, look));
+        self.step(|s| s.finished(&entry, look));
         self.proof.checks.push(entry);
+    }
+
+    /// Sends one check's step to the host, unless an earlier one failed: a host that fails a
+    /// step is said once and sent no more steps, so it never holds the checks up.
+    fn step(&mut self, step: impl FnOnce(&host::Stream) -> Result<()>) {
+        if let (Some(s), false) = (self.stream.as_ref(), self.behind)
+            && let Err(e) = step(s)
+        {
+            println!("proof page not sent: {e:#}");
+            self.behind = true;
+        }
     }
 
     /// Judges what the change weakens, writes the bundle when asked, closes the run on the
@@ -408,8 +424,9 @@ fn too_old() -> String {
     )
 }
 
-/// Sends one step of the run to the host; a host that fails is said once and sent nothing
-/// more, and never fails the proof.
+/// Sends one call that closes the run to the host, also after a check's step failed: done
+/// carries the whole proof, and a run whose job ends without it is closed as cancelled. A
+/// host that fails is said once and sent nothing more, and never fails the proof.
 pub(crate) fn sent(
     stream: &mut Option<host::Stream>,
     step: impl FnOnce(&host::Stream) -> Result<()>,
