@@ -220,6 +220,17 @@ enum Setup {
         #[arg(value_enum)]
         event: hooks::Event,
     },
+    /// Take one still or film of a window through ScreenCaptureKit (macOS) for the `fearlezz`
+    /// that runs this, from a copy of itself, and end. A film ends when stdin closes.
+    #[command(hide = true)]
+    Capture {
+        #[arg(value_enum)]
+        kind: CaptureKind,
+        window: u32,
+        path: PathBuf,
+        #[arg(long, default_value_t = 0.0)]
+        crop_top: f64,
+    },
     /// Sign in to the proof host through GitHub, to read the notes people leave there. The
     /// token stays in your config folder and can only read.
     Login,
@@ -241,6 +252,12 @@ enum Setup {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CaptureKind {
+    Still,
+    Film,
 }
 
 struct Ctx {
@@ -930,6 +947,15 @@ fn setup(what: Setup) -> Result<bool> {
             showcase::print(&ctx.git, &ctx.config, &ctx.store, &journal, &host);
         }
         Setup::Hook { agent, event } => setup_hook(agent, event)?,
+        Setup::Capture {
+            kind,
+            window,
+            path,
+            crop_top,
+        } => {
+            let film = matches!(kind, CaptureKind::Film);
+            return Ok(record::serve_capture(film, window, &path, crop_top));
+        }
         Setup::Down { all } => setup_down(all)?,
     }
     Ok(true)
