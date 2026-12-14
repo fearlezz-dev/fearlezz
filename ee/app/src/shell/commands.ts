@@ -87,11 +87,10 @@ export function matching(entries: Entry[], query: string): Entry[] {
 }
 
 /** The person's own commands, on every page: their settings, signing out, their share links,
- * push to their browsers, and quiet time, which comes later. Without a sign in they say why. `go` follows
+ * and push to their browsers. Without a sign in they say why. `go` follows
  * a path and `signOutElsewhere` ends every other sign in. */
 export function personal(signedIn: boolean, go: (path: string) => void, signOutElsewhere: () => void): Entry[] {
   const why = signedIn ? undefined : "Sign in first.";
-  const later = "comes later";
   const entry = (id: string, title: string, detail: string, run: () => void, off?: string): Entry => ({
     id,
     kind: "command",
@@ -106,8 +105,5 @@ export function personal(signedIn: boolean, go: (path: string) => void, signOutE
     entry("sign-out-elsewhere", "/sign out everywhere else", "every CLI and every other browser", signOutElsewhere, why),
     entry("shares", "/shares", "the share links you made", () => go("/settings#shares"), why),
     entry("notify", "/notify", "push to your browsers, and what pushes", () => go("/settings#push"), why),
-    entry("quiet-hours", "/quiet 19:00 08:00", "hold what is not urgent between these hours", () => {}, later),
-    entry("quiet-for", "/quiet 2h", "hold what is not urgent for two hours", () => {}, later),
-    entry("quiet-off", "/quiet off", "let everything through again", () => {}, later),
   ];
 }
