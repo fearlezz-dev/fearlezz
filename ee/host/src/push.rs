@@ -14,6 +14,9 @@ use crate::{Answer, Config, Refusal, access, space};
 /// The most browsers one person may push to.
 pub(crate) const MOST_BROWSERS: usize = 20;
 
+/// The most a subscription the settings page sends may be, in bytes.
+const MOST_SUBSCRIPTION_BYTES: usize = 8 * 1024;
+
 /// The longest endpoint a push service may hand out, in bytes.
 const LONGEST_ENDPOINT: usize = 2048;
 
@@ -165,8 +168,22 @@ impl Pusher {
 
     /// Sends `message` to `to`, kept by its push service `ttl` seconds at most while the browser
     /// is away. Its tag is the push's `Topic`, so a push not yet delivered is replaced by a later
-    /// one of the same tag.
+    /// one of the same tag. A push that cannot be made or sent, or takes over 10 seconds, failed.
     pub(crate) async fn send(
+        &self,
+        to: &Subscription,
+        message: &Message,
+        urgency: Urgency,
+        ttl: u32,
+        now: i64,
+    ) -> Sent {
+        match self.request(to, message, urgency, ttl, now).await {
+            Ok(request) => request,
+            Err(error) => Sent::Failed(format!("not made: {error}")),
+        }
+    }
+
+    async fn request(
         &self,
         to: &Subscription,
         message: &Message,
@@ -197,7 +214,10 @@ impl Pusher {
             .with_headers(headers)
             .with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
         let request = Request::new_with_init(endpoint.as_str(), &init)?;
-        let mut answer = match Fetch::Request(request).send().await {
+        let mut answer = match Fetch::Request(request)
+            .send_with_signal(&crate::github::timeout())
+            .await
+        {
             Ok(answer) => answer,
             Err(error) => return Ok(Sent::Failed(format!("not reached: {error}"))),
         };
@@ -309,10 +329,14 @@ pub(crate) async fn subscribe(mut req: Request, env: &Env, config: &Config) -> A
     }
     let person = access::speaker(&req, env, config, "turn push on").await?;
     let agent = req.headers().get("User-Agent")?.unwrap_or_default();
-    let given: Given = req.json().await.map_err(|_| {
+    let body = req.bytes().await?;
+    if body.len() > MOST_SUBSCRIPTION_BYTES {
+        return Err(Refusal::new(413, "a subscription is at most 8 KiB"));
+    }
+    let given: Given = serde_json::from_slice(&body).map_err(|e| {
         Refusal::new(
             400,
-            "send the subscription as PushSubscription.toJSON() gives it",
+            format!("send the subscription as PushSubscription.toJSON() gives it: {e}"),
         )
     })?;
     let endpoint = url::Url::parse(&given.endpoint)
@@ -321,7 +345,11 @@ pub(crate) async fn subscribe(mut req: Request, env: &Env, config: &Config) -> A
         .ok_or_else(|| Refusal::new(400, "the endpoint is no browser push service's"))?;
     let p256dh = crypto::base64url_decode(&given.keys.p256dh).unwrap_or_default();
     let auth = crypto::base64url_decode(&given.keys.auth).unwrap_or_default();
-    if p256dh.len() != 65 || p256dh.first() != Some(&4) || auth.len() != 16 {
+    if p256dh.len() != 65
+        || p256dh.first() != Some(&4)
+        || auth.len() != 16
+        || !crypto::is_push_key(&p256dh).await
+    {
         return Err(Refusal::new(
             400,
             "the keys are no push keys: p256dh is a P-256 point, auth 16 bytes",
@@ -390,44 +418,47 @@ pub(crate) fn tag(id: u64) -> String {
 /// admin”?`), its body where and who waits (`owner/repo · Claude Code waits.`, or for a work its
 /// pull request and why it asks or why GitHub refused), and Open leads to its focus on the needs
 /// page. A browser heads a notification with the host's own name, so the repository is in the
-/// body. `repository`
-/// is where the session asking works, when it said.
+/// body. `repository` is where the session asking works, when it said.
 pub(crate) fn asking(wait: &fearlezz_track::Wait, repository: Option<&str>) -> Message {
     use fearlezz_track::WaitKind;
     let words = cut(&wait.ask.words, LONGEST_TITLE);
-    let (title, body) = match wait.work() {
-        Some(work) => {
-            let quoted = format!("“{}”", cut(&work.title, LONGEST_TITLE - 16));
-            let title = match wait.kind {
-                WaitKind::Merge => format!("Merge {quoted}?"),
-                WaitKind::Accept => format!("Accept {quoted}?"),
-                WaitKind::Look => format!("Look at {quoted}"),
-                WaitKind::ByHand => format!("{quoted} is stuck"),
-                WaitKind::Question | WaitKind::Permission | WaitKind::FullSend => quoted,
-            };
-            // A merge's own words repeat its title; what it waits on is that its proof passed.
-            let said = match (&wait.refused, wait.kind) {
-                (Some(refused), _) => refused.as_str(),
-                (None, WaitKind::Merge) => "Checks passed.",
-                (None, _) => &words,
-            };
-            (
-                title,
-                format!("{} #{} · {said}", work.repository, work.pull),
-            )
-        }
-        None => {
-            let agent = wait.session().map_or("An agent", |s| agent_name(s.agent));
-            let title = match wait.kind {
-                WaitKind::Permission if !words.is_empty() => format!("Allow {words}?"),
-                WaitKind::Permission => format!("{agent} asks to go on"),
-                WaitKind::FullSend => format!("Full send for {agent}?"),
-                _ if !words.is_empty() => words,
-                _ => format!("{agent} asks you"),
-            };
-            let place = repository.map(|r| format!("{r} · ")).unwrap_or_default();
-            (title, format!("{place}{agent} waits."))
-        }
+    let (title, body) = if let Some(work) = wait.work() {
+        let quoted = format!("“{}”", cut(&work.title, LONGEST_TITLE - 16));
+        let title = match wait.kind {
+            WaitKind::Merge => format!("Merge {quoted}?"),
+            WaitKind::Accept => format!("Accept {quoted}?"),
+            WaitKind::Look => format!("Look at {quoted}"),
+            WaitKind::ByHand => format!("{quoted} is stuck"),
+            WaitKind::Question | WaitKind::Permission | WaitKind::FullSend => quoted,
+        };
+        // A merge's own words repeat its title; what it waits on is that its proof passed.
+        let said = match (&wait.refused, wait.kind) {
+            (Some(refused), _) => refused.as_str(),
+            (None, WaitKind::Merge) => "Checks passed.",
+            (None, _) => &words,
+        };
+        let body = format!("{} #{} · {said}", work.repository, work.pull);
+        (title, body)
+    } else {
+        let agent = wait.session().map_or("An agent", |s| agent_name(s.agent));
+        let title = match wait.kind {
+            WaitKind::Permission if !words.is_empty() => format!("Allow {words}?"),
+            WaitKind::Permission => format!("{agent} asks to go on"),
+            WaitKind::FullSend => format!("Full send for {agent}?"),
+            WaitKind::Question
+            | WaitKind::Merge
+            | WaitKind::Accept
+            | WaitKind::Look
+            | WaitKind::ByHand => {
+                if words.is_empty() {
+                    format!("{agent} asks you")
+                } else {
+                    words
+                }
+            }
+        };
+        let place = repository.map(|r| format!("{r} · ")).unwrap_or_default();
+        (title, format!("{place}{agent} waits."))
     };
     Message::Show {
         title: cut(&title, LONGEST_TITLE),

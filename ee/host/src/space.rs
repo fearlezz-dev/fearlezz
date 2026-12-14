@@ -36,6 +36,7 @@ use fearlezz_track::{
     QUIET_MS, Refused, Session, SessionKey, Signal, Standing, StatusAnswer, TURN_MS, Tree, Wait,
     Where,
 };
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast as _, JsValue};
 use worker::worker_sys::DurableObjectState;
@@ -825,9 +826,15 @@ impl SpaceRoom {
 
     /// Tells the open boards the waits that changed, and the efforts' tree when `efforts`
     /// changed (an effort, a link, an attachment, or an attached session or its wait). A board that missed it reads it again when it opens.
-    /// Every change of waits passes here, so it pushes the person's browsers too, board or none.
+    /// Every change of waits passes here, so it pushes the person's browsers too, board or none,
+    /// once the boards were told. Where a companion waits on the change, it is told first.
     async fn tell_waits(&self, store: &Store, now: i64, waits: &[Wait], efforts: bool) {
+        self.tell_boards(store, now, waits, efforts).await;
         self.notify(store, now, waits).await;
+    }
+
+    /// Tells the open boards the waits that changed, and the efforts' tree when it changed.
+    async fn tell_boards(&self, store: &Store, now: i64, waits: &[Wait], efforts: bool) {
         if !self.watched() {
             return;
         }
@@ -854,7 +861,8 @@ impl SpaceRoom {
     /// was not pushed (new, or open again after GitHub refused the answer taken) is shown, if its
     /// kind pushes; one pushed that no longer needs them (answered anywhere, taken, moved on) is
     /// closed. What full send answered as it arrived was never shown, so nothing is sent for it.
-    /// A push that fails never fails what changed the waits.
+    /// Every browser is pushed at once, each push given up after 10 seconds; one that fails never
+    /// keeps the others from theirs, and a push never fails what changed the waits.
     async fn notify(&self, store: &Store, now: i64, waits: &[Wait]) {
         if waits.is_empty() {
             return;
@@ -864,51 +872,55 @@ impl SpaceRoom {
             if browsers.is_empty() {
                 return Ok(());
             }
+            let preferences = store.preferences()?;
+            let mut changes = Vec::new();
+            for wait in waits {
+                let needs = wait.is_open() && wait.taken.is_none();
+                let shown = store.shown(wait.id)?;
+                if needs && !shown && !preferences.off.contains(&wait.kind) {
+                    let repository = Self::repository_of(store, wait, now)?;
+                    let message = push::asking(wait, repository.as_deref());
+                    changes.push((wait.id, true, message));
+                } else if !needs && shown {
+                    let close = push::Message::Close {
+                        tag: push::tag(wait.id),
+                    };
+                    changes.push((wait.id, false, close));
+                }
+            }
+            if changes.is_empty() {
+                return Ok(());
+            }
             let config = Config::from(&self.env)?;
             let Some(pusher) = push::Pusher::of(&config).await? else {
                 return Ok(());
             };
-            let preferences = store.preferences()?;
-            for wait in waits {
-                let needs = wait.is_open() && wait.taken.is_none();
-                let shown = store.shown(wait.id)?;
-                let (message, urgency, ttl) = if needs && !shown {
-                    if preferences.off.contains(&wait.kind) {
-                        continue;
-                    }
-                    store.show(wait.id, true)?;
-                    let repository = Self::repository_of(store, wait, now)?;
-                    (
-                        push::asking(wait, repository.as_deref()),
-                        push::Urgency::High,
-                        push::ASK_TTL,
-                    )
-                } else if !needs && shown {
-                    store.show(wait.id, false)?;
-                    let close = push::Message::Close {
-                        tag: push::tag(wait.id),
-                    };
-                    (close, push::Urgency::Low, push::CLOSE_TTL)
+            for (id, shown, _) in &changes {
+                store.show(*id, *shown)?;
+            }
+            let at = crate::now();
+            let mut sends = Vec::new();
+            for (_, shown, message) in &changes {
+                let (urgency, ttl) = if *shown {
+                    (push::Urgency::High, push::ASK_TTL)
                 } else {
-                    continue;
+                    (push::Urgency::Low, push::CLOSE_TTL)
                 };
-                for (browser, subscription) in &browsers {
-                    if matches!(message, push::Message::Close { .. })
-                        && push::shows_every_push(subscription)
-                    {
-                        continue;
+                for (browser, to) in &browsers {
+                    if *shown || !push::shows_every_push(to) {
+                        let sent = pusher.send(to, message, urgency, ttl, at);
+                        sends.push(async move { (browser, sent.await) });
                     }
-                    match pusher
-                        .send(subscription, &message, urgency, ttl, crate::now())
-                        .await?
-                    {
-                        push::Sent::Taken => {}
-                        push::Sent::Gone => {
-                            store.drop_browser(&browser.id)?;
-                        }
-                        push::Sent::Failed(why) => {
-                            worker::console_log!("a push to {} failed: {why}", browser.id);
-                        }
+                }
+            }
+            for (browser, sent) in join_all(sends).await {
+                match sent {
+                    push::Sent::Taken => {}
+                    push::Sent::Gone => {
+                        store.drop_browser(&browser.id)?;
+                    }
+                    push::Sent::Failed(why) => {
+                        worker::console_log!("a push to {} failed: {why}", browser.id);
                     }
                 }
             }
@@ -1058,7 +1070,6 @@ impl SpaceRoom {
         match store.answer(id, said.answer, said.version, said.key, login, now)? {
             Ok(changed) => {
                 let efforts = Self::touches_efforts(store, &changed)?;
-                self.tell_waits(store, now, &changed, efforts).await;
                 let mut downs = delivered(&changed);
                 if let Some(session) = changed.iter().find_map(|w| {
                     (w.kind == fearlezz_track::WaitKind::FullSend
@@ -1079,6 +1090,7 @@ impl SpaceRoom {
                     self.tell_marks(store).await;
                 }
                 self.tell_companions(&downs).await;
+                self.tell_waits(store, now, &changed, efforts).await;
                 match changed.first() {
                     Some(wait) => Response::from_json(wait),
                     None => refuse(404, "no such wait"),
@@ -1241,7 +1253,6 @@ impl SpaceRoom {
         let now = now_ms();
         let (mark, changed) = store.full_send(said.session.clone(), said.approve, login, now)?;
         let efforts = Self::touches_efforts(store, &changed)?;
-        self.tell_waits(store, now, &changed, efforts).await;
         self.tell_marks(store).await;
         let mut downs = vec![Down::FullSend {
             session: said.session,
@@ -1249,6 +1260,7 @@ impl SpaceRoom {
         }];
         downs.extend(delivered(&changed));
         self.tell_companions(&downs).await;
+        self.tell_waits(store, now, &changed, efforts).await;
         Response::from_json(&serde_json::json!({"full_send": mark, "closed": changed}))
     }
 
@@ -1323,7 +1335,7 @@ impl SpaceRoom {
         for (browser, subscription) in store.browsers()? {
             match pusher
                 .send(&subscription, &message, push::Urgency::Normal, 60, now)
-                .await?
+                .await
             {
                 push::Sent::Taken => sent += 1,
                 push::Sent::Gone => {
@@ -1491,10 +1503,10 @@ impl DurableObject for SpaceRoom {
                 if let Err(error) = self.push(now, changed).await {
                     worker::console_error!("the boards were not told of new signals: {error}");
                 }
-                self.tell_waits(&store, now, &kept.waits, kept.efforts || attached)
-                    .await;
                 // Full send answers an ask as its signal arrives; a hook may be waiting on it.
                 self.tell_companions(&delivered(&kept.waits)).await;
+                self.tell_waits(&store, now, &kept.waits, kept.efforts || attached)
+                    .await;
                 self.arm(&store, None).await?;
                 Response::from_json(&kept.accepted)
             }

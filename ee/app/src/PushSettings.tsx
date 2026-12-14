@@ -45,16 +45,29 @@ async function hereOf(push: Push, key: string | null): Promise<Here> {
   return { kind: "off" };
 }
 
+/** Whether `subscription` was made with the host's key `key`: one made with a key the host no
+ * longer has takes no push. */
+function madeWith(subscription: PushSubscription, key: string): boolean {
+  const had = subscription.options.applicationServerKey;
+  if (!had) return false;
+  const mine = keyBytes(key);
+  const theirs = new Uint8Array(had);
+  return theirs.length === mine.length && theirs.every((b, i) => b === mine[i]);
+}
+
 /** Turns push on in this browser: asks to show notifications, subscribes with the host's key
- * and hands the host the subscription. */
+ * (anew when the one it has was made with another) and hands the host the subscription. */
 async function turnOn(key: string): Promise<string | undefined> {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return "Notifications were not allowed, so this browser cannot show a push.";
   const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   await navigator.serviceWorker.ready;
-  const subscription =
-    (await registration.pushManager.getSubscription()) ??
-    (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+  let subscription = await registration.pushManager.getSubscription();
+  if (subscription && !madeWith(subscription, key)) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
   const said = await post("/api/track/v1/push/browsers", subscription.toJSON());
   return said.ok ? undefined : said.error;
 }
