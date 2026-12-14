@@ -90,7 +90,9 @@ fn helper(kind: &str, window: u32, path: &Path, frame: &Frame) -> Result<(Slot, 
 fn failure(failed: Failed) -> anyhow::Error {
     match failed {
         Failed::Exit { stderr, .. } if !stderr.is_empty() => anyhow!(stderr),
-        other => anyhow!(other),
+        other @ (Failed::Start { .. } | Failed::Late { .. } | Failed::Exit { .. }) => {
+            anyhow!(other)
+        }
     }
 }
 
@@ -250,13 +252,11 @@ mod tests {
         for s in [&first, &second] {
             assert_eq!(std::fs::read_to_string(&s.exe).unwrap(), "build one");
         }
-        let first_path = first.exe.clone();
+        // Which free slot comes next is not asserted: a child another test forks at that
+        // moment holds a copy of the freed lock until it execs.
         drop(first);
-        assert_eq!(
-            slot(&slots, &exe).unwrap().exe,
-            first_path,
-            "a freed slot is taken again"
-        );
+        let third = slot(&slots, &exe).unwrap();
+        assert_ne!(third.exe, second.exe, "a held slot is never handed out");
     }
 
     #[test]
