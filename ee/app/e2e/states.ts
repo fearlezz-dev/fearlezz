@@ -2,6 +2,7 @@
 // state reads as what makes it different. The types are the proof model's, so a change to the
 // model that a state misses fails `tsc`.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type {
   Live,
@@ -24,6 +25,7 @@ import type {
   Weakening,
 } from "../src/proof";
 import type { Admin } from "../src/admin";
+import type { Push } from "../src/push";
 import type { Settings } from "../src/settings";
 import type { Shown } from "../src/space";
 import { NOW, type World } from "./host";
@@ -1173,8 +1175,25 @@ const SETTINGS_FULL: Settings = {
   ],
 };
 
-/** The settings page's states: `settings/<name>`. The band names the person from their home. */
+/** The endpoint this browser holds in the states where push is on here. */
+export const HERE_ENDPOINT = "https://fcm.googleapis.com/fcm/send/this-browser";
+
+/** The id the host gives the browser with `endpoint`. */
+const browserId = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
+
+/** Push on in this browser and a phone's home screen, every kind but full send pushing. */
+const PUSH_ON: Push = {
+  browsers: [
+    { id: browserId(HERE_ENDPOINT), name: "Chrome", platform: "Linux", added: (NOW - 3 * 86400) * 1000 },
+    { id: browserId("https://web.push.apple.com/phone"), name: "Home screen app", platform: "iPhone", added: (NOW - 2 * 3600) * 1000 },
+  ],
+  off: ["full_send"],
+};
+
+/** The settings page's states: `settings/<name>`. The band names the person from their home.
+ * `full` has push off, `push-on` has it on here and on a phone. */
 export const SETTINGS_STATES: Record<string, World> = {
-  full: { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL },
-  empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] } },
+  full: { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] } },
+  empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] }, push: { browsers: [], off: [] } },
+  "push-on": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT },
 };

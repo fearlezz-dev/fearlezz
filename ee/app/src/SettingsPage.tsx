@@ -1,7 +1,7 @@
 // Your settings, in the shell: where you are signed in (this browser and each CLI, with when each
-// ends) with sign out per CLI and everywhere else, the share links you made with revoke, and
-// notifications and quiet time, shown but marked as coming later. Only you see it; every row is
-// also a / command.
+// ends) with sign out per CLI and everywhere else, the share links you made with revoke, browser
+// push (`PushSettings.tsx`), and quiet time, shown but marked as coming later. Only you see it;
+// every row is also a / command.
 
 import { For, Match, Show, Switch, createResource, createSignal, onCleanup } from "solid-js";
 import { post } from "./api";
@@ -12,6 +12,7 @@ import { Card } from "./parts/Card";
 import { CheckBox } from "./parts/CheckBox";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
+import { PushBrowsers, PushLooks, WhatPushes, pushState } from "./PushSettings";
 import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
 import { Frame } from "./shell/Frame";
 import "./settings.css";
@@ -33,6 +34,7 @@ export function SettingsPage() {
   onCleanup(() => clearInterval(tick));
   document.title = "Your settings · Fearlezz";
   const [error, setError] = createSignal("");
+  const push = pushState(setError);
   const [busy, setBusy] = createSignal("");
   const signOut = async (body: object, which: string) => {
     setBusy(which);
@@ -81,10 +83,16 @@ export function SettingsPage() {
                   {error()}
                 </p>
               </Show>
-              <SignedIn settings={settings()} now={now()} busy={busy()} onSignOut={signOut} />
-              <Notifications />
-              <Quiet />
-              <Shares settings={settings()} now={now()} busy={busy()} onRevoke={(id) => void revoke(id)} />
+              <div class="st-col">
+                <SignedIn settings={settings()} now={now()} busy={busy()} onSignOut={signOut} />
+                <PushBrowsers state={push} />
+                <Shares settings={settings()} now={now()} busy={busy()} onRevoke={(id) => void revoke(id)} />
+              </div>
+              <div class="st-col">
+                <WhatPushes state={push} />
+                <Quiet />
+                <PushLooks />
+              </div>
             </div>
           )}
         </Match>
@@ -144,62 +152,10 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; onSign
   );
 }
 
-/** Notifications, as they will be: shown, marked as coming later, and not yet to be changed. */
-function Notifications() {
-  const rows = ["Something needs me", "A proof of mine failed", "Each week, how my repositories held up"];
-  return (
-    <section class="st-notify" data-later="notify">
-      <Card
-        level="quiet"
-        title="Notifications"
-        count={
-          <span class="st-later">
-            <code>/notify</code>
-            <Mark level="quiet" seed="comes later notify">
-              comes later
-            </Mark>
-          </span>
-        }
-      >
-        <div class="st-later-in" aria-disabled="true">
-          <table class="st-table">
-            <thead>
-              <tr>
-                <th scope="col">
-                  <span class="visually-hidden">What</span>
-                </th>
-                <th scope="col">Push to this browser</th>
-                <th scope="col">Email</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={rows}>
-                {(row, i) => (
-                  <tr>
-                    <th scope="row">{row}</th>
-                    <td>
-                      <CheckBox checked={i() < 2} disabled seed={`push ${i()}`} aria-label={`${row}: push to this browser`}>
-                        {""}
-                      </CheckBox>
-                    </td>
-                    <td>
-                      <CheckBox checked={i() === 2} disabled seed={`email ${i()}`} aria-label={`${row}: email`}>
-                        {""}
-                      </CheckBox>
-                    </td>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
-          <p class="st-note">Nothing is sent yet: notifications come with a later version of the host.</p>
-        </div>
-      </Card>
-    </section>
-  );
-}
-
 /** Quiet time, as it will be: shown, marked as coming later, and not yet to be changed. */
+/** The person's time zone, as this browser names it. */
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 function Quiet() {
   return (
     <section class="st-quiet" data-later="quiet">
@@ -208,7 +164,9 @@ function Quiet() {
         title="Quiet time"
         count={
           <span class="st-later">
-            <code>/quiet 19:00 08:00</code>
+            <span class="st-zone" data-zone>
+              {zone()}
+            </span>
             <Mark level="quiet" seed="comes later quiet">
               comes later
             </Mark>

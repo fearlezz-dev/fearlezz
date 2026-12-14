@@ -30,6 +30,7 @@ mod notes;
 mod oidc;
 mod outbox;
 mod pages;
+mod push;
 mod reconcile;
 mod repository;
 mod review;
@@ -189,6 +190,26 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["api", "track", "v1", "status"]) => space::say(req, env, config, "/status").await,
         ("POST", ["api", "track", "v1", "full-send"]) => {
             space::say(req, env, config, "/full-send").await
+        }
+        ("GET", ["api", "track", "v1", "push", "key"]) => push::key(config).await,
+        ("GET", ["api", "track", "v1", "push"]) => push::list(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "push", "browsers"]) => {
+            push::subscribe(req, env, config).await
+        }
+        ("POST", ["api", "track", "v1", "push", "browsers", id, "off"]) => {
+            push::off(req, env, config, id).await
+        }
+        ("POST", ["api", "track", "v1", "push", "preferences"]) => {
+            space::say(req, env, config, "/push/preferences").await
+        }
+        ("POST", ["api", "track", "v1", "push", "test"]) => {
+            space::say(req, env, config, "/push/test").await
+        }
+        // The service worker's scope is the folder it is served from, so it is served at the
+        // root; a phone needs the manifest to open the page from its home screen.
+        ("GET", ["sw.js"]) => pages::asset(env, "sw.js", "text/javascript; charset=utf-8").await,
+        ("GET", ["manifest.webmanifest"]) => {
+            pages::asset(env, "manifest.webmanifest", "application/manifest+json").await
         }
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
         ("GET", [""]) => home::page(&req, env, config).await,
