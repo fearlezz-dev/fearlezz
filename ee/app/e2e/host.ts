@@ -8,7 +8,7 @@ import type { Showcase } from "../src/Landing";
 import type { Settings } from "../src/settings";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 import type { BoardMessage } from "../src/space";
-import type { Detail, StatusAnswer, Tree } from "../src/track";
+import type { Detail, Recent, StatusAnswer, Tree } from "../src/track";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -45,6 +45,8 @@ export type World = {
    * its id) gets; an answer not named is taken. */
   track?: {
     tree?: Tree;
+    /** Recent over each window, by its days. */
+    recent?: Record<number, Recent>;
     efforts?: Record<number, Detail>;
     status?: Record<string, StatusAnswer>;
     answers?: Record<number, { status: number; json: unknown }>;
@@ -92,6 +94,10 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     const url = new URL(route.request().url());
     const path = url.pathname.slice("/api/track/v1/".length).split("/");
     const track = world.track ?? {};
+    if (path[0] === "recent") {
+      const recent = track.recent?.[Number(url.searchParams.get("days"))];
+      return recent ? route.fulfill({ json: recent }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    }
     if (path[0] === "efforts" && path.length === 1) return track.tree ? route.fulfill({ json: track.tree }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
     if (path[0] === "efforts" && path.length === 2) {
       const effort = track.efforts?.[Number(path[1])];

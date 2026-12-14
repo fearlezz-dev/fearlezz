@@ -152,4 +152,8 @@ describe("the board", () => {
   test("the board has a page of its own", () => {
     expect(placeOf("/board")).toEqual({ kind: "board" });
   });
+
+  test("Recent has a page of its own, whatever window it asks for", () => {
+    expect(placeOf("/recent")).toEqual({ kind: "recent" });
+  });
 });

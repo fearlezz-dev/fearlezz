@@ -200,7 +200,8 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["login"]) => session::login(&req, config).await,
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,
-        ("GET", ["board"]) => space::page(&req, env, config).await,
+        ("GET", ["board"]) => space::page(&req, env, config, "/board").await,
+        ("GET", ["recent"]) => space::page(&req, env, config, "/recent").await,
         // The home page's list of works and repositories, now that `/` is what needs the person.
         ("GET", ["repositories"]) => home::page(&req, env, config).await,
         ("GET", ["-", "efforts", id]) => space::effort_page(&req, env, config, id).await,

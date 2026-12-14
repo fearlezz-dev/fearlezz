@@ -760,6 +760,10 @@ fn main() {
             recent::recent_draws_the_persons_efforts_with_the_stations_of_their_works,
         ),
         (
+            "the_recent_page_asks_to_sign_in_first",
+            recent::the_recent_page_asks_to_sign_in_first,
+        ),
+        (
             "an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page",
             space::an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page,
         ),

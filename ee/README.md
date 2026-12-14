@@ -758,6 +758,9 @@ Three pages read the space, each for a signed in person (anyone else signs in fi
   `/repositories`.
 - `/board` is one tree of efforts (`ee/app/src/BoardPage.tsx`): each session with its latest
   word and how it stands, S asks it for its status in place, F turns its full send off.
+- `/recent` is what happened lately (`ee/app/src/RecentPage.tsx`, its lanes laid out by
+  `metro.ts`): each effort of 7 or 30 days a pencil line with its stations, j k to pick one and
+  Enter to open its effort; it reads the recent route again on a `waits` or `efforts` message.
 - `/-/efforts/<id>` is an effort's page (`ee/app/src/EffortPage.tsx`): its parts and the part
   picked, with its pull request, proof, agent, latest status and what happened.
 
