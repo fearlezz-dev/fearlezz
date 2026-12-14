@@ -8,7 +8,8 @@
 //! them and derives each [`Session`] from them with [`Session::derive`], opens a [`Wait`] for
 //! each ask (and for what a work the host proves asks of the person, [`WorkAsk`]), and shows
 //! the waits as the person's [`Inbox`] and the [`Effort`]s as a [`Tree`], and what happened to
-//! them lately as [`Recent`] lines.
+//! them lately as [`Recent`] lines; how much it keeps of each, by how long ago it closed, is its
+//! [`Tier`].
 //!
 //! These types are the allow list of what may leave a machine. A signal says which agent and
 //! session, when, what kind of moment it was, and where (a GitHub repository, a branch and a
@@ -32,6 +33,7 @@
 //! what a permission prompt shows, or a path. Only serde, so the proof host builds it to wasm.
 
 mod channel;
+mod decay;
 mod effort;
 mod recent;
 mod session;
@@ -39,6 +41,7 @@ mod signal;
 mod wait;
 
 pub use channel::{Delivered, Down, StatusAnswer, StatusAsk};
+pub use decay::{ARCHIVE_DAYS, LOG_DAYS, Summary, Tier, closed};
 pub use effort::{
     Attachment, Detail, Done, Effort, EffortRef, Event, Facts, Finished, Happened, Link, LinkGroup,
     LinkKind, Member, Report, Rolled, Row, Source, Tree,

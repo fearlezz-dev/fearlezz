@@ -18,6 +18,8 @@ mod browser;
 mod companion;
 #[path = "host/conflicts.rs"]
 mod conflicts;
+#[path = "host/decay.rs"]
+mod decay;
 #[path = "host/github.rs"]
 mod github;
 #[path = "host/home.rs"]
@@ -762,6 +764,14 @@ fn main() {
         (
             "the_recent_page_asks_to_sign_in_first",
             recent::the_recent_page_asks_to_sign_in_first,
+        ),
+        (
+            "a_done_efforts_sessions_decay_from_its_close_by_the_one_alarm",
+            decay::a_done_efforts_sessions_decay_from_its_close_by_the_one_alarm,
+        ),
+        (
+            "an_open_board_arms_the_alarm_for_the_first_quiet_session_before_the_decay",
+            decay::an_open_board_arms_the_alarm_for_the_first_quiet_session_before_the_decay,
         ),
         (
             "an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page",
