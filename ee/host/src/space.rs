@@ -25,6 +25,7 @@
 //! works is kept in D1 as well (`places`), the one thing the host reads of a space from outside
 //! it: whose space a work's asks go to.
 
+mod recent;
 mod store;
 mod worked;
 
@@ -46,6 +47,7 @@ use worker::{
 
 use crate::access::{self, Action, Person, Via, Viewer};
 use crate::{Answer, Config, Refusal, asks, cli, pages, session, work};
+pub(crate) use recent::recent;
 pub(crate) use store::{Ask, Asks, Settled};
 use store::{NewEffort, NotLinked, NotTaken, Store};
 
@@ -1417,6 +1419,24 @@ impl DurableObject for SpaceRoom {
                 pair.server
                     .send_with_str(serde_json::to_string(&Self::now(&store, now_ms())?)?)?;
                 Response::from_websocket(pair.client)
+            }
+            "/recent" => {
+                let now = now_ms();
+                let days = number(&req, "days").unwrap_or(u64::from(recent::WINDOWS[0]));
+                let after = now - i64::try_from(days).unwrap_or(0) * DAY_MS;
+                let facts = store.recent_facts(after)?;
+                Response::from_json(&recent::Kept {
+                    now,
+                    efforts: facts.efforts,
+                    attachments: facts.attachments,
+                    sessions: facts
+                        .signals
+                        .iter()
+                        .filter_map(|signals| Session::derive(signals, now))
+                        .collect(),
+                    waits: facts.waits,
+                    merged: facts.merged,
+                })
             }
             "/board" => {
                 let now = now_ms();

@@ -353,11 +353,11 @@ impl FakeGitHub {
                     ("owner/removed".to_owned(), repo(false, Some(35), &[])),
                     // Its installation stays while others are removed and suspended.
                     ("owner/staying".to_owned(), repo(false, Some(36), &[])),
-                    // The space tests: `tracker` reads the first and nobody the second, and each
+                    // The space tests: `tracker` and `recaller` read the first and nobody the second, and each
                     // holds a work whose branch the tracker's sessions name.
                     (
                         "owner/space-mine".to_owned(),
-                        repo(true, Some(37), &["tracker"]),
+                        repo(true, Some(37), &["tracker", "recaller"]),
                     ),
                     ("owner/space-theirs".to_owned(), repo(true, Some(38), &[])),
                     // GitHub starts its answers about it and never finishes them while a test
@@ -442,6 +442,8 @@ impl FakeGitHub {
                 ("keeper-code".to_owned(), "keeper".to_owned()),
                 ("nosy-code".to_owned(), "nosy".to_owned()),
                 ("renamer-code".to_owned(), "renamer".to_owned()),
+                // The Recent tests: its lines are only its own.
+                ("recaller-code".to_owned(), "recaller".to_owned()),
             ]),
             tokens: BTreeMap::new(),
             oidc_keys: vec![(KID.to_owned(), oidc)],
