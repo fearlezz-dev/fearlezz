@@ -160,6 +160,10 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["__test", "plans"]) => test_hooks::plans(env).await,
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "query"]) => test_hooks::query(req, env).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "push", "encrypt"]) => test_hooks::push_encrypt(req).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "push", "vapid"]) => test_hooks::push_vapid(req, config).await,
         ("POST", ["api", "track", "v1", "signals"]) => space::signals(req, env, config).await,
         ("GET", ["api", "track", "v1", "board"]) => space::board(&req, env, config).await,
         ("GET", ["api", "track", "v1", "inbox"]) => space::inbox(&req, env, config).await,
@@ -303,6 +307,9 @@ pub struct Config {
     pub cli_minimum: String,
     /// The repository whose proof the landing page shows, `owner/name`: the host's own.
     pub showcase_repository: String,
+    /// The VAPID key that signs browser pushes, PKCS#8 PEM of a P-256 key (`VAPID_KEY`);
+    /// without it the host pushes nothing.
+    pub vapid_key: Option<String>,
 }
 
 /// Every setting but the secrets, which never reach a log.
@@ -346,6 +353,9 @@ impl Config {
             webhook_secret: secret("WEBHOOK_SECRET")?,
             cli_minimum: var("CLI_MINIMUM")?,
             showcase_repository: var("SHOWCASE_REPOSITORY")?,
+            vapid_key: secret("VAPID_KEY")
+                .ok()
+                .filter(|key| !key.trim().is_empty()),
         })
     }
 }

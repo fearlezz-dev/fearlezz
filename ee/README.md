@@ -762,6 +762,25 @@ Three pages read the space, each for a signed in person (anyone else signs in fi
 The page's types of the track model are generated into `ee/app/src/track.ts`
 (`host-tests/tests/types.rs`).
 
+### Browser push
+
+The host tells a person what needs them by browser push (desktop, and a phone with the page on
+its home screen); email and ntfy come later. Its crypto is Web Crypto, as the rest of the host's
+(`ee/host/src/crypto.rs`):
+
+- **Signed.** Every push carries a VAPID header (RFC 8292), `vapid t=<JWT>, k=<public key>`:
+  an ES256 JWT for the push service's origin, expiring within 12 hours, whose `sub` is the app
+  origin, signed with the host's P-256 key, `VAPID_KEY`, whose uncompressed public key is `k`.
+- **Encrypted.** The payload is encrypted for the subscription as RFC 8291 says (`aes128gcm`):
+  a fresh sender key and salt per push, one record of 4096 bytes, so a payload holds at most
+  4079 bytes. `tests/ee` holds it to the RFC's own example (section 5 and Appendix A) through a
+  route only the tests build in.
+
+**Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
+ec_paramgen_curve:P-256`, put the PEM in 1Password as `VAPID_KEY` (declared in
+`secretspec.toml`), and run `host-push-secrets`. Without it the host pushes nothing. A new key
+ends every subscription made with the old one, so keep it.
+
 ### Two origins
 
 A run's files are what CI wrote, so they never load where people are signed in. The one worker
