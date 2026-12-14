@@ -249,7 +249,6 @@ export function WhatPushes(props: { state: PushState }) {
               </For>
             </tbody>
           </table>
-          <p class="st-note">Asks start pushing with the next version of the host; until then only Send a test pushes.</p>
         </Card>
       </section>
   );
@@ -263,9 +262,9 @@ export function PushLooks() {
           <div class="st-looks-in">
             <Inner>
               <div class="st-toast" data-toast="ask">
-                <span class="st-toast-head">Fearlezz · fearlezz-dev/fearlezz</span>
+                <span class="st-toast-head">Fearlezz</span>
                 <b>Merge “Settings and admin”?</b>
-                <span>Checks passed. Claude Code waits 2m.</span>
+                <span>fearlezz-dev/fearlezz #137 · Checks passed.</span>
                 <span class="st-toast-actions">
                   <span>Open</span>
                   <span>Later</span>

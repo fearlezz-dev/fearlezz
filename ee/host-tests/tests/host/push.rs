@@ -1,12 +1,14 @@
 //! Browser push: what the host sends a push service. The payload is encrypted as RFC 8291
 //! says (aes128gcm), and every send carries a VAPID header (RFC 8292) signed with the host's
-//! own P-256 key, the `VAPID_KEY` secret.
+//! own P-256 key, the `VAPID_KEY` secret. An ask that needs the person pushes each of their
+//! browsers at once, tagged by its wait, and a push closes it once it no longer needs them.
 
 use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 use p256::elliptic_curve::sec1::ToEncodedPoint as _;
 
-use super::fake_push::{Subscriber, fake_push};
+use super::fake_push::{Received, Subscriber, fake_push};
+use super::space::{MINUTE, asked, kind, now_ms, sent, signal};
 use super::waits::say;
 use super::*;
 
@@ -132,11 +134,12 @@ fn person(login: &str) -> String {
     sign_in(&code, "/settings")
 }
 
-const FIREFOX: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+pub(crate) const FIREFOX: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 
 /// Turns push on in a browser that says it is `agent`, as the settings page does.
-fn subscribe(cookie: &str, agent: &str, subscription: &Value) -> Answer {
+pub(crate) fn subscribe(cookie: &str, agent: &str, subscription: &Value) -> Answer {
     let origin = world().worker.url.clone();
     request(
         "POST",
@@ -495,5 +498,184 @@ pub(crate) fn the_service_worker_and_manifest_are_served_from_the_root() {
         page.text()
             .contains(r#"<link rel="manifest" href="/manifest.webmanifest""#),
         "every page links the manifest"
+    );
+}
+
+/// The open wait session `id` put in the inbox of the person whose browser session `cookie`
+/// holds.
+fn wait_of(cookie: &str, id: &str) -> Value {
+    let answer = get("/api/track/v1/inbox", &[("Cookie", cookie)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let inbox = answer.json();
+    let waits: Vec<Value> = inbox["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["waits"].as_array().unwrap().clone())
+        .filter(|w| w["session"]["id"] == id)
+        .collect();
+    assert_eq!(waits.len(), 1, "one open wait of {id}: {inbox:#}");
+    waits[0].clone()
+}
+
+/// The pushes `browser` got of the wait tagged `tag`, decrypted, once there are `count`.
+pub(crate) fn pushes_of(browser: &Subscriber, tag: &str, count: usize) -> Vec<(Received, Value)> {
+    eventually(|| {
+        let pushes: Vec<(Received, Value)> = fake_push()
+            .at(&browser.path)
+            .into_iter()
+            .map(|push| {
+                let message = browser.open(&push.body);
+                (push, message)
+            })
+            .filter(|(_, message)| message["tag"] == tag)
+            .collect();
+        if pushes.len() >= count {
+            Ok(pushes)
+        } else {
+            Err(format!("{} pushes of {tag}, not {count}", pushes.len()))
+        }
+    })
+}
+
+/// A question as Claude Code puts it.
+fn question(words: &str) -> Value {
+    json!({
+        "kind": "asked",
+        "why": "input",
+        "ask": {"words": words, "options": [{"label": "SQLite"}, {"label": "D1"}]},
+    })
+}
+
+pub(crate) fn an_ask_pushes_the_persons_browser_and_its_answer_closes_the_push() {
+    let cookie = person("asked-push");
+    let browser = Subscriber::at("/push/asked");
+    assert_eq!(
+        subscribe(&cookie, FIREFOX, &browser.json()).status,
+        200,
+        "the browser turns push on"
+    );
+    let token = super::notes::cli_token("asked-push");
+    let at = now_ms() - MINUTE;
+    let started = json!({"kind": "started", "place": {"repository": "owner/pushed", "branch": "main", "folder": "pushed"}});
+    sent(
+        &token,
+        &[
+            signal("push-ask", 1, at, started),
+            signal("push-ask", 2, at + 1000, question("Which store?")),
+        ],
+    );
+    let wait = wait_of(&cookie, "push-ask");
+    let tag = format!("wait-{}", wait["id"]);
+    let pushes = pushes_of(&browser, &tag, 1);
+    assert_eq!(pushes.len(), 1, "one push of the ask");
+    let (push, message) = &pushes[0];
+    assert_eq!(
+        message,
+        &json!({
+            "kind": "show",
+            "title": "Which store?",
+            "body": "owner/pushed · Claude Code waits.",
+            "tag": tag,
+            "url": format!("/?ask={}", wait["id"]),
+            "later": true,
+        }),
+        "what it asks, where and who waits, and Open going to its focus"
+    );
+    assert_eq!(
+        push.header("Urgency"),
+        Some("high"),
+        "an ask that needs the person is urgent"
+    );
+    assert_eq!(
+        push.header("Topic"),
+        Some(tag.as_str()),
+        "a later push of the same wait replaces one not yet delivered"
+    );
+    assert_eq!(
+        push.header("TTL"),
+        Some("86400"),
+        "an ask is kept a day for a browser that is away"
+    );
+
+    let body = json!({"answer": "option", "index": 0, "version": wait["version"], "key": "push-ask-answer"});
+    let answered = say(
+        &cookie,
+        &format!("/api/track/v1/waits/{}/answer", wait["id"]),
+        &body,
+    );
+    assert_eq!(answered.status, 200, "{}", answered.text());
+    let pushes = pushes_of(&browser, &tag, 2);
+    assert_eq!(pushes.len(), 2, "one push closes it");
+    let (push, message) = &pushes[1];
+    assert_eq!(
+        message,
+        &json!({"kind": "close", "tag": tag}),
+        "the notification goes once the ask is answered"
+    );
+    assert_eq!(
+        push.header("Urgency"),
+        Some("low"),
+        "a close need not wake a phone"
+    );
+    assert_eq!(
+        push.header("Topic"),
+        Some(tag.as_str()),
+        "a close replaces the ask when the ask was not yet delivered"
+    );
+}
+
+pub(crate) fn only_an_ask_that_still_needs_the_person_pushes_a_kind_they_left_on() {
+    let cookie = person("picky-push");
+    let browser = Subscriber::at("/push/picky");
+    let gone = Subscriber::at("/push/picky-gone");
+    fake_push().answer(&gone.path, 404);
+    for subscriber in [&browser, &gone] {
+        assert_eq!(
+            subscribe(&cookie, FIREFOX, &subscriber.json()).status,
+            200,
+            "each browser turns push on"
+        );
+    }
+    let off = say(
+        &cookie,
+        "/api/track/v1/push/preferences",
+        &json!({"off": ["permission"]}),
+    );
+    assert_eq!(off.status, 200, "{}", off.text());
+    let token = super::notes::cli_token("picky-push");
+    let at = now_ms() - MINUTE;
+    sent(
+        &token,
+        &[
+            signal("picky-allow", 1, at, asked("permission")),
+            signal("picky-moved", 1, at, question("Which one?")),
+            signal("picky-moved", 2, at + 500, kind("working")),
+            signal("picky-ask", 1, at + 1000, question("Which store?")),
+        ],
+    );
+    let wait = wait_of(&cookie, "picky-ask");
+    let tag = format!("wait-{}", wait["id"]);
+    pushes_of(&browser, &tag, 1);
+    let all: Vec<Value> = fake_push()
+        .at(&browser.path)
+        .iter()
+        .map(|push| browser.open(&push.body))
+        .collect();
+    assert_eq!(
+        all.iter().map(|m| m["tag"].clone()).collect::<Vec<_>>(),
+        [json!(tag)],
+        "a permission is off and an ask moved on in the same batch: only the question pushes: {all:#?}"
+    );
+    let left: Vec<Value> = listed(&cookie)["browsers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].clone())
+        .collect();
+    assert_eq!(
+        left,
+        [json!(id_of(&browser.endpoint()))],
+        "a browser its push service no longer knows is forgotten"
     );
 }
