@@ -295,6 +295,15 @@ pub(crate) fn push_takes_only_a_push_service_and_real_keys() {
         400,
         "no uncompressed point"
     );
+    let mut off_curve = good.clone();
+    let mut point = [1u8; 65];
+    point[0] = 4;
+    off_curve["keys"]["p256dh"] = json!(URL_SAFE_NO_PAD.encode(point));
+    assert_eq!(
+        subscribe(&cookie, FIREFOX, &off_curve).status,
+        400,
+        "65 bytes that start with 4 but are no point on the curve"
+    );
 
     let token = super::notes::cli_token("careful-pusher");
     let auth = format!("Bearer {token}");

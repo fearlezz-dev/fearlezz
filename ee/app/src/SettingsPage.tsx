@@ -13,6 +13,7 @@ import { Mark } from "./parts/Mark";
 import { PushBrowsers, PushLooks, WhatPushes, pushState } from "./PushSettings";
 import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
 import { Frame } from "./shell/Frame";
+import { signOutHere } from "./signout";
 import "./settings.css";
 
 /** What the host answers: the settings, or that the person must sign in first. */
@@ -114,7 +115,14 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; onSign
               </Mark>
             </span>
             <span class="st-soft">{sessionEnds(props.settings.session.ends, props.now)}</span>
-            <LinkButton kind="text" href="/logout">
+            <LinkButton
+              kind="text"
+              href="/logout"
+              onClick={(e) => {
+                e.preventDefault();
+                void signOutHere();
+              }}
+            >
               Sign out
             </LinkButton>
           </li>
