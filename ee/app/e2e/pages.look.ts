@@ -4,7 +4,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { cutOff } from "./fit";
-import { NOW, pick, serve, settled, show } from "./host";
+import { NOW, connecting, pick, serve, settled, show } from "./host";
 import { BOARD_ARRIVAL, BOARD_STATES, HOME_STATES, LONG_STRIP, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -87,6 +87,36 @@ test("board page: live arrival", async ({ page }) => {
   await expect(arrived).toBeVisible();
   await expect(page.locator(".b-head .bp-measure")).toContainText("4 need you");
   await stills(page, "board/live-arrival");
+});
+
+// A still is a function of the page alone: the dark still, taken after the light one as every
+// still is, is the page loaded dark. Drawn again only in the parts that changed, as Chromium does
+// by default, a tile mixed the light drawing into the shading of the dark strokes, in a way that
+// differed from run to run, so the look found pictures changed that no change touched. Each board
+// is drawn three times over, since drawn in part it often still came out the same.
+test("a page drawn again in another theme is the page drawn in it at once", async ({ context }) => {
+  // Every board three times takes ten seconds on an idle machine, so three times a still's budget.
+  test.setTimeout(90_000);
+  const differ: string[] = [];
+  for (let round = 0; round < 3; round++) {
+    for (const [name, world] of Object.entries(BOARD_STATES)) {
+      const page = await context.newPage();
+      // Two frames on, then as a still is taken (playwright.config.ts).
+      const shot = async () => {
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
+      };
+      await show(page, "/board", world);
+      await shot();
+      await page.emulateMedia({ colorScheme: "dark" });
+      const switched = await shot();
+      await page.reload();
+      await settled(page, !!world.files, connecting(world));
+      if (!switched.equals(await shot())) differ.push(name);
+      await page.close();
+    }
+  }
+  expect(differ).toEqual([]);
 });
 
 // The list of works and repositories leads a signed in person to their board.
