@@ -28,6 +28,8 @@ mod local;
 mod media;
 #[path = "host/notes.rs"]
 mod notes;
+#[path = "host/push.rs"]
+mod push;
 #[path = "host/reconcile.rs"]
 mod reconcile;
 #[path = "host/repository.rs"]
@@ -68,6 +70,8 @@ struct World {
     oidc: RsaPrivateKey,
     /// A key GitHub never published, for forged tokens.
     stranger: RsaPrivateKey,
+    /// The host's VAPID key, which signs what it pushes (`VAPID_KEY`).
+    vapid: p256::SecretKey,
     /// Held while a test ages a local run past an hour and runs the schedule (`Sweep`).
     sweep: std::sync::Mutex<()>,
 }
@@ -104,12 +108,18 @@ fn world() -> &'static World {
         let github = FakeGitHub::start(RsaPublicKey::from(&oidc), RsaPublicKey::from(&app));
         // GitHub hands out app keys as PKCS#1 PEM; the host takes them as they come.
         let pem = app.to_pkcs1_pem(rsa::pkcs8::LineEnding::LF).unwrap();
-        let worker = Worker::start(&github.url, &pem);
+        // A VAPID key as `openssl genpkey` makes one: PKCS#8 PEM.
+        let vapid = p256::SecretKey::random(&mut rng);
+        let vapid_pem =
+            p256::pkcs8::EncodePrivateKey::to_pkcs8_pem(&vapid, p256::pkcs8::LineEnding::LF)
+                .unwrap();
+        let worker = Worker::start(&github.url, &pem, &vapid_pem);
         let world = World {
             worker,
             github,
             oidc,
             stranger,
+            vapid,
             sweep: std::sync::Mutex::new(()),
         };
         // Fills the host's JWKS cache before any test runs, so the only fetches of GitHub's keys
@@ -954,6 +964,18 @@ fn main() {
         (
             "a_run_from_a_cli_older_than_the_host_takes_is_refused",
             versions::a_run_from_a_cli_older_than_the_host_takes_is_refused,
+        ),
+        (
+            "push_encryption_matches_the_rfc_8291_example",
+            push::push_encryption_matches_the_rfc_8291_example,
+        ),
+        (
+            "each_push_is_encrypted_with_a_fresh_key_and_salt",
+            push::each_push_is_encrypted_with_a_fresh_key_and_salt,
+        ),
+        (
+            "a_push_is_signed_with_the_host_vapid_key",
+            push::a_push_is_signed_with_the_host_vapid_key,
         ),
         (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",

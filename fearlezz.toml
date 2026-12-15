@@ -29,7 +29,9 @@ on = ["linux"]
 run = "cargo clippy --all-targets --all-features --quiet --message-format=json"
 inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "crates/fearlezz-track/**"]
 
-# Builds the worker and drives it under wrangler dev against a fake GitHub. It runs alone: a
+# Builds the worker and drives it under wrangler dev against a fake GitHub; what only runs in
+# the worker's runtime, such as the Web Crypto of browser push, it tests there through routes only
+# the tests build in (RFC 8291's example among them). It runs alone: a
 # second copy of the suite on the same machine starves the worker past the time budgets its
 # tests and the host keep.
 [check."tests/ee"]
