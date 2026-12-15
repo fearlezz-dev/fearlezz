@@ -1,7 +1,9 @@
 // The shell every redrawn page sits in: the menu band (Fearlezz, the pages, whether the page is
 // live, and the way to the palette), the page's head, its sidebar and its main region, and the
 // keys it answers along the foot, or on a phone the pages as tabs there. The page fills the window and never scrolls; only a sidebar
-// does. The palette and Esc work on every page (`Commands`); this is how a page looks in them.
+// does. The palette and Esc work on every page (`Commands`); this is how a page looks in them. A
+// share link's page is `shared`: its band names only Fearlezz and whether it is live, since it
+// leads nowhere else.
 
 import { For, type JSX, Show, children, createResource } from "solid-js";
 import { Button } from "../parts/Button";
@@ -18,7 +20,7 @@ export type Page = "overview" | "board" | "repository" | "settings";
 /** A key and what it does, for the foot. */
 export type Key = [key: string, does: string];
 
-/** Keys every shell page answers. */
+/** Keys every shell page answers, but a share. */
 const SHARED: Key[] = [
   ["/", "jump or run"],
   ["Esc", "overview"],
@@ -75,9 +77,11 @@ function Tabs(props: { page: Page; asks?: number | undefined }) {
 }
 
 /** A page in the shell; `asks` is how many asks wait for the person, for the badge on the Needs
- * you tab, when the page reads them. */
+ * you tab, when the page reads them. A `shared` page is opened through a share link, mostly by
+ * someone not signed in: no places, no Jump, no tabs, and only the keys the page answers itself. */
 export function Frame(props: {
   page: Page;
+  shared?: boolean | undefined;
   live?: boolean | undefined;
   asks?: number | undefined;
   head?: JSX.Element;
@@ -89,12 +93,13 @@ export function Frame(props: {
   const head = children(() => props.head);
   // Who is signed in: their name leads to their settings.
   const [home] = createResource(homeOnce);
+  const keys = () => [...(props.keys ?? []), ...(props.shared ? [] : SHARED)];
   return (
     <div class="bp-drawing bp-shell">
       <Band
         live={props.live}
         items={
-          <For each={PAGES}>
+          <For each={props.shared ? [] : PAGES}>
             {(p) => (
               <MenuItem href={p.href} current={here(p, props.page)}>
                 {p.name}
@@ -103,7 +108,7 @@ export function Frame(props: {
           </For>
         }
         end={
-          <>
+          <Show when={!props.shared}>
             <Show when={home()?.login}>
               {(login) => (
                 // On a phone the band has no room for it; /settings in the palette goes there.
@@ -117,7 +122,7 @@ export function Frame(props: {
             <Button kind="text" keyHint="/" onClick={openPalette} data-jump>
               Jump
             </Button>
-          </>
+          </Show>
         }
       />
       <main class="bp-shell-main">
@@ -129,16 +134,20 @@ export function Frame(props: {
           <div class="bp-shell-content">{props.children}</div>
         </div>
       </main>
-      <footer class="bp-shell-keys" aria-label="Keys">
-        <For each={[...(props.keys ?? []), ...SHARED]}>
-          {([key, does]) => (
-            <span>
-              <kbd>{key}</kbd> {does}
-            </span>
-          )}
-        </For>
-      </footer>
-      <Tabs page={props.page} asks={props.asks} />
+      <Show when={keys().length}>
+        <footer class="bp-shell-keys" aria-label="Keys">
+          <For each={keys()}>
+            {([key, does]) => (
+              <span>
+                <kbd>{key}</kbd> {does}
+              </span>
+            )}
+          </For>
+        </footer>
+      </Show>
+      <Show when={!props.shared}>
+        <Tabs page={props.page} asks={props.asks} />
+      </Show>
     </div>
   );
 }

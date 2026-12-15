@@ -13,9 +13,10 @@ export type Around = { typing: boolean; covered: boolean };
 
 const plain = (e: Pressed) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented;
 
-/** Whether `e` opens the palette: a plain `/` while nobody types. */
-export function opensPalette(e: Pressed, around: Pick<Around, "typing">): boolean {
-  return e.key === "/" && plain(e) && !around.typing;
+/** Whether `e` opens the palette: a plain `/` while nobody types, on any page but a share link,
+ * which leads nowhere else. */
+export function opensPalette(e: Pressed, place: Place, around: Pick<Around, "typing">): boolean {
+  return e.key === "/" && plain(e) && !around.typing && place.kind !== "share";
 }
 
 /** Whether `e` returns to the overview: a plain Esc that nothing on the page took, nothing covers

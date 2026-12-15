@@ -94,7 +94,7 @@ export function App(props: { shared?: string | undefined }) {
   };
 
   return (
-    <Frame page="repository" live={status() === "connecting" ? undefined : status() === "live"} keys={keys()}>
+    <Frame page="repository" shared={!!props.shared} live={status() === "connecting" ? undefined : status() === "live"} keys={keys()}>
       <Switch>
         <Match when={status() === "gone"}>
           <div class="wk-alone" data-gone>
