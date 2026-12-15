@@ -1,13 +1,16 @@
 // Your settings (`/settings`), reached from your name in the band: where you are signed in, with
-// Sign out per CLI and everywhere else; the shares you made, to take back; notifications and
-// quiet time, shown and marked as coming later. Stills are `settings/<state>/<theme>`; the
+// Sign out per CLI and everywhere else; the shares you made, to take back; push to your browsers
+// and which kinds of ask push; quiet time, shown and marked as coming later. Stills are `settings/<state>/<theme>`; the
 // project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { show } from "./host";
-import { REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
+import { pushIn, show } from "./host";
+import { HERE_ENDPOINT, REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
+
+// Quiet time names the person's time zone, so every machine shows the same one.
+test.use({ timezoneId: "Europe/Amsterdam" });
 
 async function stills(page: Page, screen: string) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -66,10 +69,59 @@ test("a share of a repository its maker can no longer see names nothing of it, a
   await revoked;
 });
 
-test("notifications and quiet time are shown, marked as coming later, and cannot be changed", async ({ page }) => {
+test("quiet time is shown with the time zone, marked as coming later, and cannot be changed", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES.full!);
-  await expect(page.getByText("comes later")).toHaveCount(2);
-  for (const box of await page.locator(".st-notify input, .st-quiet input").all()) await expect(box).toBeDisabled();
+  await expect(page.getByText("comes later")).toHaveCount(1);
+  await expect(page.locator(".st-quiet [data-zone]")).toHaveText("Europe/Amsterdam");
+  for (const box of await page.locator(".st-quiet input").all()) await expect(box).toBeDisabled();
+});
+
+test("with push off, P turns it on here and hands the host this browser's subscription", async ({ page }) => {
+  await pushIn(page, HERE_ENDPOINT, false);
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  const push = page.locator("[data-push]");
+  await expect(push).toContainText("Only what needs you");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
+  await expect(push.getByRole("button", { name: /Send a test/ })).toHaveCount(0);
+  const subscribed = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/browsers"));
+  await page.keyboard.press("p");
+  expect((await subscribed).postDataJSON()).toMatchObject({ endpoint: HERE_ENDPOINT });
+});
+
+test("with push on, the browsers are listed, this one marked, and T sends a test", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const push = page.locator("[data-push]");
+  await expect(push.locator("[data-browser]")).toHaveCount(2);
+  await expect(push.locator("[data-browser]").first()).toContainText("this one");
+  await expect(push.locator("[data-browser]").nth(1)).toContainText("Home screen app");
+  await expect(push.locator("[data-browser]").nth(1)).toContainText("iPhone · added 2h ago");
+  await expect(push.locator("[data-phone-note]")).toContainText("add this page to its home screen");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
+  const tested = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/test"));
+  await page.keyboard.press("t");
+  await tested;
+  await expect(push.locator("[data-test-said]")).toHaveText("Sent to 2 browsers.");
+});
+
+test("Turn off turns push off in that browser", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const phone = page.locator("[data-browser]").nth(1);
+  const id = await phone.getAttribute("data-browser");
+  const off = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/push/browsers/${id}/off`));
+  await phone.getByRole("button", { name: "Turn off" }).click();
+  await off;
+});
+
+test("each kind of ask has a box of its own, and a tick is kept as it is set", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const kinds = page.locator("[data-what-pushes]");
+  await expect(kinds.locator("[data-kind]")).toHaveCount(7);
+  await expect(kinds.locator("[data-kind='full_send'] input")).not.toBeChecked();
+  await expect(kinds.locator("[data-kind='merge'] input")).toBeChecked();
+  const kept = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/preferences"));
+  await kinds.locator("[data-kind='look'] label").click();
+  expect((await kept).postDataJSON()).toEqual({ off: ["full_send", "look"] });
+  await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
 });
 
 test("nothing signed in elsewhere and no shares each say what fills them", async ({ page }) => {
@@ -103,3 +155,11 @@ for (const [name, world] of Object.entries(SETTINGS_STATES)) {
     await stills(page, `settings/${name}`);
   });
 }
+
+// The page scrolls inside the shell, so what pushes, quiet time and how a push looks get a still
+// of their own, scrolled to.
+test("settings page: push-on, scrolled to what pushes", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  await page.locator("[data-what-pushes]").scrollIntoViewIfNeeded();
+  await stills(page, "settings/push-on-below");
+});

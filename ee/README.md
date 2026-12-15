@@ -776,6 +776,32 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
   4079 bytes. `tests/ee` holds it to the RFC's own example (section 5 and Appendix A) through a
   route only the tests build in.
 
+- **Browsers.** Each browser push is on in is kept in the person's space (`push_browsers`, by
+  the first 16 bytes of the SHA-256 of its endpoint, at most 20), named and placed from the
+  `User-Agent` it subscribed with (`Firefox`, `Linux`; a page on an iPhone's home screen is the
+  `Home screen app`). Only an HTTPS endpoint of a known push service is taken (FCM, Mozilla,
+  Apple, Windows), and keys that are a P-256 point and 16 bytes. A push its service answers
+  `404` or `410` forgets the browser. The page never reads an endpoint back.
+- **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
+  (`push_settings`), so a kind added later pushes from the start.
+- **Served from the root.** The service worker (`ee/app/public/sw.js`) is `/sw.js`, so its scope
+  is the whole app, and `/manifest.webmanifest` lets a phone open the page from its home screen
+  (iOS pushes only there). Each push is JSON: `show` (title, body, tag, where Open leads, and
+  whether it offers Later) or `close` (a tag).
+
+| Call | Does |
+| --- | --- |
+| `GET /api/track/v1/push/key` | Anyone: `{"key"}`, the host's VAPID public key, base64url. `404` when the host has no `VAPID_KEY`. |
+| `GET /api/track/v1/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
+| `POST /api/track/v1/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
+| `POST /api/track/v1/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the space lacks. |
+| `POST /api/track/v1/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the inbox's order; `400` for a kind there is not. |
+| `POST /api/track/v1/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
+
+The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
+with Turn off and this one marked, the note for phones, Send a test (T), What pushes, and how a
+push looks.
+
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
 ec_paramgen_curve:P-256`, put the PEM in 1Password as `VAPID_KEY` (declared in
 `secretspec.toml`), and run `host-push-secrets`. Without it the host pushes nothing. A new key

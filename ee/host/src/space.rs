@@ -45,7 +45,7 @@ use worker::{
 };
 
 use crate::access::{self, Action, Person, Via, Viewer};
-use crate::{Answer, Config, Refusal, asks, cli, pages, session, work};
+use crate::{Answer, Config, Refusal, asks, cli, pages, push, session, work};
 pub(crate) use store::{Ask, Asks, Settled};
 use store::{NewEffort, NotLinked, NotTaken, Store};
 
@@ -456,7 +456,7 @@ pub(crate) async fn companion(req: &Request, env: &Env, config: &Config) -> Answ
     Ok(fetch(env, id, "https://space/companion", &init).await?)
 }
 
-async fn signed_in(req: &Request, env: &Env) -> Result<Person, Refusal> {
+pub(crate) async fn signed_in(req: &Request, env: &Env) -> Result<Person, Refusal> {
     session::read(req, env)
         .await?
         .ok_or_else(|| Refusal::new(401, SIGN_IN))
@@ -1169,6 +1169,93 @@ impl SpaceRoom {
         Response::from_json(&serde_json::json!({"full_send": mark, "closed": changed}))
     }
 
+    /// `/push`: the browsers push is on in and which kinds push (`push::Push`).
+    fn push_list(store: &Store) -> Result<Response> {
+        Response::from_json(&push::Push {
+            browsers: store.browsers()?.into_iter().map(|(b, _)| b).collect(),
+            preferences: store.preferences()?,
+        })
+    }
+
+    /// `/push/browsers`: keeps the subscription the worker checked (`push::Subscription`).
+    async fn push_subscribe(store: &Store, mut req: Request) -> Result<Response> {
+        let subscription: push::Subscription = req.json().await?;
+        let id = push::id_of(&subscription.endpoint).await?;
+        match store.add_browser(id, subscription, now_ms())? {
+            Some(browser) => Response::from_json(&browser),
+            None => refuse(
+                409,
+                format!(
+                    "push is on in {} browsers already; turn one off first",
+                    push::MOST_BROWSERS
+                ),
+            ),
+        }
+    }
+
+    /// `/push/off?id=<id>`: forgets a browser.
+    fn push_off(store: &Store, req: &Request) -> Result<Response> {
+        let url = req.url()?;
+        let Some(id) = url.query_pairs().find(|(n, _)| n == "id").map(|(_, v)| v) else {
+            return refuse(400, "name the browser by its id");
+        };
+        if store.drop_browser(&id)? {
+            Response::from_json(&serde_json::json!({ "off": id }))
+        } else {
+            refuse(404, "no such browser")
+        }
+    }
+
+    /// `/push/preferences`: which kinds of ask push, `{"off": [kind]}`.
+    async fn push_preferences(store: &Store, mut req: Request) -> Result<Response> {
+        let Ok(preferences) = req.json::<push::Preferences>().await else {
+            return refuse(
+                400,
+                "send {\"off\": [kind]}, each kind one of question, permission, merge, accept, look, by_hand, full_send",
+            );
+        };
+        let mut preferences = preferences;
+        preferences.off.sort();
+        preferences.off.dedup();
+        store.set_preferences(&preferences)?;
+        Response::from_json(&preferences)
+    }
+
+    /// `/push/test`: pushes a test to every browser, forgetting those whose push service says
+    /// they are gone. Answers how many took it, were gone, and failed.
+    async fn push_test(&self, store: &Store) -> Result<Response> {
+        let config = Config::from(&self.env)?;
+        let Some(pusher) = push::Pusher::of(&config).await? else {
+            return refuse(409, "this host does not push: its VAPID key is not set");
+        };
+        let message = push::Message::Show {
+            title: "Push works".to_owned(),
+            body: "This is how Fearlezz tells you something needs you.".to_owned(),
+            tag: "test".to_owned(),
+            url: "/settings".to_owned(),
+            later: false,
+        };
+        let (mut sent, mut gone, mut failed) = (0, 0, 0);
+        let now = crate::now();
+        for (browser, subscription) in store.browsers()? {
+            match pusher
+                .send(&subscription, &message, push::Urgency::Normal, 60, now)
+                .await?
+            {
+                push::Sent::Taken => sent += 1,
+                push::Sent::Gone => {
+                    store.drop_browser(&browser.id)?;
+                    gone += 1;
+                }
+                push::Sent::Failed(why) => {
+                    worker::console_log!("a test push to {} failed: {why}", browser.id);
+                    failed += 1;
+                }
+            }
+        }
+        Response::from_json(&serde_json::json!({"sent": sent, "gone": gone, "failed": failed}))
+    }
+
     /// The open boards, each with the browser session it is held for.
     fn boards(&self) -> Vec<(WebSocket, String)> {
         self.state
@@ -1356,6 +1443,11 @@ impl DurableObject for SpaceRoom {
             "/attach" => self.attach(&store, req).await,
             "/full-send" => self.full_send(&store, req).await,
             "/status" => self.status(&store, req).await,
+            "/push" => Self::push_list(&store),
+            "/push/browsers" => Self::push_subscribe(&store, req).await,
+            "/push/off" => Self::push_off(&store, &req),
+            "/push/preferences" => Self::push_preferences(&store, req).await,
+            "/push/test" => self.push_test(&store).await,
             "/companion" => {
                 let Some(hash) = req.headers().get(TOKEN)? else {
                     return Response::error("the worker named no token", 400);

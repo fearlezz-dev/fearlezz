@@ -6,6 +6,8 @@ use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 use p256::elliptic_curve::sec1::ToEncodedPoint as _;
 
+use super::fake_push::{Subscriber, fake_push};
+use super::waits::say;
 use super::*;
 
 /// RFC 8291, section 5 and Appendix A: the one encrypted message the RFC spells out, every
@@ -121,4 +123,377 @@ pub(crate) fn a_push_is_signed_with_the_host_vapid_key() {
     VerifyingKey::from(world().vapid.public_key())
         .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
         .expect("signed by the host's VAPID key");
+}
+
+/// Signs `login` in as a person of their own, so no other test's browsers show.
+fn person(login: &str) -> String {
+    let code = format!("{login}-code");
+    world().github.take_login(&code, login);
+    sign_in(&code, "/settings")
+}
+
+const FIREFOX: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+
+/// Turns push on in a browser that says it is `agent`, as the settings page does.
+fn subscribe(cookie: &str, agent: &str, subscription: &Value) -> Answer {
+    let origin = world().worker.url.clone();
+    request(
+        "POST",
+        "/api/track/v1/push/browsers",
+        &[
+            ("Cookie", cookie),
+            ("Origin", &origin),
+            ("Content-Type", "application/json"),
+            ("User-Agent", agent),
+        ],
+        Some(subscription.to_string().into_bytes()),
+    )
+}
+
+/// The person's browsers and preferences.
+fn listed(cookie: &str) -> Value {
+    let answer = get("/api/track/v1/push", &[("Cookie", cookie)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()
+}
+
+fn id_of(endpoint: &str) -> String {
+    sha256(endpoint.as_bytes())[..32].to_owned()
+}
+
+pub(crate) fn anyone_reads_the_hosts_public_push_key() {
+    let answer = get("/api/track/v1/push/key", &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let public = world().vapid.public_key().to_encoded_point(false);
+    assert_eq!(
+        answer.json(),
+        json!({"key": URL_SAFE_NO_PAD.encode(public.as_bytes())}),
+        "the key a browser subscribes with, uncompressed, base64url"
+    );
+}
+
+pub(crate) fn a_browser_turns_push_on_and_off() {
+    let cookie = person("pusher");
+    let firefox = Subscriber::at("/push/pusher-firefox");
+    let iphone = Subscriber::at("/push/pusher-iphone");
+    let answer = subscribe(&cookie, FIREFOX, &firefox.json());
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let kept = answer.json();
+    assert_eq!(
+        kept["id"],
+        id_of(&firefox.endpoint()),
+        "named by its endpoint's hash"
+    );
+    assert_eq!(kept["name"], "Firefox", "named from its User-Agent");
+    assert_eq!(
+        kept["platform"], "Linux",
+        "its platform from its User-Agent"
+    );
+    let added = kept["added"].as_i64().unwrap();
+    assert_eq!(
+        subscribe(&cookie, IPHONE, &iphone.json()).status,
+        200,
+        "a second browser turns push on"
+    );
+
+    // The same browser again keeps when it first turned push on.
+    std::thread::sleep(Duration::from_millis(5));
+    let again = subscribe(&cookie, FIREFOX, &firefox.json());
+    assert_eq!(
+        again.json()["added"],
+        added,
+        "a browser turned on again is the same one"
+    );
+
+    let list = listed(&cookie);
+    assert_eq!(
+        list["browsers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["name"].as_str().unwrap(), b["platform"].as_str().unwrap()))
+            .collect::<Vec<_>>(),
+        [("Firefox", "Linux"), ("Home screen app", "iPhone")],
+        "oldest first, each named from its User-Agent"
+    );
+    assert_eq!(
+        list["off"],
+        json!([]),
+        "every kind pushes until told otherwise"
+    );
+    assert!(
+        !list.to_string().contains("/push/pusher"),
+        "the page never reads an endpoint back: {list}"
+    );
+
+    let id = id_of(&iphone.endpoint());
+    let off = say(
+        &cookie,
+        &format!("/api/track/v1/push/browsers/{id}/off"),
+        &json!({}),
+    );
+    assert_eq!(off.status, 200, "{}", off.text());
+    assert_eq!(
+        listed(&cookie)["browsers"].as_array().unwrap().len(),
+        1,
+        "one browser is left"
+    );
+    let again = say(
+        &cookie,
+        &format!("/api/track/v1/push/browsers/{id}/off"),
+        &json!({}),
+    );
+    assert_eq!(again.status, 404, "{}", again.text());
+
+    // Another person sees none of it.
+    let other = person("bystander-push");
+    assert_eq!(
+        listed(&other)["browsers"],
+        json!([]),
+        "another person sees no browsers"
+    );
+    let off = say(
+        &other,
+        &format!(
+            "/api/track/v1/push/browsers/{}/off",
+            id_of(&firefox.endpoint())
+        ),
+        &json!({}),
+    );
+    assert_eq!(off.status, 404, "{}", off.text());
+}
+
+pub(crate) fn push_takes_only_a_push_service_and_real_keys() {
+    let cookie = person("careful-pusher");
+    let good = Subscriber::at("/push/careful").json();
+    for endpoint in [
+        "https://evil.example/collect",
+        "http://fcm.googleapis.com/fcm/send/abc",
+        "https://fcm.googleapis.com.evil.example/x",
+        "javascript:alert(1)",
+    ] {
+        let mut bad = good.clone();
+        bad["endpoint"] = json!(endpoint);
+        let answer = subscribe(&cookie, FIREFOX, &bad);
+        assert_eq!(answer.status, 400, "{endpoint}: {}", answer.text());
+    }
+    let mut short = good.clone();
+    short["keys"]["auth"] = json!("c2hvcnQ");
+    assert_eq!(
+        subscribe(&cookie, FIREFOX, &short).status,
+        400,
+        "an auth of 5 bytes"
+    );
+    let mut flat = good.clone();
+    flat["keys"]["p256dh"] = json!(URL_SAFE_NO_PAD.encode([7u8; 65]));
+    assert_eq!(
+        subscribe(&cookie, FIREFOX, &flat).status,
+        400,
+        "no uncompressed point"
+    );
+
+    let token = super::notes::cli_token("careful-pusher");
+    let auth = format!("Bearer {token}");
+    let origin = world().worker.url.clone();
+    let answer = request(
+        "POST",
+        "/api/track/v1/push/browsers",
+        &[
+            ("Authorization", &auth),
+            ("Origin", &origin),
+            ("Content-Type", "application/json"),
+        ],
+        Some(good.to_string().into_bytes()),
+    );
+    assert_eq!(answer.status, 403, "never with a token: {}", answer.text());
+    let answer = request(
+        "POST",
+        "/api/track/v1/push/browsers",
+        &[("Cookie", &cookie), ("Content-Type", "application/json")],
+        Some(good.to_string().into_bytes()),
+    );
+    assert_eq!(
+        answer.status,
+        403,
+        "only from the app's page: {}",
+        answer.text()
+    );
+    assert_eq!(
+        get("/api/track/v1/push", &[]).status,
+        401,
+        "the list needs a sign in"
+    );
+    assert_eq!(
+        listed(&cookie)["browsers"],
+        json!([]),
+        "nothing refused was kept"
+    );
+}
+
+pub(crate) fn a_test_push_reaches_each_browser_encrypted_and_signed() {
+    let cookie = person("tester");
+    let first = Subscriber::at("/push/tester-1");
+    let second = Subscriber::at("/push/tester-2");
+    for subscriber in [&first, &second] {
+        assert_eq!(
+            subscribe(&cookie, FIREFOX, &subscriber.json()).status,
+            200,
+            "each browser turns push on"
+        );
+    }
+    let answer = say(&cookie, "/api/track/v1/push/test", &json!({}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({"sent": 2, "gone": 0, "failed": 0}),
+        "both browsers took the test"
+    );
+    for subscriber in [&first, &second] {
+        let received = fake_push().at(&subscriber.path);
+        assert_eq!(received.len(), 1, "one push each");
+        let push = &received[0];
+        assert_eq!(
+            push.header("Content-Encoding"),
+            Some("aes128gcm"),
+            "the payload is aes128gcm"
+        );
+        assert_eq!(
+            push.header("TTL"),
+            Some("60"),
+            "a test is kept a minute at most"
+        );
+        assert_eq!(
+            push.header("Urgency"),
+            Some("normal"),
+            "a test is of normal urgency"
+        );
+        assert_eq!(
+            push.header("Topic"),
+            Some("test"),
+            "a later test replaces one not yet delivered"
+        );
+        let vapid = push.header("Authorization").unwrap();
+        assert!(vapid.starts_with("vapid t="), "{vapid}");
+        let public = world().vapid.public_key().to_encoded_point(false);
+        assert!(
+            vapid.ends_with(&format!(
+                ", k={}",
+                URL_SAFE_NO_PAD.encode(public.as_bytes())
+            )),
+            "{vapid}"
+        );
+        assert_eq!(
+            subscriber.open(&push.body),
+            json!({
+                "kind": "show",
+                "title": "Push works",
+                "body": "This is how Fearlezz tells you something needs you.",
+                "tag": "test",
+                "url": "/settings",
+                "later": false,
+            }),
+            "the test, decrypted with the browser's keys"
+        );
+    }
+}
+
+pub(crate) fn a_browser_its_push_service_says_is_gone_is_forgotten() {
+    let cookie = person("leaver-push");
+    let gone = Subscriber::at("/push/leaver-gone");
+    let away = Subscriber::at("/push/leaver-away");
+    fake_push().answer(&gone.path, 410);
+    fake_push().answer(&away.path, 500);
+    for subscriber in [&gone, &away] {
+        assert_eq!(
+            subscribe(&cookie, FIREFOX, &subscriber.json()).status,
+            200,
+            "each browser turns push on"
+        );
+    }
+    let answer = say(&cookie, "/api/track/v1/push/test", &json!({}));
+    assert_eq!(
+        answer.json(),
+        json!({"sent": 0, "gone": 1, "failed": 1}),
+        "one gone, one failed"
+    );
+    let left: Vec<Value> = listed(&cookie)["browsers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].clone())
+        .collect();
+    assert_eq!(
+        left,
+        [json!(id_of(&away.endpoint()))],
+        "a 410 forgets the browser; a failure keeps it"
+    );
+}
+
+pub(crate) fn which_kinds_push_is_kept() {
+    let cookie = person("chooser");
+    let answer = say(
+        &cookie,
+        "/api/track/v1/push/preferences",
+        &json!({"off": ["look", "merge", "look"]}),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({"off": ["merge", "look"]}),
+        "each once, in the inbox's order"
+    );
+    assert_eq!(
+        listed(&cookie)["off"],
+        json!(["merge", "look"]),
+        "the kinds kept"
+    );
+    let answer = say(
+        &cookie,
+        "/api/track/v1/push/preferences",
+        &json!({"off": ["news"]}),
+    );
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        listed(&cookie)["off"],
+        json!(["merge", "look"]),
+        "a refusal keeps what was"
+    );
+}
+
+pub(crate) fn the_service_worker_and_manifest_are_served_from_the_root() {
+    let answer = get("/sw.js", &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert!(
+        answer
+            .header("Content-Type")
+            .unwrap()
+            .starts_with("text/javascript"),
+        "{:?}",
+        answer.header("Content-Type")
+    );
+    assert!(
+        answer.text().contains("showNotification"),
+        "the service worker shows pushes"
+    );
+    let answer = get("/manifest.webmanifest", &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.header("Content-Type"),
+        Some("application/manifest+json"),
+        "served as a manifest"
+    );
+    let manifest = answer.json();
+    assert_eq!(
+        manifest["display"], "standalone",
+        "a phone opens it from its home screen"
+    );
+    assert_eq!(manifest["start_url"], "/", "it opens at the needs page");
+    let cookie = person("manifest-reader");
+    let page = get("/settings", &[("Accept", "text/html"), ("Cookie", &cookie)]);
+    assert!(
+        page.text()
+            .contains(r#"<link rel="manifest" href="/manifest.webmanifest""#),
+        "every page links the manifest"
+    );
 }

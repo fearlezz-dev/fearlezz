@@ -26,13 +26,15 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast as _, JsValue};
 use worker::{Result, SqlStorage, SqlStorageValue, State};
 
+use crate::push::{Browser, MOST_BROWSERS, Preferences, Subscription};
+
 /// The migrations, in order; each runs once, in the transaction that records it. The first is
 /// what the space kept before migrations were counted, made with `IF NOT EXISTS` so a space
 /// that has those tables takes it as it is. A signal is kept as the JSON it came as, under the
 /// key that makes a resend the same row: its session (agent and id) and its place in the
 /// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
 /// they are found by.
-const MIGRATIONS: [&[&str]; 4] = [
+const MIGRATIONS: [&[&str]; 5] = [
     &[
         "CREATE TABLE IF NOT EXISTS signals (
            agent TEXT NOT NULL,
@@ -128,6 +130,19 @@ const MIGRATIONS: [&[&str]; 4] = [
         "CREATE INDEX waits_open ON waits (open, since)",
         "CREATE UNIQUE INDEX waits_open_of_work ON waits (work, kind) WHERE open = 1 AND work IS NOT NULL",
         "CREATE INDEX waits_of_work ON waits (work, kind, head)",
+    ],
+    // Browser push: each browser push is on in, by the hash of its endpoint, its subscription
+    // kept as JSON; and the person's push settings by name (which kinds push).
+    &[
+        "CREATE TABLE push_browsers (
+           id TEXT PRIMARY KEY,
+           added INTEGER NOT NULL,
+           body TEXT NOT NULL
+         ) WITHOUT ROWID",
+        "CREATE TABLE push_settings (
+           name TEXT PRIMARY KEY,
+           body TEXT NOT NULL
+         ) WITHOUT ROWID",
     ],
 ];
 
@@ -814,6 +829,121 @@ impl Store {
             .collect();
         reports.sort_by_key(|r| r.at);
         reports
+    }
+
+    /// The browsers push is on in, oldest first, each as the settings page lists it and as the
+    /// space pushes to it.
+    pub(crate) fn browsers(&self) -> Result<Vec<(Browser, Subscription)>> {
+        #[derive(Deserialize)]
+        struct Found {
+            id: String,
+            added: i64,
+            body: String,
+        }
+        self.sql
+            .exec(
+                "SELECT id, added, body FROM push_browsers ORDER BY added, id",
+                None,
+            )?
+            .to_array::<Found>()?
+            .into_iter()
+            .map(|f| {
+                let subscription: Subscription = serde_json::from_str(&f.body)?;
+                let browser = Browser {
+                    id: f.id,
+                    name: subscription.name.clone(),
+                    platform: subscription.platform.clone(),
+                    added: f.added,
+                };
+                Ok((browser, subscription))
+            })
+            .collect()
+    }
+
+    /// Keeps `subscription` as browser `id`, in place of what it held under that id (a browser
+    /// that turns push on again keeps when it first did). `None` when the space already pushes
+    /// to `MOST_BROWSERS` others.
+    pub(crate) fn add_browser(
+        &self,
+        id: String,
+        subscription: Subscription,
+        now: i64,
+    ) -> Result<Option<Browser>> {
+        self.transaction(move |sql| {
+            #[derive(Deserialize)]
+            struct Count {
+                n: i64,
+                here: i64,
+            }
+            let count = sql
+                .exec(
+                    "SELECT COUNT(*) AS n, COALESCE(SUM(id = ?1), 0) AS here FROM push_browsers",
+                    vec![id.as_str().into()],
+                )?
+                .one::<Count>()?;
+            if count.here == 0 && count.n >= i64::try_from(MOST_BROWSERS).unwrap_or(i64::MAX) {
+                return Ok(None);
+            }
+            sql.exec(
+                "INSERT INTO push_browsers (id, added, body) VALUES (?1, ?2, ?3)
+                   ON CONFLICT (id) DO UPDATE SET body = excluded.body",
+                vec![
+                    id.as_str().into(),
+                    SqlStorageValue::from(now),
+                    serde_json::to_string(&subscription)?.into(),
+                ],
+            )?;
+            #[derive(Deserialize)]
+            struct Added {
+                added: i64,
+            }
+            let added = sql
+                .exec(
+                    "SELECT added FROM push_browsers WHERE id = ?1",
+                    vec![id.as_str().into()],
+                )?
+                .one::<Added>()?
+                .added;
+            Ok(Some(Browser {
+                id,
+                name: subscription.name,
+                platform: subscription.platform,
+                added,
+            }))
+        })
+    }
+
+    /// Forgets browser `id`; whether the space had it.
+    pub(crate) fn drop_browser(&self, id: &str) -> Result<bool> {
+        let cursor = self
+            .sql
+            .exec("DELETE FROM push_browsers WHERE id = ?1", vec![id.into()])?;
+        Ok(cursor.rows_written() > 0)
+    }
+
+    /// Which kinds of ask push.
+    pub(crate) fn preferences(&self) -> Result<Preferences> {
+        let found = self
+            .sql
+            .exec(
+                "SELECT body FROM push_settings WHERE name = 'preferences'",
+                None,
+            )?
+            .to_array::<Body>()?;
+        match found.first() {
+            Some(row) => Ok(serde_json::from_str(&row.body)?),
+            None => Ok(Preferences::default()),
+        }
+    }
+
+    /// Keeps which kinds of ask push.
+    pub(crate) fn set_preferences(&self, preferences: &Preferences) -> Result<()> {
+        self.sql.exec(
+            "INSERT INTO push_settings (name, body) VALUES ('preferences', ?1)
+               ON CONFLICT (name) DO UPDATE SET body = excluded.body",
+            vec![serde_json::to_string(preferences)?.into()],
+        )?;
+        Ok(())
     }
 
     /// A value the space keeps beside its tables, by name.
