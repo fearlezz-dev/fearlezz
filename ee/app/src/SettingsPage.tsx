@@ -1,7 +1,6 @@
 // Your settings, in the shell: where you are signed in (this browser and each CLI, with when each
 // ends) with sign out per CLI and everywhere else, the share links you made with revoke, browser
-// push (`PushSettings.tsx`), and quiet time, shown but marked as coming later. Only you see it;
-// every row is also a / command.
+// push (`PushSettings.tsx`). Only you see it; every row is also a / command.
 
 import { For, Match, Show, Switch, createResource, createSignal, onCleanup } from "solid-js";
 import { post } from "./api";
@@ -9,12 +8,12 @@ import { Fill } from "./Ghost";
 import { Icon } from "./icons";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
-import { CheckBox } from "./parts/CheckBox";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { PushBrowsers, PushLooks, WhatPushes, pushState } from "./PushSettings";
 import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
 import { Frame } from "./shell/Frame";
+import { signOutHere } from "./signout";
 import "./settings.css";
 
 /** What the host answers: the settings, or that the person must sign in first. */
@@ -90,7 +89,6 @@ export function SettingsPage() {
               </div>
               <div class="st-col">
                 <WhatPushes state={push} />
-                <Quiet />
                 <PushLooks />
               </div>
             </div>
@@ -117,7 +115,14 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; onSign
               </Mark>
             </span>
             <span class="st-soft">{sessionEnds(props.settings.session.ends, props.now)}</span>
-            <LinkButton kind="text" href="/logout">
+            <LinkButton
+              kind="text"
+              href="/logout"
+              onClick={(e) => {
+                e.preventDefault();
+                void signOutHere();
+              }}
+            >
               Sign out
             </LinkButton>
           </li>
@@ -147,46 +152,6 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; onSign
             Sign out everywhere else
           </Button>
         </span>
-      </Card>
-    </section>
-  );
-}
-
-/** Quiet time, as it will be: shown, marked as coming later, and not yet to be changed. */
-/** The person's time zone, as this browser names it. */
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-function Quiet() {
-  return (
-    <section class="st-quiet" data-later="quiet">
-      <Card
-        level="quiet"
-        title="Quiet time"
-        count={
-          <span class="st-later">
-            <span class="st-zone" data-zone>
-              {zone()}
-            </span>
-            <Mark level="quiet" seed="comes later quiet">
-              comes later
-            </Mark>
-          </span>
-        }
-      >
-        <div class="st-later-in" aria-disabled="true">
-          <div class="st-times">
-            <label>
-              from <input type="text" value="19:00" disabled size={5} />
-            </label>
-            <label>
-              to <input type="text" value="08:00" disabled size={5} />
-            </label>
-            <CheckBox checked disabled seed="weekend">
-              and all weekend
-            </CheckBox>
-          </div>
-          <p class="st-note">What waited arrives together at 08:00, as one message. Something that blocks a release still comes through.</p>
-        </div>
       </Card>
     </section>
   );

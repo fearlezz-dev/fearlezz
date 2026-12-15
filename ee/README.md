@@ -780,10 +780,31 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
   the first 16 bytes of the SHA-256 of its endpoint, at most 20), named and placed from the
   `User-Agent` it subscribed with (`Firefox`, `Linux`; a page on an iPhone's home screen is the
   `Home screen app`). Only an HTTPS endpoint of a known push service is taken (FCM, Mozilla,
-  Apple, Windows), and keys that are a P-256 point and 16 bytes. A push its service answers
-  `404` or `410` forgets the browser. The page never reads an endpoint back.
+  Apple, Windows), and keys that are a point on P-256 (Web Crypto must take it) and 16 bytes. A push its service answers
+  `404` or `410` forgets the browser. The page never reads an endpoint back. Signing a browser
+  out turns push off in it first, so whoever signs in next never sees the asks of who left; a
+  subscription made with a key the host no longer has is made again when push is turned on, and
+  the service worker subscribes again by itself when the browser ends or renews one
+  (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
   (`push_settings`), so a kind added later pushes from the start.
+- **Asks.** Every change of the space's waits passes `notify` (`ee/host/src/space.rs`), board
+  open or not. A wait that needs the person now (open, no answer taken) and was not pushed is
+  pushed to each browser, unless its kind is off: `Urgency: high`, kept a day, tagged
+  `wait-<id>` (its `Topic` too, so a later push of it replaces one not yet delivered), and Open
+  goes to `/?ask=<id>`, which the needs page opens on that ask's focus. Its title says what it
+  asks (`Merge “Settings and admin”?`, `Look at “…”`, `Allow …?`, or a question's own words)
+  and its body where and who waits (`owner/repo #137 · Checks passed.`, `owner/repo · Claude
+  Code waits.`, or why GitHub refused). A wait pushed that no longer needs the person (answered
+  anywhere, its yes taken, moved on) is closed: a `close` push, `Urgency: low`, kept an hour.
+  The space keeps which waits it pushed (`push_shown`), so a merge GitHub refused, open again,
+  pushes again, and an ask answered before its push (full send, or moved on in the same batch)
+  pushes nothing. Each browser is pushed at once, every push given up after 10 seconds, and only
+  after the boards and any companion waiting on the change were told; a browser whose push
+  cannot be made or sent fails alone. Apple's push service gets no `close`, since Safari ends a subscription that
+  is pushed to without a notification shown; there the notification stays until it is opened. Chrome and Firefox take a close that shows nothing, but only so often: Chrome then shows a
+  notification of its own that the site updated in the background, and Firefox counts it against
+  a quota that ends the subscription once spent.
 - **Served from the root.** The service worker (`ee/app/public/sw.js`) is `/sw.js`, so its scope
   is the whole app, and `/manifest.webmanifest` lets a phone open the page from its home screen
   (iOS pushes only there). Each push is JSON: `show` (title, body, tag, where Open leads, and
@@ -800,7 +821,8 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
 with Turn off and this one marked, the note for phones, Send a test (T), What pushes, and how a
-push looks.
+push looks. `tests/ee` drives it against a fake push service that decrypts what it got with the
+browser's keys.
 
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
 ec_paramgen_curve:P-256`, put the PEM in 1Password as `VAPID_KEY` (declared in

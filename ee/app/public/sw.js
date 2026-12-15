@@ -48,7 +48,32 @@ async function open(url) {
   const near = windows.find((w) => new URL(w.url).origin === self.location.origin);
   if (near) {
     await near.focus();
-    return near.navigate(url);
+    // A window this worker does not control (a hard reload) cannot be sent elsewhere.
+    const went = await near.navigate(url).catch(() => null);
+    if (went) return went;
   }
   return self.clients.openWindow(url);
+}
+
+// A browser may end or renew a subscription by itself: subscribe again with the host's key and
+// hand the host the new one; the old one answers 410 and is forgotten.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(resubscribe(event.oldSubscription?.options.applicationServerKey));
+});
+
+async function resubscribe(had) {
+  let key = had;
+  if (!key) {
+    const answer = await fetch("/api/track/v1/push/key");
+    if (!answer.ok) return;
+    const text = (await answer.json()).key.replace(/-/g, "+").replace(/_/g, "/");
+    key = Uint8Array.from(atob(text + "=".repeat((4 - (text.length % 4)) % 4)), (c) => c.charCodeAt(0));
+  }
+  const subscription = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  await fetch("/api/track/v1/push/browsers", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(subscription.toJSON()),
+  });
 }

@@ -166,6 +166,21 @@ test("needs: Later moves on, and acting on every ask ends on an empty overview",
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
 });
 
+test("needs: a push's Open lands on its ask's focus, and the address forgets it", async ({ page }) => {
+  await show(page, `/?ask=${QUESTION.id}`, NEEDS.asks!);
+  await expect(page.locator("[data-focus='question']")).toBeVisible();
+  await expect(page.locator(`[data-wait="${QUESTION.id}"]`)).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === "/" && url.search === "");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-ask][data-current]")).toHaveAttribute("data-ask", String(QUESTION.id));
+});
+
+test("needs: a push's Open for an ask no longer open shows the overview", async ({ page }) => {
+  await show(page, "/?ask=999999", NEEDS.asks!);
+  await expect(page.locator(".ny-col").first()).toBeVisible();
+  await expect(page.locator("[data-wait]")).toHaveCount(0);
+});
+
 test("needs: an answer someone gave first says who and where, and moves on", async ({ page }) => {
   const world = {
     ...NEEDS.asks!,

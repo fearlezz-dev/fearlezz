@@ -1005,6 +1005,18 @@ fn main() {
             push::the_service_worker_and_manifest_are_served_from_the_root,
         ),
         (
+            "an_ask_pushes_the_persons_browser_and_its_answer_closes_the_push",
+            push::an_ask_pushes_the_persons_browser_and_its_answer_closes_the_push,
+        ),
+        (
+            "only_an_ask_that_still_needs_the_person_pushes_a_kind_they_left_on",
+            push::only_an_ask_that_still_needs_the_person_pushes_a_kind_they_left_on,
+        ),
+        (
+            "a_merge_github_refused_pushes_again",
+            asks::a_merge_github_refused_pushes_again,
+        ),
+        (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",
             conflicts::a_conflicting_pull_request_says_so_once_its_ci_never_came,
         ),
