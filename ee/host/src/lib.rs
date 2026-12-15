@@ -172,6 +172,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
             space::say(req, env, config, &path).await
         }
         ("GET", ["api", "track", "v1", "efforts"]) => space::efforts(&req, env, config).await,
+        ("GET", ["api", "track", "v1", "recent"]) => space::recent(&req, env, config).await,
         ("POST", ["api", "track", "v1", "efforts"]) => {
             space::say(req, env, config, "/efforts").await
         }

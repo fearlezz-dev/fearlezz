@@ -30,6 +30,8 @@ mod media;
 mod notes;
 #[path = "host/push.rs"]
 mod push;
+#[path = "host/recent.rs"]
+mod recent;
 #[path = "host/reconcile.rs"]
 mod reconcile;
 #[path = "host/repository.rs"]
@@ -752,6 +754,10 @@ fn main() {
         (
             "the_person_says_an_effort_is_done_or_not",
             waits::the_person_says_an_effort_is_done_or_not,
+        ),
+        (
+            "recent_draws_the_persons_efforts_with_the_stations_of_their_works",
+            recent::recent_draws_the_persons_efforts_with_the_stations_of_their_works,
         ),
         (
             "an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page",
