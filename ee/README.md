@@ -728,6 +728,15 @@ is stored.
   effort, a link, an attachment or a wait changed, every mark when one was set or ended, and on an alarm each
   session that went quiet with no new signal (set for the next moment time alone moves a session,
   while a board is open). A board whose sign in ended is closed with `1008` at the next change.
+- **Decay.** The space has one alarm, set for the earliest of the next quiet session an open
+  board must be told of and the day's decay (`Store::decay`, a day after it last ran): a session
+  whose last signal is past Recent (30 days) and whose efforts were all done over 30 days ago, or
+  that is on none, rolls into one row of `summaries` with what it reported, which its effort's
+  page still shows, and its signals go; past a year the summary keeps when and where only, past
+  three it goes. A session with an open wait stays whole. In a worker built with `test-hooks`,
+  `POST /__test/space/clock` moves the signed in person's space clock ahead (`{"ahead"}` in
+  milliseconds), `POST /__test/space/alarm` runs its decay and alarm now, and `GET` says how long
+  until its alarm.
 
 Track protocol, version 1. The companion names itself in `User-Agent` as
 `fearlezz-companion/<version>`.

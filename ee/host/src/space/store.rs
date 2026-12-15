@@ -9,15 +9,19 @@
 //! A session's standing is derived, never kept: `Session::derive` over its signals at the
 //! moment it is asked. A wait is kept, since who answered first must hold: each batch of
 //! signals, each answer and each mark settles the waits it touches in the same transaction.
+//!
+//! What is kept decays by how long ago it closed (`fearlezz_track::Tier`): past Recent a
+//! session's signals roll into one summary row and go, the summary loses its words past the
+//! log, and goes past the archive (`Store::decay`).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use fearlezz_track::{
-    Accepted, Agent, Answer, Attachment, Done, Effort, EffortRef, Finished, FullSend, Kind, Link,
-    LinkKind, Question, Refused, Report, Requester, SessionKey, Signal, Source, StatusAsk, Wait,
-    WaitKind, Where, Who,
+    Accepted, Agent, Answer, Attachment, DAY_MS, Done, Effort, EffortRef, Finished, FullSend, Kind,
+    Link, LinkKind, Question, RECENT_DAYS, Refused, Report, Requester, SessionKey, Signal, Source,
+    StatusAsk, Summary, Tier, Wait, WaitKind, Where, Who,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -32,7 +36,7 @@ use worker::{Result, SqlStorage, SqlStorageValue, State};
 /// key that makes a resend the same row: its session (agent and id) and its place in the
 /// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
 /// they are found by.
-const MIGRATIONS: [&[&str]; 6] = [
+const MIGRATIONS: [&[&str]; 7] = [
     &[
         "CREATE TABLE IF NOT EXISTS signals (
            agent TEXT NOT NULL,
@@ -146,6 +150,14 @@ const MIGRATIONS: [&[&str]; 6] = [
         "CREATE INDEX waits_by_since ON waits (since)",
         "CREATE INDEX merged_works_by_at ON merged_works (at)",
     ],
+    // A session past Recent is kept as one summary, its tier (`log` or `archive`) beside it.
+    &["CREATE TABLE summaries (
+           agent TEXT NOT NULL,
+           session TEXT NOT NULL,
+           tier TEXT NOT NULL,
+           body TEXT NOT NULL,
+           PRIMARY KEY (agent, session)
+         ) WITHOUT ROWID"],
 ];
 
 #[wasm_bindgen]
@@ -206,6 +218,15 @@ pub(crate) struct RecentFacts {
     pub waits: Vec<Wait>,
     /// Each merge: its repository, branch and when.
     pub merged: Vec<(String, String, i64)>,
+}
+
+/// What decay changed (`Store::decay`): the sessions rolled into a summary, the summaries
+/// archived and those dropped.
+#[derive(Default, Debug)]
+pub(crate) struct Decayed {
+    pub rolled: usize,
+    pub archived: usize,
+    pub dropped: usize,
 }
 
 /// What a person may set of a new effort.
@@ -935,6 +956,142 @@ impl Store {
             }
             Ok(closed)
         })
+    }
+
+    /// Lets what the space knows decay at `now` (`fearlezz_track::Tier`), in one transaction:
+    /// the signals of each session past Recent roll into its summary and go, a summary past the
+    /// log loses its words, and one past the archive goes, leaving the effort, its links and
+    /// its attachments. A session with an open wait stays whole, since the wait still asks.
+    pub(crate) fn decay(&self, now: i64) -> Result<Decayed> {
+        self.transaction(move |sql| {
+            #[derive(Deserialize)]
+            struct Old {
+                agent: String,
+                session: String,
+                last: i64,
+            }
+            #[derive(Deserialize)]
+            struct Kept {
+                agent: String,
+                session: String,
+                tier: String,
+                body: String,
+            }
+            let tx = Tx(sql);
+            let finished: BTreeMap<u64, Option<i64>> = tx
+                .efforts()?
+                .into_iter()
+                .map(|e| (e.id, e.finished.map(|f| f.at)))
+                .collect();
+            let attachments = tx.attachments()?;
+            let closed = |agent: &str, session: &str, last: i64| -> Option<i64> {
+                let efforts: Vec<Option<i64>> = attachments
+                    .iter()
+                    .filter(|a| a.session.id == session && name(&a.session.agent).is_ok_and(|n| n == agent))
+                    .map(|a| finished.get(&a.effort).copied().flatten())
+                    .collect();
+                fearlezz_track::closed(last, &efforts)
+            };
+            let mut decayed = Decayed::default();
+            let old = sql
+                .exec(
+                    "SELECT agent, session, last FROM sessions WHERE last <= ?1 AND NOT EXISTS
+                       (SELECT 1 FROM waits WHERE waits.agent = sessions.agent
+                          AND waits.session = sessions.session AND waits.open = 1)",
+                    vec![SqlStorageValue::from(now - i64::from(RECENT_DAYS) * DAY_MS)],
+                )?
+                .to_array::<Old>()?;
+            for old in old {
+                let tier = Tier::of(now, closed(&old.agent, &old.session, old.last));
+                if tier < Tier::Log {
+                    continue;
+                }
+                let key = vec![old.agent.as_str().into(), old.session.as_str().into()];
+                let signals = sql
+                    .exec(
+                        "SELECT agent, session, body FROM signals WHERE agent = ?1 AND session = ?2",
+                        key.clone(),
+                    )?
+                    .to_array::<Row>()?;
+                let summary = grouped(signals)?.first().and_then(|s| Summary::of(s));
+                if let Some(summary) = summary.filter(|_| tier < Tier::Core) {
+                    let summary = if tier == Tier::Archive { summary.archived() } else { summary };
+                    sql.exec(
+                        "INSERT INTO summaries (agent, session, tier, body) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (agent, session) DO UPDATE SET tier = excluded.tier, body = excluded.body",
+                        vec![
+                            old.agent.as_str().into(),
+                            old.session.as_str().into(),
+                            name(&tier)?.into(),
+                            serde_json::to_string(&summary)?.into(),
+                        ],
+                    )?;
+                }
+                sql.exec("DELETE FROM signals WHERE agent = ?1 AND session = ?2", key.clone())?;
+                sql.exec("DELETE FROM sessions WHERE agent = ?1 AND session = ?2", key)?;
+                decayed.rolled += 1;
+            }
+            let kept = sql
+                .exec("SELECT agent, session, tier, body FROM summaries", None)?
+                .to_array::<Kept>()?;
+            for kept in kept {
+                let summary: Summary = serde_json::from_str(&kept.body)?;
+                let tier = Tier::of(now, closed(&kept.agent, &kept.session, summary.last));
+                let key = vec![kept.agent.as_str().into(), kept.session.as_str().into()];
+                if tier == Tier::Core {
+                    sql.exec("DELETE FROM summaries WHERE agent = ?1 AND session = ?2", key)?;
+                    decayed.dropped += 1;
+                } else if tier == Tier::Archive && named::<Tier>(&kept.tier)? == Tier::Log {
+                    let mut bindings = vec![
+                        name(&tier)?.into(),
+                        serde_json::to_string(&summary.archived())?.into(),
+                    ];
+                    bindings.extend(key);
+                    sql.exec(
+                        "UPDATE summaries SET tier = ?1, body = ?2 WHERE agent = ?3 AND session = ?4",
+                        bindings,
+                    )?;
+                    decayed.archived += 1;
+                }
+            }
+            Ok(decayed)
+        })
+    }
+
+    /// The reports the summaries of the sessions `keys` keep, oldest first.
+    pub(crate) fn summarised(&self, keys: &[SessionKey]) -> Result<Vec<Report>> {
+        let mut reports = Vec::new();
+        for key in keys {
+            let rows = self
+                .sql
+                .exec(
+                    "SELECT body FROM summaries WHERE agent = ?1 AND session = ?2",
+                    vec![agent(key.agent)?.into(), key.id.as_str().into()],
+                )?
+                .to_array::<Body>()?;
+            for row in rows {
+                let summary: Summary = serde_json::from_str(&row.body)?;
+                reports.extend(summary.reports);
+            }
+        }
+        reports.sort_by_key(|r| r.at);
+        Ok(reports)
+    }
+
+    /// How many signals the space keeps, and summaries per tier: how a test sees decay.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn kept(&self) -> Result<serde_json::Value> {
+        #[derive(Deserialize)]
+        struct Count {
+            n: i64,
+        }
+        let count =
+            |query: &str| -> Result<i64> { Ok(self.sql.exec(query, None)?.one::<Count>()?.n) };
+        Ok(serde_json::json!({
+            "signals": count("SELECT count(*) AS n FROM signals")?,
+            "log": count("SELECT count(*) AS n FROM summaries WHERE tier = 'log'")?,
+            "archive": count("SELECT count(*) AS n FROM summaries WHERE tier = 'archive'")?,
+        }))
     }
 
     /// The reports among `signals`, oldest first.
