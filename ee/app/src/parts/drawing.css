@@ -21,6 +21,8 @@
   --on-ok: #ffffff;
   --chalk: #c98a00;
   --code: #9a5b00;
+  /* Keys and section numbers, darker than code so they read on the band too (5.2:1 there). */
+  --key: #8a5000;
   --on-ink: #ffffff;
   --hatch: rgb(18 53 122 / 0.13);
 }
@@ -42,6 +44,7 @@
     --on-ok: #062a1a;
     --chalk: #ffe27a;
     --code: #ffe27a;
+    --key: #ffe27a;
     --on-ink: #0a2347;
     --hatch: rgb(170 205 255 / 0.14);
   }

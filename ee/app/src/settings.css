@@ -40,7 +40,7 @@
 .st-soft { color: var(--soft); font-size: 13px; }
 .st-note { margin: 6px 10px; color: var(--soft); font-size: 12.5px; }
 .st-empty { margin: 6px 10px; }
-.st-empty kbd { font: 700 12px var(--mono); color: var(--chalk); }
+.st-empty kbd { font: 700 12px var(--mono); color: var(--key); }
 .st-act { display: flex; padding: 4px 10px 6px; }
 /* Revoke takes a person's link away: the pen says so. */
 .st-revoke .over { color: var(--pen); }

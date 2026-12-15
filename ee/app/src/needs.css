@@ -16,7 +16,7 @@
 .ny-where { margin-left: auto; padding: 2px 8px; background: var(--band); color: var(--band-soft); font-size: 13px; font-weight: 700; white-space: nowrap; }
 .ny-where kbd, .ny-col-head kbd, .ny-fold kbd {
   display: inline; min-width: 0; height: auto; margin: 0 2px; padding: 0; border: 0; background: none; box-shadow: none;
-  font: 700 12px var(--mono); color: var(--chalk);
+  font: 700 12px var(--mono); color: var(--key);
 }
 
 /* A refused or overtaken answer, said once on a sheet above what comes next. */
