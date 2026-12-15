@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use fearlezz_track::{
-    Agent, Attachment, Detail, Done, Effort, EffortRef, Facts, Happened, Kind, Link, LinkGroup,
-    LinkKind, Rolled, Session, SessionKey, Signal, Source, Wait, WaitKind,
+    Agent, Attachment, Detail, Done, Effort, EffortRef, Event, Facts, Finished, Happened, Kind,
+    Link, LinkGroup, LinkKind, Rolled, Session, SessionKey, Signal, Source, Wait, WaitKind,
 };
 use serde_json::json;
 
@@ -42,6 +42,7 @@ fn effort(id: u64, parent: Option<u64>) -> Effort {
         done: Done::Landed,
         made: T + id as i64,
         by: Source::Person,
+        finished: None,
     }
 }
 
@@ -271,7 +272,79 @@ fn one_effort_in_full_lists_its_links_and_what_happened_newest_first() {
             Happened::Linked { .. } => "linked",
             Happened::Reported { .. } => "reported",
             Happened::Waited { .. } => "waited",
+            Happened::Finished { .. } => "finished",
         })
         .collect();
     assert_eq!(what, ["reported", "linked", "attached"]);
+}
+
+#[test]
+fn an_agent_names_efforts_that_land_and_the_person_keeps_theirs_by_hand() {
+    assert_eq!(Done::named_by(Source::Told), Done::Landed);
+    assert_eq!(Done::named_by(Source::Seen), Done::Landed);
+    assert_eq!(Done::named_by(Source::Person), Done::ByHand);
+}
+
+#[test]
+fn a_merge_closes_only_an_open_effort_that_lands() {
+    let mut landed = effort(1, None);
+    assert!(
+        landed.closes_on_merge(),
+        "its pull requests merged is its rule"
+    );
+    landed.finished = Some(Finished {
+        at: T,
+        by: Source::Person,
+    });
+    assert!(!landed.closes_on_merge(), "already finished");
+    for done in [Done::Proven, Done::Released, Done::ByHand] {
+        let other = Effort {
+            done,
+            ..effort(2, None)
+        };
+        assert!(
+            !other.closes_on_merge(),
+            "{done:?} is not closed by a merge"
+        );
+    }
+}
+
+#[test]
+fn a_finished_effort_says_when_and_how_and_its_page_shows_it() {
+    let mut finished = effort(1, None);
+    finished.finished = Some(Finished {
+        at: T + 9,
+        by: Source::Seen,
+    });
+    let written = serde_json::to_value(&finished).unwrap();
+    assert_eq!(written["finished"], json!({"at": T + 9, "by": "seen"}));
+    let open = serde_json::to_value(effort(2, None)).unwrap();
+    assert!(
+        open.get("finished").is_none(),
+        "an open effort has none: {open}"
+    );
+    let old: Effort = serde_json::from_value(json!({
+        "id": 3, "title": "kept before", "done": "by_hand", "made": T, "by": "person"
+    }))
+    .unwrap();
+    assert_eq!(old.finished, None, "an effort kept before reads as open");
+
+    let attachments = [attach("f", 1, Source::Told)];
+    let sessions = [session("f", vec![Kind::Started])];
+    let efforts = [finished];
+    let facts = Facts {
+        efforts: &efforts,
+        attachments: &attachments,
+        sessions: &sessions,
+        waits: &[],
+    };
+    let row = facts.row(&efforts[0], &mut BTreeSet::new());
+    let detail = Detail::of(T + 10, row, Vec::new(), &attachments, &[], &[]);
+    match &detail.events[0] {
+        Event {
+            at,
+            happened: Happened::Finished { by },
+        } => assert_eq!((*at, *by), (T + 9, Source::Seen)),
+        other => panic!("newest is that it finished: {other:?}"),
+    }
 }

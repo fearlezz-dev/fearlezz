@@ -114,6 +114,8 @@ function said(e: Event, titles: ReadonlyMap<number, Effort>): { change: string; 
       if (closed.how === "settled") return { change: `${ask}: no longer asked`, by: "its work" };
       return { change: `${ask}: answered`, by: closed.who === "full_send" ? "full send" : "you" };
     }
+    case "finished":
+      return e.by === "person" ? { change: "Done", by: BY.person } : { change: "Done: its pull request merged", by: BY[e.by] };
   }
 }
 

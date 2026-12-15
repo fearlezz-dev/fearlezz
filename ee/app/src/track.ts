@@ -411,9 +411,23 @@ made: number,
 /**
  * Who made it: the person, or an agent that named it.
  */
-by: Source, };
+by: Source, 
+/**
+ * When it was done, once it is; open until then.
+ */
+finished?: Finished | null, };
 
 export type Done = "landed" | "proven" | "released" | "by_hand";
+
+export type Finished = { 
+/**
+ * When, in milliseconds since the epoch.
+ */
+at: number, 
+/**
+ * How it was found.
+ */
+by: Source, };
 
 export type Source = "seen" | "told" | "person";
 
@@ -455,7 +469,11 @@ report: Report, } | { "what": "waited",
 /**
  * The wait.
  */
-wait: Wait, });
+wait: Wait, } | { "what": "finished", 
+/**
+ * How that was found.
+ */
+by: Source, });
 
 export type Happened = { "what": "attached", 
 /**
@@ -473,7 +491,11 @@ report: Report, } | { "what": "waited",
 /**
  * The wait.
  */
-wait: Wait, };
+wait: Wait, } | { "what": "finished", 
+/**
+ * How that was found.
+ */
+by: Source, };
 
 export type Link = { 
 /**

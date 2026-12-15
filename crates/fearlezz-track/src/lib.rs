@@ -38,8 +38,8 @@ mod wait;
 
 pub use channel::{Delivered, Down, StatusAnswer, StatusAsk};
 pub use effort::{
-    Attachment, Detail, Done, Effort, EffortRef, Event, Facts, Happened, Link, LinkGroup, LinkKind,
-    Member, Report, Rolled, Row, Source, Tree,
+    Attachment, Detail, Done, Effort, EffortRef, Event, Facts, Finished, Happened, Link, LinkGroup,
+    LinkKind, Member, Report, Rolled, Row, Source, Tree,
 };
 pub use session::{Need, QUIET_MS, Session, Standing, TURN_MS};
 pub use signal::{Accepted, Agent, Ask, Batch, Kind, Place, SessionKey, Signal};
