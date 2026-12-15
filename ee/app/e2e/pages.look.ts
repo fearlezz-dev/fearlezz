@@ -93,8 +93,10 @@ test("board page: live arrival", async ({ page }) => {
 // still is, is the page loaded dark. Drawn again only in the parts that changed, as Chromium does
 // by default, a tile mixed the light drawing into the shading of the dark strokes, in a way that
 // differed from run to run, so the look found pictures changed that no change touched. Each board
-// is drawn a few times over, as one time in two came out the same before.
+// is drawn three times over, since drawn in part it often still came out the same.
 test("a page drawn again in another theme is the page drawn in it at once", async ({ context }) => {
+  // Every board three times takes ten seconds on an idle machine, so three times a still's budget.
+  test.setTimeout(90_000);
   const differ: string[] = [];
   for (let round = 0; round < 3; round++) {
     for (const [name, world] of Object.entries(BOARD_STATES)) {
