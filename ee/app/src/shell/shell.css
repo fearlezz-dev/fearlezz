@@ -43,7 +43,7 @@ body:has(.bp-shell)::before { display: none; }
   .bp-shell .bp-menu { display: none; }
   .bp-shell .bp-band-end .bp-btn { padding: 8px 10px; }
   .bp-tabs {
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--band);
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--band);
     padding-bottom: env(safe-area-inset-bottom, 0px); box-shadow: 0 -1px 0 color-mix(in srgb, var(--band-soft) 35%, transparent);
   }
   .bp-tab {

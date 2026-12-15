@@ -253,3 +253,67 @@ export const TRACK_BOARD: Record<string, World> = {
 /** The effort page's world: the board's, with a session marked full send and the files its
  * works' thumbnails show. */
 export const TRACK_EFFORT: World = { ...world(WAITED, [REDRAW.key]), files: THUMB_FILES };
+
+const DAY = 24 * HOUR;
+type Line = import("../src/track").Line;
+type Station = import("../src/track").Station;
+const at = (ago: number, kind: Station["kind"], more: Partial<Station> = {}): Station => ({ at: MS - ago, kind, ...more });
+const line = (effort: number, title: string, from: number, to: number | undefined, stations: Station[], parts: Line[] = []): Line => ({
+  effort,
+  title,
+  from: MS - from,
+  began: true,
+  ...(to === undefined ? {} : { to: MS - to }),
+  stations: [at(from, "started"), ...stations],
+  parts,
+});
+
+/** A month of the redesign, the home server and a release, as the host draws Recent. */
+const MONTH_LINES: Line[] = [
+  line(
+    1,
+    "Host redesign",
+    26 * DAY,
+    undefined,
+    [at(18 * DAY, "needs_you", { words: "Rust or TypeScript for the space?" }), at(0, "working")],
+    [
+      line(7, "u1 to u6, u8", 24 * DAY, 12 * DAY, [at(22 * DAY, "pull_opened", { words: "pull 124" }), at(20 * DAY, "proved"), at(14 * DAY, "proved"), at(12 * DAY, "merged", { words: "pull 124" }), at(12 * DAY - HOUR, "landed")]),
+      line(2, "UX overhaul", 10 * DAY, undefined, [
+        at(8 * DAY, "pull_opened", { words: "pull 137" }),
+        at(5 * DAY, "proved"),
+        at(2 * HOUR, "needs_you", { words: "Merge “Settings and admin”", open: true }),
+        at(0, "working"),
+      ]),
+      line(3, "s5 waits and inbox", 6 * DAY, undefined, [at(4 * DAY, "pull_opened", { words: "pull 140" }), at(DAY, "proved"), at(0, "working")]),
+    ],
+  ),
+  line(4, "Nix config", 15 * DAY, undefined, [
+    at(3 * DAY, "needs_you", { words: "Run sudo nixos-rebuild switch." }),
+    at(HOUR, "needs_you", { words: "Run sudo nixos-rebuild switch. It needs your password.", open: true }),
+  ]),
+  line(6, "Release 0.9.1", 9 * DAY, 3 * HOUR, [at(7 * DAY, "pull_opened", { words: "pull 131" }), at(2 * DAY, "proved"), at(4 * HOUR, "merged", { words: "pull 131" }), at(3 * HOUR, "landed")]),
+];
+
+/** `lines` cut to the window from `from`, as the host cuts them: a line shows when it began or
+ * was done in it or something on it happened there. */
+function clipped(lines: Line[], from: number): Line[] {
+  return lines.flatMap((l) => {
+    const stations = l.stations.filter((s) => s.at >= from);
+    const shown = l.from >= from || (l.to != null && l.to >= from) || stations.length > 0;
+    return shown ? [{ ...l, from: Math.max(l.from, from), began: l.from >= from, stations, parts: clipped(l.parts, from) }] : [];
+  });
+}
+
+const recentOf = (days: number, lines: Line[]): import("../src/track").Recent => ({
+  now: MS,
+  days,
+  from: MS - days * DAY,
+  week: MS - 7 * DAY,
+  lines: clipped(lines, MS - days * DAY),
+});
+
+/** Recent's states: a month and a week of efforts, and a space where nothing happened. */
+export const TRACK_RECENT: Record<string, World> = {
+  lines: { ...world(WAITED), track: { tree: TREE, efforts: EFFORTS, recent: { 7: recentOf(7, MONTH_LINES), 30: recentOf(30, MONTH_LINES) } } },
+  empty: { ...world([]), track: { tree: { now: MS, efforts: [] }, recent: { 7: recentOf(7, []), 30: recentOf(30, []) } } },
+};

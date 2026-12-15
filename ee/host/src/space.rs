@@ -393,11 +393,12 @@ pub(crate) async fn board(req: &Request, env: &Env, config: &Config) -> Answer {
     Ok(Response::from_json(&board)?.with_headers(headers))
 }
 
-/// `GET /board`: the board page, for a signed in person; anyone else signs in first.
-pub(crate) async fn page(req: &Request, env: &Env, config: &Config) -> Answer {
+/// `GET /board` and `GET /recent`: the board's page or Recent's (`path`), for a signed in
+/// person; anyone else signs in first and comes back.
+pub(crate) async fn page(req: &Request, env: &Env, config: &Config, path: &str) -> Answer {
     match session::read(req, env).await? {
         Some(_) => pages::app(env, config, &Headers::new()).await,
-        None => session::to_sign_in("/board"),
+        None => session::to_sign_in(path),
     }
 }
 

@@ -13,9 +13,9 @@ import { homeOnce, openPalette } from "./Palette";
 import "./shell.css";
 
 /** The page shown: the overview of what needs the person, where Esc leads, the board (an
- * effort's page is under it), a repository's page, under Repositories, or the person's settings,
- * which their name in the band leads to. */
-export type Page = "overview" | "board" | "repository" | "settings";
+ * effort's page is under it), what happened recently, a repository's page, under Repositories,
+ * or the person's settings, which their name in the band leads to. */
+export type Page = "overview" | "board" | "recent" | "repository" | "settings";
 
 /** A key and what it does, for the foot. */
 export type Key = [key: string, does: string];
@@ -33,6 +33,8 @@ const PAGES: { href: string; pages: Page[]; name: string; tab: string; icon: str
   { href: "/", pages: ["overview"], name: "Needs you", tab: "Needs you", icon: "M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0" },
   // Three columns of different heights.
   { href: "/board", pages: ["board"], name: "Board", tab: "Board", icon: "M4 5h4v15H4zM10 5h4v9h-4zM16 5h4v12h-4z" },
+  // A clock.
+  { href: "/recent", pages: ["recent"], name: "Recent", tab: "Recent", icon: "M12 3.5a8.5 8.5 0 110 17 8.5 8.5 0 010-17zM12 7.5V12l3 2" },
   // A folder.
   { href: "/repositories", pages: ["repository"], name: "Repositories", tab: "Repos", icon: "M3 6.5A1.5 1.5 0 014.5 5h4.5l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" },
 ];
