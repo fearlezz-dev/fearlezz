@@ -15,9 +15,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use fearlezz_track::{
-    Accepted, Agent, Answer, Attachment, Done, Effort, EffortRef, FullSend, Kind, Link, LinkKind,
-    Question, Refused, Report, Requester, SessionKey, Signal, Source, StatusAsk, Wait, WaitKind,
-    Where, Who,
+    Accepted, Agent, Answer, Attachment, Done, Effort, EffortRef, Finished, FullSend, Kind, Link,
+    LinkKind, Question, Refused, Report, Requester, SessionKey, Signal, Source, StatusAsk, Wait,
+    WaitKind, Where, Who,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -34,7 +34,7 @@ use crate::push::{Browser, MOST_BROWSERS, Preferences, Subscription};
 /// key that makes a resend the same row: its session (agent and id) and its place in the
 /// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
 /// they are found by.
-const MIGRATIONS: [&[&str]; 6] = [
+const MIGRATIONS: [&[&str]; 7] = [
     &[
         "CREATE TABLE IF NOT EXISTS signals (
            agent TEXT NOT NULL,
@@ -147,6 +147,18 @@ const MIGRATIONS: [&[&str]; 6] = [
     // The waits whose ask was pushed and not yet closed, so each is pushed once while it needs
     // the person and closed once when it no longer does.
     &["CREATE TABLE push_shown (wait INTEGER PRIMARY KEY)"],
+    // When an effort was done, beside its JSON, so what finished long ago is found without
+    // reading every effort; and each work whose merge closed efforts, so it closes them once.
+    &[
+        "ALTER TABLE efforts ADD COLUMN finished INTEGER",
+        "CREATE INDEX efforts_by_finished ON efforts (finished)",
+        "CREATE TABLE merged_works (
+           work TEXT PRIMARY KEY,
+           repository TEXT NOT NULL,
+           branch TEXT NOT NULL,
+           at INTEGER NOT NULL
+         ) WITHOUT ROWID",
+    ],
 ];
 
 #[wasm_bindgen]
@@ -722,34 +734,7 @@ impl Store {
 
     /// Every attachment.
     pub(crate) fn attachments(&self) -> Result<Vec<Attachment>> {
-        #[derive(Deserialize)]
-        struct Found {
-            agent: String,
-            session: String,
-            effort: i64,
-            by: String,
-            at: i64,
-        }
-        let rows = self
-            .sql
-            .exec(
-                "SELECT agent, session, effort, by, at FROM attachments",
-                None,
-            )?
-            .to_array::<Found>()?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(Attachment {
-                    session: SessionKey {
-                        agent: named(&r.agent)?,
-                        id: r.session,
-                    },
-                    effort: id_of(r.effort),
-                    by: named(&r.by)?,
-                    at: r.at,
-                })
-            })
-            .collect()
+        Tx(&self.sql).attachments()
     }
 
     /// Makes an effort the person named.
@@ -803,6 +788,82 @@ impl Store {
                 return Ok(Err(NotLinked::Missing));
             }
             Ok(Ok(tx.attach(&session, effort, Source::Person, now)?))
+        })
+    }
+
+    /// Says effort `id` is done (`done`) or not, as the person says: done keeps when it was
+    /// first done. The effort as it now is, if the space has it.
+    pub(crate) fn finish(&self, id: u64, done: bool, now: i64) -> Result<Option<Effort>> {
+        self.transaction(move |sql| {
+            let tx = Tx(sql);
+            let Some(mut effort) = tx.efforts()?.into_iter().find(|e| e.id == id) else {
+                return Ok(None);
+            };
+            let finished = if done {
+                effort.finished.or(Some(Finished {
+                    at: now,
+                    by: Source::Person,
+                }))
+            } else {
+                None
+            };
+            if finished != effort.finished {
+                effort.finished = finished;
+                tx.save_effort(&effort)?;
+            }
+            Ok(Some(effort))
+        })
+    }
+
+    /// Work `work`'s pull request merged: keeps when, and closes the open efforts that land
+    /// with it among those `sessions` are attached to, the first time the space hears of it, so
+    /// an effort the person opens again stays open. The efforts it closed.
+    pub(crate) fn merged(
+        &self,
+        work: fearlezz_track::WorkAsk,
+        sessions: Vec<SessionKey>,
+        now: i64,
+    ) -> Result<Vec<Effort>> {
+        self.transaction(move |sql| {
+            #[derive(Deserialize)]
+            struct New {
+                #[expect(dead_code, reason = "only its presence is read")]
+                at: i64,
+            }
+            let tx = Tx(sql);
+            let new = sql
+                .exec(
+                    "INSERT INTO merged_works (work, repository, branch, at) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT DO NOTHING RETURNING at",
+                    vec![
+                        work.work.as_str().into(),
+                        work.repository.as_str().into(),
+                        work.branch.as_str().into(),
+                        SqlStorageValue::from(now),
+                    ],
+                )?
+                .to_array::<New>()?;
+            if new.is_empty() {
+                return Ok(Vec::new());
+            }
+            let attached: Vec<u64> = tx
+                .attachments()?
+                .into_iter()
+                .filter(|a| sessions.contains(&a.session))
+                .map(|a| a.effort)
+                .collect();
+            let mut closed = Vec::new();
+            for mut effort in tx.efforts()? {
+                if attached.contains(&effort.id) && effort.closes_on_merge() {
+                    effort.finished = Some(Finished {
+                        at: now,
+                        by: Source::Seen,
+                    });
+                    tx.save_effort(&effort)?;
+                    closed.push(effort);
+                }
+            }
+            Ok(closed)
         })
     }
 
@@ -1079,7 +1140,7 @@ impl Tx<'_> {
                     return Ok(Some(id_of(found.id)));
                 }
                 Ok(Some(
-                    self.insert_effort(title, Done::default(), Source::Told, at)?
+                    self.insert_effort(title, Done::named_by(Source::Told), Source::Told, at)?
                         .id,
                 ))
             }
@@ -1114,6 +1175,7 @@ impl Tx<'_> {
             done,
             made: at,
             by,
+            finished: None,
         };
         let made = self
             .0
@@ -1128,6 +1190,54 @@ impl Tx<'_> {
             .one::<Made>()?;
         effort.id = id_of(made.id);
         Ok(effort)
+    }
+
+    /// Keeps `effort` as it now is: its JSON and when it was done.
+    fn save_effort(&self, effort: &Effort) -> Result<()> {
+        let mut kept = effort.clone();
+        kept.parent = None;
+        self.0.exec(
+            "UPDATE efforts SET body = ?2, finished = ?3 WHERE id = ?1",
+            vec![
+                SqlStorageValue::from(sql_id(effort.id)),
+                serde_json::to_string(&kept)?.into(),
+                effort
+                    .finished
+                    .map_or(SqlStorageValue::Null, |f| SqlStorageValue::from(f.at)),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn attachments(&self) -> Result<Vec<Attachment>> {
+        #[derive(Deserialize)]
+        struct Found {
+            agent: String,
+            session: String,
+            effort: i64,
+            by: String,
+            at: i64,
+        }
+        let rows = self
+            .0
+            .exec(
+                "SELECT agent, session, effort, by, at FROM attachments",
+                None,
+            )?
+            .to_array::<Found>()?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(Attachment {
+                    session: SessionKey {
+                        agent: named(&r.agent)?,
+                        id: r.session,
+                    },
+                    effort: id_of(r.effort),
+                    by: named(&r.by)?,
+                    at: r.at,
+                })
+            })
+            .collect()
     }
 
     fn efforts(&self) -> Result<Vec<Effort>> {

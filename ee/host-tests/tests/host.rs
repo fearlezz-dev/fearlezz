@@ -748,6 +748,14 @@ fn main() {
             asks::someone_without_write_access_never_gets_a_merge,
         ),
         (
+            "a_merge_closes_the_efforts_of_its_branch_that_land_once",
+            asks::a_merge_closes_the_efforts_of_its_branch_that_land_once,
+        ),
+        (
+            "the_person_says_an_effort_is_done_or_not",
+            waits::the_person_says_an_effort_is_done_or_not,
+        ),
+        (
             "an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page",
             space::an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page,
         ),

@@ -40,6 +40,28 @@ pub enum Done {
     ByHand,
 }
 
+impl Done {
+    /// The rule an effort starts with, by who named it: one an agent names or a hook saw lands
+    /// with its pull requests, so its work closes it; the person's own is done when they say.
+    pub fn named_by(by: Source) -> Done {
+        match by {
+            Source::Seen | Source::Told => Done::Landed,
+            Source::Person => Done::ByHand,
+        }
+    }
+}
+
+/// When an effort was done, and how that was found: seen when its pull request merged, or the
+/// person said so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Finished {
+    /// When, in milliseconds since the epoch.
+    pub at: i64,
+    /// How it was found.
+    pub by: Source,
+}
+
 /// One effort.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -57,6 +79,17 @@ pub struct Effort {
     pub made: i64,
     /// Who made it: the person, or an agent that named it.
     pub by: Source,
+    /// When it was done, once it is; open until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished: Option<Finished>,
+}
+
+impl Effort {
+    /// Whether its work's pull request merging closes it: it is open and its rule is that its
+    /// pull requests merged.
+    pub fn closes_on_merge(&self) -> bool {
+        self.finished.is_none() && self.done == Done::Landed
+    }
 }
 
 /// The five groups of links.
@@ -364,6 +397,11 @@ pub enum Happened {
         /// The wait.
         wait: Wait,
     },
+    /// It was done.
+    Finished {
+        /// How that was found.
+        by: Source,
+    },
 }
 
 /// One effort in full: its row (its sessions and parts), its links either way and what
@@ -393,8 +431,8 @@ pub struct Event {
 }
 
 impl Detail {
-    /// Effort `row` in full, from its links, the attachments, its sessions' reports and every
-    /// wait of its sessions, open or closed. Facts of other efforts are left out.
+    /// Effort `row` in full, from its links, the attachments, its sessions' reports, every
+    /// wait of its sessions, open or closed, and when it was done. Facts of other efforts are left out.
     pub fn of(
         now: i64,
         row: Row,
@@ -435,6 +473,10 @@ impl Detail {
                         happened: Happened::Waited { wait: w.clone() },
                     }),
             )
+            .chain(row.effort.finished.map(|f| Event {
+                at: f.at,
+                happened: Happened::Finished { by: f.by },
+            }))
             .collect();
         events.sort_by_key(|e| std::cmp::Reverse(e.at));
         Detail {
