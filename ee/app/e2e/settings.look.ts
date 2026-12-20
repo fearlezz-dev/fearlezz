@@ -1,6 +1,6 @@
 // Your settings (`/settings`), reached from your name in the band: where you are signed in, with
 // Sign out per CLI and everywhere else; the shares you made, to take back; push to your browsers
-// and which kinds of ask push; quiet time, shown and marked as coming later. Stills are `settings/<state>/<theme>`; the
+// and which kinds of ask push, and how a push looks. Stills are `settings/<state>/<theme>`; the
 // project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
@@ -8,9 +8,6 @@ import { pushIn, show } from "./host";
 import { HERE_ENDPOINT, REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
-
-// Quiet time names the person's time zone, so every machine shows the same one.
-test.use({ timezoneId: "Europe/Amsterdam" });
 
 async function stills(page: Page, screen: string) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -69,11 +66,12 @@ test("a share of a repository its maker can no longer see names nothing of it, a
   await revoked;
 });
 
-test("quiet time is shown with the time zone, marked as coming later, and cannot be changed", async ({ page }) => {
+test("the right column is what pushes and how a push looks, and nothing comes later", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES.full!);
-  await expect(page.getByText("comes later")).toHaveCount(1);
-  await expect(page.locator(".st-quiet [data-zone]")).toHaveText("Europe/Amsterdam");
-  for (const box of await page.locator(".st-quiet input").all()) await expect(box).toBeDisabled();
+  await expect(page.locator(".st-col").nth(1).locator(":scope > section")).toHaveCount(2);
+  await expect(page.locator("[data-what-pushes]")).toBeVisible();
+  await expect(page.locator("[data-push-looks]")).toBeVisible();
+  await expect(page.getByText(/quiet time|comes later/i)).toHaveCount(0);
 });
 
 test("with push off, P turns it on here and hands the host this browser's subscription", async ({ page }) => {
@@ -112,6 +110,15 @@ test("Turn off turns push off in that browser", async ({ page }) => {
   await off;
 });
 
+test("signing this browser out turns push off here first", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const here = await page.locator("[data-browser]").first().getAttribute("data-browser");
+  const off = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/push/browsers/${here}/off`));
+  await page.locator("[data-place='browser']").getByRole("link", { name: "Sign out" }).click();
+  await off;
+  await page.waitForURL((url) => url.pathname === "/logout");
+});
+
 test("each kind of ask has a box of its own, and a tick is kept as it is set", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES["push-on"]!);
   const kinds = page.locator("[data-what-pushes]");
@@ -136,17 +143,14 @@ test("S on a work page opens sharing, as the settings page says", async ({ page 
   await expect(page.locator("[data-share]")).toHaveAttribute("aria-expanded", "true");
 });
 
-test("the palette finds every setting, and says why the ones that come later do not run", async ({ page }) => {
+test("the palette finds push, and runs it", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES.full!);
   await page.keyboard.press("/");
-  await page.keyboard.type("/qu");
-  const options = page.getByRole("option", { name: /^\/quiet/ });
-  await expect(options).toHaveCount(3);
-  await expect(options.first()).toContainText("comes later");
-  await expect(options.first()).toHaveAttribute("aria-disabled", "true");
-  await stills(page, "settings/palette-quiet");
+  await page.keyboard.type("/no");
+  await expect(page.getByRole("option", { name: /^\/quiet/ })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: /^\/notify/ })).toHaveCount(1);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Jump or run" })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings" && url.hash === "#push");
 });
 
 for (const [name, world] of Object.entries(SETTINGS_STATES)) {
@@ -156,7 +160,7 @@ for (const [name, world] of Object.entries(SETTINGS_STATES)) {
   });
 }
 
-// The page scrolls inside the shell, so what pushes, quiet time and how a push looks get a still
+// The page scrolls inside the shell, so what pushes and how a push looks get a still
 // of their own, scrolled to.
 test("settings page: push-on, scrolled to what pushes", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES["push-on"]!);

@@ -14,6 +14,9 @@ use crate::{Answer, Config, Refusal, access, space};
 /// The most browsers one person may push to.
 pub(crate) const MOST_BROWSERS: usize = 20;
 
+/// The most a subscription the settings page sends may be, in bytes.
+const MOST_SUBSCRIPTION_BYTES: usize = 8 * 1024;
+
 /// The longest endpoint a push service may hand out, in bytes.
 const LONGEST_ENDPOINT: usize = 2048;
 
@@ -74,7 +77,8 @@ pub(crate) async fn id_of(endpoint: &str) -> worker::Result<String> {
     Ok(hex)
 }
 
-/// What the service worker is told (`ee/app/public/sw.js`): show a notification.
+/// What the service worker is told (`ee/app/public/sw.js`): show a notification, or close the
+/// one with a tag.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Message {
@@ -88,12 +92,14 @@ pub(crate) enum Message {
         /// Besides Open: Later, which only closes it.
         later: bool,
     },
+    /// The notification with `tag` no longer needs the person.
+    Close { tag: String },
 }
 
 impl Message {
     fn tag(&self) -> &str {
         match self {
-            Message::Show { tag, .. } => tag,
+            Message::Show { tag, .. } | Message::Close { tag } => tag,
         }
     }
 }
@@ -101,16 +107,29 @@ impl Message {
 /// How soon a push service should deliver (`Urgency`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Urgency {
+    /// A close: it may wait until the device is awake anyway.
+    Low,
     Normal,
+    /// An ask that needs the person.
+    High,
 }
 
 impl Urgency {
     fn word(self) -> &'static str {
         match self {
+            Urgency::Low => "low",
             Urgency::Normal => "normal",
+            Urgency::High => "high",
         }
     }
 }
+
+/// How long a push service keeps an ask for a browser that is away, in seconds: a day.
+pub(crate) const ASK_TTL: u32 = 24 * 3600;
+
+/// How long it keeps a close: an hour, after which a browser that was away reads the ask's
+/// state when it opens the page.
+pub(crate) const CLOSE_TTL: u32 = 3600;
 
 /// What a push service did with one push.
 #[derive(Debug, PartialEq, Eq)]
@@ -149,8 +168,22 @@ impl Pusher {
 
     /// Sends `message` to `to`, kept by its push service `ttl` seconds at most while the browser
     /// is away. Its tag is the push's `Topic`, so a push not yet delivered is replaced by a later
-    /// one of the same tag.
+    /// one of the same tag. A push that cannot be made or sent, or takes over 10 seconds, failed.
     pub(crate) async fn send(
+        &self,
+        to: &Subscription,
+        message: &Message,
+        urgency: Urgency,
+        ttl: u32,
+        now: i64,
+    ) -> Sent {
+        match self.request(to, message, urgency, ttl, now).await {
+            Ok(request) => request,
+            Err(error) => Sent::Failed(format!("not made: {error}")),
+        }
+    }
+
+    async fn request(
         &self,
         to: &Subscription,
         message: &Message,
@@ -181,7 +214,10 @@ impl Pusher {
             .with_headers(headers)
             .with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
         let request = Request::new_with_init(endpoint.as_str(), &init)?;
-        let mut answer = match Fetch::Request(request).send().await {
+        let mut answer = match Fetch::Request(request)
+            .send_with_signal(&crate::github::timeout())
+            .await
+        {
             Ok(answer) => answer,
             Err(error) => return Ok(Sent::Failed(format!("not reached: {error}"))),
         };
@@ -293,10 +329,14 @@ pub(crate) async fn subscribe(mut req: Request, env: &Env, config: &Config) -> A
     }
     let person = access::speaker(&req, env, config, "turn push on").await?;
     let agent = req.headers().get("User-Agent")?.unwrap_or_default();
-    let given: Given = req.json().await.map_err(|_| {
+    let body = req.bytes().await?;
+    if body.len() > MOST_SUBSCRIPTION_BYTES {
+        return Err(Refusal::new(413, "a subscription is at most 8 KiB"));
+    }
+    let given: Given = serde_json::from_slice(&body).map_err(|e| {
         Refusal::new(
             400,
-            "send the subscription as PushSubscription.toJSON() gives it",
+            format!("send the subscription as PushSubscription.toJSON() gives it: {e}"),
         )
     })?;
     let endpoint = url::Url::parse(&given.endpoint)
@@ -305,7 +345,11 @@ pub(crate) async fn subscribe(mut req: Request, env: &Env, config: &Config) -> A
         .ok_or_else(|| Refusal::new(400, "the endpoint is no browser push service's"))?;
     let p256dh = crypto::base64url_decode(&given.keys.p256dh).unwrap_or_default();
     let auth = crypto::base64url_decode(&given.keys.auth).unwrap_or_default();
-    if p256dh.len() != 65 || p256dh.first() != Some(&4) || auth.len() != 16 {
+    if p256dh.len() != 65
+        || p256dh.first() != Some(&4)
+        || auth.len() != 16
+        || !crypto::is_push_key(&p256dh).await
+    {
         return Err(Refusal::new(
             400,
             "the keys are no push keys: p256dh is a P-256 point, auth 16 bytes",
@@ -337,4 +381,103 @@ pub(crate) async fn off(req: Request, env: &Env, config: &Config, id: &str) -> A
         return Err(crate::not_found());
     }
     space::say(req, env, config, &format!("/push/off?id={id}")).await
+}
+
+/// The longest a push's title may be, in characters; its body may be twice as long. Both stay far
+/// inside the 4079 bytes one record holds.
+const LONGEST_TITLE: usize = 120;
+
+/// `text` on one line, cut to `most` characters with an ellipsis when it was longer.
+fn cut(text: &str, most: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= most {
+        return text;
+    }
+    let mut cut: String = text.chars().take(most - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// What an agent is called in a push.
+fn agent_name(agent: fearlezz_track::Agent) -> &'static str {
+    match agent {
+        fearlezz_track::Agent::ClaudeCode => "Claude Code",
+        fearlezz_track::Agent::Codex => "Codex",
+        fearlezz_track::Agent::Antigravity => "Antigravity",
+        fearlezz_track::Agent::Cursor => "Cursor",
+        fearlezz_track::Agent::Other => "An agent",
+    }
+}
+
+/// The tag of wait `id`'s notification: a later push of the same wait replaces it.
+pub(crate) fn tag(id: u64) -> String {
+    format!("wait-{id}")
+}
+
+/// The push of an ask that needs the person: its title says what it asks (`Merge “Settings and
+/// admin”?`), its body where and who waits (`owner/repo · Claude Code waits.`, or for a work its
+/// pull request and why it asks or why GitHub refused), and Open leads to its focus on the needs
+/// page. A browser heads a notification with the host's own name, so the repository is in the
+/// body. `repository` is where the session asking works, when it said.
+pub(crate) fn asking(wait: &fearlezz_track::Wait, repository: Option<&str>) -> Message {
+    use fearlezz_track::WaitKind;
+    let words = cut(&wait.ask.words, LONGEST_TITLE);
+    let (title, body) = if let Some(work) = wait.work() {
+        let quoted = format!("“{}”", cut(&work.title, LONGEST_TITLE - 16));
+        let title = match wait.kind {
+            WaitKind::Merge => format!("Merge {quoted}?"),
+            WaitKind::Accept => format!("Accept {quoted}?"),
+            WaitKind::Look => format!("Look at {quoted}"),
+            WaitKind::ByHand => format!("{quoted} is stuck"),
+            WaitKind::Question | WaitKind::Permission | WaitKind::FullSend => quoted,
+        };
+        // A merge's own words repeat its title; what it waits on is that its proof passed.
+        let said = match (&wait.refused, wait.kind) {
+            (Some(refused), _) => refused.as_str(),
+            (None, WaitKind::Merge) => "Checks passed.",
+            (None, _) => &words,
+        };
+        let body = format!("{} #{} · {said}", work.repository, work.pull);
+        (title, body)
+    } else {
+        let agent = wait.session().map_or("An agent", |s| agent_name(s.agent));
+        let title = match wait.kind {
+            WaitKind::Permission if !words.is_empty() => format!("Allow {words}?"),
+            WaitKind::Permission => format!("{agent} asks to go on"),
+            WaitKind::FullSend => format!("Full send for {agent}?"),
+            WaitKind::Question
+            | WaitKind::Merge
+            | WaitKind::Accept
+            | WaitKind::Look
+            | WaitKind::ByHand => {
+                if words.is_empty() {
+                    format!("{agent} asks you")
+                } else {
+                    words
+                }
+            }
+        };
+        let place = repository.map(|r| format!("{r} · ")).unwrap_or_default();
+        (title, format!("{place}{agent} waits."))
+    };
+    Message::Show {
+        title: cut(&title, LONGEST_TITLE),
+        body: cut(&body, 2 * LONGEST_TITLE),
+        tag: tag(wait.id),
+        url: format!("/?ask={}", wait.id),
+        later: true,
+    }
+}
+
+/// Whether `subscription`'s push service is Apple's. Safari ends a subscription that is pushed
+/// to without a notification shown, so a close is never sent there: the notification stays
+/// until the person opens it, and the page then shows the ask answered.
+pub(crate) fn shows_every_push(subscription: &Subscription) -> bool {
+    url::Url::parse(&subscription.endpoint)
+        .ok()
+        .and_then(|e| {
+            e.host_str()
+                .map(|h| h == "web.push.apple.com" || h.ends_with(".push.apple.com"))
+        })
+        .unwrap_or(false)
 }

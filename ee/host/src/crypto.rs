@@ -311,6 +311,17 @@ pub(crate) async fn push_encrypt(
     aes128gcm(subscriber, auth, &private, &public, &salt, plaintext).await
 }
 
+/// Whether `point` is a P-256 public key Web Crypto takes, as a browser's `p256dh` must be:
+/// 65 bytes that start with 4 may still be no point on the curve.
+pub(crate) async fn is_push_key(point: &[u8]) -> bool {
+    match ecdh() {
+        Ok(algorithm) => import_as("raw", &Uint8Array::from(point), &algorithm, true, &[])
+            .await
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
 /// The sender's ECDH key from its private scalar and public point, for a payload whose every
 /// input is fixed (RFC 8291's example).
 #[cfg(feature = "test-hooks")]

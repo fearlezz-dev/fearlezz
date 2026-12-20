@@ -45,16 +45,29 @@ async function hereOf(push: Push, key: string | null): Promise<Here> {
   return { kind: "off" };
 }
 
+/** Whether `subscription` was made with the host's key `key`: one made with a key the host no
+ * longer has takes no push. */
+function madeWith(subscription: PushSubscription, key: string): boolean {
+  const had = subscription.options.applicationServerKey;
+  if (!had) return false;
+  const mine = keyBytes(key);
+  const theirs = new Uint8Array(had);
+  return theirs.length === mine.length && theirs.every((b, i) => b === mine[i]);
+}
+
 /** Turns push on in this browser: asks to show notifications, subscribes with the host's key
- * and hands the host the subscription. */
+ * (anew when the one it has was made with another) and hands the host the subscription. */
 async function turnOn(key: string): Promise<string | undefined> {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return "Notifications were not allowed, so this browser cannot show a push.";
   const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   await navigator.serviceWorker.ready;
-  const subscription =
-    (await registration.pushManager.getSubscription()) ??
-    (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+  let subscription = await registration.pushManager.getSubscription();
+  if (subscription && !madeWith(subscription, key)) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
   const said = await post("/api/track/v1/push/browsers", subscription.toJSON());
   return said.ok ? undefined : said.error;
 }
@@ -249,7 +262,6 @@ export function WhatPushes(props: { state: PushState }) {
               </For>
             </tbody>
           </table>
-          <p class="st-note">Asks start pushing with the next version of the host; until then only Send a test pushes.</p>
         </Card>
       </section>
   );
@@ -263,9 +275,9 @@ export function PushLooks() {
           <div class="st-looks-in">
             <Inner>
               <div class="st-toast" data-toast="ask">
-                <span class="st-toast-head">Fearlezz · fearlezz-dev/fearlezz</span>
+                <span class="st-toast-head">Fearlezz</span>
                 <b>Merge “Settings and admin”?</b>
-                <span>Checks passed. Claude Code waits 2m.</span>
+                <span>fearlezz-dev/fearlezz #137 · Checks passed.</span>
                 <span class="st-toast-actions">
                   <span>Open</span>
                   <span>Later</span>

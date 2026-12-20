@@ -16,6 +16,7 @@ import { type Entry, type Kind, commands, jumps, matching, personal } from "./co
 import { kept, leadsHome, opensPalette } from "./keys";
 import "../parts/drawing.css";
 import "./shell.css";
+import { signOutHere } from "../signout";
 
 const [open, setOpen] = createSignal(false);
 
@@ -80,7 +81,7 @@ export function Commands() {
         void post("/api/v2/settings/sign-out", { others: true }).then(() => {
           if (placeOf(location.pathname).kind === "settings") location.reload();
         });
-      away = commands.add(...personal(!!h, (path) => location.assign(path), elsewhere));
+      away = commands.add(...personal(!!h, (path) => (path === "/logout" ? void signOutHere() : location.assign(path)), elsewhere));
     });
     onCleanup(() => {
       gone = true;
