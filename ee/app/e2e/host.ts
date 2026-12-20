@@ -145,6 +145,13 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
+  // Signing out leaves the page: the host ends the session and sends the browser on. The world
+  // ends there with a page that loads nothing, so a test never boots the app a second time from
+  // the dev server, whose requests would still wait on these routes when the test closes.
+  await page.route(
+    (url) => url.pathname === "/logout",
+    (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Signed out</title>" }),
+  );
   // An owner's avatar, as GitHub would serve one: a square of a colour its login picks.
   await page.route("https://avatars.githubusercontent.com/**", (route) => {
     const owner = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));

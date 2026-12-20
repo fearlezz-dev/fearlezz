@@ -114,10 +114,9 @@ test("signing this browser out turns push off here first", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES["push-on"]!);
   const here = await page.locator("[data-browser]").first().getAttribute("data-browser");
   const off = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/push/browsers/${here}/off`));
-  const out = page.waitForRequest((r) => new URL(r.url()).pathname === "/logout");
   await page.locator("[data-place='browser']").getByRole("link", { name: "Sign out" }).click();
   await off;
-  await out;
+  await page.waitForURL((url) => url.pathname === "/logout");
 });
 
 test("each kind of ask has a box of its own, and a tick is kept as it is set", async ({ page }) => {
