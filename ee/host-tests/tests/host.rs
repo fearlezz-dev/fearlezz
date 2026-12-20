@@ -18,6 +18,8 @@ mod browser;
 mod companion;
 #[path = "host/conflicts.rs"]
 mod conflicts;
+#[path = "host/fake_push.rs"]
+mod fake_push;
 #[path = "host/github.rs"]
 mod github;
 #[path = "host/home.rs"]
@@ -976,6 +978,31 @@ fn main() {
         (
             "a_push_is_signed_with_the_host_vapid_key",
             push::a_push_is_signed_with_the_host_vapid_key,
+        ),
+        (
+            "anyone_reads_the_hosts_public_push_key",
+            push::anyone_reads_the_hosts_public_push_key,
+        ),
+        (
+            "a_browser_turns_push_on_and_off",
+            push::a_browser_turns_push_on_and_off,
+        ),
+        (
+            "push_takes_only_a_push_service_and_real_keys",
+            push::push_takes_only_a_push_service_and_real_keys,
+        ),
+        (
+            "a_test_push_reaches_each_browser_encrypted_and_signed",
+            push::a_test_push_reaches_each_browser_encrypted_and_signed,
+        ),
+        (
+            "a_browser_its_push_service_says_is_gone_is_forgotten",
+            push::a_browser_its_push_service_says_is_gone_is_forgotten,
+        ),
+        ("which_kinds_push_is_kept", push::which_kinds_push_is_kept),
+        (
+            "the_service_worker_and_manifest_are_served_from_the_root",
+            push::the_service_worker_and_manifest_are_served_from_the_root,
         ),
         (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",

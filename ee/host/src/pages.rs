@@ -74,6 +74,22 @@ fn inline(data: &impl serde::Serialize) -> worker::Result<String> {
     ))
 }
 
+/// A file of the page's own served from the root (the service worker, the manifest), as
+/// `content_type`, asked for again each time so a new version takes over at once.
+pub(crate) async fn asset(env: &Env, name: &str, content_type: &str) -> Answer {
+    let mut file = env
+        .assets("ASSETS")?
+        .fetch(format!("https://assets.local/{name}"), None)
+        .await?;
+    if file.status_code() != 200 {
+        return Err(crate::not_found());
+    }
+    let headers = Headers::new();
+    headers.set("Content-Type", content_type)?;
+    headers.set("Cache-Control", "no-cache")?;
+    Ok(Response::ok(file.text().await?)?.with_headers(headers))
+}
+
 async fn with_data(env: &Env, config: &Config, extra: &Headers, data: Option<String>) -> Answer {
     let mut index = env
         .assets("ASSETS")?

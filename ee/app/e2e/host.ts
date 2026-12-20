@@ -5,6 +5,7 @@
 import type { Page } from "@playwright/test";
 import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
+import type { Push } from "../src/push";
 import type { Settings } from "../src/settings";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 import type { BoardMessage } from "../src/space";
@@ -36,6 +37,10 @@ export type World = {
   admin?: Admin;
   /** A signed in person's own settings; none answers that they must sign in. */
   settings?: Settings;
+  /** The person's browsers and which kinds push; none answers that they must sign in. */
+  push?: Push;
+  /** The endpoint this browser's push subscription has, when push is on here. */
+  pushHere?: string;
   /** What Check again answers; none says the host is still asking GitHub. */
   checked?: Checked;
   files?: Files;
@@ -73,6 +78,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
   let open: { send: (text: string) => void } | undefined;
   const waiting: string[] = [];
   await page.clock.setFixedTime(NOW * 1000);
+  if (world.pushHere) await pushIn(page, world.pushHere, true);
   await page.routeWebSocket(/\/live\//, (socket) => {
     if (world.gone) {
       socket.close({ code: 1008, reason: world.gone });
@@ -106,6 +112,14 @@ export async function serve(page: Page, world: World): Promise<Socket> {
       return route.fulfill({ json: track.status?.[asked.session.id] ?? { status: "delivered" } });
     }
     if (path[0] === "full-send") return route.fulfill({ json: { full_send: null, closed: [] } });
+    if (path[0] === "push") {
+      if (path.length === 1) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+      if (path[1] === "key") return route.fulfill({ json: { key: "BHOSTKEY" } });
+      if (path[1] === "browsers" && path.length === 2) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
+      if (path[1] === "browsers" && path[3] === "off") return route.fulfill({ json: { off: path[2] } });
+      if (path[1] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
+      if (path[1] === "test") return route.fulfill({ json: { sent: world.push?.browsers.length ?? 0, gone: 0, failed: 0 } });
+    }
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
   await page.route("**/api/v2/**", (route) => {
@@ -197,4 +211,38 @@ export async function pick(page: Page, key: string): Promise<void> {
 export async function openIndex(page: Page): Promise<void> {
   const handle = page.locator("[data-open-index]");
   if ((await handle.isVisible()) && (await handle.getAttribute("aria-expanded")) !== "true") await handle.click();
+}
+
+/** Stands in for this browser's push: a service worker whose subscription has `endpoint`, there
+ * from the start when `subscribed`, else made when the page subscribes; notifications allowed. */
+export async function pushIn(page: Page, endpoint: string, subscribed: boolean): Promise<void> {
+  await page.addInitScript(
+    ({ endpoint, subscribed }) => {
+      let held = subscribed;
+      const subscription = {
+        endpoint,
+        toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: "BPHONE", auth: "AUTH" } }),
+        unsubscribe: async () => {
+          held = false;
+          return true;
+        },
+      };
+      const registration = {
+        pushManager: {
+          getSubscription: async () => (held ? subscription : null),
+          subscribe: async () => {
+            held = true;
+            return subscription;
+          },
+        },
+      };
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: { getRegistration: async () => registration, register: async () => registration, ready: Promise.resolve(registration) },
+      });
+      Object.defineProperty(Notification, "permission", { configurable: true, get: () => "granted" });
+      Notification.requestPermission = async () => "granted";
+    },
+    { endpoint, subscribed },
+  );
 }
