@@ -101,7 +101,7 @@ pieces:
           STATUS line back from the transcript is untested.
         state: working
         evidence:
-          - /tmp/claude-1000/-home-thijs--t3-worktrees-fearlezz-t3-8db7f57e-6fcba15d8ef93dc0/b361a123-24ec-4f37-a824-fe6e829edcff/scratchpad/exp/
+          - the answering back experiment's session scratchpad (exp/), local to the developer's machine
   - id: platform
     status: figuring-out
     open: Whether Workers, D1, Durable Objects (plus Queues or Workflows) carry the new model.
