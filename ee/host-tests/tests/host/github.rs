@@ -444,6 +444,9 @@ impl FakeGitHub {
                 ("renamer-code".to_owned(), "renamer".to_owned()),
                 // The Recent tests: its lines are only its own.
                 ("recaller-code".to_owned(), "recaller".to_owned()),
+                // The decay tests: each moves its own space's clock.
+                ("decayer-code".to_owned(), "decayer".to_owned()),
+                ("quieter-code".to_owned(), "quieter".to_owned()),
             ]),
             tokens: BTreeMap::new(),
             oidc_keys: vec![(KID.to_owned(), oidc)],

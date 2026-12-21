@@ -165,6 +165,14 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["__test", "push", "encrypt"]) => test_hooks::push_encrypt(req).await,
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "push", "vapid"]) => test_hooks::push_vapid(req, config).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "space", "clock"]) => {
+            space::test_hook(req, env, config, "/__test/clock").await
+        }
+        #[cfg(feature = "test-hooks")]
+        ("GET" | "POST", ["__test", "space", "alarm"]) => {
+            space::test_hook(req, env, config, "/__test/alarm").await
+        }
         ("POST", ["api", "track", "v1", "signals"]) => space::signals(req, env, config).await,
         ("GET", ["api", "track", "v1", "board"]) => space::board(&req, env, config).await,
         ("GET", ["api", "track", "v1", "inbox"]) => space::inbox(&req, env, config).await,

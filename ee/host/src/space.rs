@@ -20,6 +20,9 @@
 //! work's page when the person may read that repository. The space pushes a session to the
 //! open boards as its signals arrive, and its alarm pushes one that went quiet without a word.
 //!
+//! The space has one alarm, set for whatever is due first: telling open boards of a session
+//! that goes quiet, and once a day letting what it keeps decay (`Store::decay`).
+//!
 //! A work the host proves asks the person too (`asks.rs`): its room hands the space what the work
 //! asks now, and the space keeps it as waits beside the sessions' own (`/asks`). Where a session
 //! works is kept in D1 as well (`places`), the one thing the host reads of a space from outside
@@ -320,6 +323,19 @@ pub(crate) async fn say(mut req: Request, env: &Env, config: &Config, path: &str
         asks::marked(env, config, &person).await;
     }
     Ok(answer)
+}
+
+/// `/__test/space/clock` and `/__test/space/alarm`: moves the signed in person's space clock,
+/// runs its alarm now, or says when it is set, for the tests only (`path`, the space's own).
+#[cfg(feature = "test-hooks")]
+pub(crate) async fn test_hook(mut req: Request, env: &Env, config: &Config, path: &str) -> Answer {
+    let person = signed_in(&req, env).await?;
+    let method = req.method();
+    let body = match method {
+        Method::Post => Some(req.text().await?),
+        _ => None,
+    };
+    forward(env, config, &person, method, path, body).await
 }
 
 /// Hands `person`'s call to their space and answers what it answers: its status and its JSON.
@@ -628,10 +644,25 @@ fn on_board(session: &Session, now: i64) -> bool {
     }
 }
 
-/// Milliseconds since the epoch, by the runtime's clock.
+/// Milliseconds since the epoch, by the runtime's clock (and the test clock's lead, in a
+/// worker built with the `test-hooks` feature).
 fn now_ms() -> i64 {
-    js_sys::Date::now() as i64
+    let now = js_sys::Date::now() as i64;
+    #[cfg(feature = "test-hooks")]
+    let now = now + AHEAD.get();
+    now
 }
+
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    /// How far the test clock is ahead of the runtime's, read from the space's storage
+    /// (`CLOCK`) as each request or alarm starts.
+    static AHEAD: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+/// Where the space keeps its test clock's lead.
+#[cfg(feature = "test-hooks")]
+const CLOCK: &str = "test_clock";
 
 /// A person's answer to a wait, as the space receives it.
 #[derive(Deserialize)]
@@ -702,6 +733,17 @@ fn not_linked(not: &NotLinked) -> Result<Response> {
 
 /// The moment up to which the open boards were told what time alone changed.
 const SETTLED: &str = "settled";
+
+/// When what the space keeps last decayed, or when the space first armed its alarm.
+const DECAYED: &str = "decayed";
+
+/// When the space's one alarm is next due: the earliest of telling the open boards that a
+/// session went quiet (`quiet`, none while no board is open or none will) and the day's decay,
+/// a day after it last ran (`decayed`).
+fn due(quiet: Option<i64>, decayed: i64) -> i64 {
+    let decay = decayed + DAY_MS;
+    quiet.map_or(decay, |quiet| quiet.min(decay))
+}
 
 /// Who a live connection is held for.
 #[derive(Serialize, Deserialize)]
@@ -1029,7 +1071,15 @@ impl SpaceRoom {
         };
         let row = facts.row(effort, &mut std::collections::BTreeSet::new());
         let keys: Vec<SessionKey> = row.sessions.iter().map(|m| m.session.key.clone()).collect();
-        let reports = Store::reports(&store.sessions(&keys)?);
+        // What a session said stays in its effort's log after its signals roll into a summary.
+        let ours: Vec<SessionKey> = attachments
+            .iter()
+            .filter(|a| a.effort == id)
+            .map(|a| a.session.clone())
+            .collect();
+        let mut reports = Store::reports(&store.sessions(&keys)?);
+        reports.extend(store.summarised(&ours)?);
+        reports.sort_by_key(|r| r.at);
         let waits = store.waits_of(&keys)?;
         Ok(Some(Detail::of(
             now,
@@ -1492,33 +1542,52 @@ impl SpaceRoom {
         Response::from_json(&answer)
     }
 
-    /// Has the alarm run when time alone next moves a session on the board, while a board is
-    /// open; none is needed when nobody looks, since a board reads the time it opens at. A session
-    /// that went quiet after `told` (when the boards were last told; by default the time the last
-    /// alarm kept) has it run at once: it may have gone quiet while its signal was being pushed,
-    /// after the push read it at work. The sessions are read after anything awaited, since
-    /// setting the alarm replaces the one set before, and a read from before another request's
-    /// signal would put that signal's change off; an older `told` only runs it sooner.
-    async fn arm(&self, store: &Store, told: Option<i64>) -> Result<()> {
-        if !self.watched() {
-            return Ok(());
+    /// Lets what the space keeps decay at `now` and notes when it did.
+    async fn decay(store: &Store, now: i64) -> Result<()> {
+        let decayed = store.decay(now)?;
+        if decayed.rolled + decayed.archived + decayed.dropped > 0 {
+            worker::console_log!("the space decayed: {decayed:?}");
         }
+        store.put(DECAYED, now).await
+    }
+
+    /// Sets the one alarm for what is due first (`due`): the day's decay, and while a board is
+    /// open, when time alone next moves a session on it; none is needed for that when nobody
+    /// looks, since a board reads the time it opens at. A session that went quiet after `told`
+    /// (when the boards were last told; by default the time the last alarm kept) has it run at
+    /// once: it may have gone quiet while its signal was being pushed, after the push read it at
+    /// work. The sessions are read after anything awaited, since setting the alarm replaces the
+    /// one set before, and a read from before another request's signal would put that signal's
+    /// change off; an older `told` only runs it sooner.
+    async fn arm(&self, store: &Store, told: Option<i64>) -> Result<()> {
+        let watched = self.watched();
         let told = match told {
             Some(told) => told,
-            None => store.get(SETTLED).await?.unwrap_or(0),
+            None if watched => store.get(SETTLED).await?.unwrap_or(0),
+            None => 0,
+        };
+        let decayed = match store.get(DECAYED).await? {
+            Some(decayed) => decayed,
+            None => {
+                let now = now_ms();
+                store.put(DECAYED, now).await?;
+                now
+            }
         };
         let now = now_ms();
-        let Some(next) = Self::read(store, now)?
-            .iter()
-            .filter_map(|s| match next_change(s) {
-                Some(at) if at > now => Some(at),
-                _ if s.standing == Standing::Quiet && s.since > told => Some(now),
-                _ => None,
-            })
-            .min()
-        else {
-            return Ok(());
+        let quiet = if watched {
+            Self::read(store, now)?
+                .iter()
+                .filter_map(|s| match next_change(s) {
+                    Some(at) if at > now => Some(at),
+                    _ if s.standing == Standing::Quiet && s.since > told => Some(now),
+                    _ => None,
+                })
+                .min()
+        } else {
+            None
         };
+        let next = due(quiet, decayed);
         let wait = u64::try_from(next - now).unwrap_or(0);
         self.state
             .storage()
@@ -1538,6 +1607,8 @@ impl DurableObject for SpaceRoom {
     /// hash in `TOKEN`. Only the worker reaches these.
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let store = self.store()?;
+        #[cfg(feature = "test-hooks")]
+        AHEAD.set(store.get(CLOCK).await?.unwrap_or(0));
         match req.path().as_str() {
             "/signals" => {
                 let batch: Batch = req.json().await?;
@@ -1682,16 +1753,46 @@ impl DurableObject for SpaceRoom {
                 self.arm(&store, None).await?;
                 Response::from_websocket(pair.client)
             }
+            #[cfg(feature = "test-hooks")]
+            "/__test/clock" => {
+                #[derive(Deserialize)]
+                struct Clock {
+                    ahead: i64,
+                }
+                let clock: Clock = req.json().await?;
+                store.put(CLOCK, clock.ahead).await?;
+                Ok(Response::empty()?.with_status(204))
+            }
+            #[cfg(feature = "test-hooks")]
+            "/__test/alarm" if req.method() == Method::Post => {
+                Self::decay(&store, now_ms()).await?;
+                self.alarm().await?;
+                Response::from_json(&store.kept()?)
+            }
+            #[cfg(feature = "test-hooks")]
+            "/__test/alarm" => {
+                let at = self.state.storage().get_alarm().await?;
+                let real = js_sys::Date::now() as i64;
+                Response::from_json(&serde_json::json!({ "in": at.map(|at| at - real) }))
+            }
             _ => Response::error("not found", 404),
         }
     }
 
-    /// Pushes the sessions that went quiet since the boards were last told, then has the alarm
-    /// run again for the next. It is set again before anything that can fail is pushed, so a
-    /// failed push never leaves an open board without its alarm.
+    /// Lets what the space keeps decay once a day was due, pushes the sessions that went quiet
+    /// since the boards were last told, then has the alarm run again for the next. It is set
+    /// again before anything that can fail is pushed, so a failed push never leaves an open
+    /// board without its alarm.
     async fn alarm(&self) -> Result<Response> {
         let store = self.store()?;
+        #[cfg(feature = "test-hooks")]
+        AHEAD.set(store.get(CLOCK).await?.unwrap_or(0));
         let now = now_ms();
+        if let Some(decayed) = store.get(DECAYED).await?
+            && decayed + DAY_MS <= now
+        {
+            Self::decay(&store, now).await?;
+        }
         let sessions = Self::read(&store, now)?;
         self.arm(&store, Some(now)).await?;
         let settled = store.get(SETTLED).await?.unwrap_or(0);
