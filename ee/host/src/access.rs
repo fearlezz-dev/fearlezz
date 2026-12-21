@@ -47,14 +47,16 @@ pub(crate) struct Person {
     pub login: String,
     pub token: String,
     pub via: Via,
+    /// Their GitHub user id, when the row they came in by holds it (`Person::id` learns it).
+    pub id: Option<u64>,
 }
 
 /// How a person came in.
 pub(crate) enum Via {
     /// A browser's session: the id of its row, which the cookie holds.
     Session(String),
-    /// The CLI's own token.
-    Cli,
+    /// The CLI's own token: the hash of it the host keeps.
+    Cli(String),
 }
 
 impl Person {
@@ -62,8 +64,36 @@ impl Person {
     pub(crate) fn session(&self) -> Option<&str> {
         match &self.via {
             Via::Session(id) => Some(id),
-            Via::Cli => None,
+            Via::Cli(_) => None,
         }
+    }
+
+    /// Their GitHub user id, which names their space. A session or token made before the host
+    /// kept it asks GitHub once and keeps the answer in its row; `401` when GitHub no longer
+    /// takes their token.
+    pub(crate) async fn id(&self, env: &Env, config: &Config) -> Result<u64, Refusal> {
+        if let Some(id) = self.id {
+            return Ok(id);
+        }
+        let user = github::user(config, &self.token).await?.ok_or_else(|| {
+            Refusal::new(
+                401,
+                match self.via {
+                    Via::Session(_) => "sign in again",
+                    Via::Cli(_) => cli::SIGN_IN,
+                },
+            )
+        })?;
+        let (table, key, value) = match &self.via {
+            Via::Session(id) => ("sessions", "id", id),
+            Via::Cli(hash) => ("cli_tokens", "hash", hash),
+        };
+        env.d1("DB")?
+            .prepare(format!("UPDATE {table} SET user_id = ?2 WHERE {key} = ?1"))
+            .bind(&[value.as_str().into(), (user.id as f64).into()])?
+            .run()
+            .await?;
+        Ok(user.id)
     }
 }
 
@@ -80,7 +110,15 @@ pub(crate) enum Action<'a> {
     Resolve,
     Share,
     Accept,
+    /// Merge a pull request the host proved.
+    Merge,
     LocalRun,
+    /// Ask GitHub again where a work stands, now.
+    CheckAgain,
+    /// Send what the repository owes GitHub, now.
+    SendOwed,
+    /// See who may review the repository.
+    Roles,
 }
 
 impl Action<'_> {
@@ -89,9 +127,15 @@ impl Action<'_> {
         match self {
             Action::Read { .. } => None,
             Action::Accept => Some(Role::Admin),
-            Action::Verdict | Action::Note | Action::Resolve | Action::Share | Action::LocalRun => {
-                Some(Role::Write)
-            }
+            Action::Verdict
+            | Action::Note
+            | Action::Resolve
+            | Action::Share
+            | Action::Merge
+            | Action::LocalRun
+            | Action::CheckAgain
+            | Action::SendOwed
+            | Action::Roles => Some(Role::Write),
         }
     }
 
@@ -104,7 +148,11 @@ impl Action<'_> {
             Action::Resolve => "resolve notes",
             Action::Share => "share a work",
             Action::Accept => "accept a weakened proof",
+            Action::Merge => "merge a pull request",
             Action::LocalRun => "send local runs",
+            Action::CheckAgain => "check a work again",
+            Action::SendOwed => "send what GitHub is owed",
+            Action::Roles => "see who may review",
         }
     }
 }
@@ -183,7 +231,7 @@ pub(crate) async fn sees(
         match word(env, config, Question::Reads(person), repo, asking).await? {
             Word::Is(reads) if reads == "yes" => return Ok(Some(true)),
             Word::Is(_) => return Err(not_found()),
-            Word::BadToken if matches!(person.via, Via::Cli) => {
+            Word::BadToken if matches!(person.via, Via::Cli(_)) => {
                 return Err(Refusal::new(401, cli::SIGN_IN));
             }
             Word::BadToken | Word::Unknown => {}
@@ -258,28 +306,11 @@ pub(crate) async fn speaker(
         .ok_or_else(|| Refusal::new(401, format!("sign in to {what}")))
 }
 
-/// The branch whose pictures a showcase shows: the default branch of `repo` (`owner/name` as
-/// the host keys it, in lower case) when the app is installed there, private or public; None
-/// for one without the app. A showcase picture loads for anyone, without a sign in, private
-/// repositories included. GitHub's word, kept like every other.
-pub(crate) async fn showcase_branch(
-    env: &Env,
-    config: &Config,
-    repo: &str,
-) -> Result<Option<String>, Refusal> {
-    match word(env, config, Question::ShowcaseBranch, repo, Asking::GitHub).await? {
-        Word::Is(branch) if !branch.is_empty() => Ok(Some(branch)),
-        Word::Is(_) | Word::BadToken | Word::Unknown => Ok(None),
-    }
-}
-
 /// What the host asks GitHub about a repository.
 #[derive(Clone, Copy)]
 enum Question<'a> {
     /// Whether anyone may read it, as the app sees it.
     Public,
-    /// Its default branch when the app is installed there, as the app sees it; empty otherwise.
-    ShowcaseBranch,
     /// Whether the person may read it, as their token sees it.
     Reads(&'a Person),
     /// The person's role on it.
@@ -307,7 +338,6 @@ async fn word(
 ) -> Result<Word, Refusal> {
     let key = match question {
         Question::Public => format!("public:{}", repo.to_lowercase()),
-        Question::ShowcaseBranch => format!("showcase:{}", repo.to_lowercase()),
         Question::Reads(person) => key("reads", person, repo),
         Question::Role(person) => key("role", person, repo),
     };
@@ -320,11 +350,6 @@ async fn word(
     let yes = |b: bool| if b { "yes" } else { "no" }.to_owned();
     let word = match question {
         Question::Public => Some(yes(github::public(config, repo).await?)),
-        Question::ShowcaseBranch => Some(
-            github::default_branch(config, repo)
-                .await?
-                .unwrap_or_default(),
-        ),
         Question::Reads(person) => match github::sight(config, repo, &person.token).await? {
             github::Sight::Reads => Some(yes(true)),
             github::Sight::Nothing => Some(yes(false)),

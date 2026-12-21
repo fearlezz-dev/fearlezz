@@ -15,6 +15,8 @@ test-hooks = []
 [dependencies]
 # The proof bundle, shared with the core: proof.json and what in it waits for a person.
 fearlezz-proof = { path = "../../crates/fearlezz-proof" }
+# What the companion says about agent sessions: the signals a person's space keeps.
+fearlezz-track = { path = "../../crates/fearlezz-track" }
 worker = { version = "0.9.0", features = ["d1"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"

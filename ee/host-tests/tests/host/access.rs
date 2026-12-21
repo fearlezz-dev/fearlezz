@@ -479,3 +479,270 @@ pub(crate) fn the_policy_decides_who_writes_notes() {
         "writer list"
     );
 }
+
+/// An answer GitHub starts and never finishes within the host's budget says nothing: the host
+/// could not ask, so it tells a reader to try again, never that the repository is not there,
+/// never refuses a sign in or CI's run for it, and keeps no word of it. Once GitHub answers in
+/// full, each goes through at once.
+pub(crate) fn an_answer_github_never_finishes_is_no_answer() {
+    const REPO: &str = "owner/unfinished";
+    let github = &world().github;
+    let page = format!("/api/v2/viewer/{REPO}");
+    let unanswered = |answer: &Answer, what: &str| {
+        assert!(
+            answer.status >= 500,
+            "{what}: the host could not ask GitHub, so it says nothing of the repository: {} {}",
+            answer.status,
+            answer.text()
+        );
+    };
+    // The fake counts a give up once it sees the connection close, which may come just after
+    // the host's answer.
+    let given_up = |what: &str| {
+        let until = Instant::now() + Duration::from_secs(5);
+        while github.held_given_up(what) == 0 {
+            assert!(
+                Instant::now() < until,
+                "the host gave up on the unfinished answer to {what}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // A reader: GitHub's answer on whether they read it never finishes.
+    let reader = sign_in("reader-code", "/");
+    let reading = [("Cookie", reader.as_str())];
+    let sight = format!("/repos/{REPO}");
+    github.hold(&sight);
+    unanswered(&get(&page, &reading), "a reader");
+    given_up(&sight);
+    let kept = world().worker.query(&format!(
+        "SELECT key FROM cache WHERE key LIKE '%{REPO}' \
+         UNION ALL SELECT repo FROM readable WHERE repo = '{REPO}'"
+    ));
+    assert_eq!(
+        kept,
+        Vec::<Value>::new(),
+        "no word is kept of what never came"
+    );
+    github.finish(&sight);
+    let viewer = get(&page, &reading);
+    assert_eq!(
+        viewer.status,
+        200,
+        "a reader once GitHub answers: {}",
+        viewer.text()
+    );
+    assert_eq!(viewer.json()["login"], "reader", "{}", viewer.text());
+
+    // A sign in: GitHub's answer to trading the code never finishes.
+    github.hold("unfinished-code");
+    let answer = get("/login?next=%2F", &[]);
+    assert_eq!(answer.status, 302, "{}", answer.text());
+    let state = answer
+        .header("location")
+        .unwrap()
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap()
+        .to_owned();
+    let signin = cookie(&answer, "signin").unwrap();
+    let callback = get(
+        &format!("/callback?code=unfinished-code&state={state}"),
+        &[("Cookie", &signin)],
+    );
+    unanswered(&callback, "a sign in");
+    given_up("unfinished-code");
+    github.finish("unfinished-code");
+    sign_in("unfinished-code", "/");
+
+    // CI: GitHub's answer on whether the app is installed never finishes.
+    let installation = format!("/repos/{REPO}/installation");
+    let job = Job::pull(REPO, 1, "unfinished/work").at(&commit("u001"), 3901);
+    github.hold(&installation);
+    unanswered(
+        &job.open_answer(&job.opening(&["tests"])),
+        "CI opening a run",
+    );
+    given_up(&installation);
+    github.finish(&installation);
+    let answer = job.open_answer(&job.opening(&["tests"]));
+    assert_eq!(
+        answer.status,
+        201,
+        "CI once GitHub answers: {}",
+        answer.text()
+    );
+}
+
+/// The host's answer to GitHub sending a person back with `code` after a sign in from `/`.
+fn callback_of(code: &str) -> Answer {
+    let answer = get("/login?next=%2F", &[]);
+    assert_eq!(answer.status, 302, "{}", answer.text());
+    let state = answer
+        .header("location")
+        .unwrap()
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap()
+        .to_owned();
+    let signin = cookie(&answer, "signin").unwrap();
+    get(
+        &format!("/callback?code={code}&state={state}"),
+        &[("Cookie", &signin)],
+    )
+}
+
+/// A CLI's device sign in as `unsteady`, whose poll GitHub answers as `how` once: the host says
+/// to try again, and the next poll signs in.
+fn device_sign_in_through(how: github::Failure) {
+    let github = &world().github;
+    let answer = request("POST", "/api/v2/login/device", &[], Some(b"{}".to_vec()));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let device = answer.json();
+    let code = device["device_code"].as_str().unwrap().to_owned();
+    github.approve(device["user_code"].as_str().unwrap(), "unsteady");
+    let poll = || {
+        request(
+            "POST",
+            "/api/v2/login/token",
+            &[("Content-Type", "application/json")],
+            Some(json!({"device_code": code}).to_string().into_bytes()),
+        )
+    };
+    let failing = github.fail(&code, how);
+    let answer = poll();
+    assert!(
+        answer.status >= 500,
+        "a CLI sign in ({how:?}): GitHub said nothing, so the host says to try again: {} {}",
+        answer.status,
+        answer.text()
+    );
+    drop(failing);
+    let answer = poll();
+    assert_eq!(
+        answer.status,
+        200,
+        "a CLI sign in ({how:?}): {}",
+        answer.text()
+    );
+    assert!(answer.json()["token"].is_string(), "{}", answer.text());
+}
+
+/// GitHub failing itself, limiting the rate (its primary or secondary limit), or answering 200
+/// with nothing in it says nothing of what was asked: a writer's role, whether a repository is
+/// public, a sign in by the web or the CLI, the renewal of a CLI's GitHub token, and whether
+/// the app is installed. Nor does GitHub refusing the host's own credentials say anything of a
+/// renewal. The host says to try again, keeps no word of it, and keeps the CLI's sign in; once
+/// GitHub answers, each goes through. Every repository and login here is this test's own.
+pub(crate) fn github_failing_is_no_answer() {
+    use github::Failure;
+    let github = &world().github;
+    let try_again = |answer: &Answer, what: &str| {
+        assert!(
+            answer.status >= 500,
+            "{what}: GitHub said nothing, so the host says to try again: {} {}",
+            answer.status,
+            answer.text()
+        );
+    };
+    let kept = |key: &str| {
+        world()
+            .worker
+            .query(&format!("SELECT key FROM cache WHERE key = '{key}'"))
+    };
+
+    let wavering = sign_in("wavering-code", "/");
+    let writing = [("Cookie", wavering.as_str())];
+    let viewer = "/api/v2/viewer/owner/wavering";
+    let role = "/repos/owner/wavering/collaborators/wavering/permission";
+    let unsure = Job::push("owner/unsure", "main").at(&commit("s001"), 4001);
+    unsure.open(&["tests"]);
+    let cli = notes::cli_token("faltering");
+    let installed = "/api/v2/installed?repository=owner/unsure";
+    let renewal = |how: Failure| {
+        let what = format!("a renewal ({how:?})");
+        github.expire("faltering");
+        world()
+            .worker
+            .sql("UPDATE cli_tokens SET token_expires = 0 WHERE login = 'faltering'");
+        let failing = github.fail("@faltering", how);
+        try_again(&api("GET", installed, &cli, None), &what);
+        drop(failing);
+        let answer = api("GET", installed, &cli, None);
+        assert_eq!(answer.status, 200, "{what}: {}", answer.text());
+        assert_eq!(answer.json(), json!({"installed": true}), "{what}");
+    };
+
+    for how in [
+        Failure::Down,
+        Failure::Limited,
+        Failure::Secondary,
+        Failure::Empty,
+    ] {
+        let what = |part: &str| format!("{part} ({how:?})");
+
+        // A writer's role, which a failure must never make less.
+        world()
+            .worker
+            .sql("DELETE FROM cache WHERE key = 'role:wavering:owner/wavering'");
+        let failing = github.fail(role, how);
+        try_again(&get(viewer, &writing), &what("a role"));
+        assert_eq!(
+            kept("role:wavering:owner/wavering"),
+            Vec::<Value>::new(),
+            "{}",
+            what("no role kept")
+        );
+        drop(failing);
+        let answer = get(viewer, &writing);
+        assert_eq!(answer.status, 200, "{}: {}", what("a role"), answer.text());
+        assert_eq!(answer.json()["role"], "write", "{}", what("a role"));
+
+        // Whether a repository is public, for someone anonymous.
+        world()
+            .worker
+            .sql("DELETE FROM cache WHERE key = 'public:owner/unsure'");
+        let failing = github.fail("/repos/owner/unsure", how);
+        try_again(&navigate("/owner/unsure", &[]), &what("public"));
+        assert_eq!(
+            kept("public:owner/unsure"),
+            Vec::<Value>::new(),
+            "{}",
+            what("no public kept")
+        );
+        drop(failing);
+        let answer = navigate("/owner/unsure", &[]);
+        assert_eq!(answer.status, 200, "{}: {}", what("public"), answer.text());
+
+        // A sign in: trading its code, then asking who signed in.
+        for mark in ["unsteady-code", "@unsteady"] {
+            let failing = github.fail(mark, how);
+            try_again(
+                &callback_of("unsteady-code"),
+                &what(&format!("a sign in failing {mark}")),
+            );
+            drop(failing);
+        }
+        sign_in("unsteady-code", "/");
+
+        // The CLI's sign in: asking whether the person entered the code.
+        device_sign_in_through(how);
+
+        // Renewing a CLI's GitHub token: the CLI keeps its sign in.
+        renewal(how);
+
+        // Whether the app is installed: never not installed for an answer without one.
+        let failing = github.fail("/repos/owner/unsure/installation", how);
+        try_again(&api("GET", installed, &cli, None), &what("an installation"));
+        drop(failing);
+        let answer = api("GET", installed, &cli, None);
+        assert_eq!(
+            answer.json(),
+            json!({"installed": true}),
+            "{}",
+            what("an installation")
+        );
+    }
+    renewal(Failure::Unconfigured);
+}

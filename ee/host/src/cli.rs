@@ -42,7 +42,7 @@ const LATEST_SECONDS: i64 = 3600;
 const UNKNOWN_SECONDS: i64 = 600;
 
 /// How long a CLI token lives after its last use.
-const IDLE_SECONDS: i64 = 30 * 86400;
+pub(crate) const IDLE_SECONDS: i64 = 30 * 86400;
 
 /// How long before its GitHub token expires the host renews it, so a call never meets it
 /// expired.
@@ -95,9 +95,19 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
         }
         Device::Token(token) => token,
     };
-    let login = github::login(config, &github_token.token)
-        .await?
+    // GitHub gave the device code's one token, so a GitHub that could not say who it was
+    // ends this sign in: polling again would only hear that the code is spent.
+    let user = github::user(config, &github_token.token)
+        .await
+        .map_err(|error| {
+            worker::console_error!("{error}");
+            Refusal::new(
+                400,
+                "GitHub could not say who signed in; run fearlezz setup login again",
+            )
+        })?
         .ok_or_else(|| Refusal::new(400, "GitHub did not say who signed in"))?;
+    let login = user.login;
     let token = format!("{PREFIX}{}{}", crypto::random_id()?, crypto::random_id()?);
     let db = env.d1("DB")?;
     // Tokens nobody logged out of would pile up; each sign in sweeps the idle ones.
@@ -105,8 +115,16 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
         .bind(&[((now() - IDLE_SECONDS) as f64).into()])?
         .run()
         .await?;
+    // Which Fearlezz signed in, as its User-Agent names it, so a person tells their CLIs apart.
+    let client = req
+        .headers()
+        .get("User-Agent")?
+        .as_deref()
+        .and_then(version::named)
+        .map(|version| format!("fearlezz {version}"));
     db.prepare(
-        "INSERT INTO cli_tokens (hash, login, token, token_expires, refresh, used) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO cli_tokens (hash, login, token, token_expires, refresh, used, user_id, signed_in, client) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?8)",
     )
     .bind(&[
         hash(config, &token).await?.into(),
@@ -118,6 +136,8 @@ pub async fn token(mut req: Request, env: &Env, config: &Config) -> Answer {
             .as_deref()
             .map_or(JsValue::NULL, JsValue::from),
         (now() as f64).into(),
+        (user.id as f64).into(),
+        client.map_or(JsValue::NULL, JsValue::from),
     ])?
     .run()
     .await?;
@@ -176,12 +196,13 @@ pub async fn person(req: &Request, env: &Env, config: &Config) -> Result<Person,
         token_expires: Option<f64>,
         refresh: Option<String>,
         used: f64,
+        user_id: Option<f64>,
     }
     let db = env.d1("DB")?;
     let hash = hash(config, &token).await?;
     let now = now();
     let row: Option<Row> = db
-        .prepare("SELECT login, token, token_expires, refresh, used FROM cli_tokens WHERE hash = ?1 AND used > ?2")
+        .prepare("SELECT login, token, token_expires, refresh, used, user_id FROM cli_tokens WHERE hash = ?1 AND used > ?2")
         .bind(&[hash.as_str().into(), ((now - IDLE_SECONDS) as f64).into()])?
         .first(None)
         .await?;
@@ -189,7 +210,8 @@ pub async fn person(req: &Request, env: &Env, config: &Config) -> Result<Person,
     let mut person = Person {
         login: row.login,
         token: row.token,
-        via: Via::Cli,
+        via: Via::Cli(hash.clone()),
+        id: row.user_id.map(|id| id as u64),
     };
     let stale = row
         .token_expires
@@ -225,6 +247,23 @@ pub async fn person(req: &Request, env: &Env, config: &Config) -> Result<Person,
             .await?;
     }
     Ok(person)
+}
+
+/// Whether the CLI token whose hash is `hash` still holds: not logged out of, nor idle past
+/// `IDLE_SECONDS`.
+pub(crate) async fn holds(env: &Env, hash: &str) -> worker::Result<bool> {
+    #[derive(Deserialize)]
+    struct Row {
+        #[expect(dead_code, reason = "only its presence is read")]
+        used: f64,
+    }
+    let row: Option<Row> = env
+        .d1("DB")?
+        .prepare("SELECT used FROM cli_tokens WHERE hash = ?1 AND used > ?2")
+        .bind(&[hash.into(), ((now() - IDLE_SECONDS) as f64).into()])?
+        .first(None)
+        .await?;
+    Ok(row.is_some())
 }
 
 /// Refuses the request unless its CLI token speaks for a person who may read `repo`

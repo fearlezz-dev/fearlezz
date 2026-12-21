@@ -1,0 +1,10 @@
+{
+  "name": "Fearlezz",
+  "short_name": "Fearlezz",
+  "description": "What needs you, and the proof of your agents' work.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0A2347",
+  "theme_color": "#0A2347"
+}

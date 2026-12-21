@@ -8,10 +8,20 @@
 // Beside this file, not in tests/, where cargo would take each for a test of its own.
 #[path = "host/access.rs"]
 mod access;
+#[path = "host/admin.rs"]
+mod admin;
+#[path = "host/asks.rs"]
+mod asks;
 #[path = "host/browser.rs"]
 mod browser;
+#[path = "host/companion.rs"]
+mod companion;
 #[path = "host/conflicts.rs"]
 mod conflicts;
+#[path = "host/decay.rs"]
+mod decay;
+#[path = "host/fake_push.rs"]
+mod fake_push;
 #[path = "host/github.rs"]
 mod github;
 #[path = "host/home.rs"]
@@ -22,14 +32,24 @@ mod local;
 mod media;
 #[path = "host/notes.rs"]
 mod notes;
+#[path = "host/push.rs"]
+mod push;
+#[path = "host/recent.rs"]
+mod recent;
+#[path = "host/reconcile.rs"]
+mod reconcile;
 #[path = "host/repository.rs"]
 mod repository;
 #[path = "host/share.rs"]
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/space.rs"]
+mod space;
 #[path = "host/versions.rs"]
 mod versions;
+#[path = "host/waits.rs"]
+mod waits;
 #[path = "host/worker.rs"]
 mod worker;
 
@@ -56,6 +76,8 @@ struct World {
     oidc: RsaPrivateKey,
     /// A key GitHub never published, for forged tokens.
     stranger: RsaPrivateKey,
+    /// The host's VAPID key, which signs what it pushes (`VAPID_KEY`).
+    vapid: p256::SecretKey,
     /// Held while a test ages a local run past an hour and runs the schedule (`Sweep`).
     sweep: std::sync::Mutex<()>,
 }
@@ -92,12 +114,18 @@ fn world() -> &'static World {
         let github = FakeGitHub::start(RsaPublicKey::from(&oidc), RsaPublicKey::from(&app));
         // GitHub hands out app keys as PKCS#1 PEM; the host takes them as they come.
         let pem = app.to_pkcs1_pem(rsa::pkcs8::LineEnding::LF).unwrap();
-        let worker = Worker::start(&github.url, &pem);
+        // A VAPID key as `openssl genpkey` makes one: PKCS#8 PEM.
+        let vapid = p256::SecretKey::random(&mut rng);
+        let vapid_pem =
+            p256::pkcs8::EncodePrivateKey::to_pkcs8_pem(&vapid, p256::pkcs8::LineEnding::LF)
+                .unwrap();
+        let worker = Worker::start(&github.url, &pem, &vapid_pem);
         let world = World {
             worker,
             github,
             oidc,
             stranger,
+            vapid,
             sweep: std::sync::Mutex::new(()),
         };
         // Fills the host's JWKS cache before any test runs, so the only fetches of GitHub's keys
@@ -116,6 +144,24 @@ fn world() -> &'static World {
             world.worker.stop();
             panic!(
                 "warming the JWKS cache answered {}: {}\nwrangler dev said:\n{}",
+                answer.status,
+                answer.text(),
+                world.worker.log()
+            );
+        }
+        // Stores the repositories the app is installed on, as the schedule does every ten
+        // minutes, so pages know each one's default branch from the first test.
+        let answer = request_to(
+            &world.worker.url,
+            "GET",
+            "/__scheduled?cron=*/10+*+*+*+*",
+            &[],
+            None,
+        );
+        if answer.status != 200 {
+            world.worker.stop();
+            panic!(
+                "the first schedule answered {}: {}\nwrangler dev said:\n{}",
                 answer.status,
                 answer.text(),
                 world.worker.log()
@@ -238,6 +284,10 @@ fn main() {
         (
             "sign_in_refuses_a_state_it_did_not_give",
             sign_in_refuses_a_state_it_did_not_give,
+        ),
+        (
+            "sign_in_never_sends_anyone_to_another_site",
+            sign_in_never_sends_anyone_to_another_site,
         ),
         ("logout_ends_the_session", logout_ends_the_session),
         (
@@ -422,8 +472,8 @@ fn main() {
             an_attempt_that_waited_for_approval_holds_nothing,
         ),
         (
-            "an_attempt_whose_end_was_never_heard_is_asked_about",
-            an_attempt_whose_end_was_never_heard_is_asked_about,
+            "an_attempt_waiting_for_approval_keeps_its_head_waiting",
+            reconcile::an_attempt_waiting_for_approval_keeps_its_head_waiting,
         ),
         (
             "a_proof_workflow_that_ends_without_a_run_cancels_the_review",
@@ -530,6 +580,14 @@ fn main() {
             notes::looks_right_resolves_the_pictures_open_notes,
         ),
         (
+            "a_note_on_a_change_is_one_note_on_each_of_its_pictures",
+            notes::a_note_on_a_change_is_one_note_on_each_of_its_pictures,
+        ),
+        (
+            "looks_right_on_a_picture_split_off_a_note_leaves_it_on_the_others",
+            notes::looks_right_on_a_picture_split_off_a_note_leaves_it_on_the_others,
+        ),
+        (
             "a_note_takes_back_the_looks_right_on_its_picture",
             notes::a_note_takes_back_the_looks_right_on_its_picture,
         ),
@@ -622,6 +680,154 @@ fn main() {
             repository::a_private_repository_page_needs_a_reader,
         ),
         (
+            "a_batch_is_kept_once_however_often_it_is_sent",
+            space::a_batch_is_kept_once_however_often_it_is_sent,
+        ),
+        (
+            "another_persons_token_or_session_never_reaches_this_space",
+            space::another_persons_token_or_session_never_reaches_this_space,
+        ),
+        (
+            "the_board_derives_where_each_session_stands_by_time",
+            space::the_board_derives_where_each_session_stands_by_time,
+        ),
+        (
+            "a_session_links_to_its_work_only_for_a_person_who_may_read_it",
+            space::a_session_links_to_its_work_only_for_a_person_who_may_read_it,
+        ),
+        (
+            "a_batch_beyond_its_bounds_is_refused",
+            space::a_batch_beyond_its_bounds_is_refused,
+        ),
+        (
+            "the_space_stays_with_its_person_when_they_rename_themselves",
+            space::the_space_stays_with_its_person_when_they_rename_themselves,
+        ),
+        (
+            "a_sign_in_from_before_user_ids_learns_its_id_once",
+            space::a_sign_in_from_before_user_ids_learns_its_id_once,
+        ),
+        (
+            "a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet",
+            space::a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet,
+        ),
+        (
+            "a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch",
+            asks::a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch,
+        ),
+        (
+            "running_the_fan_out_twice_changes_nothing",
+            asks::running_the_fan_out_twice_changes_nothing,
+        ),
+        (
+            "a_weaker_proof_opens_an_accept_for_an_admin_which_closes_once_accepted",
+            asks::a_weaker_proof_opens_an_accept_for_an_admin_which_closes_once_accepted,
+        ),
+        (
+            "passed_looked_and_mergeable_opens_a_merge_which_closes_only_once_github_merged",
+            asks::passed_looked_and_mergeable_opens_a_merge_which_closes_only_once_github_merged,
+        ),
+        (
+            "a_head_that_moved_refuses_the_merge_and_says_why",
+            asks::a_head_that_moved_refuses_the_merge_and_says_why,
+        ),
+        (
+            "github_refusing_a_merge_is_said_in_plain_words_and_the_wait_stays",
+            asks::github_refusing_a_merge_is_said_in_plain_words_and_the_wait_stays,
+        ),
+        (
+            "a_merge_owed_is_withdrawn_once_its_review_no_longer_passes",
+            asks::a_merge_owed_is_withdrawn_once_its_review_no_longer_passes,
+        ),
+        (
+            "a_stuck_review_opens_a_wait_only_after_the_sweep_failed",
+            asks::a_stuck_review_opens_a_wait_only_after_the_sweep_failed,
+        ),
+        (
+            "full_send_merges_by_itself_with_the_rule_recorded",
+            asks::full_send_merges_by_itself_with_the_rule_recorded,
+        ),
+        (
+            "someone_without_write_access_never_gets_a_merge",
+            asks::someone_without_write_access_never_gets_a_merge,
+        ),
+        (
+            "a_merge_closes_the_efforts_of_its_branch_that_land_once",
+            asks::a_merge_closes_the_efforts_of_its_branch_that_land_once,
+        ),
+        (
+            "the_person_says_an_effort_is_done_or_not",
+            waits::the_person_says_an_effort_is_done_or_not,
+        ),
+        (
+            "recent_draws_the_persons_efforts_with_the_stations_of_their_works",
+            recent::recent_draws_the_persons_efforts_with_the_stations_of_their_works,
+        ),
+        (
+            "the_recent_page_asks_to_sign_in_first",
+            recent::the_recent_page_asks_to_sign_in_first,
+        ),
+        (
+            "a_done_efforts_sessions_decay_from_its_close_by_the_one_alarm",
+            decay::a_done_efforts_sessions_decay_from_its_close_by_the_one_alarm,
+        ),
+        (
+            "an_open_board_arms_the_alarm_for_the_first_quiet_session_before_the_decay",
+            decay::an_open_board_arms_the_alarm_for_the_first_quiet_session_before_the_decay,
+        ),
+        (
+            "an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page",
+            space::an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page,
+        ),
+        (
+            "an_effort_names_the_works_its_sessions_are_on_with_their_proof_and_pictures",
+            space::an_effort_names_the_works_its_sessions_are_on_with_their_proof_and_pictures,
+        ),
+        (
+            "an_ask_opens_a_wait_in_the_inbox_under_its_kind",
+            waits::an_ask_opens_a_wait_in_the_inbox_under_its_kind,
+        ),
+        (
+            "the_first_answer_wins_and_a_later_one_names_it",
+            waits::the_first_answer_wins_and_a_later_one_names_it,
+        ),
+        (
+            "an_answer_seen_in_the_tool_closes_the_hosts_wait",
+            waits::an_answer_seen_in_the_tool_closes_the_hosts_wait,
+        ),
+        (
+            "what_an_agent_tells_never_closes_a_wait",
+            waits::what_an_agent_tells_never_closes_a_wait,
+        ),
+        (
+            "a_full_send_session_answers_its_own_asks",
+            waits::a_full_send_session_answers_its_own_asks,
+        ),
+        (
+            "efforts_nest_link_and_roll_up_where_their_sessions_stand",
+            waits::efforts_nest_link_and_roll_up_where_their_sessions_stand,
+        ),
+        (
+            "links_of_all_eight_kinds_round_trip",
+            waits::links_of_all_eight_kinds_round_trip,
+        ),
+        (
+            "another_person_reads_and_answers_none_of_it",
+            waits::another_person_reads_and_answers_none_of_it,
+        ),
+        (
+            "a_companion_hears_answers_full_send_and_status_requests",
+            companion::a_companion_hears_answers_full_send_and_status_requests,
+        ),
+        (
+            "a_status_request_answers_an_idle_or_ended_session_with_its_last_word",
+            companion::a_status_request_answers_an_idle_or_ended_session_with_its_last_word,
+        ),
+        (
+            "another_persons_companion_hears_none_of_it",
+            companion::another_persons_companion_hears_none_of_it,
+        ),
+        (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
             home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
         ),
@@ -636,6 +842,34 @@ fn main() {
         (
             "the_home_page_finds_a_persons_repositories_a_few_at_a_time",
             home::the_home_page_finds_a_persons_repositories_a_few_at_a_time,
+        ),
+        (
+            "a_home_page_load_asks_github_nothing_while_its_word_is_fresh",
+            home::a_home_page_load_asks_github_nothing_while_its_word_is_fresh,
+        ),
+        (
+            "the_default_branch_follows_the_apps_installations",
+            home::the_default_branch_follows_the_apps_installations,
+        ),
+        (
+            "an_installation_webhook_lists_the_installations_at_once",
+            home::an_installation_webhook_lists_the_installations_at_once,
+        ),
+        (
+            "listing_queries_are_bounded_and_indexed",
+            home::listing_queries_are_bounded_and_indexed,
+        ),
+        (
+            "a_listed_work_stands_where_its_review_says",
+            repository::a_listed_work_stands_where_its_review_says,
+        ),
+        (
+            "the_repository_page_draws_with_its_listing_inline",
+            repository::the_repository_page_draws_with_its_listing_inline,
+        ),
+        (
+            "the_home_page_draws_with_its_data_inline",
+            home::the_home_page_draws_with_its_data_inline,
         ),
         (
             "the_landing_page_shows_the_showcase_repository_to_anyone",
@@ -734,6 +968,14 @@ fn main() {
             access::the_policy_decides_who_reads_a_private_repository,
         ),
         (
+            "an_answer_github_never_finishes_is_no_answer",
+            access::an_answer_github_never_finishes_is_no_answer,
+        ),
+        (
+            "github_failing_is_no_answer",
+            access::github_failing_is_no_answer,
+        ),
+        (
             "the_policy_decides_who_reads_a_file_with_the_cli",
             access::the_policy_decides_who_reads_a_file_with_the_cli,
         ),
@@ -754,12 +996,115 @@ fn main() {
             versions::a_run_from_a_cli_older_than_the_host_takes_is_refused,
         ),
         (
+            "push_encryption_matches_the_rfc_8291_example",
+            push::push_encryption_matches_the_rfc_8291_example,
+        ),
+        (
+            "each_push_is_encrypted_with_a_fresh_key_and_salt",
+            push::each_push_is_encrypted_with_a_fresh_key_and_salt,
+        ),
+        (
+            "a_push_is_signed_with_the_host_vapid_key",
+            push::a_push_is_signed_with_the_host_vapid_key,
+        ),
+        (
+            "anyone_reads_the_hosts_public_push_key",
+            push::anyone_reads_the_hosts_public_push_key,
+        ),
+        (
+            "a_browser_turns_push_on_and_off",
+            push::a_browser_turns_push_on_and_off,
+        ),
+        (
+            "push_takes_only_a_push_service_and_real_keys",
+            push::push_takes_only_a_push_service_and_real_keys,
+        ),
+        (
+            "a_test_push_reaches_each_browser_encrypted_and_signed",
+            push::a_test_push_reaches_each_browser_encrypted_and_signed,
+        ),
+        (
+            "a_browser_its_push_service_says_is_gone_is_forgotten",
+            push::a_browser_its_push_service_says_is_gone_is_forgotten,
+        ),
+        ("which_kinds_push_is_kept", push::which_kinds_push_is_kept),
+        (
+            "the_service_worker_and_manifest_are_served_from_the_root",
+            push::the_service_worker_and_manifest_are_served_from_the_root,
+        ),
+        (
+            "an_ask_pushes_the_persons_browser_and_its_answer_closes_the_push",
+            push::an_ask_pushes_the_persons_browser_and_its_answer_closes_the_push,
+        ),
+        (
+            "only_an_ask_that_still_needs_the_person_pushes_a_kind_they_left_on",
+            push::only_an_ask_that_still_needs_the_person_pushes_a_kind_they_left_on,
+        ),
+        (
+            "a_merge_github_refused_pushes_again",
+            asks::a_merge_github_refused_pushes_again,
+        ),
+        (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",
             conflicts::a_conflicting_pull_request_says_so_once_its_ci_never_came,
         ),
         (
             "a_head_with_a_workflow_attempt_is_not_asked_about",
             conflicts::a_head_with_a_workflow_attempt_is_not_asked_about,
+        ),
+        (
+            "a_closed_pull_request_whose_webhook_never_came_closes_its_work",
+            reconcile::a_closed_pull_request_whose_webhook_never_came_closes_its_work,
+        ),
+        (
+            "a_workflow_run_whose_end_never_came_ends_the_review",
+            reconcile::a_workflow_run_whose_end_never_came_ends_the_review,
+        ),
+        (
+            "a_job_whose_end_never_came_cancels_its_run",
+            reconcile::a_job_whose_end_never_came_cancels_its_run,
+        ),
+        ("check_again_settles_a_review_stuck_on_ci_whose_job_ended", admin::check_again_settles_a_review_stuck_on_ci_whose_job_ended),
+        ("check_again_needs_write_access", admin::check_again_needs_write_access),
+        ("a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing", admin::a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing),
+        ("send_now_needs_write_access", admin::send_now_needs_write_access),
+        ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
+        ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
+        ("the_settings_page_asks_to_sign_in_first", admin::the_settings_page_asks_to_sign_in_first),
+        ("a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable", admin::a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable),
+        ("a_login_someone_gave_up_never_shows_their_shares_or_sign_ins", admin::a_login_someone_gave_up_never_shows_their_shares_or_sign_ins),
+        ("rows_from_before_user_ids_learn_them_from_the_same_login", admin::rows_from_before_user_ids_learn_them_from_the_same_login),
+        (
+            "the_schedule_wakes_only_works_that_are_due",
+            reconcile::the_schedule_wakes_only_works_that_are_due,
+        ),
+        (
+            "an_older_job_state_never_overwrites_a_newer_one",
+            reconcile::an_older_job_state_never_overwrites_a_newer_one,
+        ),
+        (
+            "a_publish_whose_answer_was_lost_stays_owed_and_writes_once",
+            reconcile::a_publish_whose_answer_was_lost_stays_owed_and_writes_once,
+        ),
+        (
+            "a_publish_github_refuses_is_blocked_with_its_reason",
+            reconcile::a_publish_github_refuses_is_blocked_with_its_reason,
+        ),
+        (
+            "a_person_s_comment_quoting_the_marker_is_never_taken",
+            reconcile::a_person_s_comment_quoting_the_marker_is_never_taken,
+        ),
+        (
+            "a_work_closed_over_a_week_ago_is_observed_only_when_a_hint_names_it",
+            reconcile::a_work_closed_over_a_week_ago_is_observed_only_when_a_hint_names_it,
+        ),
+        (
+            "an_installation_given_back_sends_what_was_refused_meanwhile",
+            reconcile::an_installation_given_back_sends_what_was_refused_meanwhile,
+        ),
+        (
+            "observing_an_unchanged_pull_request_asks_with_its_etag",
+            reconcile::observing_an_unchanged_pull_request_asks_with_its_etag,
         ),
     ];
     let mut trials: Vec<Trial> = tests
@@ -1315,6 +1660,35 @@ fn sign_in_refuses_a_state_it_did_not_give() {
     assert!(cookie_set(&answer, "session").is_none());
 }
 
+fn sign_in_never_sends_anyone_to_another_site() {
+    // Browsers drop tabs and line breaks from a URL, so `/\t/evil.example` would lead to
+    // `//evil.example`, another site; a backslash reads as a slash.
+    for next in [
+        "%2F%09%2Fevil.example",
+        "%2F%0A%2Fevil.example",
+        "%2F%0D%2Fevil.example",
+        "%2F%2Fevil.example",
+        "%2F%5Cevil.example",
+        "https%3A%2F%2Fevil.example",
+    ] {
+        let answer = get(&format!("/login?next={next}"), &[]);
+        assert_eq!(answer.status, 302, "{next}: {}", answer.text());
+        let authorize = answer.header("location").unwrap();
+        let state = authorize
+            .split(['?', '&'])
+            .find_map(|pair| pair.strip_prefix("state="))
+            .unwrap()
+            .to_owned();
+        let signin = cookie(&answer, "signin").unwrap();
+        let answer = get(
+            &format!("/callback?code=reader-code&state={state}"),
+            &[("Cookie", &signin)],
+        );
+        assert_eq!(answer.status, 302, "{next}: {}", answer.text());
+        assert_eq!(answer.header("location").unwrap(), "/", "{next}");
+    }
+}
+
 fn logout_ends_the_session() {
     Job::push("owner/secret", "feat/logout").open(&["tests"]);
     let path = "/owner/secret/work/feat/logout";
@@ -1354,27 +1728,44 @@ fn a_second_view_does_not_ask_github_who_may_read() {
     let path = "/owner/cached/work/feat/cached";
     let session = sign_in("reader-code", path);
     let github = &world().github;
-    let before = github.asked("GET", "/repos/owner/cached");
+    // Only what this reader's views ask counts: another person's home page may ask about the
+    // repository with their own token meanwhile.
+    let asked = || github.asked_for("GET", "/repos/owner/cached", Some("reader"));
+    let before = asked();
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(navigate(path, &[("Cookie", &session)]).status, 200);
     assert_eq!(live(path, &[("Cookie", &session)]).status, 200);
-    assert_eq!(github.asked("GET", "/repos/owner/cached"), before + 1);
+    assert_eq!(
+        asked(),
+        before + 1,
+        "the reader's word is asked once, then kept"
+    );
 }
 
 fn a_second_view_does_not_ask_github_whether_public() {
     Job::push("owner/open", "feat/open").open(&["tests"]);
+    // Its room observes the work as the run opens, which asks GitHub as the app too.
+    observed_work("owner/open", "feat/open");
     let path = "/owner/open/work/feat/open";
     let github = &world().github;
     let installation = "/repos/owner/open/installation";
-    let (repo, install) = (
-        github.asked("GET", "/repos/owner/open"),
-        github.asked("GET", installation),
-    );
+    // Only what these anonymous views ask counts: another person's home page may ask about the
+    // repository with their own token meanwhile.
+    let asked = || github.asked_for("GET", "/repos/owner/open", None);
+    let (repo, install) = (asked(), github.asked("GET", installation));
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(navigate(path, &[]).status, 200);
     assert_eq!(live(path, &[]).status, 200);
-    assert_eq!(github.asked("GET", "/repos/owner/open"), repo + 1);
-    assert_eq!(github.asked("GET", installation), install + 1);
+    assert_eq!(
+        asked(),
+        repo + 1,
+        "whether it is public is asked once, then kept"
+    );
+    // At most once: the app's installation token may already be kept from observing the work.
+    assert!(
+        github.asked("GET", installation) <= install + 1,
+        "the installation is asked for at most once more"
+    );
 }
 
 fn an_unknown_key_id_refetches_the_jwks_once() {
@@ -1759,7 +2150,7 @@ fn a_look_of_another_check_is_refused() {
 /// Whether check `id` of the newest run shows in state `state` on the page.
 fn shows(id: &str, state: &str) -> String {
     format!(
-        r#"document.querySelector('section.run [data-check="{id}"]')?.dataset.state === "{state}""#
+        r#"document.querySelector('[data-checks] [data-check="{id}"]')?.dataset.state === "{state}""#
     )
 }
 
@@ -1780,16 +2171,15 @@ fn a_page_shows_a_check_move_from_running_to_passed_live() {
     browser.wait_for(&shows("fmt", "running"));
     job.finished(&run.id, &entry("fmt", "passed"), &[]);
     browser.wait_for(&shows("fmt", "passed"));
-    browser.wait_for(
-        r#"document.querySelector('[data-check="fmt"] .seconds').textContent === "1.5 s""#,
-    );
+    browser
+        .wait_for(r#"document.querySelector('[data-check="fmt"] .wk-time').textContent === "2s""#);
     job.done(
         &run.id,
         &[entry("fmt", "passed"), entry("tests", "failed")],
         &[],
     );
     browser.wait_for(&shows("tests", "failed"));
-    browser.wait_for(r#"document.querySelector('section.run').dataset.state === "done""#);
+    browser.wait_for(r#"document.querySelector('[data-run]').dataset.state === "done""#);
     assert_eq!(
         browser.eval("window.stayed === true"),
         json!(true),
@@ -1810,7 +2200,14 @@ fn a_page_opened_mid_run_shows_the_current_state() {
     assert_eq!(browser.eval(&shows("lint", "planned")), json!(true));
     assert_eq!(
         browser.eval("document.querySelector('[data-title]').textContent"),
-        json!("#40 Pull request 40")
+        json!("Pull request 40"),
+        "the title is the pull request's own"
+    );
+    // Its number stands above the title, where the page says which repository it is in.
+    assert_eq!(
+        browser.eval("document.querySelector('[data-repository]').textContent"),
+        json!("owner/repo · pull 40"),
+        "the line above the title names the repository and the pull request"
     );
     // And it goes on live from there.
     job.finished(&run.id, &entry("tests", "passed"), &[]);
@@ -1839,13 +2236,14 @@ fn two_pages_both_update() {
     for page in [&first, &second] {
         browser.on(page);
         browser.wait_for(&format!(
-            r#"document.querySelector('section.run').dataset.run === "{}""#,
+            r#"document.querySelector('[data-run]').dataset.run === "{}""#,
             next.id
         ));
         browser.wait_for(&shows("tests", "passed"));
         assert_eq!(
-            browser.eval("document.querySelectorAll('section.run').length"),
-            json!(2)
+            browser.eval("document.querySelectorAll('[data-run]').length"),
+            json!(2),
+            "both runs listed"
         );
     }
 }
@@ -1969,7 +2367,10 @@ fn page_with_pictures(branch: &str) -> browser::Browser {
     let run = job.open(&["screens"]);
     run_with_pictures(&job, &run.id);
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}/owner/repo/work/{branch}", world().worker.url));
+    browser.open(&format!(
+        "{}/owner/repo/work/{branch}#review",
+        world().worker.url
+    ));
     browser.wait_for("!!document.querySelector('[data-stage]')");
     browser
 }
@@ -1999,8 +2400,9 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
     browser.wait_for(&loaded("img", "after"));
     // Its outline of where it differs sits on the picture.
     assert_eq!(
-        browser.eval("document.querySelectorAll('[data-stage] .mark').length > 0"),
-        json!(true)
+        browser.eval("document.querySelectorAll('[data-stage] .bp-change').length > 0"),
+        json!(true),
+        "where it differs, outlined"
     );
     // A new picture has only its after.
     browser
@@ -2010,19 +2412,17 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
         browser.eval(r#"document.querySelectorAll('[data-stage] [data-side="before"]').length"#),
         json!(0)
     );
-    // The counts say what there is, and one filters to its kind.
+    // The work page counts what there is.
     assert_eq!(
-        browser.eval(r#"document.querySelector('[data-filter="changed"] b').textContent"#),
-        json!("4")
+        browser.eval(r#"document.querySelector('[data-count="changed"] b').textContent"#),
+        json!("4"),
+        "changed pictures counted"
     );
-    browser.eval(r#"document.querySelector('[data-filter="new"]').click()"#);
-    browser.wait_for("document.querySelectorAll('[data-picture]').length === 1");
-    // What stayed the same is there, folded.
-    browser.eval(r#"document.querySelector('[data-filter="new"]').click()"#);
-    browser.wait_for(r#"!!document.querySelector('[data-group-key="same"]')"#);
+    // What has nothing to look at is in the review too, folded.
     assert_eq!(
-        browser.eval(r#"document.querySelector('[data-group-key="same"]').open"#),
-        json!(false)
+        browser.eval("document.querySelector('[data-sidebar] [data-fold-quiet]').ariaExpanded"),
+        json!("false"),
+        "nothing to look at, folded"
     );
 }
 
@@ -2091,17 +2491,18 @@ fn a_flaky_picture_is_shown_and_marked() {
         browser.eval(&format!("{flaky}.dataset.flaky")),
         json!("true")
     );
-    // After the other changed pictures.
+    // After the changed pictures to look at, with those folded apart.
     assert_eq!(
         browser.eval(
-            r#"[...document.querySelectorAll('[data-group-key="changed"] [data-picture]')].map(b => b.dataset.picture)"#
+            r#"[...document.querySelectorAll('[data-sidebar] [data-picture][data-change="changed"]')].map(b => b.dataset.picture)"#
         ),
         json!([
             "screens/card/light.png",
             "screens/card/dark.png",
             "screens/checkout.webm",
             "screens/menu/light.png"
-        ])
+        ]),
+        "the changed pictures in the sidebar"
     );
     browser.eval(&format!("{flaky}.click()"));
     browser.wait_for(r#"document.querySelector('[data-stage]').dataset.flaky === "true""#);
@@ -2135,7 +2536,7 @@ fn the_page_shows_a_changed_text_as_its_diff() {
     }
     let mut browser = browser::Browser::start();
     browser.open(&format!(
-        "{}/owner/repo/work/feat/texts",
+        "{}/owner/repo/work/feat/texts#review",
         world().worker.url
     ));
     browser.wait_for("!!document.querySelector('[data-stage] [data-diff]')");
@@ -2149,17 +2550,11 @@ fn the_page_shows_a_changed_text_as_its_diff() {
         json!(["-color: red"]),
         "the removed line"
     );
-    // A text has no picture modes, and its card in the sheet says it is a text.
+    // A text has no picture modes.
     assert_eq!(
         browser.eval("document.querySelectorAll('[data-stage] button[data-mode]').length"),
         json!(0),
         "no picture modes"
-    );
-    assert_eq!(
-        browser
-            .eval(r#"!!document.querySelector('[data-picture="render/app"] [data-text-thumb]')"#),
-        json!(true),
-        "a text card in the sheet"
     );
 }
 
@@ -2168,7 +2563,7 @@ fn a_look_that_arrives_shows_without_a_reload() {
     let run = job.open(&["fmt", "screens"]);
     let mut browser = browser::Browser::start();
     browser.open(&format!(
-        "{}/owner/repo/work/feat/arrives",
+        "{}/owner/repo/work/feat/arrives#review",
         world().worker.url
     ));
     browser.wait_for(&shows("screens", "planned"));
@@ -2188,7 +2583,7 @@ fn a_look_shows_only_once_its_pictures_have_arrived() {
     // one is in, a page could only show them broken, so the look waits for them.
     let job = Job::push("owner/repo", "feat/waits");
     let run = job.open(&["screens"]);
-    let page = "/owner/repo/work/feat/waits";
+    let page = "/owner/repo/work/feat/waits#review";
     let mut browser = browser::Browser::start();
     browser.open(&format!("{}{page}", world().worker.url));
     browser.wait_for(&shows("screens", "planned"));
@@ -2253,20 +2648,13 @@ fn a_look_shows_only_once_its_pictures_have_arrived() {
 
 fn pictures_group_by_the_parts_of_their_names() {
     let mut browser = page_with_pictures("feat/groups");
-    let groups =
-        "[...document.querySelectorAll('[data-group-label]')].map(g => g.dataset.groupLabel)";
-    assert_eq!(browser.eval(groups), json!(["Changed", "New", "Unchanged"]));
-    browser.eval(r#"document.querySelector('button[data-group="theme"]').click()"#);
-    browser.wait_for(&format!(r#"{groups}[0] === "light""#));
+    // Each screen with its variants, in the tool's order; what has nothing to look at (the flaky
+    // menu) folded apart.
+    let screens = "[...document.querySelectorAll('[data-sidebar] [data-screen]')].filter(s => !s.closest('[hidden]')).map(s => s.dataset.screen)";
     assert_eq!(
-        browser.eval(groups),
-        json!(["light", "dark", "Other", "Unchanged"])
-    );
-    browser.eval(r#"document.querySelector('button[data-group="screen"]').click()"#);
-    browser.wait_for(&format!(r#"{groups}[0] === "card""#));
-    assert_eq!(
-        browser.eval(groups),
-        json!(["card", "checkout", "menu", "settings", "Unchanged"])
+        browser.eval(screens),
+        json!(["screens/card", "screens/settings", "screens/checkout"]),
+        "the screens to look at"
     );
 }
 
@@ -2318,8 +2706,10 @@ fn proven(job: &Job, look: &Value, files: &[(&str, Vec<u8>)], extra: &Value) -> 
     run.id
 }
 
-/// The work's review as its page gets it.
+/// The work's review as its page gets it, once its room observed what a run's opening or a
+/// webhook made due.
 fn review_of(pull: u64) -> Value {
+    observed_pull(pull);
     live(&format!("/owner/review/pull/{pull}"), &[]).json()["review"].clone()
 }
 
@@ -2389,8 +2779,10 @@ fn weakened_and_accepted(accept: &Value) -> Value {
     json!({ "weakened": weakenings(), "accepted": accept })
 }
 
-/// Sends a GitHub webhook of `event`, signed with the app's webhook secret.
+/// Sends a GitHub webhook of `event`, signed with the app's webhook secret, once GitHub's state
+/// moved as it says, as GitHub changes its state before it tells of the change.
 fn webhook(event: &str, payload: &Value) -> Answer {
+    world().github.saw(event, payload);
     let body = payload.to_string().into_bytes();
     let signature = github::signature(WEBHOOK_SECRET, &body);
     let headers = [
@@ -2398,7 +2790,68 @@ fn webhook(event: &str, payload: &Value) -> Answer {
         ("X-Hub-Signature-256", signature.as_str()),
         ("Content-Type", "application/json"),
     ];
-    request("POST", "/api/github/webhook", &headers, Some(body))
+    let answer = request("POST", "/api/github/webhook", &headers, Some(body));
+    if answer.status == 202 {
+        observed(payload);
+    }
+    answer
+}
+
+/// Waits until the work of the branch a webhook named was observed after it: the webhook only
+/// made it due now, and its room asks GitHub, then sets when it is due next.
+fn observed(payload: &Value) {
+    let repo = payload["repository"]["full_name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase();
+    let branch = [
+        &payload["pull_request"]["head"]["ref"],
+        &payload["workflow_run"]["head_branch"],
+        &payload["workflow_job"]["head_branch"],
+        &payload["ref"],
+    ]
+    .into_iter()
+    .find_map(Value::as_str)
+    .unwrap_or_default()
+    .to_owned();
+    observed_work(&repo, &branch);
+}
+
+/// Waits until the work of branch `branch` of `repo` (lowercased) was observed since it was last
+/// made due, if there is such a work.
+fn observed_work(repo: &str, branch: &str) {
+    let branch = branch.replace('\'', "''");
+    observed_where(&format!("repo = '{repo}' AND branch = '{branch}'"));
+}
+
+/// Waits until the room of pull request `pull` of `owner/review` observed it.
+fn observed_pull(pull: u64) {
+    observed_where(&format!("repo = 'owner/review' AND pull = {pull}"));
+}
+
+/// Makes the works `which` names due long ago, as if their rooms' alarms never ran, so the
+/// schedule wakes their rooms. It counts as a hint (`works.hinted`), as everything that makes a
+/// work due does: a room observing one of them meanwhile then keeps this due time instead of
+/// storing its own over it, and observes it again.
+fn overdue_where(which: &str) {
+    world().worker.sql(&format!(
+        "UPDATE works SET due = 1, hinted = hinted + 1 WHERE {which}"
+    ));
+}
+
+/// Waits until no work `which` names is due: its room observed it and set when it looks again.
+fn observed_where(which: &str) {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let due = world().worker.query(&format!(
+            "SELECT due FROM works WHERE {which} AND due IS NOT NULL AND due <= unixepoch() + 1"
+        ));
+        if due.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < until, "{which} is never observed: {due:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// The `pull_request` webhook of `action` for pull request `number` of `owner/review` at `head`.
@@ -2897,13 +3350,14 @@ fn accept_needs_an_admin_and_runs_the_failed_proof_job_again() {
         (11063, "lint", "runner-lint", "failure"),
         (11064, "proof (windows)", "runner-windows", "failure"),
     ];
-    for (id, name, runner, conclusion) in jobs {
-        github.job_ended("owner/review", 1106, id, name, runner, conclusion);
-    }
     let (look, files) = one_still(b"accept before", b"accept before");
     let mut look = look;
     look["items"][0]["change"] = json!("same");
     let run = proven(&job, &look, &files, &weakened());
+    // Each job ends once the run inside it said done.
+    for (id, name, runner, conclusion) in jobs {
+        github.job_ended("owner/review", 1106, id, name, runner, conclusion);
+    }
     let review = review_of(106);
     assert_eq!(review["state"], "failed", "the job holds it: {review:#}");
     assert_eq!(review["weakened"][0]["check"], "tests", "{review:#}");
@@ -2931,7 +3385,9 @@ fn accept_needs_an_admin_and_runs_the_failed_proof_job_again() {
         "the host holds its own accept: {review:#}"
     );
 
-    // The job runs again: it asks, gets the accept, and its proof passes.
+    // The job runs again, in the workflow run's next attempt: it asks, gets the accept, and its
+    // proof passes.
+    let job = job.again();
     let rerun = job.open(&["screens"]);
     let answer = job.weakenings(&rerun.id, &weakenings());
     assert_eq!(answer.status, 200, "{}", answer.text());
@@ -2966,6 +3422,11 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
         .on("runner-linux")
         .leg("linux", &["linux"]);
     let github = &world().github;
+    let (look, files) = one_still(b"split before", b"split before");
+    let mut look = look;
+    look["items"][0]["change"] = json!("same");
+    let run = proven(&job, &look, &files, &weakened());
+    // The leg's job ends once its run said done, and the gate's job fails after it.
     github.job_ended(
         "owner/review",
         1147,
@@ -2982,10 +3443,6 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
         "runner-gate",
         "failure",
     );
-    let (look, files) = one_still(b"split before", b"split before");
-    let mut look = look;
-    look["items"][0]["change"] = json!("same");
-    let run = proven(&job, &look, &files, &weakened());
     let review = review_of(147);
     assert_eq!(review["state"], "failed", "{review:#}");
     let admin = sign_in("admin-code", "/");
@@ -3011,9 +3468,6 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
 fn a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted() {
     let head = commit("a114");
     let job = Job::pull("owner/review", 114, "review/asks").at(&head, 1114);
-    world()
-        .github
-        .job_ended("owner/review", 1114, 11141, "proof", RUNNER, "failure");
     let first = job.open(&["tests"]);
     let answer = job.weakenings(&first.id, &weakenings());
     assert_eq!(answer.status, 200, "{}", answer.text());
@@ -3025,10 +3479,14 @@ fn a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted() {
         &[],
         &weakened(),
     );
+    world()
+        .github
+        .job_ended("owner/review", 1114, 11141, "proof", RUNNER, "failure");
     let admin = sign_in("admin-code", "/");
     let answer = say(&first.id, "accept", Some(&admin), &[], &json!({}));
     assert_eq!(answer.status, 201, "{}", answer.text());
 
+    let job = job.again();
     let again = job.open(&["tests"]);
     let answer = job.weakenings(&again.id, &weakenings());
     assert_eq!(
@@ -3138,9 +3596,6 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
 
     // Done, with a changed picture and a weakening: the proof fails on the weakening, and its
     // summary says it waits for an admin's accept besides the picture.
-    world()
-        .github
-        .job_ended("owner/review", 1107, 11071, "proof", RUNNER, "failure");
     let (look, files) = one_still(b"flow before", b"flow after");
     let listed: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
     job.finished_with_look(&run.id, &entry("screens", "passed"), &listed, &look);
@@ -3155,6 +3610,10 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
         &weakened(),
     );
     assert_eq!(answer.status, 200, "{}", answer.text());
+    // The job fails once its run said done.
+    world()
+        .github
+        .job_ended("owner/review", 1107, 11071, "proof", RUNNER, "failure");
     published(107);
     let check = check_run(&first);
     assert_eq!(check.state(), "failure", "{:?}", check.writes);
@@ -3190,6 +3649,8 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
             .map(|r| r.0),
         Some(11071)
     );
+    // GitHub runs the job again as the workflow run's next attempt.
+    let job = job.again();
     let rerun = job.open(&["screens"]);
     published(107);
     assert_eq!(check_run(&first).state(), "in_progress");
@@ -3749,96 +4210,6 @@ fn an_attempt_that_waited_for_approval_holds_nothing() {
     assert_eq!(review.get("state"), Some(&json!("approved")), "{review:#}");
 }
 
-/// Takes attempt `attempt` of workflow run `run` of `owner/review` as last heard of long ago,
-/// before every other attempt, so the schedule asks about it first.
-fn unheard(run: u64, attempt: u32) {
-    world().worker.sql(&format!(
-        "UPDATE attempts SET heard = 1 WHERE repo = 'owner/review' \
-         AND workflow_run = {run} AND run_attempt = {attempt}"
-    ));
-}
-
-/// An attempt whose `completed` webhook never came holds its head's review only until the
-/// schedule asks GitHub: once the host has not heard of it for ten minutes, it asks where it
-/// stands and keeps what GitHub says. An attempt GitHub says waits for approval has not ended,
-/// so the head still waits for CI, and it is not asked about again: a person moves it.
-fn an_attempt_whose_end_was_never_heard_is_asked_about() {
-    review_proven();
-    let github = &world().github;
-    let branch = "review/unheard";
-    let head = commit("a160");
-    webhook("pull_request", &pull_request("opened", 160, branch, &head));
-    let job = Job::pull("owner/review", 160, branch).at(&head, 1160);
-    for (job, leg) in [
-        (job.on("runner-linux"), "linux"),
-        (job.on("runner-macos"), "macos"),
-    ] {
-        let job = job.leg(leg, &["linux", "macos"]);
-        let run = job.open(&["tests"]);
-        let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
-        assert_eq!(answer.status, 200, "{}", answer.text());
-    }
-    // The attempt's `completed` delivery is lost.
-    send_run(&workflow_run("in_progress", 1160, 1, branch, &head));
-    let review = published(160);
-    assert_eq!(review["state"], "running", "{review:#}");
-
-    // An attempt just heard of is not asked about.
-    let asked = "/repos/owner/review/actions/runs/1160/attempts/1";
-    let sweep = Sweep::hold();
-    sweep.run();
-    assert_eq!(github.asked("GET", asked), 0, "heard of just now");
-
-    // Quiet for ten minutes, and GitHub says it still runs: nothing changes.
-    github.attempt(("owner/review", 1160, 1), "in_progress", None);
-    unheard(1160, 1);
-    sweep.run();
-    assert_eq!(github.asked("GET", asked), 1, "asked once quiet");
-    assert_eq!(
-        review_of(160)["state"],
-        "running",
-        "GitHub says it still runs"
-    );
-    sweep.run();
-    assert_eq!(github.asked("GET", asked), 1, "heard of again when asked");
-
-    // GitHub says it completed: the review is derived again.
-    github.attempt(("owner/review", 1160, 1), "completed", Some("success"));
-    unheard(1160, 1);
-    sweep.run();
-    let review = published(160);
-    assert_eq!(review["state"], "approved", "{review:#}");
-
-    // An attempt GitHub says waits for approval keeps its head waiting for CI.
-    let waiting = commit("a161");
-    webhook(
-        "pull_request",
-        &pull_request("opened", 161, "review/unheard-approval", &waiting),
-    );
-    send_run(&workflow_run(
-        "requested",
-        1161,
-        1,
-        "review/unheard-approval",
-        &waiting,
-    ));
-    github.attempt(
-        ("owner/review", 1161, 1),
-        "completed",
-        Some("action_required"),
-    );
-    unheard(1161, 1);
-    sweep.run();
-    let waits = "/repos/owner/review/actions/runs/1161/attempts/1";
-    assert_eq!(github.asked("GET", waits), 1, "asked once quiet");
-    let review = published(161);
-    assert_eq!(review["state"], "ci", "{review:#}");
-    // A person moves it, not GitHub: it is not asked about again.
-    unheard(1161, 1);
-    sweep.run();
-    assert_eq!(github.asked("GET", waits), 1, "waits for a person");
-}
-
 /// A head no run of reached the host waits for CI until a run of the repository's proof
 /// workflow ends for it: the host knows that workflow from the runs that came from it, so for
 /// a repository's first proof the review keeps waiting.
@@ -4176,6 +4547,14 @@ fn a_partial_rerun_replaces_only_the_legs_it_ran() {
         .on("runner-linux");
     let macos = linux.on("runner-macos");
     let github = &world().github;
+    linux.picked_up("proof (linux)");
+    macos.picked_up("proof (macos-latest)");
+    let (linux_look, linux_files) = one_still(b"rerun before", b"rerun after on linux");
+    let (macos_look, macos_files) = one_still(b"rerun before", b"rerun after on macos");
+    let linux_run = proven(&linux, &linux_look, &linux_files, &weakened());
+    let linux_key = keys(&review_of(135)).remove(0);
+    proven(&macos, &macos_look, &macos_files, &weakened());
+    // Each leg's job fails once its run said done: the proof weakens what it requires.
     github.job_ended(
         "owner/review",
         1135,
@@ -4192,13 +4571,6 @@ fn a_partial_rerun_replaces_only_the_legs_it_ran() {
         "runner-macos",
         "failure",
     );
-    linux.picked_up("proof (linux)");
-    macos.picked_up("proof (macos-latest)");
-    let (linux_look, linux_files) = one_still(b"rerun before", b"rerun after on linux");
-    let (macos_look, macos_files) = one_still(b"rerun before", b"rerun after on macos");
-    let linux_run = proven(&linux, &linux_look, &linux_files, &weakened());
-    let linux_key = keys(&review_of(135)).remove(0);
-    proven(&macos, &macos_look, &macos_files, &weakened());
     let first = keys(&review_of(135));
     assert_eq!(first.len(), 2, "{first:?}");
     let macos_key = first.iter().find(|k| **k != linux_key).unwrap().clone();
@@ -4380,24 +4752,32 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
     // A page of the host's origin, which opens the work's live connection once a run made it.
     browser.open(&format!("{}/", world().worker.url));
     browser.wait_for("document.readyState === 'complete'");
+    // A write that waited for GitHub would answer only once the host gave up on a hanging
+    // write it made after the call came: no such write may end between the call and its answer.
+    // How long the call took says nothing, as a busy machine makes any call slow. A failing
+    // GitHub answers at once, so only a hanging one could hold a call.
+    let unwaited = |what: &str, sent: Instant, stall: github::Stall| {
+        let answered = Instant::now();
+        let waited: Vec<_> = github
+            .given_up("owner/stalled")
+            .into_iter()
+            .filter(|(came, gone)| *came >= sent && *gone <= answered)
+            .collect();
+        assert!(
+            waited.is_empty(),
+            "{what} answered only after the host gave up on GitHub ({stall:?}): {waited:?}"
+        );
+    };
     for stall in [github::Stall::Hang, github::Stall::Fail] {
         github.stall("owner/stalled", Some(stall));
-        let quick = |what: &str, answer: Answer, at: Instant| {
+        let quick = |what: &str, answer: Answer, sent: Instant| {
             assert_eq!(answer.status, 200, "{what}: {}", answer.text());
-            assert!(
-                at.elapsed() < Duration::from_secs(5),
-                "{what} waited {:?} for GitHub ({stall:?})",
-                at.elapsed()
-            );
+            unwaited(what, sent, stall);
         };
-        let at = Instant::now();
+        let sent = Instant::now();
         let answer = job.open_answer(&job.opening(&["tests"]));
         assert_eq!(answer.status, 201, "{}", answer.text());
-        assert!(
-            at.elapsed() < Duration::from_secs(5),
-            "open waited {:?} for GitHub ({stall:?})",
-            at.elapsed()
-        );
+        unwaited("open", sent, stall);
         let run = answer.json()["run"].as_str().unwrap().to_owned();
         browser.eval(
             "new Promise((done) => { window.seen = []; window.socket = new WebSocket(\
@@ -4406,10 +4786,14 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
              window.socket.onopen = () => done(true); })",
         );
         browser.wait_for("window.seen.length === 1");
-        let at = Instant::now();
-        quick("started", job.started(&run, "tests"), at);
-        let at = Instant::now();
-        quick("done", job.done(&run, &[entry("tests", "passed")], &[]), at);
+        let sent = Instant::now();
+        quick("started", job.started(&run, "tests"), sent);
+        let sent = Instant::now();
+        quick(
+            "done",
+            job.done(&run, &[entry("tests", "passed")], &[]),
+            sent,
+        );
         browser.wait_for("window.seen.some((m) => m.kind === 'event' && m.change.kind === 'done')");
         assert_eq!(
             browser.eval("window.socket.readyState"),
@@ -4417,27 +4801,56 @@ fn github_hanging_or_failing_never_fails_a_write_nor_drops_a_page() {
             "the page stays open ({stall:?})"
         );
         browser.eval("window.socket.close()");
+        if matches!(stall, github::Stall::Hang) {
+            // The host gives up on a hanging write, which the fake sees: what the check above
+            // looks for does happen.
+            eventually_within(Duration::from_secs(60), || {
+                let given_up = github.given_up("owner/stalled");
+                (!given_up.is_empty()).then_some(()).ok_or(format!(
+                    "no hanging write given up of {}",
+                    github.stalled("owner/stalled")
+                ))
+            });
+        }
     }
 
-    // Once GitHub writes again, the next write publishes the newest review.
+    // A publish GitHub failed stays owed: the host asks again while it keeps failing. Three
+    // more failed writes than at the last write: the publish that write asked for, one the
+    // hanging round may still have been making, and at least one more.
+    let failed = github.stalled("owner/stalled");
+    eventually_within(Duration::from_secs(60), || {
+        let now = github.stalled("owner/stalled");
+        (now >= failed + 3)
+            .then_some(())
+            .ok_or(format!("{now} failed writes, {failed} at the last write"))
+    });
+    // Once GitHub writes again, the review it was owed reaches it with no other write: the
+    // check run, and the comment the run's first word asked for.
     github.stall("owner/stalled", None);
-    let again = job.again().on("runner-again");
-    let run = again.open(&["tests"]);
-    let answer = again.done(&run.id, &[entry("tests", "passed")], &[]);
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    eventually(|| {
+    eventually_within(Duration::from_secs(60), || {
         let runs = github.check_runs("owner/stalled", &head);
         let state = runs.last().map(github::CheckRun::state);
         (state.as_deref() == Some("success"))
             .then_some(())
             .ok_or(format!("{runs:?}"))
     });
+    eventually(|| {
+        let comments = github.comments("owner/stalled", 139);
+        (comments.len() == 1)
+            .then_some(())
+            .ok_or(format!("{comments:?}"))
+    });
 }
 
 /// What `what` gives once it gives it, asked again for up to 20 seconds: GitHub hears of a
 /// review just after the write that moved it.
 fn eventually<T>(what: impl Fn() -> Result<T, String>) -> T {
-    let until = Instant::now() + Duration::from_secs(20);
+    eventually_within(Duration::from_secs(20), what)
+}
+
+/// What `what` gives once it gives it, asked again for up to `wait`.
+fn eventually_within<T>(wait: Duration, what: impl Fn() -> Result<T, String>) -> T {
+    let until = Instant::now() + wait;
     loop {
         match what() {
             Ok(value) => return value,
@@ -4524,6 +4937,8 @@ fn a_queued_job_shows_as_waiting_for_a_runner() {
     job.done(&run.id, &[entry("tests", "passed")], &[]);
     let head = commit("b111");
     let page = "/owner/review/pull/111";
+    // GitHub starts the workflow run before it queues its jobs.
+    send_run(&workflow_run("queued", 2111, 1, "review/queued", &head));
     webhook(
         "workflow_job",
         &workflow_job("queued", 2111, "proof", None, "review/queued", &head),
@@ -4593,7 +5008,7 @@ fn verdict_shows(state: &str) -> String {
 
 fn a_verdict_given_in_one_tab_shows_in_another() {
     review_with_pictures(112, "review/tabs", &json!({}));
-    let url = format!("{}/owner/review/pull/112", world().worker.url);
+    let url = format!("{}/owner/review/pull/112#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     let first = browser.open(&url);
@@ -4628,7 +5043,7 @@ fn a_verdict_given_in_one_tab_shows_in_another() {
 
 fn the_page_says_what_each_person_can_do() {
     review_with_pictures(113, "review/roles", &weakened());
-    let url = format!("{}/owner/review/pull/113", world().worker.url);
+    let url = format!("{}/owner/review/pull/113#review", world().worker.url);
     let app = world().worker.url.clone();
     // Signed out: a way to sign in.
     let mut browser = browser::Browser::start();
@@ -4648,13 +5063,13 @@ fn the_page_says_what_each_person_can_do() {
         reader.eval("document.querySelector('[data-said] [data-cannot]').textContent.includes('write access')"),
         json!(true)
     );
-    reader.wait_for(r#"!!document.querySelector('[data-weakenings] [data-cannot]')"#);
+    reader.wait_for("!!document.querySelector('[data-now] [data-cannot]')");
     // A writer gives verdicts but cannot accept.
     let mut writer = browser::Browser::start();
     writer.sign_in(&app, &sign_in("writer-code", "/"));
     writer.open(&url);
     writer.wait_for(r#"!!document.querySelector('button[data-say="looks_right"]')"#);
-    writer.wait_for(r#"!!document.querySelector('[data-weakenings] [data-cannot]')"#);
+    writer.wait_for("!!document.querySelector('[data-now] [data-cannot]')");
     assert_eq!(
         writer.eval("!!document.querySelector('button[data-accept]')"),
         json!(false)
@@ -4663,7 +5078,7 @@ fn the_page_says_what_each_person_can_do() {
     let mut admin = browser::Browser::start();
     admin.sign_in(&app, &sign_in("admin-code", "/"));
     admin.open(&url);
-    admin.wait_for(r#"!!document.querySelector('[data-weakenings] button[data-accept]')"#);
+    admin.wait_for("!!document.querySelector('[data-now] button[data-accept]')");
     assert_eq!(
         admin.eval("document.querySelector('[data-weakenings]').textContent.includes('runs another command')"),
         json!(true)
@@ -4710,7 +5125,7 @@ fn fits(code: &str, card: &str) -> String {
         "(() => {{
             const code = document.querySelector('{code}').getBoundingClientRect();
             const card = document.querySelector('{card}').getBoundingClientRect();
-            const runs = document.querySelector('aside.runs').getBoundingClientRect();
+            const runs = document.querySelector('aside.wk-side').getBoundingClientRect();
             const page = document.documentElement;
             const beside = runs.top < card.bottom && runs.left > card.left;
             return JSON.stringify({{
@@ -4779,17 +5194,20 @@ fn a_long_line_scrolls_inside_its_box() {
     }
     let mut browser = browser::Browser::start();
     browser.open(&format!(
-        "{}/owner/repo/work/feat/long-text",
+        "{}/owner/repo/work/feat/long-text#review",
         world().worker.url
     ));
     browser.wait_for("!!document.querySelector('[data-stage] [data-diff]')");
+    // The review fills the window, so the text keeps within the stage and nothing scrolls sideways.
+    let kept = "(() => {
+        const code = document.querySelector('[data-stage] [data-diff]').getBoundingClientRect();
+        const stage = document.querySelector('[data-stage]').getBoundingClientRect();
+        const page = document.documentElement;
+        return code.right <= stage.right + 0.5 && page.scrollWidth <= page.clientWidth;
+    })()";
     for (width, height, mobile) in [(1280, 900, false), (390, 844, true)] {
         browser.view(width, height, mobile, false);
-        assert_eq!(
-            browser.eval(&fits("[data-stage] [data-diff]", "[data-pictures]")),
-            fitted(),
-            "the text at {width} wide"
-        );
+        assert_eq!(browser.eval(kept), json!(true), "the text at {width} wide");
     }
 }
 
@@ -4862,7 +5280,7 @@ fn pictures() {
 
     // Review: what waits for an admin, before and after their verdict, then a reader's view.
     review_with_pictures(190, "review/shots", &weakened());
-    let url = format!("{}/owner/review/pull/190", world().worker.url);
+    let url = format!("{}/owner/review/pull/190#review", world().worker.url);
     let mut admin = browser::Browser::start();
     admin.sign_in(&world().worker.url, &sign_in("admin-code", "/"));
     admin.open(&url);
@@ -4896,7 +5314,7 @@ fn pictures() {
     reader.sign_in(&world().worker.url, &sign_in("reader-code", "/"));
     reader.open(&url);
     reader.view(1280, 900, false, false);
-    reader.wait_for(r#"!!document.querySelector('[data-weakenings] [data-cannot]')"#);
+    reader.wait_for("!!document.querySelector('[data-now] [data-cannot]')");
     reader.wait_for(&loaded("img", "after"));
     shoot(&mut reader, "review-light-reader");
 
@@ -5176,6 +5594,12 @@ impl Job {
     }
 
     fn open_answer(&self, body: &Value) -> Answer {
+        // CI proves the head its pull request is at on GitHub.
+        if let (None, Some(number)) = (&self.cli, self.pull) {
+            world()
+                .github
+                .proving(self.repository, number, &self.branch, &self.head);
+        }
         api(
             "POST",
             "/api/v2/runs",

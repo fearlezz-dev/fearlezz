@@ -217,9 +217,22 @@ fn a_host_that_fails_never_fails_the_run_and_is_given_up_at_once() {
             .iter()
             .position(|c| c.split(' ').nth(1) == Some(broken))
             .unwrap();
+        // A check the host failed to take sends no more checks, but done still closes the run.
+        let after: Vec<&String> = calls[at + 1..]
+            .iter()
+            .filter(|c| !c.contains("/mark/") && !c.starts_with("PUT /api/v2/blobs/"))
+            .collect();
+        let closes = broken == "/api/v2/runs/r1/checks";
         assert!(
-            calls[at + 1..].iter().all(|c| c.contains("/mark/")),
-            "{broken}: after a failure nothing more is sent: {calls:#?}"
+            after
+                .iter()
+                .all(|c| closes && c.as_str() == "POST /api/v2/runs/r1/done"),
+            "{broken}: after a failure only done is sent: {calls:#?}"
+        );
+        assert_eq!(
+            !after.is_empty(),
+            closes,
+            "{broken}: done closes the run after a check failed: {calls:#?}"
         );
         assert!(out.last_line().starts_with("next:"), "{}", out.stdout);
     }

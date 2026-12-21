@@ -193,6 +193,20 @@ fn login_keeps_a_token_only_the_user_can_read_and_logout_removes_it() {
 }
 
 #[test]
+fn login_keeps_asking_while_the_host_cannot_say() {
+    let host = FakeHost::start();
+    host.state.lock().unwrap().unsure_polls = 2;
+    let repo = repo(&host.url);
+    let config = tempfile::tempdir().unwrap();
+    let out = fz(&repo, config.path(), &["setup", "login"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("signed in as writer"), "{}", out.stdout);
+    assert_eq!(host.state.lock().unwrap().polls, 4);
+    let file = config.path().join("fearlezz/logins.json");
+    assert!(std::fs::read_to_string(&file).unwrap().contains(HOST_TOKEN));
+}
+
+#[test]
 fn login_says_whether_the_app_is_installed_on_the_repository() {
     let host = FakeHost::start();
     let repo = repo(&host.url);
@@ -372,6 +386,34 @@ fn notes_saves_each_notes_pictures_with_its_region_drawn() {
             pixel(&frame, 129, 30)
         );
     }
+}
+
+#[test]
+fn a_note_on_a_change_counts_on_each_of_its_pictures_and_says_how_many_it_covers() {
+    let host = FakeHost::start();
+    let mut said = feedback(&host);
+    said["notes"][0]["note"]["also"] = json!(["menu.png"]);
+    host.state.lock().unwrap().feedback = Some(said);
+    let made = tempfile::tempdir().unwrap();
+    pictures(&host, made.path());
+    let repo = repo(&host.url);
+    let config = signed_in(&host.url);
+    let out = fz(&repo, config.path(), &[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let menu = out
+        .lines()
+        .into_iter()
+        .find(|l| l.contains("menu.png"))
+        .unwrap_or_default();
+    assert!(menu.contains("1 open note"), "{}", out.stdout);
+    let out = fz(&repo, config.path(), &["--notes"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("card.png and 1 more showing the same change"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[test]

@@ -20,6 +20,8 @@ use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 
 #[cfg(target_os = "macos")]
+mod capture;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as sys;
@@ -216,19 +218,38 @@ impl System {
     }
 }
 
+/// How this machine's screen films a window: through a helper process on macOS
+/// ([`capture`]), so this process never holds a ScreenCaptureKit connection of its own.
+#[cfg(target_os = "macos")]
+type SystemFilm = capture::Film;
+#[cfg(not(target_os = "macos"))]
+type SystemFilm = sys::Film;
+
 impl Screen for System {
-    type Film = sys::Film;
+    type Film = SystemFilm;
 
     fn windows(&mut self) -> Result<Vec<WindowInfo>> {
         self.listed = sys::windows(&mut self.apps)?;
         Ok(self.listed.clone())
     }
 
+    #[cfg(target_os = "macos")]
+    fn still(&mut self, window: u32, path: &Path, frame: &Frame) -> Result<(usize, usize)> {
+        capture::still(window, path, frame)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn film(&mut self, window: u32, path: &Path, frame: &Frame) -> Result<SystemFilm> {
+        capture::film(window, path, frame)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn still(&mut self, window: u32, path: &Path, frame: &Frame) -> Result<(usize, usize)> {
         sys::still(&sys::capturable(window)?, path, frame)
     }
 
-    fn film(&mut self, window: u32, path: &Path, frame: &Frame) -> Result<sys::Film> {
+    #[cfg(not(target_os = "macos"))]
+    fn film(&mut self, window: u32, path: &Path, frame: &Frame) -> Result<SystemFilm> {
         sys::start_film(&sys::capturable(window)?, path, frame)
     }
 
@@ -689,6 +710,25 @@ pub(crate) fn still_of(name: &str, dir: &Path, crop_top: f64) -> Result<Still> {
         size,
         took: clock.elapsed(),
     })
+}
+
+/// `fearlezz setup capture`: one still or film for the `fearlezz` that started this copy of
+/// it ([`capture`]). Prints what failed on stderr and says whether it succeeded.
+pub(crate) fn serve_capture(film: bool, window: u32, path: &Path, crop_top: f64) -> bool {
+    #[cfg(target_os = "macos")]
+    let done = capture::serve(film, window, path, crop_top);
+    #[cfg(not(target_os = "macos"))]
+    let done: Result<()> = {
+        let _ = (film, window, path, crop_top);
+        Err(anyhow::anyhow!("recording a window needs macOS"))
+    };
+    match done {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("{e:#}");
+            false
+        }
+    }
 }
 
 /// Removes all but the `keep` most recently written PNGs in `dir`.

@@ -369,9 +369,19 @@ pub(crate) fn a_deleted_branch_closes_its_work() {
     );
 }
 
-/// The host's schedule asks GitHub whether each open work's branch is still there, so a branch
-/// deleted while no webhook said so (before the app heard deletes) closes its work too. A work
-/// only a local run made is never asked about: its branch may never have been pushed.
+/// Has the schedule find the works `which` names overdue and waits until their rooms observed
+/// each again, so each read what GitHub says now.
+fn swept(sweep: &Sweep, which: &str) {
+    overdue_where(which);
+    let answer = sweep.run();
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    observed_where(which);
+}
+
+/// Each open work is observed on its own cadence, which asks GitHub whether its branch is still
+/// there, so a branch deleted while no webhook said so (before the app heard deletes) closes its
+/// work too. A work only a local run made is never asked about: its branch may never have been
+/// pushed.
 pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
     Job::push("owner/listing", "list/swept").open(&["tests"]);
     Job::push("owner/listing", "list/kept").open(&["tests"]);
@@ -385,15 +395,18 @@ pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
     };
     let reader = sign_in("reader-code", "/");
     let sweep = Sweep::hold();
-    let all = eventually(|| {
-        let answer = sweep.run();
-        assert_eq!(answer.status, 200, "{}", answer.text());
-        let all = listing(&reader);
-        let swept = listed(&all, "/owner/listing/work/list/swept")["work"]["closed"] == true;
-        (swept && asked("list/kept") > 0)
-            .then_some(all.clone())
-            .ok_or(format!("{all:#}"))
-    });
+    swept(
+        &sweep,
+        "repo = 'owner/listing' AND branch IN ('list/swept', 'list/kept', 'list/unpushed')",
+    );
+    let all = listing(&reader);
+    let gone = listed(&all, "/owner/listing/work/list/swept");
+    assert_eq!(gone["work"]["closed"], true, "{all:#}");
+    assert_ne!(
+        asked("list/kept"),
+        0,
+        "an open work's branch is asked about"
+    );
     for open in ["list/kept", "list/unpushed"] {
         let work = listed(&all, &format!("/owner/listing/work/{open}"));
         assert!(work["work"].get("closed").is_none(), "{open}: {all:#}");
@@ -406,9 +419,9 @@ pub(crate) fn the_schedule_closes_a_work_whose_branch_is_gone() {
 }
 
 /// A pull request merged or closed while no `closed` webhook reached the host (a delivery
-/// lost) leaves its branch on GitHub, so no look at the branch closes its work. The schedule
-/// asks GitHub whether the pull request is still open instead, and closes the work of one that
-/// is not.
+/// lost) leaves its branch on GitHub, so no look at the branch closes its work. Observing the
+/// work asks GitHub whether the pull request is still open instead, and closes the work of one
+/// that is not.
 pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
     Job::pull("owner/listing", 406, "list/merged-unheard")
         .at(&commit("l406"), 406)
@@ -424,17 +437,83 @@ pub(crate) fn the_schedule_closes_a_work_whose_pull_request_closed_unheard() {
     };
     let reader = sign_in("reader-code", "/");
     let sweep = Sweep::hold();
-    let all = eventually(|| {
-        let answer = sweep.run();
-        assert_eq!(answer.status, 200, "{}", answer.text());
-        let all = listing(&reader);
-        let merged = listed(&all, "/owner/listing/pull/406")["work"]["closed"] == true;
-        (merged && asked(407) > 0)
-            .then_some(all.clone())
-            .ok_or(format!("{all:#}"))
-    });
+    swept(&sweep, "repo = 'owner/listing' AND pull IN (406, 407)");
+    let all = listing(&reader);
+    let merged = listed(&all, "/owner/listing/pull/406");
+    assert_eq!(merged["work"]["closed"], true, "{all:#}");
+    assert_ne!(asked(407), 0, "an open pull request is asked about");
     let open = listed(&all, "/owner/listing/pull/407");
     assert!(open["work"].get("closed").is_none(), "{all:#}");
     let page = live("/owner/listing/pull/406", &[("Cookie", &reader)]);
     assert_eq!(page.json()["work"]["closed"], true, "{}", page.text());
+}
+
+/// A listed work stands where the stored review of its head says, as its own page does: a push
+/// no CI has opened a run of yet waits for CI, though the newest run, of the head before, passed.
+pub(crate) fn a_listed_work_stands_where_its_review_says() {
+    let head = commit("l409");
+    let answer = webhook(
+        "pull_request",
+        &listing_pull("opened", 409, "list/standing", &head),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let job = Job::pull("owner/listing", 409, "list/standing").at(&head, 409);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let reader = sign_in("reader-code", "/");
+    eventually(|| {
+        let all = listing(&reader);
+        let pull = listed(&all, "/owner/listing/pull/409").clone();
+        (pull["standing"] == "passed")
+            .then_some(())
+            .ok_or(format!("{pull:#}"))
+    });
+
+    let next = commit("m409");
+    let answer = webhook(
+        "pull_request",
+        &listing_pull("synchronize", 409, "list/standing", &next),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    // The webhook's work ends after its answer.
+    let pull = eventually(|| {
+        let all = listing(&reader);
+        let pull = listed(&all, "/owner/listing/pull/409").clone();
+        (pull["word"] == "waits for CI")
+            .then_some(pull.clone())
+            .ok_or(format!("{pull:#}"))
+    });
+    assert_eq!(pull["standing"], "running", "{pull:#}");
+    assert_eq!(pull["latest"]["state"], "done", "{pull:#}");
+    assert_eq!(pull["latest"]["head"], head.as_str(), "{pull:#}");
+}
+
+/// The repository page holds its listing inline, so it draws without asking the host again; a
+/// pull request's title is anyone's words, so nothing in it ends the block or opens a tag.
+pub(crate) fn the_repository_page_draws_with_its_listing_inline() {
+    let head = commit("l408");
+    Job::pull("owner/listing", 408, "list/inline")
+        .at(&head, 408)
+        .open(&["tests"]);
+    let mut reopened = listing_pull("reopened", 408, "list/inline", &head);
+    reopened["pull_request"]["title"] = json!("</script><b id=x>&");
+    let answer = webhook("pull_request", &reopened);
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let reader = sign_in("reader-code", "/");
+    // The webhook's work ends after its answer.
+    let page = eventually(|| {
+        let page = navigate("/owner/listing", &[("Cookie", &reader)]);
+        let text = page.text();
+        text.contains("id=x").then_some(text.clone()).ok_or(text)
+    });
+    assert!(
+        page.contains(r#"<script type="application/json" id="data">{"kind":"snapshot""#),
+        "{page}"
+    );
+    assert!(!page.contains("<b id=x>"), "{page}");
+    assert!(
+        page.contains(r"\u003c/script\u003e\u003cb id=x\u003e\u0026"),
+        "{page}"
+    );
 }

@@ -106,6 +106,18 @@ pub(crate) fn execute(
         findings = verdict.counted;
         findings_elsewhere = verdict.elsewhere;
     }
+    // Only this run knows its pictures' names, so it finds those that do not fit its pattern.
+    if let Some(names) = &check.pictures.names {
+        let misfits = names.misfits(&check.id, &proofs);
+        if misfits
+            .iter()
+            .any(|f| f.level == crate::findings::Level::Gate)
+        {
+            passed = false;
+        }
+        findings.extend(misfits);
+        findings.sort_by(|a, b| (b.level, &a.file, a.line).cmp(&(a.level, &b.file, b.line)));
+    }
     let measured = cover(
         check,
         &listed,

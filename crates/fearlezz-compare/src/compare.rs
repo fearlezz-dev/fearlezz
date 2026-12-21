@@ -109,6 +109,8 @@ where
         pairs: Vec::new(),
         marks_changed: false,
         timeline: Vec::new(),
+        tint: None,
+        parts: Vec::new(),
     };
     let clock = Clock::of(before, after);
     out.marks_changed = clock.is_none();
@@ -175,6 +177,11 @@ where
     } else {
         Verdict::Same
     };
+    // A changed still is keyed for grouping by the change it shows.
+    if still && out.verdict == Verdict::Changed {
+        let (before, after) = (windows.0.image(0)?, windows.1.image(0)?);
+        (out.tint, out.parts) = crate::parts::parts(before, after);
+    }
     Ok(out)
 }
 

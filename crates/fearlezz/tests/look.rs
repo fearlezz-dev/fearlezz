@@ -721,6 +721,50 @@ fn a_change_that_removes_every_picture_shows_them_gone() {
 }
 
 #[test]
+fn a_picture_whose_name_does_not_fit_its_checks_pattern_is_a_finding() {
+    // `mobile/home` does not start with `desktop/`.
+    let names = "stills = \"stills/**/*.png\"\nnames = \"desktop/{screen}\"";
+    let repo = Repo::new(
+        &stills_config(names),
+        &[("record.sh", WRITE_FILES), ("src/color.txt", "red")],
+    );
+    repo.branch("feat/change");
+    repo.write("src/color.txt", "blue");
+    repo.fz(&["run", "--stage", "look", "--no-run"]);
+    let out = repo.fz(&["run"]);
+    assert!(out.ok, "a flag never fails: {}\n{}", out.stdout, out.stderr);
+    let line = out
+        .lines()
+        .into_iter()
+        .find(|l| l.contains("  names  "))
+        .unwrap_or_else(|| panic!("no names finding: {}", out.stdout));
+    assert!(line.contains("flag fearlezz.toml"), "{line}");
+    assert!(line.contains("mobile/home"), "{line}");
+    assert!(line.contains("desktop/{screen}"), "{line}");
+    assert!(
+        out.stdout.contains("rename the picture"),
+        "the fix says what to do: {}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains("desktop/home does not fit"),
+        "{}",
+        out.stdout
+    );
+
+    // The level is the project's, by `[lints.fearlezz] names`.
+    write_config(&repo, names);
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write(
+        "fearlezz.toml",
+        &format!("{config}\n[lints.fearlezz]\nnames = \"gate\"\n"),
+    );
+    let out = repo.fz(&["run"]);
+    assert!(!out.ok, "a gate fails: {}", out.stdout);
+    assert!(out.stdout.contains("gate fearlezz.toml"), "{}", out.stdout);
+}
+
+#[test]
 fn a_check_without_pictures_whose_base_cannot_run_says_nothing_of_a_look() {
     let repo = Repo::new(
         &format!(
@@ -809,6 +853,61 @@ fn narrowing_the_stills_glob_weakens_the_proof() {
     assert!(
         out.stdout.contains(
             "it takes stills by another glob (stills/**/*.png, now stills/desktop/*.png)"
+        ),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn lowering_the_level_of_names_that_do_not_fit_weakens_the_proof() {
+    let names = |level: &str| {
+        format!(
+            "{}\n[lints.fearlezz]\nnames = \"{level}\"\n\n[settings.skill]\nagents = \
+             []\n\n[settings.hooks]\nagents = []\n",
+            stills_config("stills = \"stills/**/*.png\"\nnames = \"{viewport}/{screen}\"")
+        )
+    };
+    let repo = Repo::with_skill(
+        &names("gate"),
+        &[("record.sh", WRITE_FILES), ("src/color.txt", "red")],
+    );
+    repo.branch("feat/milder");
+    repo.write("fearlezz.toml", &names("hint"));
+    repo.commit("names hint");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("a picture name that does not fit names goes from gate to hint"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn another_pattern_while_names_that_do_not_fit_fail_weakens_the_proof() {
+    let config = |pattern: &str| {
+        format!(
+            "{}\n[lints.fearlezz]\nnames = \"gate\"\n\n[settings.skill]\nagents = \
+             []\n\n[settings.hooks]\nagents = []\n",
+            stills_config(&format!(
+                "stills = \"stills/**/*.png\"\nnames = \"{pattern}\""
+            ))
+        )
+    };
+    let repo = Repo::with_skill(
+        &config("{viewport}/{screen}"),
+        &[("record.sh", WRITE_FILES), ("src/color.txt", "red")],
+    );
+    repo.branch("feat/looser");
+    repo.write("fearlezz.toml", &config("{screen}"));
+    repo.commit("any name fits");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains(
+            "it names its pictures by another pattern ({viewport}/{screen}, now {screen})"
         ),
         "{}",
         out.stdout
@@ -1139,4 +1238,62 @@ stills = "stills/*"
         "{}",
         out.stdout
     );
+}
+
+/// Three stills of buttons: `one` and `two` with a button at other places, `three` with one
+/// more button below it. The change recolours every button and, in `three`, the button below
+/// too.
+const BUTTONS: &str = r#"set -e
+button() {
+  ffmpeg -v error -nostdin -f lavfi -i "color=c=white:s=200x120,drawbox=x=$2:y=20:w=40:h=20:color=$3:t=fill$4" \
+    -frames:v 1 "$FEARLEZZ_OUT/$1.png"
+  echo "{\"kind\":\"still\",\"file\":\"$1.png\"}" >> "$FEARLEZZ_OUT/proof.jsonl"
+}
+c="$(cat src/button.txt)"
+below="$(cat src/below.txt)"
+button one 20 "$c" ""
+button two 130 "$c" ""
+button three 20 "$c" ",drawbox=x=20:y=80:w=40:h=20:color=$below:t=fill"
+"#;
+
+/// Stills that show exactly the same change are named together, so a person judges it once;
+/// a still with a change more stays apart.
+#[test]
+fn stills_with_the_same_change_are_named_together() {
+    let repo = Repo::new(
+        "[check.screens]\nrun = \"sh buttons.sh\"\nstage = \"look\"\n",
+        &[
+            ("buttons.sh", BUTTONS),
+            ("src/button.txt", "red"),
+            ("src/below.txt", "black"),
+        ],
+    );
+    repo.branch("feat/blue");
+    repo.write("src/button.txt", "blue");
+    repo.write("src/below.txt", "green");
+    repo.fz(&["run", "--stage", "look", "--no-run"]);
+    let out = repo.fz(&["run"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("look screens: 3 changed"),
+        "{}",
+        out.stdout
+    );
+    let line = |name: &str| {
+        out.lines()
+            .into_iter()
+            .find(|l| l.trim_start().starts_with(&format!("{name}:")))
+            .unwrap_or_else(|| panic!("no line for {name}: {}", out.stdout))
+    };
+    assert!(
+        line("one.png").ends_with("; the same change as two.png"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        line("two.png").ends_with("; the same change as one.png"),
+        "{}",
+        out.stdout
+    );
+    assert!(!line("three.png").contains("same change"), "{}", out.stdout);
 }

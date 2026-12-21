@@ -6,10 +6,13 @@
 //! repository's room sends each work as it now stands. The sockets hibernate with the object,
 //! so an idle room costs nothing while its pages stay connected.
 //!
-//! Nothing a write runs waits for GitHub. A write that can move the review asks the room's
-//! alarm to publish it, right after: the alarm never runs twice at once and reads the review
-//! last stored, so the pull request gets one check run and one comment and always the newest
-//! review, and a GitHub that hangs or fails only delays it.
+//! Nothing a write runs waits for GitHub. A work's room also runs its alarm for the work: when
+//! the work is due it observes it, asking GitHub again where it stands (`reconcile.rs`), and it
+//! sends what the work owes GitHub (`outbox.rs`). A write that can move the review has the alarm
+//! run right after; the alarm never runs twice at once, so the pull request gets one check run
+//! and one comment and always the newest review. A GitHub that hangs or fails only delays it:
+//! what it failed stays owed, and the alarm is set again for the soonest of what is owed, when
+//! the work is due, and the five minutes the pages' access is asked at.
 //!
 //! A page stays open only while its viewer may still see it, the rule every page follows
 //! (`access::sees`, GitHub's word cached 5 minutes): before each event the room asks the cache
@@ -34,7 +37,7 @@ use worker::{
 
 use crate::access::{self, Asking, GITHUB_SECONDS, Viewer};
 use crate::work::Derive;
-use crate::{Config, repository, review, session, share, work};
+use crate::{Config, asks, outbox, reconcile, repository, session, share, work};
 
 /// Who a page's live connection is held for, which says how long it stays open: the viewer as
 /// the socket keeps it, with no token, so a session that ends ends its pages.
@@ -73,16 +76,8 @@ impl Held {
 /// Why a page whose viewer may no longer see it is closed.
 const ACCESS_ENDED: &str = "Your access to this page ended; sign in again to see it.";
 
-/// The review publish the room's alarm owes GitHub, kept in its storage.
-const PUBLISH: &str = "publish";
-
-/// A publish the alarm owes: the work's newest review, and whether a CI run opened since the
-/// last one, which creates the pull request's comment when it has none.
-#[derive(Serialize, Deserialize)]
-struct Publish {
-    work: String,
-    first_run: bool,
-}
+/// The work a work's room is of, kept in its storage, so its alarm knows what to observe.
+const WORK: &str = "work";
 
 /// The room's own state, owned, so a write the room runs holds it.
 fn own(state: &State) -> State {
@@ -93,6 +88,31 @@ fn own(state: &State) -> State {
 /// Has the room's alarm run now, before the 5 minute one it may have set.
 async fn alarm_now(state: &State) -> Result<()> {
     state.storage().set_alarm(Duration::ZERO).await
+}
+
+/// Has the room's alarm run within `wait`, keeping one already set sooner.
+async fn alarm_within(state: &State, wait: Duration) -> Result<()> {
+    let storage = state.storage();
+    let at = js_sys::Date::now() + wait.as_millis() as f64;
+    match storage.get_alarm().await? {
+        Some(set) if (set as f64) <= at => Ok(()),
+        _ => storage.set_alarm(wait).await,
+    }
+}
+
+/// Has the room's alarm run by `at` (seconds since the epoch), keeping one already set sooner.
+async fn alarm_by(state: &State, at: f64) -> Result<()> {
+    let wait = (at - js_sys::Date::now() / 1000.0).max(0.0);
+    alarm_within(state, Duration::from_secs_f64(wait)).await
+}
+
+/// Remembers that the room is of work `work`, for its alarm.
+async fn of_work(state: &State, work: &str) -> Result<()> {
+    let storage = state.storage();
+    if storage.get::<String>(WORK).await?.as_deref() != Some(work) {
+        storage.put(WORK, work).await?;
+    }
+    Ok(())
 }
 
 /// The pages open in a room, owned, so a write the room runs holds them.
@@ -223,6 +243,17 @@ pub async fn write(env: &Env, work: &str, write: &work::Write) -> Result<()> {
     Ok(())
 }
 
+/// Wakes the room of work `work`, whose alarm then observes it if it is due and sends what it
+/// owes GitHub.
+pub(crate) async fn wake(env: &Env, work: &str) -> Result<()> {
+    let mut url = url::Url::parse("https://room/wake").map_err(worker::Error::from)?;
+    url.query_pairs_mut().append_pair("work", work);
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post);
+    fetch(env, work, url.as_str(), &init).await?;
+    Ok(())
+}
+
 /// The room of a repository (lowercased).
 pub fn of_repository(repo: &str) -> String {
     format!("repo:{repo}")
@@ -270,7 +301,7 @@ pub async fn close(env: &Env, room: &str, tag: &str, why: &str) -> Result<()> {
 /// Where a room is made: beside the D1 database, as `placement` in wrangler.toml puts the
 /// Worker, since a write queries it many times one after another. A room stays where it was
 /// first made.
-const REGION: &str = "weur";
+pub(crate) const REGION: &str = "weur";
 
 async fn fetch(env: &Env, room: &str, url: &str, init: &RequestInit) -> Result<Response> {
     let stub = env
@@ -278,16 +309,6 @@ async fn fetch(env: &Env, room: &str, url: &str, init: &RequestInit) -> Result<R
         .get_by_name_with_location_hint(room, REGION)?;
     stub.fetch_with_request(Request::new_with_init(url, init)?)
         .await
-}
-
-/// Has the room's alarm publish the newest review of work `work` right after this write;
-/// `first_run` stays owed until a publish runs.
-async fn owe(state: &State, work: String, first_run: bool) -> Result<()> {
-    let storage = state.storage();
-    let owed = storage.get::<Publish>(PUBLISH).await?;
-    let first_run = first_run || owed.is_some_and(|p| p.first_run);
-    storage.put(PUBLISH, Publish { work, first_run }).await?;
-    alarm_now(state).await
 }
 
 #[durable_object]
@@ -299,13 +320,111 @@ pub struct WorkRoom {
 impl WorkRoom {
     /// Makes sure the alarm that asks again about people's access is set.
     async fn watch(&self) -> Result<()> {
-        let storage = self.state.storage();
-        if storage.get_alarm().await?.is_none() {
-            storage
-                .set_alarm(Duration::from_secs(GITHUB_SECONDS as u64))
-                .await?;
+        alarm_within(&self.state, Duration::from_secs(GITHUB_SECONDS as u64)).await
+    }
+
+    /// The alarm's work for work `work`: observes it when it is due, sends what it owes GitHub,
+    /// and only then stores when it is due next, from what it still owes once sent; a stored due
+    /// time thus says this round asked GitHub all it had to. Answers when the alarm is next needed
+    /// for it (seconds since the epoch). A failure to observe is logged and the work is due again
+    /// on its cadence; one to send stays owed.
+    async fn tend(&self, work: &str) -> Result<Option<f64>> {
+        let db = self.env.d1("DB")?;
+        let (due, hinted) = reconcile::due(&db, work).await?;
+        let observing = due.is_some_and(|due| due <= crate::now() as f64);
+        let mut observed = observing;
+        if observing && let Err(error) = self.observe(work).await {
+            worker::console_error!("work {work} was not observed: {error}");
+            observed = false;
         }
-        Ok(())
+        // Stored even when sending failed, so a failed send never makes the work observed again.
+        let owed = outbox::send(&self.env, work).await;
+        // What the work asks of people now, after what GitHub said and confirmed; what a space
+        // could not take is handed out again on the next alarm, as the sweep sets one.
+        let acted = match self.ask(work).await {
+            Ok(acted) => acted,
+            Err(error) => {
+                worker::console_error!("what work {work} asks was not handed out: {error}");
+                false
+            }
+        };
+        let due = if observing {
+            reconcile::schedule(&db, work, hinted, observed).await?
+        } else {
+            due
+        };
+        let owed = owed?;
+        // What full send carried out moves the review, or owes GitHub a merge: at once again.
+        let owed = if acted {
+            Some(crate::now() as f64)
+        } else {
+            owed
+        };
+        Ok(match (due, owed) {
+            (Some(due), Some(owed)) => Some(due.min(owed)),
+            (due, owed) => due.or(owed),
+        })
+    }
+
+    /// Hands out what work `work` asks of people (`asks::fan_out`) and carries out what full
+    /// send took, one write at a time while no other write to the work runs, then runs the
+    /// failed proof jobs an accept runs again. Whether it carried out anything.
+    async fn ask(&self, work: &str) -> Result<bool> {
+        let config = Config::from(&self.env)?;
+        let acted = asks::fan_out(&self.env, &config, work).await?;
+        if acted.writes.is_empty() && acted.reruns.is_empty() {
+            return Ok(false);
+        }
+        let (pages, env) = (Pages::of(&self.state, &self.env), self.env.clone());
+        let (writes, owned) = (acted.writes, work.to_owned());
+        let done = self
+            .state
+            .block_concurrency_while(async move {
+                let applied = async {
+                    for write in writes {
+                        work::apply(&env, &pages, &owned, write).await?;
+                    }
+                    Ok::<_, worker::Error>(())
+                };
+                Ok(applied.await.map_err(|e| e.to_string()))
+            })
+            .await?;
+        if let Err(error) = done {
+            // What full send took waits for its person again, saying why.
+            let why = format!("full send could not carry it out: {error}");
+            for (user, wait) in &acted.taken {
+                asks::reopen(&self.env, *user, *wait, &why).await;
+            }
+            return Err(worker::Error::RustError(error));
+        }
+        for run in &acted.reruns {
+            if let Err(refusal) = crate::say::rerun_or_say(&config, run).await {
+                worker::console_error!("full send's accept: {}", refusal.message);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Asks GitHub where work `work` stands and runs what it found as writes, one at a time
+    /// while no other write to the work runs.
+    async fn observe(&self, work: &str) -> Result<()> {
+        let config = Config::from(&self.env)?;
+        let writes = reconcile::observe(&self.env, &config, work).await?;
+        let (pages, env) = (Pages::of(&self.state, &self.env), self.env.clone());
+        let work = work.to_owned();
+        let done = self
+            .state
+            .block_concurrency_while(async move {
+                let applied = async {
+                    for write in writes {
+                        work::apply(&env, &pages, &work, write).await?;
+                    }
+                    Ok::<_, worker::Error>(())
+                };
+                Ok(applied.await.map_err(|e| e.to_string()))
+            })
+            .await?;
+        done.map_err(worker::Error::RustError)
     }
 
     /// What a page gets first: the work's snapshot or the repository's listing, as JSON; none
@@ -335,8 +454,8 @@ impl DurableObject for WorkRoom {
 
     /// `/connect?work=<id>` or `/connect?repo=<owner/name>` takes a page's socket and sends it
     /// the snapshot; `/event` sends an event to every page (a repository's); `/write?work=<id>`
-    /// runs a write to the work; `/close?tag=` ends the pages with that tag. Only the worker
-    /// reaches these, never a page directly.
+    /// runs a write to the work; `/wake?work=<id>` runs the alarm now; `/close?tag=` ends the
+    /// pages with that tag. Only the worker reaches these, never a page directly.
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let url = req.url()?;
         let param = |name: &str| {
@@ -387,7 +506,11 @@ impl DurableObject for WorkRoom {
                 let Some(work) = param("work") else {
                     return Response::error("write names no work", 400);
                 };
-                let write: work::Write = req.json().await?;
+                let mut write: work::Write = req.json().await?;
+                of_work(&self.state, &work).await?;
+                if let Some(at) = write.wake {
+                    write.statements.push(reconcile::wake_by(&work, at));
+                }
                 let (pages, env) = (Pages::of(&self.state, &self.env), self.env.clone());
                 let state = own(&self.state);
                 // No other event reaches the room until the write is done: writes to the work
@@ -396,11 +519,15 @@ impl DurableObject for WorkRoom {
                 let done = self
                     .state
                     .block_concurrency_while(async move {
-                        let derive = write.derive;
+                        let (derive, wake) = (write.derive, write.wake);
                         let applied = async {
                             work::apply(&env, &pages, &work, write).await?;
+                            // What the review now asks of GitHub is sent right after.
                             if derive != Derive::No {
-                                owe(&state, work, derive == Derive::FirstRun).await?;
+                                alarm_now(&state).await?;
+                            }
+                            if let Some(at) = wake {
+                                alarm_by(&state, at).await?;
                             }
                             Ok::<_, worker::Error>(())
                         };
@@ -411,6 +538,14 @@ impl DurableObject for WorkRoom {
                     Ok(()) => Response::empty(),
                     Err(error) => Response::error(error, 500),
                 }
+            }
+            "/wake" => {
+                let Some(work) = param("work") else {
+                    return Response::error("wake names no work", 400);
+                };
+                of_work(&self.state, &work).await?;
+                alarm_now(&self.state).await?;
+                Response::empty()
             }
             "/close" => {
                 let (Some(tag), why) = (param("tag"), param("why").unwrap_or_default()) else {
@@ -427,14 +562,22 @@ impl DurableObject for WorkRoom {
         }
     }
 
-    /// Publishes the review it owes GitHub, if any, then asks GitHub again whether each person
-    /// with a page open may still see it, and keeps asking while one has.
+    /// For a work's room, observes the work when it is due and sends what it owes GitHub;
+    /// then asks GitHub again whether each person with a page open may still see it, and keeps
+    /// asking while one has. The alarm is always set again for what comes next, so a failure
+    /// never leaves the work unwatched (and the schedule wakes a room whose alarm was lost).
     async fn alarm(&self) -> Result<Response> {
-        let storage = self.state.storage();
-        if let Some(publish) = storage.get::<Publish>(PUBLISH).await? {
-            // Taken before it runs: a write meanwhile owes the next one, with its newer review.
-            storage.delete(PUBLISH).await?;
-            review::publish(&self.env, &publish.work, publish.first_run).await;
+        if let Some(work) = self.state.storage().get::<String>(WORK).await? {
+            let next = match self.tend(&work).await {
+                Ok(next) => next,
+                Err(error) => {
+                    worker::console_error!("the alarm of work {work} failed: {error}");
+                    Some(crate::now() as f64 + 30.0)
+                }
+            };
+            if let Some(at) = next {
+                alarm_by(&self.state, at).await?;
+            }
         }
         let pages = Pages::of(&self.state, &self.env);
         pages.admitted(Asking::GitHub).await;

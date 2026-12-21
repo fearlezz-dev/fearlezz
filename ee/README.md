@@ -8,7 +8,8 @@ say what), so both always read one shape.
 ## Proof host
 
 A Cloudflare Worker written in Rust (`workers-rs`), with R2 for files, D1 for records and one
-Durable Object per piece of work, and per repository, for its open pages. CI streams a run to it
+Durable Object per piece of work, and per repository, for its open pages, and one per person for
+their own space of agent sessions. CI streams a run to it
 while the run goes (`fearlezz run --ci`), and so does a signed in developer's `fearlezz run`; the
 host draws the work's page itself, live, for the people who may read the repository, who
 review it there, and for anyone a writer gave a share link.
@@ -23,13 +24,14 @@ is installed on the repository it runs in. The app needs these repository permis
 | Permission | For |
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
-| **Checks** write | the `Fearlezz review` check run |
-| **Pull requests** write | the one review comment on each pull request, whether a pull request whose CI never came conflicts with its base, and whether one is still open when its `closed` webhook never came |
-| **Actions** write | the `workflow_job` and `workflow_run` webhooks, asking where a workflow attempt stands that the schedule has not heard end, and running a failed proof job again once an admin accepts what it weakens |
-| **Contents** read | the `delete` webhook, and asking whether a work's branch is still there, so a deleted branch closes its work |
+| **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
+| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
+| **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
+| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging) |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
-`<APP_ORIGIN>/api/github/webhook` with the webhook secret.
+`<APP_ORIGIN>/api/github/webhook` with the webhook secret. GitHub also sends every app the
+**Installation** and **Installation repositories** events without a subscription.
 
 ### Protocol, version 2
 
@@ -106,6 +108,7 @@ request:
 | `/<owner>/<repo>/pull/<n>` | The same page, by its pull request. |
 | `/-/share/<token>` | The work's page through a share link: for anyone, view only (see Share links). A GitHub owner never starts with a dash, so `/-/` names no repository. |
 | `/live/...` | A page's live connection, at `/live` before the page's path. |
+| `/settings` | Your settings: where you are signed in and the share links you made, for the session's person only; signed out it leads to sign in first. |
 | `/login`, `/callback`, `/logout` | GitHub sign in. |
 
 The page is a Solid app (`ee/app`) the worker serves from its static assets: the same
@@ -166,36 +169,60 @@ them broken. The blob upload that completes a look sends it as a `finished` even
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the
-other works), and has three tabs, named by the page's hash:
+other works), and has three tabs, named by the page's hash. No page waits for GitHub to learn the
+default branch: the schedule lists the app's installations and their repositories every ten
+minutes (`GET /app/installations`, then each installation's `GET /installation/repositories`,
+every installation at once, a suspended one listing nothing) and stores each repository's
+default branch in `repositories`, dropping one GitHub no longer lists, so a repository the app
+was removed from loses it within ten minutes; a listing GitHub fails changes nothing, and pages
+take a row older than thirty minutes as not installed, so a refresh that keeps failing fails
+closed. Showcase media read the same rows. The page
+holds its listing inline (a `<script type="application/json" id="data">` block, `<`, `>` and `&`
+escaped), so it draws before its live connection opens.
 
-- **Works** (no hash): a strip of how many open works stand where, then every other work grouped
-  by what it asks of a person: waits for a look, failing (failed, stopped, or a merge conflict),
-  running, passed (or no run yet), and closed, folded. Newest
+The page sits in the shell with no sidebar: the repository's name and where its default branch
+stands, then five sections stacked in its one scrolling region, which keys 1 to 5 and the
+palette jump to (a sixth, admin, comes later).
+
+- **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
+  for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
+  closed works are left out. Newest
   activity first in each group (when the work last changed: `works.active`, set by every write
-  that bumps its `seq`). A row shows its branch, its pull request's number and title when a run
-  named one, where its newest run stands (and whether it is a local run, unproven, with who ran
-  it), and what waits on it: pictures of its head without a verdict, open notes, and a weakening
-  to accept. A head whose review says it conflicts with its base (`State::Conflict`) reads
-  "merge conflict with `<base>`" (`events::Standing::Conflict`, the base in `conflict`) whatever
-  its newest run said, since no CI proves it until a push; the review is the one source, so the
+  that bumps its `seq`), at most 200. A row shows its branch, its pull request's number and
+  title when a run named one, where it stands, and what waits on it: pictures of its head
+  without a verdict, open notes, and a weakening to accept. Where it stands is where the stored
+  review of its head says (`Listed::worded`), the same review the work page shows, so the home
+  page, the repository page and the work page never disagree: no CI run of a new head yet reads
+  "waits for CI" and a leg still running "running" (both `Standing::Running`), a weakening that
+  waits for an accept waits for a person, a note asking for change reads "needs change"
+  (`Standing::Failed`), and a head that conflicts with its base (`State::Conflict`) reads "merge
+  conflict with `<base>`" (`events::Standing::Conflict`, the base in `conflict`), since no CI
+  proves it until a push. A work whose newest run is a local run (unproven, with who ran it),
+  which never moves the review, or one with no review yet, stands where its newest run does. The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and
   undone when the pull request opens again or a run of the branch opens.
-- **Looks** (`#looks`): every picture of the newest done CI run of the default branch that took
-  any, by check, from the branch's work snapshot (`GET /live/<owner>/<repo>/work/<branch>`),
-  loaded under that run's grant. Each leads to the branch's work page.
-- **Health** (`#health`): `GET /api/v2/health/<owner>/<repo>`, `fearlezz_proof::health::Health`
-  over the repository's newest 50 CI runs that ended with their proof, any branch: each check's
-  runs, failures, typical (median), longest and newest time (said as slower lately when the
-  newest took a quarter more and five seconds more), a pass reused from an earlier run not
-  counted, and each test that passed only when run again, with how often and when last. It also
-  carries every run (`history`: when, how long, its branch and work page, passed or the checks
-  that failed, how many it reused), each check's `trail` (passed, failed, reused or absent in
-  each run, newest first), the tests that failed most (`failing`), and how many checks reuse
-  spared and the seconds they took before (`reused`, `saved`). The tab leads with four numbers
-  (runs that passed, how long a push typically waits for its proof, what reuse saved, flaky
-  tests), then each run as a bar of its time leading to its work, then each check with its trail.
+- **2 How a run spends its time**, **3 Health** and **4 Checks** read
+  `GET /api/v2/health/<owner>/<repo>`, `fearlezz_proof::health::Health` over the repository's
+  newest 50 CI runs that ended with their proof, any branch: each check's runs, failures,
+  typical (median), longest and newest time, a pass reused from an earlier run not counted, and
+  each test that passed only when run again, with how often and when last. It also carries every
+  run (`history`: when, how long, its branch and work page, passed or the checks that failed, how
+  many it reused), each check's `trail` (passed, failed, reused or absent in each run, newest
+  first), the tests that failed most (`failing`), how many checks reuse spared and the seconds
+  they took before (`reused`, `saved`), and `time` (`Spend`): one `Lane` per CI job (its leg, or
+  its job id; the gate of a split proof last) with when it opens and ends and when each check
+  starts and how long it runs, every time a median over the workflow attempts of those runs, in
+  seconds from the attempt's first opening (a run's `source` names its attempt and job, and
+  `checks.started` when the host heard each check start). A gate is read only for this, by the
+  workflow runs of those runs; an attempt missing a leg its plan made (a rerun of only the failed
+  legs, or one the window cut) is left out. What happens before a job opens its run (its queue
+  and setup) the host never hears of. Section 2 draws the lanes on one scale and names the job
+  that sets the pace; section 3 how often a run passed, the flaky tests, the check that fails
+  most and every run's failed checks; section 4 each check's time trend over the runs, the quick
+  steady ones folded.
+- **5 Releases**: the host keeps no releases yet, so it says so.
 
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
 the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
@@ -204,16 +231,17 @@ Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository
 work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
 overview page; `fearlezz --all` prints text.
 
-**The home page** is the same app for anyone. Signed out it is the landing page: what Fearlezz
-does, played as a change proved and reviewed on a loop (its end without motion), then the host's
-own proof, live, from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the
-repository `SHOWCASE_REPOSITORY` names, whose newest showcase pictures of the host's pages it
-shows from the files origin, and its `health::Health` when anyone may read it (else `null`),
-cached five minutes. Between them, small loops show each part (checks running and reused, red
-before green, a screen wiped from main to the change, a note drawn and answered), each playing
-only while on the screen and holding its end without motion; the four rules of what counts as
-proof each sit beside what the CLI prints when a change breaks one. The host's own health is the
-Health tab's panel. Owners'
+**The home page** is the same app for anyone. Signed out it is the landing page, on the drawing:
+one sheet in the middle of the window becomes each step of one agent's change as the page
+scrolls (the board of agents; S asks one and it answers under its row; its proof; its pictures;
+it needs you; signed off and merged; then the sign in), under one big headline at a time that
+stays put (`ee/app/src/scene.ts`). Every motion is tied to the scroll position, done in the first
+80% of its step, and the page snaps onto a step near it; J and K, or the arrows, jump between
+steps. Without motion each step shows whole. Below the story only how to start (the setup line
+in a field, with a button that copies it). Its foot says how the host's own newest proof stands,
+from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
+`SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
+cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'
 avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
 `img-src` allows. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: the open
@@ -230,8 +258,12 @@ repository is shown only on a word as fresh as every page takes (five minutes), 
 asks again about those they read whose word is older; finding new ones is spread out: each load
 asks about six more at most, those with no word first (newest activity first), then the oldest
 of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
-no word. Their role is asked only where something waits.
-It is read once, not live.
+no word. Their role is asked only where something waits. Those are the only questions a load
+asks GitHub, all at once, and none while every word is fresh: each repository's default branch
+is what the schedule stored, and the repositories are found among the 2000 most recently active
+works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
+`GET /api/v2/home` again; while a word is older than five minutes, that page waits for those
+access questions as the API did. It is read once, not live.
 
 **Pictures.** The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a
@@ -295,10 +327,22 @@ out; a run that ended without done replaces nothing, so the leg's older run keep
 and pictures in review, and a leg with no run that said done keeps the review from approving; so does a leg a split proof's plan made that opened no run before the `workflow_run` webhook said every attempt that planned it completed, while until then the review waits for it; the newest attempt of each workflow run plans its legs, since running every job again plans anew and may reuse a leg's pass from the base commit, and a leg's run or the gate's names a plan, the gate's also when it is empty, so a run again that reuses every pass proves the head with its gate alone; the gate's run, told apart by its `gate`, failing beside a leg without its proof leaves that leg named instead of failing the head), the work's verdicts and the head's accept, and stored in `works.review` only to tell when it changed.
 Every write that can move it (a run opening, a look arriving, done, a cancel, a verdict, an
 accept, a push to the pull request) derives it again in the work's room, after the writes
-before it; when it changed, open pages get it live. GitHub gets it as the check run and the
-comment right after, from the room's alarm, which never runs twice at once and publishes the
-review last stored, so runs that open at once still make one comment and one check run, GitHub
+before it; when it changed, open pages get it live. What GitHub should show of it, the check
+run and the comment, is stored in the same commit as a desired state with its hash, in the
+`outbox` table (`ee/host/src/outbox.rs`): a record is owed while its desired hash differs from
+the hash GitHub last confirmed. The room's alarm, which never runs twice at once, sends what is
+owed right after, so runs that open at once still make one comment and one check run, GitHub
 ends with the newest review, and a GitHub that hangs or fails never fails or holds a write.
+Before it creates a record it looks for one it made already (a check run by its `external_id`,
+the work, head and generation; the comment by its marker), so a write whose answer was lost
+never makes a second. A write GitHub did not answer, failed or limited stays owed until GitHub
+confirms one: the alarm tries it again after 5 seconds, doubling each time up to an hour, or
+after GitHub's `Retry-After` or rate limit reset. One GitHub refuses for good (the app no
+longer installed, or GitHub answering `400`, `404` when it creates, `410` or `422`) is
+`blocked` with its reason, until the review asks for another body. The outbox also holds the
+merge a person asked for (see Asks from works): owed until GitHub says it merged, and one GitHub
+refuses is blocked with its reason in plain words, which the person's wait says. A merge whose
+review no longer passes when it is due is withdrawn, never sent.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is
@@ -354,7 +398,7 @@ ends with the newest review, and a GitHub that hangs or fails never fails or hol
 | --- | --- |
 | `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`. `403` without write access; `409` for a local run, a picture with nothing to look at, or one whose files are not all in yet. |
 | `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back the verdict on that picture's content, which waits for a look again. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
-| `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?}` (`link`: the note it was made again from). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture the run does not have. |
+| `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
@@ -362,6 +406,11 @@ ends with the newest review, and a GitHub that hangs or fails never fails or hol
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
+| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
+| `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch the 100 most active open works of the repository are asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
+| `POST /api/v2/owed/send` | Body `{"repository"}`: every record GitHub is owed for the repository is due now, and each work's room sends it. `202 {"works"}`. `403` without write access. |
+| `GET /api/v2/settings` | The session's person's own settings: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends", "signed_in", "client"}], "shares": [{"id", "hidden", "repository", "branch", "pull", "title", "path", "made_at", "opened", "opened_at"}]}`. A CLI says when it signed in and which Fearlezz its `User-Agent` named (`null` for one older than those columns). A share of a repository the person can no longer read is `"hidden": true` and names nothing of it, so they can still revoke it. Sign ins and shares are the person's by their GitHub user id, never their login, so someone who takes a login another person gave up sees nothing of theirs; rows from before ids were kept learned them from a sign in of the same login (`0021_people_by_id.sql`), and one nothing knew the id of is nobody's. `401` without a session. |
+| `POST /api/v2/settings/sign-out` | Body `{"cli": <id>}` ends that CLI sign in, `{"others": true}` every other browser session and every CLI sign in; only the person's own, by their GitHub user id. `200 {"ended"}`; `404` for a CLI sign in that is not theirs or is gone. |
 
 Every write takes only a browser session: a request with an `Authorization` header is `403`
 (a CI token or any bearer never gives a verdict), one whose `Origin` is not the app origin is
@@ -399,42 +448,63 @@ left as it was, but its head's check run is still finished, so one merged while 
 (a release pull request) is never left `in_progress`.
 
 **Webhooks** (`POST /api/github/webhook`), each checked against `X-Hub-Signature-256` with the
-webhook secret before anything in it is read (`401` when the signature does not hold):
+webhook secret before anything in it is read (`401` when the signature does not hold). A
+webhook is only a hint: it makes the work it names due now, and the work's room asks GitHub
+where it stands (`ee/host/src/reconcile.rs`). Each room also observes its work on its own
+cadence, half a minute after it moved doubling to ten minutes while its review waits on CI,
+hourly while its pull request is open, daily otherwise, so a delivery lost or late changes
+only how soon the host knows. A closed work (its pull request closed or its branch gone) is
+observed daily for a week after it closed, then, once it owes GitHub nothing (its check run
+and comment confirmed, or refused for good), only when a webhook names it again. The rooms' alarms observe; a cron
+trigger every 10 minutes only wakes a room whose observing is overdue. Each GET an observing
+makes asks with the ETag of GitHub's last answer to it (`If-None-Match`, kept in the isolate's
+memory), so an unchanged pull request, run list, attempt or job list is a `304` that costs no
+rate limit.
 
-- `pull_request` opened, synchronize or reopened: the pull request's head becomes its work's
-  head, so the check run says it waits for CI. Only in a repository a CI proof reached before:
+Check again (`POST /api/v2/check`) is the same observing at once: it hints the work, as a
+webhook does, and waits until the room has observed a hint at least that new (`works.observed`
+and `works.observed_hinted`, counted, not timed, since isolates' clocks differ). An observing
+also closes a run whose job GitHub already said completed while the run still says running, so
+a run whose done never came settles instead of waiting on a job that will not move again. A
+review is stuck when it has not settled though GitHub says every attempt of the head's proof
+workflows ended, or when it says cancelled while every job of the newest attempts passed
+(`review::Stuck`, derived with the review and so sent live). A stuck work is observed as one
+waiting on CI, so the sweep looks again within 10 minutes. The work page and the admin section
+show it only past a grace of 2 minutes; it asks a person by hand, in the inbox of who works on
+it (see Asks from works), only once the sweep failed to settle it (`Stuck::past_sweep`). An observing that could
+not read GitHub does not count as one for Check again.
+
+- `installation` and `installation_repositories`, of any action: the repositories the app is
+  installed on and their default branches are listed again at once, so an install or a
+  removal shows without waiting for the schedule. When created, unsuspended, with new
+  permissions accepted, or with repositories added, what GitHub refused over the app's access
+  (no installation or token, or a `403` or `404` without a wait) on the repositories it names
+  is also owed again, and their works are due now; a write refused for its body (a `422`)
+  stays refused. A removal or suspension needs nothing
+  more: GitHub refuses the next token, and the write is blocked with its reason.
+
+- `pull_request` opened, synchronize or reopened: names its branch's work, made if new, and
+  its room reads the pull request's head, so the check run says it waits for CI. Only in a repository a CI proof reached before:
   the app may be installed on every repository of an owner, and one that does not prove with
   Fearlezz gets no check run waiting forever (its first proof makes the work itself). A pull
   request from a fork is passed over: its CI gets no OIDC token, so no hosted run comes. Closed: the comment is no longer edited, and
   no check run is created; the head's own check run is still finished.
 - A pull request that conflicts with its base runs no `pull_request` workflow (GitHub cannot
-  build its merge commit), so no CI run of its head would ever end the wait. The host's schedule
-  (every 10 minutes) asks GitHub as the app about each open pull request whose head the
-  `pull_request` webhook brought more than 10 minutes and less than a day ago, with no CI run
-  and no workflow attempt of it: `GET /repos/<repo>/pulls/<number>`, at most 5 per run, newest
-  head first. When GitHub names the same head and `mergeable` is false, the review says the
-  conflict (`conflict` with its base) on the check run, the comment, the work's page and its
-  row on the repository page, where it counts as failing, as it does on the home page. When
-  it is true, GitHub names another head (its own webhook brings that one), or neither GitHub nor
-  the app knows the pull request, nothing changes and the head is not asked about again; while
-  `mergeable` is null (GitHub still computes it) or the call fails, it is asked again on the
-  next run. Each opening, synchronize or reopening
-  starts over, so a push that resolves the conflict waits for its CI as before.
+  build its merge commit), so no CI run of its head would ever end the wait. Each time its
+  room observes it, the host reads `mergeable` with the pull request: when GitHub names the
+  work's head and `mergeable` is false while no CI run or workflow attempt of that head came,
+  the review says the conflict (`conflict` with its base) on the check run, the comment, the
+  work's page and its row on the repository page, where it counts as failing, as it does on
+  the home page. A push that resolves the conflict waits for its CI as before.
 - A local run has no job: one that said nothing for an hour (no start, end, blob upload or
-  done) is closed as cancelled by the host's schedule (a cron trigger every 10 minutes). A blob
-  counts for each open run of its writer that names it, as its bytes start and once stored.
-- `delete` of a branch: the host asks GitHub (`git/matching-refs`, as the app) whether the
-  branch is gone, since webhooks come late and out of order, and if so closes its work as a
-  closed pull request's is: a work without one (a spike) has nothing else to close it. A run of
-  the branch opens it again, and one that opened after GitHub was asked keeps it open. The
-  schedule asks about each open work CI or a pull request made (a local run's branch may never
-  have been pushed) that it has not asked about for a day, nor had its head brought by the
-  `pull_request` webhook in that day, 20 per run: a work with a pull request is asked whether
-  it is still open (`pulls/<n>`; GitHub closes one whose branch is deleted) and closed as its
-  `closed` webhook would, any other whether its branch is there. So a pull request merged or a
-  branch deleted while a delivery was lost, or before the app heard deletes, closes too
-  (`ee/host/src/branches.rs`). Without the Contents or Pull requests permission GitHub says
-  nothing and nothing closes.
+  done) is closed as cancelled when its room next observes the work, which its opening makes
+  due an hour on. A blob counts for each open run of its writer that names it, as its bytes
+  start and once stored.
+- `delete` of a branch, `closed` of a pull request: each makes its work due now. A work with a
+  pull request closes once GitHub says it is closed (GitHub closes one whose branch is
+  deleted); a work without one (a spike) closes once GitHub (`git/matching-refs`, as the app)
+  says its branch is gone. A run of the branch opens it again. Without the Contents or Pull
+  requests permission GitHub says nothing and nothing closes.
 - `workflow_job`: a queued or waiting job whose name is the `GITHUB_JOB` of an earlier run of
   the repository, alone or with a matrix's values after it (`proof (macos-latest)`), shows on
   its branch's page as waiting for a runner. A completed one cancels its own run if that never
@@ -456,11 +526,9 @@ webhook secret before anything in it is read (`401` when the signature does not 
   `action_required`: it has not ended. An attempt has also ended once a newer attempt of its
   workflow run is known, since GitHub runs a workflow again only once its attempt ended, and
   approving one runs the next attempt. GitHub does not resend a delivery the host missed, so
-  the schedule asks GitHub, as the app, where each attempt not completed stands that it has not
-  heard of for nine minutes, of the head of a work still open (five per run, least recently
-  heard first), and keeps the answer as the webhook does; an attempt GitHub no longer knows is
-  completed. One waiting for approval (a person moves it) or that a newer attempt of its
-  workflow run replaced (that ended it) is not asked about. Nothing of
+  each observing lists the workflow runs of the branch again, and asks GitHub by itself about
+  an attempt of the work's head it no longer lists; an attempt GitHub no longer knows is
+  completed, and a completed one is never moved back. Nothing of
   the head is lost while an attempt of it is not completed: a cancelled attempt beside a queued
   one waits for that one. Once every attempt completed, each leg without its proof is named
   with its cause in the review's `missing`, one list: a leg whose every run ended without done,
@@ -482,8 +550,11 @@ pushed into the Worker); the
 deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema of protocol 2
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
 keeps the attempts of proof workflows the **Workflow run** event names, and
-`0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges. The deploy also applies the
-schedule (`[triggers]` in `wrangler.toml`). After that, every push to `main` whose proof passes
+`0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges, and
+`0022_asks.sql`, which keeps where each person's sessions work and what each work asked of
+each space. The deploy also applies the
+watchdog schedule (`[triggers]` in `wrangler.toml`), and `0017_outbox_and_due.sql`, which moves
+the records the app wrote into the outbox and makes every work due once. After that, every push to `main` whose proof passes
 deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
 environment `production`, whose secret `OP_DEPLOY_TOKEN` is a 1Password service account that
 reads the Seamlezz Production vault); the Worker's secrets stay a manual `host-push-secrets`.
@@ -506,15 +577,18 @@ request once it has one), not a run, so it follows new runs.
   token gets a bare `404` that names no repository.
 - **Only that work.** The link skips the repository's access check for its work's page, live
   connection and run grants alone. Everything else still needs what it needed before.
-- **It only views.** Through a link the page says so, offers no verdict, note, resolve, accept
-  or share, and asks no one to sign in, even a signed in writer. Every write still takes a
+- **It only views.** Through a link the page says once "You can look, not review", with a sign in
+  to review that leads to the work's own page, and offers no verdict, note, resolve, accept or
+  share; it never asks the host who looks, so a signed in writer sees the same. Every write still takes a
   browser session (Review above), so the link gives none; as a bearer it is refused like any
   other.
 - **The files** come from the files origin under the same one hour grant of one run as any
   other view, asked afresh by each page; the token never reaches the files origin. The page
   answers `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow`.
-- **The Share control** shows beside the work's name for a signed in person with write access:
-  it makes a link and shows it to copy, and lists the work's live links, each with Revoke.
+- **The Share control** shows beside the work's name for a signed in person with write access
+  (S opens it): it makes a link and shows it to copy, and lists the work's live links, each with
+  Revoke. The host counts how often each link was opened and when last, and a person's settings
+  page lists the links they made with those counts, to revoke; it cannot copy one again.
 
 Making and revoking take what a verdict takes (a session, `Origin` = `APP_ORIGIN`, a JSON body,
 no `Authorization` header); listing takes the session. Each needs write access to the
@@ -525,7 +599,7 @@ it, `404` for a work or private repository the person may not see, `401` without
 | --- | --- |
 | `POST /api/v2/shares` | Body `{"repository": "owner/name", "branch"}`. `201 {"url", "share": {"id", "made_by", "made_at"}}`. |
 | `GET /api/v2/shares?repository=<owner/name>&branch=<branch>` | `200 {"shares": [{"id", "made_by", "made_at"}]}`, newest first. |
-| `POST /api/v2/shares/<id>/revoke` | Body `{}`. `200 {"revoked": "<id>"}`; `404` for a link that is gone. |
+| `POST /api/v2/shares/<id>/revoke` | Body `{}`. `200 {"revoked": "<id>"}`; `404` for a link that is gone. The person who made a link may always revoke it, also once they lost the repository; anyone else needs write access. |
 
 ### The CLI
 
@@ -551,6 +625,223 @@ resolve or accept refuses any `Authorization` header.
 CLI is signed in and the branch is on GitHub, waiting at most two seconds; `fearlezz --notes`
 prints each open note and saves its pictures with the region drawn (ffmpeg, in the CLI) into
 the user cache folder, and a noted text as it is (a note on a text is about the whole text); the stop hook holds the agent once while notes are open.
+
+### A person's space and the board
+
+Each person has a space of their own on the host: the agent sessions on their machines, as the
+companion (`crates/fearlezz-companion`, installed once per machine with `fearlezz-companion
+setup`) reports them. The companion turns an agent tool's hooks into signals
+(`fearlezz_track::Signal`: which agent and session, its place `n` in the session, when, a kind of
+moment, where as a GitHub repository, branch and folder name, and a parent session) and sends
+them in batches. The space keeps every signal once and derives where each session stands when
+asked (`Session::derive` at that moment), so a session goes quiet by time alone; nothing derived
+is stored.
+
+- **One Durable Object per person** (`SpaceRoom`, `space.rs`), with its own SQLite
+  (`space/store.rs`, the space's only SQL): signals keyed by session (agent and id) and `n`,
+  each batch in one transaction, and per session the time of its newest signal.
+- **Named by the GitHub user id**, which never changes, not the login, which can. A browser
+  session and a CLI token keep their person's id beside them (`sessions.user_id`,
+  `cli_tokens.user_id`); one made before the column asks GitHub (`GET /user`) once and keeps it.
+- **Private.** The worker finds the space by the id of the person the CLI token or browser session
+  speaks for; nothing a request names reaches another person's space. Signals are written only
+  with a CLI token (a browser session is refused), and the board is read only with a browser
+  session (a token is refused); what the person says (an answer, an effort, a link, an attachment,
+  full send) also only from the app's own page as JSON (`access::speaker`), so no agent's token
+  ever answers or approves. Chat titles stay in this space; an organization sees nothing of it yet.
+- **The board** is "what is happening now": the person's sessions, newest activity first, at
+  most 200, those ended or quiet for over 7 days left out (and any session silent for 8 days).
+  A session whose repository and branch the host holds a work of names that work's page, only
+  when the person may read the repository (`access::can`, GitHub's word kept 5 minutes).
+- **Waits.** An ask (`asked`, with the tool's question, its options and the recommended one, and
+  the agent's last chat message (a stop carries the turn's last message too, the session's last
+  word), all optional so an older companion's ask still opens one) or a
+  request for full send opens a `fearlezz_track::Wait`, kept in the space's `waits` table. It
+  closes once: by the person's answer on the host, by an answer the tool saw (`answered`, only for a question or a permission and only an
+  answer that fits it; what the tool saw wins over full send), by the
+  session moving on in its tool (a later started, prompted, working, asked, stopped or ended;
+  only for a question or a permission; a request for full send closes when its session ends), or
+  at once by full send. Each batch settles the waits of
+  the sessions it touched in its own transaction, so signals may come in any order. What the agent
+  tells (a report, a title, an attachment, a link) never closes a wait.
+- **Full send.** A session the person marks (`full_sends`) answers its waits by itself, the rule
+  kept with each answer: a permission is allowed, a question takes the recommended option (one
+  without stays the person's), a merge, accept, look or full send request is approved; by hand
+  stays the person's, and so does an answer GitHub refused, which full send would only send
+  again, or one full send could not carry out (the wait says why). A session that ended answers
+  nothing more. Approving marks the session and answers its open waits, and the works on its
+  repository and branch hand out their asks again, which it answers too; refusing answers its
+  request no and ends the mark.
+- **Asks from works** (`ee/host/src/asks.rs`). A pull request the host proves asks too, never
+  an agent for it: a look while a picture of its head waits for one, an accept while what it
+  weakens waits for an admin, a merge once its proof passed, every picture looks right and
+  GitHub says it merges (and, while its review still passes, while that merge is owed GitHub
+  or GitHub refused it), and
+  something by hand once its review stayed stuck after the sweep looked again. Nothing once its
+  pull request merged or closed. Its asks go to each person with write access whose sessions
+  work on its repository and branch (`places` in D1, from their signals, within the board's
+  8 days), else to its pull request's author when they use the host; each ask only to who may
+  answer it (an accept to an admin, the rest to write access), as GitHub lists the repository's
+  collaborators to the app, kept 5 minutes. A wait from a work names it (`by` is `work`, and
+  `work`: its
+  repository, branch, pull request, title, the head it asks about and its page), one open wait
+  of each kind per work. The work's room hands them out on its alarm, after every write that
+  can move its review and on every observing, so the sweep repairs a space it could not reach;
+  what each space took is kept (`asked`), so asking the same again sends nothing, a person it
+  no longer asks is told so once, and a space settles the same asks twice to the same waits. A
+  wait settles (`settled`) once the work no longer asks it, or asks it of another head, also
+  one whose yes was taken but never carried out (GitHub never merged it); an ask the person
+  already answered for that head is not asked again.
+- **Answering a work's ask.** A look is given on the work's page, picture by picture (R there),
+  so a yes to it in the inbox is `409` naming the page. A yes to an accept or a merge is checked
+  first: the person's rights as for an accept today (admin) or write access for a merge, the
+  head unchanged since the ask (a head that moved opens the wait again saying so, and nothing
+  is merged), and the work still asking it (a merge also only while GitHub says it merges); then the space takes it (the first answer wins) and
+  the host carries it out, the wait staying open with the answer `taken` until GitHub shows it.
+  An accept is kept and runs the failed proof job again (`say::accept_as`). A merge is a squash
+  merge of exactly the head the ask was about (GitHub refuses one whose head moved), its
+  commit the pull request's title and number, owed through the outbox; the wait closes as
+  answered once GitHub merged it, and a refusal (not mergeable, a required check missing, the
+  app may not) opens it again with GitHub's reason in plain words (`refused`). A full send
+  session's look gives the looks right verdicts in the person's name, its accept accepts, and
+  its merge goes through the outbox and the head check as the person's would. What full send
+  could not carry out opens its wait again, saying why.
+- **Efforts.** `efforts`, `links` (the eight `LinkKind`s; part of is the parent, one per effort,
+  never a loop, a told one never replacing the person's) and `attachments` (a session to an
+  effort, seen, told or by the person, a told one never replacing the person's). An agent names
+  an effort by id or title; a title the space lacks makes one. The tree rolls up where each
+  effort stands from its sessions, their open waits and its parts. An effort reads only its
+  sessions that said anything in the board's window (8 days), so reading it never grows with
+  every session it ever had; the inbox shows the 500 oldest open waits.
+- **Migrations.** The space counts the migrations it ran in `migrations`, each in the
+  transaction that records it; the first is the tables made before they were counted.
+- **The way back.** The companion holds one socket to the person's space
+  (`/api/track/v1/companion`, opened with their CLI token and kept only while it holds), down
+  which the space tells `fearlezz_track::Down`: first what holds now (the sessions marked full
+  send, the answers given on the host in the last day to asks a tool put, the open status
+  requests), then each answer given on the host or by full send to a question or permission,
+  each full send mark or its end, and each status request. A request for a session's status
+  stays open (`status_asks`) until the session reports.
+- **Live.** `/live/board` hands the page's WebSocket to the person's space, which sends the
+  board with the inbox, the sessions marked full send and when the person last answered an ask,
+  then each session a batch changed, each wait that opened or closed, the efforts' tree when an
+  effort, a link, an attachment or a wait changed, every mark when one was set or ended, and on an alarm each
+  session that went quiet with no new signal (set for the next moment time alone moves a session,
+  while a board is open). A board whose sign in ended is closed with `1008` at the next change.
+- **Decay.** The space has one alarm, set for the earliest of the next quiet session an open
+  board must be told of and the day's decay (`Store::decay`, a day after it last ran): a session
+  whose last signal is past Recent (30 days) and whose efforts were all done over 30 days ago, or
+  that is on none, rolls into one row of `summaries` with what it reported, which its effort's
+  page still shows, and its signals go; past a year the summary keeps when and where only, past
+  three it goes. A session with an open wait stays whole. In a worker built with `test-hooks`,
+  `POST /__test/space/clock` moves the signed in person's space clock ahead (`{"ahead"}` in
+  milliseconds), `POST /__test/space/alarm` runs its decay and alarm now, and `GET` says how long
+  until its alarm.
+
+Track protocol, version 1. The companion names itself in `User-Agent` as
+`fearlezz-companion/<version>`.
+
+| Call | Does |
+| --- | --- |
+| `POST /api/track/v1/signals` | With a CLI token (`Authorization: Bearer fzh_…`), body `fearlezz_track::Batch` (`{"signals": [...]}`, oldest first). `200 {"new", "known"}` (`Accepted`): every signal is kept either way, so the companion may drop them. `401` with what to do when the token does not hold; `413` for more than 500 signals or a body over 1 MiB; `400` for a body that is no batch, an `n` of 0, a time beyond a JavaScript number, a session id, repository, branch, folder name, title or effort title over 256 characters, an ask's words, an option, a report or why full send is asked for over 4096, a last message or an answer's words over 16384, or an ask with over 32 options. A refused batch keeps nothing. |
+| `GET /api/track/v1/board` | With a browser session: `{"now", "sessions": [Session & {"work"?}]}`, `now` and every time in milliseconds since the epoch, `work` the path of the session's work. `401` without a session. |
+| `GET /api/track/v1/inbox` | With a browser session: `Inbox`, `{"now", "groups": [{"kind", "waits": [Wait]}]}`, the open waits by kind (question, permission, merge, accept, look, by hand, full send), oldest first, each naming who asks (`from`: a session and its signal, or a work). `401` without a session. |
+| `POST /api/track/v1/waits/<id>/answer` | The person's answer, as JSON from the app's page with a browser session: `{"answer": "option", "index"}`, `{"answer": "words", "words"}`, `{"answer": "yes"}` or `{"answer": "no"}`, with `"version"` (the wait's) and `"key"` (1 to 256 characters). `200` the wait as it now is; the same key again answers the same. `409 {"error", "wait"}` when it closed first (the error names who answered and where), was answered first and waits for GitHub, or changed since that version; `400` for an answer it does not take; `404` for no such wait. A yes to a request for full send marks the session. A work's ask: a yes to a look is `409` naming the work's page; a yes to an accept or a merge is `403` without the rights, `409` saying why when its head moved since the ask or it no longer asks it, and otherwise the wait with the answer `taken`, open until GitHub shows it carried out. |
+| `POST /api/track/v1/full-send` | `{"session": {"agent", "id"}, "approve"}` from the app's page: marks the session full send or refuses and ends it. `200 {"full_send", "closed"}`, the mark (`FullSend`) or null, and the waits that closed. |
+| `GET /api/track/v1/efforts` | With a browser session: `Tree`, `{"now", "efforts": [Row]}`, each row its effort, where it stands rolled up, its sessions (each with the agent's latest word) and its parts. |
+| `GET /api/track/v1/recent?days=7` or `days=30` | With a browser session: `Recent` (`fearlezz_track::Recent`, `ee/host/src/space/recent.rs`), `{"now", "days", "from", "week", "lines"}`: each effort of the window a line from its first fact (`from`, `began` when that is in the window) to when it was done (`to`, none while open), its parts as lines under it, and its stations oldest first (`started`, `pull_opened`, `proved` the day's last pass, `needs_you` with the ask's words and `open` while it waits, `merged`, `landed`, `working` now). The space reads its window through indexes (efforts open or done in it, attached sessions heard in it, waits that opened in it, merges it saw); the works those sessions are on come from the database, only those the person may read. `400` for another window, `401` without a session. A page reads it again on a `waits` or `efforts` message of the board's live connection. |
+| `POST /api/track/v1/efforts` | `{"title", "parent"?, "done"?}` from the app's page: makes an effort (`Effort`); `404` for a parent the space lacks. |
+| `GET /api/track/v1/efforts/<id>` | `Detail`: the effort's row, its links either way and what happened to it, newest first; and `works`, each work its sessions (its own and its parts') are on that the host holds and the person may read (`ee/host/src/space/worked.rs`): its repository, branch and page, its pull request (number, title, URL, open), its newest run (passed, failed, running or cancelled, its checks and those that failed, when it opened and how long it took, in milliseconds), how many runs it had, and its newest run's pictures (how many stills and films, a few stills as paths under a fresh grant to the run's files, and the newest look a person gave, by whom and when). `404` for one the space lacks. |
+| `POST /api/track/v1/efforts/<id>/links` | `{"link", "to"}` from the app's page: the link (`Link`). `400` to itself, `404` for an effort the space lacks, `409` for a part of that would loop. |
+| `POST /api/track/v1/efforts/<id>/done` | `{"done": true}` or `{"done": false}` from the app's page: the person says the effort is done (keeping when it was first done) or opens it again; the effort as it now is (`Effort`, `finished` its time and `person`). An effort is also done when the first merge of a work its sessions are on reaches the space and it lands (`done: landed`, which an effort an agent names starts with): `finished` by `seen`, once per work, so one the person opened again stays open. `400` without `done`, `404` for an effort the space lacks. |
+| `POST /api/track/v1/attachments` | `{"session": {"agent", "id"}, "effort"}` from the app's page: attaches a session as the person says (`Attachment`). |
+| `GET /api/track/v1/companion` | The companion's WebSocket, with a CLI token: first `{"kind": "now", "full_send": [SessionKey], "answers": [Delivered], "status": [StatusAsk]}`, then `{"kind": "answered", "session", "n", "answer", …, "who", "rule"?}`, `{"kind": "full_send", "session", "on"}` and `{"kind": "status_asked", "session", "at"}` (`fearlezz_track::Down`; a kind a companion does not know it passes over). Closed with `1008` once the token no longer holds. `401` without a token that holds, a browser session included; `426` without upgrading. |
+| `POST /api/track/v1/status` | `{"session": {"agent", "id"}}` from the app's page: `StatusAnswer`, `{"status": "delivered"}` once a working session's request is kept, told to its companion now or when it next connects (its agent reports after its current step; a stop or end without a report closes it), `{"status": "idle", "last_word"?}` for one that is not at work, `{"status": "ended", "last_word"?}`, or `{"status": "reported", "words", "at"}` when it reported since it last moved on. `404` for a session the space lacks. |
+| `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions", "inbox", "full_send", "answered"}` (`full_send` the sessions marked full send, `answered` when the person last answered an ask in the past week, or null), then `{"kind": "sessions", "now", "sessions"}` with each session that changed, `{"kind": "waits", "now", "waits"}` with each wait that opened or closed, `{"kind": "efforts", "tree"}`, and `{"kind": "full_send", "full_send"}` with every mark after one was set or ended. Without upgrading, the board as JSON. |
+
+Three pages read the space, each for a signed in person (anyone else signs in first):
+
+- `/` is what needs the person (`ee/app/src/NeedsPage.tsx`), where every page's Esc leads: one
+  column per kind of ask, oldest first, and a focus that decides one ask at a time and moves on.
+  Signed out, `/` is the landing; the list of works and repositories the home page showed is at
+  `/repositories`.
+- `/board` is one tree of efforts (`ee/app/src/BoardPage.tsx`): each session with its latest
+  word and how it stands, S asks it for its status in place, F turns its full send off.
+- `/recent` is what happened lately (`ee/app/src/RecentPage.tsx`, its lanes laid out by
+  `metro.ts`): each effort of 7 or 30 days a pencil line with its stations, j k to pick one and
+  Enter to open its effort; it reads the recent route again on a `waits` or `efforts` message.
+- `/-/efforts/<id>` is an effort's page (`ee/app/src/EffortPage.tsx`): its parts and the part
+  picked, with its pull request, proof, agent, latest status and what happened.
+
+The page's types of the track model are generated into `ee/app/src/track.ts`
+(`host-tests/tests/types.rs`).
+
+### Browser push
+
+The host tells a person what needs them by browser push (desktop, and a phone with the page on
+its home screen); email and ntfy come later. Its crypto is Web Crypto, as the rest of the host's
+(`ee/host/src/crypto.rs`):
+
+- **Signed.** Every push carries a VAPID header (RFC 8292), `vapid t=<JWT>, k=<public key>`:
+  an ES256 JWT for the push service's origin, expiring within 12 hours, whose `sub` is the app
+  origin, signed with the host's P-256 key, `VAPID_KEY`, whose uncompressed public key is `k`.
+- **Encrypted.** The payload is encrypted for the subscription as RFC 8291 says (`aes128gcm`):
+  a fresh sender key and salt per push, one record of 4096 bytes, so a payload holds at most
+  4079 bytes. `tests/ee` holds it to the RFC's own example (section 5 and Appendix A) through a
+  route only the tests build in.
+
+- **Browsers.** Each browser push is on in is kept in the person's space (`push_browsers`, by
+  the first 16 bytes of the SHA-256 of its endpoint, at most 20), named and placed from the
+  `User-Agent` it subscribed with (`Firefox`, `Linux`; a page on an iPhone's home screen is the
+  `Home screen app`). Only an HTTPS endpoint of a known push service is taken (FCM, Mozilla,
+  Apple, Windows), and keys that are a point on P-256 (Web Crypto must take it) and 16 bytes. A push its service answers
+  `404` or `410` forgets the browser. The page never reads an endpoint back. Signing a browser
+  out turns push off in it first, so whoever signs in next never sees the asks of who left; a
+  subscription made with a key the host no longer has is made again when push is turned on, and
+  the service worker subscribes again by itself when the browser ends or renews one
+  (`pushsubscriptionchange`).
+- **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
+  (`push_settings`), so a kind added later pushes from the start.
+- **Asks.** Every change of the space's waits passes `notify` (`ee/host/src/space.rs`), board
+  open or not. A wait that needs the person now (open, no answer taken) and was not pushed is
+  pushed to each browser, unless its kind is off: `Urgency: high`, kept a day, tagged
+  `wait-<id>` (its `Topic` too, so a later push of it replaces one not yet delivered), and Open
+  goes to `/?ask=<id>`, which the needs page opens on that ask's focus. Its title says what it
+  asks (`Merge “Settings and admin”?`, `Look at “…”`, `Allow …?`, or a question's own words)
+  and its body where and who waits (`owner/repo #137 · Checks passed.`, `owner/repo · Claude
+  Code waits.`, or why GitHub refused). A wait pushed that no longer needs the person (answered
+  anywhere, its yes taken, moved on) is closed: a `close` push, `Urgency: low`, kept an hour.
+  The space keeps which waits it pushed (`push_shown`), so a merge GitHub refused, open again,
+  pushes again, and an ask answered before its push (full send, or moved on in the same batch)
+  pushes nothing. Each browser is pushed at once, every push given up after 10 seconds, and only
+  after the boards and any companion waiting on the change were told; a browser whose push
+  cannot be made or sent fails alone. Apple's push service gets no `close`, since Safari ends a subscription that
+  is pushed to without a notification shown; there the notification stays until it is opened. Chrome and Firefox take a close that shows nothing, but only so often: Chrome then shows a
+  notification of its own that the site updated in the background, and Firefox counts it against
+  a quota that ends the subscription once spent.
+- **Served from the root.** The service worker (`ee/app/public/sw.js`) is `/sw.js`, so its scope
+  is the whole app, and `/manifest.webmanifest` lets a phone open the page from its home screen
+  (iOS pushes only there). Each push is JSON: `show` (title, body, tag, where Open leads, and
+  whether it offers Later) or `close` (a tag).
+
+| Call | Does |
+| --- | --- |
+| `GET /api/track/v1/push/key` | Anyone: `{"key"}`, the host's VAPID public key, base64url. `404` when the host has no `VAPID_KEY`. |
+| `GET /api/track/v1/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
+| `POST /api/track/v1/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
+| `POST /api/track/v1/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the space lacks. |
+| `POST /api/track/v1/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the inbox's order; `400` for a kind there is not. |
+| `POST /api/track/v1/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
+
+The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
+with Turn off and this one marked, the note for phones, Send a test (T), What pushes, and how a
+push looks. `tests/ee` drives it against a fake push service that decrypts what it got with the
+browser's keys.
+
+**Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
+ec_paramgen_curve:P-256`, put the PEM in 1Password as `VAPID_KEY` (declared in
+`secretspec.toml`), and run `host-push-secrets`. Without it the host pushes nothing. A new key
+ends every subscription made with the old one, so keep it.
 
 ### Two origins
 

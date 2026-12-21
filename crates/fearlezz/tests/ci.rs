@@ -120,6 +120,22 @@ fn ci_fails_when_a_check_fails() {
 }
 
 #[test]
+fn an_unstable_check_fails_ci_as_its_summary_says() {
+    // `flaky` reads `.runs/mode`, which is not an input: the same inputs give both outcomes.
+    let repo = repo_with(
+        "[check.flaky]\nrun = \"test \\\"$(cat .runs/mode)\\\" = pass\"\nstage = \"working\"\n\
+         inputs = [\"src/**\"]\n",
+    );
+    repo.write(".runs/mode", "fail");
+    assert!(!ci(&repo).ok);
+    repo.write(".runs/mode", "pass");
+    let (out, text) = summary(&repo);
+    assert!(out.stdout.contains("unstable flaky"), "{}", out.stdout);
+    assert!(text.contains("**Not proven**"), "{text}");
+    assert!(!out.ok, "{}", out.stdout);
+}
+
+#[test]
 fn ci_leaves_the_journal_of_the_branch_alone() {
     let repo = branch_with_change();
     repo.fz(&["say", "note", "started"]);
@@ -618,6 +634,49 @@ fn reading_findings_another_way_is_red() {
         &out,
         "weakens lint: its findings are read another way (jsonl, now sarif)",
     );
+}
+
+/// `LINTED` with every finding of its check at `level`, or none when it is empty.
+fn findings_at(level: &str) -> String {
+    let set = if level.is_empty() {
+        String::new()
+    } else {
+        format!(", level = \"{level}\"")
+    };
+    LINTED.replace(
+        "lints = [\"ruff\"] }",
+        &format!("lints = [\"ruff\"]{set} }}"),
+    )
+}
+
+#[test]
+fn lowering_the_findings_level_is_red_and_named() {
+    // A secret scan's findings carry no level of their own: `level = "gate"` is what blocks.
+    for (from, to) in [("gate", "flag"), ("gate", "hint"), ("flag", "hint")] {
+        let out = ci_between(&findings_at(from), &findings_at(to));
+        assert_weakens(
+            &out,
+            &format!("weakens lint: its findings level goes from {from} to {to}"),
+        );
+    }
+}
+
+#[test]
+fn unsetting_the_findings_level_is_red_and_named() {
+    let out = ci_between(&findings_at("gate"), &findings_at(""));
+    assert_weakens(
+        &out,
+        "weakens lint: its findings no longer all get one level (was gate)",
+    );
+}
+
+#[test]
+fn raising_or_setting_the_findings_level_is_fine() {
+    for (from, to) in [("flag", "gate"), ("", "hint")] {
+        let out = ci_between(&findings_at(from), &findings_at(to));
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
+    }
 }
 
 #[test]

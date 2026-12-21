@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use worker::{Cache, Env, Headers, Request, Response, wasm_bindgen::JsValue};
 
 use crate::work::read;
-use crate::{Answer, Config, Refusal, access, files, github, not_found, repo_key, review};
+use crate::{Answer, Config, Refusal, files, github, not_found, repo_key, repository, review};
 
 /// How long a cache keeps a showcase picture, and the host the file it names: a push shows within
 /// minutes, and neither GitHub's image proxy nor the host looks up the run on every view.
@@ -78,9 +78,7 @@ pub(crate) async fn serve(req: &Request, env: &Env, config: &Config, path: &str)
     let found = match cache.get(&key, false).await? {
         Some(mut kept) => kept.json::<Found>().await?,
         None => {
-            let found = find(env, config, &repo, rest)
-                .await?
-                .ok_or_else(not_found)?;
+            let found = find(env, &repo, rest).await?.ok_or_else(not_found)?;
             let headers = Headers::new();
             headers.set("Cache-Control", &cache_control)?;
             let kept = Response::from_json(&found)?.with_headers(headers);
@@ -112,13 +110,13 @@ struct Found {
 
 /// The file a showcase shows for `segments` (the check, then the picture) of `repo`
 /// (lowercased): None for a repository without the app, or no such proven picture.
-async fn find(
-    env: &Env,
-    config: &Config,
-    repo: &str,
-    segments: &[String],
-) -> Result<Option<Found>, Refusal> {
-    let Some(branch) = access::showcase_branch(env, config, repo).await? else {
+async fn find(env: &Env, repo: &str, segments: &[String]) -> Result<Option<Found>, Refusal> {
+    // The default branch of a repository with the app, as the schedule stored it.
+    let db = env.d1("DB")?;
+    let Some(branch) = repository::mains(&db, &[repo.to_owned()])
+        .await?
+        .remove(repo)
+    else {
         return Ok(None);
     };
     let Some((run, path)) = newest(env, repo, &branch, segments).await? else {

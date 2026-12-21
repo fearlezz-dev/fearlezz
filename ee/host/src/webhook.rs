@@ -2,33 +2,31 @@
 //! secret (`X-Hub-Signature-256`); an unsigned or badly signed one is refused before anything
 //! in it is read.
 //!
-//! - `pull_request` (opened, synchronize, reopened), in a repository a CI proof reached before:
-//!   the pull request's head becomes its work's head, so its check run says it waits for CI;
-//!   closed: the app no longer comments on it and only finishes the head's check run
-//!   (`review::publish`). Its work's pages hear that it closed or opened again. A pull request
-//!   from a fork is passed over: its CI gets no OIDC token, so no hosted run comes. Each opening
-//!   starts over whether it merges, which the schedule asks GitHub once its head had no CI for
-//!   ten minutes (`review::ask_conflicts`).
-//! - `delete` of a branch: its work is closed as a closed pull request's is, since a work
-//!   without one (a spike) has nothing else to close it; a run of the branch opens it again.
-//!   Branches deleted while no webhook said so are found by the schedule (`branches.rs`).
-//! - `workflow_job`: what `jobs.rs` says, a queued job waiting on the page and a completed one
-//!   closing the run that never said done. A local run has no job; `api::close_silent` closes
-//!   it once it said nothing for an hour.
-//! - `workflow_run`: where an attempt of a proof workflow stands (one a CI run of the
-//!   repository came from). While one is going the review waits; once it completed, a leg its
-//!   plan made that opened no run never will, and a head no run of reached the host ended
-//!   without its proof. The review names what to run again; a person or an agent runs it.
-//!   GitHub does not resend a delivery the host missed, so the schedule asks GitHub about an
-//!   attempt it has not heard completed for ten minutes (`review::ask_attempts`).
+//! A webhook is a hint, never a fact the host keeps: it makes the work it names due now
+//! (`reconcile::hint`), and the work's room asks GitHub where it stands. GitHub does not resend a
+//! delivery the host missed, and a late one may say less than GitHub knows now; either way the
+//! work is observed on its own cadence too, so nothing depends on a webhook arriving.
+//!
+//! - `pull_request`, in a repository a CI proof reached before: names the work of its branch, made
+//!   if it is new (its pull request's head, title and author come from GitHub when it is
+//!   observed). A pull request from a fork is passed over: its CI gets no OIDC token, so no hosted
+//!   run comes. A repository no CI proof ever reached does not prove with Fearlezz (the app can
+//!   be installed on every repository of an owner), so its pull requests get no work and no check
+//!   run that would wait for CI forever. Its first proof makes the work itself.
+//! - `delete` of a branch, `workflow_job` and `workflow_run`: name the work of their branch.
+//! - `installation` and `installation_repositories`, of any action: the stored repositories and
+//!   their default branches are listed again at once (`repository::store`). When created,
+//!   unsuspended, new permissions accepted or repositories added, the app may also write where
+//!   it could not, so what GitHub refused there over the app's access (no installation or
+//!   token, or a `403` or `404` without a wait) is owed again (`outbox::unblock`) and their
+//!   works are due now. A write GitHub refused for its body (a `422`) stays refused: access does
+//!   not make it right. An installation removed or suspended needs
+//!   nothing more: GitHub refuses the next write, which blocks it with GitHub's reason.
 
-use fearlezz_proof::events::Source;
 use serde::Deserialize;
-use wasm_bindgen::JsValue;
 use worker::{D1Database, Env, Request, Response};
 
-use crate::work::{Derive, Event, RUNS, RunRow, Write};
-use crate::{Answer, Config, Refusal, api, crypto, github, jobs, now, room};
+use crate::{Answer, Config, Refusal, crypto, reconcile};
 
 #[derive(Deserialize)]
 struct Repository {
@@ -45,20 +43,11 @@ struct PullEvent {
 #[derive(Deserialize)]
 struct Pull {
     number: u64,
-    title: String,
-    html_url: Option<String>,
     head: Head,
-    user: Option<User>,
-}
-
-#[derive(Deserialize)]
-struct User {
-    login: String,
 }
 
 #[derive(Deserialize)]
 struct Head {
-    sha: String,
     #[serde(rename = "ref")]
     branch: String,
     repo: Option<Repository>,
@@ -73,23 +62,37 @@ struct DeleteEvent {
 }
 
 #[derive(Deserialize)]
-struct JobEvent {
+struct InstallationEvent {
     action: String,
+    installation: Installation,
+}
+
+#[derive(Deserialize)]
+struct Installation {
+    account: Account,
+}
+
+#[derive(Deserialize)]
+struct Account {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct InstallationRepositoriesEvent {
+    action: String,
+    #[serde(default)]
+    repositories_added: Vec<Repository>,
+}
+
+#[derive(Deserialize)]
+struct JobEvent {
     workflow_job: WorkflowJob,
     repository: Repository,
 }
 
 #[derive(Deserialize)]
 struct WorkflowJob {
-    id: u64,
-    run_id: u64,
-    run_attempt: u32,
-    /// The runner that took it; none while it is queued.
-    runner_name: Option<String>,
-    name: String,
-    head_sha: String,
     head_branch: Option<String>,
-    html_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -100,15 +103,7 @@ struct RunEvent {
 
 #[derive(Deserialize)]
 struct WorkflowRun {
-    id: u64,
-    run_attempt: u32,
-    /// Where it stands, with its `conclusion` once completed, which `github::stands` reads.
-    status: String,
-    conclusion: Option<String>,
-    head_sha: String,
     head_branch: Option<String>,
-    /// The workflow file (`.github/workflows/proof.yml`).
-    path: String,
     /// The repository its commit is from: a fork's for a pull request from one.
     head_repository: Option<Repository>,
 }
@@ -137,7 +132,28 @@ pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
         "pull_request" => pull_request(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "workflow_job" => workflow_job(env, serde_json::from_slice(&body).map_err(bad)?).await?,
         "workflow_run" => workflow_run(env, serde_json::from_slice(&body).map_err(bad)?).await?,
-        "delete" => delete(env, config, serde_json::from_slice(&body).map_err(bad)?).await?,
+        "delete" => delete(env, serde_json::from_slice(&body).map_err(bad)?).await?,
+        "installation" => {
+            let event: InstallationEvent = serde_json::from_slice(&body).map_err(bad)?;
+            let given = ["created", "unsuspend", "new_permissions_accepted"];
+            // The event may not list its repositories (an installation on all of them), so every
+            // repository of its account counts.
+            if given.contains(&event.action.as_str()) {
+                let owner = event.installation.account.login.to_lowercase();
+                installed(env, &format!("{}/%", literal(&owner))).await?;
+            }
+            listed(env, config).await;
+        }
+        "installation_repositories" => {
+            let event: InstallationRepositoriesEvent =
+                serde_json::from_slice(&body).map_err(bad)?;
+            if event.action == "added" {
+                for repository in &event.repositories_added {
+                    installed(env, &literal(&repository.full_name.to_lowercase())).await?;
+                }
+            }
+            listed(env, config).await;
+        }
         _ => {}
     }
     Ok(Response::empty()?.with_status(202))
@@ -151,71 +167,61 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
         return Ok(());
     }
     let repo = repository.to_lowercase();
-    let db = env.d1("DB")?;
-    let number = (pull.number as f64).into();
-    match event.action.as_str() {
-        "closed" => {
-            db.prepare(
-                "INSERT INTO pulls (repo, number, closed) VALUES (?1, ?2, 1) ON CONFLICT (repo, number) DO UPDATE SET closed = 1",
-            )
-            .bind(&[repo.as_str().into(), number])?
-            .run()
-            .await?;
-            told_closed(env, &repo, pull.number).await
-        }
-        "opened" | "synchronize" | "reopened" => {
-            db.prepare(
-                "INSERT INTO pulls (repo, number) VALUES (?1, ?2) ON CONFLICT (repo, number) DO UPDATE SET closed = 0",
-            )
-            .bind(&[repo.as_str().into(), number])?
-            .run()
-            .await?;
-            // A repository no CI proof ever reached does not prove with Fearlezz (the app can be
-            // installed on every repository of an owner), so its pull requests get no work and
-            // no check run that would wait for CI forever. Its first proof makes the work itself.
-            if !proven(&db, &repo).await? {
-                return Ok(());
-            }
-            let id: Option<String> = db
-                .prepare(
-                    "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, author, head_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
-                     ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, pull = excluded.pull, \
-                     pull_title = excluded.pull_title, pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head, \
-                     author = COALESCE(excluded.author, works.author), gone = NULL, head_at = excluded.head_at, mergeable = NULL, base = NULL \
-                     RETURNING id",
-                )
-                .bind(&[
-                    crypto::random_id()?.into(),
-                    repo.as_str().into(),
-                    repository.as_str().into(),
-                    pull.head.branch.as_str().into(),
-                    (pull.number as f64).into(),
-                    pull.title.as_str().into(),
-                    pull.html_url.as_deref().map_or(JsValue::NULL, JsValue::from),
-                    pull.head.sha.as_str().into(),
-                    pull.user
-                        .as_ref()
-                        .map_or(JsValue::NULL, |u| u.login.as_str().into()),
-                    (now() as f64).into(),
-                ])?
-                .first(Some("id"))
-                .await?;
-            match id {
-                Some(id) => {
-                    // An opening (of this pull request again, or of a new one on a branch whose
-                    // last one closed) tells its pages whether it is closed now, with the review.
-                    let write = Write {
-                        statements: Vec::new(),
-                        event: (event.action != "synchronize").then_some(Event::Closed),
-                        derive: Derive::Review,
-                    };
-                    room::write(env, &id, &write).await
-                }
-                None => Ok(()),
-            }
-        }
-        _ => Ok(()),
+    // A pull request that closed makes no work; the one it had is observed.
+    if !matches!(event.action.as_str(), "opened" | "synchronize" | "reopened") {
+        return reconcile::hint_branch(env, &repo, &pull.head.branch).await;
     }
+    let db = env.d1("DB")?;
+    if !proven(&db, &repo).await? {
+        return Ok(());
+    }
+    // The branch's work is the pull request's: one opened on a branch whose last one closed
+    // takes its place. What else GitHub holds of it is read when it is observed.
+    let id: Option<String> = db
+        .prepare(
+            "INSERT INTO works (id, repo, repository, branch, pull) VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT (repo, branch) DO UPDATE SET pull = excluded.pull \
+             RETURNING id",
+        )
+        .bind(&[
+            crypto::random_id()?.into(),
+            repo.as_str().into(),
+            repository.as_str().into(),
+            pull.head.branch.as_str().into(),
+            (pull.number as f64).into(),
+        ])?
+        .first(Some("id"))
+        .await?;
+    match id {
+        Some(id) => reconcile::hint(env, &id).await,
+        None => Ok(()),
+    }
+}
+
+/// `name` as a `LIKE` pattern that matches only itself (`\` escapes).
+fn literal(name: &str) -> String {
+    name.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// Lists the app's installations again for an installation webhook. A listing GitHub fails is
+/// logged, not refused: the schedule lists them again within ten minutes.
+async fn listed(env: &Env, config: &Config) {
+    if let Err(error) = crate::repository::store(env, config).await {
+        worker::console_error!("the installed repositories were not listed again: {error}");
+    }
+}
+
+/// The app may write to the repositories `repos` names again (a repository, or `owner/%` for
+/// every one of an account): what GitHub refused there over the app's access is owed again, and
+/// each work it was for is due now.
+async fn installed(env: &Env, repos: &str) -> worker::Result<()> {
+    let db = env.d1("DB")?;
+    for work in crate::outbox::unblock(&db, repos).await? {
+        reconcile::hint(env, &work).await?;
+    }
+    Ok(())
 }
 
 /// Whether a CI run of `repo` ever reached the host: only then does it prove with Fearlezz.
@@ -231,90 +237,22 @@ async fn proven(db: &D1Database, repo: &str) -> worker::Result<bool> {
     Ok(found.is_some())
 }
 
-/// Closes the work of a deleted branch, once GitHub says it is gone.
-async fn delete(env: &Env, config: &Config, event: DeleteEvent) -> worker::Result<()> {
+async fn delete(env: &Env, event: DeleteEvent) -> worker::Result<()> {
     if event.ref_type != "branch" {
         return Ok(());
     }
     let repo = event.repository.full_name.to_lowercase();
-    crate::branches::deleted(env, config, &repo, &event.name).await
-}
-
-/// Tells the pages of the work of pull request `number` of `repo` that it closed.
-async fn told_closed(env: &Env, repo: &str, number: u64) -> worker::Result<()> {
-    let db = env.d1("DB")?;
-    let id: Option<String> = db
-        .prepare("SELECT id FROM works WHERE repo = ?1 AND pull = ?2 ORDER BY rowid DESC")
-        .bind(&[repo.into(), (number as f64).into()])?
-        .first(Some("id"))
-        .await?;
-    let Some(id) = id else {
-        return Ok(());
-    };
-    let write = Write {
-        statements: Vec::new(),
-        event: Some(Event::Closed),
-        derive: Derive::No,
-    };
-    room::write(env, &id, &write).await
+    reconcile::hint_branch(env, &repo, &event.name).await
 }
 
 async fn workflow_job(env: &Env, event: JobEvent) -> worker::Result<()> {
-    let job = &event.workflow_job;
     let repo = event.repository.full_name.to_lowercase();
-    let Some(branch) = &job.head_branch else {
-        return Ok(());
-    };
-    let db = env.d1("DB")?;
-    db.prepare(
-        "INSERT INTO jobs (repo, id, workflow_run, run_attempt, runner, name, head, branch, state, url, since) \
-         VALUES (?1, ?2, ?3, ?10, ?11, ?4, ?5, ?6, ?7, ?8, ?9) \
-         ON CONFLICT (repo, id) DO UPDATE SET state = excluded.state, head = excluded.head, \
-         runner = COALESCE(excluded.runner, jobs.runner)",
-    )
-    .bind(&[
-        repo.as_str().into(),
-        (job.id as f64).into(),
-        (job.run_id as f64).into(),
-        job.name.as_str().into(),
-        job.head_sha.as_str().into(),
-        branch.as_str().into(),
-        event.action.as_str().into(),
-        job.html_url.as_deref().map_or(JsValue::NULL, JsValue::from),
-        (now() as f64).into(),
-        f64::from(job.run_attempt).into(),
-        job.runner_name.as_deref().map_or(JsValue::NULL, JsValue::from),
-    ])?
-    .run()
-    .await?;
-    if event.action == "completed" {
-        cancel(env, &repo, job).await?;
+    match &event.workflow_job.head_branch {
+        Some(branch) => reconcile::hint_branch(env, &repo, branch).await,
+        None => Ok(()),
     }
-    let work: Option<String> = db
-        .prepare("SELECT id FROM works WHERE repo = ?1 AND branch = ?2")
-        .bind(&[repo.as_str().into(), branch.as_str().into()])?
-        .first(Some("id"))
-        .await?;
-    if let Some(work) = work {
-        // A runner names the leg of the run the job is, which can move the review.
-        let derive = match job.runner_name {
-            Some(_) => Derive::Review,
-            None => Derive::No,
-        };
-        let write = Write {
-            statements: Vec::new(),
-            event: Some(Event::Waiting),
-            derive,
-        };
-        room::write(env, &work, &write).await?;
-    }
-    Ok(())
 }
 
-/// Keeps where an attempt of a proof workflow stands (`github::stands`) and when the host heard
-/// it, and derives the review of its branch's work again. Only an attempt of a workflow a CI run of the
-/// repository came from, or of a workflow run such a run names, is kept: every other workflow
-/// of the repository never moves a review, nor does a fork's run, as with its pull requests.
 async fn workflow_run(env: &Env, event: RunEvent) -> worker::Result<()> {
     let run = &event.workflow_run;
     let repository = &event.repository.full_name;
@@ -323,101 +261,8 @@ async fn workflow_run(env: &Env, event: RunEvent) -> worker::Result<()> {
         return Ok(());
     }
     let repo = repository.to_lowercase();
-    let db = env.d1("DB")?;
-    let kept: Option<String> = db
-        .prepare(
-            "INSERT INTO attempts (repo, workflow_run, run_attempt, head, path, status, heard) \
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS ( \
-               SELECT 1 FROM works w JOIN runs r ON r.work = w.id \
-               WHERE w.repo = ?1 AND json_extract(r.source, '$.workflow') = ?5) \
-             OR EXISTS ( \
-               SELECT 1 FROM runs r JOIN works w ON w.id = r.work \
-               WHERE json_extract(r.source, '$.run_id') = ?2 AND w.repo = ?1) \
-             ON CONFLICT (repo, workflow_run, run_attempt) \
-               DO UPDATE SET status = excluded.status, heard = excluded.heard \
-               WHERE attempts.status != 'completed' \
-             RETURNING status",
-        )
-        .bind(&[
-            repo.as_str().into(),
-            (run.id as f64).into(),
-            f64::from(run.run_attempt).into(),
-            run.head_sha.as_str().into(),
-            run.path.as_str().into(),
-            github::stands(&run.status, run.conclusion.as_deref()).into(),
-            (now() as f64).into(),
-        ])?
-        .first(Some("status"))
-        .await?;
-    let (Some(_), Some(branch)) = (kept, &run.head_branch) else {
-        return Ok(());
-    };
-    let work: Option<String> = db
-        .prepare("SELECT id FROM works WHERE repo = ?1 AND branch = ?2")
-        .bind(&[repo.as_str().into(), branch.as_str().into()])?
-        .first(Some("id"))
-        .await?;
-    match work {
-        Some(work) => {
-            let write = Write {
-                statements: Vec::new(),
-                event: None,
-                derive: Derive::Review,
-            };
-            room::write(env, &work, &write).await
-        }
+    match &run.head_branch {
+        Some(branch) => reconcile::hint_branch(env, &repo, branch).await,
         None => Ok(()),
     }
-}
-
-/// Closes, as cancelled, the run of `repo` still running that the completed `job` was.
-async fn cancel(env: &Env, repo: &str, job: &WorkflowJob) -> worker::Result<()> {
-    #[derive(Deserialize)]
-    struct NameRow {
-        name: String,
-    }
-    let Some(runner) = &job.runner_name else {
-        return Ok(());
-    };
-    let db = env.d1("DB")?;
-    let binds = [
-        repo.into(),
-        (job.run_id as f64).into(),
-        f64::from(job.run_attempt).into(),
-        runner.as_str().into(),
-    ];
-    // Every job of the attempt this runner took, this one stored already.
-    let names: Vec<String> = db
-        .prepare(
-            "SELECT name FROM jobs WHERE repo = ?1 AND workflow_run = ?2 AND run_attempt = ?3 AND runner = ?4",
-        )
-        .bind(&binds)?
-        .all()
-        .await?
-        .results::<NameRow>()?
-        .into_iter()
-        .map(|r| r.name)
-        .collect();
-    let rows = db
-        .prepare(format!(
-            "{RUNS} WHERE w.repo = ?1 AND r.state = 'running' AND json_extract(r.source, '$.kind') = 'ci' \
-             AND json_extract(r.source, '$.run_id') = ?2 AND json_extract(r.source, '$.run_attempt') = ?3 \
-             AND json_extract(r.source, '$.runner_name') = ?4"
-        ))
-        .bind(&binds)?
-        .all()
-        .await?
-        .results::<RunRow>()?;
-    for row in rows {
-        let own = match row.source()? {
-            Source::Ci { job: id, .. } => {
-                jobs::own(names.iter().map(String::as_str), &id) == Some(job.name.as_str())
-            }
-            Source::Local { .. } => false,
-        };
-        if own {
-            api::cancel(env, &row.id, &row.work, false).await?;
-        }
-    }
-    Ok(())
 }

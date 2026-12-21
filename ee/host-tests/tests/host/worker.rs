@@ -31,7 +31,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(github: &str, app_key_pem: &str) -> Worker {
+    pub(crate) fn start(github: &str, app_key_pem: &str, vapid_pem: &str) -> Worker {
         let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host");
         let state = tempfile::tempdir().unwrap();
         let persist = state.path().to_str().unwrap().to_owned();
@@ -74,6 +74,7 @@ impl Worker {
             ("GITHUB_APP_KEY", app_key_pem.to_owned()),
             ("SIGNING_KEY", SIGNING_KEY.to_owned()),
             ("WEBHOOK_SECRET", WEBHOOK_SECRET.to_owned()),
+            ("VAPID_KEY", vapid_pem.to_owned()),
             ("CLI_MINIMUM", CLI_MINIMUM.to_owned()),
             ("SHOWCASE_REPOSITORY", "owner/showcase".to_owned()),
         ];
@@ -155,6 +156,18 @@ impl Worker {
         assert_eq!(status, 200, "counting the rows of {run} failed: {said}");
         let counted: serde_json::Value = serde_json::from_str(&said).unwrap();
         counted["rows"].as_u64().unwrap()
+    }
+
+    /// The rows of one SQL query on the worker's local D1, as JSON objects (`test-hooks`).
+    pub(crate) fn query(&self, statement: &str) -> Vec<serde_json::Value> {
+        let answer = crate::agent()
+            .post(&format!("{}/__test/query", self.url))
+            .send(statement)
+            .unwrap();
+        let status = answer.status().as_u16();
+        let said = answer.into_body().read_to_string().unwrap_or_default();
+        assert_eq!(status, 200, "{statement} failed: {said}");
+        serde_json::from_str(&said).unwrap()
     }
 
     pub fn log(&self) -> String {

@@ -1,0 +1,476 @@
+//! What the automation could not settle by itself, and the tools that settle it now.
+//!
+//! Check again observes a work at once, as the sweep would within 10 minutes, and settles its
+//! review from what GitHub says; only someone with write access may ask it, and asking twice
+//! changes nothing the first did not. A review stuck though GitHub says its CI ended shows in the
+//! repository's admin section with its cause, beside what GitHub is owed and who may review.
+//! Each person sees where they are signed in and the share links they made, and may end only
+//! their own sign ins.
+
+use super::*;
+
+/// What a page sends to a tool: JSON from the app origin with the session `cookie`.
+fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
+    let origin = world().worker.url.clone();
+    let headers = [
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+        ("Cookie", cookie),
+    ];
+    request("POST", path, &headers, Some(body.to_string().into_bytes()))
+}
+
+/// Check again on the work of `branch` of `owner/review`.
+pub(crate) fn check_again(cookie: &str, branch: &str) -> Answer {
+    tool(
+        "/api/v2/check",
+        cookie,
+        &json!({"repository": "owner/review", "branch": branch}),
+    )
+}
+
+/// A pull request whose CI run opened and whose proof job then ended on GitHub, while neither
+/// the run's done nor any webhook reached the host, and its room will not look for a day: its
+/// review still says CI is proving.
+pub(crate) fn stuck_on_ci(number: u64, branch: &str, runner: &str) -> String {
+    review_proven();
+    let head = commit(&format!("a{number}"));
+    webhook(
+        "pull_request",
+        &pull_request("opened", number, branch, &head),
+    );
+    let run_id = 1000 + number;
+    let job = Job::pull("owner/review", number, branch).at(&head, run_id);
+    let run = job.open(&["tests"]);
+    job.started(&run.id, "tests");
+    send_run(&workflow_run("in_progress", run_id, 1, branch, &head));
+    let payload = workflow_job("in_progress", run_id, "proof", Some(runner), branch, &head);
+    let id = payload["workflow_job"]["id"].as_u64().unwrap();
+    webhook("workflow_job", &payload);
+    observed_pull(number);
+    // The job and its attempt end; their deliveries are lost.
+    let github = &world().github;
+    github.job_moved("owner/review", id, "completed", Some("cancelled"));
+    github.attempt(("owner/review", run_id, 1), "completed", Some("cancelled"));
+    world().worker.sql(&format!(
+        "UPDATE works SET due = unixepoch() + 86400 WHERE repo = 'owner/review' AND pull = {number}"
+    ));
+    let page = live(&format!("/owner/review/pull/{number}"), &[]).json();
+    assert_eq!(page["review"]["state"], "running", "{page:#}");
+    head
+}
+
+pub(crate) fn check_again_settles_a_review_stuck_on_ci_whose_job_ended() {
+    stuck_on_ci(610, "admin/stuck", RUNNER);
+    let writer = sign_in("writer-code", "/");
+    let answer = check_again(&writer, "admin/stuck");
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let said = answer.json();
+    assert_eq!(said["checked"], true, "{said:#}");
+    assert_eq!(said["review"]["state"], "cancelled", "settled: {said:#}");
+    let page = live("/owner/review/pull/610", &[]).json();
+    assert_eq!(page["runs"][0]["state"], "cancelled", "{page:#}");
+    assert_eq!(page["review"]["state"], "cancelled", "{page:#}");
+}
+
+pub(crate) fn check_again_needs_write_access() {
+    stuck_on_ci(611, "admin/refused", RUNNER);
+    let asked = world().github.asked("GET", "/repos/owner/review/pulls/611");
+    let reader = sign_in("reader-code", "/");
+    let answer = check_again(&reader, "admin/refused");
+    assert_eq!(answer.status, 403, "{}", answer.text());
+    assert!(answer.text().contains("write access"), "{}", answer.text());
+    // Anyone may read this public repository; reading is not enough.
+    let stranger = sign_in("stranger-code", "/");
+    let answer = check_again(&stranger, "admin/refused");
+    assert_eq!(answer.status, 403, "{}", answer.text());
+    // A token is never a person in a browser.
+    let origin = world().worker.url.clone();
+    let answer = request(
+        "POST",
+        "/api/v2/check",
+        &[
+            ("Authorization", "Bearer fzh_anything"),
+            ("Origin", origin.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        Some(br#"{"repository": "owner/review", "branch": "admin/refused"}"#.to_vec()),
+    );
+    assert_eq!(answer.status, 403, "{}", answer.text());
+    assert_eq!(
+        world().github.asked("GET", "/repos/owner/review/pulls/611"),
+        asked,
+        "nobody it refused made the host ask GitHub"
+    );
+    let page = live("/owner/review/pull/611", &[]).json();
+    assert_eq!(page["review"]["state"], "running", "{page:#}");
+}
+
+/// A job a runner the run does not name took ended: nothing closes the run, so the review stays
+/// stuck. It shows in the admin section once past its grace, and Check again twice changes
+/// nothing: no event, the same review.
+pub(crate) fn a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing() {
+    stuck_on_ci(612, "admin/listed", "another runner");
+    let writer = sign_in("writer-code", "/");
+    let answer = check_again(&writer, "admin/listed");
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let review = answer.json()["review"].clone();
+    assert_eq!(review["state"], "running", "{review:#}");
+    assert_eq!(review["stuck"]["cause"], "proving", "{review:#}");
+
+    // Past its grace, as if GitHub said it ended 10 minutes ago.
+    world().worker.sql(
+        "UPDATE attempts SET heard = heard - 600 WHERE repo = 'owner/review' AND workflow_run = 1612",
+    );
+    world().worker.sql(
+        "UPDATE works SET review = json_set(review, '$.stuck.since', json_extract(review, '$.stuck.since') - 600) \
+         WHERE repo = 'owner/review' AND pull = 612",
+    );
+    let answer = check_again(&writer, "admin/listed");
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let first = answer.json()["review"].clone();
+    let seq = live("/owner/review/pull/612", &[]).json()["seq"].clone();
+    let answer = check_again(&writer, "admin/listed");
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(answer.json()["review"], first, "the same review");
+    let page = live("/owner/review/pull/612", &[]).json();
+    assert_eq!(page["seq"], seq, "no event: {page:#}");
+
+    let admin = get("/api/v2/admin/owner/review", &[("Cookie", &writer)]);
+    assert_eq!(admin.status, 200, "{}", admin.text());
+    let admin = admin.json();
+    let stuck = admin["stuck"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["branch"] == "admin/listed")
+        .unwrap_or_else(|| panic!("not listed: {admin:#}"));
+    assert_eq!(stuck["path"], "/owner/review/pull/612", "{stuck:#}");
+    assert_eq!(stuck["stuck"]["cause"], "proving", "{stuck:#}");
+    assert!(
+        stuck["stuck"]["said"]
+            .as_str()
+            .unwrap()
+            .contains("CI is proving"),
+        "{stuck:#}"
+    );
+    assert_eq!(admin["role"], "write", "{admin:#}");
+    let roles = &admin["roles"];
+    assert_eq!(roles["admin"], json!(["admin"]), "{roles:#}");
+    assert!(
+        roles["write"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("writer")),
+        "{roles:#}"
+    );
+    assert!(
+        roles["read"].as_array().unwrap().contains(&json!("reader")),
+        "{roles:#}"
+    );
+
+    // A reader sees what is stuck, not who may review.
+    let reader = sign_in("reader-code", "/");
+    let admin = get("/api/v2/admin/owner/review", &[("Cookie", &reader)]).json();
+    assert_eq!(admin["role"], "read", "{admin:#}");
+    assert!(admin["roles"].is_null(), "{admin:#}");
+    // Nobody signed in sees none of it.
+    assert_eq!(
+        get("/api/v2/admin/owner/review", &[]).status,
+        401,
+        "an admin section needs a session"
+    );
+}
+
+pub(crate) fn send_now_needs_write_access() {
+    review_proven();
+    let reader = sign_in("reader-code", "/");
+    let body = json!({"repository": "owner/review"});
+    let answer = tool("/api/v2/owed/send", &reader, &body);
+    assert_eq!(answer.status, 403, "{}", answer.text());
+    let writer = sign_in("writer-code", "/");
+    let answer = tool("/api/v2/owed/send", &writer, &body);
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    assert!(answer.json()["works"].is_u64(), "{}", answer.text());
+}
+
+/// Settings list where a person is signed in and the links they made, and sign out ends only
+/// their own: one CLI, or everything but this browser.
+pub(crate) fn a_person_sees_and_ends_only_their_own_sign_ins() {
+    let here = sign_in("settler-code", "/");
+    let elsewhere = sign_in("settler-code", "/");
+    let first = super::notes::cli_token("settler");
+    let second = super::notes::cli_token("settler");
+    let theirs = super::notes::cli_token("bystander");
+    let settings = |cookie: &str| {
+        let answer = get("/api/v2/settings", &[("Cookie", cookie)]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json()
+    };
+    let mine = settings(&here);
+    assert_eq!(mine["login"], "settler", "{mine:#}");
+    assert!(
+        mine["session"]["ends"].as_f64().unwrap() > now() as f64,
+        "{mine:#}"
+    );
+    let clis = mine["clis"].as_array().unwrap().clone();
+    assert_eq!(clis.len(), 2, "{mine:#}");
+    for cli in &clis {
+        let ends = cli["ends"].as_f64().unwrap() - cli["used"].as_f64().unwrap();
+        assert!((ends - 30.0 * 86400.0).abs() < 1.0, "{cli:#}");
+    }
+    assert_eq!(mine["shares"], json!([]), "{mine:#}");
+    // A CLI token never reads settings.
+    let bearer = format!("Bearer {first}");
+    let answer = get("/api/v2/settings", &[("Authorization", &bearer)]);
+    assert_eq!(answer.status, 401, "{}", answer.text());
+
+    // Another person's CLI is not theirs to end.
+    let bystander = sign_in("bystander-code", "/");
+    let other = settings(&bystander)["clis"][0]["id"].clone();
+    let answer = tool("/api/v2/settings/sign-out", &here, &json!({"cli": other}));
+    assert_eq!(answer.status, 404, "{}", answer.text());
+    assert_eq!(
+        settings(&bystander)["clis"].as_array().unwrap().len(),
+        1,
+        "the bystander keeps their own CLI"
+    );
+
+    // One CLI ends; the other still works.
+    let one = clis[0]["id"].clone();
+    let answer = tool("/api/v2/settings/sign-out", &here, &json!({"cli": one}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        settings(&here)["clis"].as_array().unwrap().len(),
+        1,
+        "this browser keeps its CLI until asked"
+    );
+
+    // Everywhere else: the other browser and every CLI end, this browser stays.
+    let answer = tool("/api/v2/settings/sign-out", &here, &json!({"others": true}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        settings(&here)["clis"],
+        json!([]),
+        "every CLI of this person ended"
+    );
+    assert_eq!(
+        get("/api/v2/settings", &[("Cookie", &elsewhere)]).status,
+        401,
+        "the other browser is signed out"
+    );
+    for token in [&first, &second] {
+        let answer = super::notes::feedback(token, "owner/review", "main");
+        assert_eq!(answer.status, 401, "{}", answer.text());
+    }
+    // The other person's sign ins stay.
+    assert_eq!(
+        settings(&bystander)["clis"].as_array().unwrap().len(),
+        1,
+        "the bystander keeps their own CLI"
+    );
+    let _ = theirs;
+}
+
+/// The links a person made show in their settings with how often each was opened, and only
+/// theirs; revoked, a link leaves the list.
+pub(crate) fn settings_list_the_share_links_a_person_made() {
+    review_proven();
+    let head = commit("a313");
+    webhook(
+        "pull_request",
+        &pull_request("opened", 613, "admin/shared", &head),
+    );
+    let job = Job::pull("owner/review", 613, "admin/shared").at(&head, 1613);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let admin = sign_in("admin-code", "/");
+    let made = tool(
+        "/api/v2/shares",
+        &admin,
+        &json!({"repository": "owner/review", "branch": "admin/shared"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text());
+    let made = made.json();
+    let path = made["url"]
+        .as_str()
+        .unwrap()
+        .replacen(&world().worker.url, "", 1);
+    for _ in 0..2 {
+        assert_eq!(navigate(&path, &[]).status, 200, "the share page opens");
+    }
+    let settings = get("/api/v2/settings", &[("Cookie", &admin)]).json();
+    let share = settings["shares"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == made["share"]["id"])
+        .unwrap_or_else(|| panic!("not listed: {settings:#}"))
+        .clone();
+    assert_eq!(share["path"], "/owner/review/pull/613", "{share:#}");
+    assert_eq!(share["opened"].as_f64(), Some(2.0), "{share:#}");
+    assert!(share["opened_at"].is_number(), "{share:#}");
+    let writer = sign_in("writer-code", "/");
+    let theirs = get("/api/v2/settings", &[("Cookie", &writer)]).json();
+    assert!(
+        !theirs["shares"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == share["id"]),
+        "only the maker sees it: {theirs:#}"
+    );
+    let id = share["id"].as_str().unwrap();
+    let answer = tool(&format!("/api/v2/shares/{id}/revoke"), &admin, &json!({}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let settings = get("/api/v2/settings", &[("Cookie", &admin)]).json();
+    assert!(
+        !settings["shares"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == share["id"]),
+        "{settings:#}"
+    );
+}
+
+pub(crate) fn the_settings_page_asks_to_sign_in_first() {
+    let answer = navigate("/settings", &[]);
+    assert_eq!(answer.status, 302, "{}", answer.text());
+    assert_eq!(
+        answer.header("location"),
+        Some("/login?next=%2Fsettings"),
+        "the settings page leads to sign in first"
+    );
+    let reader = sign_in("reader-code", "/");
+    let answer = navigate("/settings", &[("Cookie", &reader)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+}
+
+/// Opens work `number` of the private repository `owner/settled` with a passing proof, and
+/// makes a share of it as `cookie`: its id.
+fn settled_share(number: u64, cookie: &str) -> String {
+    let branch = format!("settled/{number}");
+    let head = commit(&format!("b{number}"));
+    webhook(
+        "pull_request",
+        &pull_request("opened", number, &branch, &head),
+    );
+    let job = Job::pull("owner/settled", number, &branch).at(&head, 2000 + number);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let made = tool(
+        "/api/v2/shares",
+        cookie,
+        &json!({"repository": "owner/settled", "branch": branch}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text());
+    made.json()["share"]["id"].as_str().unwrap().to_owned()
+}
+
+/// A person's settings, as their session reads them.
+fn settings_of(cookie: &str) -> Value {
+    let answer = get("/api/v2/settings", &[("Cookie", cookie)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()
+}
+
+/// The share `id` in `settings`, if listed.
+fn listed(settings: &Value, id: &str) -> Option<Value> {
+    settings["shares"]
+        .as_array()?
+        .iter()
+        .find(|s| s["id"] == id)
+        .cloned()
+}
+
+/// A share of a repository its maker can no longer read shows without what it names, and its
+/// maker may still revoke it.
+pub(crate) fn a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable() {
+    let sharer = sign_in("sharer-code", "/");
+    let id = settled_share(614, &sharer);
+    let share = listed(&settings_of(&sharer), &id).expect("listed while readable");
+    assert_eq!(share["repository"], "owner/settled", "{share:#}");
+    assert_eq!(share["hidden"], false, "{share:#}");
+
+    world().github.stop_reading("owner/settled", "sharer");
+    world()
+        .worker
+        .sql("UPDATE cache SET expires = 0 WHERE key LIKE '%sharer%'");
+    let share = listed(&settings_of(&sharer), &id).expect("still listed, to revoke");
+    assert_eq!(share["hidden"], true, "{share:#}");
+    for named in ["repository", "branch", "pull", "title", "path"] {
+        assert!(share[named].is_null(), "{named} is not said: {share:#}");
+    }
+    let answer = tool(&format!("/api/v2/shares/{id}/revoke"), &sharer, &json!({}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert!(
+        listed(&settings_of(&sharer), &id).is_none(),
+        "a revoked link leaves the list"
+    );
+}
+
+/// A share and a CLI sign in belong to the person by their GitHub user id: someone who takes a
+/// login another person gave up by renaming never sees or ends theirs.
+pub(crate) fn a_login_someone_gave_up_never_shows_their_shares_or_sign_ins() {
+    let mover = sign_in("mover-code", "/");
+    let id = settled_share(615, &mover);
+    let _cli = super::notes::cli_token("mover");
+    let before = settings_of(&mover);
+    assert_eq!(before["clis"].as_array().unwrap().len(), 1, "{before:#}");
+    assert!(
+        before["clis"][0]["signed_in"].is_number(),
+        "when it signed in: {before:#}"
+    );
+
+    world().github.rename("mover", "moved");
+    world().github.take_login("taker-code", "mover");
+    let taker = sign_in("taker-code", "/");
+    let theirs = settings_of(&taker);
+    assert_eq!(theirs["login"], "mover", "{theirs:#}");
+    assert_eq!(theirs["clis"], json!([]), "{theirs:#}");
+    assert!(listed(&theirs, &id).is_none(), "{theirs:#}");
+    let answer = tool(
+        "/api/v2/settings/sign-out",
+        &taker,
+        &json!({"others": true}),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+
+    // The person who renamed still has both, under their new login.
+    let moved = sign_in("mover-code", "/");
+    let still = settings_of(&moved);
+    assert_eq!(still["clis"].as_array().unwrap().len(), 1, "{still:#}");
+    assert!(listed(&still, &id).is_some(), "{still:#}");
+}
+
+/// Rows kept before shares and sign ins named the person's GitHub user id learn it from any
+/// sign in of the same login that knows it (`0021_people_by_id.sql`).
+pub(crate) fn rows_from_before_user_ids_learn_them_from_the_same_login() {
+    let keeper = sign_in("keeper-code", "/");
+    let _cli = super::notes::cli_token("keeper");
+    let made = settings_of(&keeper);
+    let clis = made["clis"].as_array().unwrap().len();
+    world()
+        .worker
+        .sql("UPDATE cli_tokens SET user_id = NULL WHERE login = 'keeper'");
+    assert_eq!(
+        settings_of(&keeper)["clis"],
+        json!([]),
+        "unknown until migrated"
+    );
+    for statement in include_str!("../../../host/migrations/0021_people_by_id.sql")
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.lines().all(|l| l.trim_start().starts_with("--")))
+    {
+        world().worker.sql(statement);
+    }
+    assert_eq!(
+        settings_of(&keeper)["clis"].as_array().unwrap().len(),
+        clis,
+        "known again"
+    );
+}

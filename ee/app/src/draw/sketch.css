@@ -1,0 +1,13 @@
+/* The pencil layer sits behind the words of its element and never takes a click. */
+svg.sketch { position: absolute; pointer-events: none; overflow: visible; z-index: 0; }
+svg.sketch path { stroke-linecap: round; stroke-linejoin: round; fill: none; }
+svg.sketch path.solid { stroke: none; }
+/* The words of a drawn element, above every drawn layer. */
+.over { position: relative; z-index: 1; }
+/* A stroke that draws in: its gap is longer than the path, so a hidden stroke leaves no dot. */
+svg.sketch path.d { stroke-dasharray: 1 1.2; stroke-dashoffset: 1.1; }
+
+/* Reduced motion turns every drawing motion off; what is shown appears at once. */
+@media (prefers-reduced-motion: reduce) {
+  svg.sketch path, svg.sketch g, .over, [class^="bp-"], [class*=" bp-"] { transition: none !important; animation: none !important; }
+}

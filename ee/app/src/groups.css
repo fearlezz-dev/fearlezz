@@ -41,74 +41,19 @@
 .r-head h1 .r-avatar { border-radius: 12px; }
 .r-owner { color: var(--faint); font-weight: 500; }
 
-.r-tabs { display: flex; gap: 6px; margin-bottom: -1px; }
-.r-tabs a {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px 13px;
-  color: var(--quiet);
-  font-weight: 650;
-  text-decoration: none;
-  transition: color 0.15s var(--ease), border-color 0.2s var(--ease);
-}
-.r-tabs a:hover { color: var(--ink); }
-.r-tabs a::after {
-  content: "";
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-  transform: scaleX(0);
-  transition: transform 0.35s var(--out);
-}
-.r-tabs a[aria-current="page"] { color: var(--ink); }
-.r-tabs a[aria-current="page"]::after { transform: scaleX(1); }
-.r-tabs a[aria-current="page"] .icon { color: var(--accent); }
-.r-tabs a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
-
-/* The default branch's card: its standing in words big enough to read across the room. */
-.r-main {
-  display: grid;
-  gap: 8px;
-  min-width: 280px;
-  margin-bottom: 20px;
-  padding: 16px 18px;
-  border-radius: var(--card);
-  position: relative;
-  overflow: hidden;
-  border: 1px solid transparent;
-  background: var(--glass);
-  color: var(--ink);
-  text-decoration: none;
-  transition: transform 0.3s var(--out);
-}
-.r-main:hover { transform: translateY(-2px); background: var(--glass-hot); }
-.r-main:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.r-main-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.r-main-word { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
-.r-main.is-passed .r-main-word { color: var(--ok); }
-.r-main.is-failed .r-main-word, .r-main.is-conflict .r-main-word { color: var(--bad); }
-.r-main.is-waits .r-main-word, .r-main.is-running .r-main-word { color: var(--accent); }
-.r-main-more { display: flex; flex-wrap: wrap; gap: 6px; }
-
 /* A panel that stands somewhere glows in its colour from its top edge, with a line of light. */
-.r-main::before, .r-card a::before, .r-pulse::before,
-.r-main::after, .r-card a::after, .r-pulse::after {
+.r-card a::before, .r-pulse::before,
+.r-card a::after, .r-pulse::after {
   content: "";
   position: absolute;
   pointer-events: none;
 }
-.r-main::before, .r-card a::before, .r-pulse::before {
+.r-card a::before, .r-pulse::before {
   inset: 0 0 auto;
   height: 140px;
   background: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--tone, transparent) 16%, transparent), transparent 75%);
 }
-.r-main::after, .r-card a::after, .r-pulse::after {
+.r-card a::after, .r-pulse::after {
   top: 0;
   left: 12%;
   right: 12%;
@@ -116,7 +61,7 @@
   background: linear-gradient(90deg, transparent, var(--tone, transparent), transparent);
 }
 .r-card[data-state] a { --tone: inherit; }
-.r-main > *, .r-card a > *, .r-pulse > * { position: relative; }
+.r-card a > *, .r-pulse > * { position: relative; }
 
 /* A standing as an icon on a soft disc of its colour. */
 .r-state {
@@ -137,35 +82,6 @@
 .r-state.is-running { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .r-state.is-running .icon { animation: r-spin 1s linear infinite; }
 
-/* How many works stand where: one strip, and a legend that leads to each group. */
-.r-overview { display: grid; gap: 14px; margin: 0 0 44px; }
-.r-strip { display: flex; gap: 3px; height: 12px; }
-.r-strip > span { min-width: 12px; border-radius: 6px; animation: r-grow 0.7s var(--out) both; transform-origin: left; }
-.r-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 22px; }
-.r-legend button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-  border: 0;
-  background: none;
-  color: var(--quiet);
-  font: 15px var(--sans);
-  cursor: pointer;
-}
-.r-legend button:hover { color: var(--ink); }
-.r-legend button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
-.r-legend b { color: var(--ink); font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; }
-
-.r-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--line-strong); }
-.is-waits.r-swatch, .r-strip > .is-waits { background: var(--accent); }
-.is-failed.r-swatch, .r-strip > .is-failed { background: var(--bad); }
-.is-running.r-swatch, .r-strip > .is-running {
-  background: repeating-linear-gradient(-45deg, var(--accent) 0 4px, color-mix(in srgb, var(--accent) 45%, var(--page)) 4px 8px);
-}
-.is-passed.r-swatch, .r-strip > .is-passed { background: var(--ok); }
-.is-closed.r-swatch { background: var(--faint); }
-
 /* A group: its name in the gutter, its rows in one card. */
 .r-group {
   display: grid;
@@ -174,27 +90,20 @@
   padding: 0 0 36px;
   scroll-margin-top: 80px;
 }
+/* A group's swatch, in the colour of where its works stand. */
+.r-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--line-strong); }
+.is-waits.r-swatch { background: var(--accent); }
+.is-failed.r-swatch { background: var(--bad); }
+.is-running.r-swatch {
+  background: repeating-linear-gradient(-45deg, var(--accent) 0 4px, color-mix(in srgb, var(--accent) 45%, var(--page)) 4px 8px);
+}
+.is-passed.r-swatch { background: var(--ok); }
+.is-closed.r-swatch { background: var(--faint); }
+
 .r-gutter { padding-top: 14px; }
 .r-gutter h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; font-weight: 720; letter-spacing: -0.005em; }
 .r-gutter p { margin: 6px 0 0; color: var(--quiet); font-size: 14px; line-height: 1.45; max-width: 22em; }
 .r-count { margin-left: auto; color: var(--faint); font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.r-fold {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 0 -4px;
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  border-radius: 6px;
-}
-.r-fold .icon { transform: rotate(-90deg); transition: transform 0.2s var(--ease); color: var(--quiet); }
-.r-fold[aria-expanded="true"] .icon { transform: none; }
-.r-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.r-folded { margin: 0; padding: 14px 0; color: var(--faint); }
 
 .r-list {
   list-style: none;
@@ -206,7 +115,7 @@
   overflow: hidden;
 }
 .r-list > li + li { box-shadow: inset 0 1px 0 var(--line); }
-.r-row a, .r-flaky {
+.r-row a {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas: "icon what asks ago";
@@ -216,7 +125,6 @@
   color: var(--ink);
   text-decoration: none;
 }
-.r-flaky { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: none; }
 .r-row .r-state { grid-area: icon; }
 .r-row .r-what { grid-area: what; }
 .r-row .r-asks { grid-area: asks; }
@@ -236,7 +144,6 @@
 .r-branch { display: inline-flex; align-items: center; gap: 5px; font: 13px var(--mono); color: var(--quiet); min-width: 0; overflow-wrap: anywhere; }
 .r-branch .icon { flex: none; color: var(--faint); }
 .r-mono { font-family: var(--mono); font-size: 0.94em; }
-.r-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; text-align: right; }
 .r-ago { min-width: 5.5em; color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
 .r-word { font-size: 14px; font-weight: 650; color: var(--quiet); }
 .r-word.is-passed { color: var(--ok); }
@@ -273,7 +180,6 @@
 .r-calm { display: flex; align-items: center; gap: 10px; margin: 0; padding: 18px 20px; border-radius: var(--card); background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 10%, transparent), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 16%, transparent); color: var(--quiet); }
 .r-calm .icon { color: var(--ok); }
 .r-quiet { color: var(--faint); }
-.r-bad { color: var(--bad); font-weight: 700; }
 
 /* The home page's repositories, as cards: each one a place to go. */
 .r-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
@@ -297,52 +203,6 @@
 .r-card-main { display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .r-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; }
 .r-card-foot .r-ago { margin-left: auto; text-align: right; }
-
-/* The Looks tab: each check's pictures on a plate, so their colours read true. */
-.r-shelf {
-  list-style: none;
-  margin: 0;
-  padding: 18px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
-  gap: 18px;
-  border-radius: var(--card);
-  background: var(--plate);
-}
-.r-shelf a { display: grid; gap: 10px; color: var(--on-plate); text-decoration: none; }
-.r-shot {
-  display: block;
-  aspect-ratio: 16 / 10;
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--raised);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(15 18 23 / 0.06);
-  transition: box-shadow 0.15s var(--ease), transform 0.2s var(--out);
-}
-.r-shelf a:hover .r-shot { box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgb(15 18 23 / 0.12); }
-.r-shelf a:focus-visible { outline: none; }
-.r-shelf a:focus-visible .r-shot { box-shadow: 0 0 0 2px var(--focus); }
-.r-shot img, .r-shot video { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-.r-text-thumb { display: block; padding: 12px; font: 12px/1.45 var(--mono); color: var(--quiet); }
-.r-shot-name { font-size: 14px; overflow-wrap: anywhere; }
-.r-shot-name b { color: var(--ink); font-weight: 700; }
-
-/* The Health tab. */
-.r-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; border-radius: var(--card); border: 1px solid transparent; background: var(--glass); overflow: hidden; }
-.r-table th, .r-table td { padding: 14px 20px; text-align: left; vertical-align: middle; font-weight: 400; }
-.r-table thead th { padding-top: 12px; padding-bottom: 12px; font-size: 13px; font-weight: 650; color: var(--faint); background: color-mix(in srgb, var(--sunk) 45%, var(--raised)); }
-.r-table tbody tr > * { box-shadow: inset 0 1px 0 var(--line); }
-.r-table tbody th { font-weight: 650; overflow-wrap: anywhere; }
-.r-table .r-n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.r-table td:nth-child(2) { width: 26%; }
-.r-table td:nth-child(3) { width: 38%; }
-.r-platform { margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--sunk); color: var(--quiet); font-size: 12px; font-weight: 600; }
-.r-time { display: grid; grid-template-columns: minmax(0, 1fr) 6.5em 8.5em; align-items: center; gap: 12px; }
-.r-time .r-tag { justify-self: start; }
-.r-bar { height: 8px; border-radius: 4px; background: var(--sunk); overflow: hidden; }
-.r-bar > span { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--new), var(--accent)); animation: r-grow 0.7s var(--out) both; transform-origin: left; }
-.r-value { min-width: 6.5em; color: var(--ink); font-variant-numeric: tabular-nums; }
-
 
 /* How the proof holds up: one panel, its headline how often a run passed, three facts beside
    it on the same baseline, every run below. */
@@ -441,17 +301,9 @@
 .r-runs-bars a .r-tip { top: auto; }
 .r-runs-axis { grid-column: 2; display: flex; justify-content: space-between; font-size: 12px; color: var(--faint); }
 
-/* A check's trail: what it did in each run, oldest on the left. */
-.r-trail { display: flex; align-items: center; gap: 2px; height: 16px; }
-.r-trail > span { flex: 1; min-width: 2px; max-width: 8px; height: 14px; border-radius: 2px; background: color-mix(in srgb, var(--ok) 55%, var(--raised)); }
-.r-trail > .is-failed { background: var(--bad); }
-.r-trail > .is-reused { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
-.r-trail > .is-absent { height: 3px; background: var(--line); }
-
 /* Arriving: the page's parts rise in once, rows in order. */
 @media (prefers-reduced-motion: no-preference) {
   .r-head { animation: r-in 0.5s var(--out) both; }
-  .r-main { animation: r-in 0.6s var(--out) 0.08s both; }
   .r-group { animation: r-in 0.5s var(--out) 0.1s both; }
   .r-row { animation: r-in 0.45s var(--out) both; animation-delay: calc(0.12s + var(--i, 0) * 40ms); }
   .r-card { animation: r-in 0.45s var(--out) both; }
@@ -465,7 +317,6 @@
 @keyframes r-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes r-rise { from { transform: scaleY(0); } }
 @keyframes r-glow { 0%, 40% { background: color-mix(in srgb, var(--accent) 12%, var(--raised)); } }
-@keyframes r-grow { from { transform: scaleX(0); } }
 
 @media (prefers-reduced-motion: reduce) {
   .r-page *, .r-page *::before, .r-page *::after { animation: none !important; transition: none !important; }
@@ -481,13 +332,8 @@
 @media (max-width: 720px) {
   .r-head { grid-template-columns: minmax(0, 1fr); gap: 20px; margin-bottom: 28px; }
   .r-head-name { gap: 16px; }
-  .r-main { min-width: 0; margin: 0 0 16px; grid-row: 1; }
   .r-head:not(.r-home-head) .r-head-name { display: contents; }
   .r-head:not(.r-home-head) h1 { grid-row: 1; }
-  .r-head:not(.r-home-head) .r-main { grid-row: 2; }
-  .r-head:not(.r-home-head) .r-tabs { grid-row: 3; }
-  .r-tabs { overflow-x: auto; }
-  .r-tabs a { padding: 8px 10px 11px; }
   /* A phone gives each work a card of its own: standing and time on top, the title, its
      details one to a line, then what it asks under a hairline. */
   .r-list { display: grid; gap: 12px; background: none; box-shadow: none; border-radius: 0; overflow: visible; }
@@ -536,8 +382,6 @@
   .r-row .r-asks.r-no-asks { display: none; }
   .r-row .r-ask { font-size: 15px; }
   .r-row .r-ask::before { display: none; }
-  .r-flaky { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px; }
-  .r-flaky .r-side { justify-content: flex-start; }
   .r-ago { min-width: 0; }
   .r-cards { gap: 12px; }
   .r-card a { padding: 20px; gap: 16px; }
@@ -551,17 +395,4 @@
   .r-facts dd.r-fact-of { font-size: 12px; }
   .r-runs { grid-template-rows: 140px auto; }
   .r-runs-bars { height: 140px; gap: 2px; }
-  .r-shelf { padding: 12px; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .r-table thead { display: none; }
-  .r-table, .r-table tbody { display: block; }
-  .r-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 14px 16px; border-top: 1px solid var(--line); }
-  .r-table tbody tr:first-child { border-top: 0; }
-  .r-table tbody tr > * { border: 0; padding: 0; width: auto !important; }
-  .r-table tr { padding: 18px 16px; gap: 10px 12px; }
-  .r-table tbody tr > * { box-shadow: none; }
-  .r-table tbody tr + tr { box-shadow: inset 0 1px 0 var(--line); }
-  .r-table td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
-  .r-table td:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
-  .r-time { grid-template-columns: minmax(0, 1fr) auto; }
-  .r-time .r-tag { grid-column: 1 / -1; }
 }

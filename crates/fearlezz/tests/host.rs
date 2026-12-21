@@ -370,9 +370,24 @@ fn a_host_that_fails_never_fails_the_proof() {
             .iter()
             .position(|c| c.split(' ').nth(1) == Some(broken))
             .unwrap();
+        // A check the host failed to take sends no more checks, but done still closes the
+        // run with the whole proof: without it the host closes the run as cancelled once its
+        // job ends, and the review says the job ended without its proof.
+        let after: Vec<&String> = calls[at + 1..]
+            .iter()
+            .filter(|c| !c.contains("/mark/") && !c.starts_with("PUT /api/v2/blobs/"))
+            .collect();
+        let closes = broken == "/api/v2/runs/r1/checks";
         assert!(
-            calls[at + 1..].iter().all(|c| c.contains("/mark/")),
-            "{broken}: after a failure nothing more is sent: {calls:#?}"
+            after
+                .iter()
+                .all(|c| closes && c.as_str() == "POST /api/v2/runs/r1/done"),
+            "{broken}: after a failure only done is sent: {calls:#?}"
+        );
+        assert_eq!(
+            !after.is_empty(),
+            closes,
+            "{broken}: done closes the run after a check failed: {calls:#?}"
         );
         if broken == "/api/v2/runs" {
             assert!(!text.contains("The proof page"), "{text}");

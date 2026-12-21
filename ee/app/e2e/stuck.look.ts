@@ -1,0 +1,66 @@
+// A work whose review is stuck: GitHub says its CI ended, yet review has not settled. The page
+// says so in a needs you sheet with the cause, Check again on R for a person with write access,
+// and what checking found in a sheet after it, and how long it has been stuck under the title. Without write access the button is dashed and the
+// sweep sentence says what happens by itself. R opens the picture review on every other page.
+// Stills are `work/<state>/<theme>`; the project is the viewport.
+
+import { type Page, expect, test } from "@playwright/test";
+import { serve, settled, show } from "./host";
+import { STUCK_SETTLED, WORK, WORK_PATH } from "./states";
+
+const THEMES = ["light", "dark"] as const;
+
+async function stills(page: Page, screen: string) {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  for (const theme of THEMES) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page).toHaveScreenshot([...screen.split("/"), `${theme}.png`]);
+  }
+}
+
+const sheet = (page: Page) => page.locator("[data-stuck-sheet]");
+
+test("a stuck review says its cause and how long, with Check again on R", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.stuck!.world);
+  // The stuck sheet takes the status banner's place: nothing says the work is still proving.
+  await expect(page.getByText(/Proving \d+ of \d+/)).toHaveCount(0);
+  // How long it has been stuck stands under the title, where the page says how long it stood so.
+  await expect(page.locator("[data-age]")).toContainText("stuck for 41m");
+  await expect(sheet(page)).toContainText("Review is stuck");
+  await expect(sheet(page)).toContainText("needs you");
+  await expect(sheet(page).locator("[data-cause]")).toHaveText("Review still says CI is proving, though GitHub says the proof workflow ended.");
+  await expect(sheet(page).getByRole("link", { name: "Open the run on GitHub" })).toHaveAttribute("href", /actions\/runs\/1201$/);
+  const asked = page.waitForRequest((r) => r.url().endsWith("/api/v2/check"));
+  await page.keyboard.press("r");
+  expect((await asked).postDataJSON()).toEqual({ repository: "seamlezz/fearlezz", branch: "feat/profile-save" });
+  // R checked again: the picture review did not open.
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+});
+
+test("checked again, the page says what review waits for now", async ({ page }) => {
+  const world = { ...WORK.stuck!.world, checked: { checked: true as const, review: { state: "approved" as const } } };
+  const socket = await serve(page, world);
+  await page.goto(WORK_PATH);
+  await settled(page, false);
+  await sheet(page).locator("[data-check-again]").click();
+  // The settled review arrives live, as the host sends it once it settled.
+  socket.send(STUCK_SETTLED);
+  await expect(sheet(page).locator("[data-checked]")).toContainText("Everything looks right");
+  await expect(sheet(page)).toContainText("Checked again, just now");
+  await expect(sheet(page)).toContainText("proof passed");
+  await expect(sheet(page)).not.toContainText("Review is stuck");
+  await stills(page, "work/stuck-checked");
+});
+
+test("without write access Check again is dashed and the sweep sentence says what happens", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["stuck-read-only"]!.world);
+  await expect(sheet(page).locator("[data-check-again]")).toBeDisabled();
+  await expect(sheet(page).locator("[data-cannot-check]")).toHaveText("Needs write access on GitHub. The sweep will look again within 10 minutes.");
+});
+
+test("a review that settled shows no stuck sheet, and R opens the picture review", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  await expect(sheet(page)).toBeEmpty();
+  await page.keyboard.press("r");
+  await expect(page.locator("[data-review]")).toBeVisible();
+});

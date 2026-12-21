@@ -1,5 +1,6 @@
 // The home page: for a signed in person what waits for them, their own works and the
-// repositories they may see; for anyone else what Fearlezz is and a way to sign in.
+// repositories they may see, and a way to their board of agent sessions; for anyone else what
+// Fearlezz is and a way to sign in.
 
 import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { ago } from "./ago";
@@ -16,9 +17,17 @@ export function HomePage() {
   const tick = setInterval(() => setNow(Date.now() / 1000), 30_000);
   onCleanup(() => clearInterval(tick));
   document.title = "Fearlezz";
+  // Someone signed out sees the landing page, which draws its own header.
   return (
-    <>
-      <TopBar crumbs={[]} />
+    <Show when={home()?.kind !== "signed-out"} fallback={<Landing />}>
+      <TopBar crumbs={[]}>
+        {/* The board of the person's agent sessions, which only they see. */}
+        <Show when={home()?.kind === "home"}>
+          <a class="bar-link" href="/board" data-board-link>
+            Board
+          </a>
+        </Show>
+      </TopBar>
       <main class="home r-page">
         <Show
           when={home()}
@@ -30,25 +39,19 @@ export function HomePage() {
           }
         >
           {(state) =>
-            state.kind === "signed-out" ? (
-              <SignedOut />
-            ) : state.kind === "failed" ? (
+            state.kind === "failed" ? (
               <div class="empty">
                 <Icon name="alert" size={22} />
                 <p class="note">{state.why}</p>
               </div>
             ) : (
-              <SignedIn home={state.home} now={now()} />
+              state.kind === "home" && <SignedIn home={state.home} now={now()} />
             )
           }
         </Show>
       </main>
-    </>
+    </Show>
   );
-}
-
-function SignedOut() {
-  return <Landing />;
 }
 
 /** What waits for a person, as the page's headline. */

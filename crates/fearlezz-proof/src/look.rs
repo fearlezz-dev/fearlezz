@@ -79,6 +79,29 @@ pub struct Item {
     /// What the check said happened in its before film, on the base commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_marks: Option<crate::media::Marks>,
+    /// Its name in parts, when its check's `names` pattern fits it. None when the check has
+    /// no pattern or the name does not fit, and in a bundle from a CLI that did not write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Parts>,
+}
+
+/// A picture's name in parts, as its check's `names` pattern splits it, so a review lists
+/// pictures by screen, then state, then variant. A part the pattern does not name is empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "PictureParts"))]
+pub struct Parts {
+    /// The screen or page, such as `checkout`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub screen: String,
+    /// The state the screen is in, such as `empty`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// The theme, such as `dark`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub theme: String,
+    /// The viewport or device, such as `mobile`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub viewport: String,
 }
 
 /// One line of a text's diff.

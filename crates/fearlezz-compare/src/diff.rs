@@ -401,6 +401,57 @@ pub(crate) fn diff(a: &Image, b: &Image, want_boxes: bool) -> Diff {
     Diff { px, boxes }
 }
 
+/// Boxes around where a per pixel and channel difference of a `w` by `h` image really differs,
+/// by the rules of [`diff`]: each channel blurred, more than [`PIX_THRESH`] apart, specks
+/// dropped. For a difference that is not one of two images' pixels, such as their details
+/// without their background.
+pub(crate) fn delta_boxes(w: usize, h: usize, delta: &[[i16; 3]]) -> Vec<Box4> {
+    let far = |d: &[i16; 3]| d.iter().any(|v| v.abs() > PIX_THRESH);
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for (i, d) in delta.iter().enumerate() {
+        if far(d) {
+            let (x, y) = (i % w, i / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    if x0 == usize::MAX {
+        return Vec::new();
+    }
+    // A blur never raises the largest difference, so nothing further than its reach and the
+    // opening's from a pixel that differs can come out different.
+    let (x0, y0) = (x0.saturating_sub(8), y0.saturating_sub(8));
+    let (x1, y1) = ((x1 + 9).min(w), (y1 + 9).min(h));
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut raw = Mask {
+        w: cw,
+        h: ch,
+        on: vec![false; cw * ch],
+    };
+    for c in 0..3 {
+        let plane: Vec<f32> = (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| f32::from(delta[y * w + x][c])))
+            .collect();
+        if plane.iter().any(|d| d.abs() > f32::from(PIX_THRESH)) {
+            for (o, d) in raw.on.iter_mut().zip(blur(&plane, cw, ch)) {
+                *o |= d.abs() > f32::from(PIX_THRESH);
+            }
+        }
+    }
+    let mut mask = raw.open();
+    mask.drop_specks();
+    mask.boxes(BOX_GROW)
+        .into_iter()
+        .map(|b| {
+            [
+                b[0] + x0 as u32,
+                b[1] + y0 as u32,
+                b[2] + x0 as u32,
+                b[3] + y0 as u32,
+            ]
+        })
+        .collect()
+}
+
 /// Pixels of `x` outside the per pixel and channel range of its neighbours, after noise
 /// filtering. A frame caught inside a transition sits within its neighbours' range.
 pub(crate) fn outside_range(x: &Image, near: &[&Image]) -> usize {

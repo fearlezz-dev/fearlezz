@@ -213,13 +213,17 @@ pub fn a_silent_local_run_is_cancelled_after_an_hour() {
         "UPDATE runs SET touched = touched - 1800 WHERE id = '{}'",
         quiet_run.id
     ));
+    // Their works are due: the schedule wakes their rooms, which close what went silent.
+    overdue_where(
+        "repo = 'owner/review' AND branch IN ('local/silent', 'local/quiet', 'local/ci-silent')",
+    );
     let answer = sweep.run();
     assert_eq!(answer.status, 200, "{}", answer.text());
     let state = |path: &str, id: &str| run_on(path, id)["state"].clone();
-    assert_eq!(
-        state("/owner/review/work/local/silent", &silent_run.id),
-        "cancelled"
-    );
+    eventually(|| {
+        let now = state("/owner/review/work/local/silent", &silent_run.id);
+        (now == "cancelled").then_some(()).ok_or(format!("{now}"))
+    });
     assert_eq!(
         state("/owner/review/work/local/quiet", &quiet_run.id),
         "running"
@@ -251,8 +255,10 @@ pub fn a_local_run_uploading_its_files_is_not_silent() {
     ));
     let answer = job.send(film);
     assert_eq!(answer.status, 204, "{}", answer.text());
+    overdue_where("repo = 'owner/review' AND branch = 'local/uploading'");
     let answer = sweep.run();
     assert_eq!(answer.status, 200, "{}", answer.text());
+    observed_work("owner/review", "local/uploading");
     assert_eq!(
         run_on("/owner/review/work/local/uploading", &run.id)["state"],
         "running"
@@ -334,32 +340,35 @@ fn ci_then_local(number: u64, branch: &str) -> String {
 
 pub fn the_page_marks_a_local_run_unproven_and_offers_only_notes() {
     let local = ci_then_local(132, "local/page");
-    let url = format!("{}/owner/review/pull/132", world().worker.url);
+    let url = format!("{}/owner/review/pull/132#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &sign_in("writer-code", "/"));
     browser.open(&url);
     browser.wait_for(&format!(
-        r#"document.querySelector('section.run[data-shown="true"]')?.dataset.run === "{local}""#
+        r#"document.querySelector('[data-run][data-shown="true"]')?.dataset.run === "{local}""#
     ));
     browser.wait_for(&loaded("img", "after"));
-    // Marked in the runs list and over its pictures.
+    // Marked in the runs list and in what the page says needs the person now.
     assert_eq!(
         browser.eval(&format!(
-            r#"document.querySelector('section.run[data-run="{local}"]').dataset.source"#
+            r#"document.querySelector('[data-run="{local}"]').dataset.source"#
         )),
-        json!("local")
+        json!("local"),
+        "the local run's row says where it ran"
     );
     assert_eq!(
         browser.eval(&format!(
-            r#"!!document.querySelector('section.run[data-run="{local}"] [data-unproven]')"#
+            r#"!!document.querySelector('[data-run="{local}"] [data-unproven]')"#
         )),
-        json!(true)
+        json!(true),
+        "the local run's row marks it unproven"
     );
     assert_eq!(
         browser.eval(
-            "document.querySelector('[data-pictures] [data-unproven]')?.textContent.includes('writer')"
+            "document.querySelector('[data-now] [data-unproven]')?.textContent.includes('writer')"
         ),
-        json!(true)
+        json!(true),
+        "what needs the person now names who ran it locally"
     );
     assert_eq!(
         browser.eval("document.querySelector('[data-standing]').dataset.standing"),
@@ -384,7 +393,7 @@ pub fn the_page_marks_a_local_run_unproven_and_offers_only_notes() {
     let notes = snapshot("/owner/review/pull/132")["notes"].clone();
     assert_eq!(notes[0]["run"], local.as_str(), "{notes:#}");
     // The CI run beside it still offers the verdict.
-    browser.eval("document.querySelector('section.run[data-source=\"ci\"] .run-head').click()");
+    browser.eval("document.querySelector('[data-run][data-source=\"ci\"] button').click()");
     browser.wait_for(r#"!!document.querySelector('button[data-say="looks_right"]')"#);
 }
 
@@ -401,7 +410,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
     );
     let answer = say(&local, "notes", Some(&writer), &[], &body);
     assert_eq!(answer.status, 201, "{}", answer.text());
-    let url = format!("{}/owner/review/pull/192", world().worker.url);
+    let url = format!("{}/owner/review/pull/192#review", world().worker.url);
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &writer);
     browser.open(&url);
@@ -411,7 +420,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
         for dark in [false, true] {
             browser.view(width, height, mobile, dark);
             browser.wait_for(&format!(
-                r#"document.querySelector('section.run[data-shown="true"]')?.dataset.run === "{local}""#
+                r#"document.querySelector('[data-run][data-shown="true"]')?.dataset.run === "{local}""#
             ));
             browser.wait_for(&loaded("img", "after"));
             let scheme = if dark { "dark" } else { "light" };

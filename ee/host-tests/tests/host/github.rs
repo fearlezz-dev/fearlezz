@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -17,7 +18,7 @@ use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier as _;
 use rsa::traits::PublicKeyParts as _;
 use serde_json::{Value, json};
-use sha2::Sha256;
+use sha2::{Digest as _, Sha256};
 
 /// The GitHub App's client id, which also names it in its JWTs.
 pub const CLIENT_ID: &str = "Iv1.fearlezz";
@@ -73,7 +74,7 @@ impl CheckRun {
     }
 }
 
-/// A comment as the app wrote it on a pull request, and every body it had.
+/// A comment on a pull request, and every body it had: the app's, or a person's (`by`).
 #[derive(Clone, Debug)]
 pub struct Comment {
     pub id: u64,
@@ -81,6 +82,7 @@ pub struct Comment {
     pub issue: u64,
     pub bodies: Vec<String>,
     pub tokens: Vec<String>,
+    pub(crate) by: Option<String>,
 }
 
 pub struct State {
@@ -91,8 +93,11 @@ pub struct State {
     pub tokens: BTreeMap<String, String>,
     /// The Actions OIDC keys GitHub publishes, by key id; a test can rotate one in.
     pub oidc_keys: Vec<(String, RsaPublicKey)>,
-    /// Every request asked, as method and path, so a test can count what the host asks.
-    pub asked: Vec<(String, String)>,
+    /// Every request asked, as method, path and the login of the person token that asked (none
+    /// for the app or no token), so a test can count what the host asks.
+    pub asked: Vec<(String, String, Option<String>)>,
+    /// The GETs answered `304 Not Modified`, by path without its query: they cost no rate limit.
+    pub(crate) unchanged: Vec<String>,
     /// The login of each person token that asked, by the path it asked, so a test can count
     /// what the host asks for one person.
     pub asked_as: Vec<(String, String)>,
@@ -104,6 +109,12 @@ pub struct State {
     pub devices: BTreeMap<String, (String, Option<String>)>,
     /// Refresh tokens of user tokens and their login; each renews once.
     pub refreshes: BTreeMap<String, String>,
+    /// Logins a person renamed themselves to, and the login they first had, which keeps their
+    /// user id (`user_id`).
+    pub renamed: BTreeMap<String, String>,
+    /// Logins a person gave up by renaming, which someone else may take: the new holder has
+    /// an id of their own.
+    pub retired: BTreeSet<String>,
     /// The Actions jobs of workflow runs, as GitHub lists them.
     pub jobs: Vec<ActionsJob>,
     /// Every job the app asked to run again: its repository, id and the token that asked.
@@ -111,40 +122,129 @@ pub struct State {
     /// Every workflow run whose failed jobs the app asked to run again: its repository, id and
     /// the token that asked.
     pub failed_reruns: Vec<(String, u64, String)>,
+    /// The installations suspended, which GitHub lists with `suspended_at` and gives no token.
+    pub suspended: BTreeSet<u64>,
     /// The repositories whose check runs GitHub cannot write, and how it fails them.
     pub stalls: BTreeMap<String, Stall>,
+    /// How many writes to each repository's check runs a stall failed.
+    pub stalled: BTreeMap<String, usize>,
+    /// What each stalled write asked for, in order: its method, path and body.
+    pub(crate) stalled_writes: BTreeMap<String, Vec<String>>,
+    /// Each hanging write the host gave up on, by repository: when it came and when the host
+    /// closed its connection.
+    pub(crate) given_up: BTreeMap<String, Vec<(Instant, Instant)>>,
+    /// The answers GitHub starts but never finishes: by path without its query, or by the
+    /// OAuth code a sign in trades. Their status and headers go out, their body never does,
+    /// until the host gives up on it.
+    pub(crate) held: BTreeSet<String>,
+    /// How many held answers the host gave up on, by what held them.
+    pub(crate) held_given_up: BTreeMap<String, usize>,
+    /// The answers GitHub fails, by what `marks` names of their requests, and how.
+    pub(crate) failing: BTreeMap<String, Failure>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
     pub closed: BTreeSet<(String, u64)>,
     /// What GitHub says of each pull request, by repository and number: its head, and of
     /// merging it into its base, `Some(false)` conflicts and `None` while it still computes it.
-    /// One no test set merges, and names no head.
+    /// One no test set merges, and names the head its webhook brought.
     pub mergeable: BTreeMap<(String, u64), (String, Option<bool>)>,
-    /// Where each attempt of a workflow run stands, by repository, run and attempt: its status
-    /// and its conclusion once completed. GitHub knows no other attempt.
-    pub attempts: BTreeMap<(String, u64, u32), (String, Option<String>)>,
+    /// The pull requests the webhooks a test sent brought, by repository and number.
+    pub pulls: BTreeMap<(String, u64), Pull>,
+    /// Where each attempt of a workflow run stands, by repository, run and attempt. GitHub
+    /// knows no other attempt, but those its jobs name (`runs`).
+    pub attempts: BTreeMap<(String, u64, u32), Attempt>,
+    /// Every pull request the app merged: its repository, number and what it asked.
+    pub(crate) merges: Vec<(String, u64, Value)>,
+    /// How GitHub answers a merge of a pull request instead of merging it, by repository and
+    /// number: a status and its message.
+    pub(crate) merge_answers: BTreeMap<(String, u64), (u16, String)>,
+}
+
+/// A pull request as GitHub holds it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Pull {
+    pub(crate) head: String,
+    pub(crate) branch: String,
+    pub(crate) title: String,
+    pub(crate) url: Option<String>,
+    pub(crate) user: Option<String>,
+    /// The repository its head is from: a fork's for a pull request from one.
+    pub(crate) from: String,
+}
+
+/// An attempt of a workflow run as GitHub holds it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Attempt {
+    pub(crate) status: String,
+    pub(crate) conclusion: Option<String>,
+    pub(crate) head: String,
+    pub(crate) branch: String,
+    /// The workflow file.
+    pub(crate) path: String,
+    /// The repository its commit is from.
+    pub(crate) from: String,
 }
 
 /// How GitHub fails to write a repository's check runs.
 #[derive(Clone, Copy, Debug)]
 pub enum Stall {
-    /// It answers nothing for half a minute, then drops the connection.
+    /// It answers nothing until the host gives up and closes the connection, or until the stall
+    /// is lifted or changed, when it drops the connection.
     Hang,
-    /// It answers `500` at once.
+    /// It answers `500` at once, asking to be tried again in a second (`Retry-After`).
     Fail,
+    /// It makes the write, then answers `500` as if it had not: the answer is lost.
+    Lose,
+    /// It refuses the write with `422`, as it does one that is wrong.
+    Refuse,
+}
+
+/// What `fail` named, failing until dropped.
+#[must_use = "GitHub answers again once this is dropped"]
+pub(crate) struct Failing<'a> {
+    github: &'a FakeGitHub,
+    what: String,
+}
+
+impl Drop for Failing<'_> {
+    fn drop(&mut self) {
+        self.github.finish(&self.what);
+    }
+}
+
+/// How GitHub fails an answer without saying anything of what was asked.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Failure {
+    /// It fails itself: `502`.
+    Down,
+    /// It limits the rate: `403` with no calls left until a reset a minute on.
+    Limited,
+    /// It answers `200` with an empty object, which says nothing of what was asked.
+    Empty,
+    /// It limits the rate as its secondary limit does: `403` with only a message saying so.
+    Secondary,
+    /// It refuses the host's own client credentials, as it does a host set up wrong: an OAuth
+    /// `error` that says nothing of the person.
+    Unconfigured,
 }
 
 /// An Actions job of a workflow run.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ActionsJob {
     pub repo: String,
     pub run: u64,
+    pub attempt: u32,
     pub id: u64,
     pub name: String,
-    /// The runner that took it.
-    pub runner: String,
-    pub conclusion: String,
+    /// The runner that took it; none while it is queued.
+    pub runner: Option<String>,
+    /// queued, waiting, in_progress or completed.
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub head: String,
+    pub branch: String,
+    pub url: Option<String>,
 }
 
 pub struct FakeGitHub {
@@ -231,19 +331,84 @@ impl FakeGitHub {
                     ("owner/fresh".to_owned(), reviewed(false, 16)),
                     // Its check runs fail or hang when a test says so.
                     ("owner/stalled".to_owned(), reviewed(false, 11)),
+                    // The outbox tests: GitHub loses the answers of one's writes, refuses the
+                    // other's.
+                    ("owner/lost".to_owned(), reviewed(false, 17)),
+                    ("owner/refused".to_owned(), reviewed(false, 18)),
+                    // A repository whose installation is suspended, then given back.
+                    ("owner/suspended".to_owned(), reviewed(false, 20)),
                     // Showcase pictures: public with an admin who accepts weakenings, private with the
                     // app so they are served all the same, and private without it so they are not.
                     ("owner/showcase".to_owned(), reviewed(false, 13)),
                     ("owner/unseen".to_owned(), repo(true, Some(14), &[])),
                     ("owner/hidden".to_owned(), repo(true, None, &[])),
+                    // The home page's GitHub calls: only `quick` reads it, and no other test
+                    // touches it, so a test can count every call about it.
+                    ("owner/quick".to_owned(), repo(true, Some(32), &["quick"])),
+                    // The app is removed from it while the tests run.
+                    ("owner/leaving".to_owned(), repo(false, Some(33), &[])),
+                    // Its installation is suspended while the tests run.
+                    ("owner/paused".to_owned(), repo(false, Some(34), &[])),
+                    // The app is removed from it while the tests run, and its webhook says so.
+                    ("owner/removed".to_owned(), repo(false, Some(35), &[])),
+                    // Its installation stays while others are removed and suspended.
+                    ("owner/staying".to_owned(), repo(false, Some(36), &[])),
+                    // The space tests: `tracker` and `recaller` read the first and nobody the second, and each
+                    // holds a work whose branch the tracker's sessions name.
+                    (
+                        "owner/space-mine".to_owned(),
+                        repo(true, Some(37), &["tracker", "recaller"]),
+                    ),
+                    ("owner/space-theirs".to_owned(), repo(true, Some(38), &[])),
+                    // GitHub starts its answers about it and never finishes them while a test
+                    // holds them: only `reader` reads it.
+                    (
+                        "owner/unfinished".to_owned(),
+                        repo(true, Some(39), &["reader"]),
+                    ),
+                    // Public with the app, which GitHub fails to tell about while a test says so;
+                    // `faltering` writes it.
+                    (
+                        "owner/unsure".to_owned(),
+                        Repo {
+                            private: false,
+                            installation: Some(40),
+                            readers: set(&["faltering"]),
+                            writers: set(&["faltering"]),
+                            admins: set(&[]),
+                        },
+                    ),
+                    // GitHub fails to say what `wavering`, who writes it, may do while a test says
+                    // so.
+                    (
+                        "owner/wavering".to_owned(),
+                        Repo {
+                            private: true,
+                            installation: Some(41),
+                            readers: set(&["wavering"]),
+                            writers: set(&["wavering"]),
+                            admins: set(&[]),
+                        },
+                    ),
+                    // The settings tests: `sharer` writes it, makes a share, and loses it.
+                    (
+                        "owner/settled".to_owned(),
+                        Repo {
+                            private: true,
+                            installation: Some(21),
+                            readers: set(&["sharer", "mover"]),
+                            writers: set(&["sharer", "mover"]),
+                            admins: set(&[]),
+                        },
+                    ),
                     // The local run tests: each CLI test signs in as a login of its own.
                     (
                         "owner/local".to_owned(),
                         Repo {
                             private: false,
                             installation: Some(7),
-                            readers: set(&["reader", "writer", "dev", "refresher"]),
-                            writers: set(&["writer", "dev", "refresher"]),
+                            readers: set(&["reader", "writer", "dev", "refresher", "faltering"]),
+                            writers: set(&["writer", "dev", "refresher", "faltering"]),
                             admins: set(&[]),
                         },
                     ),
@@ -251,6 +416,11 @@ impl FakeGitHub {
                 .collect(),
             codes: BTreeMap::from([
                 ("reader-code".to_owned(), "reader".to_owned()),
+                // Its trade is held unfinished by the test of answers GitHub never finishes.
+                ("unfinished-code".to_owned(), "reader".to_owned()),
+                // Signs in while GitHub fails to answer, by the test of GitHub failing.
+                ("unsteady-code".to_owned(), "unsteady".to_owned()),
+                ("wavering-code".to_owned(), "wavering".to_owned()),
                 ("stranger-code".to_owned(), "stranger".to_owned()),
                 ("writer-code".to_owned(), "writer".to_owned()),
                 ("admin-code".to_owned(), "admin".to_owned()),
@@ -260,24 +430,54 @@ impl FakeGitHub {
                 ("lapsed-say-code".to_owned(), "lapsed-say".to_owned()),
                 ("lapsed-notes-code".to_owned(), "lapsed-notes".to_owned()),
                 ("finder-code".to_owned(), "finder".to_owned()),
+                ("quick-code".to_owned(), "quick".to_owned()),
+                ("tracker-code".to_owned(), "tracker".to_owned()),
+                // Signs in alone: its test counts what the host asks GitHub with its token.
+                ("elder-code".to_owned(), "elder".to_owned()),
+                // The settings tests: each signs in as a login of its own.
+                ("settler-code".to_owned(), "settler".to_owned()),
+                ("bystander-code".to_owned(), "bystander".to_owned()),
+                ("sharer-code".to_owned(), "sharer".to_owned()),
+                ("mover-code".to_owned(), "mover".to_owned()),
+                ("keeper-code".to_owned(), "keeper".to_owned()),
+                ("nosy-code".to_owned(), "nosy".to_owned()),
+                ("renamer-code".to_owned(), "renamer".to_owned()),
+                // The Recent tests: its lines are only its own.
+                ("recaller-code".to_owned(), "recaller".to_owned()),
+                // The decay tests: each moves its own space's clock.
+                ("decayer-code".to_owned(), "decayer".to_owned()),
+                ("quieter-code".to_owned(), "quieter".to_owned()),
             ]),
             tokens: BTreeMap::new(),
             oidc_keys: vec![(KID.to_owned(), oidc)],
             asked: Vec::new(),
+            unchanged: Vec::new(),
             asked_as: Vec::new(),
             check_runs: Vec::new(),
             comments: Vec::new(),
             next_id: 1000,
             devices: BTreeMap::new(),
             refreshes: BTreeMap::new(),
+            renamed: BTreeMap::new(),
+            retired: BTreeSet::new(),
             jobs: Vec::new(),
             deleted: BTreeSet::new(),
             closed: BTreeSet::new(),
             reruns: Vec::new(),
             failed_reruns: Vec::new(),
             stalls: BTreeMap::new(),
+            stalled: BTreeMap::new(),
+            stalled_writes: BTreeMap::new(),
+            given_up: BTreeMap::new(),
+            held: BTreeSet::new(),
+            held_given_up: BTreeMap::new(),
+            failing: BTreeMap::new(),
+            suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
+            pulls: BTreeMap::new(),
             attempts: BTreeMap::new(),
+            merges: Vec::new(),
+            merge_answers: BTreeMap::new(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -310,8 +510,34 @@ impl FakeGitHub {
         state
             .asked
             .iter()
-            .filter(|(m, p)| m == method && p == path)
+            .filter(|(m, p, _)| m == method && p == path)
             .count()
+    }
+
+    /// How many times the host asked for this method and path as the app, with no token, or
+    /// with the token of `viewer`; never with another person's, which other tests' pages (a
+    /// home page finding the repositories its person reads) send on their own.
+    pub(crate) fn asked_for(&self, method: &str, path: &str, viewer: Option<&str>) -> usize {
+        let state = self.state.lock().unwrap();
+        state
+            .asked
+            .iter()
+            .filter(|(m, p, by)| m == method && p == path && ours(by.as_deref(), viewer))
+            .count()
+    }
+
+    /// How many GETs of `path` GitHub answered `304 Not Modified`, as an `If-None-Match` asked.
+    pub(crate) fn unchanged(&self, path: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state.unchanged.iter().filter(|p| *p == path).count()
+    }
+
+    /// Gives the app's suspended installation on `repo` back.
+    pub(crate) fn unsuspend(&self, repo: &str) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(id) = state.repos[repo].installation {
+            state.suspended.remove(&id);
+        }
     }
 
     /// The check runs the app wrote on a repository for a commit, oldest first.
@@ -327,6 +553,14 @@ impl FakeGitHub {
 
     /// The comments the app wrote on a pull request, oldest first.
     pub fn comments(&self, repo: &str, issue: u64) -> Vec<Comment> {
+        self.all_comments(repo, issue)
+            .into_iter()
+            .filter(|c| c.by.is_none())
+            .collect()
+    }
+
+    /// Every comment on a pull request, the app's and people's, oldest first.
+    pub(crate) fn all_comments(&self, repo: &str, issue: u64) -> Vec<Comment> {
         let state = self.state.lock().unwrap();
         state
             .comments
@@ -334,6 +568,21 @@ impl FakeGitHub {
             .filter(|c| c.repo == repo && c.issue == issue)
             .cloned()
             .collect()
+    }
+
+    /// `login` comments `body` on pull request `issue` of `repo`.
+    pub(crate) fn commented(&self, repo: &str, issue: u64, login: &str, body: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.next_id += 1;
+        let id = state.next_id;
+        state.comments.push(Comment {
+            id,
+            repo: repo.to_owned(),
+            issue,
+            bodies: vec![body.to_owned()],
+            tokens: Vec::new(),
+            by: Some(login.to_owned()),
+        });
     }
 
     /// A person enters `user_code` on GitHub's device page and approves the app, signed in as
@@ -346,6 +595,25 @@ impl FakeGitHub {
             .find(|(code, _)| code == user_code)
             .unwrap_or_else(|| panic!("no device flow shows {user_code}"));
         device.1 = Some(login.to_owned());
+    }
+
+    /// The person signed in as `old` renames their GitHub account to `new`: their tokens and
+    /// sign in code now name `new`, and their user id stays.
+    pub(crate) fn rename(&self, old: &str, new: &str) {
+        let mut state = self.state.lock().unwrap();
+        let first = state
+            .renamed
+            .get(old)
+            .cloned()
+            .unwrap_or_else(|| old.to_owned());
+        state.renamed.insert(new.to_owned(), first);
+        state.retired.insert(old.to_owned());
+        let state = &mut *state;
+        for login in state.tokens.values_mut().chain(state.codes.values_mut()) {
+            if login == old {
+                new.clone_into(login);
+            }
+        }
     }
 
     /// Every user token `login` got through the device flow or a refresh expires, as GitHub's
@@ -368,14 +636,154 @@ impl FakeGitHub {
         conclusion: &str,
     ) {
         let mut state = self.state.lock().unwrap();
-        state.jobs.push(ActionsJob {
+        let job = ActionsJob {
             repo: repo.to_owned(),
             run,
+            attempt: 1,
             id,
             name: name.to_owned(),
-            runner: runner.to_owned(),
-            conclusion: conclusion.to_owned(),
+            runner: Some(runner.to_owned()),
+            status: "completed".to_owned(),
+            conclusion: Some(conclusion.to_owned()),
+            ..ActionsJob::default()
+        };
+        keep_job(&mut state, job);
+    }
+
+    /// GitHub's state moves as the webhook of `event` with `payload` says it did, as GitHub
+    /// changes it before it sends the webhook: a pull request's head and whether it is open, an
+    /// attempt of a workflow run, a job.
+    pub(crate) fn saw(&self, event: &str, payload: &Value) {
+        let mut state = self.state.lock().unwrap();
+        let repo = payload["repository"]["full_name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        match event {
+            "pull_request" => {
+                let pull = &payload["pull_request"];
+                let number = pull["number"].as_u64().unwrap_or_default();
+                let key = (repo, number);
+                match payload["action"].as_str() {
+                    Some("closed") => {
+                        state.closed.insert(key.clone());
+                    }
+                    Some("opened" | "reopened") => {
+                        state.closed.remove(&key);
+                    }
+                    _ => {}
+                }
+                // A new head is computed afresh.
+                let head = text(&pull["head"]["sha"]);
+                if state.mergeable.get(&key).is_some_and(|(h, _)| *h != head) {
+                    state.mergeable.remove(&key);
+                }
+                state.pulls.insert(
+                    key,
+                    Pull {
+                        head: text(&pull["head"]["sha"]),
+                        branch: text(&pull["head"]["ref"]),
+                        title: text(&pull["title"]),
+                        url: pull["html_url"].as_str().map(str::to_owned),
+                        user: pull["user"]["login"].as_str().map(str::to_owned),
+                        from: text(&pull["head"]["repo"]["full_name"]),
+                    },
+                );
+            }
+            "workflow_run" => {
+                let run = &payload["workflow_run"];
+                let key = (
+                    repo,
+                    run["id"].as_u64().unwrap_or_default(),
+                    u32::try_from(run["run_attempt"].as_u64().unwrap_or(1)).unwrap_or(1),
+                );
+                state.attempts.insert(
+                    key,
+                    Attempt {
+                        status: text(&run["status"]),
+                        conclusion: run["conclusion"].as_str().map(str::to_owned),
+                        head: text(&run["head_sha"]),
+                        branch: text(&run["head_branch"]),
+                        path: text(&run["path"]),
+                        from: text(&run["head_repository"]["full_name"]),
+                    },
+                );
+            }
+            "workflow_job" => {
+                let job = &payload["workflow_job"];
+                let job = ActionsJob {
+                    repo,
+                    run: job["run_id"].as_u64().unwrap_or_default(),
+                    attempt: u32::try_from(job["run_attempt"].as_u64().unwrap_or(1)).unwrap_or(1),
+                    id: job["id"].as_u64().unwrap_or_default(),
+                    name: text(&job["name"]),
+                    runner: job["runner_name"].as_str().map(str::to_owned),
+                    status: text(&job["status"]),
+                    conclusion: job["conclusion"].as_str().map(str::to_owned),
+                    head: text(&job["head_sha"]),
+                    branch: text(&job["head_branch"]),
+                    url: job["html_url"].as_str().map(str::to_owned),
+                };
+                keep_job(&mut state, job);
+            }
+            _ => {}
+        }
+    }
+
+    /// Pull request `number` of `repo`, of branch `branch`, is at `head`, as CI proves it.
+    pub(crate) fn proving(&self, repo: &str, number: u64, branch: &str, head: &str) {
+        let mut state = self.state.lock().unwrap();
+        let key = (repo.to_owned(), number);
+        if state.mergeable.get(&key).is_some_and(|(h, _)| h != head) {
+            state.mergeable.remove(&key);
+        }
+        let pull = state.pulls.entry(key).or_insert_with(|| Pull {
+            title: format!("Pull request {number}"),
+            from: repo.to_owned(),
+            ..Pull::default()
         });
+        head.clone_into(&mut pull.head);
+        branch.clone_into(&mut pull.branch);
+    }
+
+    /// What the app asked to merge pull request `number` of `repo`, each merge GitHub made.
+    pub(crate) fn merges(&self, repo: &str, number: u64) -> Vec<Value> {
+        let state = self.state.lock().unwrap();
+        state
+            .merges
+            .iter()
+            .filter(|(r, n, _)| r == repo && *n == number)
+            .map(|(_, _, asked)| asked.clone())
+            .collect()
+    }
+
+    /// GitHub answers a merge of pull request `number` of `repo` with `status` and `message`
+    /// instead of merging it, until `merges_again`.
+    pub(crate) fn refuse_merge(&self, repo: &str, number: u64, status: u16, message: &str) {
+        let mut state = self.state.lock().unwrap();
+        state
+            .merge_answers
+            .insert((repo.to_owned(), number), (status, message.to_owned()));
+    }
+
+    /// GitHub merges pull request `number` of `repo` again when asked.
+    pub(crate) fn merges_again(&self, repo: &str, number: u64) {
+        let mut state = self.state.lock().unwrap();
+        state.merge_answers.remove(&(repo.to_owned(), number));
+    }
+
+    /// Job `id` of `repo` stands at `status` (ending with `conclusion` once completed), while no
+    /// webhook said so.
+    pub(crate) fn job_moved(&self, repo: &str, id: u64, status: &str, conclusion: Option<&str>) {
+        let mut state = self.state.lock().unwrap();
+        let job = state
+            .jobs
+            .iter_mut()
+            .find(|j| j.repo == repo && j.id == id)
+            .unwrap_or_else(|| panic!("GitHub knows no job {id} of {repo}"));
+        status.clone_into(&mut job.status);
+        job.conclusion = conclusion.map(str::to_owned);
     }
 
     /// GitHub no longer takes the person token `token`, as when its person revokes it.
@@ -399,10 +807,50 @@ impl FakeGitHub {
         state.closed.insert((repo.to_owned(), number));
     }
 
-    /// `login` may no longer read `repo`.
+    /// The app is removed from `repo`.
+    pub(crate) fn uninstall(&self, repo: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.repos.get_mut(repo).unwrap().installation = None;
+    }
+
+    /// The app's installation on `repo` is suspended: GitHub lists it as suspended and refuses
+    /// its tokens until `unsuspend`.
+    pub(crate) fn suspend(&self, repo: &str) {
+        let mut state = self.state.lock().unwrap();
+        let id = state.repos[repo].installation.unwrap();
+        state.suspended.insert(id);
+    }
+
+    /// The requests the host made about `repo`, in order, each as its method and path: as the
+    /// app, with no token, or with the token of `viewer` (as `asked_for` counts them).
+    pub(crate) fn asked_about(&self, repo: &str, viewer: Option<&str>) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        let prefix = format!("/repos/{repo}");
+        state
+            .asked
+            .iter()
+            .filter(|(_, p, by)| {
+                (*p == prefix || p.starts_with(&format!("{prefix}/")))
+                    && ours(by.as_deref(), viewer)
+            })
+            .map(|(m, p, _)| format!("{m} {p}"))
+            .collect()
+    }
+
+    /// `login` may no longer read `repo`, nor write it.
     pub fn stop_reading(&self, repo: &str, login: &str) {
         let mut state = self.state.lock().unwrap();
-        state.repos.get_mut(repo).unwrap().readers.remove(login);
+        let repo = state.repos.get_mut(repo).unwrap();
+        repo.readers.remove(login);
+        repo.writers.remove(login);
+        repo.admins.remove(login);
+    }
+
+    /// Someone new signs in under `login`, a login another person gave up by renaming: the
+    /// code `code` signs them in.
+    pub(crate) fn take_login(&self, code: &str, login: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.codes.insert(code.to_owned(), login.to_owned());
     }
 
     /// The jobs of workflow run `run` of `repo` the app asked to run again, in order, each with
@@ -443,6 +891,56 @@ impl FakeGitHub {
         };
     }
 
+    /// The writes to `repo`'s check runs a stall failed so far: method, path and body.
+    pub(crate) fn stalled_writes(&self, repo: &str) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        state.stalled_writes.get(repo).cloned().unwrap_or_default()
+    }
+
+    /// The hanging writes to `repo`'s check runs the host gave up on so far: when each came and
+    /// when the host closed its connection.
+    pub(crate) fn given_up(&self, repo: &str) -> Vec<(Instant, Instant)> {
+        let state = self.state.lock().unwrap();
+        state.given_up.get(repo).cloned().unwrap_or_default()
+    }
+
+    /// GitHub starts each answer `what` names (a path without its query, or the OAuth code a
+    /// sign in trades) and never sends its body, until `finish`.
+    pub(crate) fn hold(&self, what: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.held.insert(what.to_owned());
+    }
+
+    /// GitHub answers what `hold` or `fail` named in full again.
+    pub(crate) fn finish(&self, what: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.held.remove(what);
+        state.failing.remove(what);
+    }
+
+    /// GitHub fails each answer `what` names (see `marks`) as `how` says, until the answer
+    /// is dropped: a test that panics first never leaves it failing for the others.
+    pub(crate) fn fail(&self, what: &str, how: Failure) -> Failing<'_> {
+        let mut state = self.state.lock().unwrap();
+        state.failing.insert(what.to_owned(), how);
+        Failing {
+            github: self,
+            what: what.to_owned(),
+        }
+    }
+
+    /// How many answers `hold` held for `what` the host gave up on so far.
+    pub(crate) fn held_given_up(&self, what: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state.held_given_up.get(what).copied().unwrap_or_default()
+    }
+
+    /// How many writes to `repo`'s check runs a stall failed so far.
+    pub(crate) fn stalled(&self, repo: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state.stalled.get(repo).copied().unwrap_or_default()
+    }
+
     /// Pull request `number` of `repo` is at `head`, and GitHub says of merging it into its
     /// base what `mergeable` says: `Some(false)` conflicts, `None` while it computes it.
     pub(crate) fn mergeable(&self, repo: &str, number: u64, head: &str, mergeable: Option<bool>) {
@@ -453,7 +951,7 @@ impl FakeGitHub {
     }
 
     /// Says attempt `attempt` of workflow run `run` on `repo` stands at `status`, with its
-    /// `conclusion` once completed.
+    /// `conclusion` once completed, while no webhook said so.
     pub(crate) fn attempt(
         &self,
         (repo, run, attempt): (&str, u64, u32),
@@ -461,10 +959,12 @@ impl FakeGitHub {
         conclusion: Option<&str>,
     ) {
         let mut state = self.state.lock().unwrap();
-        state.attempts.insert(
-            (repo.to_owned(), run, attempt),
-            (status.to_owned(), conclusion.map(str::to_owned)),
-        );
+        let kept = state
+            .attempts
+            .entry((repo.to_owned(), run, attempt))
+            .or_default();
+        status.clone_into(&mut kept.status);
+        kept.conclusion = conclusion.map(str::to_owned);
     }
 
     /// Publishes another Actions OIDC key, as GitHub does when it rotates them.
@@ -472,6 +972,109 @@ impl FakeGitHub {
         let mut state = self.state.lock().unwrap();
         state.oidc_keys.push((kid.to_owned(), key));
     }
+}
+
+/// Whether a request asked with the token of `by` (none for the app or no token) is one a test
+/// whose viewer is `viewer` caused: never one with another person's token.
+fn ours(by: Option<&str>, viewer: Option<&str>) -> bool {
+    by.is_none() || by == viewer
+}
+
+/// Holds a write to `repo`'s check runs unanswered until the host closes its connection, which
+/// it does once it gives up on it (kept in `given_up`), or until the stall on `repo` is lifted or
+/// changed.
+fn hang(mut stream: TcpStream, state: &Mutex<State>, repo: &str) {
+    let came = Instant::now();
+    // Short reads, only to notice the stall lifted: the host sends nothing more on the
+    // connection, so a read ends only when it closes it.
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut byte = [0; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                let hangs = matches!(state.lock().unwrap().stalls.get(repo), Some(Stall::Hang));
+                if !hangs {
+                    return;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let mut state = state.lock().unwrap();
+    let given_up = state.given_up.entry(repo.to_owned()).or_default();
+    given_up.push((came, Instant::now()));
+}
+
+/// What a test may name a request by, to hold or fail it alone: its path without its query,
+/// the OAuth code, refresh token or device code it trades, and `@<login>` for the person whose
+/// token asks or whose refresh token or approved device code it trades.
+fn marks(state: &State, path: &str, body: &Value, token: &str) -> Vec<String> {
+    let bare = path.split_once('?').map_or(path, |(p, _)| p);
+    let field = |name: &str| body.get(name).and_then(Value::as_str);
+    let login = state
+        .tokens
+        .get(token)
+        .or_else(|| state.refreshes.get(field("refresh_token")?))
+        .or_else(|| state.devices.get(field("device_code")?)?.1.as_ref());
+    [
+        Some(bare),
+        field("code"),
+        field("refresh_token"),
+        field("device_code"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::to_owned)
+    .chain(login.map(|login| format!("@{login}")))
+    .collect()
+}
+
+/// Sends an answer's status and headers, then holds its body back until the host closes the
+/// connection (counted in `held_given_up`) or the hold on `what` is lifted, when it sends the
+/// body after all.
+fn unfinished(mut stream: TcpStream, state: &Mutex<State>, what: &str, head: &str, body: &str) {
+    if write!(stream, "{head}")
+        .and_then(|()| stream.flush())
+        .is_err()
+    {
+        return;
+    }
+    // Short reads, only to notice the hold lifted: the host sends nothing more on the
+    // connection, so a read ends only when it closes it.
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut byte = [0; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                if !state.lock().unwrap().held.contains(what) {
+                    write!(stream, "{body}")
+                        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+                    return;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let mut state = state.lock().unwrap();
+    *state.held_given_up.entry(what.to_owned()).or_default() += 1;
 }
 
 fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
@@ -483,6 +1086,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
     let path = parts.next().unwrap_or_default().to_owned();
     let mut length = 0;
     let mut auth = String::new();
+    let mut if_none_match = String::new();
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).unwrap();
@@ -494,45 +1098,113 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         match name.to_ascii_lowercase().as_str() {
             "content-length" => length = value.trim().parse().unwrap(),
             "authorization" => value.trim().clone_into(&mut auth),
+            "if-none-match" => value.trim().clone_into(&mut if_none_match),
             _ => {}
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let stall = match path
+    let (stall, stalled_repo) = match path
         .trim_matches('/')
         .split('/')
         .collect::<Vec<_>>()
         .as_slice()
     {
         ["repos", owner, name, "check-runs", ..] if method != "GET" => {
-            let stalls = &state.lock().unwrap().stalls;
-            stalls.get(&format!("{owner}/{name}")).copied()
+            let repo = format!("{owner}/{name}");
+            let mut state = state.lock().unwrap();
+            let stall = state.stalls.get(&repo).copied();
+            if stall.is_some() {
+                *state.stalled.entry(repo.clone()).or_default() += 1;
+                let write = format!("{method} {path} {body}");
+                state
+                    .stalled_writes
+                    .entry(repo.clone())
+                    .or_default()
+                    .push(write);
+            }
+            (stall, repo)
         }
-        _ => None,
+        _ => (None, String::new()),
+    };
+    let refuse = |stream: TcpStream, status: u16, answer: &str| {
+        let mut stream = stream;
+        write!(
+            stream,
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        )
+        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
     };
     match stall {
         Some(Stall::Hang) => {
-            std::thread::sleep(std::time::Duration::from_secs(30));
+            hang(stream, state, &stalled_repo);
             return;
         }
         Some(Stall::Fail) => {
-            let mut stream = stream;
-            let answer = r#"{"message":"Server Error"}"#;
-            let _ = write!(
+            refuse(stream, 500, r#"{"message":"Server Error"}"#);
+            return;
+        }
+        Some(Stall::Refuse) => {
+            refuse(
                 stream,
-                "HTTP/1.1 500 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
-                answer.len()
+                422,
+                r#"{"message":"Invalid request: the check run is wrong"}"#,
             );
             return;
         }
-        None => {}
+        Some(Stall::Lose) | None => {}
     }
     let token = auth
         .strip_prefix("Bearer ")
         .or_else(|| auth.strip_prefix("token "))
         .unwrap_or_default();
+    // What a test names this request by, before answering it changes what GitHub holds.
+    let (held, failing) = {
+        let state = state.lock().unwrap();
+        let marks = marks(&state, &path, &body, token);
+        let held = marks.iter().find(|m| state.held.contains(*m)).cloned();
+        let failing = marks.iter().find_map(|m| state.failing.get(m).copied());
+        (held, failing)
+    };
+    match failing {
+        Some(Failure::Down) => {
+            refuse(stream, 502, r#"{"message":"Server Error"}"#);
+            return;
+        }
+        Some(Failure::Limited) => {
+            let reset = crate::now() + 60;
+            let answer = r#"{"message":"API rate limit exceeded"}"#;
+            let mut stream = stream;
+            write!(
+                stream,
+                "HTTP/1.1 403 X\r\nContent-Type: application/json\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+            return;
+        }
+        Some(how @ (Failure::Empty | Failure::Secondary | Failure::Unconfigured)) => {
+            let (status, answer) = match how {
+                Failure::Secondary => (
+                    403,
+                    r#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#,
+                ),
+                Failure::Unconfigured => (200, r#"{"error":"incorrect_client_credentials"}"#),
+                Failure::Empty | Failure::Down | Failure::Limited => (200, "{}"),
+            };
+            let mut stream = stream;
+            write!(
+                stream,
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+            return;
+        }
+        None => {}
+    }
     let (status, answer) = answer(
         &mut state.lock().unwrap(),
         keys,
@@ -541,13 +1213,36 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
         token,
         &body,
     );
+    if matches!(stall, Some(Stall::Lose)) {
+        refuse(stream, 500, r#"{"message":"Server Error"}"#);
+        return;
+    }
     let answer = answer.to_string();
+    // A GET answers with its body's ETag, and `304` with no body when the asker holds it.
+    let etag = (method == "GET" && status == 200)
+        .then(|| format!("\"{:x}\"", Sha256::digest(answer.as_bytes())));
     let mut stream = stream;
-    let _ = write!(
-        stream,
-        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+    if let Some(etag) = etag.as_ref().filter(|e| **e == if_none_match) {
+        let bare = path.split_once('?').map_or(path.as_str(), |(p, _)| p);
+        state.lock().unwrap().unchanged.push(bare.to_owned());
+        write!(
+            stream,
+            "HTTP/1.1 304 X\r\nETag: {etag}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
+        return;
+    }
+    let etag = etag.map(|e| format!("ETag: {e}\r\n")).unwrap_or_default();
+    let head = format!(
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{etag}Content-Length: {}\r\nConnection: close\r\n\r\n",
         answer.len()
     );
+    if let Some(what) = held {
+        unfinished(stream, state, &what, &head, &answer);
+        return;
+    }
+    write!(stream, "{head}{answer}")
+        .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
 }
 
 fn answer(
@@ -558,11 +1253,18 @@ fn answer(
     token: &str,
     body: &Value,
 ) -> (u16, Value) {
-    let path = path.split('?').next().unwrap_or_default();
-    state.asked.push((method.to_owned(), path.to_owned()));
-    if let Some(login) = state.tokens.get(token) {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let param = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .map(|value| value.replace("%2F", "/"))
+    };
+    let by = state.tokens.get(token).cloned();
+    if let Some(login) = &by {
         state.asked_as.push((login.clone(), path.to_owned()));
     }
+    state.asked.push((method.to_owned(), path.to_owned(), by));
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     match (method, segments.as_slice()) {
         ("GET", [".well-known", "jwks"]) => {
@@ -589,11 +1291,63 @@ fn answer(
                 None => (404, json!({"message": "Not Found"})),
             }
         }
+        // Every installation of the app; the tests' installations fit on one page.
+        ("GET", ["app", "installations"]) => {
+            if !app_jwt_valid(token, &keys.app) {
+                return (
+                    401,
+                    json!({"message": "A JSON web token could not be decoded"}),
+                );
+            }
+            let ids: BTreeSet<u64> = state
+                .repos
+                .values()
+                .filter_map(|r| r.installation)
+                .collect();
+            let listed: Vec<Value> = ids
+                .into_iter()
+                .map(|id| {
+                    let suspended = state.suspended.contains(&id);
+                    json!({"id": id, "suspended_at": suspended.then_some("2026-12-01T00:00:00Z")})
+                })
+                .collect();
+            (200, json!(listed))
+        }
+        // The repositories of the installation whose token asks.
+        ("GET", ["installation", "repositories"]) => {
+            let Some(id) = token
+                .strip_prefix("installation-")
+                .and_then(|id| id.parse::<u64>().ok())
+            else {
+                return (401, json!({"message": "Bad credentials"}));
+            };
+            let listed: Vec<Value> = state
+                .repos
+                .iter()
+                .filter(|(_, r)| r.installation == Some(id))
+                .map(|(name, r)| {
+                    json!({"full_name": name, "private": r.private, "default_branch": "main"})
+                })
+                .collect();
+            (
+                200,
+                json!({"total_count": listed.len(), "repositories": listed}),
+            )
+        }
         ("POST", ["app", "installations", id, "access_tokens"]) => {
             if !app_jwt_valid(token, &keys.app) {
                 return (
                     401,
                     json!({"message": "A JSON web token could not be decoded"}),
+                );
+            }
+            if id
+                .parse()
+                .is_ok_and(|id: u64| state.suspended.contains(&id))
+            {
+                return (
+                    403,
+                    json!({"message": "This installation has been suspended"}),
                 );
             }
             (201, json!({"token": format!("installation-{id}")}))
@@ -643,11 +1397,16 @@ fn answer(
             } else {
                 "open"
             };
+            let pull = state
+                .pulls
+                .get(&(repo.clone(), number))
+                .cloned()
+                .unwrap_or_default();
             let (head, mergeable) = state
                 .mergeable
                 .get(&(repo, number))
                 .cloned()
-                .unwrap_or((String::new(), Some(true)));
+                .unwrap_or((pull.head.clone(), Some(true)));
             let mergeable_state = match mergeable {
                 Some(true) => "clean",
                 Some(false) => "dirty",
@@ -660,10 +1419,36 @@ fn answer(
                     "state": open,
                     "mergeable": mergeable,
                     "mergeable_state": mergeable_state,
-                    "head": {"sha": head},
+                    "title": pull.title,
+                    "html_url": pull.url,
+                    "user": pull.user.map(|login| json!({"login": login})),
+                    "head": {"sha": head, "ref": pull.branch, "repo": {"full_name": pull.from}},
                     "base": {"ref": "main"},
                 }),
             )
+        }
+        // The app lists who may do what (Metadata read).
+        ("GET", ["repos", owner, name, "collaborators"]) => {
+            let full = format!("{owner}/{name}");
+            let Some(repo) = state.repos.get(&full) else {
+                return (404, json!({"message": "Not Found"}));
+            };
+            let mut people: Vec<&String> = repo
+                .readers
+                .iter()
+                .chain(&repo.writers)
+                .chain(&repo.admins)
+                .collect();
+            people.sort();
+            people.dedup();
+            let listed: Vec<Value> = people
+                .into_iter()
+                .map(|login| {
+                    let (admin, push) = (repo.admins.contains(login), repo.writers.contains(login));
+                    json!({"login": login, "permissions": {"admin": admin, "maintain": false, "push": push || admin, "pull": true}})
+                })
+                .collect();
+            (200, Value::Array(listed))
         }
         ("GET", ["repos", owner, name, "collaborators", login, "permission"]) => {
             let full = format!("{owner}/{name}");
@@ -767,7 +1552,7 @@ fn answer(
                 "runs",
                 run,
                 "attempts",
-                "1",
+                attempt,
                 "jobs",
             ],
         ) => {
@@ -779,13 +1564,79 @@ fn answer(
                 );
             }
             let run: u64 = run.parse().unwrap_or_default();
+            let attempt: u32 = attempt.parse().unwrap_or_default();
             let jobs: Vec<Value> = state
                 .jobs
                 .iter()
-                .filter(|j| j.repo == repo && j.run == run)
-                .map(|j| json!({"id": j.id, "run_id": j.run, "run_attempt": 1, "name": j.name, "runner_name": j.runner, "status": "completed", "conclusion": j.conclusion}))
+                .filter(|j| j.repo == repo && j.run == run && j.attempt == attempt)
+                .map(|j| json!({"id": j.id, "run_id": j.run, "run_attempt": j.attempt, "name": j.name, "runner_name": j.runner, "status": j.status, "conclusion": j.conclusion, "head_sha": j.head, "head_branch": j.branch, "html_url": j.url}))
                 .collect();
             (200, json!({"total_count": jobs.len(), "jobs": jobs}))
+        }
+        // The newest attempt of each workflow run of a branch, newest run first.
+        ("GET", ["repos", owner, name, "actions", "runs"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let branch = param("branch");
+            let mut runs: BTreeMap<u64, (u32, Attempt)> = BTreeMap::new();
+            for ((r, run, attempt), kept) in &runs_of(state) {
+                if *r == repo && branch.as_deref().is_none_or(|b| b == kept.branch) {
+                    let newest = runs.get(run).is_none_or(|(a, _)| a < attempt);
+                    if newest {
+                        runs.insert(*run, (*attempt, kept.clone()));
+                    }
+                }
+            }
+            let runs: Vec<Value> = runs
+                .into_iter()
+                .rev()
+                .map(|(id, (attempt, kept))| json!({
+                    "id": id, "run_attempt": attempt, "status": kept.status,
+                    "conclusion": kept.conclusion, "head_sha": kept.head, "head_branch": kept.branch,
+                    "path": kept.path, "head_repository": {"full_name": kept.from},
+                }))
+                .collect();
+            (
+                200,
+                json!({"total_count": runs.len(), "workflow_runs": runs}),
+            )
+        }
+        // The check runs of a commit, with the external id the app gave each.
+        ("GET", ["repos", owner, name, "commits", sha, "check-runs"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let runs: Vec<Value> = state
+                .check_runs
+                .iter()
+                .filter(|c| c.repo == repo && c.head_sha == *sha)
+                .map(|c| json!({"id": c.id, "name": c.field("name"), "external_id": c.field("external_id"), "status": c.field("status")}))
+                .collect();
+            (200, json!({"total_count": runs.len(), "check_runs": runs}))
+        }
+        // The comments of a pull request, oldest first.
+        ("GET", ["repos", owner, name, "issues", issue, "comments"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let issue: u64 = issue.parse().unwrap_or_default();
+            let comments: Vec<Value> = state
+                .comments
+                .iter()
+                .filter(|c| c.repo == repo && c.issue == issue)
+                .map(|c| {
+                    let user = match &c.by {
+                        Some(login) => json!({"login": login, "type": "User"}),
+                        None => json!({"login": "fearlezz[bot]", "type": "Bot"}),
+                    };
+                    json!({"id": c.id, "body": c.bodies.last(), "user": user})
+                })
+                .collect();
+            (200, json!(comments))
         }
         (
             "GET",
@@ -809,13 +1660,48 @@ fn answer(
                 run.parse().unwrap_or_default(),
                 attempt.parse().unwrap_or_default(),
             );
-            match state.attempts.get(&key) {
-                Some((status, conclusion)) => (
+            match runs_of(state).get(&key) {
+                Some(kept) => (
                     200,
-                    json!({"id": key.1, "run_attempt": key.2, "status": status, "conclusion": conclusion}),
+                    json!({"id": key.1, "run_attempt": key.2, "status": kept.status, "conclusion": kept.conclusion}),
                 ),
                 None => (404, json!({"message": "Not Found"})),
             }
+        }
+        // A squash merge of the head the app names, as the app (Contents and Pull requests write).
+        ("PUT", ["repos", owner, name, "pulls", number, "merge"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (
+                    403,
+                    json!({"message": "Resource not accessible by integration"}),
+                );
+            }
+            let number: u64 = number.parse().unwrap_or_default();
+            let key = (repo.clone(), number);
+            if let Some((status, message)) = state.merge_answers.get(&key) {
+                return (*status, json!({ "message": message }));
+            }
+            if state.closed.contains(&key) {
+                return (405, json!({"message": "Pull Request is not mergeable"}));
+            }
+            let pull = state.pulls.get(&key).cloned().unwrap_or_default();
+            let head = state
+                .mergeable
+                .get(&key)
+                .map_or(pull.head.clone(), |(head, _)| head.clone());
+            if body["sha"].as_str() != Some(head.as_str()) {
+                return (
+                    409,
+                    json!({"message": "Head branch was modified. Review and try the merge again."}),
+                );
+            }
+            state.closed.insert(key);
+            state.merges.push((repo, number, body.clone()));
+            (
+                200,
+                json!({"sha": "f00d", "merged": true, "message": "Pull Request successfully merged"}),
+            )
         }
         ("POST", ["repos", owner, name, "actions", "jobs", id, "rerun"]) => {
             let repo = format!("{owner}/{name}");
@@ -871,6 +1757,7 @@ fn answer(
                 issue: issue.parse().unwrap_or_default(),
                 bodies: vec![body["body"].as_str().unwrap_or_default().to_owned()],
                 tokens: vec![token.to_owned()],
+                by: None,
             });
             (
                 201,
@@ -891,6 +1778,11 @@ fn answer(
                 .iter_mut()
                 .find(|c| c.id == id && c.repo == repo)
             {
+                // An app edits only its own comments.
+                Some(comment) if comment.by.is_some() => (
+                    403,
+                    json!({"message": "Resource not accessible by integration"}),
+                ),
                 Some(comment) => {
                     comment
                         .bodies
@@ -958,7 +1850,7 @@ fn answer(
             (200, json!({"access_token": token, "token_type": "bearer"}))
         }
         ("GET", ["user"]) => match state.tokens.get(token) {
-            Some(login) => (200, json!({"login": login})),
+            Some(login) => (200, json!({"login": login, "id": user_id(state, login)})),
             None => (401, json!({"message": "Bad credentials"})),
         },
         _ => (404, json!({"message": "Not Found"})),
@@ -967,6 +1859,22 @@ fn answer(
 
 /// Whether `token` is the app's installation token on `repo`: only the app writes check runs
 /// and its own comments.
+/// The GitHub user id of `login`: a number from the login it first had, so a rename keeps it.
+fn user_id(state: &State, login: &str) -> u64 {
+    // Someone who took a login another person gave up is someone else.
+    let taken = format!("{login}#taken");
+    let first = match state.renamed.get(login) {
+        Some(first) => first.as_str(),
+        None if state.retired.contains(login) => taken.as_str(),
+        None => login,
+    };
+    // FNV-1a, kept below 2^40 so it reads exactly as a JavaScript number.
+    let hash = first.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    hash >> 24
+}
+
 /// A new expiring user token for `login` with its refresh token, as GitHub answers it.
 fn user_token(state: &mut State, login: &str) -> Value {
     state.next_id += 1;
@@ -978,6 +1886,47 @@ fn user_token(state: &mut State, login: &str) -> Value {
         "access_token": token, "token_type": "bearer", "expires_in": 28800,
         "refresh_token": refresh, "refresh_token_expires_in": 15_897_600,
     })
+}
+
+/// Every attempt GitHub knows: those a test or a `workflow_run` webhook said.
+fn runs_of(state: &State) -> BTreeMap<(String, u64, u32), Attempt> {
+    state.attempts.clone()
+}
+
+/// Keeps `job` as GitHub would: a job it knows changes in place, never back to a state it
+/// passed. A job is known by its id, or by its attempt, runner and name, as tests name one job
+/// under two ids.
+fn keep_job(state: &mut State, job: ActionsJob) {
+    let rank = |status: &str| match status {
+        "completed" => 3,
+        "in_progress" => 2,
+        "waiting" => 1,
+        _ => 0,
+    };
+    let same = |j: &ActionsJob| {
+        j.repo == job.repo
+            && (j.id == job.id
+                || (j.run, j.attempt, &j.name) == (job.run, job.attempt, &job.name)
+                    && j.runner.is_some()
+                    && j.runner == job.runner)
+    };
+    match state.jobs.iter_mut().find(|j| same(j)) {
+        Some(kept) => {
+            if rank(&job.status) >= rank(&kept.status) {
+                kept.status.clone_from(&job.status);
+                kept.conclusion.clone_from(&job.conclusion);
+            }
+            kept.runner = job.runner.clone().or(kept.runner.take());
+            kept.url = job.url.clone().or(kept.url.take());
+            if !job.head.is_empty() {
+                kept.head.clone_from(&job.head);
+            }
+            if !job.branch.is_empty() {
+                kept.branch.clone_from(&job.branch);
+            }
+        }
+        None => state.jobs.push(job),
+    }
 }
 
 fn writes_as_app(state: &State, repo: &str, token: &str) -> bool {

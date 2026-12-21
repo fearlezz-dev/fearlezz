@@ -2,6 +2,7 @@
 // state reads as what makes it different. The types are the proof model's, so a change to the
 // model that a state misses fails `tsc`.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type {
   Live,
@@ -23,19 +24,26 @@ import type {
   Viewer,
   Weakening,
 } from "../src/proof";
-import { type Files, NOW, type World } from "./host";
+import type { Admin } from "../src/admin";
+import type { Push } from "../src/push";
+import type { Settings } from "../src/settings";
+import type { Shown } from "../src/space";
+import { NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
-const REPOSITORY = "seamlezz/fearlezz";
+export const REPOSITORY = "seamlezz/fearlezz";
 const HEAD = "8f3c2a1d9e7b4c6a5f0e1d2c3b4a59687f6e5d4c";
 const OLD_HEAD = "2b7e91c04d8a3f6e5c1b0a9d8e7f6c5b4a392817";
 export const WORK_PATH = `/${REPOSITORY}/pull/61`;
+/** The work page with its pictures under review. */
+export const REVIEW_PATH = `${WORK_PATH}#review`;
 export const SHARE_PATH = "/-/share/k3x9q2";
 export const REPOSITORY_PATH = `/${REPOSITORY}`;
 
 export const SIGNED_OUT: Viewer = { login: null };
 export const WRITER: Viewer = { login: "mara", role: "write" };
 export const ADMIN: Viewer = { login: "jonas", role: "admin" };
+export const READER: Viewer = { login: "ines", role: "read" };
 
 const ci = (leg: string, run_id: number, job = leg === "linux" ? "proof" : `proof (${leg})`): Source => ({
   kind: "ci",
@@ -129,6 +137,13 @@ function changedStill(name: string, at: string): Picture {
   };
 }
 
+/** A changed still whose comparison keyed its change: the parts `keys`, at the still's boxes. */
+function keyedStill(name: string, at: string, keys: string[]): Picture {
+  const still = changedStill(name, at);
+  const boxes = still.comparison!.moments.map((m) => m.box);
+  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })) } };
+}
+
 const same = (name: string, file: string): Picture => ({ name, kind: "still", change: "same", summary: "The same as before.", before: file, after: file, comparison: null });
 
 const LOOK: Look = {
@@ -167,6 +182,24 @@ const LOOK: Look = {
     same("security/desktop/dark.png", "looks/security/dark.svg"),
   ],
 };
+
+// The same look with its changes keyed, as a CLI that keys them writes it: the new accent and
+// banner on three light pictures, the same in dark on two, and settings changed on its own.
+const LIGHT = ["4fe4fe", "46e4fe"];
+const DARK = ["1f246e", "1f2fe4"];
+const CHANGES_LOOK: Look = {
+  ...LOOK,
+  items: [
+    keyedStill("profile/desktop/light.png", "profile/light", LIGHT),
+    keyedStill("profile/desktop/dark.png", "profile/dark", DARK),
+    keyedStill("profile/mobile/light.png", "profile/light", LIGHT),
+    keyedStill("profile/mobile/dark.png", "profile/dark", DARK),
+    keyedStill("team/desktop/light.png", "profile/light", LIGHT),
+    keyedStill("settings/desktop/light.png", "profile/light", ["4f4fe4"]),
+    ...LOOK.items.filter((p) => p.change === "gone" || p.change === "same"),
+  ],
+};
+const CHANGES_KEYS = Object.fromEntries(CHANGES_LOOK.items.map((p, i) => [p.name, `changes-key-${i}`]));
 
 // The same check when it failed on the base commit: no before, so every picture is new.
 const FIRST_LOOK: Look = {
@@ -267,9 +300,82 @@ const WEAKENED: Weakening[] = [
   { setting: "no_proof", hows: ["it newly says docs/** needs no proof"], was: 'no_proof = ["*.md"]\n', now: 'no_proof = ["*.md", "docs/**"]\n' },
 ];
 
-const earlierRun = run("r0", OLD_HEAD, "done", allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }), ci("linux", 1188), NOW - 5400);
+// Its checks started as it opened, an hour and a half ago, so it took as long as they did.
+const earlierRun = run(
+  "r0",
+  OLD_HEAD,
+  "done",
+  allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }).map((c) => ({ ...c, started: NOW - 5380 })),
+  ci("linux", 1188),
+  NOW - 5400,
+);
+
+/** The cause a review stuck on CI says, as the proof model words it. */
+const STUCK_SAID = "Review still says CI is proving, though GitHub says the proof workflow ended";
+
+/** A work whose review still says CI is proving 41 minutes after GitHub said its run ended,
+ * shown to `viewer`. */
+function stuckWorld(viewer: Viewer): World {
+  return {
+    viewer,
+    live: live(
+      snapshot([run("r2", HEAD, "running", allPassed(), ci("linux", 1201), NOW - 2700), earlierRun], {
+        review: review("running", "CI is proving 8f3c2a1", { stuck: { cause: "proving", since: NOW - 41 * 60, said: STUCK_SAID } }),
+      }),
+    ),
+  };
+}
+
+/** The stuck work once Check again settled it: the run closed, its pictures wait for a look. */
+export const STUCK_SETTLED: Live = live(
+  snapshot([run("r2", HEAD, "done", allPassed(), ci("linux", 1201), NOW - 2700), earlierRun], {
+    seq: 41,
+    review: review("approved", "The proof of 8f3c2a1 passed"),
+  }),
+);
 
 /** The work page's states, by name: the still's screen is `work/<name>`. */
+/** The look whose changes are keyed, with `right` already said to look right. */
+function changesWorld(right: string[] = []): World {
+  const rightOn = (name: string): PictureVerdict => ({ check: "ee-page-look", picture: name, key: CHANGES_KEYS[name]!, by: "mara", at: NOW - 120, run: "r2", head: HEAD });
+  return {
+    viewer: WRITER,
+    files: FILES,
+    live: live(
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look: CHANGES_LOOK, keys: CHANGES_KEYS } : c)))], {
+        review: review("waits", `${7 - right.length} pictures wait for your look at 8f3c2a1`, {
+          pictures: CHANGES_LOOK.items
+            .filter((p) => p.change !== "same")
+            .map((p) => ({ check: "ee-page-look", name: p.name, key: CHANGES_KEYS[p.name]!, standing: right.includes(p.name) ? "looks_right" : "waits" })),
+        }),
+        verdicts: right.map(rightOn),
+      }),
+    ),
+  };
+}
+
+/** A long review: 125 screens, each in two viewports and two themes, so 500 changed pictures
+ * none of which a change groups. */
+export const MANY: World = (() => {
+  const items: Picture[] = [];
+  for (let n = 1; n <= 125; n++)
+    for (const viewport of ["desktop", "mobile"])
+      for (const theme of ["light", "dark"]) items.push(changedStill(`screen-${String(n).padStart(3, "0")}/${viewport}/${theme}.png`, `profile/${theme}`));
+  const keys = Object.fromEntries(items.map((p, i) => [p.name, `many-key-${i}`]));
+  const look: Look = { ...LOOK, items };
+  return {
+    viewer: WRITER,
+    files: FILES,
+    live: live(
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look, keys } : c)))], {
+        review: review("waits", "500 pictures wait for your look at 8f3c2a1", {
+          pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" as const })),
+        }),
+      }),
+    ),
+  };
+})();
+
 export const WORK: Record<string, { path?: string; world: World }> = {
   connecting: { world: {} },
   gone: { world: { gone: "This work is not here." } },
@@ -429,6 +535,11 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       ),
     },
   },
+  // A look whose changes are keyed: two changes many pictures show, reviewed first, then the
+  // rest one by one.
+  changes: { world: changesWorld() },
+  // The same, with one picture of the first change said to look right in an earlier visit.
+  "changes-begun": { world: changesWorld(["profile/desktop/light.png"]) },
   // Pushed again after a review: the profile changed since mara said its dark theme looks right
   // and since the note on its light theme, so both say to look again.
   "look-again": {
@@ -467,6 +578,11 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       ),
     },
   },
+  // GitHub says the proof workflow ended 41 minutes ago, yet review still says CI is proving:
+  // the needs you sheet says so, with Check again for a person with write access.
+  stuck: { world: stuckWorld(WRITER) },
+  // The same, for a person who may only look: the button dashed, the sweep sentence instead.
+  "stuck-read-only": { world: stuckWorld(READER) },
   "weaker-proof": {
     world: {
       viewer: ADMIN,
@@ -576,52 +692,6 @@ function listed(n: number, branch: string, title: string | null, more: Partial<L
   const word = work.conflict ? `${words.conflict} with ${work.conflict}` : words[standing];
   return { ...work, standing, word, waits };
 }
-
-/** The repository page's states: the still's screen is `repository/<name>`. */
-export const REPOSITORY_STATES: Record<string, World> = {
-  works: {
-    live: {
-      kind: "snapshot",
-      repository: REPOSITORY,
-      main: "main",
-      works: [
-        listed(0, "main", null),
-        listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
-        listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
-          latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 1 },
-        }),
-        listed(3, "feat/tests-on-one-leg", "feat: tests run on one leg", {
-          weakened: true,
-          latest: { head: HEAD, source: ci("linux", 1203), state: "done", failed: 2 },
-        }),
-        listed(4, "spike/svg-thumbs", null, { latest: { head: HEAD, source: { kind: "local", login: "claude" }, state: "done", failed: 0 } }),
-        listed(5, "chore/bump-wrangler", "chore: bump wrangler"),
-        listed(6, "feat/notes-on-films", "feat: notes on a moment of a film", { notes: 1 }),
-        listed(7, "docs/roadmap", "docs: what comes next", {
-          latest: { head: HEAD, source: ci("linux", 1207), state: "cancelled", failed: 0 },
-        }),
-        listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
-        listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
-        listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main" }),
-      ],
-    },
-  },
-  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] } },
-};
-
-/** The Looks tab's states: the still's screen is `repository/looks/<name>`. */
-const MAIN = listed(0, "main", null);
-export const LOOKS_STATES: Record<string, World> = {
-  pictures: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    files: FILES,
-    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", looked(allPassed()))], { work: { repository: REPOSITORY, branch: "main" } })) },
-  },
-  none: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    works: { [MAIN.path]: live(snapshot([run("r2", HEAD, "done", allPassed())], { work: { repository: REPOSITORY, branch: "main" } })) },
-  },
-};
 
 // The strip of runs: a screen pushed three times, each run showing it differently. mara said
 // the second push looks right, an agent's local run showed the same, and the newest push
@@ -822,16 +892,32 @@ const LANDING_HEALTH: Health = (() => {
     ],
     reused: 12,
     saved: 2100,
+    time: {
+      attempts: RUNS,
+      took: 470,
+      lanes: [
+        {
+          name: "linux",
+          gate: false,
+          opens: 0,
+          ends: 318,
+          checks: [
+            { check: "fmt", from: 4, seconds: 3, ran: RUNS, failed: 0 },
+            { check: "clippy", from: 8, seconds: 47, ran: 24, failed: 3 },
+            { check: "tests", from: 56, seconds: 128, ran: 24, failed: 0 },
+            { check: "tests/ee", from: 60, seconds: 236, ran: RUNS, failed: 2 },
+          ],
+        },
+        { name: "looks", gate: false, opens: 9, ends: 440, checks: [{ check: "ee-page-look", from: 20, seconds: 412, ran: RUNS, failed: 4 }] },
+        { name: "macos", gate: false, opens: 31, ends: 452, checks: [{ check: "ios looks", from: 70, seconds: 330, ran: RUNS, failed: 1 }] },
+        { name: "gate", gate: true, opens: 455, ends: 470, checks: [] },
+      ],
+    },
   };
 })();
 
-/** The showcase pictures the landing page shows, as the host's files origin serves them. */
+/** The repository whose proof the landing page's foot names. */
 const SHOWCASE = "fearlezz-dev/fearlezz";
-const SHOWCASE_FILES: Files = {
-  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/waits-for-you/light`]: FILES["looks/profile/light/after.svg"]!,
-  [`showcase/${SHOWCASE}/ee-page-look/desktop/work/strip-of-runs/light`]: FILES["looks/team/after.svg"]!,
-  [`showcase/${SHOWCASE}/ee-page-look/desktop/repository/works/light`]: FILES["looks/billing/before.svg"]!,
-};
 
 /** The home page's states: the still's screen is `home/<name>`. */
 const other = (n: number, repository: string, branch: string, title: string, more: Partial<Listed> = {}): Listed => {
@@ -839,7 +925,7 @@ const other = (n: number, repository: string, branch: string, title: string, mor
   return { ...l, work: { ...l.work, repository }, path: `/${repository}/pull/${n}` };
 };
 export const HOME_STATES: Record<string, World> = {
-  "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH }, files: SHOWCASE_FILES },
+  "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH } },
   "signed-out-quiet": { home: "signed-out" },
   waits: {
     home: {
@@ -878,33 +964,76 @@ export const HOME_STATES: Record<string, World> = {
   },
 };
 
-/** The Health tab's states: the still's screen is `repository/health/<name>`. */
-export const HEALTH_STATES: Record<string, World> = {
-  checks: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: LANDING_HEALTH,
-  },
-  steady: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: {
-      runs: 3,
-      history: [0, 1, 2].map((n) => ({ at: NOW - 3600 * (n + 1), took: 70 - n, branch: "main", path: `/${REPOSITORY}/work/main`, passed: true, failed: [], reused: 0 })),
-      checks: [{ id: "tests", ran: 3, failed: 0, median: 64, slowest: 70, newest: 61, trail: [{ kind: "passed", seconds: 61 }, { kind: "passed", seconds: 64 }, { kind: "passed", seconds: 70 }] }],
-      flaky: [],
-      failing: [],
-      reused: 0,
-      saved: 0,
-    },
-  },
-  none: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-    health: { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0 },
-  },
-  // The host could not answer: the tab says so instead of breaking.
-  unloaded: {
-    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [MAIN] },
-  },
+/** The repository's health: the landing's, with a few quick checks more, which fold away. */
+const quick = (id: string, seconds: number): Health["checks"][number] => ({
+  id,
+  ran: 30,
+  failed: 0,
+  median: seconds,
+  slowest: seconds + 1,
+  newest: seconds,
+  trail: Array.from({ length: 30 }, () => ({ kind: "passed", seconds }) as const),
+});
+const REPOSITORY_HEALTH: Health = {
+  ...LANDING_HEALTH,
+  // Each check names the CI job it ran on, as a split proof's legs do.
+  checks: [...LANDING_HEALTH.checks, quick("actionlint", 2), quick("commits", 1), quick("rules", 1)].map((c) => ({ ...c, platform: c.id === "ee-page-look" ? "looks" : "linux" })),
 };
+
+/** The repository page's states: the still's screen is `repository/<name>`. */
+/** The health of a repository no CI run has ended with its proof in yet. */
+const NO_RUNS: Health = { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0, time: { attempts: 0, took: 0, lanes: [] } };
+
+export const REPOSITORY_STATES: Record<string, World> = {
+  works: {
+    live: {
+      kind: "snapshot",
+      repository: REPOSITORY,
+      main: "main",
+      works: [
+        listed(0, "main", null),
+        listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
+        listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", {
+          latest: { head: HEAD, source: ci("linux", 1202), state: "running", failed: 1 },
+        }),
+        listed(3, "feat/tests-on-one-leg", "feat: tests run on one leg", {
+          weakened: true,
+          latest: { head: HEAD, source: ci("linux", 1203), state: "done", failed: 2 },
+        }),
+        listed(4, "spike/svg-thumbs", null, { latest: { head: HEAD, source: { kind: "local", login: "claude" }, state: "done", failed: 0 } }),
+        listed(5, "chore/bump-wrangler", "chore: bump wrangler"),
+        listed(6, "feat/notes-on-films", "feat: notes on a moment of a film", { notes: 1 }),
+        listed(7, "docs/roadmap", "docs: what comes next", {
+          latest: { head: HEAD, source: ci("linux", 1207), state: "cancelled", failed: 0 },
+        }),
+        listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
+        listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
+        listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main" }),
+      ],
+    },
+    health: REPOSITORY_HEALTH,
+  },
+  // A repository nothing has proven yet: the page is one fresh sheet.
+  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] }, health: NO_RUNS },
+  // Work is open but no CI run ended with its proof yet: sections 2 to 4 are ghosts, said once.
+  "no-runs": {
+    live: {
+      kind: "snapshot",
+      repository: REPOSITORY,
+      main: "main",
+      works: [listed(0, "main", null, { latest: { head: HEAD, source: ci("linux", 1301), state: "running", failed: 0 } }), listed(1, "feat/first-proof", "feat: prove the first change", { latest: { head: HEAD, source: ci("linux", 1302), state: "running", failed: 0 } })],
+    },
+    health: NO_RUNS,
+  },
+  // Runs ended but nothing is open, no test was flaky and no job of those runs was timed.
+  "no-open": {
+    live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] },
+    health: { ...REPOSITORY_HEALTH, flaky: [], time: { attempts: 3, took: 470, lanes: [] }, checks: REPOSITORY_HEALTH.checks.map((c) => ({ ...c, platform: null })) },
+  },
+  // The host could not answer for its health: one notice says so, once.
+  unloaded: { live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] } },
+};
+
 
 /** Pushed again with nothing the look reads changed, yet the dark profile came out other than
  * when mara said it looks right: the looks right holds, marked unstable. */
@@ -925,4 +1054,146 @@ export const UNSTABLE_WORLD: World = {
       },
     ),
   ),
+};
+
+/** The board's states: the still's screen is `board/<name>`. Times are in milliseconds, as the
+ * track model keeps them. */
+const MS = NOW * 1000;
+const MINUTE = 60_000;
+const session = (id: string, more: Partial<Shown> & Pick<Shown, "standing">): Shown =>
+  ({
+    key: { agent: "claude_code", id },
+    place: { repository: REPOSITORY, branch: "feat/profile-save", folder: "fearlezz" },
+    started: MS - 90 * MINUTE,
+    last: MS - 2 * MINUTE,
+    since: MS - 2 * MINUTE,
+    turns: 3,
+    ...more,
+  }) as Shown;
+const board = (sessions: Shown[]): World => ({ live: { kind: "board", now: MS, sessions } });
+
+const ASKS = session("asks", { standing: "needs_you", why: "permission", since: MS - 14 * MINUTE, last: MS - 14 * MINUTE, work: WORK_PATH });
+const TURN = session("turn", {
+  standing: "needs_you",
+  why: "turn",
+  place: { repository: "seamlezz/site", branch: "feat/pricing", folder: "site" },
+  since: MS - 3 * MINUTE,
+  last: MS - 3 * MINUTE,
+  turns: 7,
+});
+const INPUT = session("input", { standing: "needs_you", why: "input", key: { agent: "codex", id: "input" }, place: { folder: "notes" }, since: MS - MINUTE, last: MS - MINUTE, turns: 1 });
+
+export const BOARD_STATES: Record<string, World> = {
+  empty: board([]),
+  "needs-you": board([ASKS, TURN, INPUT]),
+  mixed: board([
+    INPUT,
+    session("lead", { standing: "working", last: MS - 30_000, since: MS - 40 * MINUTE, work: WORK_PATH }),
+    session("helper", {
+      standing: "working",
+      parent: { agent: "claude_code", id: "lead" },
+      started: MS - 20 * MINUTE,
+      last: MS - MINUTE,
+      since: MS - 20 * MINUTE,
+      turns: 1,
+    }),
+    TURN,
+    session("idle", { standing: "quiet", key: { agent: "cursor", id: "idle" }, place: { repository: "seamlezz/infra", branch: "chore/pins" }, last: MS - 3 * 60 * MINUTE, since: MS - 150 * MINUTE }),
+    session("done", { standing: "ended", place: { repository: REPOSITORY, branch: "fix/queue-slot" }, last: MS - 50 * MINUTE, since: MS - 50 * MINUTE, turns: 4 }),
+    ASKS,
+  ]),
+};
+
+/** A session that asks for permission while the board is open, pushed as the host pushes it. */
+export const BOARD_ARRIVAL: Shown = session("arrives", {
+  standing: "needs_you",
+  why: "permission",
+  key: { agent: "codex", id: "arrives" },
+  place: { repository: "seamlezz/site", branch: "fix/footer", folder: "site" },
+  since: MS,
+  last: MS,
+  turns: 2,
+});
+
+/** A board longer than any window: two dozen sessions at work, so only its sidebar scrolls. */
+export const BOARD_MANY: World = board(
+  Array.from({ length: 24 }, (_, i) =>
+    session(`many-${i}`, {
+      standing: i < 3 ? "needs_you" : "working",
+      ...(i < 3 ? { why: "turn" as const } : {}),
+      place: { repository: REPOSITORY, branch: `feat/part-${i + 1}` },
+      last: MS - (i + 1) * MINUTE,
+      since: MS - (i + 1) * MINUTE,
+    }),
+  ),
+);
+
+/** What the admin section of the repository page is told, with something in every block. */
+export const ADMIN_FULL: Admin = {
+  role: "admin",
+  stuck: [
+    { path: `/${REPOSITORY}/pull/142`, branch: "feat/notes-on-films", pull: 142, title: "feat: notes on a moment of a film", stuck: { cause: "proving", since: NOW - 41 * 60, said: STUCK_SAID } },
+    {
+      path: `/${REPOSITORY}/pull/139`,
+      branch: "fix/queue-slot",
+      pull: 139,
+      title: "fix: a waiter names the check it waits behind",
+      stuck: { cause: "cancelled", since: NOW - 3 * 3600, said: "Review says the proof was cancelled, though GitHub says every job passed" },
+    },
+  ],
+  weaker: [{ path: `/${REPOSITORY}/pull/137`, branch: "feat/tests-on-one-leg", pull: 137, title: "feat: tests run on one leg", run: "r7", head: HEAD, weakened: WEAKENED.slice(0, 1) }],
+  owed: { check_runs: 2, comments: 1, tried_at: NOW - 180, error: "GitHub answered 502", next_at: NOW + 120, blocked: [] },
+  roles: { read_at: NOW - 240, admin: ["jonas"], write: ["mara", "claude"], read: ["ines"] },
+  swept: { at: NOW - 180, open: 14 },
+};
+
+/** The admin section's states, shown after key 6: `admin/<name>`. */
+export const ADMIN_STATES: Record<string, World> = {
+  full: { ...REPOSITORY_STATES.works!, admin: ADMIN_FULL },
+  // Nothing stuck, nothing owed, nothing to accept: one strip, and Check all again.
+  "all-clear": { ...REPOSITORY_STATES.works!, admin: { ...ADMIN_FULL, stuck: [], weaker: [], owed: { check_runs: 0, comments: 0, tried_at: NOW - 900, error: null, next_at: null, blocked: [] } } },
+  // Something waits, but this person may only look: every tool dashed with why, no roles.
+  "read-only": { ...REPOSITORY_STATES.works!, admin: { ...ADMIN_FULL, role: "read", weaker: [], roles: null } },
+  // Only something owed: the other blocks say they are empty.
+  "only-owed": { ...REPOSITORY_STATES.works!, admin: { ...ADMIN_FULL, stuck: [], weaker: [] } },
+  "signed-out": { ...REPOSITORY_STATES.works! },
+};
+
+/** A person's settings, with two CLIs signed in and two shares made. */
+const SETTINGS_FULL: Settings = {
+  login: "mara",
+  session: { ends: NOW + 8 * 3600 },
+  clis: [
+    { id: 4, used: NOW - 3 * 3600, ends: NOW - 3 * 3600 + 30 * 86400, signed_in: NOW - 12 * 86400, client: "fearlezz 0.9.1" },
+    { id: 2, used: NOW - 26 * 86400, ends: NOW + 4 * 86400, signed_in: NOW - 61 * 86400, client: "fearlezz 0.8.4" },
+  ],
+  shares: [
+    { id: "a1", hidden: false, repository: REPOSITORY, branch: "feat/profile-save", pull: 61, title: "feat: save the profile in one step", path: `/${REPOSITORY}/pull/61`, made_at: NOW - 2 * 86400, opened: 7, opened_at: NOW - 3600 },
+    { id: "b2", hidden: false, repository: "seamlezz/site", branch: "feat/pricing", pull: 12, title: "feat: a new pricing table", path: "/seamlezz/site/pull/12", made_at: NOW - 600, opened: 0, opened_at: null },
+    // Its maker can no longer read its repository: it names nothing of it, and stays to revoke.
+    { id: "c3", hidden: true, made_at: NOW - 9 * 86400, opened: 1, opened_at: NOW - 8 * 86400 },
+  ],
+};
+
+/** The endpoint this browser holds in the states where push is on here. */
+export const HERE_ENDPOINT = "https://fcm.googleapis.com/fcm/send/this-browser";
+
+/** The id the host gives the browser with `endpoint`. */
+const browserId = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
+
+/** Push on in this browser and a phone's home screen, every kind but full send pushing. */
+const PUSH_ON: Push = {
+  browsers: [
+    { id: browserId(HERE_ENDPOINT), name: "Chrome", platform: "Linux", added: (NOW - 3 * 86400) * 1000 },
+    { id: browserId("https://web.push.apple.com/phone"), name: "Home screen app", platform: "iPhone", added: (NOW - 2 * 3600) * 1000 },
+  ],
+  off: ["full_send"],
+};
+
+/** The settings page's states: `settings/<name>`. The band names the person from their home.
+ * `full` has push off, `push-on` has it on here and on a phone. */
+export const SETTINGS_STATES: Record<string, World> = {
+  full: { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] } },
+  empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] }, push: { browsers: [], off: [] } },
+  "push-on": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT },
 };

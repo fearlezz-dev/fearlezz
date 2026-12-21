@@ -1,0 +1,169 @@
+// Your settings (`/settings`), reached from your name in the band: where you are signed in, with
+// Sign out per CLI and everywhere else; the shares you made, to take back; push to your browsers
+// and which kinds of ask push, and how a push looks. Stills are `settings/<state>/<theme>`; the
+// project is the viewport.
+
+import { type Page, expect, test } from "@playwright/test";
+import { pushIn, show } from "./host";
+import { HERE_ENDPOINT, REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
+
+const THEMES = ["light", "dark"] as const;
+
+async function stills(page: Page, screen: string) {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  for (const theme of THEMES) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page).toHaveScreenshot([...screen.split("/"), `${theme}.png`], { fullPage: true });
+  }
+}
+
+test("your name in the band opens your settings", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, ...SETTINGS_STATES.full! });
+  const me = page.locator("[data-me]");
+  await expect(me).toHaveText("mara");
+  if (await me.isVisible()) {
+    await me.click();
+    await expect(page).toHaveURL((url) => url.pathname === "/settings");
+    await expect(page.getByRole("heading", { name: "Your settings" })).toBeVisible();
+  }
+});
+
+test("each CLI says when it was used and when it ends, and signs out alone", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  await expect(page.getByText("this one")).toBeVisible();
+  await expect(page.getByText("ends after 8h")).toBeVisible();
+  // Two CLIs tell apart by which Fearlezz signed in, and when.
+  await expect(page.locator("[data-cli='4']")).toContainText("fearlezz 0.9.1");
+  await expect(page.locator("[data-cli='4']")).toContainText("signed in 12 days ago · used 3h ago");
+  await expect(page.locator("[data-cli='2']")).toContainText("fearlezz 0.8.4");
+  await expect(page.locator("[data-cli='2']")).toContainText("signed in 61 days ago · quiet 26 days, ends in 4 days");
+  const ended = page.waitForRequest((r) => r.url().endsWith("/api/v2/settings/sign-out"));
+  await page.locator("[data-cli='2']").getByRole("button", { name: "Sign out" }).click();
+  expect((await ended).postDataJSON()).toEqual({ cli: 2 });
+  const elsewhere = page.waitForRequest((r) => r.url().endsWith("/api/v2/settings/sign-out"));
+  await page.getByRole("button", { name: "Sign out everywhere else" }).click();
+  expect((await elsewhere).postDataJSON()).toEqual({ others: true });
+});
+
+test("a share says how often it was opened, and Revoke takes it back", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  const shares = page.locator("#shares");
+  await expect(shares).toContainText("opened 7 times, last 1h ago");
+  await expect(shares).toContainText("not opened yet");
+  const revoked = page.waitForRequest((r) => r.url().endsWith("/api/v2/shares/a1/revoke"));
+  await shares.locator("[data-share='a1']").getByRole("button", { name: "Revoke" }).click();
+  await revoked;
+});
+
+test("a share of a repository its maker can no longer see names nothing of it, and still revokes", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  const hidden = page.locator("[data-share='c3']");
+  await expect(hidden).toHaveAttribute("data-hidden", "");
+  await expect(hidden).toContainText("repository you can no longer see");
+  await expect(hidden.locator("a")).toHaveCount(0);
+  const revoked = page.waitForRequest((r) => r.url().endsWith("/api/v2/shares/c3/revoke"));
+  await hidden.getByRole("button", { name: "Revoke" }).click();
+  await revoked;
+});
+
+test("the right column is what pushes and how a push looks, and nothing comes later", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  await expect(page.locator(".st-col").nth(1).locator(":scope > section")).toHaveCount(2);
+  await expect(page.locator("[data-what-pushes]")).toBeVisible();
+  await expect(page.locator("[data-push-looks]")).toBeVisible();
+  await expect(page.getByText(/quiet time|comes later/i)).toHaveCount(0);
+});
+
+test("with push off, P turns it on here and hands the host this browser's subscription", async ({ page }) => {
+  await pushIn(page, HERE_ENDPOINT, false);
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  const push = page.locator("[data-push]");
+  await expect(push).toContainText("Only what needs you");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
+  await expect(push.getByRole("button", { name: /Send a test/ })).toHaveCount(0);
+  const subscribed = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/browsers"));
+  await page.keyboard.press("p");
+  expect((await subscribed).postDataJSON()).toMatchObject({ endpoint: HERE_ENDPOINT });
+});
+
+test("with push on, the browsers are listed, this one marked, and T sends a test", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const push = page.locator("[data-push]");
+  await expect(push.locator("[data-browser]")).toHaveCount(2);
+  await expect(push.locator("[data-browser]").first()).toContainText("this one");
+  await expect(push.locator("[data-browser]").nth(1)).toContainText("Home screen app");
+  await expect(push.locator("[data-browser]").nth(1)).toContainText("iPhone · added 2h ago");
+  await expect(push.locator("[data-phone-note]")).toContainText("add this page to its home screen");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
+  const tested = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/test"));
+  await page.keyboard.press("t");
+  await tested;
+  await expect(push.locator("[data-test-said]")).toHaveText("Sent to 2 browsers.");
+});
+
+test("Turn off turns push off in that browser", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const phone = page.locator("[data-browser]").nth(1);
+  const id = await phone.getAttribute("data-browser");
+  const off = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/push/browsers/${id}/off`));
+  await phone.getByRole("button", { name: "Turn off" }).click();
+  await off;
+});
+
+test("signing this browser out turns push off here first", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const here = await page.locator("[data-browser]").first().getAttribute("data-browser");
+  const off = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/push/browsers/${here}/off`));
+  await page.locator("[data-place='browser']").getByRole("link", { name: "Sign out" }).click();
+  await off;
+  await page.waitForURL((url) => url.pathname === "/logout");
+});
+
+test("each kind of ask has a box of its own, and a tick is kept as it is set", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  const kinds = page.locator("[data-what-pushes]");
+  await expect(kinds.locator("[data-kind]")).toHaveCount(7);
+  await expect(kinds.locator("[data-kind='full_send'] input")).not.toBeChecked();
+  await expect(kinds.locator("[data-kind='merge'] input")).toBeChecked();
+  const kept = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/preferences"));
+  await kinds.locator("[data-kind='look'] label").click();
+  expect((await kept).postDataJSON()).toEqual({ off: ["full_send", "look"] });
+  await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
+});
+
+test("nothing signed in elsewhere and no shares each say what fills them", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES.empty!);
+  await expect(page.getByText("No CLI signed in. Run fearlezz setup login so your agent reads your notes on its pictures.")).toBeVisible();
+  await expect(page.getByText(/No shares yet\. Press S on a work page/)).toBeVisible();
+});
+
+test("S on a work page opens sharing, as the settings page says", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.proved!.world);
+  await page.keyboard.press("s");
+  await expect(page.locator("[data-share]")).toHaveAttribute("aria-expanded", "true");
+});
+
+test("the palette finds push, and runs it", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  await page.keyboard.press("/");
+  await page.keyboard.type("/no");
+  await expect(page.getByRole("option", { name: /^\/quiet/ })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: /^\/notify/ })).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings" && url.hash === "#push");
+});
+
+for (const [name, world] of Object.entries(SETTINGS_STATES)) {
+  test(`settings page: ${name}`, async ({ page }) => {
+    await show(page, "/settings", world);
+    await stills(page, `settings/${name}`);
+  });
+}
+
+// The page scrolls inside the shell, so what pushes and how a push looks get a still
+// of their own, scrolled to.
+test("settings page: push-on, scrolled to what pushes", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  await page.locator("[data-what-pushes]").scrollIntoViewIfNeeded();
+  await stills(page, "settings/push-on-below");
+});

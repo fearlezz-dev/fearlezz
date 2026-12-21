@@ -21,7 +21,7 @@ wobble a little and cross at the corners. Colour always means something.
 | ink | `#F2F7FF` | text, buttons |
 | soft | `#A9C4E8` | secondary text, quiet marks, drawing conventions |
 | pen | `#FF8CBE` | what needs a person (marks) |
-| chalk | `#FFE27A` | code, revision triangles, keyboard focus |
+| chalk | `#FFE27A` | code, keys, section numbers, revision triangles, keyboard focus |
 | ok | `#7DE3B1` | proven, live, a ticked box |
 
 The grid never shows behind text: the menu sits on a solid band and text sits on sheets. Any
@@ -43,6 +43,7 @@ the dark band kept.
 | soft | `#4D689E` |
 | pen | `#D11F68`, white words on its fill |
 | chalk (focus) | `#C98A00`; code is `#9A5B00`, since yellow is unreadable on white |
+| key | `#8A5000`, keys and section numbers, 5.2:1 on the band and 6.5:1 on a sheet (chalk is 2.3:1 on the band) |
 | ok | `#137A4B` |
 | hatched margin | 13% of ink |
 

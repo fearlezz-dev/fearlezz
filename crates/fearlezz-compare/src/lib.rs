@@ -30,10 +30,11 @@ mod compare;
 mod diff;
 mod film;
 mod motion;
+mod parts;
 mod picture;
 
 pub use compare::compare;
-pub use fearlezz_proof::media::{Box4, Comparison, Marks, Moment, Pair, Verdict};
+pub use fearlezz_proof::media::{Box4, Comparison, Key, Marks, Moment, Pair, Part, Verdict};
 pub use film::{Cut, Film, Reread, State};
 pub use picture::{FILM_MAX, Format, Image, Picture, fit};
 

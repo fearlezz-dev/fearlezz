@@ -1,5 +1,5 @@
 // What every page of the host shares: the bar on top (Fearlezz, where the page is, whether it
-// is live, and the page's own controls), and the placeholder a page shows while it connects.
+// is live, and the page's own controls).
 
 import { For, type JSX, Show } from "solid-js";
 import { Mark } from "./icons";
@@ -47,22 +47,5 @@ export function TopBar(props: { crumbs: Crumb[]; status?: Status["kind"]; childr
         </div>
       </div>
     </header>
-  );
-}
-
-/** The shape of a page while its live connection opens, so nothing jumps when it fills. */
-export function Placeholder(props: { rows?: number }) {
-  return (
-    <div class="placeholder" aria-busy="true" aria-label="Connecting">
-      <span class="ph title" />
-      <span class="ph meta" />
-      <span class="ph strip" />
-      <div class="ph-cols">
-        <div class="ph-main">
-          <For each={Array.from({ length: props.rows ?? 3 })}>{() => <span class="ph block" />}</For>
-        </div>
-        <span class="ph side" />
-      </div>
-    </div>
   );
 }

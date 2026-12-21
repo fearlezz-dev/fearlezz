@@ -123,8 +123,16 @@ pub(crate) fn login(url: &str) -> Result<()> {
     let mut interval = codes.interval;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(codes.expires_in);
     let body = json!({"device_code": codes.device_code});
+    // Why the host last could not say, if it could not.
+    let mut unsure: Option<String> = None;
     let signed = loop {
         if std::time::Instant::now() > deadline {
+            if let Some(why) = unsure {
+                bail!(
+                    "the code expired while the proof host could not say whether it was \
+                     entered ({why}); run fearlezz setup login again"
+                );
+            }
             bail!("the code expired before it was entered; run fearlezz setup login again");
         }
         std::thread::sleep(std::time::Duration::from_secs(interval));
@@ -141,10 +149,19 @@ pub(crate) fn login(url: &str) -> Result<()> {
                 .get("error")
                 .and_then(Value::as_str)
                 .map_or_else(|| answer.to_string(), str::to_owned);
+            // A host that could not ask GitHub, or asks to slow down, said nothing of the
+            // sign in: ask again while the code lasts.
+            if status >= 500 || status == 429 {
+                unsure = Some(why);
+                continue;
+            }
             bail!("{why}");
         }
         match serde_json::from_value(answer).context("the host's answer did not read")? {
-            Polled::Pending { interval: next } => interval = next,
+            Polled::Pending { interval: next } => {
+                interval = next;
+                unsure = None;
+            }
             Polled::Token(login) => break login,
         }
     };
@@ -284,7 +301,7 @@ fn lines(feedback: &Feedback) -> Vec<String> {
         feedback
             .notes
             .iter()
-            .filter(|n| n.note.check == check && n.note.picture == picture)
+            .filter(|n| n.note.on(check, picture))
             .count()
     };
     let mut shown: Vec<(String, String)> = Vec::new();
@@ -406,8 +423,9 @@ fn show(url: &str, login: &Login, dir: &Path, n: usize, noted: &Noted) {
         .time
         .map(|t| format!(", at {t:.2} s"))
         .unwrap_or_default();
+    let more = note.more();
     println!(
-        "note {n}  {}  {}  {}{at}",
+        "note {n}  {}  {}{more}  {}{at}",
         note.check,
         note.picture,
         note.side.label()

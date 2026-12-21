@@ -23,7 +23,7 @@ use worker::{D1Database, Data, Env, Request, Response};
 use crate::access::{self, Action, Person, Viewer};
 use crate::oidc::{self, Token};
 use crate::work::{self, Derive, Event, RUNS, RunRow, Statement, WorkRow, Write};
-use crate::{Answer, Config, Refusal, cli, crypto, files, github, now, review, room};
+use crate::{Answer, Config, Refusal, cli, crypto, files, github, now, reconcile, review, room};
 
 /// Who writes a run.
 enum Writer {
@@ -150,10 +150,14 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
         ])?
     } else {
         db.prepare(
-            "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+            "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, head_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
              ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, \
              pull = COALESCE(excluded.pull, works.pull), pull_title = COALESCE(excluded.pull_title, works.pull_title), \
-             pull_url = COALESCE(excluded.pull_url, works.pull_url), head = excluded.head, gone = NULL \
+             pull_url = COALESCE(excluded.pull_url, works.pull_url), gone = NULL, \
+             head_at = CASE WHEN works.head IS NOT excluded.head AND NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
+               THEN excluded.head_at ELSE works.head_at END, \
+             head = CASE WHEN works.head IS NULL OR NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
+               THEN excluded.head ELSE works.head END \
              RETURNING id, repository, branch, pull, pull_title, pull_url",
         )
         .bind(&[
@@ -166,6 +170,7 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
             pull.and_then(|p| p.url.as_deref())
                 .map_or(JsValue::NULL, JsValue::from),
             open.head.as_str().into(),
+            (now() as f64).into(),
         ])?
     };
     let work: WorkRow = statement
@@ -234,7 +239,17 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
     let write = Write {
         statements,
         event: Some(Event::run(id.as_str(), change)),
-        derive: if local { Derive::No } else { Derive::FirstRun },
+        // GitHub has more to say of a CI run now (its job names its leg); a local run is closed
+        // once it goes silent.
+        wake: Some(
+            opened
+                + if local {
+                    reconcile::SILENT_SECONDS + 1.0
+                } else {
+                    0.0
+                },
+        ),
+        derive: if local { Derive::No } else { Derive::Review },
     };
     room::write(env, &work.id, &write).await?;
     let url = work::page_url(
@@ -439,6 +454,7 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     let write = Write {
         statements,
         event: Some(Event::run(id, change)),
+        wake: None,
         derive: if looks && !run.local()? {
             Derive::Review
         } else {
@@ -669,6 +685,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     let write = Write {
         statements,
         event: Some(Event::run(id, change)),
+        wake: None,
         derive: if run.local()? {
             Derive::No
         } else {
@@ -721,6 +738,11 @@ async fn run_lacks(
 }
 
 pub async fn blob(req: Request, env: &Env, config: &Config, sha256: &str) -> Answer {
+    #[derive(Deserialize)]
+    struct Wanted {
+        size: Option<f64>,
+        held: f64,
+    }
     let writer = Writer::of(&req, env, config).await?;
     if !is_sha256(sha256) {
         return Err(Refusal::new(
@@ -739,11 +761,6 @@ pub async fn blob(req: Request, env: &Env, config: &Config, sha256: &str) -> Ans
     };
     // Only a run of this repository makes room for a blob, so a token from a repository
     // without the app stores nothing.
-    #[derive(Deserialize)]
-    struct Wanted {
-        size: Option<f64>,
-        held: f64,
-    }
     // The size from the `files` row of a run of the repository is for the deploy that brought
     // `blobs.size`: a run the worker before named these bytes to has no `blobs` row of them.
     // Remove it with the migration that drops `files`.
@@ -896,6 +913,7 @@ async fn show_completed_looks(
         let write = Write {
             statements: Vec::new(),
             event: Some(Event::run(row.run, change)),
+            wake: None,
             derive: if matches!(work::read(&row.source)?, Source::Local { .. }) {
                 Derive::No
             } else {
@@ -903,47 +921,6 @@ async fn show_completed_looks(
             },
         };
         room::write(env, &row.work, &write).await?;
-    }
-    Ok(())
-}
-
-/// Closes run `run` of work `work` as cancelled, while it still runs: it ended without saying
-/// done. Its pages hear it; the review moves only for a CI run.
-pub async fn cancel(env: &Env, run: &str, work: &str, local: bool) -> worker::Result<()> {
-    let write = Write {
-        statements: vec![Statement::new(
-            "UPDATE runs SET state = 'cancelled' WHERE id = ?1 AND state = 'running'",
-            [run.into()],
-        )],
-        event: Some(Event::run(run, Change::Cancelled {})),
-        derive: if local { Derive::No } else { Derive::Review },
-    };
-    room::write(env, work, &write).await
-}
-
-/// How long a local run may stay silent before it is closed as cancelled.
-const SILENT_SECONDS: f64 = 3600.0;
-
-/// The one rule for a local run that never says done, beside CI's (a run is closed when its
-/// job ends, `webhook.rs`): it has no job, so once it said nothing for an hour it is closed
-/// as cancelled. Run on the host's schedule.
-pub async fn close_silent(env: &Env) -> worker::Result<()> {
-    #[derive(Deserialize)]
-    struct Row {
-        id: String,
-        work: String,
-    }
-    let db = env.d1("DB")?;
-    let rows = db
-        .prepare(
-            "SELECT id, work FROM runs WHERE state = 'running' AND json_extract(source, '$.kind') = 'local' AND touched < ?1",
-        )
-        .bind(&[(now() as f64 - SILENT_SECONDS).into()])?
-        .all()
-        .await?
-        .results::<Row>()?;
-    for row in rows {
-        cancel(env, &row.id, &row.work, true).await?;
     }
     Ok(())
 }

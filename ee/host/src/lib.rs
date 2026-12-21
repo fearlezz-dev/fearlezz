@@ -15,8 +15,9 @@
 //! website.
 
 mod access;
+mod admin;
 mod api;
-mod branches;
+mod asks;
 mod cache;
 mod cli;
 mod crypto;
@@ -27,43 +28,47 @@ mod home;
 mod jobs;
 mod notes;
 mod oidc;
+mod outbox;
 mod pages;
+mod push;
+mod reconcile;
 mod repository;
 mod review;
 mod room;
 mod say;
 mod session;
+mod settings;
 mod share;
 mod showcase;
+#[expect(
+    missing_docs,
+    reason = "the durable_object macro writes the space's public methods without docs"
+)]
+mod space;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod webhook;
 mod work;
 
 pub use room::WorkRoom;
+pub use space::SpaceRoom;
 use worker::{Env, Request, Response, Result, event};
 
-/// The host's schedule (`wrangler.toml`): closes the local runs that went silent and the works
-/// whose branch GitHub no longer has, and asks GitHub whether a pull request whose CI never came
-/// conflicts with its base and where each workflow attempt it never heard end stands.
+/// The host's schedule (`wrangler.toml`): stores the repositories the app is installed on with
+/// their default branches, and a watchdog that wakes the rooms of works whose due time passed
+/// while their alarm never ran (`reconcile::watchdog`). Everything else the host asks GitHub,
+/// each work's room asks on its own alarm.
 #[event(scheduled)]
 async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::ScheduleContext) {
-    let closed = api::close_silent(&env);
-    if let Err(error) = closed.await {
-        worker::console_error!("silent local runs were not closed: {error}");
-    }
-    let swept = async {
+    let stored = async {
         let config = Config::from(&env)?;
-        branches::sweep(&env, &config).await
+        repository::refresh(&env, &config).await
     };
-    if let Err(error) = swept.await {
-        worker::console_error!("works of deleted branches were not closed: {error}");
+    if let Err(error) = stored.await {
+        worker::console_error!("the installed repositories were not stored: {error}");
     }
-    if let Err(error) = review::ask_conflicts(&env).await {
-        worker::console_error!("quiet pull requests were not asked about: {error}");
-    }
-    if let Err(error) = review::ask_attempts(&env).await {
-        worker::console_error!("unheard workflow attempts were not asked about: {error}");
+    if let Err(error) = reconcile::watchdog(&env).await {
+        worker::console_error!("the rooms of overdue works were not woken: {error}");
     }
 }
 
@@ -139,15 +144,98 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["api", "v2", "shares", id, "revoke"]) => {
             share::revoke(req, env, config, id).await
         }
+        ("GET", ["api", "v2", "admin", owner, repo]) => {
+            admin::data(&req, env, config, owner, repo).await
+        }
+        ("POST", ["api", "v2", "check"]) => admin::check(req, env, config).await,
+        ("POST", ["api", "v2", "owed", "send"]) => admin::send(req, env, config).await,
+        ("GET", ["api", "v2", "settings"]) => settings::data(&req, env, config).await,
+        ("POST", ["api", "v2", "settings", "sign-out"]) => {
+            settings::sign_out(req, env, config).await
+        }
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "sql"]) => test_hooks::sql(req, env).await,
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "rows"]) => test_hooks::rows(req, env).await,
+        #[cfg(feature = "test-hooks")]
+        ("GET", ["__test", "plans"]) => test_hooks::plans(env).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "query"]) => test_hooks::query(req, env).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "push", "encrypt"]) => test_hooks::push_encrypt(req).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "push", "vapid"]) => test_hooks::push_vapid(req, config).await,
+        #[cfg(feature = "test-hooks")]
+        ("POST", ["__test", "space", "clock"]) => {
+            space::test_hook(req, env, config, "/__test/clock").await
+        }
+        #[cfg(feature = "test-hooks")]
+        ("GET" | "POST", ["__test", "space", "alarm"]) => {
+            space::test_hook(req, env, config, "/__test/alarm").await
+        }
+        ("POST", ["api", "track", "v1", "signals"]) => space::signals(req, env, config).await,
+        ("GET", ["api", "track", "v1", "board"]) => space::board(&req, env, config).await,
+        ("GET", ["api", "track", "v1", "inbox"]) => space::inbox(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "waits", id, "answer"]) => {
+            let path = format!("/answer?id={}", space::id(id)?);
+            space::say(req, env, config, &path).await
+        }
+        ("GET", ["api", "track", "v1", "efforts"]) => space::efforts(&req, env, config).await,
+        ("GET", ["api", "track", "v1", "recent"]) => space::recent(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "efforts"]) => {
+            space::say(req, env, config, "/efforts").await
+        }
+        ("GET", ["api", "track", "v1", "efforts", id]) => {
+            space::effort(&req, env, config, id).await
+        }
+        ("POST", ["api", "track", "v1", "efforts", id, "links"]) => {
+            let path = format!("/link?from={}", space::id(id)?);
+            space::say(req, env, config, &path).await
+        }
+        ("POST", ["api", "track", "v1", "efforts", id, "done"]) => {
+            let path = format!("/done?id={}", space::id(id)?);
+            space::say(req, env, config, &path).await
+        }
+        ("POST", ["api", "track", "v1", "attachments"]) => {
+            space::say(req, env, config, "/attach").await
+        }
+        ("GET", ["api", "track", "v1", "companion"]) => space::companion(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "status"]) => space::say(req, env, config, "/status").await,
+        ("POST", ["api", "track", "v1", "full-send"]) => {
+            space::say(req, env, config, "/full-send").await
+        }
+        ("GET", ["api", "track", "v1", "push", "key"]) => push::key(config).await,
+        ("GET", ["api", "track", "v1", "push"]) => push::list(&req, env, config).await,
+        ("POST", ["api", "track", "v1", "push", "browsers"]) => {
+            push::subscribe(req, env, config).await
+        }
+        ("POST", ["api", "track", "v1", "push", "browsers", id, "off"]) => {
+            push::off(req, env, config, id).await
+        }
+        ("POST", ["api", "track", "v1", "push", "preferences"]) => {
+            space::say(req, env, config, "/push/preferences").await
+        }
+        ("POST", ["api", "track", "v1", "push", "test"]) => {
+            space::say(req, env, config, "/push/test").await
+        }
+        // The service worker's scope is the folder it is served from, so it is served at the
+        // root; a phone needs the manifest to open the page from its home screen.
+        ("GET", ["sw.js"]) => pages::asset(env, "sw.js", "text/javascript; charset=utf-8").await,
+        ("GET", ["manifest.webmanifest"]) => {
+            pages::asset(env, "manifest.webmanifest", "application/manifest+json").await
+        }
         ("POST", ["api", "github", "webhook"]) => webhook::receive(req, env, config).await,
-        ("GET", [""]) => home::page(env, config).await,
+        ("GET", [""]) => home::page(&req, env, config).await,
         ("GET", ["login"]) => session::login(&req, config).await,
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,
+        ("GET", ["board"]) => space::page(&req, env, config, "/board").await,
+        ("GET", ["recent"]) => space::page(&req, env, config, "/recent").await,
+        // The home page's list of works and repositories, now that `/` is what needs the person.
+        ("GET", ["repositories"]) => home::page(&req, env, config).await,
+        ("GET", ["-", "efforts", id]) => space::effort_page(&req, env, config, id).await,
+        ("GET", ["settings"]) => settings::page(&req, env, config).await,
+        ("GET", ["live", "board"]) => space::live(&req, env, config).await,
         // A GitHub owner never starts with a dash, so `/-/` names no repository.
         ("GET", ["-", "share", token]) => share::page(env, config, token).await,
         ("GET", ["live", "-", "share", token]) => share::live(&req, env, config, token).await,
@@ -254,6 +342,9 @@ pub struct Config {
     pub cli_minimum: String,
     /// The repository whose proof the landing page shows, `owner/name`: the host's own.
     pub showcase_repository: String,
+    /// The VAPID key that signs browser pushes, PKCS#8 PEM of a P-256 key (`VAPID_KEY`);
+    /// without it the host pushes nothing.
+    pub vapid_key: Option<String>,
 }
 
 /// Every setting but the secrets, which never reach a log.
@@ -297,6 +388,9 @@ impl Config {
             webhook_secret: secret("WEBHOOK_SECRET")?,
             cli_minimum: var("CLI_MINIMUM")?,
             showcase_repository: var("SHOWCASE_REPOSITORY")?,
+            vapid_key: secret("VAPID_KEY")
+                .ok()
+                .filter(|key| !key.trim().is_empty()),
         })
     }
 }

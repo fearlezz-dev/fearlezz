@@ -3,8 +3,9 @@
 // (desktop or mobile) is its viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { settled, show } from "./host";
-import { HEALTH_STATES, HOME_STATES, LONG_STRIP, LOOKS_STATES, REPOSITORY_PATH, REPOSITORY_STATES, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { cutOff } from "./fit";
+import { NOW, connecting, pick, serve, settled, show } from "./host";
+import { BOARD_ARRIVAL, BOARD_STATES, HOME_STATES, LONG_STRIP, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -12,7 +13,9 @@ const THEMES = ["light", "dark"] as const;
  * what covers the window, such as full screen. The whole page is shown from its top: a click
  * may have scrolled it, and a page captured scrolled draws its sticky header where the scroll
  * left it, which the capture's own resizing moves, so it never holds still. */
-async function stills(page: Page, screen: string, fullPage = true) {
+async function stills(page: Page, screen: string, whole = true) {
+  // The review fills the window and never scrolls, so a still of it is the window.
+  const fullPage = whole && (await page.locator("[data-review]").count()) === 0;
   if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
   for (const theme of THEMES) {
     await page.emulateMedia({ colorScheme: theme });
@@ -20,13 +23,12 @@ async function stills(page: Page, screen: string, fullPage = true) {
   }
 }
 
-/** Shows the stage in full screen with its key, once the stage holds still: the browser's full
- * screen comes a moment after the key, and then the pictures are fitted to the window in a few
- * passes a frame or more apart (one moves them some 85 pixels down), so a still or a pinch aimed
- * sooner catches the stage on its way, and a pinch aimed there lands beside the picture. */
+/** Grows the picture with its key, once the stage holds still: the pictures are fitted to the
+ * window in a few passes a frame or more apart, so a still or a pinch aimed sooner catches the
+ * stage on its way, and a pinch aimed there lands beside the picture. */
 async function fullScreen(page: Page) {
   await page.keyboard.press("f");
-  await page.waitForFunction(() => !document.fullscreenEnabled || document.fullscreenElement !== null);
+  await page.locator("[data-review][data-grown]").waitFor();
   // Still: its frames in the same place for a few frames in a row.
   await page.evaluate(
     () =>
@@ -57,116 +59,112 @@ for (const [name, { path, world }] of Object.entries(WORK)) {
   });
 }
 
-for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
-  test(`repository page: ${name}`, async ({ page }) => {
-    await show(page, REPOSITORY_PATH, world);
-    await stills(page, `repository/${name}`);
-  });
-}
-
 for (const [name, world] of Object.entries(HOME_STATES)) {
   test(`home page: ${name}`, async ({ page }) => {
-    await show(page, "/", world);
-    await stills(page, `home/${name}`);
+    // Signed in, `/` is what needs the person; the home page's list is at `/repositories`.
+    await show(page, world.home === "signed-out" ? "/" : "/repositories", world);
+    // Signed out the window holds the landing's story, which only scrolling plays, so a still of
+    // the whole page shows only its first frame drawn tall; the window shows that frame as it is.
+    await stills(page, `home/${name}`, world.home !== "signed-out");
   });
 }
 
-for (const [name, world] of Object.entries(LOOKS_STATES)) {
-  test(`repository page looks: ${name}`, async ({ page }) => {
-    await show(page, `${REPOSITORY_PATH}#looks`, world);
-    await page.locator(".looks, .empty").first().waitFor();
-    await settled(page, name === "pictures");
-    await stills(page, `repository/looks/${name}`);
+for (const [name, world] of Object.entries(BOARD_STATES)) {
+  test(`board page: ${name}`, async ({ page }) => {
+    await show(page, "/board", world);
+    await stills(page, `board/${name}`);
   });
 }
 
-for (const [name, world] of Object.entries(HEALTH_STATES)) {
-  test(`repository page health: ${name}`, async ({ page }) => {
-    await show(page, `${REPOSITORY_PATH}#health`, world);
-    await page.locator(".health, .empty").first().waitFor();
-    await stills(page, `repository/health/${name}`);
-  });
-}
-
-// Closed pull requests are folded away until asked for.
-test("repository page: closed unfolded", async ({ page }) => {
-  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
-  await expect(page.locator('[data-group="closed"] .r-row').first()).toBeHidden();
-  await page.getByRole("button", { name: "Closed" }).click();
-  await expect(page.locator('[data-group="closed"] .r-row')).toHaveCount(2);
-  await stills(page, "repository/closed-unfolded");
+// A session that comes to need the person while the board is open joins it live.
+test("board page: live arrival", async ({ page }) => {
+  const world = BOARD_STATES.mixed!;
+  const socket = await serve(page, world);
+  await page.goto("/board");
+  await settled(page, false);
+  socket.send({ kind: "sessions", now: NOW * 1000, sessions: [BOARD_ARRIVAL] });
+  const arrived = page.locator('[data-session="arrives"]');
+  await expect(arrived).toBeVisible();
+  await expect(page.locator(".b-head .bp-measure")).toContainText("4 need you");
+  await stills(page, "board/live-arrival");
 });
 
-// Fearlezz in the bar on top leads home, as on most sites.
-test("the logo leads to the home page", async ({ page }) => {
-  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
-  await page.getByRole("link", { name: "Fearlezz home" }).click();
-  await expect(page).toHaveURL((url) => url.pathname === "/");
-});
-
-// A swatch sits on its viewport's line, a film's too (whose play mark once took the margin of
-// the film clock's class).
-test("every swatch sits centred on its viewport's line", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["no-before"]!.world);
-  const off = await page.evaluate(() =>
-    [...document.querySelectorAll(".tile .variants .viewport")].flatMap((v) => {
-      const mid = (e: Element) => {
-        const r = e.getBoundingClientRect();
-        return r.y + r.height / 2;
+// A still is a function of the page alone: the dark still, taken after the light one as every
+// still is, is the page loaded dark. Drawn again only in the parts that changed, as Chromium does
+// by default, a tile mixed the light drawing into the shading of the dark strokes, in a way that
+// differed from run to run, so the look found pictures changed that no change touched. Each board
+// is drawn three times over, since drawn in part it often still came out the same.
+test("a page drawn again in another theme is the page drawn in it at once", async ({ context }) => {
+  // Every board three times takes ten seconds on an idle machine, so three times a still's budget.
+  test.setTimeout(90_000);
+  const differ: string[] = [];
+  for (let round = 0; round < 3; round++) {
+    for (const [name, world] of Object.entries(BOARD_STATES)) {
+      const page = await context.newPage();
+      // Two frames on, then as a still is taken (playwright.config.ts).
+      const shot = async () => {
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
       };
-      const line = v.querySelector(".vp");
-      return line ? [...v.querySelectorAll(".variant")].map((s) => Math.abs(mid(s) - mid(line))) : [];
-    }),
-  );
-  expect(off.length).toBeGreaterThan(0);
-  expect(Math.max(...off)).toBeLessThan(1);
-});
-
-// Every kind of swatch side by side: stills and films, light and dark, desktop and mobile, with
-// and without looks right (said here on the desktop viewport).
-test("work page: every kind of swatch", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["no-before"]!.world);
-  await page.locator('.variant[data-picture="ee-page-look/profile/desktop/light.webm"]').click();
-  await page.keyboard.down("y");
-  await expect(page.locator("[data-say-menu]")).toBeVisible();
-  await page.keyboard.up("y");
-  await page.keyboard.press("2");
-  await page.keyboard.press("y");
-  await page.locator('.variant[data-picture="ee-page-look/profile/mobile/dark.png"]').click();
-  await settled(page, true);
-  const tile = page.locator('[data-screen="ee-page-look/profile"]');
-  for (const theme of THEMES) {
-    await page.emulateMedia({ colorScheme: theme });
-    await expect(tile).toHaveScreenshot(["work", "swatches", `${theme}.png`]);
+      await show(page, "/board", world);
+      await shot();
+      await page.emulateMedia({ colorScheme: "dark" });
+      const switched = await shot();
+      await page.reload();
+      await settled(page, !!world.files, connecting(world));
+      if (!switched.equals(await shot())) differ.push(name);
+      await page.close();
+    }
   }
+  expect(differ).toEqual([]);
 });
 
-test("work page: a held Y in full screen", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["no-before"]!.world);
-  await page.locator('.variant[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
-  await fullScreen(page);
-  await page.keyboard.down("y");
-  await expect(page.locator("[data-say-menu]")).toBeVisible();
-  await page.keyboard.up("y");
-  await page.waitForTimeout(300);
-  await stills(page, "work/looks-right-held", false);
+// The list of works and repositories leads a signed in person to their board.
+test("the list of works and repositories leads to the board", async ({ page }) => {
+  await show(page, "/repositories", HOME_STATES.calm!);
+  await page.locator("[data-board-link]").click();
+  await expect(page).toHaveURL((url) => url.pathname === "/board");
+});
+
+// A work is in a repository: the band marks Repositories as where the page is, and on a phone
+// the Repos tab does.
+test("work page: the band marks Repositories", async ({ page, isMobile }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  if (isMobile) await expect(page.locator(".bp-tab[aria-current='page']")).toHaveAttribute("aria-label", "Repositories");
+  else await expect(page.locator(".bp-menu-item[aria-current='page']")).toHaveText("Repositories");
+  await expect(page.locator("[data-repository]")).toHaveAttribute("href", "/seamlezz/fearlezz");
+});
+
+// Nothing on the work page runs past the window's edge in any state, on a phone too, nor with
+// sharing open.
+for (const [name, { path, world }] of Object.entries(WORK)) {
+  test(`work page: ${name} fits the window`, async ({ page }) => {
+    await show(page, path ?? WORK_PATH, world);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await cutOff(page), "nothing runs past the window's edge").toEqual([]);
+  });
+}
+
+test("work page: sharing fits the window", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  await page.keyboard.press("s");
+  await expect(page.locator("[data-make-share]")).toBeVisible();
+  expect(await cutOff(page), "nothing runs past the window's edge").toEqual([]);
 });
 
 test("work page: how far looks right reaches", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["no-before"]!.world);
-  await page.locator('.variant[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
-  // The stage keeps the last picture's height until the new one loads, and the menu's button is
-  // scrolled to where that height puts it: opened sooner, the page behind it rests elsewhere.
-  await page.waitForFunction(() => (document.querySelector(".stage-hold") as HTMLElement).style.minHeight === "");
-  await page.locator("[data-say-more]").click();
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
+  await settled(page, true);
+  await page.keyboard.press("Shift+Y");
   await stills(page, "work/looks-right-menu", false);
 });
 
 // Nothing the look reads changed since the dark profile looked right, yet it was recorded
 // otherwise: its looks right holds, marked unstable.
 test("work page: a looks right held on the same inputs", async ({ page }) => {
-  await show(page, WORK_PATH, UNSTABLE_WORLD);
-  await page.locator('.variant[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await show(page, REVIEW_PATH, UNSTABLE_WORLD);
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await expect(page.locator("[data-unstable-note]")).toBeVisible();
   await stills(page, "work/unstable");
 });
@@ -180,7 +178,7 @@ test("work page: a weakening's change opened", async ({ page }) => {
 // Each way to compare a changed picture, picked with its key as a person would.
 for (const [key, mode] of [["2", "slider"], ["3", "onion"], ["4", "diff"]] as const) {
   test(`work page: a changed picture compared by ${mode}`, async ({ page }) => {
-    await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+    await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
     await page.keyboard.press(key);
     await settled(page, true);
     await stills(page, `work/compare-${mode}`);
@@ -188,27 +186,27 @@ for (const [key, mode] of [["2", "slider"], ["3", "onion"], ["4", "diff"]] as co
 }
 
 test("work page: the text picked", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
-  await page.locator('[data-picture="ee-page-look/manifests/deployment.yaml"]').click();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await pick(page, "ee-page-look/manifests/deployment.yaml");
   await settled(page, true);
   await stills(page, "work/text-picked");
 });
 
 // A note made on one variant offered on another of the same screen.
 test("work page: a note of another variant", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["needs-change"]!.world);
-  await page.locator('[data-picture="ee-page-look/profile/desktop/dark.png"]').click();
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
   await stills(page, "work/note-elsewhere");
 });
 
 test("work page: full screen", async ({ page }) => {
-  await show(page, WORK_PATH, WORK["needs-change"]!.world);
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
   await fullScreen(page);
   await stills(page, "work/full-screen", false);
 });
 
 test("work page: full screen, zoomed in", async ({ page, isMobile }) => {
-  await show(page, WORK_PATH, WORK["needs-change"]!.world);
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
   await fullScreen(page);
   if (isMobile) for (const _ of [1, 2, 3]) await page.keyboard.press("+");
   else {
@@ -229,21 +227,21 @@ test("work page: full screen, zoomed in", async ({ page, isMobile }) => {
 // The strip of runs above a picture to look again: it opens compared with your look, which the
 // page compares itself, so the still waits for that comparison.
 test("work page: the strip of runs", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await expect(page.locator("[data-pair-says]")).toHaveAttribute("data-pair-says", "changed");
   await settled(page, true);
   await stills(page, "work/strip-of-runs");
 });
 
 test("work page: a long strip of runs, folded", async ({ page }) => {
-  await show(page, WORK_PATH, LONG_STRIP);
+  await show(page, REVIEW_PATH, LONG_STRIP);
   await expect(page.locator("[data-pair-says]")).toHaveAttribute("data-pair-says", "changed");
   await settled(page, true);
   await stills(page, "work/strip-of-runs-long");
 });
 
 test("work page: the strip of runs in full screen", async ({ page }) => {
-  await show(page, WORK_PATH, STRIP.world);
+  await show(page, REVIEW_PATH, STRIP.world);
   await fullScreen(page);
   await expect(page.locator("[data-pair-says]")).toHaveAttribute("data-pair-says", "changed");
   await settled(page, true);

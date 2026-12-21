@@ -16,9 +16,6 @@ export type Looker = Viewer | "shared";
 /** The signed in person looking, if any. */
 export const signedIn = (looker: Looker | undefined) => (typeof looker === "object" && looker.login !== null ? looker : undefined);
 
-/** Whether the page only views, through a share link: nothing to press, no one asked to sign in. */
-export const onlyViews = (looker: Looker | undefined) => looker === "shared";
-
 /** Whether to offer `looker` a way to sign in: someone signed out, not through a share link. */
 export const maySignIn = (looker: Looker | undefined) => typeof looker === "object" && looker.login === null;
 
@@ -176,7 +173,8 @@ const say = async (run: string, what: "verdicts" | "accept", body: object) =>
   refusal(await post(`/api/v2/runs/${encodeURIComponent(run)}/${what}`, body));
 
 /** Says picture `p` of run `run` looks right, as `by`, shown at once with the picture's open
- * notes resolved. The error the host gave, if it refused. */
+ * notes made on it resolved and the others on it letting go of it. The error the host gave,
+ * if it refused. */
 export function verdict(state: Snapshot, run: Run, p: Shown, by: string): Promise<string | undefined> {
   const ask = () => post(`/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name });
   const key = keyOf(run, p);

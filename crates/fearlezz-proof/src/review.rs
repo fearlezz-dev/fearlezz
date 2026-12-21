@@ -238,10 +238,119 @@ pub struct Review {
     /// The base branch the head conflicts with, when that is why no CI ran for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<String>,
+    /// Why it has not settled though GitHub says nothing more of its CI will come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<Stuck>,
     /// Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
     /// review stored before the host sent it, until [`Review::titled`].
     #[serde(default)]
     pub title: Title,
+}
+
+/// How long after GitHub said the head's CI ended a review that has not settled counts as
+/// stuck, in seconds: the time the host's own writes may take to land.
+pub const STUCK_GRACE: f64 = 120.0;
+
+/// The longest the sweep waits between two looks at a work whose review waits on CI, in
+/// seconds (the host's `reconcile.rs`).
+pub const SWEEP: f64 = 600.0;
+
+/// A review that has not settled though GitHub says its CI ended: what Check again reads again
+/// from GitHub, and what a person may need to act on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Stuck {
+    /// Why.
+    pub cause: StuckCause,
+    /// When GitHub said the head's last attempt ended, in seconds since the epoch.
+    pub since: f64,
+    /// The cause in one plain sentence.
+    pub said: String,
+}
+
+/// Why a review is stuck.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum StuckCause {
+    /// It still says CI is proving, while GitHub says every attempt of the head ended: a run
+    /// never said done, and no job the host knows closed it.
+    Proving,
+    /// It says the proof was cancelled, while GitHub says every job of the head passed: the proof
+    /// never reached the host.
+    Cancelled,
+}
+
+impl Stuck {
+    fn of(cause: StuckCause, since: f64) -> Stuck {
+        let said = match cause {
+            StuckCause::Proving => {
+                "Review still says CI is proving, though GitHub says the proof workflow ended"
+            }
+            StuckCause::Cancelled => {
+                "Review says the proof was cancelled, though GitHub says every job passed"
+            }
+        };
+        Stuck {
+            cause,
+            since,
+            said: said.to_owned(),
+        }
+    }
+
+    /// Whether it is past the grace at `now`, so a page says it is stuck.
+    pub fn shown(&self, now: f64) -> bool {
+        now - self.since >= STUCK_GRACE
+    }
+
+    /// Whether at `now` the sweep must have looked at it again since it got stuck and left it
+    /// stuck: only then does it need a person.
+    pub fn past_sweep(&self, now: f64) -> bool {
+        now - self.since >= STUCK_GRACE + SWEEP
+    }
+}
+
+/// Whether review that stands at `state` is stuck, from what GitHub said of the head's
+/// attempts and jobs: it waits on CI though every attempt ended, or it says cancelled though
+/// every job of the newest attempts passed. `running` is whether a run of the head still says
+/// it runs, the one way it waits on CI after every attempt ended.
+fn stuck(state: State, actions: &Actions, running: bool, unopened_going: bool) -> Option<Stuck> {
+    let attempts = &actions.attempts;
+    if attempts.is_empty()
+        || attempts
+            .iter()
+            .any(|a| !actions.ended((a.run_id, a.run_attempt)))
+    {
+        return None;
+    }
+    let since = attempts.iter().filter_map(|a| a.heard).reduce(f64::max)?;
+    match state {
+        State::Running if running && !unopened_going => Some(Stuck::of(StuckCause::Proving, since)),
+        State::Cancelled => {
+            // The newest attempt of each workflow run, and its jobs.
+            let newest: Vec<(u64, u32)> = attempts
+                .iter()
+                .map(|a| (a.run_id, a.run_attempt))
+                .filter(|(run, attempt)| {
+                    !attempts
+                        .iter()
+                        .any(|b| b.run_id == *run && b.run_attempt > *attempt)
+                })
+                .collect();
+            let jobs: Vec<&ActionsJob> = actions
+                .jobs
+                .iter()
+                .filter(|j| newest.contains(&(j.run_id, j.run_attempt)))
+                .collect();
+            let said = |j: &&ActionsJob, words: &[&str]| {
+                j.conclusion.as_deref().is_some_and(|c| words.contains(&c))
+            };
+            let passed = jobs.iter().any(|j| said(j, &["success"]))
+                && jobs.iter().all(|j| said(j, &["success", "skipped"]));
+            passed.then(|| Stuck::of(StuckCause::Cancelled, since))
+        }
+        _ => None,
+    }
 }
 
 /// Where review of a head stands in one line, said to a person of each role, so a page shows
@@ -327,8 +436,10 @@ pub fn approved(runs: &[ProvenRun], verdicts: &[Verdict], notes: &[Note]) -> App
         add(check, name, &v.key, &v.run);
     }
     for n in notes.iter().filter(|n| n.state == NoteState::Open) {
-        if let Some(key) = key_in(runs, &n.run, &n.check, &n.picture) {
-            add(&n.check, &n.picture, key, &n.run);
+        for picture in n.pictures() {
+            if let Some(key) = key_in(runs, &n.run, &n.check, picture) {
+                add(&n.check, picture, key, &n.run);
+            }
         }
     }
     approved
@@ -402,7 +513,7 @@ fn changed_since(
     };
     let notes: Vec<String> = open
         .iter()
-        .filter(|n| n.check == check && n.picture == name)
+        .filter(|n| n.on(check, name))
         .filter(|n| {
             key_in(runs, &n.run, check, name)
                 .is_some_and(|then| alike(runs, now, (then, &n.run)).is_none())
@@ -450,9 +561,7 @@ fn looked_at(
                     .map(|(v, _)| *v)
                     .max_by(|a, b| a.at.total_cmp(&b.at))
                     .cloned();
-                let noted = open
-                    .iter()
-                    .any(|n| n.check == check.id && n.picture == item.name);
+                let noted = open.iter().any(|n| n.on(&check.id, &item.name));
                 let standing = match (noted, &verdict) {
                     (true, _) => Standing::NeedsChange,
                     (false, Some(_)) => Standing::LooksRight,
@@ -499,7 +608,7 @@ pub struct Actions {
 }
 
 /// One attempt of a workflow run of a proof workflow.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Attempt {
     /// The workflow run (`GITHUB_RUN_ID`).
     pub run_id: u64,
@@ -507,6 +616,9 @@ pub struct Attempt {
     pub run_attempt: u32,
     /// Whether it completed, however it ended (passed, failed, cancelled or skipped).
     pub ended: bool,
+    /// When the host last heard where it stands, in seconds since the epoch: for one that
+    /// ended, about when it ended. None for one heard before the host kept it.
+    pub heard: Option<f64>,
 }
 
 /// One Actions job of a workflow run attempt.
@@ -520,6 +632,8 @@ pub struct ActionsJob {
     pub run_attempt: u32,
     /// Its display name (`leg macos`, `proof (macos-latest)`).
     pub name: String,
+    /// How it ended (`success`, `failure`, `cancelled`), once it completed.
+    pub conclusion: Option<String>,
 }
 
 /// A leg of the head's proof that has no proof though nothing more of it can come, with why:
@@ -730,12 +844,14 @@ pub fn review(
         }
     }
     let live: Vec<&ProvenRun> = seen.iter().filter_map(|(.., chosen)| *chosen).collect();
-    let going = unopened.iter().any(|(.., ended)| !ended)
+    let unopened_going = unopened.iter().any(|(.., ended)| !ended);
+    let running = live.iter().any(|(run, _)| run.state == RunState::Running);
+    let going = unopened_going
         || actions
             .attempts
             .iter()
             .any(|a| !actions.ended((a.run_id, a.run_attempt)))
-        || live.iter().any(|(run, _)| run.state == RunState::Running);
+        || running;
     let mut missing: Vec<Missing> = Vec::new();
     if !going {
         for (leg, newest, chosen) in &seen {
@@ -773,11 +889,7 @@ pub fn review(
     // picture renamed, removed or no longer changed lapses, since nothing shows it.
     let open: Vec<&Note> = open
         .into_iter()
-        .filter(|n| {
-            pictures
-                .iter()
-                .any(|p| p.check == n.check && p.name == n.picture)
-        })
+        .filter(|n| pictures.iter().any(|p| n.on(&p.check, &p.name)))
         .collect();
     let mut weakened: Vec<Weakening> = Vec::new();
     for proof in live.iter().filter_map(|(_, proof)| proof.as_ref()) {
@@ -836,6 +948,7 @@ pub fn review(
         accept,
         notes: open.into_iter().cloned().collect(),
         preview,
+        stuck: stuck(state, actions, running, unopened_going),
         missing,
         conflict,
         title: Title::default(),
@@ -925,9 +1038,11 @@ impl Review {
     pub fn noted(&self) -> Vec<(&str, &str)> {
         let mut noted: Vec<(&str, &str)> = Vec::new();
         for n in &self.notes {
-            let at = (n.check.as_str(), n.picture.as_str());
-            if !noted.contains(&at) {
-                noted.push(at);
+            for picture in n.pictures() {
+                let at = (n.check.as_str(), picture);
+                if !noted.contains(&at) {
+                    noted.push(at);
+                }
             }
         }
         noted
@@ -1079,8 +1194,9 @@ impl Review {
             lines.push("\nPictures that need change, by their open notes:".into());
             lines.extend(self.notes.iter().map(|n| {
                 let at = n.time.map(|t| format!(" at {t:.2} s")).unwrap_or_default();
+                let more = n.more();
                 format!(
-                    "- `{}` {}, {}{at}: {} ({})",
+                    "- `{}` {}{more}, {}{at}: {} ({})",
                     n.check,
                     n.picture,
                     n.side.label(),

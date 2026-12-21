@@ -138,16 +138,25 @@ pub fn a_share_link_shows_the_live_work_and_follows_a_new_run() {
 
     // The page, live: a new run of the work shows without a reload.
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     browser.wait_for(VIEWS);
     browser.wait_for(&loaded("img", "after"));
     assert_eq!(
-        browser.eval("document.querySelector('[data-shared]').textContent.includes('only views')"),
-        json!(true)
+        browser.eval("document.querySelector('[data-shared]').textContent.includes('You can look, not review')"),
+        json!(true),
+        "a share says it only looks"
+    );
+    // Said once: a sign in to review that leads to the work's own page.
+    assert_eq!(
+        browser.eval(
+            "[...document.querySelectorAll('a[data-sign-in]')].map((a) => a.getAttribute('href'))"
+        ),
+        json!(["/login?next=%2Fowner%2Fshared%2Fpull%2F301"]),
+        "one sign in, to the work's own page"
     );
     let next = job.at(&commit("s301b"), 302).open(&["screens"]);
     browser.wait_for(&format!(
-        r#"!!document.querySelector('section.run[data-run="{}"]')"#,
+        r#"!!document.querySelector('[data-run="{}"]')"#,
         next.id
     ));
     assert_eq!(live(&path, &[]).json()["runs"][0]["id"], next.id.as_str());
@@ -174,17 +183,19 @@ pub fn a_share_link_never_writes() {
     }
     assert_eq!(make(None, &[], "share/views").status, 401);
 
-    // Through the link the page offers nothing to press, even to a signed in writer.
+    // Through the link the page offers nothing to judge or note, even to a signed in writer; only
+    // its one sign in to review.
     let mut browser = browser::Browser::start();
     browser.sign_in(&world().worker.url, &writer);
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     browser.wait_for(VIEWS);
     browser.wait_for(&loaded("img", "after"));
     assert_eq!(
         browser.eval(
-            "!!document.querySelector('button[data-say], button[data-accept], [data-whole], [data-resolve], [data-share], a[data-sign-in]')"
+            "!!document.querySelector('button[data-say], button[data-accept], [data-whole], [data-resolve], [data-share]')"
         ),
-        json!(false)
+        json!(false),
+        "a share offers nothing to judge or note"
     );
 }
 
@@ -193,7 +204,7 @@ pub fn a_revoked_share_link_is_not_found_and_names_no_repository() {
     let writer = sign_in("writer-code", "/");
     let (path, id) = link(&writer, "share/revoked");
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     browser.wait_for(VIEWS);
 
     let answer = revoke(Some(&writer), &id);
@@ -318,7 +329,7 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
     let writer = sign_in("writer-code", "/");
     let (path, _) = link(&writer, "share/shots");
     let mut browser = browser::Browser::start();
-    browser.open(&format!("{}{path}", world().worker.url));
+    browser.open(&format!("{}{path}#review", world().worker.url));
     for (view, (width, height, mobile)) in
         [("wide", (1280, 900, false)), ("phone", (390, 844, true))]
     {

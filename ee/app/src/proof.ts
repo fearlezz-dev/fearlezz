@@ -107,7 +107,11 @@ reused: number,
  * The seconds those reuses saved, each at its check's typical time; a check that never
  * ran in these runs saves nothing it can count.
  */
-saved: number, };
+saved: number, 
+/**
+ * How a run spends its time over its CI jobs.
+ */
+time: Spend, };
 
 export type CheckHealth = { 
 /**
@@ -219,6 +223,65 @@ times: number,
  */
 last: number, };
 
+export type Spend = { 
+/**
+ * How many workflow attempts it times.
+ */
+attempts: number, 
+/**
+ * How long an attempt typically took, from its first opening to its last word.
+ */
+took: number, 
+/**
+ * Each job's lane, those opening first first, the gate of a split proof last.
+ */
+lanes: Array<Lane>, };
+
+export type Lane = { 
+/**
+ * The job: the leg it ran, or its id in the workflow.
+ */
+name: string, 
+/**
+ * Whether it is the gate of a split proof, which opens once the legs ended and combines
+ * their proofs.
+ */
+gate: boolean, 
+/**
+ * When it opens.
+ */
+opens: number, 
+/**
+ * When it says its last word.
+ */
+ends: number, 
+/**
+ * Each check it ran, the first to start first; a reused pass takes no time and is left out.
+ */
+checks: Array<LaneCheck>, };
+
+export type LaneCheck = { 
+/**
+ * Its name, with its platform when it names one.
+ */
+check: string, 
+/**
+ * When it starts.
+ */
+from: number, 
+/**
+ * How long it runs.
+ */
+seconds: number, 
+/**
+ * In how many attempts it ran.
+ */
+ran: number, 
+/**
+ * In how many of those it failed.
+ */
+failed: number, };
+
 export type Listed = { 
 /**
  * The work.
@@ -258,11 +321,11 @@ weakened: boolean,
  */
 conflict?: string | null, 
 /**
- * Where its head stands, as [`Listed::worded`] derives it.
+ * Where its head stands, as [`Listed::worded`] derives it from the stored review.
  */
 standing: ListedStanding, 
 /**
- * Where its newest run stands, in a few words.
+ * Where it stands, in a few words.
  */
 word: string, 
 /**
@@ -375,7 +438,11 @@ verdict: PictureVerdict,
 /**
  * The picture's notes the verdict resolved, as they are now.
  */
-resolved?: Array<Note>, } | { "kind": "withdrawn", 
+resolved?: Array<Note>, 
+/**
+ * The notes that let go of the picture and stay open on the others, as they are now.
+ */
+narrowed?: Array<Note>, } | { "kind": "withdrawn", 
 /**
  * The check that took the picture.
  */
@@ -449,10 +516,30 @@ missing?: Array<ReviewMissing>,
  */
 conflict?: string | null, 
 /**
+ * Why it has not settled though GitHub says nothing more of its CI will come.
+ */
+stuck?: Stuck | null, 
+/**
  * Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
  * review stored before the host sent it, until [`Review::titled`].
  */
 title: ReviewTitle, };
+
+export type Stuck = { 
+/**
+ * Why.
+ */
+cause: StuckCause, 
+/**
+ * When GitHub said the head's last attempt ended, in seconds since the epoch.
+ */
+since: number, 
+/**
+ * The cause in one plain sentence.
+ */
+said: string, };
+
+export type StuckCause = "proving" | "cancelled";
 
 export type ReviewState = "ci" | "conflict" | "running" | "failed" | "cancelled" | "needs_change" | "waits" | "approved";
 
@@ -658,7 +745,14 @@ resolved_by?: string | null,
  * The note it was made from, such as the same note on another variant of the screen: the
  * first of them, so a group's notes share one link and an edit can reach them all.
  */
-link?: string | null, };
+link?: string | null, 
+/**
+ * The other pictures of its check it is on, when it was made on a change that they show
+ * too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
+ * page chooses them (the pictures whose `media::same_change` keys match); the host only checks
+ * the run has each.
+ */
+also?: Array<string>, };
 
 export type NoteEdit = { 
 /**
@@ -976,9 +1070,32 @@ marks?: Marks | null,
 /**
  * What the check said happened in its before film, on the base commit.
  */
-before_marks?: Marks | null, };
+before_marks?: Marks | null, 
+/**
+ * Its name in parts, when its check's `names` pattern fits it. None when the check has
+ * no pattern or the name does not fit, and in a bundle from a CLI that did not write it.
+ */
+parts?: PictureParts | null, };
 
 export type PictureChange = "changed" | "timing" | "new" | "gone" | "unreadable" | "same";
+
+export type PictureParts = { 
+/**
+ * The screen or page, such as `checkout`.
+ */
+screen?: string, 
+/**
+ * The state the screen is in, such as `empty`.
+ */
+state?: string, 
+/**
+ * The theme, such as `dark`.
+ */
+theme?: string, 
+/**
+ * The viewport or device, such as `mobile`.
+ */
+viewport?: string, };
 
 export type DiffLine = { "kind": "same", 
 /**
@@ -1062,7 +1179,20 @@ marks_changed?: boolean,
  * in order. States are only matched within one section, and a page plays the films on it,
  * so what plays side by side is what was compared. Empty for stills.
  */
-timeline?: Array<Section>, };
+timeline?: Array<Section>, 
+/**
+ * The slow change under a changed still's background, such as a theme's tint, keyed by its
+ * most common before and after colour: split off so the change on top of it is keyed apart.
+ * None for a film, a still without one, and from a CLI that did not write it.
+ */
+tint?: Key | null, 
+/**
+ * What a changed still's change is made of once its tint is split off: each box of it with
+ * its key. Stills whose tint and keys are all the same show the same change
+ * ([`same_change`]). Empty for a film, a still of another size, and from a CLI that did not
+ * write it.
+ */
+parts?: Array<ChangePart>, };
 
 export type Likeness = "same" | "timing" | "changed";
 
@@ -1161,6 +1291,18 @@ px: number,
  * Where they differ.
  */
 boxes: Array<[number, number, number, number]>, };
+
+export type ChangePart = { 
+/**
+ * Where it is.
+ */
+box: [number, number, number, number], 
+/**
+ * What it changes.
+ */
+key: Key, };
+
+export type Key = string;
 
 export type Section = { 
 /**

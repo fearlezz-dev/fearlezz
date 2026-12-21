@@ -23,7 +23,15 @@ export default defineConfig({
   // The full Chromium in its headless mode: nixpkgs ships it, not Playwright's headless shell.
   // Stills are shown without motion (the page keeps all of it behind prefers-reduced-motion), so
   // a still never catches a fade or the page's entry halfway; films turn motion back on.
-  use: { baseURL: `http://localhost:${port}`, channel: "chromium", reducedMotion: "reduce" },
+  // Chromium draws a changed part of a tile into what the tile held before, so after a theme
+  // change or a click the shading of a stroke depended on the order the parts were drawn in, and a
+  // still differed from run to run. Each tile drawn whole is the same picture every time.
+  use: {
+    baseURL: `http://localhost:${port}`,
+    channel: "chromium",
+    reducedMotion: "reduce",
+    launchOptions: { args: ["--disable-partial-raster"] },
+  },
   expect: { toHaveScreenshot: { animations: "disabled", caret: "hide" } },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },

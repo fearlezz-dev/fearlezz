@@ -3,8 +3,13 @@
 // serves, and the clock stands still, so every still of a state comes out the same.
 
 import type { Page } from "@playwright/test";
+import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
+import type { Push } from "../src/push";
+import type { Settings } from "../src/settings";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
+import type { BoardMessage } from "../src/space";
+import type { Detail, Recent, StatusAnswer, Tree } from "../src/track";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -16,10 +21,10 @@ export type Files = Record<string, { type: string; body: string | Buffer }>;
  * or a close that says the page is gone; who looks; and the files a run's pictures load from:
  * `files` for every run, or a run's own under `runFiles`, granted in a folder of its own. */
 export type World = {
-  live?: Live | Listing;
+  live?: Live | Listing | BoardMessage;
   /** Works a page reads once without its live connection, by their page's path. */
   works?: Record<string, Live>;
-  /** What a repository page's Health tab is told. */
+  /** The repository's stored health, which a repository page reads. */
   health?: Health;
   /** What the home page is told: a signed in person's home, or nobody signed in. */
   home?: Home | "signed-out";
@@ -28,8 +33,29 @@ export type World = {
   landing?: Showcase;
   gone?: string;
   viewer?: Viewer;
+  /** What a repository page's admin section is told; none is a person not signed in. */
+  admin?: Admin;
+  /** A signed in person's own settings; none answers that they must sign in. */
+  settings?: Settings;
+  /** The person's browsers and which kinds push; none answers that they must sign in. */
+  push?: Push;
+  /** The endpoint this browser's push subscription has, when push is on here. */
+  pushHere?: string;
+  /** What Check again answers; none says the host is still asking GitHub. */
+  checked?: Checked;
   files?: Files;
   runFiles?: Record<string, Files>;
+  /** The person's space as `/api/track/v1` answers it: the efforts' tree, each effort in full by
+   * id, what a status request of a session (by its id) answers, and what an answer to a wait (by
+   * its id) gets; an answer not named is taken. */
+  track?: {
+    tree?: Tree;
+    /** Recent over each window, by its days. */
+    recent?: Record<number, Recent>;
+    efforts?: Record<number, Detail>;
+    status?: Record<string, StatusAnswer>;
+    answers?: Record<number, { status: number; json: unknown }>;
+  };
 };
 
 /** The page's live connection, to send it more as the host would. */
@@ -54,6 +80,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
   let open: { send: (text: string) => void } | undefined;
   const waiting: string[] = [];
   await page.clock.setFixedTime(NOW * 1000);
+  if (world.pushHere) await pushIn(page, world.pushHere, true);
   await page.routeWebSocket(/\/live\//, (socket) => {
     if (world.gone) {
       socket.close({ code: 1008, reason: world.gone });
@@ -69,6 +96,38 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     const work = world.works?.[decodeURIComponent(path)];
     return work ? route.fulfill({ json: work }) : route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
+  await page.route("**/api/track/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.slice("/api/track/v1/".length).split("/");
+    const track = world.track ?? {};
+    if (path[0] === "recent") {
+      const recent = track.recent?.[Number(url.searchParams.get("days"))];
+      return recent ? route.fulfill({ json: recent }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    }
+    if (path[0] === "efforts" && path.length === 1) return track.tree ? route.fulfill({ json: track.tree }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    if (path[0] === "efforts" && path.length === 2) {
+      const effort = track.efforts?.[Number(path[1])];
+      return effort ? route.fulfill({ json: effort }) : route.fulfill({ status: 404, json: { error: "no such effort" } });
+    }
+    if (path[0] === "waits" && path[2] === "answer") {
+      const answer = track.answers?.[Number(path[1])];
+      return answer ? route.fulfill({ status: answer.status, json: answer.json }) : route.fulfill({ json: { id: Number(path[1]) } });
+    }
+    if (path[0] === "status") {
+      const asked = route.request().postDataJSON() as { session: { id: string } };
+      return route.fulfill({ json: track.status?.[asked.session.id] ?? { status: "delivered" } });
+    }
+    if (path[0] === "full-send") return route.fulfill({ json: { full_send: null, closed: [] } });
+    if (path[0] === "push") {
+      if (path.length === 1) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+      if (path[1] === "key") return route.fulfill({ json: { key: "BHOSTKEY" } });
+      if (path[1] === "browsers" && path.length === 2) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
+      if (path[1] === "browsers" && path[3] === "off") return route.fulfill({ json: { off: path[2] } });
+      if (path[1] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
+      if (path[1] === "test") return route.fulfill({ json: { sent: world.push?.browsers.length ?? 0, gone: 0, failed: 0 } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not in this world" } });
+  });
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v2/home") {
@@ -83,10 +142,22 @@ export async function serve(page: Page, world: World): Promise<Socket> {
       return route.fulfill({ json: { files: world.runFiles?.[run] ? `/files/${run}/` : "/files/", expires: NOW + 3600 } });
     }
     if (url.pathname === "/api/v2/shares") return route.fulfill({ json: { shares: [] } });
+    if (url.pathname.startsWith("/api/v2/admin/")) return world.admin ? route.fulfill({ json: world.admin }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    if (url.pathname === "/api/v2/check") return route.fulfill({ status: world.checked?.checked ? 200 : 202, json: world.checked ?? { checked: false } });
+    if (url.pathname === "/api/v2/owed/send") return route.fulfill({ status: 202, json: { works: 1 } });
+    if (url.pathname === "/api/v2/settings") return world.settings ? route.fulfill({ json: world.settings }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+    if (url.pathname === "/api/v2/settings/sign-out") return route.fulfill({ json: { ended: 1 } });
     // A verdict is taken; the page then waits for the live event that carries it.
     if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
+  // Signing out leaves the page: the host ends the session and sends the browser on. The world
+  // ends there with a page that loads nothing, so a test never boots the app a second time from
+  // the dev server, whose requests would still wait on these routes when the test closes.
+  await page.route(
+    (url) => url.pathname === "/logout",
+    (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Signed out</title>" }),
+  );
   // An owner's avatar, as GitHub would serve one: a square of a colour its login picks.
   await page.route("https://avatars.githubusercontent.com/**", (route) => {
     const owner = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));
@@ -138,4 +209,53 @@ export async function settled(page: Page, pictures: boolean, connecting = false)
   );
   await page.evaluate(() => document.fonts.ready);
   if (!connecting) await page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
+}
+
+/** Picks a picture of the review by its key, as a person would: on a phone the sheet index is
+ * pulled up from the bottom first, and closes once a picture is picked. */
+export async function pick(page: Page, key: string): Promise<void> {
+  const shown = page.locator(`[data-picture="${key}"]`);
+  if (!(await shown.isVisible())) await page.locator("[data-open-index]").click();
+  await shown.click();
+}
+
+/** Pulls up the sheet index on a phone, where it waits in a sheet at the bottom; elsewhere it
+ * is always shown. */
+export async function openIndex(page: Page): Promise<void> {
+  const handle = page.locator("[data-open-index]");
+  if ((await handle.isVisible()) && (await handle.getAttribute("aria-expanded")) !== "true") await handle.click();
+}
+
+/** Stands in for this browser's push: a service worker whose subscription has `endpoint`, there
+ * from the start when `subscribed`, else made when the page subscribes; notifications allowed. */
+export async function pushIn(page: Page, endpoint: string, subscribed: boolean): Promise<void> {
+  await page.addInitScript(
+    ({ endpoint, subscribed }) => {
+      let held = subscribed;
+      const subscription = {
+        endpoint,
+        toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: "BPHONE", auth: "AUTH" } }),
+        unsubscribe: async () => {
+          held = false;
+          return true;
+        },
+      };
+      const registration = {
+        pushManager: {
+          getSubscription: async () => (held ? subscription : null),
+          subscribe: async () => {
+            held = true;
+            return subscription;
+          },
+        },
+      };
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: { getRegistration: async () => registration, register: async () => registration, ready: Promise.resolve(registration) },
+      });
+      Object.defineProperty(Notification, "permission", { configurable: true, get: () => "granted" });
+      Notification.requestPermission = async () => "granted";
+    },
+    { endpoint, subscribed },
+  );
 }

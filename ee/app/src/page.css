@@ -9,7 +9,13 @@
    failed or needs change. Everything else is ink and grey, so colour always means something.
    Atkinson Hyperlegible is made for reading with low vision; its mono sets commands, commits
    and check ids. Motion shows what changed (a check that settles, a run that fills, a panel
-   that opens) and never runs for its own sake; reduced motion turns it off. */
+   that opens) and never runs for its own sake; reduced motion turns it off.
+
+   The pages move to the drawing style (docs/drive/host-foundations/visual-style.md) one at a
+   time: a blueprint in dark, a whiteprint in light, its parts in src/parts. Until a page moves
+   it keeps every value here; the drawing's tokens sit on .bp-drawing (src/parts/drawing.css),
+   which a page puts on its root when it moves. The glass and aurora tokens go once no page
+   uses them. */
 @import "@fontsource-variable/atkinson-hyperlegible-next";
 @import "@fontsource-variable/atkinson-hyperlegible-mono";
 
@@ -144,66 +150,12 @@ a.crumb:hover { color: var(--ink); }
 .live { display: inline-flex; align-items: center; gap: 7px; font-size: 0.82rem; color: var(--quiet); }
 .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transition: background-color 0.3s; translate: 0 -0.08em; } /* centred on the capitals, not the line box */
 .live.is-live::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
-.appbar .share > .plain {
-  text-decoration: none; border: 1px solid var(--line-strong); background: var(--raised); padding: 5px 12px;
-  border-radius: var(--ctl); font-weight: 650;
-}
-.appbar .share > .plain:hover { border-color: var(--faint); }
+.bar-link { color: var(--quiet); font-weight: 650; text-decoration: none; padding: 5px 10px; border-radius: var(--ctl); }
+.bar-link:hover { color: var(--ink); background: var(--sunk); }
+.bar-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 main { max-width: 1280px; margin: 0 auto; padding: 36px 24px 96px; }
-
-/* The work: its name, where it lives, and where the run shown stands, in one strip. */
-.hero { display: grid; gap: 12px; margin: 0 0 28px; }
 h1 { font-size: clamp(1.6rem, 3vw, 2.15rem); font-weight: 750; letter-spacing: -0.024em; line-height: 1.15; max-width: 42ch; }
-.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; color: var(--quiet); font-size: 0.9rem; }
-.meta-item { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
-.meta-item .icon { color: var(--faint); }
-.meta-item code { font-size: 0.86rem; color: var(--ink); }
-a.meta-item { text-decoration: none; }
-a.meta-item:hover { color: var(--ink); }
-a.meta-item:hover .icon { color: var(--accent); }
-.meta-item.shared { color: var(--timing); }
-
-.standing {
-  --c: var(--ink); position: relative; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center;
-  gap: 4px 12px; margin-top: 10px; padding: 14px 18px 14px 14px; border-radius: var(--card);
-  --tone: var(--c); border: 1px solid transparent; background: var(--glass);
-}
-.standing-icon {
-  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; flex: none;
-  background: linear-gradient(160deg, color-mix(in srgb, #fff 22%, var(--c)), var(--c)); color: var(--on-accent);
-  box-shadow: 0 0 16px -3px color-mix(in srgb, var(--c) 60%, transparent); transition: background-color 0.4s;
-}
-.standing .pill { font-weight: 750; font-size: 1.08rem; color: var(--c); letter-spacing: -0.01em; }
-.standing .detail { color: var(--ink); }
-.standing .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--c) 14%, transparent); }
-.standing .progress i { display: block; height: 100%; background: var(--c); border-radius: 0 2px 2px 0; transition: width 0.7s var(--out); }
-.standing.run, .standing.look { --c: var(--accent); }
-.standing.bad { --c: var(--bad); }
-.standing.ok { --c: var(--ok); }
-.standing.local { --c: var(--timing); }
-
-.cols { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 28px; align-items: start; }
-.main { min-width: 0; display: grid; gap: 20px; }
-
-/* Controls. */
-.btn {
-  display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: var(--ctl);
-  border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); font-weight: 650; font-size: 0.93rem;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.12s var(--ease);
-}
-.btn:hover:not(:disabled) { border-color: var(--faint); }
-.btn:active:not(:disabled) { transform: scale(0.97); }
-.btn.ok { background: linear-gradient(180deg, color-mix(in srgb, #fff 14%, var(--accent)), var(--accent)); border-color: transparent; color: var(--on-accent); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2); }
-.btn.ok:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); border-color: transparent; }
-.btn.ok .icon { display: none; }
-.btn.ok[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
-.btn.ok[aria-pressed="true"] .icon { display: block; }
-.plain {
-  border: 0; background: none; padding: 4px 6px; border-radius: 6px; font-weight: 650; font-size: 0.87rem;
-  color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px;
-}
-.plain:hover { text-decoration-color: currentColor; }
 .ghost {
   display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; background: none; font-size: 1.25rem;
   line-height: 1; border-radius: 8px; color: var(--ink);
@@ -224,10 +176,6 @@ a.meta-item:hover .icon { color: var(--accent); }
 .act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--bad); margin: 0; }
-.tag.unproven {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 700; color: var(--timing); white-space: nowrap;
-}
-.tag.unproven::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px dashed currentColor; }
 
 /* Marks: a tick says looks right, a cross needs change. */
 .said { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; }
@@ -243,35 +191,6 @@ a.meta-item:hover .icon { color: var(--accent); }
   content: ""; position: absolute; left: 8px; top: 4px; width: 2px; height: 10px; background: var(--on-accent); transform: rotate(45deg);
 }
 .needs::after { transform: rotate(-45deg); }
-
-/* Surfaces: a panel with an edge of light for each thing a person reads or acts on; a failed
-   check's glows red from its top edge, as every panel that stands somewhere does. */
-.failure, .weakenings, section.pictures, .run[data-shown="true"] {
-  border: 1px solid transparent; background: var(--glass); border-radius: var(--card);
-}
-.failure { --tone: var(--bad); }
-.failure, .standing { position: relative; overflow: hidden; isolation: isolate; }
-.failure::before, .standing::before, .failure::after, .standing::after { content: ""; position: absolute; z-index: -1; pointer-events: none; }
-.failure::before, .standing::before {
-  inset: 0 0 auto; height: 140px;
-  background: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--tone) 16%, transparent), transparent 75%);
-}
-.failure::after, .standing::after { top: 0; left: 12%; right: 12%; height: 1px; background: linear-gradient(90deg, transparent, var(--tone), transparent); }
-
-/* What the change weakens: one row a part, the change itself on request. */
-.weakenings { padding: 16px 18px; }
-.weakenings-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
-.weakenings h2 { display: inline-flex; align-items: center; gap: 9px; font-size: 1.05rem; }
-.weakenings h2 .icon { color: var(--accent); }
-.weakenings ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; }
-.weakenings li { padding: 10px 0; }
-.weakenings li + li { border-top: 1px solid var(--line); }
-.weakening-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.weakening-row .name { font-weight: 700; }
-.weakening-row .how { color: var(--quiet); }
-.weakening-row .plain { margin-left: auto; }
-
-.change { margin: 10px 0 2px; }
 /* Lines never wrap, so a long one scrolls inside the box. Containing its inline size keeps that
    line out of the width the box asks of its parents: the grids around it size their columns
    from their items' content, and would otherwise widen the card and the page to fit it. */
@@ -287,45 +206,16 @@ a.meta-item:hover .icon { color: var(--accent); }
 .diff-lines mark { color: inherit; border-radius: 2px; }
 .diff-lines .was mark { background: var(--was-mark); }
 .diff-lines .now mark { background: var(--now-mark); }
-.change .why { margin: 8px 0 0; font-size: 0.87rem; color: var(--quiet); }
-
-/* What failed: a card per failed check, why first, then the tests and findings it names; red
-   marks only its icon, so the words stay easy to read. */
-.failures { display: grid; gap: 12px; }
-.failure { padding: 16px 18px; display: grid; gap: 10px; min-width: 0; }
-.failure header { display: flex; align-items: center; gap: 10px; }
-.failure-icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--bad); color: var(--on-accent); flex: none; }
-.failure h3 { font-size: 1rem; }
-.failure h3 code { font-size: inherit; }
-.failure .seconds { margin-left: auto; color: var(--faint); font-size: 0.82rem; }
-.failure .why { font-size: 1rem; color: var(--ink); font-weight: 650; }
-.failure .fix { color: var(--quiet); font-size: 0.93rem; margin-top: -6px; }
-.failed-tests, .findings { list-style: none; margin: 0; padding: 0; display: grid; }
-.failed-tests { gap: 4px; padding: 10px 12px; background: var(--page); border-radius: 10px; }
-.failed-tests li { display: grid; grid-template-columns: 7px minmax(0, 1fr); align-items: baseline; gap: 2px 10px; font-size: 0.9rem; }
-.failed-tests li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); transform: translateY(-1px); }
-.failed-tests li[data-test="listed"]::before { background: var(--timing); }
-.failed-tests code { overflow-wrap: anywhere; }
-.failed-tests .tag { grid-column: 2; width: fit-content; font-size: 0.78rem; color: var(--quiet); }
-.failed-tests .more { color: var(--quiet); }
-.failed-tests .more::before { visibility: hidden; }
-.findings li {
-  display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; gap: 14px; align-items: baseline;
-  font-size: 0.9rem; padding: 8px 0;
-}
-.findings li + li { border-top: 1px solid var(--line); }
-.findings .where { overflow-wrap: anywhere; font-weight: 650; }
-.findings .rule { color: var(--faint); font-size: 0.8rem; }
 .output > summary {
   display: inline-flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; width: fit-content;
   font-size: 0.87rem; font-weight: 650; color: var(--quiet);
 }
 .output > summary::-webkit-details-marker { display: none; }
-.output > summary::before, .earlier > summary::before, .checks .fold summary::after, details.group > summary::before {
+.output > summary::before, details.group > summary::before {
   content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.75px 1.75px 0;
   transform: rotate(-45deg); transition: transform 0.25s var(--out); flex: none;
 }
-.output[open] > summary::before, .earlier[open] > summary::before, .checks .fold details[open] summary::after, details.group[open] > summary::before {
+.output[open] > summary::before, details.group[open] > summary::before {
   transform: rotate(45deg);
 }
 .output > summary:hover { color: var(--ink); }
@@ -333,64 +223,6 @@ a.meta-item:hover .icon { color: var(--accent); }
   margin: 10px 0 0; padding: 12px 14px; background: var(--page); border: 1px solid var(--line); border-radius: 8px;
   font: 0.8rem/1.6 var(--mono); overflow-x: auto; contain: inline-size; max-height: 24rem;
 }
-
-/* Runs, at the side: a card for the run shown, the others a line each; a cell per check. */
-.runs { position: sticky; top: 76px; display: grid; gap: 6px; }
-.runs h2 { font-size: 0.82rem; font-weight: 650; color: var(--quiet); margin: 0 0 4px 2px; }
-.run { border-radius: var(--card); border: 1px solid transparent; }
-.run-head {
-  all: unset; box-sizing: border-box; display: grid; gap: 9px; width: 100%; padding: 12px 14px;
-  border-radius: var(--card); cursor: pointer; transition: background-color 0.15s;
-}
-.run-head:hover { background: var(--sunk); }
-.run[data-shown="true"] .run-head:hover { background: none; }
-.run-head:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.run-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.run-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
-.run-title .count { margin-left: auto; font-size: 0.82rem; color: var(--quiet); font-variant-numeric: tabular-nums; }
-.bar { display: flex; gap: 3px; height: 6px; }
-.bar i { flex: 1; border-radius: 2px; background: var(--line); transition: background-color 0.5s var(--ease); }
-.bar i.passed { background: var(--ok); }
-.bar i.failed { background: var(--bad); }
-.bar i.running { background: var(--run); }
-.bar i.not_run { background: color-mix(in srgb, var(--line) 60%, transparent); }
-.run[data-state="cancelled"] .bar { opacity: 0.45; }
-.run.waiting .run-head { cursor: default; }
-.run.waiting .run-head:hover { background: none; }
-.run.waiting .bar { background: repeating-linear-gradient(90deg, var(--line) 0 6px, transparent 6px 10px); border-radius: 2px; }
-.checks { list-style: none; margin: 0; padding: 0 14px 10px; }
-.checks li {
-  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 9px; align-items: center;
-  padding: 3px 0; font-size: 0.85rem;
-}
-.checks .id { overflow-wrap: anywhere; }
-.checks .seconds { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 0.8rem; }
-.checks li[data-state="failed"] .id { font-weight: 700; }
-.checks .tests { grid-column: 2 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.checks .tests li { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 0; font-size: 0.8rem; }
-.checks .test-name { font-family: var(--mono); overflow-wrap: anywhere; color: var(--quiet); }
-.checks .test-state { color: var(--timing); }
-.checks li.fold { display: block; padding: 0; }
-.checks .fold summary {
-  display: grid; grid-template-columns: 16px auto 1fr; gap: 9px; align-items: center; cursor: pointer; list-style: none;
-  padding: 3px 0; color: var(--quiet); font-size: 0.85rem;
-}
-.checks .fold summary::after { justify-self: end; margin-right: 4px; }
-.checks .fold summary::-webkit-details-marker { display: none; }
-.checks .fold summary:hover { color: var(--ink); }
-.checks .fold .checks { padding: 0; }
-.si { display: grid; place-items: center; width: 16px; height: 16px; color: var(--faint); }
-.si.passed { color: var(--ok); }
-.si.failed { color: var(--bad); }
-.si.running { color: var(--run); }
-.job { display: inline-flex; margin: 0 14px 12px; font-size: 0.82rem; color: var(--quiet); }
-.job:hover { color: var(--ink); }
-.earlier > summary {
-  display: inline-flex; align-items: center; gap: 9px; cursor: pointer; list-style: none; font-size: 0.84rem;
-  color: var(--quiet); padding: 8px 14px; border-radius: 8px;
-}
-.earlier > summary::-webkit-details-marker { display: none; }
-.earlier > summary:hover { color: var(--ink); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; display: inline-block; }
 .dot.passed { background: var(--ok); }
 .dot.same { background: var(--same); }
@@ -404,24 +236,7 @@ a.meta-item:hover .icon { color: var(--accent); }
 .new { color: var(--new); }
 .gone { color: var(--gone); }
 .same { color: var(--quiet); }
-
-/* Pictures: one card. Counts that filter, the sheet, the picture on its plate (at most 70% of
-   the screen high, so the decision under it stays in reach), and the decision. */
-section.pictures { min-width: 0; padding: 14px 18px 0; }
-p.pictures.empty { color: var(--quiet); padding: 2px; }
-.pictures-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 14px; }
-.counts { display: flex; flex-wrap: wrap; gap: 2px; margin-left: -8px; }
-.count {
-  display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border-radius: var(--ctl);
-  border: 0; background: none; font-size: 0.93rem; transition: background-color 0.15s, opacity 0.2s;
-}
-.count b { font-size: 1.1rem; line-height: 1; font-weight: 750; }
-.count span { color: var(--ink); }
-.count:hover { background: var(--sunk); }
-.count[aria-pressed="true"] { background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.counts:has([aria-pressed="true"]) .count[aria-pressed="false"] { opacity: 0.45; }
 .group-by { margin-left: auto; }
-p.unproven { flex-basis: 100%; font-size: 0.85rem; font-weight: 600; color: var(--timing); }
 
 .navigator { display: grid; gap: 14px; margin: 0 0 18px; }
 .group h3 { color: var(--ink); font-size: 0.82rem; font-weight: 700; margin: 0 0 8px; display: inline-flex; align-items: center; gap: 6px; }
@@ -435,36 +250,6 @@ details.group > .sheet { margin-top: 10px; }
 .navigator[data-by="change"] > div.group, .navigator[data-by="change"] > div.group > .sheet { display: contents; }
 .navigator[data-by="change"] > details.group { flex-basis: 100%; }
 .sheet { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 16px 12px; }
-.thumb { all: unset; box-sizing: border-box; display: grid; align-content: start; gap: 7px; width: 156px; cursor: pointer; border-radius: 8px; }
-.thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.shot {
-  position: relative; display: block; height: 98px; border-radius: 8px; overflow: hidden; background: var(--plate);
-  box-shadow: inset 0 0 0 1px var(--line); outline: 2px solid transparent; outline-offset: 2px;
-  transition: outline-color 0.18s, transform 0.2s var(--out);
-}
-.shot .text-thumb {
-  display: flex; align-items: center; justify-content: center; height: 100%; padding: 8px; box-sizing: border-box;
-  font: 0.72rem/1.3 var(--mono); color: var(--on-plate); text-align: center;
-}
-.shot img, .shot video, .shot .blank { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.thumb:hover .shot { outline-color: var(--line-strong); }
-.thumb:active .shot { transform: scale(0.98); }
-.thumb[aria-current="true"] .shot { outline-color: var(--accent); }
-.thumb .name {
-  display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: baseline; gap: 7px; font-size: 0.82rem;
-  line-height: 1.35; overflow-wrap: anywhere; color: var(--quiet);
-}
-.thumb .name .dot { transform: translateY(-1px); }
-.thumb[aria-current="true"] .name { color: var(--ink); font-weight: 700; }
-.thumb[data-flaky="true"] .name { color: var(--faint); }
-.shot .right, .shot .noted { position: absolute; top: 6px; right: 6px; box-shadow: 0 0 0 2px var(--raised); }
-.shot .noted {
-  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--bad); color: var(--on-accent);
-  font-weight: 700; font-size: 0.72rem; line-height: 18px; text-align: center;
-}
-/* A screen with variants: its picture, then one swatch per theme under each viewport. */
-.tile { display: grid; align-content: start; gap: 7px; width: 156px; }
-.tile .thumb { width: 100%; }
 .variants { display: grid; grid-template-columns: max-content auto; justify-content: start; align-items: center; gap: 6px 9px; padding-left: 15px; }
 .viewport { display: contents; }
 .vp { grid-column: 1; font-size: 0.72rem; color: var(--faint); }
@@ -516,7 +301,6 @@ details.group > .sheet { margin-top: 10px; }
   .stage-head .tools { display: contents; }
 }
 .stage-head h3 { font-size: 1.15rem; margin-right: 2px; }
-.tag { font-size: 0.8rem; padding: 0 8px; border-radius: 6px; background: var(--sunk); color: var(--quiet); white-space: nowrap; }
 .word { font-weight: 700; font-size: 0.82rem; white-space: nowrap; cursor: help; }
 
 .flaky-note, .look-note { margin: -2px 0 10px; font-size: 0.87rem; color: var(--quiet); overflow-wrap: anywhere; }
@@ -599,7 +383,6 @@ details.group > .sheet { margin-top: 10px; }
 .clock .step { font-size: 0.85rem; font-weight: 700; color: var(--quiet); }
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
 
-
 /* The decision under the picture, its notes, and the note being written, in a band of its own
    at the foot of the card. */
 .verdict { margin: 0 -18px; padding: 14px 18px 16px; border-top: 1px solid var(--line); }
@@ -656,23 +439,6 @@ kbd {
 }
 .region.old i { background: var(--raised); color: var(--bad); box-shadow: inset 0 0 0 2px var(--bad); }
 
-
-/* Share links: a panel over the page, the one thing that floats, so it has a shadow. */
-.share { position: relative; }
-.share-panel {
-  position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: min(360px, calc(100vw - 32px));
-  background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
-  box-shadow: var(--float); color: var(--ink); font-size: 0.93rem;
-  display: grid; gap: 10px; justify-items: start; transform-origin: top right;
-}
-.made { display: flex; gap: 8px; width: 100%; }
-.made input {
-  flex: 1; min-width: 0; font: 0.84rem/1.4 var(--mono); color: var(--ink);
-  background: var(--sunk); border: 0; border-radius: 8px; padding: 7px 10px;
-}
-.share-list { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 2px; }
-.share-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.87rem; }
-
 /* Nothing to show: why, in a dashed frame where the content would be. */
 .empty {
   display: grid; justify-items: center; gap: 12px; padding: 64px 24px; text-align: center; color: var(--faint);
@@ -684,7 +450,6 @@ kbd {
 .placeholder { display: grid; gap: 14px; }
 .ph { display: block; border-radius: 10px; background: var(--sunk); }
 .ph.title { height: 36px; width: min(560px, 70%); }
-.ph.meta { height: 16px; width: min(320px, 45%); }
 .ph.strip { height: 64px; border-radius: var(--card); margin-top: 8px; }
 .ph-cols { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 28px; margin-top: 14px; }
 .ph-main { display: grid; gap: 14px; }
@@ -695,8 +460,7 @@ kbd {
 /* Narrow, the runs come first: with passes folded they take a few lines, and say at once
    whether anything failed or still runs. */
 @media (max-width: 960px) {
-  .cols, .ph-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .runs { position: static; order: -1; }
+   .ph-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .ph.side { display: none; }
 }
 @media (max-width: 700px) {
@@ -704,10 +468,6 @@ kbd {
   .appbar-in:has(.crumbs > *) .brand-name { display: none; } /* the crumbs need the room; with none, the name stays */
   .appbar-end { gap: 10px; }
   main { padding: 24px 16px 72px; }
-  .hero { margin-bottom: 20px; }
-  .standing { padding: 12px 14px 12px 12px; }
-  .standing .detail { flex-basis: 100%; padding-left: 46px; margin-top: -6px; font-size: 0.93rem; }
-  section.pictures { padding: 12px 14px 0; }
   .stage, .verdict { margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
   .layers.side { grid-template-columns: 1fr; }
   .layers { padding: 8px; }
@@ -720,7 +480,6 @@ kbd {
   .group-by { margin-left: 0; }
   .frame img, .frame video { max-height: 60vh; }
   .frame.sized { width: min(100%, calc(60vh * var(--w) / var(--h))); }
-  .findings li { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .step kbd, .step .keys-toggle { display: none; }
 }
 /* On a phone the sheet is two pictures wide. */
@@ -730,8 +489,6 @@ kbd {
   .elsewhere .act { justify-content: flex-end; }
   .sheet, .navigator[data-by="change"] { display: grid; grid-template-columns: 1fr 1fr; }
   .navigator[data-by="change"] > details.group { grid-column: 1 / -1; }
-  .thumb, .tile { width: 100%; }
-  .shot { height: auto; aspect-ratio: 16 / 10; }
 }
 
 /* Motion. The page arrives once, top to bottom; after that only what changes moves: a check
@@ -740,20 +497,12 @@ kbd {
   :root { interpolate-size: allow-keywords; }
   /* Backwards, not both: a transform kept after it ends makes the column the box that the
      fixed board and full screen are placed in, instead of the window. */
-  .hero, .cols > .main, .cols > .runs, .empty, .placeholder { animation: rise 0.55s var(--out) backwards; }
-  .cols > .main { animation-delay: 70ms; }
-  .cols > .runs { animation-delay: 140ms; }
-  .standing-icon { animation: pop 0.5s var(--out) 0.15s both; }
-  .standing.run .standing-icon .icon, .si.running .icon { animation: spin 0.9s linear infinite; }
-  .si.passed, .si.failed { animation: pop 0.4s var(--out) both; }
-  .failure, .weakenings { animation: rise 0.45s var(--out) both; }
+   .empty, .placeholder { animation: rise 0.55s var(--out) backwards; }
   .stage .layers, .stage .diff-lines { animation: fade 0.28s var(--ease) both; }
   .mark { animation: mark-in 0.45s var(--out) 0.1s both; }
   .region:not(.draft) { animation: mark-in 0.3s var(--out) both; }
   .said .right, .said .needs { animation: pop 0.35s var(--out) both; }
-  .btn.ok[aria-pressed="true"] .icon path { stroke-dasharray: 24; animation: draw 0.4s var(--out) both; }
-  .share-panel { animation: unfold 0.2s var(--out) both; }
-  .change, .compose { animation: rise 0.25s var(--out) both; }
+   .compose { animation: rise 0.25s var(--out) both; }
   .timeline[data-measured] .lane i { transform-origin: left; animation: grow 0.5s var(--out) both; }
   .ph { background: linear-gradient(90deg, var(--sunk) 0% 35%, color-mix(in srgb, var(--sunk) 35%, var(--raised)) 50%, var(--sunk) 65% 100%) 100% 0 / 250% 100%; animation: shimmer 1.5s linear infinite; }
   details::details-content {
@@ -839,11 +588,8 @@ kbd {
 /* A phone gives each part of the pictures room: the picture's name, then its tools, the sheet's
    tiles apart, and the review clear of the picture. The repository's works are cards of their own. */
 @media (max-width: 700px) {
-  section.pictures { padding: 18px 16px 0; }
-  .pictures-head { margin-bottom: 20px; gap: 14px; }
   .sheet, .navigator[data-by="change"] { gap: 26px 14px; }
   .navigator { gap: 22px; margin-bottom: 26px; }
-  .tile { gap: 10px; }
   .variants { gap: 10px 12px; }
   .stage { padding-top: 22px; padding-bottom: 20px; }
   .stage-head { flex-direction: column; align-items: stretch; gap: 14px; margin-bottom: 16px; }
@@ -853,12 +599,6 @@ kbd {
   .layers { padding: 12px; gap: 16px; }
   .layers figcaption { margin-bottom: 8px; }
   .verdict { padding-top: 18px; padding-bottom: 22px; }
-}
-
-/* Look again: a picture that changed since a person said it looks right, or since its note. */
-.shot .again {
-  position: absolute; top: 6px; left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--again);
-  color: var(--raised); font-size: 0.68rem; font-weight: 700; line-height: 16px; box-shadow: 0 0 0 2px var(--raised);
 }
 .variant[data-again] { box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0 2px var(--raised), 0 0 0 4px var(--again); }
 .said.again { color: var(--again); flex-basis: 100%; order: 10; }
@@ -887,10 +627,6 @@ kbd {
 /* Looks right, and how far it reaches: the arrow beside it opens the choice, numbered for the
    keys a held Y offers. */
 .say-more { position: relative; display: inline-flex; margin-left: -6px; }
-.btn.ok.more .icon { display: block; }
-/* Said, the whole split button is the verdict's colour, its arrow too. */
-.btn.ok[aria-pressed="true"] + .say-more .btn.ok.more { background: var(--ok); border-color: var(--ok); }
-.btn.ok.more { padding-left: 8px; padding-right: 8px; border-top-left-radius: 0; border-bottom-left-radius: 0; box-shadow: inset 1px 0 0 color-mix(in srgb, var(--on-accent) 30%, transparent); }
 [data-say="looks_right"]:has(+ .say-more) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .say-menu {
   position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 20; display: grid; gap: 10px; padding: 10px 12px 12px;
@@ -960,9 +696,6 @@ kbd {
 .reach-tally .reach-marks { color: var(--ok); font-weight: 650; }
 .reach-tally .reach-notes { color: var(--bad); font-weight: 650; }
 .reach-tally .reach-none { color: var(--quiet); }
-/* Looks right at the bottom right, where the eye ends on the board. */
-.reach-side .btn { align-self: flex-end; margin-top: auto; }
-.reach-side .btn kbd { margin-left: 4px; color: inherit; border-color: color-mix(in srgb, var(--on-accent) 40%, transparent); background: none; }
 .reach-keys { margin: 0; font-size: 0.72rem; color: var(--faint); }
 .reach-keys kbd { font-size: 0.66rem; }
 @media (prefers-reduced-motion: no-preference) {
@@ -1040,7 +773,6 @@ html, * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--quiet
 /* Your look's side, its outlines and where its film differs in the Look again colour. */
 .stage[data-against="look"] [data-caption="before"] { color: var(--again); }
 .stage[data-against="look"] :is(.layers, .film) { --changed: var(--again); }
-.plain[data-compare-look] { padding: 0; color: var(--again); font-weight: 700; }
 @media (prefers-reduced-motion: no-preference) {
   .strip li + li::before { transition: background-color 0.25s var(--ease); }
   .strip .pip { transition: background-color 0.2s var(--ease), box-shadow 0.2s var(--ease); }
@@ -1049,7 +781,7 @@ html, * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--quiet
 /* A touch screen has no keys to learn: tiles are pressed and swept, and Looks right sits at the
    right, under the thumb. */
 @media (hover: none) and (pointer: coarse) {
-  .reach-keys, .reach-shape kbd, .reach-side .btn kbd, .say-head .esc { display: none; }
+  .reach-keys, .reach-shape kbd, .say-head .esc { display: none; }
   .reach-shape { padding-bottom: 6px; }
 }
 /* A phone: the board is a sheet from the bottom edge, however it was opened. */
@@ -1067,9 +799,6 @@ html, * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--quiet
   .reach-row .vp { width: 100%; }
   .reach-tile { width: 66px; }
 }
-/* A key shown on a button, as the list under ? names it; a touch screen has no keys. */
-.btn > kbd { margin-left: 6px; font-size: 0.68rem; }
-@media (hover: none) and (pointer: coarse) { .btn > kbd { display: none; } }
 
 /* A film with no footage here holds its frame under a veil that washes it toward the page and
    takes its colour, so the side that plays reads first; the words sit centred on a card of their
