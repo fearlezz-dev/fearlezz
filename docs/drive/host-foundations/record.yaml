@@ -83,6 +83,25 @@ pieces:
             otherwise Stop; branch read from git in the hook.
           - git 4e7f263 removed CLI goals and claims as proof; here goals only label tracking
           - /tmp/claude-scratch/field/cat2.tsv (catalog)
+  - id: answers-back
+    status: building
+    open: Built after the waits model lands (companion hooks, channel down, S).
+    tries:
+      - id: spike-answers-back
+        what: >
+          Claude Code under an SDK host (T3 Code, Desktop, VS Code): a waiting PermissionRequest
+          hook and the panel race; the hook's allow (with updatedInput answers for
+          AskUserQuestion) cancels the panel's card, the panel's answer kills the hook. Session
+          to T3 thread via T3CODE_THREAD_ID. Channel down: one hibernating WebSocket from the
+          companion's sync to the Space object; a waiting hook polls the local journal. S: a
+          PostToolUse hook's additionalContext asks for one STATUS line (about 100 tokens).
+        taught: >
+          Limits: the terminal UI was not tested; a Codex question (request_user_input) has no
+          hook, so it cannot be answered from the host; Cursor has no answer hook. Reading the
+          STATUS line back from the transcript is untested.
+        state: working
+        evidence:
+          - the answering back experiment's session scratchpad (exp/), local to the developer's machine
   - id: platform
     status: figuring-out
     open: Whether Workers, D1, Durable Objects (plus Queues or Workflows) carry the new model.
@@ -269,17 +288,267 @@ decided:
     what: >
       Chat titles are sent only to the person's own space; an organization sees the effort's
       title instead.
+  - id: ux-from-scratch
+    what: >
+      All screens get overhauled, some start from scratch, some go away or completely change.
+      Start with user stories: what we expect people to do, how they would use it, and why; make
+      stuff really easy and figure out how it flows through the application. Existing pages are
+      background knowledge, not starting points, since the project is changing significantly.
+      Start on the screen that dictates the rest, where people spend the most time.
+  - id: loop-overview-and-focus
+    what: >
+      The "what needs me" loop is D and B: D (waits batched by kind of ask) is the overview, and
+      B (one at a time) is where you do the actual choosing, so you focus properly on one thing
+      at a time. Mockup /tmp/fearlezz-overhaul/loop1.html.
+  - id: loop-columns
+    what: >
+      The overview is 1A, columns per kind of ask (/tmp/fearlezz-overhaul/loop2.html).
+  - id: focus-needs-context
+    what: >
+      Every focus screen needs context, since we hop from project to project: what it is for,
+      what it is linked to, whether things were checked, a short snippet of what happened, and
+      the agent's message from right before the ask (including the visuals it rendered), since
+      that is critical content. Do by hand says what it will do and why the agent needs it; a
+      weaker proof says why it is needed. Merge needs far more detail.
+  - id: focus-flow
+    what: >
+      After Later, Done, Accept and the like, go automatically to the next one, then back to the
+      overview, which should then be empty. Escape goes back to the overview at any time. Very
+      keyboard centric.
+  - id: thread-deep-links
+    what: >
+      Wanted if possible: a link on the page that opens the agent's actual thread in T3 Code (or
+      whatever tool the agent runs in).
+  - id: focus-layout-c
+    what: >
+      Focus layout C (decide first, the story folded below) for merge, and its presentation for
+      every kind; do by hand and accept keep their general content. The answer section must be
+      clearly separated from the main section. Large text never sits on the checkered grid.
+      Mockups /tmp/fearlezz-overhaul/loop3a.html and loop3b.html.
+  - id: no-open-thread
+    what: >
+      Drop "Open thread": a link to one chat works only in Codex today, so the focus screens do
+      not point at the thread.
+  - id: loop-mockups-good-enough
+    what: >
+      The loop mockups (overview columns, focus layout C per kind, round 4 in
+      /tmp/fearlezz-overhaul/loop4.html) are fine and good enough for now; small details will
+      change later.
+  - id: board-tree
+    what: >
+      The board is A, one tree of efforts with each agent's latest word on its row and status
+      asked in place (/tmp/fearlezz-overhaul/board1.html).
+  - id: effort-page-split
+    what: >
+      The effort page is B: its parts on the left, the picked part on the right with its PR,
+      proof, pictures, agent, latest status and what happened (/tmp/fearlezz-overhaul/effort1.html).
+  - id: recent-stations
+    what: >
+      Recent: the log was too granular, the digest only slightly useful (you want the overview
+      and to switch between them), the lanes liked most but not useful as presented. Of round 2,
+      E (one line of stations per effort, with a period switch) is liked most, though it does
+      not handle parallel tasks very well (/tmp/fearlezz-overhaul/recent2.html).
+  - id: recent-metro
+    what: >
+      Recent uses E1, lines that branch and join like a metro map, but drawn much closer to the
+      blueprint style than the plain version (/tmp/fearlezz-overhaul/recent3.html).
+  - id: recent-pencil-metro
+    what: >
+      Recent is S1, the pencil metro: hand drawn lines, sketched stations shaded once reached,
+      a chalk box for this week, a pen box for now, dashed for ahead, and a day scale below
+      (/tmp/fearlezz-overhaul/recent4.html).
+  - id: repo-page-blocks
+    what: >
+      The repository page is a blend of R-A, R-B and R-C, without the sidebar: a much better
+      version of A, with sections stacked as blocks, each in its most useful form, not all
+      tables. "How a run spends its time" (from R-C) is "such a good insight"; health uses the
+      R-B graph. The blend (open work, time with one lane per CI job, health with flaky tests,
+      checks with time trends, releases; keys 1 to 5 jump) is "very good. Yes, we'll do this."
+      (/tmp/fearlezz-overhaul/repo2.html)
+  - id: whats-going-on
+    what: >
+      The needs-you overview does not tell you what is going on; that still needs a page (the
+      board, or another). On it, you can request a status update from running agents with a
+      button: it sends something to the agents and they give back a status update with a bunch
+      of information. Agents also do that periodically, but you can request it immediately.
+  - id: status-on-board
+    what: >
+      A status request is not a screen of its own: on board A the answer opens under the row
+      asked. Covered cases: asked and waiting (it answers after its current step), idle (cannot
+      answer until you write to it, shows its last words), ended (faded, never asked), and an
+      agent that reported itself. "Yes, that covers it."
+  - id: share-read-only
+    what: >
+      Share stays one change: H-A, the work page as it is, read only, with "You can look, not
+      review" and sign in to review said once.
+  - id: landing-both-halves
+    what: >
+      The landing must carry both halves at once, seeing what your agents are doing and every
+      piece of their work proved; takes that show only one half were rejected. Strip everything
+      not needed; an abstraction of the real screens is fine. Chosen, "good enough for now": a
+      full height header holding one animated scene of fixed size (nothing shifts), telling the
+      whole story in six steps: agents work, S asks one and it answers, it proves its work, it
+      shows what changed, it needs you, Enter accepts and merges. Reduced motion holds on
+      "needs you".
+  - id: settings-and-admin
+    what: >
+      Both T-B and T-C: every setting and tool is also a command typed after / (the same key
+      that jumps on the board); your own settings sit on a small page (signed in places,
+      notifications, quiet time, shares you made); admin tools live where the problem is, as
+      section 6 Admin on the repository page (stuck work with Check again, a weaker proof to
+      accept, what is owed to GitHub, who may review from GitHub roles), and R on a stuck work
+      page checks it again for anyone with write access. Check again is new behaviour: today a
+      stuck check waits for the ten minute cron or a GitHub rerun.
+  - id: review-rethink
+    what: >
+      Picture review needs a use case redesign, not only a restyle. Keep accepting, notes, the
+      modes, the runs strip and the bar under it. Full screen inside the browser is the base.
+      The slider moves by keys too. Shift+Y opens the reach choice; Y applies the last one.
+      Problems: hundreds of pictures judged one by one so nobody looks closely; one note
+      duplicated over many pictures; ordering by name instead of screen, state and variant (the
+      tools should help organise). Add the rest of the proof: what ran where, how long, tests.
+  - id: judge-changes
+    what: >
+      A change (one visual difference, shown in many pictures) becomes the thing you judge and
+      note, instead of a picture. Try it first: prototype grouping by visual change on #129's
+      198 pictures, then design the screen around what it shows.
+  - id: spike-group-by-change
+    what: >
+      Spike on #129 (166 changed stills rendered locally, head 3ea3811 against c3eaa27):
+      position plus crop gave 141 groups, edge structure 108; splitting off the background tint
+      and keying each box by its most common before to after colour pair, with a subset rule,
+      gave 12 groups and no false merges seen. Holds across viewports, never across themes.
+      About 0.8 s extra per still in Python. Risk: #129 is a recolour, the friendliest case for
+      colour keys; text or layout changes share the same ink on background pair and may merge.
+      Evidence: /tmp/fearlezz-overhaul/spike-groups/ (sheets, group.py, summary.json).
+  - id: spike-group-harder
+    what: >
+      Harder set (branch spike/group-harder, 88 changed of 168: header brand renamed, one note
+      text, one row moved). Colour keys merge unrelated text changes; the subset rule swallows
+      pictures with extra edits into big groups (false merges, the dangerous kind). Exact key
+      sets keep the header as one group per theme and the other edits apart (11 groups; #129
+      gives 35). A shape aware key avoids the collision but splits the header 3 ways per theme
+      and lifts #129 to 20 or 43. Automatic grouping alone is not safe enough to hide pictures.
+      Evidence: /tmp/fearlezz-overhaul/spike-groups/harder/ and pr129/.
+  - id: exact-groups
+    what: >
+      Picture review groups changed pictures by exact match only (signature 3, exact key
+      sets): a group shows every member's changed spot side by side so an odd one stands out,
+      and one key splits a member off. A missed merge only costs time; a wrong merge would hide
+      a change. Asking tools which element changed may come later.
+  - id: review-two-passes
+    what: >
+      Review goes in two passes: first the groups (V-A: groups on the left, the members'
+      changed spots under the pictures), because they are very big; then everything left alone
+      (singles, not made into groups) in the tool's order on the left (V-C: screen, state,
+      variant). "The best of both worlds."
+  - id: names-pattern
+    what: >
+      A check gives each picture's screen, state and variant by a name pattern in
+      fearlezz.toml (for example names = "{screen}/{state}/{theme}-{viewport}"); presets ship
+      it, and the settings check flags a picture whose name does not fit.
+  - id: review-flow-approved
+    what: >
+      The review flow (pass 1 groups, pass 2 the rest in the tool's order, P opens the rest of
+      the proof, Tab switches pass) is "good enough for now", with two additions: F hides the
+      sidebar and grows the current picture as big as the window allows, animated, and F again
+      shrinks it; the page itself never scrolls, only the sidebar does, and it scrolls itself
+      to keep the current item in view.
+  - id: review-over-work-page
+    what: >
+      Opening a pull request shows the work page first; R opens the review over it and Esc
+      goes back. Chosen over landing straight in the review with the details behind P. This
+      replaces "full screen is the base of the page" from review-rethink.
   - id: closed-works-seven-days
     what: >
       A closed work is re-read from GitHub daily for 7 days after it closed, then stops; a
       webhook wakes it again.
+  - id: review-round-2
+    what: >
+      The round 2 review mockup "looks great": a draftsman checking revisions (title strips, a
+      sheet index, a cutting plane slider, tracing paper onion skin, a redline difference, an
+      approval stamp, a phone layout of its own). Mockup /tmp/fearlezz-overhaul/round2/review-r2.html.
+  - id: landing-scroll-blueprint
+    what: >
+      Trying for the landing: one big blueprint the page zooms through as you scroll, each
+      stop drawing itself in with a short callout (board, ask, proof, pictures, needs you,
+      signed off). Mockup /tmp/fearlezz-overhaul/round2/landing-r2.html. The maintainer liked the
+      scrolling and the motion but not the execution: several things side by side, captions that
+      scroll past, noisy, hard to read on a phone, not beautiful. Round 3
+      (landing-r3.html): one sheet center stage that becomes each stop, one headline at a time
+      that stays put, every motion tied to the scroll. "Much better, good enough for now", with
+      one addition: near a frame, the page nudges itself onto it (scroll snap, proximity), and
+      each frame's motion finishes early so it rests there.
+  - id: stuck-in-needs-you
+    what: >
+      A stuck review shows in section 6 Admin and on its own work page (R checks it again), and
+      also as a needs-you card, but only once the 10 minute sweep failed to settle it. The card
+      waits on s5 (waits and inbox).
+  - id: settings-show-later
+    what: >
+      The settings page shows all four blocks from day one; notifications and quiet time say
+      they come later until the host can send anything (s8). Mockups
+      /tmp/fearlezz-overhaul/u7 (rendered in the thread: settings, admin, Check again).
+  - id: u9-u10-scope
+    what: >
+      All but Recent: waits, inbox, asks from repositories (merge, accept, look), efforts,
+      links, reports and S (ask a session for status), then the needs-you screens, the board
+      tree and the effort page. Recent waits for slice 7 and the decay defaults.
+  - id: last-message-sent
+    what: >
+      The focus screen's message before an ask is the agent's last chat message, sent as is by
+      the hook. An exception to sessions-send-status-and-say (no transcripts) for that one
+      message only.
+  - id: asks-from-harness-hooks
+    what: >
+      No ask tool of our own: there are already many ask tools, and we want to see when they
+      run. An ask is seen through a hook in the agent's harness (for example the tool call of
+      its own question tool or a permission prompt), and the agent's last message is sent with
+      it.
+  - id: full-send-mark
+    what: >
+      A session can be marked full send: everything for it gets approved automatically, so full
+      send can work. An agent can request the mark, but a person always approves that request.
+      Everything means everything: permission prompts, merge, accepting a weaker proof, picture
+      looks, and a question takes the option the agent recommends.
+  - id: answer-both-places
+    what: >
+      An ask can always be answered both on the host and in the agent tool's own panel; the
+      first answer wins and the other side closes. Where the tool lets us answer a showing ask
+      from outside (T3 Code answers pending questions of a thread, not permission prompts), the
+      companion delivers the host's answer there. Where it does not (a plain Claude Code
+      dialog, permission prompts), it needs a way found while building; until then the host
+      shows the ask and says to answer it in the tool.
+  - id: flaky-host-fix-all
+    what: >
+      Flaky host tests: fix the host (a failed body read in github::send is never an empty 200),
+      log the silent token retry in outbox::send, and run the host suite through the heavy
+      queue. One PR. Done: PR 138 (merged; the suite runs alone through a new `alone = true`
+      check setting) and PR 139 (merged; every GitHub failure, rate limit or unreadable answer
+      is "try again", never a no, never cached, never deletes a sign in).
 
-open:
   - id: decay-defaults
-    ask: >
-      Proposed, not yet confirmed: Recent lasts 30 days; a finished child fades from its own
-      close date; the host suggests replaces and caused by and a person confirms. Five tiers
-      (live, recent, log to 1 year, archive 1 to 3 years, core forever) per Fable's table.
+    what: >
+      Confirmed as proposed: Recent lasts 30 days; a finished child fades from its own close
+      date; the host suggests replaces and caused by and a person confirms. Five tiers (live,
+      recent, log to 1 year, archive 1 to 3 years, core forever) per Fable's table.
+  - id: recent-and-push-mock
+    what: >
+      The clickable mockup of Recent (pencil metro, 7 and 30 days, picked station card) and the
+      push settings (browsers, what pushes per ask kind, quiet time, how a push looks) is
+      approved: build both. Described for builders in the coordinating thread's scratchpad
+      (recent-push-mock.md).
+  - id: merge-closes-landed
+    what: >
+      A merged pull request closes the efforts on its branch whose done rule is landed; efforts
+      agents name start as landed unless an agent or the person sets another rule.
+  - id: push-first
+    what: >
+      Notifications start with browser push (desktop, and a phone with the page on its home
+      screen). Email and ntfy may come later. No quiet time (do not disturb) at all: the
+      maintainer finds it conflicts with too much and is not needed; the settings block goes.
+
+open: []
 
 evidence:
   - review: /tmp/claude-scratch/review/merged.yaml (82 findings, 10 reviewers, at c3eaa27)
@@ -306,10 +575,15 @@ slices:
     status: done
   - id: s4-track-companion-space
     tests: [signals keep no prompt or path, a resend is kept once, the board derives standings and quiet by time, only the person reads their space]
-    status: building (model PR 125; companion and space board stacked on it)
+    status: >
+      done (PRs 125 to 127, merged: sessions from hook signals, standings derived on read, each
+      person's space, the /board page in four cards). Not in it: efforts, links, waits, reports,
+      titles, anything flowing back down to a machine (sync only POSTs).
   - id: s5-waits-inbox-tree
-    tests: []
-    status: todo
+    tests: [an ask opens a wait under its kind, first answer wins with a conflict naming it, a tool answer closes the host's wait, full send closes asks with its rule, only the person approves full send, told never closes a wait, efforts roll standing up, 8 links round trip, another person reads nothing, old companions keep working]
+    status: >
+      building: model, store and API in PR 140 (open); the companion hooks, the WebSocket down
+      and S stacked on it (feat/answers-back).
   - id: s6-repo-store
     tests: []
     status: todo
@@ -319,9 +593,111 @@ slices:
   - id: s8-notifications-teams
     tests: []
     status: todo
+  # The UX overhaul, built on PR 129's style foundation (tokens, pencil drawing, parts).
+  - id: u1-style-foundation
+    tests: [PR 129 gallery look test]
+    status: >
+      done (PR 129, merged). Cut to the gallery only: the blueprint colours live on the
+      .bp-drawing class, and each page takes it on when its own slice redraws it, so no page
+      shows a half step of the old glass look in the new colours.
+  - id: u2-shell-and-commands
+    tests: [/ opens one palette that jumps and runs commands, the page never scrolls and only a sidebar does, a sidebar keeps the current item in view, Esc always returns to the overview]
+    status: >
+      done (PR 133, merged after two rounds of notes: the board's empty state centred with a
+      setup card; the palette a quiet framed sheet, a full screen bottom sheet on phones with
+      an X and swipe down; the search box reads as an input). Open: the iPhone keyboard may
+      cover the sheet's last rows.
+  - id: u3-review-groups-core
+    tests: [a changed still gets a tint and a colour key per box, pictures with exactly the same keys form one group and a subset never joins, an empty key set never joins a group, the same bytes in the CLI and wasm]
+    status: done (PR 131, merged)
+  - id: u4-names-pattern
+    tests: [names splits a picture into screen state theme viewport, the settings check flags a name that does not fit, today's path guessing stays the default]
+    status: done (PR 130, merged; PR 132 removed the flaky host and companion tests first)
+  - id: u5-review-screen
+    tests: [pass 1 lists groups biggest first and y judges every member, x splits a member off, a note on a group shows on every member, pass 2 follows the tool's order, Tab switches pass, P opens the proof, F grows the picture and back, Shift+Y picks a reach and y reuses the last]
+    status: >
+      done (PR 136, merged b898d2e after the round 2 redesign and three rounds of notes: sheets
+      hug their pictures, centred above the verdict row; every control in the pencil style; the
+      sheet index without sideways scroll; a fresh review fixed a verdict resolving a whole
+      shared note, focus kept inside the review, and the Esc order).
+  - id: u6-repository-page
+    tests: [open work, time with one lane per CI job, health with flaky tests, checks with time trends, releases, keys 1 to 5 jump]
+    status: >
+      done (PR 134, merged after four rounds of notes: one cause said once; sheets fill their
+      row and match heights; empty sections drawn as dashed sketches and a new repository as a
+      fresh sheet; status labels are the Mark part, pen filled for problems, a new ok green
+      filled tone for passed, quiet for running and steady). Missing data, not built: releases
+      (a releases table from the release webhook plus a reconcile read) and the wait before a
+      job starts (started_at from workflow_job). Open: section keys in chalk read poorly on the
+      light band (shared shell).
+  - id: u7-settings-admin-check-again
+    tests: [your settings page, admin section on the repository page, Check again re-reads a stuck work at once for write access, R on a stuck work page]
+    status: >
+      done (PR 137, merged: your settings page with all four blocks, notifications and quiet time
+      marked later; section 6 Admin with stuck work, a weaker proof to accept behind a pen framed
+      confirm, what is owed to GitHub and who may review; the stuck sheet on the work page, R
+      checks it again only while the sheet offers it, else opens the review; needs-you frames
+      drawn in pen). Open: older jobs have no stored outcome, so cancelled though passed is not
+      found for them; the stuck sheet still sits on the old glass work page until it is redrawn;
+      the needs-you stuck card waits on s5.
+  - id: u8-landing-and-share
+    tests: [one sheet and one headline per frame, scroll snap near a frame, reduced motion shows each frame whole, keys reach the foot, a share shows the work page read only]
+    status: >
+      done (PR 135, merged 89384c6, the round 3 scroll landing after notes: headlines centred
+      on desktop and left on phones, the sheet ends under each frame's content, merged replaces
+      Merge and Later and the pen frame erases, nothing covers text; a fresh review fixed the
+      keys on the last frame and a hidden outline for screen readers).
+  - id: u9-needs-you-and-focus
+    tests: [overview columns per kind, focus layout C per kind, acting moves to the next item then back to an empty overview]
+    status: >
+      done (PRs 140, 141, 143 and 142 merged; 142 holds the u9 and u10 screens, the merge
+      button through 143's route, and the board's quiet alarm fix). Phones got bottom tabs
+      with icons (Needs you, Board, Repos), picked from a clickable mockup; Live and Jump stay
+      on top. 143's pictures merged unreviewed at the maintainer's word. The desktop bar marks
+      Repositories on a repository page too (PR 144, merged).
+  - id: u10-board-effort-recent
+    tests: [board tree with latest words, S and Shift+S with asked idle ended and reported itself, effort page split, recent pencil metro]
+    status: >
+      done (PR 142; Recent and history decay in PRs 152 to 156, all merged: a merge closes
+      landed efforts, the Recent model, route and pencil metro page as the fourth phone tab,
+      and decay on the space's one alarm). Browser push is done too (PRs 149 to 151, merged;
+      no quiet time, by the maintainer's call). Flaky dark stills fixed by drawing each tile
+      whole (PR 158, merged). Not built yet: decay of old closed waits and merges, suggested
+      replaces and caused by links, stations bunching at now, and films that catch a short
+      state in one run and miss it in the next (a design choice: test pacing or the film
+      comparison).
+  - id: u11-work-page
+    tests: [state mark beside the title, needs you card with Review or Check again on R, failures as cards with findings tables, pictures plates, runs as a revision table, checks of the picked run, phone in one column, share read only]
+    status: >
+      done (PR 145, merged): the two column layout picked from a clickable mockup (left: now,
+      failures, weaker proof, pictures; right: runs and checks). The stuck sheet became the
+      needs you card. The review overlay stays as it is. A share shows only the name and
+      Live in its bar (maintainer's call; PR 147, merged). Light band keys read again
+      (PR 146, merged).
+
+host-bugs-for-later:
+  - id: owner-seen-as-read
+    what: >
+      The repository owner is told "Needs write access". github::permission
+      (ee/host/src/github.rs:285) turns any answer but 200 or 401 into Role::Less and caches it
+      5 minutes. Fix: take the role from GET /repos/{repo} permissions (the call sight already
+      makes) and make an unexpected status an error, tests first. The maintainer chose later;
+      merges go through the owner bypass meanwhile.
+  - id: review-cancelled-though-green
+    what: >
+      PR 130 at bda9259: every CI job passed and the proof uploaded, yet the host marked
+      Fearlezz review cancelled ("a CI job ended without its proof"). Cause not looked into.
 
 next: >
-  Wave 1 merged. Follow ups noted, not started: a stale listing can overwrite a newer one
+  u9 and u10 mockups approved (/tmp/fearlezz-overhaul/u9u10/mock.html; full send mark on a
+  board row and an "allow full send?" ask kind still to draw into the build). Building wave 1:
+  the model, store and API for waits, efforts, links, reports and full send (feat/waits-efforts),
+  and a spike on answering back to agents (hooks, T3 Code, the channel down, S). Then: the
+  companion hooks and channel down, asks from repositories with merge, then the u9 and u10
+  screens. u1 to u8 merged (PRs 129 to 137). Left of the UX overhaul: u9 and u10 wait on s5 and s4;
+  the work page is not redrawn yet. Lesson from u5: look at every new still before sending the
+  maintainer to review.
+  Host wave 1 merged. Follow ups noted, not started: a stale listing can overwrite a newer one
   (repository::store racing the schedule), the installation listing could move to wait_until,
   the blocked reason is stored but no page shows it, no test hits a 403 or 404 write, the work
   page films still record differently run to run. Next: plan slice 4 (fearlezz-track,
