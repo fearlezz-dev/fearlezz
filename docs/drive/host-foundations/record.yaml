@@ -527,12 +527,28 @@ decided:
       check setting) and PR 139 (merged; every GitHub failure, rate limit or unreadable answer
       is "try again", never a no, never cached, never deletes a sign in).
 
-open:
   - id: decay-defaults
-    ask: >
-      Proposed, not yet confirmed: Recent lasts 30 days; a finished child fades from its own
-      close date; the host suggests replaces and caused by and a person confirms. Five tiers
-      (live, recent, log to 1 year, archive 1 to 3 years, core forever) per Fable's table.
+    what: >
+      Confirmed as proposed: Recent lasts 30 days; a finished child fades from its own close
+      date; the host suggests replaces and caused by and a person confirms. Five tiers (live,
+      recent, log to 1 year, archive 1 to 3 years, core forever) per Fable's table.
+  - id: recent-and-push-mock
+    what: >
+      The clickable mockup of Recent (pencil metro, 7 and 30 days, picked station card) and the
+      push settings (browsers, what pushes per ask kind, quiet time, how a push looks) is
+      approved: build both. Described for builders in the coordinating thread's scratchpad
+      (recent-push-mock.md).
+  - id: merge-closes-landed
+    what: >
+      A merged pull request closes the efforts on its branch whose done rule is landed; efforts
+      agents name start as landed unless an agent or the person sets another rule.
+  - id: push-first
+    what: >
+      Notifications start with browser push (desktop, and a phone with the page on its home
+      screen). Email and ntfy may come later. No quiet time (do not disturb) at all: the
+      maintainer finds it conflicts with too much and is not needed; the settings block goes.
+
+open: []
 
 evidence:
   - review: /tmp/claude-scratch/review/merged.yaml (82 findings, 10 reviewers, at c3eaa27)
@@ -637,11 +653,27 @@ slices:
       done (PRs 140, 141, 143 and 142 merged; 142 holds the u9 and u10 screens, the merge
       button through 143's route, and the board's quiet alarm fix). Phones got bottom tabs
       with icons (Needs you, Board, Repos), picked from a clickable mockup; Live and Jump stay
-      on top. 143's pictures merged unreviewed at the maintainer's word. Open: whether the
-      desktop bar marks Repositories on a repository page.
+      on top. 143's pictures merged unreviewed at the maintainer's word. The desktop bar marks
+      Repositories on a repository page too (PR 144, merged).
   - id: u10-board-effort-recent
     tests: [board tree with latest words, S and Shift+S with asked idle ended and reported itself, effort page split, recent pencil metro]
-    status: done but Recent (PR 142); Recent waits on slice 7 and its decay defaults.
+    status: >
+      done (PR 142; Recent and history decay in PRs 152 to 156, all merged: a merge closes
+      landed efforts, the Recent model, route and pencil metro page as the fourth phone tab,
+      and decay on the space's one alarm). Browser push is done too (PRs 149 to 151, merged;
+      no quiet time, by the maintainer's call). Flaky dark stills fixed by drawing each tile
+      whole (PR 158, merged). Not built yet: decay of old closed waits and merges, suggested
+      replaces and caused by links, stations bunching at now, and films that catch a short
+      state in one run and miss it in the next (a design choice: test pacing or the film
+      comparison).
+  - id: u11-work-page
+    tests: [state mark beside the title, needs you card with Review or Check again on R, failures as cards with findings tables, pictures plates, runs as a revision table, checks of the picked run, phone in one column, share read only]
+    status: >
+      done (PR 145, merged): the two column layout picked from a clickable mockup (left: now,
+      failures, weaker proof, pictures; right: runs and checks). The stuck sheet became the
+      needs you card. The review overlay stays as it is. A share shows only the name and
+      Live in its bar (maintainer's call; PR 147, merged). Light band keys read again
+      (PR 146, merged).
 
 host-bugs-for-later:
   - id: owner-seen-as-read
