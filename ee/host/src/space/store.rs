@@ -34,7 +34,7 @@ use crate::push::{Browser, MOST_BROWSERS, Preferences, Subscription};
 /// key that makes a resend the same row: its session (agent and id) and its place in the
 /// session. A wait, an effort and a full send mark are kept as JSON too, beside the columns
 /// they are found by.
-const MIGRATIONS: [&[&str]; 7] = [
+const MIGRATIONS: [&[&str]; 8] = [
     &[
         "CREATE TABLE IF NOT EXISTS signals (
            agent TEXT NOT NULL,
@@ -159,6 +159,11 @@ const MIGRATIONS: [&[&str]; 7] = [
            at INTEGER NOT NULL
          ) WITHOUT ROWID",
     ],
+    // Recent reads the waits, merges and attached sessions of its window by when they were.
+    &[
+        "CREATE INDEX waits_by_since ON waits (since)",
+        "CREATE INDEX merged_works_by_at ON merged_works (at)",
+    ],
 ];
 
 #[wasm_bindgen]
@@ -208,6 +213,17 @@ pub(crate) enum NotLinked {
     ToItself,
     /// A part of link that would make an effort part of itself.
     Loop,
+}
+
+/// What Recent reads of a window of the space (`Store::recent_facts`).
+pub(crate) struct RecentFacts {
+    pub efforts: Vec<Effort>,
+    pub attachments: Vec<Attachment>,
+    /// The signals of each attached session heard in the window.
+    pub signals: Vec<Vec<Signal>>,
+    pub waits: Vec<Wait>,
+    /// Each merge: its repository, branch and when.
+    pub merged: Vec<(String, String, i64)>,
 }
 
 /// What a person may set of a new effort.
@@ -372,6 +388,78 @@ impl Store {
             ],
         )?;
         grouped(cursor.to_array::<Row>()?)
+    }
+
+    /// What Recent reads of the window after `after` (milliseconds since the epoch), each
+    /// through an index: the efforts open or done in it, the signals of the attached sessions
+    /// heard in it, the waits that opened in it and the merges it saw.
+    pub(crate) fn recent_facts(&self, after: i64) -> Result<RecentFacts> {
+        #[derive(Deserialize)]
+        struct Found {
+            id: i64,
+            body: String,
+        }
+        #[derive(Deserialize)]
+        struct Merge {
+            repository: String,
+            branch: String,
+            at: i64,
+        }
+        let tx = Tx(&self.sql);
+        let parents: BTreeMap<u64, u64> = tx
+            .links()?
+            .into_iter()
+            .filter(|l| l.link == LinkKind::PartOf)
+            .map(|l| (l.from, l.to))
+            .collect();
+        let efforts = self
+            .sql
+            .exec(
+                "SELECT id, body FROM efforts WHERE finished IS NULL OR finished > ?1 ORDER BY id",
+                vec![SqlStorageValue::from(after)],
+            )?
+            .to_array::<Found>()?
+            .into_iter()
+            .map(|row| {
+                let mut effort: Effort = serde_json::from_str(&row.body)?;
+                effort.id = id_of(row.id);
+                effort.parent = parents.get(&effort.id).copied();
+                Ok(effort)
+            })
+            .collect::<Result<Vec<Effort>>>()?;
+        let signals = grouped(
+            self.sql
+                .exec(
+                    "SELECT agent, session, body FROM signals WHERE (agent, session) IN
+                       (SELECT x.agent, x.session FROM sessions x WHERE x.last > ?1
+                          AND EXISTS (SELECT 1 FROM attachments a
+                                        WHERE a.agent = x.agent AND a.session = x.session))",
+                    vec![SqlStorageValue::from(after)],
+                )?
+                .to_array::<Row>()?,
+        )?;
+        let waits = waits(
+            &self.sql,
+            "SELECT id, body FROM waits WHERE since > ?1 ORDER BY since, id",
+            vec![SqlStorageValue::from(after)],
+        )?;
+        let merged = self
+            .sql
+            .exec(
+                "SELECT repository, branch, at FROM merged_works WHERE at > ?1",
+                vec![SqlStorageValue::from(after)],
+            )?
+            .to_array::<Merge>()?
+            .into_iter()
+            .map(|m| (m.repository, m.branch, m.at))
+            .collect();
+        Ok(RecentFacts {
+            efforts,
+            attachments: tx.attachments()?,
+            signals,
+            waits,
+            merged,
+        })
     }
 
     /// The signals of the sessions `keys`, each session's together.
