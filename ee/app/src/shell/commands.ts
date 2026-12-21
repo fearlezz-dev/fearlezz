@@ -38,6 +38,7 @@ export const commands = new Registry();
 const PAGES: [string, string][] = [
   ["Needs you", "/"],
   ["Board", "/board"],
+  ["Recent", "/recent"],
   ["Repositories", "/repositories"],
 ];
 
