@@ -135,7 +135,7 @@ A check is any command that exits 0 on success. Fearlezz gives it `FEARLEZZ_OUT`
 
 ```toml
 [check.tests]
-run = "cargo test --quiet"
+run = "cargo test --no-fail-fast"
 stage = "working"          # exploring, working, look, merge, or the project's own [stages] order
 env = ["DATABASE_URL"]
 # inputs = ["src/**", "Cargo.toml", "Cargo.lock"]   only to rerun less often
@@ -279,6 +279,7 @@ tests = "junit"                                   # the JUnit report in $FEARLEZ
 tests = { junit = "**/build/test-results/*.xml" } # JUnit reports anywhere this run wrote them
 tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed' }  # numbers a pattern captures in the output, or one per match
 tests = { count = '...', failed = '(?m)^---- (.+?) stdout ----$' }    # and each failed test's name, its first capture
+tests = { count = '...', failed = '...', passed = '(?m)^test (.+?) \.\.\. ok$' }  # and each passed test's name; with both, red before green names tests
 ```
 
 Only reports written by the run count, so an old report never passes for a new run.
@@ -312,8 +313,8 @@ uncovered = "flag"   # one level, whatever the coverage
 
 `test_files` names which files are a check's tests; the language pieces set them (Rust only for `tests` folders, since unit tests inside `src` cannot be split from the code). A check takes only those in the folder it runs in, and a copy of an `each` check leaves out the projects its other copies run, so the root's copy is never judged on a nested project's tests. When the change touches some of them, the final stage and CI run the check again on the base commit with the change's test files laid over it:
 
-- `red before green <check>`: it fails there and passes here. A check with a JUnit reader names the tests that failed there; a test that does not build there counts as failing, and says so.
-- `not red before green <check>`: it passes there too, naming the change's tests that passed on both.
+- `red before green <check>`: it fails there and passes here. A check whose reader names the tests that passed (JUnit, or a `passed` pattern, as the rust piece has) names the tests that failed there; a test that does not build there counts as failing, and says so.
+- `not red before green <check>`: it passes there too, naming the change's tests that passed on both when a JUnit report says which file each is from.
 - `the base already fails`: it fails there without the change's test files too, so failing there shows nothing.
 
 The change is a fix when its pull request title starts with `fix:`; the title decides, so a `feat:` title with an interim `fix:` commit is no fix. Locally the title is that of the branch's open pull request, which Fearlezz asks `gh` for when `origin` is on GitHub (kept a minute). Without one (no `gh`, no sign in, offline, or no pull request yet), any of its commits since the base starting with `fix:` makes it one; uncommitted work with no commits of its own is not one yet. The run names what decided, as `red before green: the pull request title is "fix: ..."`, or, without a title, the commit and why there is no title (`(no pull request title: gh is not installed)`); `red before green not needed: ...` likewise. Then one check whose tests fail on the base commit shows the fix, whatever the other checks show. When none does, each check whose tests pass there too, or that cannot run there (which decides nothing), holds it: the final stage's run fails, `fearlezz` does not say ready, and the commit is not proven. Change a test so it fails without the fix. A proof split over CI legs judges this once, in the gate, over every leg: each leg records what its own checks showed, so a test only one platform runs shows the fix from that platform's leg, as long as a check there names it in `test_files`. The verdict holds for one base commit: after a rebase, `fearlezz` asks for a run before it says ready again, and the same goes for the look.
