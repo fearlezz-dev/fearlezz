@@ -1313,7 +1313,7 @@ struct TapWorld {
 
 impl TapWorld {
     fn new(formula: &str, tags: &[&str]) -> TapWorld {
-        let config = "use = [\"homebrew\"]\n[release.homebrew]\nversion = \"Cargo.toml\"\ntap = \"acme/homebrew-tap\"\nformula = \"packaging/widget.rb\"\nfiles = [\"dist/*.tar.gz\"]\nwait = 0\n";
+        let config = "[release.homebrew]\nversion = \"Cargo.toml\"\ntap = \"acme/homebrew-tap\"\nformula = \"packaging/widget.rb\"\nfiles = [\"dist/*.tar.gz\"]\nwait = 0\n";
         let (repo, origin) = tagged(config, tags);
         repo.write("packaging/widget.rb", formula);
         repo.write("dist/widget.tar.gz", "the binary");
@@ -1351,6 +1351,7 @@ impl TapWorld {
 while [ $# -gt 1 ]; do
   case "$1" in
     -i) key=$2; shift 2 ;;
+    -F) shift 2 ;;
     -o) case "$2" in UserKnownHostsFile=*) hosts=${2#*=} ;; esac; shift 2 ;;
     *) host=$1; shift ;;
   esac
@@ -1373,21 +1374,26 @@ cd "$TAPS" && exec sh -c "$1"
     }
 
     fn release(&self, more: &[&str]) -> common::Output {
+        self.release_env(more, &[])
+    }
+
+    fn release_env(&self, more: &[&str], env: &[(&str, &str)]) -> common::Output {
         let at = |p: &str| self.dir.path().join(p).to_str().unwrap().to_string();
         let path = format!("{}:{}", at("bin"), std::env::var("PATH").unwrap());
-        self.repo.fz_env(
-            &[&["run", "--release"], more].concat(),
-            &[
-                ("PATH", &path),
-                ("TAPS", &at("taps")),
-                ("SSH_SEEN", &at("seen")),
-                ("GITHUB_API_URL", &self.api.url),
-                (
-                    "HOMEBREW_TAP_DEPLOY_KEY",
-                    "-----KEY-----\nc2VjcmV0\n-----END-----",
-                ),
-            ],
-        )
+        let (taps, seen) = (at("taps"), at("seen"));
+        let mut all = vec![
+            ("PATH", path.as_str()),
+            ("TAPS", &taps),
+            ("SSH_SEEN", &seen),
+            ("GITHUB_API_URL", &self.api.url),
+            (
+                "HOMEBREW_TAP_DEPLOY_KEY",
+                "-----KEY-----\nc2VjcmV0\n-----END-----",
+            ),
+        ];
+        all.extend_from_slice(env);
+        self.repo
+            .fz_env(&[&["run", "--release"], more].concat(), &all)
     }
 
     fn tap(&self, args: &[&str]) -> String {
@@ -1522,6 +1528,10 @@ fn a_place_says_how_it_publishes_or_names_a_tap() {
             "release.shop: tap = \"homebrew-tap\" is no GitHub repository, such as acme/homebrew-tap",
         ),
         (
+            "formula = \"w.rb\"\npublish = \"true\"\nlanded = \"true\"\nversion = \"Cargo.toml\"\n",
+            "release.shop: formula needs tap, the tap's repository on GitHub",
+        ),
+        (
             "tap = \"acme/homebrew-tap\"\nformula = \"w.rb\"\npublish = \"true\"\nversion = \"Cargo.toml\"\n",
             "release.shop: a tap has its own publish and landed; drop them",
         ),
@@ -1534,4 +1544,42 @@ fn a_place_says_how_it_publishes_or_names_a_tap() {
         assert!(!out.ok, "{}", out.stdout);
         assert!(out.stderr.contains(why), "{}", out.stderr);
     }
+}
+
+/// Whoever runs the release may have git set up for work of their own: a repository in the
+/// environment, as a git hook has, and other line ends. Neither reaches the tap.
+#[test]
+fn a_tap_is_written_whatever_repository_the_caller_is_in() {
+    let world = TapWorld::new(FORMULA, &["v1.2.0"]);
+    let config = world.dir.path().join("gitconfig");
+    std::fs::write(&config, "[core]\n\tautocrlf = true\n").unwrap();
+    let head = world.repo.git(&["rev-parse", "HEAD"]);
+    let own = world.repo.path(".git");
+    let env = [
+        ("GIT_CONFIG_GLOBAL", config.to_str().unwrap()),
+        ("GIT_DIR", own.to_str().unwrap()),
+        ("GIT_WORK_TREE", world.repo.root.to_str().unwrap()),
+    ];
+    for says in ["widget 1.2.0 landed", "widget 1.2.0 is already there"] {
+        let out = world.release_env(&[], &env);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(out.stdout.contains(says), "{}", out.stdout);
+    }
+    assert_eq!(world.commits(), 2);
+    assert_eq!(world.repo.git(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn a_tap_is_not_reached_without_the_host_keys_github_says() {
+    let world = TapWorld::new(FORMULA, &["v1.2.0"]);
+    world.api.put("meta.status", "403");
+    let out = world.release(&[]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("answered 403 without GitHub's ssh host keys"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(world.commits(), 1);
 }

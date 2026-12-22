@@ -37,18 +37,42 @@ pub(crate) struct Fill<'a> {
     pub files: &'a [String],
 }
 
-/// How the tap is reached: GitHub's API, which says its host keys, and the tap's deploy key,
-/// without which git uses its own login.
-pub(crate) struct Reach<'a> {
-    pub api: &'a str,
-    pub key: Option<&'a str>,
+/// How the taps of GitHub are reached: with a deploy key over ssh, else over https with git's
+/// own login. The key is a file only its owner reads, gone once this is dropped.
+pub(crate) struct Reach {
+    ssh: Option<(TempDir, String)>,
 }
 
-/// A copy of the tap, in a folder of its own with what git needs to push it, all gone once
-/// dropped.
-struct Copy {
+impl Reach {
+    /// With `key`, asks GitHub's API at `api` for its host keys, once for all that follows.
+    pub(crate) fn new(api: &str, token: &str, key: Option<&str>) -> Result<Reach> {
+        let ssh = match key {
+            Some(key) => {
+                let dir = tempfile::tempdir()?;
+                let command = ssh(dir.path(), key, api, token)?;
+                Some((dir, command))
+            }
+            None => None,
+        };
+        Ok(Reach { ssh })
+    }
+}
+
+/// What tells git which repository it works in. A git hook that runs the release has them set
+/// for the project's own, where the formula must never be committed.
+const OWN_REPOSITORY: [&str; 6] = [
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_WORK_TREE",
+];
+
+/// A copy of the tap in a folder of its own, gone once dropped.
+struct Copy<'a> {
     dir: TempDir,
-    ssh: Option<String>,
+    reach: &'a Reach,
 }
 
 impl Tap {
@@ -134,13 +158,13 @@ impl Tap {
     }
 
     /// Whether the tap holds exactly `formula`, else why not.
-    pub(crate) fn has(&self, formula: &str, reach: &Reach<'_>) -> Result<Result<(), String>> {
+    pub(crate) fn has(&self, formula: &str, reach: &Reach) -> Result<Result<(), String>> {
         self.holds(&self.copy(reach)?, formula)
     }
 
-    fn holds(&self, copy: &Copy, formula: &str) -> Result<Result<(), String>> {
+    fn holds(&self, copy: &Copy<'_>, formula: &str) -> Result<Result<(), String>> {
         let (tap, path) = (&self.repository, self.path());
-        let there = crate::files::read_if_exists(&copy.tap().join(&path))
+        let there = crate::files::read_if_exists(&copy.dir.path().join(&path))
             .with_context(|| format!("reading {path} of {tap}"))?;
         Ok(match there {
             Some(text) if text == formula => Ok(()),
@@ -151,13 +175,13 @@ impl Tap {
 
     /// Commits `formula` to the tap as `message` and pushes it, never over a push that came
     /// between.
-    pub(crate) fn push(&self, formula: &str, message: &str, reach: &Reach<'_>) -> Result<()> {
+    pub(crate) fn push(&self, formula: &str, message: &str, reach: &Reach) -> Result<()> {
         let copy = self.copy(reach)?;
         if self.holds(&copy, formula)?.is_ok() {
             return Ok(());
         }
         let path = self.path();
-        crate::files::write_atomic(&copy.tap().join(&path), formula)?;
+        crate::files::write_atomic(&copy.dir.path().join(&path), formula)?;
         copy.git(&["add", "--", &path])?;
         copy.git(&[
             "-c",
@@ -175,35 +199,35 @@ impl Tap {
             .with_context(|| format!("pushing to {}", self.repository))
     }
 
-    fn copy(&self, reach: &Reach<'_>) -> Result<Copy> {
-        let dir = tempfile::tempdir()?;
-        fs::create_dir(dir.path().join("tap"))?;
-        let (url, ssh) = match reach.key {
-            Some(key) => (
-                format!("git@github.com:{}.git", self.repository),
-                Some(ssh(dir.path(), key, reach.api)?),
-            ),
-            None => (format!("https://github.com/{}.git", self.repository), None),
+    fn copy<'a>(&self, reach: &'a Reach) -> Result<Copy<'a>> {
+        let url = match reach.ssh {
+            Some(_) => format!("git@github.com:{}.git", self.repository),
+            None => format!("https://github.com/{}.git", self.repository),
         };
-        let copy = Copy { dir, ssh };
+        let copy = Copy {
+            dir: tempfile::tempdir()?,
+            reach,
+        };
         copy.git(&["clone", "--quiet", "--depth", "1", &url, "."])
             .with_context(|| format!("reading the tap {}", self.repository))?;
         Ok(copy)
     }
 }
 
-impl Copy {
-    fn tap(&self) -> std::path::PathBuf {
-        self.dir.path().join("tap")
-    }
-
-    /// Runs git in the copy, which never asks for a login.
+impl Copy<'_> {
+    /// Runs git in the copy. It never asks for a login, works in no other repository, and
+    /// keeps the formula's line ends, which are compared byte for byte.
     fn git(&self, args: &[&str]) -> Result<()> {
         let mut cmd = Command::new("git");
-        cmd.args(args)
-            .current_dir(self.tap())
+        for name in OWN_REPOSITORY {
+            cmd.env_remove(name);
+        }
+        cmd.args(["-c", "core.autocrlf=false"])
+            .args(args)
+            .current_dir(self.dir.path())
+            .env_remove(DEPLOY_KEY)
             .env("GIT_TERMINAL_PROMPT", "0");
-        if let Some(ssh) = &self.ssh {
+        if let Some((_, ssh)) = &self.reach.ssh {
             cmd.env("GIT_SSH_COMMAND", ssh);
         }
         crate::process::read(&mut cmd, Some(BUDGET))?;
@@ -213,12 +237,12 @@ impl Copy {
 
 /// The ssh command that reaches GitHub with `key` alone and trusts only the host keys GitHub's
 /// API says it has, both kept in `dir`.
-fn ssh(dir: &Path, key: &str, api: &str) -> Result<String> {
+fn ssh(dir: &Path, key: &str, api: &str, token: &str) -> Result<String> {
     let url = format!("{}/meta", api.trim_end_matches('/'));
     let (code, meta) = crate::host::curl_within(
         "GET",
         &url,
-        "",
+        token,
         &[],
         crate::host::Body::None,
         Some(crate::host::Limit::within(10)),
@@ -245,7 +269,7 @@ fn ssh(dir: &Path, key: &str, api: &str) -> Result<String> {
     writeln!(file, "{}", key.trim_end())?;
     let quoted = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
     Ok(format!(
-        "ssh -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={}",
+        "ssh -F /dev/null -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={}",
         quoted(&key_file),
         quoted(&hosts_file)
     ))

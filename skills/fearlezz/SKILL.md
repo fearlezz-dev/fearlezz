@@ -345,14 +345,14 @@ needs = ["preview"]
 `[release.<place>]` names a place a release goes to. Its `dry` run becomes the check `release/<place>` at the last stage, so a release pull request proves the bumped version will publish. `fearlezz run --release` (CI, after the release is tagged) publishes to every place that does not have its version yet and waits until each shows it; places that have it are skipped, so running it again finishes a half done release. `fearlezz run --release --plan` only asks each place what it has: it runs no publish command, and exits non-zero until every place has the release. A place with `files` compares them, so plan it where the released files are, such as the release job; files built again elsewhere may differ. Never run `fearlezz run --release` yourself unless the developer asks for the release. The version is the one in the place's own file (`Cargo.toml`, `package.json`, `pubspec.yaml`), which release-please bumps. An Apple app names its file with `version`: its `Info.plist` (`CFBundleShortVersionString`, bumped by release-please's `xml` updater) or, for an Xcode project, the `.xcconfig` that sets `MARKETING_VERSION` (bumped by its `generic` updater); never `project.pbxproj`, which release-please cannot bump.
 
 ```toml
-use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, landed), github (files on the release), homebrew (a formula in a tap)
+use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, landed), github (files on the release)
 
 [release.github]
 version = "Cargo.toml"         # the file the version comes from
 files = ["dist/*.tar.gz"]      # built before the release; landed when each is there with the same digest
 # tag = "v{version}"           the default
 
-[release.homebrew]             # use = ["homebrew"]
+[release.homebrew]             # a Homebrew tap: publish, landed and keeps = "newest" are built in
 version = "Cargo.toml"
 tap = "acme/homebrew-tap"      # landed when it holds exactly this formula, as Formula/widget.rb
 formula = "packaging/widget.rb"   # kept here; each release fills in {{version}}, {{tag}} and {{sha256 <file>}}
