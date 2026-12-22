@@ -851,6 +851,18 @@ fn main() {
             home::the_home_page_shows_what_waits_for_each_person_and_their_own_work,
         ),
         (
+            "what_github_does_not_say_is_never_nothing_waiting",
+            home::what_github_does_not_say_is_never_nothing_waiting,
+        ),
+        (
+            "someone_new_is_told_while_their_repositories_are_still_found",
+            home::someone_new_is_told_while_their_repositories_are_still_found,
+        ),
+        (
+            "the_overview_asks_each_person_only_what_they_may_do",
+            home::the_overview_asks_each_person_only_what_they_may_do,
+        ),
+        (
             "the_health_of_a_repository_counts_its_ci_runs",
             home::the_health_of_a_repository_counts_its_ci_runs,
         ),

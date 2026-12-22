@@ -4,9 +4,9 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { cutOff } from "./fit";
-import { NOW, connecting, pick, serve, settled, show } from "./host";
+import { connecting, pick, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
-import { BOARD_ARRIVAL, BOARD_STATES, HOME_STATES, LONG_STRIP, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -110,44 +110,24 @@ for (const [name, world] of Object.entries(HOME_STATES)) {
   });
 }
 
-for (const [name, world] of Object.entries(BOARD_STATES)) {
-  test(`board page: ${name}`, async ({ page }) => {
-    await show(page, "/board", world);
-    await stills(page, `board/${name}`);
-  });
-}
-
-// A session that comes to need the person while the board is open joins it live.
-test("board page: live arrival", async ({ page }) => {
-  const world = BOARD_STATES.mixed!;
-  const socket = await serve(page, world);
-  await page.goto("/board");
-  await settled(page, false);
-  socket.send({ kind: "sessions", now: NOW * 1000, sessions: [BOARD_ARRIVAL] });
-  const arrived = page.locator('[data-session="arrives"]');
-  await expect(arrived).toBeVisible();
-  await expect(page.locator(".b-head .bp-measure")).toContainText("4 need you");
-  await stills(page, "board/live-arrival");
-});
-
 // A still is a function of the page alone: the dark still, taken after the light one as every
 // still is, is the page loaded dark. Drawn again only in the parts that changed, as Chromium does
 // by default, a tile mixed the light drawing into the shading of the dark strokes, in a way that
-// differed from run to run, so the look found pictures changed that no change touched. Each board
+// differed from run to run, so the look found pictures changed that no change touched. Each overview
 // is drawn three times over, since drawn in part it often still came out the same.
 test("a page drawn again in another theme is the page drawn in it at once", async ({ context }) => {
-  // Every board three times takes ten seconds on an idle machine, so three times a still's budget.
+  // Every overview three times takes ten seconds on an idle machine, so three times a still's budget.
   test.setTimeout(90_000);
   const differ: string[] = [];
   for (let round = 0; round < 3; round++) {
-    for (const [name, world] of Object.entries(BOARD_STATES)) {
+    for (const [name, world] of Object.entries(NEEDS_STATES)) {
       const page = await context.newPage();
       // Two frames on, then as a still is taken (playwright.config.ts).
       const shot = async () => {
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
         return page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
       };
-      await show(page, "/board", world);
+      await show(page, "/", world);
       await shot();
       await page.emulateMedia({ colorScheme: "dark" });
       const switched = await shot();
@@ -158,13 +138,6 @@ test("a page drawn again in another theme is the page drawn in it at once", asyn
     }
   }
   expect(differ).toEqual([]);
-});
-
-// The list of works and repositories leads a signed in person to their board.
-test("the list of works and repositories leads to the board", async ({ page }) => {
-  await show(page, "/repositories", HOME_STATES.calm!);
-  await page.locator("[data-board-link]").click();
-  await expect(page).toHaveURL((url) => url.pathname === "/board");
 });
 
 // A work is in a repository: the band marks Repositories as where the page is, and on a phone

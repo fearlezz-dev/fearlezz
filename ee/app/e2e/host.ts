@@ -2,14 +2,12 @@
 // one message and stays open, the API answers who looks, the grant points at files this file
 // serves, and the clock stands still, so every still of a state comes out the same.
 
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
 import type { Push } from "../src/push";
 import type { Settings } from "../src/settings";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
-import type { BoardMessage } from "../src/space";
-import type { Detail, Recent, StatusAnswer, Tree } from "../src/track";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -21,7 +19,7 @@ export type Files = Record<string, { type: string; body: string | Buffer }>;
  * or a close that says the page is gone; who looks; and the files a run's pictures load from:
  * `files` for every run, or a run's own under `runFiles`, granted in a folder of its own. */
 export type World = {
-  live?: Live | Listing | BoardMessage;
+  live?: Live | Listing;
   /** Works a page reads once without its live connection, by their page's path. */
   works?: Record<string, Live>;
   /** The repository's stored health, which a repository page reads. */
@@ -45,17 +43,6 @@ export type World = {
   checked?: Checked;
   files?: Files;
   runFiles?: Record<string, Files>;
-  /** The person's space as `/api/track/v1` answers it: the efforts' tree, each effort in full by
-   * id, what a status request of a session (by its id) answers, and what an answer to a wait (by
-   * its id) gets; an answer not named is taken. */
-  track?: {
-    tree?: Tree;
-    /** Recent over each window, by its days. */
-    recent?: Record<number, Recent>;
-    efforts?: Record<number, Detail>;
-    status?: Record<string, StatusAnswer>;
-    answers?: Record<number, { status: number; json: unknown }>;
-  };
 };
 
 /** The page's live connection, to send it more as the host would. */
@@ -96,38 +83,8 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     const work = world.works?.[decodeURIComponent(path)];
     return work ? route.fulfill({ json: work }) : route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
-  await page.route("**/api/track/v1/**", (route) => {
-    const url = new URL(route.request().url());
-    const path = url.pathname.slice("/api/track/v1/".length).split("/");
-    const track = world.track ?? {};
-    if (path[0] === "recent") {
-      const recent = track.recent?.[Number(url.searchParams.get("days"))];
-      return recent ? route.fulfill({ json: recent }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
-    }
-    if (path[0] === "efforts" && path.length === 1) return track.tree ? route.fulfill({ json: track.tree }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
-    if (path[0] === "efforts" && path.length === 2) {
-      const effort = track.efforts?.[Number(path[1])];
-      return effort ? route.fulfill({ json: effort }) : route.fulfill({ status: 404, json: { error: "no such effort" } });
-    }
-    if (path[0] === "waits" && path[2] === "answer") {
-      const answer = track.answers?.[Number(path[1])];
-      return answer ? route.fulfill({ status: answer.status, json: answer.json }) : route.fulfill({ json: { id: Number(path[1]) } });
-    }
-    if (path[0] === "status") {
-      const asked = route.request().postDataJSON() as { session: { id: string } };
-      return route.fulfill({ json: track.status?.[asked.session.id] ?? { status: "delivered" } });
-    }
-    if (path[0] === "full-send") return route.fulfill({ json: { full_send: null, closed: [] } });
-    if (path[0] === "push") {
-      if (path.length === 1) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
-      if (path[1] === "key") return route.fulfill({ json: { key: "BHOSTKEY" } });
-      if (path[1] === "browsers" && path.length === 2) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
-      if (path[1] === "browsers" && path[3] === "off") return route.fulfill({ json: { off: path[2] } });
-      if (path[1] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
-      if (path[1] === "test") return route.fulfill({ json: { sent: world.push?.browsers.length ?? 0, gone: 0, failed: 0 } });
-    }
-    return route.fulfill({ status: 404, json: { error: "not in this world" } });
-  });
+  await page.route("**/api/track/v1/push**", (route) => answerPush(route, world));
+  await page.route("**/api/track/v1/push/**", (route) => answerPush(route, world));
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v2/home") {
@@ -192,6 +149,18 @@ export async function serve(page: Page, world: World): Promise<Socket> {
       else waiting.push(text);
     },
   };
+}
+
+/** Answers what the settings page asks and tells of the person's browsers. */
+function answerPush(route: Route, world: World): Promise<void> {
+  const path = new URL(route.request().url()).pathname.slice("/api/track/v1/push".length).split("/").slice(1);
+  if (path.length === 0) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+  if (path[0] === "key") return route.fulfill({ json: { key: "BHOSTKEY" } });
+  if (path[0] === "browsers" && path.length === 1) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
+  if (path[0] === "browsers" && path[2] === "off") return route.fulfill({ json: { off: path[1] } });
+  if (path[0] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
+  if (path[0] === "test") return route.fulfill({ json: { sent: world.push?.browsers.length ?? 0, gone: 0, failed: 0 } });
+  return route.fulfill({ status: 404, json: { error: "not in this world" } });
 }
 
 /** Waits until the page drew what it was told: its fonts, for a run with pictures every picture

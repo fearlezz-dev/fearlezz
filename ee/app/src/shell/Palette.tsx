@@ -8,7 +8,7 @@ import { type Layer, Sketch, type Size } from "../draw/Sketch";
 import { Icon } from "../icons";
 import { Button } from "../parts/Button";
 import { type Rng, box } from "../draw/pencil";
-import { homeOf } from "../home";
+import { homeOnce } from "../home";
 import { placeOf } from "../place";
 import type { Home } from "../proof";
 import { post } from "../api";
@@ -39,16 +39,6 @@ function covered(): boolean {
   const unsent = [...document.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
   return open() || unsent || document.fullscreenElement !== null || document.querySelector('dialog[open], [role="dialog"]:not([hidden])') !== null;
 }
-
-/** What a person signed in may jump to, and who they are, read once for the page: the band names
- * them, and the palette lists where they may go. */
-let home: Promise<Home | undefined> | undefined;
-export const homeOnce = () =>
-  (home ??= homeOf().then((h) => {
-    // A failed answer is asked again on the next open.
-    if (h.kind === "failed") home = undefined;
-    return h.kind === "home" ? h.home : undefined;
-  }));
 
 /** A quiet pencil frame: it sets the palette and its field apart from what is behind them,
  * barely wobbling and hardly running past its corners. */

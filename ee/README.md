@@ -244,10 +244,13 @@ from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the reposito
 cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'
 avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
 `img-src` allows. It asks `GET /api/v2/home` (the session's person,
-`401` without one, then it shows the landing page) for `events::Home`: the open
-works with a pull request that wait for this person (pictures or notes when they may give
-verdicts, a weakening when they are an admin; a branch without a pull request has no merge for
-a look or an accept to hold, so it waits for no one), their own open works (pull requests the `pull_request` webhook names them
+`401` without one, then it shows the landing page) for `events::Home`: what waits for this
+person (`asks`, the longest waiting first), each an open pull request whose newest head asks
+something their role lets them do (`Review::asks`): merge it (proven, looked at, and GitHub says
+it merges), look at its pictures, accept a weaker proof (an admin, and only when nothing else
+failed), a review stuck past the sweep, or a conflict with its base. What CI or an agent has to
+do first (a failed proof, an open note, a run still going) asks nobody. Beside them the open
+works those asks are of, their own open works (pull requests the `pull_request` webhook names them
 the author of, `works.author`, and works whose newest run is their local run), and the
 repositories they may see, each with its default branch's work and how many open works wait or
 fail (a merge conflict counts as failing). Repositories are those the host holds works of
@@ -257,13 +260,25 @@ the person reads, at most 24, by what GitHub last said with their own token, kep
 repository is shown only on a word as fresh as every page takes (five minutes), so each load
 asks again about those they read whose word is older; finding new ones is spread out: each load
 asks about six more at most, those with no word first (newest activity first), then the oldest
-of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
-no word. Their role is asked only where something waits. Those are the only questions a load
+of those they did not read once their word is an hour old. A repository GitHub refuses their
+token on for good is one they do not read; a rate limit or a GitHub failure is no word: `unsure` counts the repositories they read before, or that ask something, that GitHub
+did not answer about, and `finding` says that repositories are still to be asked about for them
+(never how many, since those are everyone's), so the page says so instead of showing nothing
+waiting. Their role is asked only where something waits. Those are the only questions a load
 asks GitHub, all at once, and none while every word is fresh: each repository's default branch
 is what the schedule stored, and the repositories are found among the 2000 most recently active
 works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
 `GET /api/v2/home` again; while a word is older than five minutes, that page waits for those
-access questions as the API did. It is read once, not live.
+access questions as the API did. The overview reads it again every 20 seconds while it is shown
+and when a person comes back to it; it and `/repositories` read it every 3 seconds while their
+repositories are still being found.
+
+`/` is that overview for a signed in person (`ee/app/src/NeedsPage.tsx`), where every page's Esc
+leads: one column per kind of ask, each card leading to where the person does it, a merge to
+GitHub. With nothing to do it says so, and what CI proves meanwhile; a host or GitHub that cannot say
+is never shown as nothing waiting. The band of the overview, a repository's page, a work's page
+and the settings names how many asks wait. Signed out, `/` is
+the landing; the list of works and repositories is at `/repositories`.
 
 **Pictures.** The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a
@@ -764,19 +779,8 @@ Track protocol, version 1. The companion names itself in `User-Agent` as
 | `POST /api/track/v1/status` | `{"session": {"agent", "id"}}` from the app's page: `StatusAnswer`, `{"status": "delivered"}` once a working session's request is kept, told to its companion now or when it next connects (its agent reports after its current step; a stop or end without a report closes it), `{"status": "idle", "last_word"?}` for one that is not at work, `{"status": "ended", "last_word"?}`, or `{"status": "reported", "words", "at"}` when it reported since it last moved on. `404` for a session the space lacks. |
 | `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions", "inbox", "full_send", "answered"}` (`full_send` the sessions marked full send, `answered` when the person last answered an ask in the past week, or null), then `{"kind": "sessions", "now", "sessions"}` with each session that changed, `{"kind": "waits", "now", "waits"}` with each wait that opened or closed, `{"kind": "efforts", "tree"}`, and `{"kind": "full_send", "full_send"}` with every mark after one was set or ended. Without upgrading, the board as JSON. |
 
-Three pages read the space, each for a signed in person (anyone else signs in first):
-
-- `/` is what needs the person (`ee/app/src/NeedsPage.tsx`), where every page's Esc leads: one
-  column per kind of ask, oldest first, and a focus that decides one ask at a time and moves on.
-  Signed out, `/` is the landing; the list of works and repositories the home page showed is at
-  `/repositories`.
-- `/board` is one tree of efforts (`ee/app/src/BoardPage.tsx`): each session with its latest
-  word and how it stands, S asks it for its status in place, F turns its full send off.
-- `/recent` is what happened lately (`ee/app/src/RecentPage.tsx`, its lanes laid out by
-  `metro.ts`): each effort of 7 or 30 days a pencil line with its stations, j k to pick one and
-  Enter to open its effort; it reads the recent route again on a `waits` or `efforts` message.
-- `/-/efforts/<id>` is an effort's page (`ee/app/src/EffortPage.tsx`): its parts and the part
-  picked, with its pull request, proof, agent, latest status and what happened.
+No page reads the space any more: the overview at `/` is fed by the proofs alone, and the board,
+an effort's page and Recent are gone. The space itself goes next.
 
 The page's types of the track model are generated into `ee/app/src/track.ts`
 (`host-tests/tests/types.rs`).

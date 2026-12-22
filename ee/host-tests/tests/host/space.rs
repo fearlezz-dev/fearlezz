@@ -468,7 +468,8 @@ pub(crate) fn a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet() {
     let mut browser = browser::Browser::start();
     let url = world().worker.url.clone();
     browser.sign_in(&url, &cookie);
-    browser.open(&format!("{url}/"));
+    // The overview would open itself again once its person is signed out, and take the socket along.
+    browser.open(&format!("{url}/repositories"));
     browser.wait_for("document.readyState === 'complete'");
     browser.eval(
         "new Promise((done) => { window.seen = []; \

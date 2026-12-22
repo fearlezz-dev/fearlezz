@@ -1,6 +1,5 @@
 // The keys the shell answers on every page, decided apart from the DOM: `/` opens the palette,
-// Esc returns to the overview, and a sidebar's moves with the scroll that keeps its current item
-// in view.
+// Esc returns to the overview, and a list scrolls so its current item stays in view.
 
 import type { Place } from "../place";
 
@@ -26,23 +25,10 @@ export function leadsHome(e: Pressed, place: Place, around: Around): boolean {
   return e.key === "Escape" && plain(e) && !around.typing && !around.covered && place.kind !== "home" && place.kind !== "share";
 }
 
-/** Which way a key moves a sidebar's current item, if it moves it. */
-export function moveOf(key: string): 1 | -1 | undefined {
-  if (key === "j" || key === "ArrowDown") return 1;
-  if (key === "k" || key === "ArrowUp") return -1;
-  return undefined;
-}
-
-/** The current item after a move `by` from `at`, within `length` items; -1 when there are none. */
-export function stepped(at: number, by: number, length: number): number {
-  if (length === 0) return -1;
-  return Math.min(length - 1, Math.max(0, at + by));
-}
-
 type Span = { top: number; height: number };
 
-/** How far a sidebar showing `view` (its scroll offset and height) scrolls so `item` (its offset
- * and height within the sidebar) is in view with `margin` of room where there is some: no further
+/** How far a list showing `view` (its scroll offset and height) scrolls so `item` (its offset
+ * and height within the list) is in view with `margin` of room where there is some: no further
  * than needed, and an item taller than the view shows its top. */
 export function kept(view: Span, item: Span, margin = 0): number {
   const top = item.top - margin;

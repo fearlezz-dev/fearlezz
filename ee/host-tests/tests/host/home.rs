@@ -140,6 +140,223 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
     assert!(!lists(&strangers, "owner/listing"), "{strangers:#}");
 }
 
+/// What pull request `pull` of `owner/review` asks of the person whose `home` this is.
+fn asked(home: &Value, pull: u64) -> Vec<&str> {
+    let path = format!("/owner/review/pull/{pull}");
+    home["asks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no asks: {home:#}"))
+        .iter()
+        .filter(|a| a["path"] == path.as_str())
+        .filter_map(|a| a["kind"].as_str())
+        .collect()
+}
+
+pub(crate) fn the_overview_asks_each_person_only_what_they_may_do() {
+    // Pictures to look at, a weaker proof, one ready to merge, one that no longer merges and one
+    // whose tests failed, which waits for a push and so for nobody here.
+    let (_, run) = review_with_pictures(770, "home/look", &json!({}));
+    let job = Job::pull("owner/review", 771, "home/accept").at(&commit("a771"), 771);
+    let weaker = job.open(&["tests"]);
+    let answer = job.close_with(
+        &weaker.id,
+        &[entry("tests", "passed")],
+        &[],
+        &[],
+        &weakened(),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    asks::passed(772, "home/merge");
+    world()
+        .github
+        .mergeable("owner/review", 773, &commit("a773"), Some(false));
+    asks::passed(773, "home/conflict");
+    let job = Job::pull("owner/review", 774, "home/failed").at(&commit("a774"), 774);
+    let failed = job.open(&["tests"]);
+    let answer = job.done(&failed.id, &[entry("tests", "failed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    for pull in [770, 771, 774] {
+        observed_pull(pull);
+    }
+
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let reader = sign_in("reader-code", "/");
+    for cookie in [&writer, &admin, &reader] {
+        let page = live("/owner/review", &[("Cookie", cookie)]);
+        assert_eq!(page.status, 200, "{}", page.text());
+    }
+    let writers = home_once(&writer, |home| {
+        asked(home, 770) == ["look"]
+            && asked(home, 772) == ["merge"]
+            && asked(home, 773) == ["conflict"]
+    });
+    assert_eq!(
+        asked(&writers, 771),
+        Vec::<&str>::new(),
+        "only an admin accepts a weaker proof: {writers:#}"
+    );
+    assert_eq!(
+        asked(&writers, 774),
+        Vec::<&str>::new(),
+        "a failed proof waits for a push: {writers:#}"
+    );
+    let since: Vec<f64> = writers["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["since"].as_f64())
+        .collect();
+    assert!(since.is_sorted(), "the longest waiting first: {writers:#}");
+    home_once(&admin, |home| {
+        asked(home, 771) == ["accept"] && asked(home, 770) == ["look"]
+    });
+    let readers = home_once(&reader, |home| lists(home, "owner/review"));
+    for pull in 770..=774 {
+        assert_eq!(
+            asked(&readers, pull),
+            Vec::<&str>::new(),
+            "a reader may do none of it: {readers:#}"
+        );
+    }
+
+    // Once every picture looks right, the look is no ask any more and the merge is.
+    for picture in review_of(770)["pictures"].as_array().unwrap() {
+        let body = json!({"check": picture["check"], "picture": picture["name"]});
+        let given = say(&run, "verdicts", Some(&writer), &[], &body);
+        assert_eq!(given.status, 201, "{}", given.text());
+    }
+    home_once(&writer, |home| asked(home, 770) == ["merge"]);
+
+    // What a passed head asked goes with the head: the new one is CI's to prove first.
+    let newer = commit("b770");
+    webhook(
+        "pull_request",
+        &pull_request("synchronize", 770, "home/look", &newer),
+    );
+    home_once(&writer, |home| asked(home, 770).is_empty());
+    // Closed, a pull request asks nothing any more.
+    webhook(
+        "pull_request",
+        &pull_request("closed", 773, "home/conflict", &commit("a773")),
+    );
+    home_once(&writer, |home| {
+        asked(home, 773).is_empty() && asked(home, 772) == ["merge"]
+    });
+}
+
+pub(crate) fn what_github_does_not_say_is_never_nothing_waiting() {
+    Job::push("owner/doubted", "main").open(&["tests"]);
+    let github = &world().github;
+    github.take_login("doubter-code", "doubter");
+    let doubter = sign_in("doubter-code", "/");
+    let page = live("/owner/doubted", &[("Cookie", &doubter)]);
+    assert_eq!(page.status, 200, "{}", page.text());
+    let known = home_once(&doubter, |home| lists(home, "owner/doubted"));
+    assert_eq!(known["unsure"], 0, "GitHub said all of it: {known:#}");
+    // The word it gave is old, and it fails as it is asked again.
+    let forget = || {
+        world().worker.sql(
+            "DELETE FROM cache WHERE key IN ('reads:doubter:owner/doubted', 'public:owner/doubted')",
+        );
+        world()
+            .worker
+            .sql("UPDATE readable SET checked = checked - 1000 WHERE login = 'doubter'");
+    };
+    forget();
+    let failing = github.fail("/repos/owner/doubted", github::Failure::Down);
+    let doubted = home(&doubter);
+    assert!(!lists(&doubted, "owner/doubted"), "{doubted:#}");
+    assert_eq!(
+        doubted["unsure"], 1,
+        "it says what it does not know: {doubted:#}"
+    );
+    drop(failing);
+    let again = home_once(&doubter, |home| lists(home, "owner/doubted"));
+    assert_eq!(again["unsure"], 0, "{again:#}");
+
+    // They read it, but what waits there needs a role GitHub does not say.
+    let job = Job::pull("owner/doubted", 780, "home/doubted").at(&commit("a780"), 780);
+    let run = job.open(&["tests"]);
+    let answer = job.close_with(&run.id, &[entry("tests", "passed")], &[], &[], &weakened());
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let role = "/repos/owner/doubted/collaborators/doubter/permission";
+    let failing = github.fail(role, github::Failure::Down);
+    // The repository itself is read, so only the role can be what is not known.
+    home_once(&doubter, |home| {
+        lists(home, "owner/doubted") && home["unsure"] == 1
+    });
+    drop(failing);
+    home_once(&doubter, |home| home["unsure"] == 0);
+}
+
+pub(crate) fn someone_new_is_told_while_their_repositories_are_still_found() {
+    Job::push("owner/doubted", "main").open(&["tests"]);
+    let github = &world().github;
+    github.take_login("newcomer-code", "newcomer");
+    let newcomer = sign_in("newcomer-code", "/");
+    let failing = github.fail("@newcomer", github::Failure::Down);
+    let first = home(&newcomer);
+    assert_eq!(first["asks"], json!([]), "{first:#}");
+    assert_eq!(
+        first["unsure"], 0,
+        "never how many repositories there are of others: {first:#}"
+    );
+    assert_eq!(
+        first["finding"], true,
+        "nothing known yet is not nothing waiting: {first:#}"
+    );
+    drop(failing);
+    // GitHub answers, but there are more than one load asks about.
+    for repo in [
+        "owner/found-1",
+        "owner/found-2",
+        "owner/found-3",
+        "owner/found-4",
+        "owner/found-5",
+        "owner/found-6",
+        "owner/found-7",
+    ] {
+        Job::push(repo, "main").open(&["tests"]);
+    }
+    let more = home(&newcomer);
+    assert_eq!(more["finding"], true, "some are left to ask: {more:#}");
+
+    // Every repository but one gets its word at once, and they read one of them: how many loads
+    // asking takes depends on how many the tests beside this one make.
+    let all_but_one = || {
+        world().worker.sql(
+            "INSERT OR REPLACE INTO readable (login, repo, reads, checked) \
+             SELECT DISTINCT 'newcomer', LOWER(repo), LOWER(repo) = 'owner/found-1', unixepoch() \
+             FROM works WHERE LOWER(repo) != 'owner/doubted'",
+        );
+    };
+    world()
+        .worker
+        .sql("DELETE FROM readable WHERE login = 'newcomer' AND repo = 'owner/doubted'");
+    world().worker.sql(
+        "DELETE FROM cache WHERE key IN ('reads:newcomer:owner/doubted', 'public:owner/doubted')",
+    );
+    all_but_one();
+    let failing = github.fail("/repos/owner/doubted", github::Failure::Down);
+    let unanswered = home(&newcomer);
+    assert!(lists(&unanswered, "owner/found-1"), "{unanswered:#}");
+    assert_eq!(
+        unanswered["finding"], true,
+        "one GitHub did not answer about may hold what waits: {unanswered:#}"
+    );
+    drop(failing);
+
+    // One GitHub refuses them for good is not theirs, so nothing is left to find.
+    let _refusing = github.fail("/repos/owner/doubted", github::Failure::Refused);
+    let known = home_once(&newcomer, |home| {
+        all_but_one();
+        home["finding"] == false
+    });
+    assert!(!lists(&known, "owner/doubted"), "{known:#}");
+    assert_eq!(known["unsure"], 0, "{known:#}");
+}
+
 pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     let first = Job::push("owner/health", "main").at(&commit("e001"), 501);
     let run = first.open(&["tests", "fmt"]);

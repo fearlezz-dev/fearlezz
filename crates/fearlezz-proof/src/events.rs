@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::floor::Weakening;
 use crate::look::Look;
 use crate::notes::Note;
-use crate::review::{Accept, Job, Review, Since, State as ReviewState, Verdict};
+use crate::review::{Accept, AskKind, Job, Review, Since, State as ReviewState, Verdict};
 use crate::{Check, Proof, Pull};
 
 /// The content keys of a look's pictures (`review::key`), by picture name.
@@ -597,13 +597,37 @@ pub enum Listing {
 pub struct Home {
     /// Their GitHub login.
     pub login: String,
-    /// Open works whose pictures, notes or weakening wait for a person with their role: a
-    /// look and notes for one who may give verdicts, a weakening for an admin. Newest first.
+    /// What waits for this person to act, the longest waiting first.
+    #[serde(default)]
+    pub asks: Vec<Waiting>,
+    /// How many repositories GitHub did not answer about, so what waits there is not known.
+    #[serde(default)]
+    pub unsure: u32,
+    /// Whether the host still finds which repositories they may see, so more may wait there.
+    #[serde(default)]
+    pub finding: bool,
+    /// The open works `asks` are of, each once. Newest first.
     pub waits: Vec<Listed>,
     /// Open works of theirs: their pull requests and their local runs. Newest first.
     pub mine: Vec<Listed>,
     /// The repositories they may see, newest activity first.
     pub repositories: Vec<Watched>,
+}
+
+/// One thing a work's open pull request asks of a person who may do it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Waiting {
+    /// What it asks.
+    pub kind: AskKind,
+    /// The work that asks it.
+    pub work: Work,
+    /// The work's page on the host.
+    pub path: String,
+    /// What it asks, in a few plain words.
+    pub words: String,
+    /// Since when it waits, in seconds since the epoch.
+    pub since: f64,
 }
 
 /// One repository on the home page: where its default branch stands and how many of its open

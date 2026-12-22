@@ -225,6 +225,10 @@ pub struct Review {
     /// The accept of exactly those weakenings, once an admin gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept: Option<Accept>,
+    /// Whether its proof failed for more than what it weakens: a check failed, so its head needs
+    /// a push whatever an admin says of the weakening.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broken: bool,
     /// The work's open notes on pictures the head asks a person to look at, oldest first: they
     /// follow the work, not the head, and one whose picture the head does not show lapses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -245,6 +249,54 @@ pub struct Review {
     /// review stored before the host sent it, until [`Review::titled`].
     #[serde(default)]
     pub title: Title,
+}
+
+/// What a head asks of a person, in the order a page shows them. Anything its agent or its CI
+/// has to do first (a failed check, an open note, a run still going) asks nobody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AskKind {
+    /// Merge it: it is proven, every picture looks right and GitHub can merge it.
+    Merge,
+    /// Look at its changed pictures.
+    Look,
+    /// Accept that it proves less than its base requires, or not.
+    Accept,
+    /// Look into why its review does not settle, since the host's own sweep could not.
+    Stuck,
+    /// Resolve its conflict with its base: no CI proves it, or nobody can merge it, until then.
+    Conflict,
+}
+
+impl AskKind {
+    /// The role a person needs to do what it asks.
+    pub fn needs(self) -> Role {
+        match self {
+            AskKind::Accept => Role::Admin,
+            AskKind::Merge | AskKind::Look | AskKind::Stuck | AskKind::Conflict => Role::Write,
+        }
+    }
+}
+
+/// One thing a head asks of a person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    /// What it asks.
+    pub kind: AskKind,
+    /// What it asks, in a few plain words.
+    pub words: String,
+}
+
+/// What GitHub last said of whether a pull request merges into its base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Merges<'a> {
+    /// It does.
+    Cleanly,
+    /// It conflicts with this base branch.
+    Conflicts(&'a str),
+    /// GitHub has not said yet.
+    Unknown,
 }
 
 /// How long after GitHub said the head's CI ended a review that has not settled counts as
@@ -911,13 +963,13 @@ pub fn review(
 
     // With a leg missing the gate fails for that leg's checks, which the missing leg already
     // names.
-    let failed = live.iter().any(|(run, proof)| {
-        run.state == RunState::Done
-            && (!is_gate(run) || missing.is_empty())
-            && proof
-                .as_ref()
-                .is_none_or(|p| failed(p, head, accept.as_ref()))
-    });
+    let judged = || {
+        live.iter()
+            .filter(|(run, _)| run.state == RunState::Done && (!is_gate(run) || missing.is_empty()))
+            .map(|(_, proof)| proof.as_ref())
+    };
+    let failed = judged().any(|p| p.is_none_or(|p| failed(p, head, accept.as_ref())));
+    let broken = judged().any(|p| p.is_none_or(broken));
     // GitHub ran nothing for the head, and says it conflicts: nothing will run until a push.
     let conflict = actions
         .conflict
@@ -946,6 +998,7 @@ pub fn review(
         pictures,
         weakened,
         accept,
+        broken,
         notes: open.into_iter().cloned().collect(),
         preview,
         stuck: stuck(state, actions, running, unopened_going),
@@ -962,7 +1015,12 @@ pub fn review(
 pub fn failed(proof: &Proof, head: &str, accept: Option<&Accept>) -> bool {
     let weakened =
         !proof.weakened.is_empty() && accept.is_none_or(|a| !a.covers(head, &proof.weakened));
-    proof.to_fix() > 0 || weakened || proof.checks.iter().any(|c| c.outcome == Ran::Failed)
+    weakened || broken(proof)
+}
+
+/// Whether `proof` failed for more than what it weakens: something to fix, or a failed check.
+fn broken(proof: &Proof) -> bool {
+    proof.to_fix() > 0 || proof.checks.iter().any(|c| c.outcome == Ran::Failed)
 }
 
 /// Whether `url` is a plain `http://` or `https://` address with a host: nothing that runs
@@ -1051,6 +1109,48 @@ impl Review {
     /// Whether the weakenings wait for an admin's accept.
     pub fn weakenings_wait(&self) -> bool {
         !self.weakened.is_empty() && self.accept.is_none()
+    }
+
+    /// What the head asks of people at `now` (seconds since the epoch), with what GitHub said of
+    /// its merge, in the order of [`AskKind`]. It is for a work with an open pull request whose
+    /// newest head this review is of: anything else asks nobody.
+    pub fn asks(&self, merges: Merges<'_>, now: f64) -> Vec<Ask> {
+        let mut asks = Vec::new();
+        let mut ask = |kind, words| asks.push(Ask { kind, words });
+        match (self.state, merges) {
+            (State::Approved, Merges::Cleanly) => {
+                let words = if self.pictures.is_empty() {
+                    "Proven, and nothing to look at."
+                } else {
+                    "Proven, and every picture looks right."
+                };
+                ask(AskKind::Merge, words.to_owned());
+            }
+            (State::Approved, Merges::Conflicts(base)) => ask(
+                AskKind::Conflict,
+                format!("Approved, but it conflicts with {base}."),
+            ),
+            (State::Conflict, _) => {
+                let base = self.conflict.as_deref().unwrap_or("its base");
+                ask(
+                    AskKind::Conflict,
+                    format!("It conflicts with {base}, so no CI proves it."),
+                );
+            }
+            (State::Waits, _) => {
+                let pictures = crate::plural(self.waiting().count(), "picture");
+                ask(AskKind::Look, format!("{pictures} to look at."));
+            }
+            (State::Failed, _) if self.weakenings_wait() && !self.broken => ask(
+                AskKind::Accept,
+                "It proves less than its base requires.".to_owned(),
+            ),
+            _ => {}
+        }
+        if let Some(stuck) = self.stuck.as_ref().filter(|s| s.past_sweep(now)) {
+            ask(AskKind::Stuck, format!("{}.", stuck.said));
+        }
+        asks
     }
 
     /// The review with its [`Title`] derived from where it stands.

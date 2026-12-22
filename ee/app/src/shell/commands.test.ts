@@ -17,6 +17,9 @@ const listed = (repository: string, branch: string, number?: number): Listed => 
 
 const home: Home = {
   login: "someone",
+  asks: [],
+  unsure: 0,
+  finding: false,
   waits: [listed("owner/site", "feat/pricing", 12)],
   mine: [listed("owner/site", "feat/pricing", 12), listed("owner/tool", "fix/queue")],
   repositories: [
@@ -34,8 +37,6 @@ describe("the palette's jumps", () => {
     const all = jumps(home, (path) => went.push(path));
     expect(all.map((e) => [e.kind, e.title])).toEqual([
       ["page", "Needs you"],
-      ["page", "Board"],
-      ["page", "Recent"],
       ["page", "Repositories"],
       ["work", "feat/pricing"],
       ["work", "fix/queue"],
@@ -43,11 +44,11 @@ describe("the palette's jumps", () => {
       ["repository", "owner/tool"],
     ]);
     for (const e of all) e.run();
-    expect(went).toEqual(["/", "/board", "/recent", "/repositories", "/owner/site/pull/12", "/owner/tool/work/fix/queue", "/owner/site", "/owner/tool"]);
+    expect(went).toEqual(["/", "/repositories", "/owner/site/pull/12", "/owner/tool/work/fix/queue", "/owner/site", "/owner/tool"]);
   });
 
   test("with nobody signed in, only the pages", () => {
-    expect(titles(jumps(undefined, () => {}))).toEqual(["Needs you", "Board", "Recent", "Repositories"]);
+    expect(titles(jumps(undefined, () => {}))).toEqual(["Needs you", "Repositories"]);
   });
 
   test("a work says its repository and pull request, so a search finds it by either", () => {

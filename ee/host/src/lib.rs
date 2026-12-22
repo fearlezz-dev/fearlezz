@@ -263,6 +263,11 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// Whether it says there is nothing here, which is also what someone who may not see it gets.
+    pub(crate) fn is_not_found(&self) -> bool {
+        self.status == 404
+    }
+
     pub fn new(status: u16, message: impl Into<String>) -> Refusal {
         Refusal {
             status,

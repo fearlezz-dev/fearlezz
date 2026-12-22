@@ -150,9 +150,6 @@ a.crumb:hover { color: var(--ink); }
 .live { display: inline-flex; align-items: center; gap: 7px; font-size: 0.82rem; color: var(--quiet); }
 .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transition: background-color 0.3s; translate: 0 -0.08em; } /* centred on the capitals, not the line box */
 .live.is-live::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
-.bar-link { color: var(--quiet); font-weight: 650; text-decoration: none; padding: 5px 10px; border-radius: var(--ctl); }
-.bar-link:hover { color: var(--ink); background: var(--sunk); }
-.bar-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 main { max-width: 1280px; margin: 0 auto; padding: 36px 24px 96px; }
 h1 { font-size: clamp(1.6rem, 3vw, 2.15rem); font-weight: 750; letter-spacing: -0.024em; line-height: 1.15; max-width: 42ch; }
