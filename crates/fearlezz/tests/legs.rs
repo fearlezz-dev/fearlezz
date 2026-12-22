@@ -1019,12 +1019,12 @@ fn an_edit_runs_nothing_the_same_commit_already_proved() {
     // Said, since no leg of this run shows it.
     assert!(
         out.stdout
-            .contains("4 checks keep what an earlier run proved of this same commit"),
+            .contains("4 checks kept from an earlier run of this same commit"),
         "{}",
         out.stdout
     );
     assert!(
-        text.contains("4 checks keep what an earlier run proved of this same commit (fmt, tests"),
+        text.contains("4 checks kept from an earlier run of this same commit (fmt on linux, tests on linux, tests on mac, ui on mac)"),
         "{text}"
     );
 }

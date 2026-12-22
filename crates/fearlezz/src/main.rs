@@ -655,9 +655,9 @@ fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<
 
 /// Combines the bundles of every leg in `dir` into one proof of the commit: each check on each
 /// of its platforms from its leg, or, when the plan left it out, reused from the base branch's
-/// CI proof or kept from the commit's earlier one, and otherwise not proven. Judges red before green over every leg and what the change
-/// weakens, writes the bundle when asked and
-/// the job summary GitHub Actions names. It always reports to the proof host, with a run of
+/// CI proof or kept from the commit's earlier one, and otherwise not proven. Judges red before
+/// green over every leg and what the change weakens, writes the bundle when asked and the job
+/// summary GitHub Actions names. It always reports to the proof host, with a run of
 /// its own that runs no check and names the plan of its attempt, also when the plan left no
 /// leg to run: a head the host hears nothing of is one whose proof never reached it.
 fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bool> {
@@ -682,6 +682,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     let page = stream.as_ref().map(|s| s.url.clone());
     // The checks whose result the commit's earlier proof gives.
     let mut from_earlier: Vec<String> = Vec::new();
+    let mut kept_names: Vec<String> = Vec::new();
     for leg in legs::legs(&ctx.config) {
         let platform = leg.platform_name();
         for check in &leg.checks {
@@ -707,8 +708,9 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                 {
                     let key = wt.inputs(check)?.key;
                     pass = earlier.pass(&check.id, platform.as_deref(), &key);
-                    if pass.is_some() {
+                    if let Some(pass) = &pass {
                         from_earlier.push(check.id.clone());
+                        kept_names.push(pass.name());
                     }
                 }
                 pass.unwrap_or_else(|| {
@@ -744,9 +746,9 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
         proof.preview = proof.preview.or_else(|| earlier.preview());
         let run = earlier.run_url().map(|url| format!(": {url}"));
         let said = format!(
-            "{} checks keep what an earlier run proved of this same commit ({}){}",
-            from_earlier.len(),
-            from_earlier.join(", "),
+            "{} kept from an earlier run of this same commit ({}){}",
+            fearlezz_proof::plural(kept_names.len() as u64, "check"),
+            kept_names.join(", "),
             run.unwrap_or_default()
         );
         println!("{said}");

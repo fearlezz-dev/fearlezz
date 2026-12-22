@@ -178,6 +178,8 @@ runs:
         workflow=${workflow##*/}
         runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$HEAD_SHA&event=pull_request&status=completed" \
           --jq '.workflow_runs[] | select(.head_repository.full_name == $ENV.GITHUB_REPOSITORY) | .id' || true)
+        # An answer that is an error is no list of runs.
+        runs=$(grep -E '^[0-9]+$' <<< "$runs" || true)
         for run in $runs; do
           # This run, when its plan runs again.
           if [ "$run" = "$GITHUB_RUN_ID" ]; then continue; fi
