@@ -9,12 +9,17 @@
 //! - **Whom.** Each ask goes to the pull request's author when they may do what it asks and
 //!   have a browser to tell, else to everyone who may and has. An author who turned the kind off
 //!   hands it to nobody: they can act, and see it on the overview. Who may is GitHub's word, asked
-//!   as the app and matched by user id, so a login that changed hands tells nobody.
+//!   as the app: browsers are matched to them by user id, the author by the login GitHub last
+//!   gave for the pull request.
 //! - **Once.** A person has one notification per work, however many pictures wait or pushes
 //!   follow. It goes once nothing of the work waits for them any more; when the work waits
 //!   again after that, that is a new one. When what waits changes on the way (a look became a
 //!   merge) the one shown is replaced, without a sound.
 //! - **Quiet.** A kind the person turned off never notifies.
+//! - **Heard.** Someone no browser of whom took the push counts as not told. It is sent again,
+//!   each time after as long as the ask has waited (`again`); when their browsers turned out to
+//!   be gone, whom to tell is settled anew at once. A close that fails is not sent again: the
+//!   notification then stays until they open it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,8 +34,12 @@ use crate::repository::{self, Owned};
 use crate::work::Statement;
 use crate::{Config, admin, now};
 
+/// How soon and how late a push nobody took is sent again, in seconds.
+const SOONEST: f64 = 30.0;
+const LATEST: f64 = 3600.0;
+
 /// What changed for one person.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Change {
     /// The work waits for them, for this.
     Show(AskKind),
@@ -47,8 +56,9 @@ struct Reachable {
 }
 
 /// Keeps what work `work` asks now and since when, and tells the people it started or stopped
-/// waiting for. Only the work's room calls it, on its alarm.
-pub(crate) async fn tell(env: &Env, config: &Config, work: &str) -> worker::Result<()> {
+/// waiting for. Answers when to call it again for those no browser of whom took it (seconds since
+/// the epoch). Only the work's room calls it, on its alarm.
+pub(crate) async fn tell(env: &Env, config: &Config, work: &str) -> worker::Result<Option<f64>> {
     let db = env.d1("DB")?;
     let Some(Owned {
         listed,
@@ -57,15 +67,15 @@ pub(crate) async fn tell(env: &Env, config: &Config, work: &str) -> worker::Resu
         ..
     }) = repository::one(&db, work).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     keep(&db, work, &asks).await?;
     let told = told(&db, work).await?;
     if asks.is_empty() && told.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let Some(pusher) = Pusher::of(config).await? else {
-        return Ok(());
+        return Ok(None);
     };
     let people = if asks.is_empty() {
         Vec::new()
@@ -74,13 +84,13 @@ pub(crate) async fn tell(env: &Env, config: &Config, work: &str) -> worker::Resu
     };
     let changes = changes(&told, &wanted(&asks, author.as_deref(), &people));
     if changes.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
+    let ids: Vec<u64> = changes.iter().map(|(id, _)| *id).collect();
+    let browsers = push::browsers_of(&db, &ids).await?;
     // Kept before it is sent: a send that never ends leaves one person untold, not one told
     // again on every alarm.
     note(&db, work, &changes).await?;
-    let ids: Vec<u64> = changes.iter().map(|(id, _)| *id).collect();
-    let browsers = push::browsers_of(&db, &ids).await?;
     let mut sends = Vec::new();
     for (user, change) in &changes {
         let (message, urgency, ttl) = match change {
@@ -107,14 +117,57 @@ pub(crate) async fn tell(env: &Env, config: &Config, work: &str) -> worker::Resu
             }
         }
     }
+    let mut took = BTreeSet::new();
+    let mut failed = BTreeSet::new();
     for (browser, sent) in join_all(sends).await {
         match sent {
-            Sent::Taken => {}
+            Sent::Taken => {
+                took.insert(browser.user);
+            }
             Sent::Gone => push::forget(&db, &browser.id).await?,
-            Sent::Failed(why) => worker::console_log!("a push to {} failed: {why}", browser.id),
+            Sent::Failed(why) => {
+                worker::console_log!("a push to {} failed: {why}", browser.id);
+                failed.insert(browser.user);
+            }
         }
     }
-    Ok(())
+    let unheard: Vec<(u64, AskKind)> = changes
+        .iter()
+        .filter_map(|(user, change)| match change {
+            Change::Show(kind) if !took.contains(user) => Some((*user, *kind)),
+            Change::Show(_) | Change::Close => None,
+        })
+        .collect();
+    if unheard.is_empty() {
+        return Ok(None);
+    }
+    // What each was told before is so again.
+    let before: Vec<(u64, Change)> = unheard
+        .iter()
+        .map(|(user, _)| {
+            let was = told.get(user).map_or(Change::Close, |k| Change::Show(*k));
+            (*user, was)
+        })
+        .collect();
+    note(&db, work, &before).await?;
+    let since = since(&db, work).await?;
+    let now = now() as f64;
+    Ok(unheard
+        .iter()
+        .map(|(user, kind)| {
+            if failed.contains(user) {
+                again(since.get(kind).copied().unwrap_or(now), now)
+            } else {
+                now
+            }
+        })
+        .reduce(f64::min))
+}
+
+/// When a push that failed is sent again, for an ask that waits since `since`: after as long as
+/// it has waited, so each wait is about twice the one before, within `SOONEST` and `LATEST`.
+fn again(since: f64, now: f64) -> f64 {
+    now + (now - since).clamp(SOONEST, LATEST)
 }
 
 async fn send<'a>(
@@ -183,6 +236,24 @@ async fn keep(db: &D1Database, work: &str, asks: &[Ask]) -> worker::Result<()> {
         ),
     ];
     batch(db, &statements).await
+}
+
+/// Since when the work asks each kind, in seconds since the epoch.
+async fn since(db: &D1Database, work: &str) -> worker::Result<BTreeMap<AskKind, f64>> {
+    #[derive(Deserialize)]
+    struct Since {
+        kind: AskKind,
+        since: f64,
+    }
+    Ok(db
+        .prepare("SELECT kind, since FROM asks WHERE work = ?1")
+        .bind(&[work.into()])?
+        .all()
+        .await?
+        .results::<Since>()?
+        .into_iter()
+        .map(|s| (s.kind, s.since))
+        .collect())
 }
 
 /// Whom the work's notification is shown to, and what it asks of each.

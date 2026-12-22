@@ -788,7 +788,7 @@ The page's types of the track model are generated into `ee/app/src/track.ts`
 ### Browser push
 
 The host tells a person what needs them by browser push (desktop, and a phone with the page on
-its home screen); email and ntfy come later. Its crypto is Web Crypto, as the rest of the host's
+its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of the host's
 (`ee/host/src/crypto.rs`):
 
 - **Signed.** Every push carries a VAPID header (RFC 8292), `vapid t=<JWT>, k=<public key>`:
@@ -818,16 +818,21 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
   Each ask goes to the pull request's author when they may do it and have notifications on in a
   browser, else to everyone who may and has. An author who turned its kind off hands it to nobody:
   they can act, and the overview still shows it. Who may is what GitHub lists of the repository's
-  collaborators to the app, matched by user id, kept five minutes.
+  collaborators to the app (its first hundred), kept five minutes: browsers are matched to them by
+  user id, the author by the login GitHub last gave for the pull request.
 - **One per work.** A person has one notification per work, tagged `work-<id>` (its `Topic` too,
   so a later one replaces one not yet delivered), however many pictures wait or pushes follow:
   `Urgency: high`, kept a day, its title what to do (`Merge “Settings and admin”?`,
   `Look at “…”`), its body where and why (`owner/repo #137 · Checks passed.`), and Open leading to
   the pull request's page, a look straight into the review. When what waits changes on the way
   (a look became a merge) it is replaced without a sound. Once nothing of the work waits for the
-  person it is closed: a `close` push, `Urgency: low`, kept an hour. Waiting again after that is
+  person it is closed: a `close` push, `Urgency: low`, kept a day too. Waiting again after that is
   a new one, with a sound. The host keeps whom it told what (`notified`), noted before it sends,
   so a send that never ends tells one person too little, never everyone again.
+- **Not taken.** When no browser of a person took the push, they count as not told: it is sent
+  again after as long as the ask has waited, half a minute at least and an hour at most. When
+  their browsers are gone, whom to tell is settled anew at once, so an author without a browser
+  hands it to the others then. A `close` that fails is not sent again.
 - **Since when.** The room keeps since when a work asks each kind (`asks`), which the overview
   sorts by and shows; until it noted one, the work's last activity stands in.
 - **A close and the browsers.** Every push is given up after 10 seconds, and one that fails keeps

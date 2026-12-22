@@ -1072,6 +1072,14 @@ fn main() {
             push::an_author_who_turned_a_kind_off_hands_it_to_nobody,
         ),
         (
+            "a_push_no_browser_took_is_sent_again",
+            push::a_push_no_browser_took_is_sent_again,
+        ),
+        (
+            "an_author_whose_last_browser_is_gone_hands_it_to_the_others_at_once",
+            push::an_author_whose_last_browser_is_gone_hands_it_to_the_others_at_once,
+        ),
+        (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",
             conflicts::a_conflicting_pull_request_says_so_once_its_ci_never_came,
         ),

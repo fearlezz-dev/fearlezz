@@ -708,6 +708,65 @@ pub(crate) fn a_work_that_waits_tells_its_author_once_until_it_is_handled() {
     );
 }
 
+pub(crate) fn a_push_no_browser_took_is_sent_again() {
+    let author = person("push-again");
+    let mate = person("push-mate");
+    let browser = Subscriber::at("/push/again");
+    let mates = Subscriber::at("/push/again-mate");
+    fake_push().answer(&browser.path, 500);
+    for (cookie, subscriber) in [(&author, &browser), (&mate, &mates)] {
+        let answer = subscribe(cookie, FIREFOX, &subscriber.json());
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    let head = commit("b830");
+    webhook(
+        "pull_request",
+        &pull("opened", 830, "push/again", &head, Some("push-again")),
+    );
+    waits_for_a_look(830, "push/again", &head, 830, b"push after again");
+    let tag = tag_of(830);
+    let refused = messages(&browser, &tag, 1).len();
+    fake_push().answer(&browser.path, 201);
+    room_wakes(830);
+    let all = messages(&browser, &tag, refused + 1);
+    let last = all.last().unwrap();
+    assert_eq!(last["title"], "Look at “Change 830”", "{last:#}");
+    assert_eq!(last["alert"], true, "they never heard it: {last:#}");
+    room_wakes(830);
+    assert_eq!(
+        messages(&browser, &tag, 1).len(),
+        all.len(),
+        "once it was taken, never again"
+    );
+    assert!(
+        messages(&mates, &tag, 0).is_empty(),
+        "its author still has a browser, so nobody else is told"
+    );
+}
+
+pub(crate) fn an_author_whose_last_browser_is_gone_hands_it_to_the_others_at_once() {
+    let author = person("push-left");
+    let mate = person("push-mate");
+    let gone = Subscriber::at("/push/left");
+    let mates = Subscriber::at("/push/left-mate");
+    fake_push().answer(&gone.path, 410);
+    for (cookie, subscriber) in [(&author, &gone), (&mate, &mates)] {
+        let answer = subscribe(cookie, FIREFOX, &subscriber.json());
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    let head = commit("b840");
+    webhook(
+        "pull_request",
+        &pull("opened", 840, "push/left", &head, Some("push-left")),
+    );
+    waits_for_a_look(840, "push/left", &head, 840, b"push after left");
+    let tag = tag_of(840);
+    messages(&gone, &tag, 1);
+    // Nothing wakes the room here: it settles it by itself.
+    let told = messages(&mates, &tag, 1)[0].clone();
+    assert_eq!(told["title"], "Look at “Change 840”", "{told:#}");
+}
+
 pub(crate) fn an_author_who_turned_a_kind_off_hands_it_to_nobody() {
     let author = person("push-silent");
     let mate = person("push-mate");

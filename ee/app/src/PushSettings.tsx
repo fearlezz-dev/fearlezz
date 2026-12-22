@@ -284,7 +284,7 @@ export function PushLooks() {
                 </span>
               </div>
             </Inner>
-            <p class="st-note">Open goes straight to the pull request. There is one push per pull request, and it goes away by itself once nothing there waits for you.</p>
+            <p class="st-note">Open goes straight to the pull request. There is one push per pull request, and it goes away by itself once nothing there waits for you. In Safari and on an iPhone it stays until you open it.</p>
           </div>
         </Card>
       </section>

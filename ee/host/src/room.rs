@@ -355,23 +355,25 @@ impl WorkRoom {
         };
         let owed = owed?;
         // Whom the work waits for now, once GitHub's word and full send's are in it.
-        if let Err(error) = self.notify(work).await {
-            worker::console_error!("people were not told what waits in work {work}: {error}");
-        }
+        let untold = match self.notify(work).await {
+            Ok(again) => again,
+            Err(error) => {
+                worker::console_error!("people were not told what waits in work {work}: {error}");
+                None
+            }
+        };
         // What full send carried out moves the review, or owes GitHub a merge: at once again.
         let owed = if acted {
             Some(crate::now() as f64)
         } else {
             owed
         };
-        Ok(match (due, owed) {
-            (Some(due), Some(owed)) => Some(due.min(owed)),
-            (due, owed) => due.or(owed),
-        })
+        Ok([due, owed, untold].into_iter().flatten().reduce(f64::min))
     }
 
-    /// Tells people that work `work` started or stopped waiting for them (`notify::tell`).
-    async fn notify(&self, work: &str) -> Result<()> {
+    /// Tells people that work `work` started or stopped waiting for them (`notify::tell`), and
+    /// when to again those no browser of whom took it.
+    async fn notify(&self, work: &str) -> Result<Option<f64>> {
         notify::tell(&self.env, &Config::from(&self.env)?, work).await
     }
 

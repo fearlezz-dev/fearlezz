@@ -132,9 +132,9 @@ impl Urgency {
 /// How long a push service keeps an ask for a browser that is away, in seconds: a day.
 pub(crate) const ASK_TTL: u32 = 24 * 3600;
 
-/// How long it keeps a close: an hour, after which a browser that was away reads the ask's
-/// state when it opens the page.
-pub(crate) const CLOSE_TTL: u32 = 3600;
+/// How long it keeps a close: as long as the ask, so a browser that was away long enough to still
+/// be shown one also hears that it was handled.
+pub(crate) const CLOSE_TTL: u32 = ASK_TTL;
 
 /// What a push service did with one push.
 #[derive(Debug, PartialEq, Eq)]
