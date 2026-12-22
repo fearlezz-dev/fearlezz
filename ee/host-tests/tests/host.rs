@@ -5039,6 +5039,7 @@ fn a_verdict_given_in_one_tab_shows_in_another() {
     browser.on(&first);
     // Each tab learns who is looking on its own, so the button shows here in its own time.
     browser.wait_for(r#"!!document.querySelector('button[data-say="looks_right"]')"#);
+    browser.wait_for_picture();
     browser.eval(r#"document.querySelector('button[data-say="looks_right"]').click()"#);
     // The stage here moves on to the next picture that waits, so the tile carries the verdict.
     browser.wait_for(r#"document.querySelector('[data-picture="screens/card/light.png"]').dataset.verdict === "looks_right""#);
@@ -5316,6 +5317,7 @@ fn pictures() {
         shoot(&mut admin, &format!("review-{scheme}-weakening"));
     }
     admin.eval("document.querySelector('button[data-show-change]').click()");
+    admin.wait_for_picture();
     admin.eval(r#"document.querySelector('button[data-say="looks_right"]').click()"#);
     admin.wait_for(&verdict_shows("looks_right"));
     for dark in [false, true] {

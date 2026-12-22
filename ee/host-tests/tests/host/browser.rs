@@ -288,6 +288,20 @@ impl Browser {
             .unwrap()
     }
 
+    /// Waits until the picture on the review's stage is drawn, as a person sees it before they
+    /// say it looks right: the page gives a press before that no verdict, and a tab behind
+    /// another draws nothing until it comes to the front.
+    pub(crate) fn wait_for_picture(&mut self) {
+        self.wait_for(
+            "(() => { const all = [...document.querySelectorAll('[data-stage] img, [data-stage] video')]; \
+             return all.length > 0 && all.every((e) => e.complete || e.readyState >= 2); })()",
+        );
+        self.eval(
+            "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => \
+             requestAnimationFrame(() => done(true)))))",
+        );
+    }
+
     /// Waits until `script` gives `true` in the page, for at most 20 seconds.
     pub fn wait_for(&mut self, script: &str) {
         let started = Instant::now();

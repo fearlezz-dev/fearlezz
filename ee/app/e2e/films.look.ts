@@ -7,7 +7,7 @@
 // A film is `<project>/work/<name>/<theme>.webm`, such as `desktop/work/live-run/light.webm`,
 // which the proof host groups by screen, viewport and theme, as it does stills.
 
-import { type Page, type TestInfo, test } from "@playwright/test";
+import { type Page, type Route, type TestInfo, test } from "@playwright/test";
 import type { Note, PictureVerdict, Snapshot } from "../src/proof";
 import { NOW, type Socket, type World, connecting, serve, settled } from "./host";
 import { loaded, noting, write } from "./marks";
@@ -53,11 +53,14 @@ async function playsThrough(page: Page) {
   await test.expect(clock).toHaveAttribute("aria-valuenow", (await clock.getAttribute("aria-valuemax"))!);
 }
 
+/** The run a request is about, as its address names it. */
+const asked = (route: Route) => snapshotOf("waits-for-you").runs.find((r) => new URL(route.request().url()).pathname.includes(`/runs/${r.id}/`))!;
+
 /** Answers verdicts and notes as the host does: taken, then streamed to the page. */
 async function answers(page: Page, socket: Socket, seq: { n: number }) {
   await page.route("**/api/v2/runs/*/verdicts", async (route) => {
     const ask = route.request().postDataJSON() as { check: string; picture: string };
-    const run = snapshotOf("waits-for-you").runs[0]!;
+    const run = asked(route);
     const key = run.checks.find((c) => c.id === ask.check)?.keys?.[ask.picture] ?? "";
     const verdict: PictureVerdict = { ...ask, key, by: "mara", at: NOW, run: run.id, head: run.head };
     await route.fulfill({ status: 201, json: { verdict } });
@@ -65,7 +68,7 @@ async function answers(page: Page, socket: Socket, seq: { n: number }) {
   });
   await page.route("**/api/v2/runs/*/notes", async (route) => {
     const ask = route.request().postDataJSON() as Omit<Note, "id" | "run" | "head" | "by" | "at" | "state">;
-    const run = snapshotOf("waits-for-you").runs[0]!;
+    const run = asked(route);
     const note: Note = { ...ask, id: `n${++seq.n}`, run: run.id, head: run.head, by: "mara", at: NOW, state: "open" };
     await route.fulfill({ status: 201, json: { note } });
     socket.send({ kind: "work", seq: ++seq.n, change: { kind: "note", note } });
