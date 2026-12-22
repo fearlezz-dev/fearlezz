@@ -13,6 +13,9 @@ use super::{COOKIE, HEAD, Reply, Request};
 
 /// How long the app may take to accept a connection.
 const CONNECT: Duration = Duration::from_secs(2);
+/// How long a browser may stop reading, as with a film it paused, before it is let go: it opens
+/// few connections at once, and the person's answer needs one.
+const STALLED: Duration = Duration::from_secs(300);
 /// How long the app may take to begin its answer: a dev server builds a page when it is asked.
 const ANSWER: Duration = Duration::from_secs(300);
 
@@ -162,7 +165,7 @@ impl Address {
         browser.write_all(&begin)?;
         // An event stream or a socket may be quiet for hours, and a film's reader stop for a while.
         app.set_read_timeout(None)?;
-        browser.set_write_timeout(None)?;
+        browser.set_write_timeout(Some(STALLED))?;
         // A browser that left ends the copy, which is no failure.
         drop(std::io::copy(&mut app, &mut browser));
         Ok(())

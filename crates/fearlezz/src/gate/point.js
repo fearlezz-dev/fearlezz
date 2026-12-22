@@ -299,9 +299,11 @@
     sending = words.readOnly = $("send").disabled = $("drop").disabled = true;
     // The words never wait for the picture, which a slow page takes a while to draw.
     const drawing = drawn(at, saw.still).catch(() => undefined);
-    let note;
+    let note, image;
     try {
       note = await send("POST", "notes", JSON.stringify({ question: on, words: words.value, region: at, page: saw.page }));
+      // Until it is drawn the app stays covered, so it still shows what was pointed at.
+      image = await drawing;
     } catch (error) {
       $("failed").textContent = why(error) ?? "Not sent: the agent's machine does not answer. Your words are kept here.";
       $("failed").hidden = false;
@@ -312,7 +314,6 @@
     pointing(false);
     $("said").textContent = "Sent to the agent. Point at more, or keep looking.";
     try {
-      const image = await drawing;
       if (!image) throw new Error("no picture");
       await send("PUT", `notes/${note.id}/picture`, image, "image/png");
     } catch {
