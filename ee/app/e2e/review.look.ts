@@ -109,6 +109,7 @@ test("a picture still loading gets no looks right, and says so", async ({ page }
   await page.reload();
   const here = (await page.locator(current).getAttribute("data-picture"))!;
   const picture = page.locator(`[data-picture="${here}"]`).first();
+  await expect(page.locator('[data-say="looks_right"]')).toBeVisible();
   await page.keyboard.press("y");
   await expect(page.locator("[data-early]")).toContainText("still loading");
   await expect(page.locator(current)).toHaveAttribute("data-picture", here);

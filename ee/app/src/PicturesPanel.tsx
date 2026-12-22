@@ -920,7 +920,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 onSaid={said}
                 shows={shows()}
                 onUndo={undo}
-                undoes={gaveElsewhere()?.list}
+                undoes={gaveElsewhere() && toUndo().list}
                 undoCount={toUndo().list.length}
                 onKeys={() => setKeysShown((v) => !v)}
                 elsewhere={fromVariants()}
