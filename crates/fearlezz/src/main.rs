@@ -1359,6 +1359,12 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
     for line in &stopped.lines {
         println!("{line}");
     }
+    let next = if stopped.here && matches!(v.next, Next::Ready) {
+        // The work is proven here, but a job that did not start can keep it from merging.
+        "all proof is in here, but not every CI job started: do what the fix says (above)".into()
+    } else {
+        v.next.to_string()
+    };
     if open > 0 {
         let notes = if open == 1 {
             "the open note".to_owned()
@@ -1366,16 +1372,10 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
             format!("the {open} open notes")
         };
         println!(
-            "next: fearlezz --notes shows {notes} a person left, with their pictures; then {}",
-            v.next
-        );
-    } else if stopped.here && matches!(v.next, Next::Ready) {
-        // The work is proven here, but CI is what lets it merge.
-        println!(
-            "next: all proof is in here, but CI has not proved it: do what its fix says (above)"
+            "next: fearlezz --notes shows {notes} a person left, with their pictures; then {next}"
         );
     } else {
-        println!("next: {}", v.next);
+        println!("next: {next}");
     }
 }
 

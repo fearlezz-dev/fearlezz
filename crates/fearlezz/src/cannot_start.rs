@@ -125,8 +125,9 @@ impl Job {
                 lead: "CI could not start",
                 why: why.clone(),
                 fix: format!(
-                    "run it again with gh run rerun {} --failed, and tell the developer when that \
-                     ends the same way; nothing in the change caused it",
+                    "once the run has ended, run it again with gh run rerun {} --failed (this \
+                     line can be a minute behind), and tell the developer when that ends the \
+                     same way; nothing in the change caused it",
                     self.run
                 ),
             }),

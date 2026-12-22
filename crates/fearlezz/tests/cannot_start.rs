@@ -8,6 +8,7 @@
 mod common;
 
 use common::Repo;
+use common::host::{FakeHost, HOST_TOKEN};
 use serde_json::{Value, json};
 
 const BILLING: &str = "The job was not started because recent account payments have failed or \
@@ -64,8 +65,13 @@ fn answer(head: &str, fork: bool, runs: &[Value]) -> Value {
 
 /// A branch with one change, proven when `proven`.
 fn repo(proven: bool) -> Repo {
+    repo_with("", proven)
+}
+
+/// The same with `config` besides its one check.
+fn repo_with(config: &str, proven: bool) -> Repo {
     let repo = Repo::new(
-        "[check.a]\nrun = \"true\"\nstage = \"working\"\n",
+        &format!("[check.a]\nrun = \"true\"\nstage = \"working\"\n\n{config}"),
         &[("src/a.txt", "1\n")],
     );
     repo.branch("feat/x");
@@ -81,6 +87,11 @@ fn repo(proven: bool) -> Repo {
 /// What `fearlezz` prints in `repo` at `now` when `gh api` does `api`. The fake answers only the
 /// question about this branch's newest check runs.
 fn shown(repo: &Repo, api: &str, now: &str) -> String {
+    shown_with(repo, api, now, &[])
+}
+
+/// The same with `env` besides.
+fn shown_with(repo: &Repo, api: &str, now: &str, env: &[(&str, &str)]) -> String {
     let path = repo.fake_gh("");
     repo.write(
         ".git/fake-bin/gh",
@@ -97,16 +108,22 @@ esac
 "#
         ),
     );
-    let out = repo.fz_env(&[], &[("PATH", &path), ("FEARLEZZ_NOW", now)]);
+    let mut vars = vec![("PATH", path.as_str()), ("FEARLEZZ_NOW", now)];
+    vars.extend_from_slice(env);
+    let out = repo.fz_env(&[], &vars);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(out.last_line().starts_with("next: "), "{}", out.stdout);
     out.stdout
 }
 
 fn shown_for(repo: &Repo, answer: &Value, now: &str) -> String {
+    shown(repo, &answers(repo, answer), now)
+}
+
+/// What the fake `gh api` runs to give `answer`.
+fn answers(repo: &Repo, answer: &Value) -> String {
     repo.write(".git/answer.json", &answer.to_string());
-    let cat = format!("cat '{}'", repo.path(".git/answer.json").display());
-    shown(repo, &cat, now)
+    format!("cat '{}'", repo.path(".git/answer.json").display())
 }
 
 /// What `fearlezz` prints on a branch whose open pull request has these jobs, at `now`.
@@ -254,9 +271,75 @@ fn proven_work_ci_did_not_start_for_is_not_called_ready() {
     let runs = [run(42, &[stopped(BILLING)])];
     let out = shown_for(&repo, &answer(&head, false, &runs), SOON);
     assert!(
-        out.contains("next: all proof is in here, but CI has not proved it"),
+        out.contains("next: all proof is in here, but not every CI job started"),
         "{out}"
     );
+}
+
+/// An open note comes first, and what follows it must not call the work ready either.
+#[test]
+fn an_open_note_does_not_bring_ready_back() {
+    let host = FakeHost::start();
+    host.state.lock().unwrap().feedback = Some(json!({
+        "work": { "repository": "acme/widget", "branch": "feat/x",
+                  "pull": { "number": 7, "title": "feat: a" } },
+        "url": format!("{}/acme/widget/pull/7", host.url),
+        "review": { "head": "abc1234def", "state": "needs_change", "weakened": [],
+                    "pictures": [], "notes": [] },
+        "notes": [{
+            "note": {
+                "id": "n1", "check": "screens", "picture": "card.png", "run": "r1",
+                "head": "abc1234def", "side": "after",
+                "region": { "x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5 },
+                "words": "Fix it", "by": "writer", "at": 10.0, "state": "open",
+            },
+            "kind": "still",
+        }],
+    }));
+    let repo = repo_with(&format!("[host]\nurl = \"{}\"\n", host.url), true);
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let config = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(config.path().join("fearlezz")).unwrap();
+    std::fs::write(
+        config.path().join("fearlezz/logins.json"),
+        json!({ &host.url: { "login": "writer", "token": HOST_TOKEN } }).to_string(),
+    )
+    .unwrap();
+    let api = answers(
+        &repo,
+        &answer(&head, false, &[run(42, &[stopped(BILLING)])]),
+    );
+    let folder = config.path().to_str().unwrap();
+    let out = shown_with(&repo, &api, SOON, &[("XDG_CONFIG_HOME", folder)]);
+    assert!(
+        out.contains("next: fearlezz --notes shows the open note"),
+        "{out}"
+    );
+    assert!(
+        out.contains("; then all proof is in here, but not every CI job started"),
+        "{out}"
+    );
+    assert!(!out.contains("ready to merge"), "{out}");
+}
+
+/// Jobs that wait since different moments wait for one reason, and two pull requests of one
+/// branch share their jobs.
+#[test]
+fn jobs_that_wait_are_said_on_one_line_each_once() {
+    let mut later = job("leg linux", "QUEUED", None, 0, &[]);
+    later["startedAt"] = json!("2026-12-22T07:10:00Z");
+    let jobs = [job("leg macos", "QUEUED", None, 0, &[]), later];
+    let mut two = answer(HEAD, false, &[run(42, &jobs)]);
+    let pulls = &mut two["data"]["repository"]["pullRequests"]["nodes"];
+    let mut other = pulls[0].clone();
+    other["number"] = json!(8);
+    pulls.as_array_mut().unwrap().push(other);
+    let out = shown_for(&repo(false), &two, "2026-12-22T08:00:00Z");
+    assert!(
+        out.contains("CI has not started leg macos, leg linux of pull request #7 at 0123456: "),
+        "{out}"
+    );
+    assert_eq!(out.matches("CI has not started").count(), 1, "{out}");
 }
 
 /// A newer commit, not pushed yet, is proven: what CI did with the older one does not hold it.
@@ -265,7 +348,7 @@ fn an_older_commit_ci_did_not_start_for_leaves_the_next_line_alone() {
     let runs = [run(42, &[stopped(BILLING)])];
     let out = shown_for(&repo(true), &answer(HEAD, false, &runs), SOON);
     assert!(out.contains("of pull request #7 at 0123456: "), "{out}");
-    assert!(!out.contains("CI has not proved it"), "{out}");
+    assert!(!out.contains("not every CI job started"), "{out}");
 }
 
 #[test]

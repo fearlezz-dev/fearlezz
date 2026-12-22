@@ -1,7 +1,8 @@
 //! The title of this change: the pull request's, since with a squash merge it is the commit.
 //! In CI it is the event file's; locally it is the title of the current branch's open pull
 //! request as `gh` tells it, so local runs and CI judge the same words. Red before green and
-//! the `commits` check both read it here, so they never disagree.
+//! the `commits` check both read it here, so they never disagree; [`crate::cannot_start`] reads
+//! only whether there is an open pull request to ask about.
 //!
 //! Asking `gh` takes most of a second over the network, and every `fearlezz` (each hook too)
 //! hashes the `commits` check's inputs, so an answer is kept a minute per branch in the user's
