@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, executable};
 
 /// Notes each deploy with its name in `$DEPLOYS` and prints the URL among other words, as a
 /// real deploy tool does.
@@ -277,12 +277,10 @@ fn a_secret_secretspec_echoes_leaves_the_url_the_preview_printed() {
     let bin = s.repo.path(".runs/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("secretspec");
-    std::fs::write(
+    executable(
         &fake,
         "#!/bin/sh\necho \"secretspec: $2 is $CLOUDFLARE_API_TOKEN\" >&2\nprintf %s \"$CLOUDFLARE_API_TOKEN\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let env = [("PATH", path.as_str()), ("CLOUDFLARE_API_TOKEN", TOKEN)];
     let out = s.fz_env(&["run", "--stage", "working"], &env);

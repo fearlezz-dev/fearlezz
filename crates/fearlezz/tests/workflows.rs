@@ -4,8 +4,13 @@
 // Clippy applies its test allowances (unwrap, expect, panic) only to cfg(test) code.
 #![cfg(test)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use common::executable;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -17,7 +22,7 @@ fn root() -> PathBuf {
 fn told(outcome: &str, open: &str, actor: &str) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let gh = dir.path().join("gh");
-    std::fs::write(
+    executable(
         &gh,
         r#"#!/usr/bin/env bash
 set -eu
@@ -29,9 +34,7 @@ fi
 if [[ "$*" == *"--assignee nobody"* ]]; then echo "no such user" >&2; exit 1; fi
 echo "$*" >> "$WRITES"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let writes = dir.path().join("writes");
     let path = format!(
         "{}:{}",
@@ -113,7 +116,7 @@ fn the_issue_closes_when_it_works_again() {
 fn auto_merge(mode: &str, body: Option<&str>, merging: bool) -> (String, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let gh = dir.path().join("gh");
-    std::fs::write(
+    executable(
         &gh,
         r#"#!/usr/bin/env bash
 set -eu
@@ -127,9 +130,7 @@ if [ "$1 $2" = "pr list" ]; then
 fi
 echo "$*" >> "$WRITES"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let pulls: Vec<_> = body
         .iter()
         .map(|body| {
@@ -208,11 +209,6 @@ fn a_release_is_held_until_its_pull_request_is_up_to_date() {
     for (body, merging) in [(Some(FIX), false), (None, false)] {
         assert_eq!(auto_merge("off", body, merging).1, Vec::<String>::new());
     }
-}
-
-fn executable(path: &Path, script: &str) {
-    std::fs::write(path, script).unwrap();
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 }
 
 fn path_with(dir: &Path) -> String {
@@ -433,4 +429,31 @@ echo "$target" > "target/$target/release/fearlezz"
             .unwrap();
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), target);
     }
+}
+
+/// Every test file writes programs with `common::executable` while its other tests start
+/// programs of their own, which must not make one "Text file busy".
+#[test]
+fn a_program_a_test_wrote_runs_while_other_tests_start_programs() {
+    let dir = tempfile::tempdir().unwrap();
+    let done = AtomicBool::new(false);
+    let failed: Vec<_> = std::thread::scope(|scope| {
+        for _ in 0..48 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    Command::new("true").current_dir("/").output().unwrap();
+                }
+            });
+        }
+        let failed = (0..60)
+            .filter_map(|n| {
+                let program = dir.path().join(n.to_string());
+                executable(&program, "#!/bin/sh\n");
+                Command::new(program).output().err()
+            })
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        failed
+    });
+    assert!(failed.is_empty(), "{failed:?}");
 }
