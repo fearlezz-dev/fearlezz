@@ -111,6 +111,7 @@ where
         timeline: Vec::new(),
         tint: None,
         parts: Vec::new(),
+        change: None,
     };
     let clock = Clock::of(before, after);
     out.marks_changed = clock.is_none();
@@ -177,10 +178,14 @@ where
     } else {
         Verdict::Same
     };
-    // A changed still is keyed for grouping by the change it shows.
-    if still && out.verdict == Verdict::Changed {
+    // A changed still says what its change is, for grouping, unless its marks changed, which no
+    // pixel shows. Its boxes are in its own pixels, so only one compared at its own size does.
+    let own_size = before.seen() == (before.w, before.h) && after.seen() == (after.w, after.h);
+    if still && out.verdict == Verdict::Changed && own_size {
         let (before, after) = (windows.0.image(0)?, windows.1.image(0)?);
-        (out.tint, out.parts) = crate::parts::parts(before, after);
+        let boxes: Vec<Box4> = out.pairs.iter().flat_map(|p| p.boxes.clone()).collect();
+        (out.tint, out.parts) = crate::parts::parts(before, after, &boxes);
+        out.change = (!out.marks_changed).then(|| crate::parts::change(before, after));
     }
     Ok(out)
 }

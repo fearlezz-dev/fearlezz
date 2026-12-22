@@ -9,8 +9,8 @@ fn key(hex: &str) -> Key {
     hex.parse().unwrap()
 }
 
-/// A changed still of 1280 by 800 whose change has these `parts` keys and this `tint`.
-fn still(tint: Option<&str>, parts: &[&str]) -> Comparison {
+/// A changed still of 1280 by 800 whose whole change is `change`, with one part keyed `c0000c`.
+fn still(change: Option<&str>) -> Comparison {
     Comparison {
         verdict: Verdict::Changed,
         still: true,
@@ -27,15 +27,12 @@ fn still(tint: Option<&str>, parts: &[&str]) -> Comparison {
         pairs: Vec::new(),
         marks_changed: false,
         timeline: Vec::new(),
-        tint: tint.map(key),
-        parts: parts
-            .iter()
-            .enumerate()
-            .map(|(i, k)| Part {
-                area: [0, 100 * i as u32, 50, 100 * i as u32 + 20],
-                key: key(k),
-            })
-            .collect(),
+        tint: Some(key("fffeef")),
+        parts: vec![Part {
+            area: [0, 0, 50, 20],
+            key: key("c0000c"),
+        }],
+        change: change.map(str::to_owned),
     }
 }
 
@@ -43,52 +40,30 @@ fn grouped(all: &[Comparison]) -> Vec<Vec<usize>> {
     same_change(&all.iter().map(Some).collect::<Vec<_>>())
 }
 
+/// Stills are one group by their whole change alone: the tint and the keys, the same for all of
+/// these, are only the most common colours, which other words in the same colours share.
 #[test]
-fn stills_with_exactly_the_same_keys_are_one_group() {
+fn stills_with_exactly_the_same_change_are_one_group() {
     let all = [
-        still(None, &["c0000c"]),
-        still(None, &["0000a0"]),
-        still(None, &["c0000c"]),
-        still(None, &["0000a0", "0000a0"]),
+        still(Some("aa")),
+        still(Some("bb")),
+        still(Some("aa")),
+        still(Some("cc")),
+        still(Some("bb")),
     ];
-    assert_eq!(grouped(&all), [vec![0, 2], vec![1, 3]]);
+    assert_eq!(grouped(&all), [vec![0, 2], vec![1, 4]]);
 }
 
-/// A still with one more change than the others shows something they do not: it stays apart,
-/// since a wrong merge would hide that change, where a missed one only costs time.
+/// A comparison that does not say its whole change (a film, a still of another size, one from
+/// an older CLI, or none at all) never joins a group.
 #[test]
-fn a_still_with_an_extra_change_stays_apart() {
-    let all = [
-        still(None, &["c0000c"]),
-        still(None, &["c0000c", "0000a0"]),
-        still(None, &["c0000c"]),
-    ];
-    assert_eq!(grouped(&all), [vec![0, 2]]);
-}
-
-#[test]
-fn the_tint_is_part_of_the_keys() {
-    let all = [
-        still(Some("fffeef"), &["c0000c"]),
-        still(None, &["c0000c"]),
-        still(Some("fffeef"), &["c0000c"]),
-        still(Some("000111"), &["c0000c"]),
-        still(Some("fffeef"), &[]),
-        still(None, &["fffeef"]),
-    ];
-    assert_eq!(grouped(&all), [vec![0, 2]]);
-}
-
-/// A comparison that says nothing of its change (a film, a still of another size, one from a
-/// CLI that did not key it, or none at all) never joins a group.
-#[test]
-fn a_still_without_keys_never_joins() {
-    let mut film = still(None, &["c0000c"]);
+fn a_still_that_does_not_say_its_change_never_joins() {
+    let mut film = still(Some("aa"));
     film.still = false;
-    let mut same = still(None, &["c0000c"]);
+    let mut same = still(Some("aa"));
     same.verdict = Verdict::Same;
-    let bare = still(None, &[]);
-    let all = [film.clone(), film, same.clone(), same, bare.clone(), bare];
+    let older = still(None);
+    let all = [film.clone(), film, same.clone(), same, older.clone(), older];
     assert_eq!(grouped(&all), Vec::<Vec<usize>>::new());
     assert_eq!(same_change(&[None, None]), Vec::<Vec<usize>>::new());
 }
@@ -113,11 +88,14 @@ fn a_comparison_without_keys_reads_and_writes_without_them() {
         "total_before":0.04,"total_after":0.04,"max_shift":0.0,"max_shift_at":null,
         "states_before":1,"states_after":1,"moments":[],"pairs":[]}"#;
     let c: Comparison = serde_json::from_str(old).unwrap();
-    assert!(c.tint.is_none() && c.parts.is_empty());
+    assert!(c.tint.is_none() && c.parts.is_empty() && c.change.is_none());
     let text = serde_json::to_string(&c).unwrap();
-    assert!(!text.contains("tint") && !text.contains("parts"), "{text}");
-    let keyed = serde_json::to_value(still(Some("fffeef"), &["c0000c"])).unwrap();
+    for field in ["tint", "parts", "\"change\""] {
+        assert!(!text.contains(field), "{text}");
+    }
+    let keyed = serde_json::to_value(still(Some("aa"))).unwrap();
     assert_eq!(keyed["tint"], "fffeef");
+    assert_eq!(keyed["change"], "aa");
     assert_eq!(
         keyed["parts"],
         serde_json::json!([{"box": [0, 0, 50, 20], "key": "c0000c"}])
