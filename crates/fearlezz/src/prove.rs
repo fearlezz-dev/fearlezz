@@ -818,6 +818,9 @@ fn red_before_green(
         compared.push(check.id.as_str());
     }
     if compared.is_empty() {
+        if whole && proof.leg.is_none() {
+            crate::untested::note(&ctx.config, wt, proof)?;
+        }
         return Ok(());
     }
     // Said once, before the first check's verdict, so a fix shows what made it one.

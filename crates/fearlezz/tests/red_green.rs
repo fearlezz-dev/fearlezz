@@ -461,6 +461,196 @@ fn a_change_a_test_shows_leaves_nothing_unshown() {
     }
 }
 
+/// A project with a shell test, a Rust file with its tests inside, a text its app renders and
+/// a generated file, on a branch with nothing changed yet.
+fn project() -> Repo {
+    let checks = format!(
+        "no_proof = [\"docs/**\"]\n{}\n[check.render]\nrun = \"sh src/app.sh > \\\"$FEARLEZZ_OUT/app.txt\\\"\"\n\
+         stage = \"working\"\ntexts = \"app.txt\"\n\n[check.gen]\nrun = \"cp src/kinds gen/kinds.sh\"\n\
+         stage = \"working\"\ngenerates = [\"gen/**\"]\n",
+        CHECKS.replace("inputs = [\"src/**\", \"tests/**\"]\n", "")
+    );
+    let repo = Repo::new(
+        &checks,
+        &[
+            (".gitignore", ".runs/\n"),
+            ("src/app.sh", "echo one\n"),
+            ("src/quiet.sh", "# Says nothing.\ntrue\ntrue\n"),
+            ("src/kinds", "true\n"),
+            ("gen/kinds.sh", "true\n"),
+            ("src/lib.rs", LIB),
+            ("src/tool.py", "print(1)\n"),
+            ("docs/help.sh", "true\n"),
+            ("deploy.yaml", "a: 1\n"),
+            ("tests/old.sh", "test -e src/app.sh\n"),
+        ],
+    );
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("change");
+    repo
+}
+
+const LIB: &str = "pub fn one() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {}\n}\n";
+
+#[test]
+fn a_fix_or_feature_without_a_test_is_told_and_passes() {
+    for (message, path, code, what) in [
+        (
+            "fix: more",
+            "src/more.sh",
+            "true\n",
+            "no test shows the fix",
+        ),
+        (
+            "feat: a second value",
+            "src/quiet.sh",
+            "true\ntrue\nsleep 0\n",
+            "no test shows the new behavior",
+        ),
+        // Its tests inside are not what changed.
+        (
+            "fix: it is two",
+            "src/lib.rs",
+            &LIB.replace("    1\n", "    2\n"),
+            "no test shows the fix",
+        ),
+    ] {
+        let repo = project();
+        repo.write(path, code);
+        repo.commit(message);
+        let (out, text) = ci(&repo);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(text.contains("**Proven**"), "{text}");
+        for said in [&out.stdout, &text] {
+            assert!(said.contains(NOT_SHOWN), "{message}: {said}");
+            assert!(said.contains(what), "{message}: {said}");
+            assert!(said.contains("the change touches no test"), "{said}");
+            assert!(said.contains(&format!("changes `{path}`")), "{said}");
+        }
+    }
+}
+
+#[test]
+fn a_change_that_needs_no_test_is_not_told_to_add_one() {
+    let inside = LIB
+        .replace("    1\n", "    2\n")
+        .replace("fn one() {}", "fn one() { assert_eq!(super::one(), 2); }");
+    for (why, message, path, code) in [
+        (
+            "a test inside its Rust file",
+            "fix: a",
+            "src/lib.rs",
+            inside.as_str(),
+        ),
+        ("docs only", "fix: a", "docs/help.sh", "false\n"),
+        (
+            "the text it renders shows it",
+            "feat: a",
+            "src/app.sh",
+            "echo two\n",
+        ),
+        (
+            "comments only",
+            "fix: a",
+            "src/quiet.sh",
+            "# Says nothing at all.\ntrue\ntrue\n",
+        ),
+        (
+            "only takes lines away",
+            "fix: a",
+            "src/quiet.sh",
+            "# Says nothing.\ntrue\n",
+        ),
+        ("config", "fix: a", "deploy.yaml", "a: 2\n"),
+        (
+            "no test in its language",
+            "fix: a",
+            "src/tool.py",
+            "print(2)\n",
+        ),
+        (
+            "no fix or feature",
+            "refactor: a",
+            "src/quiet.sh",
+            "true\n:\n",
+        ),
+        (
+            "a new test",
+            "feat: a",
+            "tests/new.sh",
+            "test -e src/app.sh.new\n",
+        ),
+    ] {
+        let repo = project();
+        repo.write(path, code);
+        if path == "tests/new.sh" {
+            repo.write("src/app.sh.new", "\n");
+            repo.write("src/more.sh", "true\n");
+        }
+        repo.commit(message);
+        let (out, text) = ci(&repo);
+        assert!(out.ok, "{why}: {}\n{}", out.stdout, out.stderr);
+        assert!(!text.contains(NOT_SHOWN), "{why}: {text}");
+        assert!(!out.stdout.contains(NOT_SHOWN), "{why}: {}", out.stdout);
+    }
+    let generated = project();
+    generated.write("src/kinds", "true\n:\n");
+    generated.write("gen/kinds.sh", "true\n:\n");
+    generated.commit("feat: a");
+    let (out, text) = ci(&generated);
+    assert!(out.ok, "{}", out.stdout);
+    assert!(!text.contains(NOT_SHOWN), "generated: {text}");
+    // Tests no check names in its test_files.
+    for test in [
+        "e2e/menu.look.ts",
+        "web/menu.spec.ts",
+        "integration_test/app_test.dart",
+    ] {
+        let named = project();
+        named.write("src/more.sh", "true\n");
+        named.write(test, "x\n");
+        named.commit("feat: a");
+        let (out, text) = ci(&named);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(!text.contains(NOT_SHOWN), "{test}: {text}");
+    }
+    // The only tests are of another folder.
+    let elsewhere = Repo::new(
+        &CHECKS
+            .replace("inputs = [\"src/**\", \"tests/**\"]", "dir = \"sub\"")
+            .replace("tests/**", "**/tests/**"),
+        &[(".gitignore", ".runs/\n"), ("sub/tests/old.sh", "true\n")],
+    );
+    std::fs::create_dir_all(elsewhere.path(".runs")).unwrap();
+    elsewhere.branch("change");
+    elsewhere.write("tool.sh", "true\n");
+    elsewhere.commit("feat: a");
+    let (out, text) = ci(&elsewhere);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(!text.contains(NOT_SHOWN), "elsewhere: {text}");
+}
+
+#[test]
+fn a_missing_test_is_not_told_while_a_check_fails_or_is_left_out() {
+    let failing = project();
+    failing.write("src/more.sh", "true\n");
+    failing.write("gen/kinds.sh", "stale\n");
+    failing.commit("fix: a");
+    let (out, text) = ci(&failing);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(!text.contains(NOT_SHOWN), "{text}");
+    let one = project();
+    one.write("src/more.sh", "true\n");
+    one.commit("fix: a");
+    let mut only = FINAL.to_vec();
+    only.push("tests");
+    let out = one.fz(&only);
+    assert!(!out.stdout.contains(NOT_SHOWN), "{}", out.stdout);
+    let whole = one.fz(FINAL);
+    assert!(whole.ok, "{}", whole.stdout);
+    assert!(whole.stdout.contains(NOT_SHOWN), "{}", whole.stdout);
+}
+
 #[test]
 fn a_fix_its_tests_block_is_said_once() {
     let repo = repo();

@@ -59,6 +59,10 @@ pub struct Proof {
     /// leg, or checks named by hand), which cannot tell whether a test shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<Claim>,
+    /// The code a fix or a feature touches when it touches no test at all, only where a test
+    /// would be expected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untested: Vec<String>,
     /// The CI run's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_url: Option<String>,
@@ -347,6 +351,7 @@ impl Proof {
             head,
             base,
             claim: None,
+            untested: Vec::new(),
             run_url: None,
             leg: None,
             checks: Vec::new(),

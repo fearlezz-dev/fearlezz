@@ -464,6 +464,26 @@ fn only_the_gate_says_what_a_split_proof_does_not_show() {
 }
 
 #[test]
+fn only_the_gate_says_a_split_change_has_no_test() {
+    let repo = fix_branch("");
+    repo.git(&["rm", "-q", "tests/new.sh"]);
+    repo.write("src/more.sh", "true\n");
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "--amend", "-m", "fix: the value is two"]);
+    for id in ["linux", "mac"] {
+        let out = run_leg(&repo, id, &[], &[]);
+        assert_ok(&out);
+        assert!(!out.stdout.contains("no test shows"), "{}", out.stdout);
+        let leg = std::fs::read_to_string(repo.path(&format!("legs/{id}/proof.json"))).unwrap();
+        assert!(!leg.contains("untested"), "{leg}");
+    }
+    let (out, text, proof) = gate(&repo, &[], &[]);
+    assert_ok(&out);
+    assert_eq!(proof["untested"][0], "src/more.sh", "{proof}");
+    assert_eq!(text.matches("no test shows the fix").count(), 1, "{text}");
+}
+
+#[test]
 fn the_gate_holds_a_fix_whose_tests_pass_on_the_base_on_every_leg() {
     let repo = fix_branch("test -e src/value\n");
     for id in ["linux", "mac"] {
