@@ -209,9 +209,9 @@ palette jump to (a sixth, admin, comes later).
   typical (median), longest and newest time, a pass reused from an earlier run not counted, and
   each test that passed only when run again, with how often and when last. It names each check
   that passed in one run and failed in another on the same inputs and platform (`flips`: on how
-  many inputs, when last, and the work's page where it last failed); a reused pass, and a
-  failure before the check could say anything (`no_answer`, such as without its secret), are no
-  answer. It also carries every
+  many inputs, and when and on which work's page it last failed). A reused pass, a scheduled
+  check, and a failure before the check could say anything (`no_answer`, such as without its
+  secret) do not count; a proof of 0.10.0 or older does not say the last two. It also carries every
   run (`history`: when, how long, its branch and work page, passed or the checks that failed, how
   many it reused), each check's `trail` (passed, failed, reused or absent in each run, newest
   first), the tests that failed most (`failing`), how many checks reuse spared and the seconds

@@ -1,8 +1,7 @@
 //! How a repository's proof holds up over its recent CI runs: each run and what came of it,
 //! each check's failures and time, the checks that passed and failed on the same inputs, the
-//! tests that failed or passed only when run again, the
-//! time reused passes saved, and how a run spends its time over its CI jobs. The host reads the
-//! runs; this only counts.
+//! tests that failed or passed only when run again, the time reused passes saved, and how a run
+//! spends its time over its CI jobs. The host reads the runs; this only counts.
 
 use std::collections::BTreeMap;
 
@@ -190,7 +189,8 @@ impl Mark {
 }
 
 /// A check that passed in one run and failed in another though it read the same inputs on the
-/// same platform: it is flaky, or reads something nobody declared.
+/// same platform: it is flaky, or reads something nobody declared. A scheduled check is left out,
+/// since the real infrastructure it relies on changes by itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Flip {
@@ -198,9 +198,9 @@ pub struct Flip {
     pub check: String,
     /// On how many different inputs it gave both answers.
     pub times: u32,
-    /// When it last ran on any of those, in seconds since the epoch.
+    /// When it last failed on any of those, in seconds since the epoch.
     pub last: f64,
-    /// The path of the work's page where it last failed on any of those.
+    /// The path of the work's page where it did.
     pub path: String,
 }
 
@@ -210,10 +210,9 @@ struct Answers<'a> {
     passed: bool,
     /// The newest run it failed in.
     failed: Option<&'a Counted>,
-    last: f64,
 }
 
-/// The checks that flip in `runs`, newest first.
+/// The checks that flip in `runs`, given newest first.
 fn flips(runs: &[&Counted]) -> Vec<Flip> {
     let mut answers: BTreeMap<(String, &str), Answers<'_>> = BTreeMap::new();
     for run in runs {
@@ -221,11 +220,14 @@ fn flips(runs: &[&Counted]) -> Vec<Flip> {
             let Some(key) = check.key.as_deref() else {
                 continue;
             };
-            if check.reused.is_some() || check.no_answer || check.outcome == Ran::NotRun {
+            if check.reused.is_some()
+                || check.scheduled
+                || check.no_answer
+                || check.outcome == Ran::NotRun
+            {
                 continue;
             }
             let answer = answers.entry((check.name(), key)).or_default();
-            answer.last = answer.last.max(run.at);
             if check.outcome == Ran::Passed {
                 answer.passed = true;
             } else {
@@ -233,32 +235,28 @@ fn flips(runs: &[&Counted]) -> Vec<Flip> {
             }
         }
     }
-    let mut both: Vec<(String, f64, &Counted)> = answers
+    let mut both: Vec<(String, &Counted)> = answers
         .into_iter()
         .filter(|(_, a)| a.passed)
-        .filter_map(|((check, _), a)| Some((check, a.last, a.failed?)))
+        .filter_map(|((check, _), a)| Some((check, a.failed?)))
         .collect();
-    // The newest failure of each check first, whose page is the one to open.
-    both.sort_by(|a, b| b.2.at.total_cmp(&a.2.at));
+    // Each check's newest failure first: the one to open.
+    both.sort_by(|(_, a), (_, b)| b.at.total_cmp(&a.at));
     let mut flips: Vec<Flip> = Vec::new();
-    for (check, last, failed) in both {
+    for (check, failed) in both {
         if let Some(flip) = flips.iter_mut().find(|f| f.check == check) {
             flip.times += 1;
-            flip.last = flip.last.max(last);
         } else {
             flips.push(Flip {
                 check,
                 times: 1,
-                last,
+                last: failed.at,
                 path: failed.path.clone(),
             });
         }
     }
-    flips.sort_by(|a, b| {
-        b.times
-            .cmp(&a.times)
-            .then_with(|| b.last.total_cmp(&a.last))
-    });
+    // Stable, so the newest stays first among equals.
+    flips.sort_by_key(|f| std::cmp::Reverse(f.times));
     flips
 }
 

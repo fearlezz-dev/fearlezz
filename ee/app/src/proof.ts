@@ -236,11 +236,11 @@ check: string,
  */
 times: number, 
 /**
- * When it last ran on any of those, in seconds since the epoch.
+ * When it last failed on any of those, in seconds since the epoch.
  */
 last: number, 
 /**
- * The path of the work's page where it last failed on any of those.
+ * The path of the work's page where it did.
  */
 path: string, };
 
@@ -1510,6 +1510,10 @@ unstable?: boolean,
  * It failed before it could say anything about its inputs, such as without its secret.
  */
 no_answer?: boolean, 
+/**
+ * It runs on a schedule and not for each change, as it relies on real infrastructure.
+ */
+scheduled?: boolean, 
 /**
  * What red before green showed.
  */

@@ -1,6 +1,6 @@
 // A repository's page, in the shell: its name and where its default branch stands, then its
 // sections stacked, each in the form that answers it best. 1 open work, live from the listing;
-// 2 how a run spends its time, one lane per CI job; 3 health with the flaky tests; 4 each check
+// 2 how a run spends its time, one lane per CI job; 3 health with what is flaky; 4 each check
 // with its time trend; 5 releases; 6 admin, what the automation could not settle by itself
 // (`Admin.tsx`). Keys 1 to 6 jump to a section, in the page's one scrolling region; the palette
 // offers the same jumps. Health, time and checks read the host's stored health of the
@@ -557,12 +557,12 @@ function HealthBlock(props: { health: Health; now: number }) {
           <ol class="rp-rows" aria-label="Flaky checks and tests">
             <For each={props.health.flips}>
               {(f) => (
-                <li class="rp-row rp-flaky" data-flip={f.check} title={`passed and failed on the same inputs, last ${ago(props.now - f.last)}`}>
+                <li class="rp-row rp-flaky" data-flip={f.check} title={`it passed and failed on exactly the same files, last failed ${ago(props.now - f.last)}`}>
                   <a class="rp-name" href={f.path}>
                     <b>{f.check}</b>
                   </a>
                   <span class="rp-mono rp-detail">
-                    {f.times} {f.times === 1 ? "time" : "times"}
+                    on {f.times} {f.times === 1 ? "version" : "versions"}
                   </span>
                   <span class="rp-end">
                     <Mark level="strong" seed={f.check}>

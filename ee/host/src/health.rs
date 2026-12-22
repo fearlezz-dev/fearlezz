@@ -1,9 +1,10 @@
 //! A repository's proof health, at `GET /api/v2/health/<owner>/<repo>`: each run with its
-//! work's page, each check's failures and time, the tests that failed or passed only when run
-//! again, the time reused passes saved and how a run spends its time over its CI jobs, over its
-//! newest CI runs that ended with their proof, any branch. A gate run, which combines a split
-//! proof's legs, repeats their checks, so it only counts in how a run spends its time, for the
-//! attempts of those runs. Who may read the repository may read it.
+//! work's page, each check's failures and time, the checks that passed and failed on the same
+//! inputs, the tests that failed or passed only when run again, the time reused passes saved and
+//! how a run spends its time over its CI jobs, over its newest CI runs that ended with their
+//! proof, any branch. A gate run, which combines a split proof's legs, repeats their checks, so it
+//! only counts in how a run spends its time, for the attempts of those runs. Who may read the
+//! repository may read it.
 //!
 //! The landing page, at `GET /api/v2/landing`, shows the host's own repository the same way
 //! (`SHOWCASE_REPOSITORY`), with where its showcase pictures load from; its health only when

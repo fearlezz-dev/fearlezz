@@ -44,6 +44,7 @@ pub(crate) fn ran(
         not_run: None,
         unstable: false,
         no_answer: result.outcome == Outcome::Failed && result.proves_nothing(),
+        scheduled: check.schedule,
         red: None,
         log: Some(result.log.clone()),
     }
@@ -119,6 +120,7 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         not_run,
         unstable: false,
         no_answer: false,
+        scheduled: check.schedule,
         red: None,
         log: None,
     }

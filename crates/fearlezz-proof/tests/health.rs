@@ -200,10 +200,10 @@ fn a_check_that_passed_and_failed_on_the_same_inputs_flips() {
         vec![Flip {
             check: "tests".into(),
             times: 2,
-            last: 400.0,
+            last: 300.0,
             path: "/owner/repo/work/feat%2Fx".into(),
         }],
-        "lint failed on other inputs than it passed on; the path is where tests last failed"
+        "lint failed on other inputs than it passed on; last and path say where tests last failed"
     );
 }
 
@@ -238,6 +238,18 @@ fn only_two_answers_about_the_same_inputs_are_a_flip() {
     let runs = [
         counted(2.0, vec![unasked]),
         counted(1.0, vec![ran(Ran::Passed)]),
+    ];
+    assert_eq!(Health::of(&runs).flips, []);
+
+    // A scheduled check asks real servers too, which change with nothing here changed.
+    let nightly = |outcome: Ran| {
+        let mut check = ran(outcome);
+        check.scheduled = true;
+        check
+    };
+    let runs = [
+        counted(2.0, vec![nightly(Ran::Failed)]),
+        counted(1.0, vec![nightly(Ran::Passed)]),
     ];
     assert_eq!(Health::of(&runs).flips, []);
 }

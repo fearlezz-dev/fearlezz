@@ -171,7 +171,7 @@ export function GhostPage() {
     });
     strokes.push(frame(r, name + 8, at + 56, track, 5));
     y = at + 66 + GAP;
-    // 3 health and the flaky tests, side by side.
+    // 3 health and what is flaky, side by side.
     const left = w > 520 ? (w - GAP) * 0.56 : w;
     at = section(0, y, left, 70);
     for (let i = 0; i < 3; i++) strokes.push(frame(r, 8 + i * 48, at + 6, 38, 16));
