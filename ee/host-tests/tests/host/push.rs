@@ -708,6 +708,50 @@ pub(crate) fn a_work_that_waits_tells_its_author_once_until_it_is_handled() {
     );
 }
 
+pub(crate) fn an_author_who_turned_a_kind_off_hands_it_to_nobody() {
+    let author = person("push-silent");
+    let mate = person("push-mate");
+    let browser = Subscriber::at("/push/silent");
+    let mates = Subscriber::at("/push/silent-mate");
+    for (cookie, subscriber) in [(&author, &browser), (&mate, &mates)] {
+        let answer = subscribe(cookie, FIREFOX, &subscriber.json());
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    let quiet = say(
+        &author,
+        "/api/v2/push/preferences",
+        &json!({"off": ["look"]}),
+    );
+    assert_eq!(quiet.status, 200, "{}", quiet.text());
+    let head = commit("b820");
+    webhook(
+        "pull_request",
+        &pull("opened", 820, "push/silent", &head, Some("push-silent")),
+    );
+    let run = waits_for_a_look(820, "push/silent", &head, 820, b"push after silent");
+    let tag = tag_of(820);
+    // Once the room kept that a look waits, it settled whom to tell of it on that same alarm.
+    room_wakes(820);
+    let given = super::say(
+        &run,
+        "verdicts",
+        Some(&author),
+        &[],
+        &looks_right("card/light.png"),
+    );
+    assert_eq!(given.status, 201, "{}", given.text());
+    let first = messages(&browser, &tag, 1)[0].clone();
+    assert_eq!(
+        first["title"], "Merge “Change 820”?",
+        "the first they hear of it is what they left on: {first:#}"
+    );
+    assert_eq!(first["alert"], true, "nothing was shown before: {first:#}");
+    assert!(
+        messages(&mates, &tag, 0).is_empty(),
+        "the author can act, so nobody else is told of the look they turned off"
+    );
+}
+
 pub(crate) fn a_work_nobody_can_be_told_as_author_tells_everyone_who_may_act() {
     let people = ["push-mate", "push-admin", "push-reader"].map(|login| {
         let cookie = person(login);

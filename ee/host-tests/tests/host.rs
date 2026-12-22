@@ -1068,6 +1068,10 @@ fn main() {
             push::a_work_nobody_can_be_told_as_author_tells_everyone_who_may_act,
         ),
         (
+            "an_author_who_turned_a_kind_off_hands_it_to_nobody",
+            push::an_author_who_turned_a_kind_off_hands_it_to_nobody,
+        ),
+        (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",
             conflicts::a_conflicting_pull_request_says_so_once_its_ci_never_came,
         ),

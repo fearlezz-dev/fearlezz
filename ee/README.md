@@ -815,8 +815,9 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
-  Each ask goes to the pull request's author when they may do it and have notifications of its
-  kind on, else to everyone who may and has. Who may is what GitHub lists of the repository's
+  Each ask goes to the pull request's author when they may do it and have notifications on in a
+  browser, else to everyone who may and has. An author who turned its kind off hands it to nobody:
+  they can act, and the overview still shows it. Who may is what GitHub lists of the repository's
   collaborators to the app, matched by user id, kept five minutes.
 - **One per work.** A person has one notification per work, tagged `work-<id>` (its `Topic` too,
   so a later one replaces one not yet delivered), however many pictures wait or pushes follow:

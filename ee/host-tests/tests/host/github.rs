@@ -407,10 +407,16 @@ impl FakeGitHub {
                             readers: set(&[
                                 "push-reader",
                                 "push-author",
+                                "push-silent",
                                 "push-mate",
                                 "push-admin",
                             ]),
-                            writers: set(&["push-author", "push-mate", "push-admin"]),
+                            writers: set(&[
+                                "push-author",
+                                "push-silent",
+                                "push-mate",
+                                "push-admin",
+                            ]),
                             admins: set(&["push-admin"]),
                         },
                     ),

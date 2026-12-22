@@ -7,7 +7,8 @@
 //! is told twice.
 //!
 //! - **Whom.** Each ask goes to the pull request's author when they may do what it asks and
-//!   turned its notifications on, else to everyone who may and did. Who may is GitHub's word, asked
+//!   have a browser to tell, else to everyone who may and has. An author who turned the kind off
+//!   hands it to nobody: they can act, and see it on the overview. Who may is GitHub's word, asked
 //!   as the app and matched by user id, so a login that changed hands tells nobody.
 //! - **Once.** A person has one notification per work, however many pictures wait or pushes
 //!   follow. It goes once nothing of the work waits for them any more; when the work waits
@@ -129,19 +130,21 @@ async fn send<'a>(
 }
 
 /// What each of `people` is asked first: the first of `asks`, in the order pages show them,
-/// that they may do and left on, and that is not its author's to do instead.
+/// that they may do and left on, and that is not its author's to do instead, whether or not the
+/// author left it on.
 fn wanted(asks: &[Ask], author: Option<&str>, people: &[Reachable]) -> BTreeMap<u64, AskKind> {
     let mut wanted: BTreeMap<u64, AskKind> = BTreeMap::new();
     for ask in asks {
         let may: Vec<&Reachable> = people
             .iter()
-            .filter(|p| p.role >= ask.kind.needs() && !p.quiet.contains(&ask.kind))
+            .filter(|p| p.role >= ask.kind.needs())
             .collect();
         let theirs = may
             .iter()
             .copied()
             .find(|p| author.is_some_and(|a| a.eq_ignore_ascii_case(&p.login)));
-        for person in theirs.map_or(may, |author| vec![author]) {
+        let whom = theirs.map_or(may, |author| vec![author]);
+        for person in whom.iter().filter(|p| !p.quiet.contains(&ask.kind)) {
             wanted
                 .entry(person.id)
                 .and_modify(|kind| *kind = (*kind).min(ask.kind))
