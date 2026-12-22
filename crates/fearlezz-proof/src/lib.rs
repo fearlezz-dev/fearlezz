@@ -7,6 +7,7 @@
 //! about the proof, red before green, and every picture. What blocks and what to read are
 //! derived, never stored.
 
+pub mod asked;
 pub mod events;
 pub mod findings;
 pub mod floor;
