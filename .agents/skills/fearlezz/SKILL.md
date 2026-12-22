@@ -344,7 +344,7 @@ needs = ["preview"]
 
 ## Releases
 
-`[release.<place>]` names a place a release goes to. Its `dry` run becomes the check `release/<place>` at the last stage, so a release pull request proves the bumped version will publish. `fearlezz run --release` (CI, after the release is tagged) publishes to every place that does not have its version yet and waits until each shows it; places that have it are skipped, so running it again finishes a half done release. The version is the one in the place's own file (`Cargo.toml`, `package.json`, `pubspec.yaml`), which release-please bumps. An Apple app names its file with `version`: its `Info.plist` (`CFBundleShortVersionString`, bumped by release-please's `xml` updater) or, for an Xcode project, the `.xcconfig` that sets `MARKETING_VERSION` (bumped by its `generic` updater); never `project.pbxproj`, which release-please cannot bump.
+`[release.<place>]` names a place a release goes to. Its `dry` run becomes the check `release/<place>` at the last stage, so a release pull request proves the bumped version will publish. `fearlezz run --release` (CI, after the release is tagged) publishes to every place that does not have its version yet and waits until each shows it; places that have it are skipped, so running it again finishes a half done release. `fearlezz run --release --plan` only asks each place what it has: it runs no publish command, and exits non-zero until every place has the release. Never run `fearlezz run --release` yourself unless the developer asks for the release. The version is the one in the place's own file (`Cargo.toml`, `package.json`, `pubspec.yaml`), which release-please bumps. An Apple app names its file with `version`: its `Info.plist` (`CFBundleShortVersionString`, bumped by release-please's `xml` updater) or, for an Xcode project, the `.xcconfig` that sets `MARKETING_VERSION` (bumped by its `generic` updater); never `project.pbxproj`, which release-please cannot bump.
 
 ```toml
 use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, landed), github (files on the release)
@@ -363,4 +363,7 @@ env = ["SHOP_REGION"]          # seen by publish and landed, shown as it is; nev
 secrets = ["SHOP_TOKEN"]       # a token CI gives the job, for publish and landed only; shows as *** in what they print;
                                # without it the tool logs in its own way (cargo login, OIDC trusted publishing)
 # wait = 600                   seconds it may take to show the version
+# after = ["github"]           not tried until these places have the release
+# keeps = "newest"             it holds one version (a package index, a moving tag): it stays as it is when origin has
+                               # the tag of a newer version, so building an older release again never moves it back
 ```

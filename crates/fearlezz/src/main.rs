@@ -108,6 +108,7 @@ struct See {
 #[derive(Subcommand)]
 enum Cmd {
     /// Prove: run the checks the current stage and change need, or the named ones.
+    #[command(group = clap::ArgGroup::new("planned").args(["ci", "release"]))]
     Run {
         checks: Vec<String>,
         /// Run even when an earlier result for the same inputs exists.
@@ -138,7 +139,8 @@ enum Cmd {
         release: bool,
         /// With --ci: print the legs a matrix runs, one per platform and job, as JSON for
         /// GitHub's `matrix.include`; a pull request leaves out what --reuse shows still holds.
-        #[arg(long, requires = "ci", conflicts_with_all = ["leg", "gate", "proof", "checks"])]
+        /// With --release: only ask each place whether it has the version; nothing is published.
+        #[arg(long, requires = "planned", conflicts_with_all = ["leg", "gate", "proof", "checks"])]
         plan: bool,
         /// With --ci: run one leg of the plan, by id or by its plan entry (`toJSON(matrix)`),
         /// only the named checks of it when checks are named. The gate judges what the change
@@ -651,9 +653,9 @@ fn gate_accept(
     }
 }
 
-/// Publishes the release to every place that does not have it yet, inside the checkout's
-/// environment.
-fn release_run() -> Result<bool> {
+/// Publishes the release to every place that does not have it yet, or only asks each, inside
+/// the checkout's environment.
+fn release_run(mode: release::Mode) -> Result<bool> {
     let workflow = action::Workflow::read();
     let ctx = prepared()?;
     let env = ctx.env();
@@ -666,6 +668,7 @@ fn release_run() -> Result<bool> {
         &ctx.config.releases,
         &release::At {
             root: &ctx.git.root,
+            git: &ctx.git,
             shell: ctx.config.env.shell.as_deref(),
             github: release::GitHub {
                 repository: workflow
@@ -678,6 +681,7 @@ fn release_run() -> Result<bool> {
                     .unwrap_or_else(|| "https://api.github.com".into()),
             },
         },
+        mode,
     ))
 }
 
@@ -704,6 +708,13 @@ fn dispatch(cmd: Cmd) -> Result<bool> {
             scheduled,
             ..
         } => {
+            if release {
+                return release_run(if plan {
+                    release::Mode::Plan
+                } else {
+                    release::Mode::Publish
+                });
+            }
             if plan {
                 return ci_plan(reuse.as_deref());
             }
@@ -719,9 +730,6 @@ fn dispatch(cmd: Cmd) -> Result<bool> {
                     ),
                 };
                 return ci_run(proof, leg, scheduled);
-            }
-            if release {
-                return release_run();
             }
             let ctx = prepared()?;
             if let Some(name) = stage {

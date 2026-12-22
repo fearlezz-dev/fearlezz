@@ -991,3 +991,232 @@ fn an_xcconfig_without_a_product_name_is_named_by_its_file() {
         out.stdout
     );
 }
+
+/// A place of its own for widget 1.2.0 that has it once `.<name>` is there, and says in
+/// `.order` when it publishes. `more` holds its other fields.
+fn shop(name: &str, publish: &str, more: &str) -> String {
+    format!(
+        "[release.{name}]\npublish = \"echo {name} >> .order; {publish}\"\nlanded = \"test -f .{name}\"\nversion = \"Cargo.toml\"\nwait = 0\n{more}\n"
+    )
+}
+
+/// The places that published, in the order they did.
+fn order(repo: &Repo) -> Vec<String> {
+    std::fs::read_to_string(repo.path(".order"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+/// A repository of widget 1.2.0 with these places, whose origin has these tags.
+fn tagged(config: &str, tags: &[&str]) -> (Repo, tempfile::TempDir) {
+    let repo = Repo::new(config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+    let origin = tempfile::tempdir().unwrap();
+    let url = origin.path().to_str().unwrap();
+    repo.git(&["init", "-q", "--bare", url]);
+    repo.git(&["remote", "add", "origin", url]);
+    for tag in tags {
+        repo.git(&["push", "-q", "origin", &format!("HEAD:refs/tags/{tag}")]);
+    }
+    (repo, origin)
+}
+
+#[test]
+fn a_place_publishes_after_the_ones_it_names() {
+    let config = [
+        shop("a", "touch .a", "after = [\"b\"]"),
+        shop("b", "touch .b", "after = [\"c\"]"),
+        shop("c", "touch .c", ""),
+    ]
+    .concat();
+    let repo = Repo::new(&config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(order(&repo), ["c", "b", "a"]);
+}
+
+#[test]
+fn a_place_is_not_tried_until_the_ones_before_it_have_the_release() {
+    let config = [
+        shop("github", "test -f .fixed && touch .github", ""),
+        shop("other", "touch .other", ""),
+        shop("tap", "touch .tap", "after = [\"github\"]"),
+        shop("site", "touch .site", "after = [\"tap\"]"),
+    ]
+    .concat();
+    let repo = Repo::new(&config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert_eq!(order(&repo), ["github", "other"]);
+    for line in [
+        "tap: not tried: github does not have its release yet",
+        "site: not tried: tap does not have its release yet",
+    ] {
+        assert!(out.stdout.contains(line), "{}", out.stdout);
+    }
+
+    // The cause fixed, running it again finishes the release from where it stopped.
+    repo.write(".fixed", "");
+    let again = repo.fz(&["run", "--release"]);
+    assert!(again.ok, "{}\n{}", again.stdout, again.stderr);
+    assert_eq!(order(&repo), ["github", "other", "github", "tap", "site"]);
+}
+
+#[test]
+fn an_order_that_cannot_be_is_an_error_before_anything_publishes() {
+    for (config, why) in [
+        (
+            shop("tap", "touch .tap", "after = [\"githbu\"]"),
+            "release.tap: after names \"githbu\", which is no place of [release]; places are tap",
+        ),
+        (
+            [
+                shop("a", "touch .a", "after = [\"b\"]"),
+                shop("b", "touch .b", "after = [\"a\"]"),
+                shop("c", "touch .c", ""),
+            ]
+            .concat(),
+            "release: a, b wait for each other through after; drop one of them",
+        ),
+    ] {
+        let repo = Repo::new(&config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+        let out = repo.fz(&["run", "--release"]);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(out.stderr.contains(why), "{}", out.stderr);
+        assert_eq!(order(&repo), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_stays_when_an_older_release_is_built_again() {
+    let config = [
+        shop("files", "touch .files", ""),
+        shop(
+            "tap",
+            "touch .tap",
+            "keeps = \"newest\"\nafter = [\"files\"]",
+        ),
+        shop("site", "touch .site", "after = [\"tap\"]"),
+    ]
+    .concat();
+    // 1.10.0 is newer than 1.2.0 by its numbers, not its letters; the other tags are of
+    // something else.
+    let (repo, _origin) = tagged(
+        &config,
+        &["v1.2.0", "v1.10.0", "v1", "other-v9.0.0", "vnext"],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("tap: stays as it is: v1.10.0 is newer than v1.2.0"),
+        "{}",
+        out.stdout
+    );
+    // A place that stays has what it should, so the one after it goes on.
+    assert_eq!(order(&repo), ["files", "site"]);
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_follows_the_newest_release() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, _origin) = tagged(&config, &["v1.1.0", "v1.2.0"]);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(order(&repo), ["tap"]);
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_never_guesses_what_the_newest_is() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, origin) = tagged(&config, &["v1.2.0"]);
+    drop(origin);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("tap: asking origin for its tags"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(order(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn a_release_plan_says_what_each_place_has_and_publishes_nothing() {
+    let reg = FakeRegistry::start();
+    let tar = "the binary";
+    reg.put(RELEASE_PATH, &github_release(&[]));
+    let config = [
+        github_place(&reg, "echo github >> .order"),
+        shop("shelf", "touch .shelf", ""),
+        shop("tap", "touch .tap", "after = [\"github\"]"),
+    ]
+    .concat();
+    let repo = Repo::new(
+        &config,
+        &[
+            ("Cargo.toml", CARGO),
+            (".gitignore", ".*\n"),
+            ("dist/widget.tar.gz", tar),
+        ],
+    );
+    repo.write(".shelf", "");
+    let before = repo.git(&["status", "--porcelain", "--ignored"]);
+    let plan = || {
+        repo.fz_env(
+            &["run", "--release", "--plan"],
+            &[("GITHUB_REPOSITORY", "acme/widget")],
+        )
+    };
+    let out = plan();
+    assert!(!out.ok, "{}", out.stdout);
+    for line in [
+        "github: widget v1.2.0 is not there: widget.tar.gz is not there",
+        "shelf: widget 1.2.0 is already there",
+        "tap: widget 1.2.0 is not there, and goes after github",
+    ] {
+        assert!(out.stdout.contains(line), "{}", out.stdout);
+    }
+    assert_eq!(
+        out.last_line(),
+        "next: not released yet: github, tap; the release workflow publishes with fearlezz run --release"
+    );
+    assert_eq!(order(&repo), Vec::<String>::new());
+    assert_eq!(before, repo.git(&["status", "--porcelain", "--ignored"]));
+
+    // Once every place has it, the plan says so and passes.
+    reg.put(
+        RELEASE_PATH,
+        &github_release(&[("widget.tar.gz", &sha256(tar.as_bytes()))]),
+    );
+    repo.write(".tap", "");
+    let done = plan();
+    assert!(done.ok, "{}\n{}", done.stdout, done.stderr);
+    assert_eq!(done.last_line(), "next: every place has its release");
+}
+
+#[test]
+fn a_release_plan_that_cannot_ask_a_place_says_so() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, origin) = tagged(&config, &["v1.2.0"]);
+    drop(origin);
+    let out = repo.fz(&["run", "--release", "--plan"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert_eq!(
+        out.last_line(),
+        "next: fix what could not be asked, then fearlezz run --release --plan again"
+    );
+}
+
+#[test]
+fn a_plan_belongs_to_a_proof_or_a_release() {
+    let repo = Repo::new("", &[]);
+    let out = repo.fz(&["run", "--plan"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("--ci") && out.stderr.contains("--release"),
+        "{}",
+        out.stderr
+    );
+}
