@@ -1,0 +1,337 @@
+//! A question with something to look at (`fearlezz say ask "<question>" --show <picture>`):
+//! what the journal says of the newest one, the files it keeps beside the journal, and the
+//! notes a person left on it as the agent reads them. The person sees it through the gate
+//! (`gate.rs`), which appends what they say to the same journal.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, bail};
+use fearlezz_proof::notes::Region;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::gate;
+use crate::journal::{Entry, Event, Journal};
+
+/// What a question shows, as its journal entry keeps it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Shown {
+    /// The question's id, which each answer names.
+    pub id: String,
+    /// The copy of the picture made when it was asked, so it stays what the person was asked.
+    pub picture: PathBuf,
+}
+
+/// What a person said should change, and where.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Pointed {
+    pub id: String,
+    pub words: String,
+    /// Where on the picture, in fractions of it.
+    pub region: Region,
+}
+
+/// A question that shows something, with what was said of it.
+#[derive(Clone, Debug)]
+pub(crate) struct Question {
+    pub id: String,
+    pub text: String,
+    pub picture: PathBuf,
+    pub asked: Timestamp,
+    pub notes: Vec<Noted>,
+    /// When the person said yes, if they did, and how many browsers were let in by then.
+    pub yes: Option<(Timestamp, usize)>,
+}
+
+/// A note on a question.
+#[derive(Clone, Debug)]
+pub(crate) struct Noted {
+    pub note: Pointed,
+    /// Whether `fearlezz --notes` showed it. Nothing else says the agent knows it: a run or a
+    /// new question may have been on its way when the note came.
+    pub read: bool,
+}
+
+/// How long a question nobody answers stays open.
+const OPEN_SECONDS: i64 = 12 * 60 * 60;
+
+/// Every question of a journal that shows something, oldest first.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Questions(Vec<Question>);
+
+impl Questions {
+    pub(crate) fn of(entries: &[Entry]) -> Questions {
+        let mut all = Questions::default();
+        for entry in entries {
+            match &entry.event {
+                Event::Wait {
+                    question,
+                    shown: Some(shown),
+                } => all.0.push(Question {
+                    id: shown.id.clone(),
+                    text: question.clone(),
+                    picture: shown.picture.clone(),
+                    asked: entry.at,
+                    notes: Vec::new(),
+                    yes: None,
+                }),
+                Event::Pointed { question, note } => {
+                    if let Some(q) = all.0.iter_mut().find(|q| q.id == *question) {
+                        q.notes.push(Noted {
+                            note: note.clone(),
+                            read: false,
+                        });
+                    }
+                }
+                Event::Yes { question, browsers } => {
+                    if let Some(q) = all.0.iter_mut().find(|q| q.id == *question) {
+                        q.yes.get_or_insert((entry.at, *browsers));
+                    }
+                }
+                Event::Read { notes } => {
+                    for noted in all.0.iter_mut().flat_map(|q| &mut q.notes) {
+                        noted.read |= notes.contains(&noted.note.id);
+                    }
+                }
+                Event::Wait { shown: None, .. }
+                | Event::Ran { .. }
+                | Event::Stage { .. }
+                | Event::Note { .. }
+                | Event::Asked { .. }
+                | Event::PartAdded { .. }
+                | Event::PartChanged { .. }
+                | Event::Retired => {}
+            }
+        }
+        all
+    }
+
+    pub(crate) fn newest(&self) -> Option<&Question> {
+        self.0.last()
+    }
+
+    pub(crate) fn find(&self, id: &str) -> Option<&Question> {
+        self.0.iter().find(|q| q.id == id)
+    }
+
+    pub(crate) fn note(&self, id: &str) -> Option<&Pointed> {
+        let mut notes = self.0.iter().flat_map(|q| &q.notes);
+        notes.find(|n| n.note.id == id).map(|n| &n.note)
+    }
+
+    /// How many notes the agent has not read yet.
+    pub(crate) fn unread(&self) -> usize {
+        let notes = self.0.iter().flat_map(|q| &q.notes);
+        notes.filter(|n| !n.read).count()
+    }
+
+    /// Whether the newest question still waits for the person's first word.
+    pub(crate) fn waits(&self, now: Timestamp) -> bool {
+        self.newest()
+            .is_some_and(|q| q.notes.is_empty() && q.is_open(now))
+    }
+}
+
+impl Question {
+    /// Whether the person may still say yes: they have not yet, and it is not too old.
+    pub(crate) fn is_open(&self, now: Timestamp) -> bool {
+        self.yes.is_none() && now.as_second() - self.asked.as_second() < OPEN_SECONDS
+    }
+}
+
+/// The question the agent waits on: the last one asked, plain or with something to look at,
+/// until the work goes on (a run, a stage) or an answer names it.
+pub(crate) fn waiting(entries: &[Entry]) -> Option<String> {
+    let mut waiting: Option<(&str, Option<&str>)> = None;
+    for entry in entries {
+        match &entry.event {
+            Event::Wait { question, shown } => {
+                waiting = Some((question, shown.as_ref().map(|s| s.id.as_str())));
+            }
+            Event::Ran { .. } | Event::Stage { .. } => waiting = None,
+            Event::Pointed { question, .. } | Event::Yes { question, .. } => {
+                waiting = waiting.filter(|(_, id)| *id != Some(question));
+            }
+            Event::Note { .. }
+            | Event::Read { .. }
+            | Event::Asked { .. }
+            | Event::PartAdded { .. }
+            | Event::PartChanged { .. }
+            | Event::Retired => {}
+        }
+    }
+    waiting.map(|(text, _)| text.to_owned())
+}
+
+/// The folder of a journal's questions: their pictures, and what the gate keeps.
+pub(crate) fn folder(journal: &Journal) -> Result<PathBuf> {
+    journal
+        .dir()
+        .map(|dir| dir.join("questions"))
+        .context("this journal is kept in memory only, so nobody could answer a question in it")
+}
+
+/// Where the picture of the note `id` is kept: the picture as the person saw it, with the spot
+/// drawn.
+pub(crate) fn note_picture(folder: &Path, id: &str) -> PathBuf {
+    folder.join(format!("note-{id}.png"))
+}
+
+/// Makes the folder at `path`, open to its user alone.
+fn private(path: &Path) -> Result<()> {
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
+        .create(path)
+        .with_context(|| format!("making {}", path.display()))
+}
+
+/// Asks `question` with the picture at `picture`, and prints the link that opens it.
+pub(crate) fn ask(
+    journal: &mut Journal,
+    at: Timestamp,
+    question: &str,
+    picture: &Path,
+) -> Result<()> {
+    let bytes = std::fs::read(picture)
+        .with_context(|| format!("reading the picture to show, {}", picture.display()))?;
+    let Some(kind) = Picture::of(&bytes) else {
+        bail!(
+            "{} is no picture a question can show: give a PNG, JPEG or WebP",
+            picture.display()
+        );
+    };
+    let earlier = Questions::of(&journal.entries);
+    let folder = folder(journal)?;
+    private(&folder)?;
+    let id = gate::secret(4)?;
+    let kept = folder.join(format!("{id}.{}", kind.extension()));
+    crate::files::write_atomic(&kept, &bytes)?;
+    journal.append(
+        at,
+        Event::Wait {
+            question: question.to_owned(),
+            shown: Some(Shown { id, picture: kept }),
+        },
+    )?;
+    let link = gate::open(journal)?;
+    // Asking may come before the agent looked at what was said last.
+    if let Some((q, (_, browsers))) = earlier.newest().and_then(|q| Some((q, q.yes?))) {
+        println!("before this, the developer said yes: {}", q.text);
+        println!("{}", gate::let_in(browsers));
+    }
+    println!("asked the developer: {question}");
+    println!("link: {link}");
+    println!(
+        "next: give the developer the link (it opens in one browser, on this machine only; their \
+         harness may forward port {}), then do only work that cannot change what they look at; \
+         fearlezz says what they answered",
+        link.port
+    );
+    Ok(())
+}
+
+/// A note's words as they are printed: its further lines indented, and nothing in it that moves
+/// the terminal or reads as a line of Fearlezz's own.
+pub(crate) fn said(words: &str) -> String {
+    let lines: Vec<String> = words
+        .lines()
+        .map(|line| line.chars().filter(|c| !c.is_control()).collect())
+        .collect();
+    lines.join("\n         ")
+}
+
+/// Prints the notes nobody read yet, and again those on the newest question, and notes that they
+/// are read. Gives what to do next, or none when there is no note to print.
+pub(crate) fn print_notes(journal: &mut Journal, at: Timestamp) -> Result<Option<&'static str>> {
+    let questions = Questions::of(&journal.entries);
+    let Some(newest) = questions.newest() else {
+        return Ok(None);
+    };
+    let folder = folder(journal)?;
+    let mut unread = Vec::new();
+    let mut n = 0;
+    for q in &questions.0 {
+        let shown: Vec<&Noted> = q
+            .notes
+            .iter()
+            .filter(|noted| !noted.read || q.id == newest.id)
+            .collect();
+        if shown.is_empty() {
+            continue;
+        }
+        println!("on your question \"{}\":", q.text);
+        println!("  {}  the picture it showed", q.picture.display());
+        for Noted { note, read } in shown {
+            n += 1;
+            let before = if *read { "  (read before)" } else { "" };
+            println!("note {n}  \"{}\"{before}", said(&note.words));
+            let picture = note_picture(&folder, &note.id);
+            if picture.exists() {
+                println!("  {}  the picture, the spot drawn", picture.display());
+            } else {
+                let r = note.region;
+                println!(
+                    "  no picture of it yet (fearlezz --notes shows one that comes later); the spot is {:.0}% from the left and {:.0}% \
+                     from the top, {:.0}% wide and {:.0}% high",
+                    r.x * 100.0,
+                    r.y * 100.0,
+                    r.w * 100.0,
+                    r.h * 100.0
+                );
+            }
+            if !read {
+                unread.push(note.id.clone());
+            }
+        }
+    }
+    let next = if newest.yes.is_some() {
+        "settle each note; the developer said yes otherwise, so go on: fearlezz"
+    } else {
+        "settle each note, then ask again: fearlezz say ask \"<question>\" --show <picture>"
+    };
+    if !unread.is_empty() {
+        journal.append(at, Event::Read { notes: unread })?;
+    }
+    Ok((n > 0).then_some(next))
+}
+
+/// The kinds of picture a browser shows and no script hides in, told by their first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Picture {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+impl Picture {
+    pub(crate) fn of(bytes: &[u8]) -> Option<Picture> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Picture::Png)
+        } else if bytes.starts_with(b"\xff\xd8\xff") {
+            Some(Picture::Jpeg)
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            Some(Picture::Webp)
+        } else {
+            None
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Picture::Png => "png",
+            Picture::Jpeg => "jpg",
+            Picture::Webp => "webp",
+        }
+    }
+
+    pub(crate) fn media_type(self) -> &'static str {
+        match self {
+            Picture::Png => "image/png",
+            Picture::Jpeg => "image/jpeg",
+            Picture::Webp => "image/webp",
+        }
+    }
+}

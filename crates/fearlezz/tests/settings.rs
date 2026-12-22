@@ -1002,6 +1002,7 @@ fn settings_results_are_keyed_on_what_the_binary_ships() {
     let other = tempfile::tempdir().unwrap();
     let sources = [
         "crates/fearlezz/Cargo.toml",
+        "crates/fearlezz/CHANGELOG.md",
         "crates/fearlezz/src/main.rs",
         "crates/fearlezz/presets/rust.toml",
         "skills/fearlezz/SKILL.md",

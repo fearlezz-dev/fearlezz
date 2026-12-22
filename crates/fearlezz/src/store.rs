@@ -57,7 +57,8 @@ pub(crate) struct RunResult {
     /// For a check that measures coverage: what its report measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<crate::coverage::Measured>,
-    /// For a check with a JUnit reader: each test case that ran, and whether it failed.
+    /// For a check whose reader names tests: each test case that ran, and whether it failed
+    /// (from patterns, those the `failed` and `passed` ones it has name).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<crate::counts::Case>,
     /// Why it failed, known where it failed.

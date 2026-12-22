@@ -3,11 +3,12 @@
 //! does; when it passes there too, they do not.
 //!
 //! Which files are tests comes from the check's `test_files`. The whole check runs, not only
-//! the new tests, so it works for any runner. A check with a JUnit reader also names its tests:
-//! those that failed on the base and pass on the change, or the change's tests that pass on
-//! both. A test that does not build on the base commit (it calls new code) counts as failing
-//! there, as SWE-bench counts it. When the check fails on the base without the change's test
-//! files too, failing there shows nothing.
+//! the new tests, so it works for any runner. A check whose reader names the tests that passed
+//! (JUnit reports, or a `passed` pattern) also names its tests: those that failed on the base
+//! and pass on the change, or the change's tests that pass on both, where the report says which
+//! file each is from (`cargo test` does not). A test that does not build on the base commit (it
+//! calls new code) counts as failing there, as SWE-bench counts it. When the check fails on the
+//! base without the change's test files too, failing there shows nothing.
 
 use std::fs;
 
@@ -112,15 +113,21 @@ pub(crate) fn run(
                 .filter(|c| c.failed && !c.flaky && passes(head, &c.name)),
         );
         let plain = on_base(store, check, (&base, &mut *base.plain(config)?), stage, env)?;
-        let names_tests = matches!(check.tests, Some(Reader::Junit { .. }));
+        let unbuilt = tests.is_empty() && never_ran(check, head, &result);
+        // A name several tests share is named only when each of them fails there, since nothing
+        // else says which one it is.
+        let alone = |mut tests: Vec<String>| {
+            tests.retain(|t| !passes_once(&result, t));
+            tests
+        };
         if plain.outcome == Outcome::Failed {
             tests.retain(|t| !fails(&plain, t));
             if tests.is_empty() {
                 shown(files, Verdict::BaseFails, Vec::new(), Some(plain.log))
             } else {
-                shown(files, Verdict::Red, tests, Some(result.log.clone()))
+                shown(files, Verdict::Red, alone(tests), Some(result.log.clone()))
             }
-        } else if tests.is_empty() && names_tests {
+        } else if unbuilt {
             shown(
                 files,
                 Verdict::Unbuilt,
@@ -128,7 +135,7 @@ pub(crate) fn run(
                 Some(result.log.clone()),
             )
         } else {
-            shown(files, Verdict::Red, tests, Some(result.log.clone()))
+            shown(files, Verdict::Red, alone(tests), Some(result.log.clone()))
         }
     };
     Ok(Some(red))
@@ -162,6 +169,30 @@ fn names<'a>(cases: impl Iterator<Item = &'a Case>) -> Vec<String> {
 fn passes(run: &RunResult, name: &str) -> bool {
     let mut same = run.cases.iter().filter(|c| c.name == name).peekable();
     same.peek().is_some() && same.all(|c| !c.failed)
+}
+
+/// Whether a test called `name` passed in `run`, maybe beside another of that name that failed.
+fn passes_once(run: &RunResult, name: &str) -> bool {
+    run.cases
+        .iter()
+        .any(|c| c.name == name && (!c.failed || c.flaky))
+}
+
+/// Whether `base`, the check's failed run on the base commit in which no test of the change
+/// failed by name, shows that the change's tests did not build there. A JUnit report names every
+/// test that ran. Patterns read what was printed, where a test that crashes its process or
+/// outlives the check's budget is not named either: only a run that names no test at all, ended
+/// by itself, by patterns that name both kinds and named some on the change, did not build.
+fn never_ran(check: &Check, head: &RunResult, base: &RunResult) -> bool {
+    match &check.tests {
+        Some(Reader::Junit(_)) => true,
+        Some(Reader::Count {
+            failed: Some(_),
+            passed: Some(_),
+            ..
+        }) => !head.cases.is_empty() && base.cases.is_empty() && base.exit_code.is_some(),
+        Some(Reader::Count { .. }) | None => false,
+    }
 }
 
 /// Whether the test `name` failed in `run`, not only before a rerun.

@@ -41,6 +41,7 @@ A change is compared with the commit where it left its base branch, as the newes
 - A run counts only for the inputs it ran on. Any edit to them makes the check stale again.
 - `unstable` means the same inputs gave both outcomes: the check is flaky or reads something it does not declare. Fix that; do not rerun until green.
 - When only the developer can decide, `fearlezz say ask "<question>"` and stop. Their journal moves to the top of `fearlezz --all`.
+- Ask early when a picture settles it: with the first rough version of something people see, `fearlezz say ask "Is this the right direction?" --show <picture>` (PNG, JPEG or WebP) prints a link. Give it to the developer. It works on this machine only and lets one browser in; from another computer, forward its port with your harness (T3 Code: `preview_open` with target `environment-port` and the link's path). Never open it to the network another way. They point at what is wrong or say yes; `fearlezz` says when they did, and `fearlezz --notes` shows each note with the spot drawn. When they answer you in the chat instead, just go on. Until they answer do only work that cannot change what they look at; when nothing else is left, wait. After settling the notes, ask again the same way: a page they still have open shows the new picture, until a minute after a yes.
 - Leave `fearlezz say note "<one line>"` at turning points so whoever catches up later knows why.
 
 ## What was asked
@@ -126,6 +127,7 @@ On a developer's machine that sets `FEARLEZZ_QUEUE=<slots>` (the developer's cho
 - `fearlezz --since 2h`: what happened since a moment.
 - `fearlezz --check <check>`: the latest result, with its proof folder.
 - `update: ...` in `fearlezz` or at a session start: a newer Fearlezz is out, or the proof host no longer takes this one. Update it the way this machine installed it and tell the developer; the pin in `fearlezz.toml` moves only when the config needs a newer Fearlezz. `FEARLEZZ_NO_UPDATE_CHECK=1` turns the daily check off on a machine; that is the developer's choice, so never set it yourself.
+- `workaround: ...` in `fearlezz` or at a session start: a file names a change this Fearlezz has, so what works around it may go. When you work around Fearlezz in a project, name the change you wait for in a comment beside it, `fearlezz#` and the number of its pull request, so it is found later (only a change Fearlezz's changelog lists is, which most fixes and features are). Remove it only once CI and every machine run the version it names (raise the pin in `fearlezz.toml` in the same change), and tell the developer. Markdown files are not searched.
 
 ## Writing a check
 
@@ -133,7 +135,7 @@ A check is any command that exits 0 on success. Fearlezz gives it `FEARLEZZ_OUT`
 
 ```toml
 [check.tests]
-run = "cargo test --quiet"
+run = "cargo test --no-fail-fast"
 stage = "working"          # exploring, working, look, merge, or the project's own [stages] order
 env = ["DATABASE_URL"]
 # inputs = ["src/**", "Cargo.toml", "Cargo.lock"]   only to rerun less often
@@ -277,6 +279,7 @@ tests = "junit"                                   # the JUnit report in $FEARLEZ
 tests = { junit = "**/build/test-results/*.xml" } # JUnit reports anywhere this run wrote them
 tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed' }  # numbers a pattern captures in the output, or one per match
 tests = { count = '...', failed = '(?m)^---- (.+?) stdout ----$' }    # and each failed test's name, its first capture
+tests = { count = '...', failed = '...', passed = '(?m)^test (.+?) \.\.\. ok$' }  # and each passed test's name; with both, red before green names tests
 ```
 
 Only reports written by the run count, so an old report never passes for a new run.
@@ -310,8 +313,8 @@ uncovered = "flag"   # one level, whatever the coverage
 
 `test_files` names which files are a check's tests; the language pieces set them (Rust only for `tests` folders, since unit tests inside `src` cannot be split from the code). A check takes only those in the folder it runs in, and a copy of an `each` check leaves out the projects its other copies run, so the root's copy is never judged on a nested project's tests. When the change touches some of them, the final stage and CI run the check again on the base commit with the change's test files laid over it:
 
-- `red before green <check>`: it fails there and passes here. A check with a JUnit reader names the tests that failed there; a test that does not build there counts as failing, and says so.
-- `not red before green <check>`: it passes there too, naming the change's tests that passed on both.
+- `red before green <check>`: it fails there and passes here. A check whose reader names the tests that passed (JUnit, or a `passed` pattern, as the rust piece has) names the tests that failed there; a test that does not build there counts as failing, and says so.
+- `not red before green <check>`: it passes there too, naming the change's tests that passed on both when a JUnit report says which file each is from.
 - `the base already fails`: it fails there without the change's test files too, so failing there shows nothing.
 
 The change is a fix when its pull request title starts with `fix:`; the title decides, so a `feat:` title with an interim `fix:` commit is no fix. Locally the title is that of the branch's open pull request, which Fearlezz asks `gh` for when `origin` is on GitHub (kept a minute). Without one (no `gh`, no sign in, offline, or no pull request yet), any of its commits since the base starting with `fix:` makes it one; uncommitted work with no commits of its own is not one yet. The run names what decided, as `red before green: the pull request title is "fix: ..."`, or, without a title, the commit and why there is no title (`(no pull request title: gh is not installed)`); `red before green not needed: ...` likewise. Then one check whose tests fail on the base commit shows the fix, whatever the other checks show. When none does, each check whose tests pass there too, or that cannot run there (which decides nothing), holds it: the final stage's run fails, `fearlezz` does not say ready, and the commit is not proven. Change a test so it fails without the fix. A proof split over CI legs judges this once, in the gate, over every leg: each leg records what its own checks showed, so a test only one platform runs shows the fix from that platform's leg, as long as a check there names it in `test_files`. The verdict holds for one base commit: after a rebase, `fearlezz` asks for a run before it says ready again, and the same goes for the look.

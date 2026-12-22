@@ -62,6 +62,9 @@ pub(crate) fn of(journal: &Journal) -> Option<Asked> {
             | Event::Stage { .. }
             | Event::Wait { .. }
             | Event::Note { .. }
+            | Event::Pointed { .. }
+            | Event::Read { .. }
+            | Event::Yes { .. }
             | Event::Retired => {}
         }
     }
