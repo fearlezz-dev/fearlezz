@@ -85,8 +85,6 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     const work = world.works?.[decodeURIComponent(path)];
     return work ? route.fulfill({ json: work }) : route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
-  await page.route("**/api/v2/push**", (route) => answerPush(route, world));
-  await page.route("**/api/v2/push/**", (route) => answerPush(route, world));
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v2/home") {
@@ -110,6 +108,9 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
+  // After the routes of every other path of version 2: the route added last answers.
+  await page.route("**/api/v2/push**", (route) => answerPush(route, world));
+  await page.route("**/api/v2/push/**", (route) => answerPush(route, world));
   // Signing out leaves the page: the host ends the session and sends the browser on. The world
   // ends there with a page that loads nothing, so a test never boots the app a second time from
   // the dev server, whose requests would still wait on these routes when the test closes.

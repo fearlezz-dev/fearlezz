@@ -551,7 +551,7 @@ async fn keep(
         subscription.auth.into(),
         subscription.name.into(),
         subscription.platform.into(),
-        (now() as f64 * 1000.0).into(),
+        js_sys::Date::now().into(),
         (MOST_BROWSERS as f64).into(),
     ])?
     .first(None)

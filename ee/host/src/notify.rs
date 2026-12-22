@@ -131,6 +131,20 @@ pub(crate) async fn tell(env: &Env, config: &Config, work: &str) -> worker::Resu
             }
         }
     }
+    unheard(&db, work, &told, &changes, &took, &failed).await
+}
+
+/// Takes back that those of `changes` were told whom no browser `took` a push for, so each is as
+/// `told` before. Answers when to tell them again: at once when their browsers are gone, later
+/// when a push `failed`.
+async fn unheard(
+    db: &D1Database,
+    work: &str,
+    told: &BTreeMap<u64, AskKind>,
+    changes: &[(u64, Change)],
+    took: &BTreeSet<u64>,
+    failed: &BTreeSet<u64>,
+) -> worker::Result<Option<f64>> {
     let unheard: Vec<(u64, AskKind)> = changes
         .iter()
         .filter_map(|(user, change)| match change {
@@ -149,8 +163,8 @@ pub(crate) async fn tell(env: &Env, config: &Config, work: &str) -> worker::Resu
             (*user, was)
         })
         .collect();
-    note(&db, work, &before).await?;
-    let since = since(&db, work).await?;
+    note(db, work, &before).await?;
+    let since = since(db, work).await?;
     let now = now() as f64;
     Ok(unheard
         .iter()
