@@ -5,6 +5,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { cutOff } from "./fit";
 import { NOW, connecting, pick, serve, settled, show } from "./host";
+import { FONT_FACE, screen } from "./screens";
 import { BOARD_ARRIVAL, BOARD_STATES, HOME_STATES, LONG_STRIP, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -51,6 +52,46 @@ async function fullScreen(page: Page) {
       }),
   );
 }
+
+// A page whose fonts did not load falls back to the system's, whose letters are wider, so every
+// still would show line breaks and cut off names the real page does not have.
+test("a page is drawn in its own fonts", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const fonts = await page.evaluate(() => [...document.fonts].map((f) => ({ family: f.family.replaceAll('"', ""), status: f.status })));
+  expect(fonts.filter((f) => f.status === "error")).toEqual([]);
+  expect([...new Set(fonts.filter((f) => f.status === "loaded").map((f) => f.family))].sort()).toEqual([
+    "Atkinson Hyperlegible Mono Variable",
+    "Atkinson Hyperlegible Next Variable",
+  ]);
+});
+
+// `document.fonts` knows nothing of a font inside an image, so this draws one as soon as it has
+// loaded, as a page does, and looks at what came out.
+test("a made up screen is drawn in the font it carries", async ({ page }) => {
+  const svg = screen({ accent: "#4f46e5", rows: ["Name", "Email"], banner: "Saved. Your team sees the change now." });
+  const drawn = await page.evaluate(
+    async ({ svg, bare }) => {
+      const load = async (source: string) => {
+        const image = new Image();
+        image.src = URL.createObjectURL(new Blob([source], { type: "image/svg+xml" }));
+        await new Promise((done, failed) => ((image.onload = done), (image.onerror = failed)));
+        return image;
+      };
+      const draw = (image: HTMLImageElement) => {
+        const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+        canvas.getContext("2d")!.drawImage(image, 0, 0);
+        return canvas.toDataURL();
+      };
+      const image = await load(svg);
+      const first = draw(image);
+      await new Promise((done) => setTimeout(done, 500));
+      return { first, later: draw(image), without: draw(await load(bare)) };
+    },
+    { svg, bare: svg.replace(FONT_FACE, "") },
+  );
+  expect(drawn.first === drawn.later, "the font is there from the first drawing").toBe(true);
+  expect(drawn.first === drawn.without, "the font is used").toBe(false);
+});
 
 for (const [name, { path, world }] of Object.entries(WORK)) {
   test(`work page: ${name}`, async ({ page }) => {
