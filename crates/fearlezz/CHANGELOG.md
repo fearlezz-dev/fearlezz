@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.9.0...v0.10.0) (2026-12-22)
+
+
+### Features
+
+* an edited pull request keeps what the same commit already proved ([#200](https://github.com/fearlezz-dev/fearlezz/issues/200)) ([b38a1ba](https://github.com/fearlezz-dev/fearlezz/commit/b38a1ba958c5aaacc34ae38d87bd8e9c3138b269))
+* fearlezz run --release makes a hidden GitHub release public, and Fearlezz releases itself ([#196](https://github.com/fearlezz-dev/fearlezz/issues/196)) ([bbd6de1](https://github.com/fearlezz-dev/fearlezz/commit/bbd6de1c25a6a4167a914a60b39a9c136c99f775))
+* one block says what a proof does not show ([#182](https://github.com/fearlezz-dev/fearlezz/issues/182)) ([cb6fe37](https://github.com/fearlezz-dev/fearlezz/commit/cb6fe371cd83f38937c27608d9429c824ae51b31))
+* the last stage counts what the work already passed ([#203](https://github.com/fearlezz-dev/fearlezz/issues/203)) ([527778f](https://github.com/fearlezz-dev/fearlezz/commit/527778f8bee89cf902e48479131208b9ee88feba))
+
+
+### Bug Fixes
+
+* pictures are one group only when their change is the same pixel for pixel ([#183](https://github.com/fearlezz-dev/fearlezz/issues/183)) ([1d73622](https://github.com/fearlezz-dev/fearlezz/commit/1d73622b1b087b21d94adeb6feebf0291c18fdeb))
+
 ## [0.9.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.8.0...v0.9.0) (2026-12-22)
 
 
