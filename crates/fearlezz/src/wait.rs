@@ -201,12 +201,24 @@ impl Told {
         now.notes.iter().all(|n| self.notes.contains(n))
     }
 
+    /// It, knowing the notes `other` knows.
+    fn with_notes_of(self, other: &Told) -> Told {
+        Told {
+            notes: other.notes.clone(),
+            ..self
+        }
+    }
+
     fn waits_on(&self, who: Who) -> bool {
         self.kind.is_some_and(|k| k.who() == who)
     }
 
-    /// What is left of it once CI runs again: the notes, if there were any.
+    /// What is left of it once CI runs again: the notes, if there were any. Notes told on this
+    /// head stay the agent's, since only a push hands them back.
     fn after_ci(&self) -> Option<Told> {
+        if self.kind == Some(Kind::Notes) {
+            return Some(self.clone());
+        }
         (!self.notes.is_empty()).then(|| Told {
             kind: None,
             ..self.clone()
@@ -265,7 +277,7 @@ struct Pull {
     review_decision: Option<String>,
     head_ref_name: String,
     head_ref_oid: String,
-    latest_reviews: Nodes<GitHubReview>,
+    latest_opinionated_reviews: Nodes<GitHubReview>,
     commits: Nodes<Commits>,
 }
 
@@ -458,12 +470,34 @@ impl Pull {
             let words = "it conflicts with its base: rebase or merge the base in, then push";
             return Stand::Need(self.need(Kind::Conflict, words, &self.url));
         }
+        // GitHub works a conflict out again whenever the base moves: until it did, it holds.
+        if self.mergeable == "UNKNOWN"
+            && told.is_some_and(|t| *t == self.told(Kind::Conflict).with_notes_of(t))
+        {
+            return Stand::Unknown;
+        }
+        let approved = host
+            .and_then(|f| f.review.as_ref())
+            .is_some_and(|r| r.state == State::Approved && r.head == self.head_ref_oid);
         if let Some((feedback, review)) = host.and_then(|f| Some((f, f.review.as_ref()?)))
             && let Some(stand) = self.reviewed(feedback, review, told, gather)
         {
             return stand;
         }
-        self.on_github()
+        self.on_github(approved)
+    }
+
+    /// Where it stands while the host keeps failing. GitHub shows a failed review for notes and
+    /// for a weaker proof too, so while the agent was told something of this head, that holds.
+    fn without_host(&self, told: Option<&Told>, gather: Duration) -> Stand {
+        let head = short(&self.head_ref_oid);
+        let stand = self.stand(None, told, gather);
+        let failed = matches!(&stand, Stand::Need(need) if need.told.kind == Some(Kind::Fix));
+        if failed && told.is_some_and(|t| t.kind.is_some() && t.head == head) {
+            Stand::Unknown
+        } else {
+            stand
+        }
     }
 
     /// Where the host's review says it stands; none once nothing is left to review.
@@ -537,9 +571,13 @@ impl Pull {
         need
     }
 
-    /// Where GitHub alone says it stands: its checks, its reviews, and whether it merges.
-    fn on_github(&self) -> Stand {
-        let checks = self.checks();
+    /// Where GitHub alone says it stands: its checks, its reviews, and whether it merges. Once
+    /// the host said `approved`, its check run may still show what was before.
+    fn on_github(&self, approved: bool) -> Stand {
+        let mut checks = self.checks();
+        if approved {
+            checks.retain(|c| c.name() != REVIEW);
+        }
         let named = |came: Came| -> Vec<&str> {
             checks
                 .iter()
@@ -565,7 +603,7 @@ impl Pull {
         }
         if self.review_decision.as_deref() == Some("CHANGES_REQUESTED") {
             // GitHub keeps asking after a push, until the reviewer looks again.
-            let of_this_head = self.latest_reviews.nodes.iter().any(|r| {
+            let of_this_head = self.latest_opinionated_reviews.nodes.iter().any(|r| {
                 r.state == "CHANGES_REQUESTED"
                     && r.commit
                         .as_ref()
@@ -675,10 +713,17 @@ struct Host<'a> {
     login: Login,
     /// The last answer per pull request, with what GitHub showed of the review then.
     heard: BTreeMap<u64, (String, Option<Box<Feedback>>)>,
-    /// How often in a row it failed to answer, why it last did, and for how many rounds it is
-    /// left alone.
-    failures: u32,
-    why: Option<String>,
+    /// The pull requests it failed to answer about.
+    failing: BTreeMap<u64, Failing>,
+}
+
+/// The proof host's failures to answer about one pull request.
+struct Failing {
+    /// How many in a row.
+    times: u32,
+    /// Why the last one.
+    why: String,
+    /// For how many rounds it is left alone.
     rest: u32,
 }
 
@@ -686,8 +731,10 @@ struct Host<'a> {
 enum Said {
     /// What waits there, or that it has nothing to add.
     Feedback(Option<Box<Feedback>>),
-    /// It did not answer.
+    /// It did not answer, and may next time.
     Nothing,
+    /// It keeps failing, so GitHub alone decides.
+    Down,
 }
 
 impl Host<'_> {
@@ -703,8 +750,11 @@ impl Host<'_> {
         {
             return Ok(Said::Feedback(answer.clone()));
         }
-        if self.rest > 0 {
-            return Ok(self.unheard());
+        if let Some(failing) = self.failing.get_mut(&pull.number)
+            && failing.rest > 0
+        {
+            failing.rest -= 1;
+            return Ok(failing.said());
         }
         let token = &self.login.token;
         let branch = &pull.head_ref_name;
@@ -716,24 +766,26 @@ impl Host<'_> {
                  enters its code), then start this wait again"
             ),
             Answer::Unsaid(why) => {
-                self.failures += 1;
-                self.rest = (1 << self.failures.min(4)).min(BACKOFF);
-                self.why = Some(why);
-                return Ok(self.unheard());
+                let times = self.failing.get(&pull.number).map_or(0, |f| f.times) + 1;
+                let rest = (1 << times.min(4)).min(BACKOFF) - 1;
+                let failing = Failing { times, why, rest };
+                let said = failing.said();
+                self.failing.insert(pull.number, failing);
+                return Ok(said);
             }
         };
-        self.failures = 0;
-        self.why = None;
+        self.failing.remove(&pull.number);
         self.heard.insert(pull.number, (shown, answer.clone()));
         Ok(Said::Feedback(answer))
     }
+}
 
-    /// A host that failed once may answer next time; one that keeps failing leaves it to GitHub.
-    fn unheard(&self) -> Said {
-        if self.failures < HOST_FAILURES {
+impl Failing {
+    fn said(&self) -> Said {
+        if self.times < HOST_FAILURES {
             Said::Nothing
         } else {
-            Said::Feedback(None)
+            Said::Down
         }
     }
 }
@@ -781,7 +833,7 @@ fn own(git: &Git) -> Result<u64> {
 /// Every pull request of `numbers`, in one question to GitHub.
 fn pulls(git: &Git, repository: &str, numbers: &[u64]) -> Result<Vec<Pull>> {
     const FIELDS: &str = "{number url state isDraft mergeable mergeStateStatus reviewDecision \
-        headRefName headRefOid latestReviews(first:50){nodes{state commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100)\
+        headRefName headRefOid latestOpinionatedReviews(first:50){nodes{state commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100)\
         {nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt \
         checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
     let (owner, name) = repository
@@ -838,10 +890,30 @@ impl Row {
                 }
                 Some(told)
             }
-            // CI runs again, so what comes of it is news, also when it is the same again.
-            Stand::Going(_) if self.held >= HOLD => before.and_then(Told::after_ci),
+            // CI runs again, so what comes of it is news, also when it is the same again. What
+            // the person was needed for first ends the wait.
+            Stand::Going(_)
+                if self.held >= HOLD || !before.is_some_and(|b| b.waits_on(Who::Person)) =>
+            {
+                before.and_then(Told::after_ci)
+            }
             Stand::Need(_) | Stand::Going(_) | Stand::Unknown => before.cloned(),
         }
+    }
+
+    /// Who it is said to wait on, from what the agent knew before; none while nothing needs
+    /// anyone or it is not sure yet.
+    fn who(&self, told: Option<&Told>) -> Option<Who> {
+        let said = match &self.now {
+            Stand::Need(need) => {
+                let known = told.is_some_and(|t| t.covers(&need.told));
+                (known || self.ends(told)).then_some(&need.told)
+            }
+            // Nobody could say this round, so what was told still holds.
+            Stand::Unknown => told,
+            Stand::Going(_) | Stand::Over(_) => None,
+        };
+        said.and_then(|t| t.kind).map(Kind::who)
     }
 
     fn print(&self, told: Option<&Told>) {
@@ -853,8 +925,7 @@ impl Row {
                     need.link
                 );
             }
-            // Said before, or new: anything else is not sure yet.
-            Stand::Need(need) if self.ends(told) || told.is_some_and(|t| t.covers(&need.told)) => {
+            Stand::Need(need) if self.who(told).is_some() => {
                 let who = match need.told.kind.map(Kind::who) {
                     Some(Who::Person) => "needs the person",
                     Some(Who::Agent) | None => "needs you",
@@ -883,7 +954,10 @@ impl Row {
 }
 
 /// The last line: what to do now, then the wait to start again.
-fn next(rows: &[Row], told: &BTreeMap<u64, Told>) -> String {
+///
+/// It asks of the agent only what the rows say, from what it knew `before`; `told` is what it
+/// knows after them.
+fn next(rows: &[Row], before: &BTreeMap<u64, Told>, told: &BTreeMap<u64, Told>) -> String {
     let open: Vec<String> = rows
         .iter()
         .filter(|r| !matches!(r.now, Stand::Over(_)))
@@ -897,8 +971,10 @@ fn next(rows: &[Row], told: &BTreeMap<u64, Told>) -> String {
         let marks: Vec<String> = told.values().map(Told::to_string).collect();
         again = format!("{again} --told {}", marks.join(","));
     }
-    // From what is said, not from what holds: what was told before still waits on them.
-    let waits_on = |who: Who| told.values().any(|t| t.waits_on(who));
+    let waits_on = |who: Who| {
+        rows.iter()
+            .any(|r| r.who(before.get(&r.number)) == Some(who))
+    };
     match (waits_on(Who::Person), waits_on(Who::Agent)) {
         (true, true) => format!(
             "tell the developer what waits for them, with the links, and do what needs you; keep \
@@ -944,9 +1020,7 @@ pub(crate) fn wait(git: &Git, host: Option<&str>, numbers: &[u64], told: &[Told]
         url,
         login,
         heard: BTreeMap::new(),
-        failures: 0,
-        why: None,
-        rest: 0,
+        failing: BTreeMap::new(),
     });
     let mut told: BTreeMap<u64, Told> = told.iter().map(|t| (t.number, t.clone())).collect();
     let round = round()?;
@@ -980,6 +1054,7 @@ pub(crate) fn wait(git: &Git, host: Option<&str>, numbers: &[u64], told: &[Told]
                             pull.stand(feedback.as_deref(), told.get(&number), round * GATHER)
                         }
                         Said::Nothing => Stand::Unknown,
+                        Said::Down => pull.without_host(told.get(&number), round * GATHER),
                     };
                     let held = held(&mut stood, number, &now);
                     rows.push(Row {
@@ -990,9 +1065,6 @@ pub(crate) fn wait(git: &Git, host: Option<&str>, numbers: &[u64], told: &[Told]
                     });
                 }
                 rows.sort_by_key(|r| r.number);
-                if let Some(host) = &mut host {
-                    host.rest = host.rest.saturating_sub(1);
-                }
                 if rows.iter().any(|r| r.ends(told.get(&r.number))) {
                     break true;
                 }
@@ -1013,8 +1085,8 @@ pub(crate) fn wait(git: &Git, host: Option<&str>, numbers: &[u64], told: &[Told]
     if let Some(why) = silent {
         println!("note: GitHub's last answer is missing: {}", one_line(&why));
     }
-    if let Some(why) = host.and_then(|h| h.why) {
-        let why = one_line(&why);
+    if let Some(failing) = host.as_ref().and_then(|h| h.failing.values().next()) {
+        let why = one_line(&failing.why);
         println!("note: the proof host gave no answer ({why}), so this may miss what waits there");
     }
     if signed_out {
@@ -1023,7 +1095,7 @@ pub(crate) fn wait(git: &Git, host: Option<&str>, numbers: &[u64], told: &[Told]
              login adds what waits there"
         );
     }
-    println!("next: {}", next(&rows, &known(&rows, &told)));
+    println!("next: {}", next(&rows, &told, &known(&rows, &told)));
     Ok(())
 }
 

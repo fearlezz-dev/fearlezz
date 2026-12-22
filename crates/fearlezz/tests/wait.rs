@@ -128,7 +128,7 @@ fn pull(number: u64, proof: Option<&str>, review: Option<&str>, merge: &str) -> 
     json!({
         "number": number, "url": format!("https://github.com/owner/repo/pull/{number}"),
         "state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": merge,
-        "reviewDecision": null, "latestReviews": {"nodes": []}, "headRefName": "feat/x", "headRefOid": HEAD,
+        "reviewDecision": null, "latestOpinionatedReviews": {"nodes": []}, "headRefName": "feat/x", "headRefOid": HEAD,
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes":
             [check("proof", proof), check("Fearlezz review", review)]}}}}]},
     })
@@ -324,11 +324,84 @@ fn notes_the_agent_got_wait_for_the_persons_look_after_a_push() {
 }
 
 #[test]
+fn notes_go_back_to_the_person_only_through_a_push() {
+    let host = host(
+        review("needs_change", 0, &[note("n1", "card.png", 10.0)]),
+        None,
+    );
+    let open = || Round::Pulls(vec![pull(12, GREEN, RED, "BLOCKED")]);
+    let running = || Round::Pulls(vec![pull(12, None, None, "BLOCKED")]);
+    let w = Waiting::new(&host.url, Some(HOST_TOKEN), &[open()]);
+    let first = w.run("20", &["--wait", "12"]);
+    let told = first.last_line().rsplit(' ').next().unwrap().to_string();
+
+    // CI ran again on the same head: the note is still the agent's, and it knows.
+    let rounds = [running(), running(), running(), open()];
+    let w = Waiting::new(&host.url, Some(HOST_TOKEN), &rounds);
+    let same = w.run("10", &["--wait", "12", "--told", &told]);
+    assert!(same.stdout.contains("nothing changed"), "{}", same.stdout);
+    assert!(same.last_line().ends_with(&told), "{}", same.last_line());
+
+    // After a push CI ran too, and the note the agent got is the person's to look at.
+    let w = Waiting::new(&host.url, Some(HOST_TOKEN), &rounds);
+    let before = told.replace("abc1234", "0000000");
+    let pushed = w.run("20", &["--wait", "12", "--told", &before]);
+    assert!(pushed.stdout.contains("another look"), "{}", pushed.stdout);
+
+    // The same when the wait learned of the failure in between.
+    let w = Waiting::new(&host.url, Some(HOST_TOKEN), &rounds);
+    let failed = before.replace("notes", "fix");
+    let pushed = w.run("20", &["--wait", "12", "--told", &failed]);
+    assert!(pushed.stdout.contains("another look"), "{}", pushed.stdout);
+}
+
+#[test]
+fn a_host_that_goes_away_turns_no_note_into_a_failure() {
+    let host = host(
+        review("needs_change", 0, &[note("n1", "card.png", 10.0)]),
+        None,
+    );
+    let rounds = [Round::Pulls(vec![pull(12, GREEN, RED, "BLOCKED")])];
+    let w = Waiting::new(&host.url, Some(HOST_TOKEN), &rounds);
+    let first = w.run("20", &["--wait", "12"]);
+    let told = first.last_line().rsplit(' ').next().unwrap().to_string();
+    host.state
+        .lock()
+        .unwrap()
+        .broken
+        .insert("/api/v2/work/owner/repo/feat/x".into());
+    let out = w.run("10", &["--wait", "12", "--told", &told]);
+    assert!(out.stdout.contains("nothing changed"), "{}", out.stdout);
+    assert!(out.last_line().ends_with(&told), "{}", out.last_line());
+}
+
+#[test]
+fn the_next_line_asks_only_for_what_is_said() {
+    let host = FakeHost::start();
+    let rounds = [Round::Pulls(vec![
+        pull(12, None, None, "BLOCKED"),
+        pull(14, GREEN, LOOK, "BLOCKED"),
+    ])];
+    let w = Waiting::new(&host.url, None, &rounds);
+    // The agent settled what 12 needed and pushed.
+    let out = w.run("20", &["--wait", "12", "14", "--told", "12.fix.0000000"]);
+    assert!(
+        !out.last_line().contains("needs you"),
+        "{}",
+        out.last_line()
+    );
+    assert!(
+        out.last_line()
+            .ends_with("--wait 12 14 --told 14.look.abc1234")
+    );
+}
+
+#[test]
 fn a_job_that_fails_again_on_the_same_head_is_said_again() {
     let host = FakeHost::start();
     let failed = || Round::Pulls(vec![pull(12, RED, RED, "BLOCKED")]);
     let running = || Round::Pulls(vec![pull(12, None, None, "BLOCKED")]);
-    let rounds = [failed(), running(), running(), failed()];
+    let rounds = [failed(), running(), failed()];
     let w = Waiting::new(&host.url, None, &rounds);
     let out = w.run("20", &["--wait", "12", "--told", "12.fix.abc1234"]);
     assert!(out.stdout.starts_with("needs you"), "{}", out.stdout);
@@ -389,7 +462,7 @@ fn changes_asked_on_github_go_back_to_the_reviewer_after_a_push() {
         );
         with(
             pull,
-            "latestReviews",
+            "latestOpinionatedReviews",
             json!({"nodes": [{"state": "CHANGES_REQUESTED", "commit": {"oid": on}}]}),
         )
     };
