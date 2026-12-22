@@ -57,4 +57,5 @@
   .ny-title h1 { font-size: 22px; }
   .ny-cols { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .ny-link { padding: 8px 0 8px 12px; }
+  .ny-overview .bp-footer { grid-template-columns: 1fr 1fr; }
 }
