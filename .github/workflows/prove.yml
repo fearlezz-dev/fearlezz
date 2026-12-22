@@ -69,10 +69,12 @@ jobs:
           devenv: ${{ inputs.devenv }}
           leg: ${{ toJSON(matrix) }}
 
-  # The required check: a leg that failed, was cancelled or never ran leaves it not proven.
+  # The required check: a leg that failed, was cancelled or never ran leaves it not proven. In a
+  # run that was cancelled as a whole it ends cancelled, which is no pass: with always() it would
+  # finish and could turn green for a title or commit that is no longer there.
   gate:
     needs: [plan, leg]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
