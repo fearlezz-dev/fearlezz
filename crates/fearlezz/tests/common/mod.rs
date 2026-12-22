@@ -94,7 +94,7 @@ impl Repo {
 
     /// Points `origin` at GitHub and puts a fake `gh` running `script` first on a PATH, which
     /// it returns, so a run asks it for the branch's pull request. The fake lives in the git
-    /// folder, outside the work, and fails unless it is asked `pr view --json title,state`.
+    /// folder, outside the work, and fails unless it is asked what `title.rs` asks.
     pub(crate) fn fake_gh(&self, script: &str) -> String {
         self.git(&[
             "remote",

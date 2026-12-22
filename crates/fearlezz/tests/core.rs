@@ -735,12 +735,17 @@ fn the_final_stage_counts_nothing_of_a_pull_request_from_a_fork() {
 
 /// `gh` doing `first` while working and `then` at the last stage; whether `tests` ran again.
 fn runs_again(first: &str, then: &str) -> bool {
+    runs_again_after("working", first, then)
+}
+
+/// As [`runs_again`], with the first run at `stage`.
+fn runs_again_after(stage: &str, first: &str, then: &str) -> bool {
     let repo = committed_change();
     let path = repo.fake_gh(". .runs/gh-says");
     let cache = repo.path(".runs/cache");
     repo.write(".runs/gh-says", first);
-    let working = repo.fz_env(&["run", "--stage", "working"], &[("PATH", &path)]);
-    assert!(working.ok, "{}\n{}", working.stdout, working.stderr);
+    let before = repo.fz_env(&["run", "--stage", stage], &[("PATH", &path)]);
+    assert!(before.ok, "{}\n{}", before.stdout, before.stderr);
     repo.write(".runs/gh-says", then);
     // Another cache folder, as if the kept answer were a minute old.
     let env = [
@@ -762,10 +767,41 @@ fn a_pass_keeps_whether_it_was_made_on_a_fork() {
     let down = "echo 'no network' >&2; exit 1";
     // Closed since, so the branch has no open pull request any more.
     assert!(runs_again(&pull("OPEN", true), &pull("CLOSED", true)));
+    // Closed or merged before the first run: GitHub still says whose branch it is.
+    for state in ["CLOSED", "MERGED"] {
+        assert!(runs_again(&pull(state, true), &pull(state, true)));
+        assert!(!runs_again(&pull(state, false), &pull(state, false)));
+    }
     assert!(runs_again(down, &pull("OPEN", false)));
     assert!(runs_again(&pull("CLOSED", false), &pull("OPEN", true)));
     // What was known stays known when GitHub does not answer.
     assert!(!runs_again(&pull("OPEN", false), down));
+    // A journal can go on over branches: a fork's last stage answers for the fork alone.
+    let at_last = |then: &str| runs_again_after("merge", &pull("OPEN", true), then);
+    assert!(at_last(&pull("OPEN", false)));
+    assert!(!at_last(&pull("OPEN", true)));
+    assert!(!at_last(down));
+}
+
+/// Where Fearlezz cannot tell a fork from the project's own work, nothing counts as its own.
+#[test]
+fn work_on_a_remote_that_cannot_be_asked_runs_again_at_the_final_stage() {
+    for (name, url, again) in [
+        ("origin", "/srv/git/widget.git", false),
+        ("origin", "file:///srv/git/widget.git", false),
+        ("origin", "git@github-work:acme/widget.git", true),
+        ("origin", "https://someone@github.com/acme/widget.git", true),
+        ("origin", "https://git.example.com/acme/widget.git", true),
+        ("upstream", "https://github.com/acme/widget.git", true),
+    ] {
+        let repo = committed_change();
+        repo.git(&["remote", "add", name, url]);
+        assert!(repo.fz(&["run", "--stage", "working"]).ok);
+        let out = repo.fz(FINAL);
+        assert!(out.ok, "{url}: {}\n{}", out.stdout, out.stderr);
+        let ran = runs(&repo.path(".runs/tests"));
+        assert_eq!(ran, 1 + usize::from(again), "{name} {url}");
+    }
 }
 
 #[test]

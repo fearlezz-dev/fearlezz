@@ -39,10 +39,10 @@ pub(crate) struct RunResult {
     pub tree: String,
     /// The journal that ran it, so a result's origin is always visible.
     pub journal: String,
-    /// Whether it was known when it ran that the work was no pull request from a fork. Results
-    /// stored before this was kept do not say, so they are not.
+    /// Whether the work was a pull request from a fork when it ran; none when that was not known,
+    /// as for results stored before this was kept.
     #[serde(default)]
-    pub own: bool,
+    pub fork: Option<bool>,
     pub stage: String,
     pub outcome: Outcome,
     pub exit_code: Option<i32>,
@@ -113,18 +113,21 @@ impl<'a> AtFinal<'a> {
         }
     }
 
-    /// One made at the final stage counts. One made earlier only when it was known then that the
-    /// work was no fork's pull request, and it has not turned out to be one since. A check that
-    /// needs services or the preview runs again there, since an earlier pass may have used data
-    /// the work left behind.
+    /// One made at the final stage counts, but a fork's not for work that is no fork's: a journal
+    /// can go on over branches. One made earlier only when it was known then that the work was no
+    /// fork's pull request, and it has not turned out to be one since. A check that needs services
+    /// or the preview runs again there, since an earlier pass may have used data the work left
+    /// behind.
     pub(crate) fn counts(&self, run: &RunResult) -> bool {
+        if run.journal != self.journal {
+            return false;
+        }
+        let from_fork = || crate::title::from_fork(self.git);
+        if run.stage == self.stage {
+            return run.fork != Some(true) || from_fork() != Some(false);
+        }
         let needs = &self.check.needs;
-        run.journal == self.journal
-            && (run.stage == self.stage
-                || run.own
-                    && !needs.services
-                    && !needs.preview
-                    && crate::title::from_fork(self.git) != Some(true))
+        run.fork == Some(false) && !needs.services && !needs.preview && from_fork() != Some(true)
     }
 }
 

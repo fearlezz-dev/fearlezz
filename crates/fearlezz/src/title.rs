@@ -37,13 +37,14 @@ pub(crate) type Found = Result<Title, NoTitle>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Title(pub String);
 
-/// The branch's open pull request as `gh` told it, or why there is none.
+/// The branch's pull request as `gh` told it, open or not, or why there is none.
 type Asked = Result<Pull, NoTitle>;
 
-/// What is asked of an open pull request.
+/// What is asked of a pull request.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Pull {
     title: String,
+    open: bool,
     /// Whether its branch is in a fork; none when `gh` did not say.
     fork: Option<bool>,
 }
@@ -93,11 +94,18 @@ pub(crate) fn of(git: &Git) -> Found {
     if workflow.actions {
         return Err(NoTitle::NoPullRequestEvent);
     }
-    pull(git).map(|pull| Title(pull.title))
+    let pull = pull(git)?;
+    if pull.open {
+        Ok(Title(pull.title))
+    } else {
+        Err(NoTitle::NoOpenPull)
+    }
 }
 
-/// Whether the work here is a pull request from a fork; none when that is not known. A branch
-/// without an open pull request, and one whose `origin` is not on GitHub, is the developer's own.
+/// Whether the work here is a pull request from a fork, also one that is closed or merged; none
+/// when that is not known. A branch without a pull request is the developer's own, and so is any
+/// in a repository with no remote but folders on this machine. Of any other remote that is not
+/// plainly GitHub's nobody can be asked, so it is not known.
 pub(crate) fn from_fork(git: &Git) -> Option<bool> {
     // A runner's results stay on it, so there it is never asked.
     if crate::action::Workflow::read().actions {
@@ -105,7 +113,8 @@ pub(crate) fn from_fork(git: &Git) -> Option<bool> {
     }
     match pull(git) {
         Ok(pull) => pull.fork,
-        Err(NoTitle::NotOnGitHub | NoTitle::NoOpenPull) => Some(false),
+        Err(NoTitle::NoOpenPull) => Some(false),
+        Err(NoTitle::NotOnGitHub) => git.only_on_this_machine().then_some(false),
         Err(
             NoTitle::NoPullRequestEvent
             | NoTitle::NoBranch
@@ -116,7 +125,7 @@ pub(crate) fn from_fork(git: &Git) -> Option<bool> {
     }
 }
 
-/// The branch's open pull request, asked at most once per command.
+/// The branch's pull request, asked at most once per command.
 fn pull(git: &Git) -> Asked {
     let asked = ASKED.get_or_init(Mutex::default);
     if let Some(known) = asked.lock().ok().and_then(|a| a.get(&git.root).cloned()) {
@@ -129,7 +138,7 @@ fn pull(git: &Git) -> Asked {
     pull
 }
 
-/// The branch's open pull request, from the kept answer while it is fresh, else from `gh`.
+/// The branch's pull request, from the kept answer while it is fresh, else from `gh`.
 /// Without a GitHub `origin` or a branch there is none, before `gh` is ever asked.
 fn local(git: &Git) -> Asked {
     git.github_repository().ok_or(NoTitle::NotOnGitHub)?;
@@ -138,7 +147,7 @@ fn local(git: &Git) -> Asked {
     kept("pulls", &key, || ask(git))
 }
 
-/// What `gh pr view` says about the checked out branch's pull request, when it is open.
+/// What `gh pr view` says about the checked out branch's pull request.
 fn ask(git: &Git) -> Asked {
     use crate::process::Failed;
     #[derive(Deserialize)]
@@ -168,12 +177,9 @@ fn ask(git: &Git) -> Asked {
     };
     let said: Said = serde_json::from_slice(&out)
         .map_err(|e| NoTitle::GhFailed(format!("its answer is not the JSON asked for: {e}")))?;
-    if said.state == "OPEN" {
-        Ok(Pull {
-            title: said.title,
-            fork: said.is_cross_repository,
-        })
-    } else {
-        Err(NoTitle::NoOpenPull)
-    }
+    Ok(Pull {
+        title: said.title,
+        open: said.state == "OPEN",
+        fork: said.is_cross_repository,
+    })
 }

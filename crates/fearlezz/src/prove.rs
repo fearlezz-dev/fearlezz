@@ -231,8 +231,10 @@ fn run_at(
         shell: site.wt.env.shell.as_deref(),
         tree: &site.wt.tree,
         journal,
-        own: matches!(site.of, Of::Change { .. })
-            && crate::title::from_fork(&site.wt.git) == Some(false),
+        fork: match site.of {
+            Of::Change { .. } => crate::title::from_fork(&site.wt.git),
+            Of::Base => None,
+        },
         stage: site.stage,
         vars: &vars,
         changed: &site.wt.lines,
