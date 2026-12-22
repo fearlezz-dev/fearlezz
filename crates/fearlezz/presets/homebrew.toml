@@ -1,0 +1,18 @@
+# Homebrew: a formula in a tap, the GitHub repository `brew` reads. The project keeps the
+# formula, and each release fills in {{version}}, {{tag}} and {{sha256 <file>}}, the digest of one
+# of the files it names:
+#
+#   [release.homebrew]
+#   version = "Cargo.toml"
+#   tap = "acme/homebrew-tap"
+#   formula = "packaging/widget.rb"    # Formula/widget.rb in the tap
+#   files = ["dist/*.tar.gz"]
+#   after = ["github"]                 # the release the formula downloads from
+#
+# The release has landed when the tap holds exactly that formula. It is pushed with
+# HOMEBREW_TAP_DEPLOY_KEY, the private half of a deploy key of the tap that may write; without
+# it git uses its own login.
+
+[release.homebrew]
+keeps = "newest"
+secrets = ["HOMEBREW_TAP_DEPLOY_KEY"]

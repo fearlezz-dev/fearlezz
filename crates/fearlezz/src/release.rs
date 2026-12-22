@@ -24,6 +24,7 @@ use crate::git::Git;
 use crate::host::{self, Body, Limit};
 use crate::names::Named;
 use crate::process::{Call, Output, Project, Secrets};
+use crate::tap::{self, Tap};
 
 /// The prefix of the check a place's dry run becomes: `release/<place>`.
 pub(crate) const CHECK_PREFIX: &str = "release/";
@@ -38,8 +39,7 @@ const POLL: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug)]
 pub(crate) struct Place {
     pub name: String,
-    pub publish: String,
-    pub landed: Landed,
+    pub goes: Goes,
     /// Variables its publish and landed commands see, shown as they are. Its dry run sees
     /// none, so a token kept here never reaches a check's log or proof.
     pub env: Vec<String>,
@@ -78,6 +78,15 @@ pub(crate) enum Keeps {
 impl Named for Keeps {
     const NAMES: &'static [(&'static str, Keeps)] =
         &[("every", Keeps::Every), ("newest", Keeps::Newest)];
+}
+
+/// How a release goes to a place, and how Fearlezz tells it is there.
+#[derive(Clone, Debug)]
+pub(crate) enum Goes {
+    /// By the place's own publish command.
+    Command { publish: String, landed: Landed },
+    /// As a formula Fearlezz pushes to a Homebrew tap.
+    Tap(Tap),
 }
 
 /// How Fearlezz tells a place has the version.
@@ -128,8 +137,10 @@ struct RawPlace {
                   lets serde accept the key"
     )]
     dry: Option<String>,
-    publish: String,
-    landed: RawLanded,
+    publish: Option<String>,
+    landed: Option<RawLanded>,
+    tap: Option<String>,
+    formula: Option<String>,
     #[serde(default)]
     env: Vec<String>,
     #[serde(default)]
@@ -161,16 +172,30 @@ pub(crate) fn parse(table: Option<&toml::Value>) -> Result<Vec<Place>> {
     let mut places = Vec::new();
     for (name, p) in raw {
         let at = || format!("release.{name}");
-        let landed = match p.landed {
-            RawLanded::Command(cmd) => Landed::Command(cmd),
-            RawLanded::Read { read, url } => Landed::Read {
-                reader: Reader::named(&read)
-                    .map_err(|names| {
-                        anyhow::anyhow!("no landed reader \"{read}\"; readers are {names}")
-                    })
-                    .with_context(at)?,
-                url,
+        let goes = match (p.tap, p.publish, p.landed) {
+            (Some(tap), None, None) => {
+                Goes::Tap(Tap::new(tap, p.formula).map_err(|e| e.context(at()))?)
+            }
+            (Some(_), _, _) => {
+                bail!("release.{name}: a tap has its own publish and landed; drop them")
+            }
+            (None, Some(publish), Some(landed)) => Goes::Command {
+                publish,
+                landed: match landed {
+                    RawLanded::Command(cmd) => Landed::Command(cmd),
+                    RawLanded::Read { read, url } => Landed::Read {
+                        reader: Reader::named(&read)
+                            .map_err(|names| {
+                                anyhow::anyhow!("no landed reader \"{read}\"; readers are {names}")
+                            })
+                            .with_context(at)?,
+                        url,
+                    },
+                },
             },
+            (None, _, _) => {
+                bail!("release.{name}: it needs publish and landed, or tap and formula")
+            }
         };
         let tag = p.tag.unwrap_or_else(|| "v{version}".into());
         if !tag.contains("{version}") {
@@ -190,8 +215,7 @@ pub(crate) fn parse(table: Option<&toml::Value>) -> Result<Vec<Place>> {
         };
         places.push(Place {
             name,
-            publish: p.publish,
-            landed,
+            goes,
             env: p.env,
             secrets: p.secrets,
             dir: p.dir,
@@ -304,6 +328,17 @@ pub(crate) fn add_dry_checks(
 }
 
 impl Place {
+    /// The registry Fearlezz asks about it, when it asks one.
+    fn reader(&self) -> Option<Reader> {
+        match self.goes {
+            Goes::Command {
+                landed: Landed::Read { reader, .. },
+                ..
+            } => Some(reader),
+            _ => None,
+        }
+    }
+
     /// `script` as one of its commands: in its folder, with its variables and its secrets.
     fn command(&self, script: &str) -> Command {
         Command {
@@ -331,16 +366,19 @@ struct Release {
 }
 
 impl Release {
+    /// What a tap's formula is filled in with.
+    fn fill<'a>(&'a self, at: &At<'a>) -> tap::Fill<'a> {
+        tap::Fill {
+            root: at.root,
+            version: &self.package.version,
+            tag: &self.tag,
+            files: &self.files,
+        }
+    }
+
     /// How the release is named at this place: the tag for GitHub, the version elsewhere.
     fn shown(&self, place: &Place) -> String {
-        let tagged = matches!(
-            place.landed,
-            Landed::Read {
-                reader: Reader::Github,
-                ..
-            }
-        );
-        let what = if tagged {
+        let what = if place.reader() == Some(Reader::Github) {
             &self.tag
         } else {
             &self.package.version
@@ -387,7 +425,7 @@ pub(crate) fn run(places: &[Place], at: &At<'_>, mode: Mode) -> bool {
     if places.is_empty() {
         println!("no place to release to in fearlezz.toml");
         println!(
-            "next: add one: use = [\"crates\"] (or npm, pub, github), or a [release.<place>] of your own with publish and landed"
+            "next: add one: use = [\"crates\"] (or npm, pub, github, homebrew), or a [release.<place>] of your own with publish and landed"
         );
         return true;
     }
@@ -486,10 +524,7 @@ fn released(version: &str) -> bool {
 /// What the place lacks that only the project can name. A piece may leave it out, so it is
 /// asked for when the release runs.
 fn lacks(place: &Place) -> Result<()> {
-    let reader = match &place.landed {
-        Landed::Read { reader, .. } => Some(*reader),
-        Landed::Command(_) => None,
-    };
+    let reader = place.reader();
     if place.version.is_none() && reader.and_then(Reader::manifest).is_none() {
         bail!(
             "name the file its version comes from in [release.{}], such as version = \"Cargo.toml\"",
@@ -545,7 +580,7 @@ fn release(place: &Place, at: &At<'_>, mode: Mode) -> Result<Came> {
             place,
             project,
             call: call.clone(),
-            secrets: project.given(&place.command(&place.publish), &reason)?,
+            secrets: project.given(&place.command(""), &reason)?,
         })
     };
     let commands = commands()?;
@@ -557,16 +592,7 @@ fn release(place: &Place, at: &At<'_>, mode: Mode) -> Result<Came> {
         return Ok(Came::Lacks(format!("{shown} is not there{why}")));
     }
     println!("{}: publishing {shown}", place.name);
-    let ran = commands
-        .run(&place.publish, Output::Terminal)
-        .with_context(|| format!("starting the publish command of {}", place.name))?;
-    if !ran.exit.success() {
-        let code = ran
-            .exit
-            .code()
-            .map_or_else(|| "a signal".to_string(), |c| format!("exit code {c}"));
-        bail!("publish ended with {code}");
-    }
+    publish(place, &release, at, &commands)?;
     let deadline = Instant::now() + Duration::from_secs(place.wait);
     loop {
         // A registry that stumbles once (a 502, a rate limit) is asked again until the end.
@@ -602,6 +628,38 @@ impl Commands<'_> {
     }
 }
 
+/// Publishes the release to the place.
+fn publish(place: &Place, release: &Release, at: &At<'_>, commands: &Commands<'_>) -> Result<()> {
+    match &place.goes {
+        Goes::Command { publish, .. } => {
+            let ran = commands
+                .run(publish, Output::Terminal)
+                .with_context(|| format!("starting the publish command of {}", place.name))?;
+            if !ran.exit.success() {
+                let code = ran
+                    .exit
+                    .code()
+                    .map_or_else(|| "a signal".to_string(), |c| format!("exit code {c}"));
+                bail!("publish ended with {code}");
+            }
+            Ok(())
+        }
+        Goes::Tap(tap) => tap.push(
+            &tap.filled(&release.fill(at))?,
+            &release.shown(place),
+            &reach(at, &commands.secrets),
+        ),
+    }
+}
+
+/// How a tap is reached with the place's secrets.
+fn reach<'a>(at: &'a At<'_>, secrets: &'a Secrets) -> tap::Reach<'a> {
+    tap::Reach {
+        api: &at.github.api,
+        key: secrets.get(tap::DEPLOY_KEY),
+    }
+}
+
 /// Whether the place has the release: Ok, or Err with why not when the reader can say. A
 /// landed command runs as one of `commands`, and a reader asks with their tokens.
 fn landed(
@@ -610,7 +668,15 @@ fn landed(
     at: &At<'_>,
     commands: &Commands<'_>,
 ) -> Result<Result<(), Option<String>>> {
-    match &place.landed {
+    let landed = match &place.goes {
+        Goes::Command { landed, .. } => landed,
+        Goes::Tap(tap) => {
+            let formula = tap.filled(&release.fill(at))?;
+            let has = tap.has(&formula, &reach(at, &commands.secrets))?;
+            return Ok(has.map_err(Some));
+        }
+    };
+    match landed {
         Landed::Command(script) => {
             let ran = commands
                 .run(script, Output::Nowhere)
@@ -780,10 +846,10 @@ fn manifest_path(place: &Place) -> PathBuf {
     if let Some(file) = &place.version {
         return PathBuf::from(file);
     }
-    let file = match &place.landed {
-        Landed::Read { reader, .. } => reader.manifest().unwrap_or_default(),
-        Landed::Command(_) => "",
-    };
+    let file = place
+        .reader()
+        .and_then(Reader::manifest)
+        .unwrap_or_default();
     match &place.dir {
         Some(dir) => Path::new(dir).join(file),
         None => PathBuf::from(file),

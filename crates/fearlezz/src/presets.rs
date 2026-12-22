@@ -38,6 +38,7 @@ pub(crate) const BUILTIN: &[(&str, &str)] = &[
     ("go", include_str!("../presets/go.toml")),
     ("go-race", include_str!("../presets/go-race.toml")),
     ("helm", include_str!("../presets/helm.toml")),
+    ("homebrew", include_str!("../presets/homebrew.toml")),
     ("kotlin", include_str!("../presets/kotlin.toml")),
     ("kustomize", include_str!("../presets/kustomize.toml")),
     ("lua", include_str!("../presets/lua.toml")),
