@@ -279,6 +279,14 @@ pub(crate) fn status(git: &Git, url: &str) -> (Vec<String>, usize) {
     }
 }
 
+/// Where review of the branch's work stands, when signed in and the host answers in time.
+pub(crate) fn review(git: &Git, url: &str) -> Option<fearlezz_proof::review::Review> {
+    match read(git, url, Some(QUICK_SECONDS)) {
+        Read::Feedback(_, feedback) => feedback.review,
+        Read::Nothing | Read::Said(_) => None,
+    }
+}
+
 /// How many notes are open on the branch's work, for the stop hook; none when it cannot tell.
 pub(crate) fn open_notes(git: &Git, url: &str) -> usize {
     match read(git, url, Some(QUICK_SECONDS)) {

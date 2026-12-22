@@ -321,6 +321,19 @@ fn a_description_carries_the_list_and_reads_back_the_same() {
 }
 
 #[test]
+fn a_description_shows_the_words_without_tags_mentions_or_links_in_them() {
+    let asked = Asked {
+        purpose: "Vec<String> for @someone, as in #12".into(),
+        parts: vec![Part::new("Returns Vec<String>")],
+    };
+    let block = asked.block();
+    for live in ["<String>", "@someone", "#12"] {
+        assert!(!block.contains(live), "{live}: {block}");
+    }
+    assert_eq!(Asked::read(&block), Some(asked));
+}
+
+#[test]
 fn a_description_without_a_whole_block_has_no_list() {
     let block = asked().block();
     let unclosed = block.replace("<!-- /fearlezz asked -->", "");

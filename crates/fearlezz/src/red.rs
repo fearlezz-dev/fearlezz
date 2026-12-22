@@ -194,6 +194,10 @@ pub(crate) struct Mark {
     /// other checks show. None in a mark kept before marks said it, which is compared again.
     #[serde(default)]
     pub shows: Option<bool>,
+    /// All it found, which a part of what was asked is shown by. None in a mark kept before
+    /// marks held it.
+    #[serde(default)]
+    pub red: Option<Red>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -216,6 +220,7 @@ impl Mark {
         Mark {
             unshown,
             shows: Some(red.verdict.shows_fix()),
+            red: Some(red.clone()),
         }
     }
 
