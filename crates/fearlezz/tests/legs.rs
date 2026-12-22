@@ -707,7 +707,7 @@ fn the_action_takes_the_newest_proof_the_base_holds() {
     let repo = repo_with(CONFIG);
     let head = || repo.git(&["rev-parse", "HEAD"]).trim().to_string();
     let first = head();
-    let mut commit = |name: &str| {
+    let commit = |name: &str| {
         repo.write("src/lib.rs", &format!("fn {name}() {{}}\n"));
         repo.commit(name);
         head()
