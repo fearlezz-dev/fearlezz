@@ -489,7 +489,7 @@ fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let workflow = action::Workflow::read();
     let ctx = ctx()?;
     let mut wt = ctx.worktree()?;
-    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some())?;
+    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some());
     let planned = legs_planned(&ctx, &mut wt, reuse.as_ref())?;
     let ids: Vec<String> = planned.iter().map(|l| l.id.clone()).collect();
     let entries: Vec<serde_json::Value> = planned.iter().map(|l| legs::entry(l, &ids)).collect();
@@ -555,7 +555,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     let workflow = action::Workflow::read();
     let ctx = ctx()?;
     let mut wt = ctx.worktree()?;
-    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some())?;
+    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some());
     let found = legs::read_legs(dir)?;
     let mut proof = report::ci_proof(&ctx, &workflow)?;
     println!(

@@ -349,32 +349,44 @@ pub(crate) struct Reuse {
 }
 
 impl Reuse {
-    /// The proof in `dir` (a bundle with `proof.json`), when a pull request is proved: a push
-    /// reuses nothing. None also when the base branch has no proof yet, and for a proof of a pull
+    /// The proof in `dir` (a bundle with `proof.json`) or, of a commit before the base, in its
+    /// folder `older`, when a pull request is proved: a push reuses nothing. None also when the
+    /// base branch has no proof yet or none that can be read, and for a proof of a pull
     /// request: only what the base branch itself proved counts.
-    pub(crate) fn read(dir: Option<&Path>, pull: bool) -> Result<Option<Reuse>> {
-        let Some(dir) = dir.filter(|_| pull) else {
-            return Ok(None);
-        };
-        let path = dir.join("proof.json");
-        if !path.exists() {
+    pub(crate) fn read(dir: Option<&Path>, pull: bool) -> Option<Reuse> {
+        let dir = dir.filter(|_| pull)?;
+        let Some(path) = [dir.join("proof.json"), dir.join("older/proof.json")]
+            .into_iter()
+            .find(|p| p.exists())
+        else {
             // Stderr: the plan's stdout is JSON alone.
             eprintln!(
                 "reuse: no proof of the base branch in {}, so every check runs",
                 dir.display()
             );
-            return Ok(None);
-        }
-        let base: Proof = serde_json::from_slice(&std::fs::read(&path)?)
-            .with_context(|| format!("reading {}", path.display()))?;
+            return None;
+        };
+        let read = std::fs::read(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| Ok(serde_json::from_slice::<Proof>(&bytes)?));
+        let base = match read {
+            Ok(base) => base,
+            Err(e) => {
+                eprintln!(
+                    "reuse: {} cannot be read ({e:#}), so every check runs",
+                    path.display()
+                );
+                return None;
+            }
+        };
         if base.pull.is_some() {
             eprintln!(
                 "reuse: {} proves a pull request, not the base branch, so every check runs",
                 path.display()
             );
-            return Ok(None);
+            return None;
         }
-        Ok(Some(Reuse { base }))
+        Some(Reuse { base })
     }
 
     /// The base's pass of `id` on `platform` that read exactly `key`, when it saw one there;

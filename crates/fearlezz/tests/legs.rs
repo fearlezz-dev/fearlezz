@@ -627,7 +627,8 @@ fn a_pull_request_that_reverts_its_base_reuses_no_older_pass() {
 
 /// The run whose proof the action's step takes for a pull request on `base`, when `gh` lists
 /// `runs` (a run's id and its commit, newest first) as the ended proof runs of the base
-/// branch's pushes, and only those in `kept` still have their proof; empty when it takes none.
+/// branch's pushes, and only those in `kept` still have their proof, with the folder it puts the
+/// proof in; empty when it takes none.
 fn run_taken(repo: &Repo, base: &str, runs: &[(u32, &str)], kept: &[u32]) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let action = std::fs::read_to_string(root.join("action.yml")).unwrap();
@@ -659,7 +660,9 @@ case "$2" in
     # Only a push's proof counts: never a pull request's, nor a scheduled run's.
     case "$*" in *"--branch main --event push"*) cat "$LIST" ;; *) exit 2 ;; esac ;;
   download)
-    case " $KEPT " in *" $3 "*) printf %s "$3" > "$TAKEN" ;; *) exit 1 ;; esac ;;
+    case " $KEPT " in *" $3 "*) ;; *) exit 1 ;; esac
+    for into; do :; done
+    printf %s "$3 in ${into#"$RUNNER_TEMP/"}" > "$TAKEN" ;;
 esac
 "#,
     )
@@ -721,9 +724,15 @@ fn the_action_takes_the_newest_proof_the_base_holds() {
         (2, second.as_str()),
         (1, first.as_str()),
     ];
-    assert_eq!(run_taken(&repo, &base, &runs, &[1, 2, 3, 4]), "3");
-    // A cancelled run kept no proof, so the one before it is taken.
-    assert_eq!(run_taken(&repo, &base, &runs, &[1, 2, 4]), "2");
+    assert_eq!(
+        run_taken(&repo, &base, &runs, &[1, 2, 3, 4]),
+        "3 in fearlezz-base"
+    );
+    // Apart from the base's own, so a Fearlezz that cannot tell it is older never reads it.
+    assert_eq!(
+        run_taken(&repo, &base, &runs, &[1, 2, 4]),
+        "2 in fearlezz-base/older"
+    );
     assert_eq!(run_taken(&repo, &base, &runs, &[4]), "");
     assert_eq!(run_taken(&repo, &base, &[], &[]), "");
 }
@@ -771,6 +780,45 @@ fn a_failed_or_unstable_result_of_the_base_is_never_reused() {
         ui(p)["outcome"] = "failed".into();
     });
     assert!(planned(&repo).contains(&"mac/ui".into()));
+}
+
+#[test]
+fn a_proof_of_an_older_commit_is_read_from_its_own_folder() {
+    let repo = branch();
+    base_proof(&repo);
+    std::fs::create_dir_all(repo.path("base/older")).unwrap();
+    std::fs::rename(
+        repo.path("base/proof.json"),
+        repo.path("base/older/proof.json"),
+    )
+    .unwrap();
+    assert!(!planned(&repo).contains(&"mac/ui".into()));
+}
+
+#[test]
+fn a_proof_that_cannot_be_read_reuses_nothing() {
+    let repo = branch();
+    base_proof(&repo);
+    std::fs::write(repo.path("base/proof.json"), "{\"schema\": 1, ").unwrap();
+    assert!(planned(&repo).contains(&"mac/ui".into()));
+}
+
+/// The gate reads the proof the plan kept, not whatever is newest by then.
+#[test]
+fn the_action_hands_the_plans_proof_to_the_gate() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let action = std::fs::read_to_string(root.join("action.yml")).unwrap();
+    let step = |name: &str| {
+        let (_, rest) = action.split_once(&format!("- name: {name}\n")).unwrap();
+        rest.split("\n    - ").next().unwrap().to_string()
+    };
+    let found = step("The base's newest proof");
+    assert!(found.contains("if: inputs.plan == 'true' &&"), "{found}");
+    let kept = step("Keep the base's proof for the gate");
+    assert!(kept.contains("name: fearlezz-base\n"), "{kept}");
+    let used = step("The base's proof the plan used");
+    assert!(used.contains("if: inputs.gate == 'true'\n"), "{used}");
+    assert!(used.contains("pattern: fearlezz-base\n"), "{used}");
 }
 
 #[test]

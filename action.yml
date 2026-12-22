@@ -123,9 +123,11 @@ runs:
     # A pull request reuses passes from the proof a push to its base branch kept: the gate's
     # bundle of the newest ended run of this workflow on a commit the base commit holds, since
     # the base commit itself may still be proving. A run that failed counts too, so a check that
-    # fails there is not passed over for an older pass; one cancelled kept no proof. None is fine.
+    # fails there is not passed over for an older pass; one without a proof is passed over. None
+    # is fine. A proof of an older commit goes into `older`: a Fearlezz that knows to compare it
+    # with the base commit reads it there, and an earlier one finds nothing and runs every check.
     - name: The base's newest proof
-      if: (inputs.plan == 'true' || inputs.gate == 'true') && github.event.pull_request.base.sha != ''
+      if: inputs.plan == 'true' && github.event.pull_request.base.sha != ''
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -145,9 +147,13 @@ runs:
         if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then runs+=$'\n'$(pushes "$DEFAULT_BRANCH"); fi
         while read -r run sha; do
           if [ -z "$run" ]; then continue; fi
-          if [ "$sha" != "$BASE_SHA" ] && ! git merge-base --is-ancestor "$sha" "$BASE_SHA" 2>/dev/null; then continue; fi
+          into=$RUNNER_TEMP/fearlezz-base
+          if [ "$sha" != "$BASE_SHA" ]; then
+            if ! git merge-base --is-ancestor "$sha" "$BASE_SHA" 2>/dev/null; then continue; fi
+            into=$into/older
+          fi
           if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name fearlezz-proof \
-            --dir "$RUNNER_TEMP/fearlezz-base" < /dev/null; then
+            --dir "$into" < /dev/null; then
             echo "Reusing what the proof of $sha passed, where the inputs are the same."
             break
           fi
@@ -160,6 +166,24 @@ runs:
         legs=$(fearlezz run --ci --plan --reuse "$RUNNER_TEMP/fearlezz-base")
         echo "legs=$legs" >> "$GITHUB_OUTPUT"
         echo "$legs"
+    # The gate fills in what the plan left out, so it reads the same proof: by then a newer one
+    # may be there that says something else.
+    - name: Keep the base's proof for the gate
+      if: inputs.plan == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: fearlezz-base
+        path: ${{ runner.temp }}/fearlezz-base/**/proof.json
+        if-no-files-found: ignore
+        overwrite: true
+    # By pattern, since a name that is not there fails the step.
+    - name: The base's proof the plan used
+      if: inputs.gate == 'true'
+      uses: actions/download-artifact@v4
+      with:
+        pattern: fearlezz-base
+        path: ${{ runner.temp }}/fearlezz-base
+        merge-multiple: true
     - name: The legs' proofs
       if: inputs.gate == 'true'
       uses: actions/download-artifact@v4
