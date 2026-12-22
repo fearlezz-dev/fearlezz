@@ -220,7 +220,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     if (!p || !c) return undefined;
     const notesOf = (m: Shown) => notesOn(props.state, m.check, m.picture.name, props.run).map((n) => n.note.id);
     const seen = new Set(notesOf(p));
-    const now = answeredBy(p, c.members).filter((m) => m.key === p.key || notesOf(m).every((id) => seen.has(id)));
+    const now = answeredBy(p, c).filter((m) => m.key === p.key || notesOf(m).every((id) => seen.has(id)));
     // The same pictures stay the same list, so an event that changes none of them draws nothing.
     return were?.length === now.length && now.every((m, i) => m === were[i]) ? were : now;
   });
@@ -691,7 +691,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const alike = createMemo(() => {
     const p = current();
     const c = change();
-    return p && c ? alikeOf(p, c.members).filter((m) => m.key !== p.key) : [];
+    return p && c ? alikeOf(p, c).filter((m) => m.key !== p.key) : [];
   });
   const changeWaits = (c: Change) => c.members.filter(waits).length;
   const position = () => (pass() === "changes" ? changes().findIndex((c) => c === change()) + 1 : order().findIndex((o) => o.key === currentKey()) + 1);

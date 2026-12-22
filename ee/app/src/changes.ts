@@ -6,7 +6,7 @@
 
 import { type Shown, isFilm, screensOf } from "./pictures";
 import type { Box } from "./pictures";
-import type { Run, Spot } from "./proof";
+import type { Run } from "./proof";
 import { toLookAt } from "./review";
 
 /** Pictures a person judges at once. */
@@ -17,6 +17,9 @@ export type Change = {
   /** The picture to look at first, on which most changed, then those on which only some of that
    * changed, in the order the tool took them. */
   members: Shown[];
+  /** What changed on each of them, by its key, read once when the changes are: a step through a
+   * large one asks for that of all its pictures. */
+  laid: ReadonlyMap<string, Laid>;
 };
 
 /** The two passes: the changes, then the rest. */
@@ -29,24 +32,15 @@ type Laid = { spots: { change: string; x: number; y: number }[]; at: Map<string,
 /** A place as one number, for the sets of places. */
 const place = (x: number, y: number) => x * 1_000_000 + y;
 
-/** What was read of a comparison's spots, which never change: a step through a large change asks
- * for those of all its pictures. */
-const read = new WeakMap<Spot[], Laid | undefined>();
-
 /** All that changed on a changed still. None for a picture that joins no change: a film, a still
  * that is not changed or whose marks changed, a flaky one, and one from a CLI that did not say
  * it, whose colour keys alone could hide a change. */
 function laid(p: Shown): Laid | undefined {
   const c = p.picture.comparison;
   if (!c || !c.still || c.verdict !== "changed" || isFilm(p.picture) || !toLookAt(p) || !c.spots?.length) return undefined;
-  if (!read.has(c.spots)) read.set(c.spots, readSpots(c.spots));
-  return read.get(c.spots);
-}
-
-function readSpots(all: Spot[]): Laid | undefined {
   const spots: Laid["spots"] = [];
   const at: Laid["at"] = new Map();
-  for (const { change, boxes } of all) {
+  for (const { change, boxes } of c.spots) {
     const [first] = boxes;
     if (!first) return undefined;
     const [x, y] = first;
@@ -70,22 +64,18 @@ function holds(seen: Laid, other: Laid): boolean {
   });
 }
 
-/** Whether who looked at `seen` has seen all that changed on `other`, a picture of its check. */
-export function shows(seen: Shown, other: Shown): boolean {
-  const [a, b] = [laid(seen), laid(other)];
-  return seen.check === other.check && !!a && !!b && holds(a, b);
+/** Of the pictures of `change`, those a yes on `seen`, one of them, answers for: itself first, then
+ * each on which nothing changed that `seen` does not show. On the first one, all of them. */
+export function answeredBy(seen: Shown, change: Change): Shown[] {
+  const has = change.laid.get(seen.key);
+  return [seen, ...change.members.filter((m) => m.key !== seen.key && !!has && holds(has, change.laid.get(m.key)!))];
 }
 
-/** Of a change's `members`, those a yes on `seen` answers for: itself first, then each on which
- * nothing changed that `seen` does not show. On the first picture of a change, all of them. */
-export function answeredBy(seen: Shown, members: Shown[]): Shown[] {
-  return [seen, ...members.filter((m) => m.key !== seen.key && shows(seen, m))];
-}
-
-/** Of a change's `members`, those on which exactly the same changed as on `seen`, itself first:
- * a note about it is about each of them. */
-export function alikeOf(seen: Shown, members: Shown[]): Shown[] {
-  return answeredBy(seen, members).filter((m) => m.key === seen.key || shows(m, seen));
+/** Of the pictures of `change`, those on which exactly the same changed as on `seen`, one of them,
+ * itself first: a note about it is about each of them. */
+export function alikeOf(seen: Shown, change: Change): Shown[] {
+  const has = change.laid.get(seen.key);
+  return answeredBy(seen, change).filter((m) => m.key === seen.key || (!!has && holds(change.laid.get(m.key)!, has)));
 }
 
 /** The changes among `pictures`, `apart` (keys of pictures split off) left out, two pictures or
@@ -107,7 +97,9 @@ export function changesOf(run: Run, pictures: Shown[], apart: ReadonlySet<string
     if (!others.length) continue;
     others.sort((a, b) => a.at - b.at);
     const words = seen.spots.spots.map((s) => s.change).sort().join(" ");
-    changes.push({ at: seen.at, change: { key: `${seen.p.check}\0${words}`, check: seen.p.check, members: [seen, ...others].map((o) => o.p) } });
+    const all = [seen, ...others];
+    const laid = new Map(all.map((o) => [o.p.key, o.spots]));
+    changes.push({ at: seen.at, change: { key: `${seen.p.check}\0${words}`, check: seen.p.check, members: all.map((o) => o.p), laid } });
   }
   return changes.sort((a, b) => b.change.members.length - a.change.members.length || a.at - b.at).map((c) => c.change);
 }

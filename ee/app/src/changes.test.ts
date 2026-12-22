@@ -84,11 +84,11 @@ describe("changesOf", () => {
     expect(others).toEqual([]);
     // A yes on it answers for all; one on a picture with less never for one with more.
     const [b, a, c] = change!.members as [Shown, Shown, Shown];
-    expect(names(answeredBy(b, change!.members))).toEqual(["b.png", "a.png", "c.png"]);
-    expect(names(answeredBy(a, change!.members))).toEqual(["a.png", "c.png"]);
-    expect(names(answeredBy(c, change!.members))).toEqual(["c.png"]);
+    expect(names(answeredBy(b, change!))).toEqual(["b.png", "a.png", "c.png"]);
+    expect(names(answeredBy(a, change!))).toEqual(["a.png", "c.png"]);
+    expect(names(answeredBy(c, change!))).toEqual(["c.png"]);
     // A note is about what is seen, so it is only on those with exactly the same.
-    expect(names(alikeOf(b, change!.members))).toEqual(["b.png"]);
+    expect(names(alikeOf(b, change!))).toEqual(["b.png"]);
   });
 
   test("pictures that only together show a third do not hold it, nor one its change twice", () => {
@@ -104,6 +104,16 @@ describe("changesOf", () => {
     const apart: Comparison = { ...accent(1), spots: [spot("aa", 0), spot("bb", 2)] };
     expect(of(words("aa", "bb", "cc"), apart)).toEqual([]);
     expect(of(words("aa", "bb", "cc"), words("bb", "cc"))).toEqual([["0.png", "1.png"]]);
+  });
+
+  // The page's store edits the pictures it holds in place when a run says something new.
+  test("spots edited in place are read again, so an old answer never stands", () => {
+    const words = (...all: string[]): Comparison => ({ ...accent(1), spots: all.map(spot) });
+    const all = run([look("s", [picture("a.png", "changed", words("x", "y")), picture("b.png", "changed", words("x")), picture("c.png", "changed", words("x"))])]);
+    const changed = () => changesOf(all, picturesOf(all), new Set())[0]!;
+    expect(names(answeredBy(changed().members[0]!, changed()))).toEqual(["a.png", "b.png", "c.png"]);
+    all.checks[0]!.look!.items[1]!.comparison!.spots![0]!.change = "z";
+    expect(names(answeredBy(changed().members[0]!, changed()))).toEqual(["a.png", "c.png"]);
   });
 
   test("hundreds of pictures that share nearly everything are grouped in no time", () => {
