@@ -10,6 +10,7 @@ use fearlezz_proof::asked::Link;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::question::{Pointed, Shown};
 use crate::store::Outcome;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,6 +37,24 @@ pub(crate) enum Event {
     },
     Wait {
         question: String,
+        /// What the developer looks at to answer it, if anything.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<Shown>,
+    },
+    /// The developer pointed at something in what the question with this id shows.
+    Pointed {
+        question: String,
+        note: Pointed,
+    },
+    /// The agent read the notes with these ids.
+    Read {
+        notes: Vec<String>,
+    },
+    /// The developer said yes to the question with this id.
+    Yes {
+        question: String,
+        /// How many browsers the gate had let in by then.
+        browsers: usize,
     },
     Note {
         text: String,
@@ -140,6 +159,11 @@ impl Journal {
             }
         }
         Ok(journals)
+    }
+
+    /// The folder this journal is kept in, unless it lives in memory only.
+    pub(crate) fn dir(&self) -> Option<&Path> {
+        self.file.as_deref()?.parent()
     }
 
     pub(crate) fn append(&mut self, at: Timestamp, event: Event) -> Result<()> {

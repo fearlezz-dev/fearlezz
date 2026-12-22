@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use crate::config::{Config, Stage};
 use crate::git::Git;
 use crate::journal::{Event, Journal};
+use crate::question::Questions;
 use crate::store::{Hasher, Inputs, Outcome, Store};
 
 /// The worktree a journal's branch is checked out in, as it is right now.
@@ -120,6 +121,8 @@ pub(crate) struct View {
     pub went_back: Option<String>,
     pub checks: Vec<CheckView>,
     pub waiting: Option<String>,
+    /// The questions that show something to look at.
+    pub questions: Questions,
     pub last_note: Option<(Timestamp, String)>,
     /// What was asked, when the agent said it.
     pub asked: Option<fearlezz_proof::asked::Asked>,
@@ -192,6 +195,8 @@ const ACTIVE_SECONDS: i64 = 30 * 60;
 pub(crate) enum Next {
     /// The developer has a question to answer.
     Waiting(String),
+    /// The developer left this many notes, on what a question shows, that nobody read.
+    Notes(usize),
     /// The agent skill is older than this Fearlezz.
     Sync,
     /// The check gave passed and failed on the same inputs.
@@ -224,6 +229,11 @@ impl std::fmt::Display for Next {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Next::Waiting(q) => write!(f, "waiting for the developer: {q}"),
+            Next::Notes(n) => write!(
+                f,
+                "fearlezz --notes shows {} the developer left on what you asked them to look at",
+                fearlezz_proof::plural(*n, "note")
+            ),
             Next::Sync => f.write_str(
                 "write the agent skill for this Fearlezz version: fearlezz setup sync, then \
                  commit it",
@@ -285,7 +295,6 @@ pub(crate) fn view(
     let stages = &config.stages;
     let mut stage = stages.first();
     let mut went_back = None;
-    let mut waiting = None;
     let mut last_note = None;
     for entry in &journal.entries {
         match &entry.event {
@@ -294,14 +303,16 @@ pub(crate) fn view(
                     went_back = (next < stage).then(|| reason.clone()).flatten();
                     stage = next;
                 }
-                waiting = None;
             }
-            Event::Ran { .. } => waiting = None,
-            Event::Wait { question } => waiting = Some(question.clone()),
             Event::Note { text } => last_note = Some((entry.at, text.clone())),
             Event::Asked { .. }
             | Event::PartAdded { .. }
             | Event::PartChanged { .. }
+            | Event::Ran { .. }
+            | Event::Wait { .. }
+            | Event::Pointed { .. }
+            | Event::Yes { .. }
+            | Event::Read { .. }
             | Event::Retired => {}
         }
     }
@@ -365,7 +376,8 @@ pub(crate) fn view(
         committed,
         went_back,
         checks,
-        waiting,
+        waiting: crate::question::waiting(&journal.entries),
+        questions: Questions::of(&journal.entries),
         last_note,
         asked: crate::asked::of(journal),
         last_at,
@@ -379,7 +391,8 @@ pub(crate) fn view(
         .iter()
         .filter(|c| matches!(c.state, CheckState::Failed | CheckState::Unstable))
         .count();
-    view.group = if view.waiting.is_some() {
+    // One that shows something waits for them through a run, while the agent works on.
+    view.group = if view.waiting.is_some() || view.questions.waits(now) {
         Group::NeedsYou
     } else if failing > 0 {
         Group::Failing
@@ -589,6 +602,10 @@ fn next(
     red: Option<String>,
 ) -> Next {
     let stages = &config.stages;
+    match v.questions.unread() {
+        0 => {}
+        n => return Next::Notes(n),
+    }
     if let Some(q) = &v.waiting {
         return Next::Waiting(q.clone());
     }
