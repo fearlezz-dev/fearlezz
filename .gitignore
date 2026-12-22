@@ -1,4 +1,6 @@
 target/
+# The built files of a release.
+/dist/
 .devenv/
 .devenv.flake.nix
 devenv.lock.bak

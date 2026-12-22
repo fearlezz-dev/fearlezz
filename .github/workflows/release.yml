@@ -250,3 +250,37 @@ jobs:
         run: |
           SAYS="$RUN. To finish a half done release, rerun its failed jobs: they carry the same binaries on. If the release-please job failed too, run this workflow by hand from main with the tag instead." \
             .github/scripts/standing-issue.sh
+
+  # Fearlezz's own way to release (`[release]` in fearlezz.toml) looks at what the steps above
+  # published, with the binary just released, and changes nothing: its token only reads, and it
+  # gets no key of the tap. Once it finds a release whole, it can take those steps over.
+  look:
+    needs: [release-please, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
+          persist-credentials: false
+      # A release from before these places has nothing to look with.
+      - id: places
+        run: |
+          if [ -f packaging/fearlezz.rb ]; then echo "named=true" >> "$GITHUB_OUTPUT"; fi
+      # The places' commands run in the devenv shell.
+      - if: steps.places.outputs.named == 'true'
+        uses: ./.github/actions/devenv
+      - if: steps.places.outputs.named == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - if: steps.places.outputs.named == 'true'
+        name: Look whether every place has the release
+        run: |
+          tar -xzf dist/fearlezz-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/fearlezz-x86_64-unknown-linux-musl/fearlezz" run --release --plan

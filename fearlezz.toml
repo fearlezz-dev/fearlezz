@@ -3,17 +3,18 @@
 # runs in a clean env inside `devenv shell`: only the base variables and the ones listed under
 # `env` reach it.
 
-use = ["devenv", "rust", "agents", "safety"]
+use = ["devenv", "rust", "agents", "safety", "github"]
 
 # Prose needs no proof: an edit to it alone reruns no check.
 no_proof = ["*.md", "docs/**", "LICENSE-*", ".gitignore"]
 
 # Checks without inputs are keyed on every file outside no_proof. The tests keep inputs, as a
 # speed hint: an edit to a workflow or install.sh would otherwise rerun the slowest check. They
-# read the embedded agent skill, setup guide and pieces, the fixtures, the proof workflow and
-# README.md, which no_proof leaves out of the default key. They leave out ee/, which has checks of its own.
+# read the embedded agent skill, setup guide and pieces, the fixtures, the proof workflow,
+# Fearlezz's own release (the places below and the formula) and README.md, which no_proof leaves
+# out of the default key. They leave out ee/, which has checks of its own.
 [check.tests]
-inputs = ["crates/**/*.rs", "Cargo.toml", "crates/**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "skills/fearlezz/SKILL.md", "skills/fearlezz/GUIDE.md", "crates/fearlezz/presets/**", "crates/fearlezz/tests/fixtures/**", "README.md", ".github/workflows/proof.yml", "action.yml", ".github/scripts/**"]
+inputs = ["crates/**/*.rs", "Cargo.toml", "crates/**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "skills/fearlezz/SKILL.md", "skills/fearlezz/GUIDE.md", "crates/fearlezz/presets/**", "crates/fearlezz/tests/fixtures/**", "README.md", ".github/workflows/proof.yml", "action.yml", ".github/scripts/**", "fearlezz.toml", "packaging/**"]
 
 # The proof host in ee/ is a Cargo workspace of its own, built to wasm, so the rust piece runs
 # its checks there too (`fmt/ee`, `clippy/ee`, `tests/ee`). These read ee/ and the core crates it
@@ -143,3 +144,28 @@ default = true
 [platform.macos]
 runs-on = "macos-latest"
 os = "macos"
+
+# Where a release of Fearlezz goes. The release workflow still publishes with its own steps and
+# then only looks with `fearlezz run --release --plan`, which has to find every place done
+# before publishing moves here. The built files are in dist/, one archive and its checksum per
+# target.
+[release.github]
+version = "crates/fearlezz/Cargo.toml"
+files = ["dist/*"]
+
+# The action `fearlezz-dev/fearlezz@v0` follows the newest release of its major version.
+[release.major-tag]
+version = "crates/fearlezz/Cargo.toml"
+publish = 'git push --force origin "$FEARLEZZ_TAG^{commit}:refs/tags/${FEARLEZZ_TAG%%.*}"'
+landed = '''
+tag=$(git ls-remote origin "refs/tags/$FEARLEZZ_TAG" | cut -f1)
+test -n "$tag" && test "$(git ls-remote origin "refs/tags/${FEARLEZZ_TAG%%.*}" | cut -f1)" = "$tag"'''
+after = ["github"]
+keeps = "newest"
+
+[release.homebrew]
+version = "crates/fearlezz/Cargo.toml"
+tap = "fearlezz-dev/homebrew-tap"
+formula = "packaging/fearlezz.rb"
+files = ["dist/*.tar.gz"]
+after = ["github"]
