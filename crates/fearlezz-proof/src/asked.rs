@@ -392,17 +392,17 @@ impl Asked {
             OPEN.to_owned(),
             "### What was asked, in the agent's words".into(),
             String::new(),
-            format!("For: {}", one_line(&self.purpose)),
+            format!("For: {}", inert(&self.purpose)),
             String::new(),
         ];
         for (i, part) in self.parts.iter().enumerate() {
-            lines.push(format!("{}. {}", i + 1, one_line(&part.text)));
+            lines.push(format!("{}. {}", i + 1, inert(&part.text)));
             let was = part.was.iter();
-            lines.extend(was.map(|w| format!("   - was: {}", one_line(w))));
+            lines.extend(was.map(|w| format!("   - was: {}", inert(w))));
             let links = part.links.iter();
             lines.extend(links.map(|l| format!("   - see: `{}`", one_line(&l.to_string()))));
             let dropped = part.dropped.iter();
-            lines.extend(dropped.map(|why| format!("   - dropped: {}", one_line(why))));
+            lines.extend(dropped.map(|why| format!("   - dropped: {}", inert(why))));
         }
         lines.push(format!("{CLOSE}\n"));
         lines.join("\n")
@@ -459,6 +459,19 @@ impl Asked {
             parts,
         })
     }
+}
+
+/// `text` on one line as a description shows it: a zero width space keeps GitHub from taking
+/// `<T>` for a tag, `@name` for a person to notify and `#12` for a link. Reading drops it.
+fn inert(text: &str) -> String {
+    let mut shown = String::new();
+    for c in one_line(text).chars() {
+        shown.push(c);
+        if matches!(c, '<' | '@' | '#') {
+            shown.push('\u{200b}');
+        }
+    }
+    shown
 }
 
 /// The text of a numbered list's item, `1. text`; empty for one whose text was deleted, whose

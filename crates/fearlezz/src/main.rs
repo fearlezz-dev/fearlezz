@@ -1305,10 +1305,17 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
     println!("now: {}", v.now);
     if let Some(asked) = &v.asked {
         let open = asked.parts.iter().filter(|p| p.dropped.is_none()).count();
+        // `--asked` reads the journal of the work here, not another one shown by name.
+        let here = ctx.journal().is_ok_and(|j| j.name == v.name);
         println!(
-            "asked: {} ({}; fearlezz --asked shows where each stands)",
+            "asked: {} ({}{})",
             asked.purpose,
-            fearlezz_proof::plural(open as u64, "part")
+            fearlezz_proof::plural(open as u64, "part"),
+            if here {
+                "; fearlezz --asked shows where each stands"
+            } else {
+                ""
+            }
         );
     }
     if v.live

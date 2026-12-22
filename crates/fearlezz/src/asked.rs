@@ -11,7 +11,7 @@ use fearlezz_proof::review::Picture;
 use crate::Ctx;
 use crate::journal::{Event, Journal};
 use crate::proof::{self, Away};
-use crate::state::{Worktree, latest_ran};
+use crate::state::{Next, Worktree, latest_ran};
 use crate::store::{AgainstBase, Looked, Outcome};
 
 /// How the agent says it, for `next:` and `fix:` lines.
@@ -71,6 +71,13 @@ pub(crate) fn of(journal: &Journal) -> Option<Asked> {
 /// `fearlezz say asked`: starts the list of this work.
 pub(crate) fn say(ctx: &Ctx, purpose: &str, parts: &[String]) -> Result<()> {
     let mut journal = ctx.journal()?;
+    if journal.name == ctx.config.base {
+        bail!(
+            "{} is the base branch, whose journal is no piece of work; start a branch first \
+             (git switch -c <name>), then say what was asked there",
+            journal.name
+        );
+    }
     if of(&journal).is_some() {
         bail!(
             "this work already says what was asked, and its old words stay visible; change a \
@@ -83,10 +90,15 @@ pub(crate) fn say(ctx: &Ctx, purpose: &str, parts: &[String]) -> Result<()> {
         purpose: worded(purpose)?,
         parts: parts.iter().map(|p| worded(p)).collect::<Result<_>>()?,
     };
+    // Read before anything is kept, so what fails here can be said again.
+    let ran = Ran::read(ctx, &journal)?;
     journal.append(ctx.now, event)?;
-    show(ctx, &journal)?;
-    println!("next: show the developer this list in your own reply, then build it");
-    Ok(())
+    ran.show(ctx, &journal);
+    next(
+        ctx,
+        &journal,
+        "show the developer this list in your own reply, then build it",
+    )
 }
 
 /// How a part changes, as `fearlezz say part` was told.
@@ -155,12 +167,25 @@ pub(crate) fn say_part(ctx: &Ctx, told: Told) -> Result<()> {
             by,
         }
     };
+    let ran = Ran::read(ctx, &journal)?;
     journal.append(ctx.now, event)?;
-    show(ctx, &journal)?;
+    ran.show(ctx, &journal);
     if words_changed {
-        println!("next: tell the developer what changed in this list, then go on");
-    } else {
-        println!("next: {}", ctx.view(&journal)?.next);
+        return next(
+            ctx,
+            &journal,
+            "tell the developer what changed in this list, then go on",
+        );
+    }
+    println!("next: {}", ctx.view(&journal)?.next);
+    Ok(())
+}
+
+/// Ends with `line`, unless the developer has a question to answer first.
+fn next(ctx: &Ctx, journal: &Journal, line: &str) -> Result<()> {
+    match ctx.view(journal)?.next {
+        waiting @ Next::Waiting(_) => println!("next: {waiting}"),
+        _ => println!("next: {line}"),
     }
     Ok(())
 }
@@ -168,7 +193,7 @@ pub(crate) fn say_part(ctx: &Ctx, told: Told) -> Result<()> {
 /// `fearlezz --asked`: where each part stands, and the block for the pull request.
 pub(crate) fn see(ctx: &Ctx) -> Result<()> {
     let journal = ctx.journal()?;
-    let Some(list) = show(ctx, &journal)? else {
+    let Some(list) = Ran::read(ctx, &journal)?.show(ctx, &journal) else {
         println!("no list of what was asked");
         println!("next: {SAY}");
         return Ok(());
@@ -182,66 +207,78 @@ pub(crate) fn see(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-/// Prints the list in `journal` with where each part stands, and gives it back.
-fn show(ctx: &Ctx, journal: &Journal) -> Result<Option<Asked>> {
-    let Some(list) = of(journal) else {
-        return Ok(None);
-    };
-    let (checks, looks) = shown(ctx, journal)?;
-    let pictures = pictures(ctx);
-    let seen = Seen {
-        checks: &checks.iter().collect::<Vec<_>>(),
-        looks: &looks.iter().collect::<Vec<_>>(),
-        pictures: &pictures,
-    };
-    println!("asked: {}", list.purpose);
-    for (i, part) in list.parts.iter().enumerate() {
-        let stands = seen.part(part);
-        let word = match (&stands, &part.dropped) {
-            (Some(stands), _) => stands.standing.word().to_owned(),
-            (None, why) => format!("dropped, {}", why.as_deref().unwrap_or_default()),
-        };
-        println!("  {}. {}: {word}", i + 1, part.text);
-        for was in &part.was {
-            println!("     was: {was}");
-        }
-        for link in stands.iter().flat_map(|s| &s.links) {
-            println!("     {}: {}", link.link, link.why);
-        }
-    }
-    Ok(Some(list))
+/// What the latest run of every check showed of the code as it is now.
+struct Ran {
+    checks: Vec<proof::Check>,
+    looks: Vec<Look>,
 }
 
-/// What the latest run of every check showed of the code as it is now. One that ran on other
-/// inputs says nothing about it, so it counts as not run.
-fn shown(ctx: &Ctx, journal: &Journal) -> Result<(Vec<proof::Check>, Vec<Look>)> {
-    let mut wt: Worktree = ctx.worktree()?;
-    let mut checks = Vec::new();
-    let mut looks = Vec::new();
-    for check in &ctx.config.checks {
-        let stage = ctx.config.stages.name(check.stage);
-        let result = match latest_ran(journal, &check.id) {
-            Some(ran) if ran.key == wt.inputs(check)?.key => ctx.store.get(ran.key, ran.result),
-            _ => None,
-        };
-        let Some(result) = result else {
-            let away = Away::Skipped("it has not run on this code".into());
-            checks.push(proof::not_run(check, stage, &away));
-            continue;
-        };
-        let against = AgainstBase::of(&result, &wt.base).unwrap_or_default();
-        if result.outcome == Outcome::Passed
-            && let Some(Looked::At(dir)) = &against.look
-        {
-            looks.extend(crate::look::saved(dir));
+impl Ran {
+    /// Reads it from the runs in `journal`. One that ran on other inputs says nothing about
+    /// the code as it is, so it counts as not run.
+    fn read(ctx: &Ctx, journal: &Journal) -> Result<Ran> {
+        let mut wt: Worktree = ctx.worktree()?;
+        let mut checks = Vec::new();
+        let mut looks = Vec::new();
+        for check in &ctx.config.checks {
+            let stage = ctx.config.stages.name(check.stage);
+            let result = match latest_ran(journal, &check.id) {
+                Some(ran) if ran.key == wt.inputs(check)?.key => ctx.store.get(ran.key, ran.result),
+                _ => None,
+            };
+            let Some(result) = result else {
+                let away = Away::Skipped("it has not run on this code".into());
+                checks.push(proof::not_run(check, stage, &away));
+                continue;
+            };
+            let against = AgainstBase::of(&result, &wt.base).unwrap_or_default();
+            if result.outcome == Outcome::Passed
+                && let Some(Looked::At(dir)) = &against.look
+            {
+                looks.extend(crate::look::saved(dir));
+            }
+            checks.push(proof::Check {
+                unstable: ctx.store.unstable(&result.key),
+                red: against.red.and_then(|m| m.red),
+                ..proof::ran(check, stage, &result, None)
+            });
         }
-        checks.push(proof::Check {
-            unstable: ctx.store.unstable(&result.key),
-            red: against.red.and_then(|m| m.red),
-            ..proof::ran(check, stage, &result, None)
-        });
+        Ok(Ran { checks, looks })
     }
-    Ok((checks, looks))
+
+    /// Prints the list in `journal` with where each part stands, and gives it back.
+    fn show(&self, ctx: &Ctx, journal: &Journal) -> Option<Asked> {
+        let list = of(journal)?;
+        // The host is asked only when a part links to something a person can have looked at.
+        let looked_at = list.parts.iter().any(|p| {
+            p.dropped.is_none()
+                && p.links
+                    .iter()
+                    .any(|l| self.looks.iter().any(|k| k.check == l.check))
+        });
+        let pictures = if looked_at { pictures(ctx) } else { Vec::new() };
+        let seen = Seen {
+            checks: &self.checks.iter().collect::<Vec<_>>(),
+            looks: &self.looks.iter().collect::<Vec<_>>(),
+            pictures: &pictures,
+        };
+        println!("asked: {}", list.purpose);
+        for (i, part) in list.parts.iter().enumerate() {
+            let stands = seen.part(part);
+            let word = match (&stands, &part.dropped) {
+                (Some(stands), _) => stands.standing.word().to_owned(),
+                (None, why) => format!("dropped, {}", why.as_deref().unwrap_or_default()),
+            };
+            println!("  {}. {}: {word}", i + 1, part.text);
+            for was in &part.was {
+                println!("     was: {was}");
+            }
+            for link in stands.iter().flat_map(|s| &s.links) {
+                println!("     {}: {}", link.link, link.why);
+            }
+        }
+        Some(list)
+    }
 }
 
 /// What a person said of the pictures of exactly this commit, when the CLI is signed in to

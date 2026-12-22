@@ -7,8 +7,10 @@
 
 mod common;
 
+use common::host::{FakeHost, HOST_TOKEN};
 use common::{Output, Repo};
 use fearlezz_proof::asked::Asked;
+use serde_json::json;
 
 /// `tests` reports each script in `tests/` as a JUnit test case; `page` renders a text.
 const CONFIG: &str = r#"
@@ -234,4 +236,90 @@ fn a_work_without_a_list_says_so() {
         out.stdout
     );
     assert!(out.last_line().contains("fearlezz say asked"));
+}
+
+#[test]
+fn the_base_branch_is_no_work_to_say_what_was_asked_of() {
+    let repo = repo();
+    repo.git(&["switch", "-q", "main"]);
+    let status = repo.fz(&[]);
+    assert!(
+        !status.last_line().contains("say asked"),
+        "{}",
+        status.stdout
+    );
+    refused(&repo, &["say", "asked", "Two", "a"], "git switch -c");
+}
+
+#[test]
+fn a_question_to_the_developer_still_comes_first() {
+    let repo = repo();
+    ok(&repo, &["say", "ask", "Which one?"]);
+    let out = ok(&repo, &["say", "asked", "Two", "a"]);
+    assert_eq!(
+        out.last_line(),
+        "next: waiting for the developer: Which one?"
+    );
+}
+
+#[test]
+fn another_works_list_does_not_lead_to_this_ones() {
+    let repo = repo();
+    ok(&repo, &["say", "asked", "Two", "a"]);
+    repo.branch("feat/y");
+    let out = ok(&repo, &["--journal", "feat/x"]);
+    assert!(
+        out.stdout.contains("asked: Two (1 part)\n"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn a_person_saying_a_picture_looks_right_shows_a_part_at_that_commit_only() {
+    let host = FakeHost::start();
+    let config = CONFIG.to_owned() + &format!("\n[host]\nurl = \"{}\"\n", host.url);
+    let repo = Repo::new(
+        &config,
+        &[
+            ("src/value", "1\n"),
+            ("tests/old.sh", "test -e src/value\n"),
+        ],
+    );
+    let origin = "https://github.com/owner/repo.git";
+    repo.git(&["remote", "add", "origin", origin]);
+    repo.branch("feat/x");
+    ok(&repo, &["say", "asked", "Two", "It shows two"]);
+    ok(&repo, &["say", "part", "1", "--by", "page: home"]);
+    repo.write("src/value", "2\n");
+    repo.commit("feat: two");
+    ok(&repo, &["run", "--stage", "working"]);
+
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("fearlezz");
+    std::fs::create_dir_all(&folder).unwrap();
+    let logins = json!({ &host.url: {"login": "writer", "token": HOST_TOKEN} });
+    std::fs::write(folder.join("logins.json"), logins.to_string()).unwrap();
+    let at = |head: &str| {
+        host.state.lock().unwrap().feedback = Some(json!({
+            "work": {"repository": "owner/repo", "branch": "feat/x"},
+            "url": format!("{}/owner/repo/work/feat/x", host.url),
+            "review": {
+                "head": head, "state": "approved", "weakened": [], "notes": [],
+                "pictures": [{"check": "page", "name": "home", "key": "k", "standing": "looks_right"}],
+            },
+            "notes": [],
+        }));
+        let config = home.path().to_str().unwrap();
+        repo.fz_env(&["--asked"], &[("XDG_CONFIG_HOME", config)])
+            .stdout
+    };
+    let other = at("0123456789");
+    assert!(
+        other.contains("It shows two: waits for your look"),
+        "{other}"
+    );
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let said = at(head.trim());
+    assert!(said.contains("It shows two: shown"), "{said}");
 }

@@ -202,8 +202,8 @@ pub(crate) enum Next {
     Run(Vec<String>),
     /// The change takes away proof the base branch requires.
     Floor,
-    /// Nothing changed yet, and whether the agent said what was asked.
-    Change { asked: bool },
+    /// Nothing changed yet; `say_asked` when the agent should say what was asked first.
+    Change { say_asked: bool },
     /// Red before green holds a fix: what to do, as [`crate::red::Mark::next`] says it.
     Red(String),
     /// The stage is done; the next one is called this.
@@ -246,9 +246,9 @@ impl std::fmt::Display for Next {
                  ask the developer whether a person with admin rights should merge past the \
                  required check: fearlezz say ask \"<question>\"",
             ),
-            Next::Change { asked } => {
+            Next::Change { say_asked } => {
                 f.write_str("make a change; fearlezz --plan shows the proof it will need")?;
-                if *asked {
+                if !say_asked {
                     return Ok(());
                 }
                 write!(
@@ -372,7 +372,7 @@ pub(crate) fn view(
         live,
         group: Group::Idle,
         now: String::new(),
-        next: Next::Change { asked: false },
+        next: Next::Change { say_asked: false },
     };
     let failing = view
         .checks
@@ -619,7 +619,8 @@ fn next(
     }
     if v.checks.is_empty() {
         return Next::Change {
-            asked: v.asked.is_some(),
+            // The base branch's journal is no piece of work.
+            say_asked: v.asked.is_none() && v.name != config.base,
         };
     }
     if let Some(line) = red {
