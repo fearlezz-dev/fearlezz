@@ -235,6 +235,41 @@ pub(crate) enum Read {
     Said(String),
 }
 
+/// What the host answers about one branch's work.
+pub(crate) enum Answer {
+    /// What waits there.
+    Feedback(Box<Feedback>),
+    /// It has no such work, or none this sign in may read.
+    NoWork,
+    /// The sign in no longer holds.
+    SignedOut,
+    /// It could not say, and why.
+    Unsaid(String),
+}
+
+/// Asks the host at `url` what waits for `branch` of `repository`, giving up after `seconds`.
+pub(crate) fn ask(
+    url: &str,
+    token: &str,
+    repository: &str,
+    branch: &str,
+    seconds: Option<u32>,
+) -> Answer {
+    let branch: Vec<String> = branch.split('/').map(host::segment).collect();
+    let path = format!("{url}/api/v2/work/{repository}/{}", branch.join("/"));
+    let limit = seconds.map(Limit::within);
+    match host::curl_within("GET", &path, token, &[], Body::None, limit) {
+        Err(_) => Answer::Unsaid(format!("{url} could not be reached")),
+        Ok((404, _)) => Answer::NoWork,
+        Ok((401, _)) => Answer::SignedOut,
+        Ok((200, answer)) => match serde_json::from_value(answer) {
+            Ok(feedback) => Answer::Feedback(Box::new(feedback)),
+            Err(e) => Answer::Unsaid(format!("its answer did not read ({e})")),
+        },
+        Ok((status, _)) => Answer::Unsaid(format!("answered {status}")),
+    }
+}
+
 /// What waits on the host at `url` for the branch checked out in `git`.
 pub(crate) fn read(git: &Git, url: &str, seconds: Option<u32>) -> Read {
     let Some(login) = login_of(url) else {
@@ -243,30 +278,13 @@ pub(crate) fn read(git: &Git, url: &str, seconds: Option<u32>) -> Read {
     let (Some(repository), Ok(branch)) = (git.github_repository(), git.branch()) else {
         return Read::Nothing;
     };
-    let branch: Vec<String> = branch.split('/').map(host::segment).collect();
-    let path = format!("{url}/api/v2/work/{repository}/{}", branch.join("/"));
-    match host::curl_within(
-        "GET",
-        &path,
-        &login.token,
-        &[],
-        Body::None,
-        seconds.map(Limit::within),
-    ) {
-        Err(_) => Read::Said(format!(
-            "proof host: {url} could not be reached; going on without it"
-        )),
-        Ok((404, _)) => Read::Nothing,
-        Ok((401, _)) => Read::Said(
+    match ask(url, &login.token, &repository, &branch, seconds) {
+        Answer::Feedback(feedback) => Read::Feedback(login, feedback),
+        Answer::NoWork => Read::Nothing,
+        Answer::SignedOut => Read::Said(
             "proof host: the sign in expired; sign in again with fearlezz setup login".into(),
         ),
-        Ok((200, answer)) => match serde_json::from_value::<Feedback>(answer) {
-            Ok(feedback) => Read::Feedback(login, Box::new(feedback)),
-            Err(e) => Read::Said(format!("proof host: its answer did not read ({e})")),
-        },
-        Ok((status, _)) => Read::Said(format!(
-            "proof host: answered {status}; going on without it"
-        )),
+        Answer::Unsaid(why) => Read::Said(format!("proof host: {why}; going on without it")),
     }
 }
 

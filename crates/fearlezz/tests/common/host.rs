@@ -41,6 +41,8 @@ pub(crate) struct State {
     pub unsure_polls: usize,
     /// What `GET /api/v2/work/...` answers a CLI token: what waits for the work; none is 404.
     pub feedback: Option<Value>,
+    /// What it answers there from the second ask on, when a person said something meanwhile.
+    pub later: Option<Value>,
     /// The pictures a CLI token reads at `/api/v2/runs/<run>/files/<path>`, by that path.
     pub pictures: BTreeMap<String, Vec<u8>>,
     /// Takes every protocol request and answers none, as a host that hangs.
@@ -242,7 +244,13 @@ fn answer(
                     401,
                     json!({"error": "sign in to the proof host: fearlezz setup login"}),
                 ),
-                (Some(feedback), true) => (200, feedback.clone()),
+                (Some(_), true) => {
+                    let now = s.feedback.clone();
+                    if let Some(later) = s.later.take() {
+                        s.feedback = Some(later);
+                    }
+                    (200, now.unwrap_or(Value::Null))
+                }
                 (None, true) => (404, json!({"error": "not found"})),
             };
         }
