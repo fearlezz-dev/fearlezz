@@ -470,8 +470,16 @@ impl Earlier {
     }
 
     /// Its pass of `id` on `platform` that read exactly `key`, as the gate's bundle holds it.
+    /// Never one that could not run on the base commit: a title edited to a fix needs to know,
+    /// so it tries again.
     pub(crate) fn pass(&self, id: &str, platform: Option<&str>, key: &str) -> Option<proof::Check> {
-        pass_in(&self.0.proof, id, platform, key).map(|c| from_leg(&self.0, c))
+        pass_in(&self.0.proof, id, platform, key)
+            .filter(|c| {
+                c.red
+                    .as_ref()
+                    .is_none_or(|r| r.verdict != proof::Verdict::DidNotRun)
+            })
+            .map(|c| from_leg(&self.0, c))
     }
 
     /// Whether the check `id` left pictures or texts for a person to look at.

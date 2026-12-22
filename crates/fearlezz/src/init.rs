@@ -479,11 +479,11 @@ pub(crate) fn workflow(root: &Path, ci: Ci, base: &str) -> Result<()> {
          jobs:\n  \
          proof:\n    \
          runs-on: ubuntu-latest\n    \
-         # A newer push to a pull request cancels the run of the one before it, an edit waits for\n    \
-         # it; each push to {base} is proven to its end.\n    \
+         # A newer push to a pull request cancels the run of the one before it, as a new title or\n    \
+         # base does; a new description waits for it. Each push to {base} is proven to its end.\n    \
          concurrency:\n      \
          group: proof-${{{{ github.event.pull_request.number || github.ref }}}}\n      \
-         cancel-in-progress: ${{{{ github.event_name == 'pull_request' && github.event.action != 'edited' }}}}\n    \
+         cancel-in-progress: ${{{{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null) }}}}\n    \
          steps:\n      \
          - uses: actions/checkout@v5\n        \
          with:\n          \

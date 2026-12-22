@@ -21,10 +21,11 @@ permissions:
 # instead of failing. An edit fires seconds after the push that opened or moved the pull
 # request, and with each job in a group of its own the edit's plan cancelled only the push's
 # plan, whose gate then ran without a build to download and failed the required check. An edit
-# itself cancels nothing: it waits for the run before it, whose results it keeps.
+# of only the description waits for the run before it, whose results it keeps. A new title or base
+# cancels it: that run would end green on a title it never judged.
 concurrency:
   group: proof-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event.action != 'edited' }}
+  cancel-in-progress: ${{ github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null }}
 
 # Fearlezz proves itself through its own action, built from this commit, so the action and
 # `fearlezz run --ci` on GitHub Actions run on every pull request: the plan prints the legs of

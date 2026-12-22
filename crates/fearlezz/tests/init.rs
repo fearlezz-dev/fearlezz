@@ -611,12 +611,13 @@ fn init_ci_plain_writes_the_proof_workflow_beside_the_starter() {
     }
     assert!(!workflow.contains("id-token"), "{workflow}");
     assert!(!workflow.contains("devenv"), "{workflow}");
-    // A push to the base branch is never cancelled; a newer push to a pull request is, and an
-    // edit waits.
+    // A push to the base branch is never cancelled; a newer push to a pull request is, and a new
+    // description waits.
     assert!(
         workflow.contains(
-            "cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action \
-             != 'edited' }}"
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action \
+             != 'edited' || github.event.changes.title != null || github.event.changes.base != \
+             null) }}"
         ),
         "{workflow}"
     );

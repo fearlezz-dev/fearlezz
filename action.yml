@@ -25,8 +25,8 @@ inputs:
     description: >-
       For a proof split over several jobs: print the legs (one per platform and job in
       fearlezz.toml) as the `legs` output, for `matrix.include` of the leg job. A pull request
-      leaves out the checks whose pass its base branch's proof shows for the same inputs, which
-      needs `actions: read`.
+      leaves out the checks whose pass its base branch's proof shows for the same inputs, and an
+      edited one those an earlier run proved of the same commit, which needs `actions: read`.
     default: "false"
   leg:
     description: >-
@@ -164,7 +164,8 @@ runs:
         done <<< "$runs"
     # An edited pull request proves the same commit again, since its title decides whether it is
     # a fix. The gate's bundle of its newest ended run holds what the checks showed, with their
-    # pictures; Fearlezz keeps it only for exactly the same commit, and never from a fork.
+    # pictures; Fearlezz keeps it only for exactly the same commit, and never from a fork: a
+    # fork's pull request can have the same head, so only runs of this repository's branches count.
     - name: The same commit's earlier proof
       if: inputs.plan == 'true' && github.event.action == 'edited'
       shell: bash
@@ -175,8 +176,8 @@ runs:
       run: |
         workflow=${WORKFLOW_REF%@*}
         workflow=${workflow##*/}
-        runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$HEAD_SHA" \
-          --event pull_request --status completed --limit 20 --json databaseId --jq '.[].databaseId' || true)
+        runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$HEAD_SHA&event=pull_request&status=completed" \
+          --jq '.workflow_runs[] | select(.head_repository.full_name == $ENV.GITHUB_REPOSITORY) | .id' || true)
         for run in $runs; do
           # This run, when its plan runs again.
           if [ "$run" = "$GITHUB_RUN_ID" ]; then continue; fi

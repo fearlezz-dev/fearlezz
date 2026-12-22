@@ -1422,18 +1422,21 @@ fn the_proof_workflows_run_again_when_the_title_changes() {
     assert!(shown.contains(&format!("  {types}")), "{shown}");
     // A job skipped by a condition counts as passed for a required check, so an edit never
     // skips the proof: a description edit must not unblock a red pull request.
-    assert!(!own.contains("changes.title"), "{own}");
-    assert!(!shown.contains("changes.title"), "{shown}");
-    // An edit of words waits for the proof that runs instead of throwing it away.
+    // A new description waits for the proof that runs instead of throwing it away. A new title or
+    // base cancels it, since it would end green on what it never judged.
     for workflow in [own.as_str(), shown] {
         let cancel = workflow
             .lines()
             .find(|l| l.trim_start().starts_with("cancel-in-progress:"))
             .unwrap();
         assert!(
-            cancel.contains("github.event.action != 'edited'"),
+            cancel.contains(
+                "github.event.action != 'edited' || github.event.changes.title != null || \
+                 github.event.changes.base != null"
+            ),
             "{cancel}"
         );
+        assert_eq!(workflow.matches("event.changes").count(), 2, "{workflow}");
     }
 }
 

@@ -677,10 +677,10 @@ fn step_taken(repo: &Repo, name: &str, asked: &str, runs: &str, env: &[(&str, &s
     std::fs::write(
         bin.join("gh"),
         r#"#!/bin/sh
-case "$2" in
-  list)
+case "$1 $2" in
+  "run list" | "api "*)
     case "$*" in *"$ASKED"*) cat "$LIST" ;; *) exit 2 ;; esac ;;
-  download)
+  "run download")
     case " $KEPT " in *" $3 "*) ;; *) exit 1 ;; esac
     for into; do :; done
     printf %s "$3 in ${into#"$RUNNER_TEMP/"}" > "$TAKEN" ;;
@@ -1023,6 +1023,10 @@ fn an_edit_runs_nothing_the_same_commit_already_proved() {
         "{}",
         out.stdout
     );
+    assert!(
+        text.contains("4 checks keep what an earlier run proved of this same commit (fmt, tests"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1043,6 +1047,14 @@ fn a_proof_of_another_commit_or_pull_request_is_not_kept() {
     edit_same(&repo, |p| p["pull"]["number"] = 8.into());
     assert_eq!(edit.plan().len(), 3, "{:?}", edit.plan());
     edit_same(&repo, |p| p["pull"]["number"] = 7.into());
+    for (field, other) in [("head", "def"), ("repository", "someone/repo")] {
+        let mut was = Value::Null;
+        edit_same(&repo, |p| {
+            was = std::mem::replace(&mut p[field], other.into());
+        });
+        assert_eq!(edit.plan().len(), 3, "{field}: {:?}", edit.plan());
+        edit_same(&repo, |p| p[field] = was);
+    }
     assert!(edit.plan().is_empty(), "{:?}", edit.plan());
     // Another merge of the same head: the base branch moved.
     repo.write("docs/readme.md", "other docs\n");
@@ -1149,6 +1161,21 @@ fn a_title_edited_to_a_fix_is_judged_with_what_the_tests_showed() {
     );
 }
 
+/// A fix is judged by what the base commit showed, so an edit tries again where nothing came.
+#[test]
+fn an_edit_runs_again_what_could_not_run_on_the_base() {
+    let repo = fix_branch("test -e src/value\n");
+    Edit::new(&repo, "feat: the value is two", OWN).proved();
+    edit_same(&repo, |p| {
+        let checks = p["checks"].as_array_mut().unwrap();
+        let device = checks.iter_mut().find(|c| c["id"] == "device").unwrap();
+        assert!(device["red"].is_object(), "{device}");
+        device["red"]["verdict"] = "did_not_run".into();
+    });
+    let fix = Edit::new(&repo, "fix: the value is two", OWN);
+    assert_eq!(fix.plan(), ["mac: device"]);
+}
+
 /// The run whose proof the action takes for an edit, when `gh` lists `runs` (newest first) as
 /// the ended runs of the same head and only those in `kept` still have their proof.
 #[test]
@@ -1158,7 +1185,7 @@ fn the_action_takes_the_newest_earlier_proof_of_an_edited_pull_request() {
         step_taken(
             &repo,
             "The same commit's earlier proof",
-            "--commit abc --event pull_request",
+            "head_sha=abc&event=pull_request&status=completed",
             runs,
             &[("KEPT", kept), ("HEAD_SHA", "abc"), ("GITHUB_RUN_ID", "9")],
         )
@@ -1178,6 +1205,11 @@ fn the_action_takes_the_newest_earlier_proof_of_an_edited_pull_request() {
     let found = step("The same commit's earlier proof");
     assert!(
         found.contains("if: inputs.plan == 'true' && github.event.action == 'edited'\n"),
+        "{found}"
+    );
+    // A fork's pull request can have the same head, and its run could claim to be this one's.
+    assert!(
+        found.contains("select(.head_repository.full_name == $ENV.GITHUB_REPOSITORY)"),
         "{found}"
     );
     // With its pictures and logs, which the gate's proof holds again.

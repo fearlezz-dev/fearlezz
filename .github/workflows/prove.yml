@@ -48,7 +48,8 @@ jobs:
 
   leg:
     needs: plan
-    # Every check reused from the base branch's proof leaves no leg to run.
+    # Every check reused from the base branch's proof, or from an earlier run of the same
+    # commit, leaves no leg to run.
     if: needs.plan.outputs.legs != '[]'
     name: leg ${{ matrix.leg }}
     strategy:

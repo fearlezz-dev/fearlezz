@@ -607,9 +607,10 @@ fn reused(
 }
 
 /// The legs of the plan: each leg with the checks whose pass neither the base's proof nor the
-/// commit's earlier one shows, and none left with nothing to run. A check with pictures the
-/// earlier proof shows runs again when its leg does, or when it runs on another platform: the
-/// proof host keeps a leg's pictures on the leg's newest run, and would lose them.
+/// commit's earlier one shows, and none left with nothing to run. A check with pictures in the
+/// earlier proof runs again when its leg does, since the proof host keeps a leg's pictures on the
+/// leg's newest run and would lose them, and when it runs again on another platform, since a
+/// look names no platform to keep it by.
 fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<legs::Leg<'c>>> {
     let mut planned = Vec::new();
     // The leg and check of each pass only the earlier proof shows, whose pictures may be lost.
@@ -737,17 +738,19 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     }
     // Each leg that needs the preview deploys the same tree; the first one found names it.
     proof.preview = found.iter().find_map(|l| l.proof.preview.clone());
+    let mut kept_line = None;
     if let Some(earlier) = kept.earlier.as_ref().filter(|_| !from_earlier.is_empty()) {
         proof.looks.extend(earlier.looks(&from_earlier));
         proof.preview = proof.preview.or_else(|| earlier.preview());
-        println!(
-            "{} checks keep what an earlier run proved of this same commit{}",
+        let run = earlier.run_url().map(|url| format!(": {url}"));
+        let said = format!(
+            "{} checks keep what an earlier run proved of this same commit ({}){}",
             from_earlier.len(),
-            earlier
-                .run_url()
-                .map(|url| format!(": {url}"))
-                .unwrap_or_default()
+            from_earlier.join(", "),
+            run.unwrap_or_default()
         );
+        println!("{said}");
+        kept_line = Some(said);
     }
     let floor = floor::Floor::read(&ctx.config, &wt, &ctx.bases)?;
     proof.weakened.clone_from(&floor.weakened);
@@ -760,7 +763,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
         proof::write(&proof, dir)?;
     }
     report::gate_done(&mut stream, &proof)?;
-    report::summary(&proof, page.as_deref(), unsent, &gate)?;
+    report::summary(&proof, page.as_deref(), unsent, &gate, kept_line.as_deref())?;
     let blockers = proof.blockers();
     // What weakens is said below, with how it gets past.
     let weakened: Vec<String> = proof
