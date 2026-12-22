@@ -144,7 +144,9 @@ files = ["dist/*"]
 [release.major-tag]
 version = "crates/fearlezz/Cargo.toml"
 publish = 'git push --force origin "$FEARLEZZ_TAG^{commit}:refs/tags/${FEARLEZZ_TAG%%.*}"'
-landed = 'test "$(git ls-remote origin "refs/tags/${FEARLEZZ_TAG%%.*}" | cut -f1)" = "$(git ls-remote origin "refs/tags/$FEARLEZZ_TAG" | cut -f1)"'
+landed = '''
+tag=$(git ls-remote origin "refs/tags/$FEARLEZZ_TAG" | cut -f1)
+test -n "$tag" && test "$(git ls-remote origin "refs/tags/${FEARLEZZ_TAG%%.*}" | cut -f1)" = "$tag"'''
 after = ["github"]
 keeps = "newest"
 

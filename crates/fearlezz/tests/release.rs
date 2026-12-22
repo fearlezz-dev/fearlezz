@@ -1682,3 +1682,28 @@ fn fearlezz_releases_itself_to_every_place() {
     let plan = world.release_env(&["--plan"], &env);
     assert!(plan.ok, "{}\n{}", plan.stdout, plan.stderr);
 }
+
+/// An origin that does not answer says nothing of where the major version tag is.
+#[test]
+fn the_major_version_tag_is_not_there_when_origin_does_not_answer() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let own: toml::Table =
+        toml::from_str(&std::fs::read_to_string(root.join("fearlezz.toml")).unwrap()).unwrap();
+    let (repo, origin) = tagged("", &["v1.2.0", "v1"]);
+    let landed = || {
+        std::process::Command::new("sh")
+            .args([
+                "-c",
+                own["release"]["major-tag"]["landed"].as_str().unwrap(),
+            ])
+            .current_dir(repo.path("."))
+            .env("FEARLEZZ_TAG", "v1.2.0")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(landed());
+    drop(origin);
+    assert!(!landed());
+}
