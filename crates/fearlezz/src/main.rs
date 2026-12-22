@@ -646,7 +646,8 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     if proof.checks.iter().any(|c| c.red.is_some()) {
         let decided = red::is_fix_change(&wt.git, &wt.base)?;
         println!("{}", decided.line());
-        proof.judge_red(decided.is);
+        proof.judge_red(decided.is());
+        proof.claim = decided.claim;
     }
     for leg in &found {
         proof.looks.extend(legs::looks_of(leg));
@@ -679,6 +680,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     for line in floor.lines(&gate) {
         println!("{line}");
     }
+    report::print_unshown(&proof);
     println!("next: {}", Next::CommitProven);
     Ok(blockers.is_empty())
 }

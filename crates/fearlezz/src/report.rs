@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use fearlezz_proof::events::{Open, Source};
+use fearlezz_proof::unshown::Unshown;
 use fearlezz_proof::why::Why;
 
 use crate::config::Check;
@@ -446,6 +447,19 @@ pub(crate) fn ask_accept(stream: &host::Stream, proof: &mut Proof, floor: &Floor
         .accepted(&floor.weakened)?
         .filter(|a| a.covers(&proof.head, &floor.weakened));
     Ok(())
+}
+
+/// What the proof does not show though it can still pass, each with what would show it.
+pub(crate) fn print_unshown(proof: &Proof) {
+    let unshown = proof.unshown();
+    if unshown.is_empty() {
+        return;
+    }
+    println!("{}:", Unshown::HEAD);
+    for item in unshown.iter().map(Unshown::item) {
+        println!("  {}: {}", item.what, item.why);
+        println!("    to show it: {}", item.fix);
+    }
 }
 
 /// Appends the job summary to the file GitHub Actions names, when it names one.

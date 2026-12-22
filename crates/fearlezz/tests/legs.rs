@@ -434,6 +434,36 @@ fn the_gate_proves_a_fix_whose_tests_fail_on_the_base_on_any_leg() {
 }
 
 #[test]
+fn only_the_gate_says_what_a_split_proof_does_not_show() {
+    let head = "What this proof does not show";
+    for (test, shown) in [
+        ("test -e src/value\n", false),
+        ("test \"$(cat src/value)\" = 2\n", true),
+    ] {
+        let repo = fix_branch(test);
+        repo.git(&["commit", "-q", "--amend", "-m", "feat: the value is two"]);
+        for id in ["linux", "mac"] {
+            let out = run_leg(&repo, id, &[], &[]);
+            assert_ok(&out);
+            assert!(!out.stdout.contains(head), "{}", out.stdout);
+        }
+        let (out, text, proof) = gate(&repo, &[], &[]);
+        assert_ok(&out);
+        assert_eq!(proof["claim"], "feature", "{proof}");
+        assert_eq!(!text.contains(head), shown, "{text}");
+        assert_eq!(!out.stdout.contains(head), shown, "{}", out.stdout);
+        if !shown {
+            // Said once, naming both checks.
+            for check in ["tests on linux", "device on mac"] {
+                let said = format!("the changed tests of `{check}` pass on the base commit too");
+                assert_eq!(text.matches(&said).count(), 1, "{text}");
+            }
+            assert!(!text.contains("Not red before green"), "{text}");
+        }
+    }
+}
+
+#[test]
 fn the_gate_holds_a_fix_whose_tests_pass_on_the_base_on_every_leg() {
     let repo = fix_branch("test -e src/value\n");
     for id in ["linux", "mac"] {

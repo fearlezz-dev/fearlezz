@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
+use fearlezz_proof::unshown::Unshown;
 use serde_json::Value;
 
 use crate::look::{Change, Item as Picture};
@@ -240,6 +241,20 @@ pub(crate) fn summary(
     }
     weakened(proof, page, gate, &mut text)?;
     diffs(proof, &mut text)?;
+    let unshown = proof.unshown();
+    if !unshown.is_empty() {
+        writeln!(text, "#### {}\n", Unshown::HEAD)?;
+        for item in unshown.iter().map(Unshown::item) {
+            writeln!(
+                text,
+                "- **{}**: {}. To show it: {}.",
+                cell(&item.what),
+                cell(&item.why),
+                cell(&item.fix)
+            )?;
+        }
+        writeln!(text)?;
+    }
     for note in proof.notes() {
         writeln!(text, "{note}\n")?;
     }

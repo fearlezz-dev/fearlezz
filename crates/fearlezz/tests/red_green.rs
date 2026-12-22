@@ -366,6 +366,110 @@ fn a_test_that_does_not_build_on_the_base_commit_counts_as_red_and_says_so() {
     );
 }
 
+const NOT_SHOWN: &str = "What this proof does not show";
+
+#[test]
+fn a_fix_whose_test_does_not_build_on_the_base_commit_is_told_as_weak() {
+    // A feature's tests often call what only the feature adds, so there it says nothing.
+    for (message, told) in [
+        ("fix: add the helper", true),
+        ("feat: add the helper", false),
+    ] {
+        let repo = junit_repo();
+        repo.write("src/helper", "\n");
+        change(&repo, "# needs src/helper\ntest -e src/helper\n", message);
+        let (out, text) = ci(&repo);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(text.contains("**Proven**"), "{text}");
+        for said in [&out.stdout, &text] {
+            assert_eq!(said.contains(NOT_SHOWN), told, "{said}");
+            assert_eq!(said.contains("no test shows the fix"), told, "{said}");
+        }
+    }
+}
+
+#[test]
+fn a_claim_another_check_could_still_show_is_not_called_unshown() {
+    let feature = "feat: a second value";
+    // The check that fails may hold the test that shows it.
+    let failing = two_checks();
+    change(&failing, "false\n", feature);
+    let (out, text) = ci(&failing);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(!text.contains(NOT_SHOWN), "{text}");
+    // A run of one check says nothing of the other.
+    let one = two_checks();
+    change(&one, SHOWS_IT, feature);
+    let mut only = FINAL.to_vec();
+    only.push("skips");
+    let out = one.fz(&only);
+    assert!(
+        out.stdout.contains("not red before green skips"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains(NOT_SHOWN), "{}", out.stdout);
+    // A base that already fails hides what the new test shows there.
+    let broken = repo();
+    break_the_base(&broken);
+    change(&broken, SHOWS_IT, feature);
+    let (out, text) = ci(&broken);
+    assert!(out.ok, "{}", out.stdout);
+    assert!(!text.contains(NOT_SHOWN), "{text}");
+    assert!(
+        text.contains("Red before green shows nothing for `tests`"),
+        "{text}"
+    );
+    // The base has no such check, so nothing says what its tests show there.
+    let new = repo();
+    let config = std::fs::read_to_string(new.path("fearlezz.toml")).unwrap();
+    let more =
+        "\n[check.more]\nrun = \"sh more/t.sh\"\nstage = \"working\"\ntest_files = [\"more/**\"]\n";
+    new.write("fearlezz.toml", &format!("{config}{more}"));
+    new.write("more/t.sh", "true\n");
+    change(&new, PASSES_ANYWAY, feature);
+    let (out, text) = ci(&new);
+    assert!(out.ok, "{}", out.stdout);
+    assert!(!text.contains(NOT_SHOWN), "{text}");
+}
+
+#[test]
+fn a_feature_whose_tests_pass_without_it_is_told_and_other_work_is_not() {
+    let told = |message: &str| {
+        let repo = repo();
+        change(&repo, PASSES_ANYWAY, message);
+        let (out, text) = ci(&repo);
+        assert!(out.ok, "{}", out.stdout);
+        assert_eq!(out.stdout.contains(NOT_SHOWN), text.contains(NOT_SHOWN));
+        text.contains(NOT_SHOWN)
+    };
+    assert!(told("feat: a second value"));
+    // Nothing should fail without a refactoring.
+    assert!(!told("refactor: move the value"));
+    assert!(!told("move the value"));
+}
+
+#[test]
+fn a_change_a_test_shows_leaves_nothing_unshown() {
+    for message in ["fix: the value is two", "feat: the value is two"] {
+        let repo = repo();
+        change(&repo, SHOWS_IT, message);
+        let (out, text) = ci(&repo);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(!text.contains(NOT_SHOWN), "{text}");
+        assert!(!out.stdout.contains(NOT_SHOWN), "{}", out.stdout);
+    }
+}
+
+#[test]
+fn a_fix_its_tests_block_is_said_once() {
+    let repo = repo();
+    change(&repo, PASSES_ANYWAY, "fix: the value is two");
+    let (out, text) = ci(&repo);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(!text.contains(NOT_SHOWN), "{text}");
+}
+
 /// Puts a test on the base branch that already fails there, and the code that makes it pass
 /// into the change.
 fn break_the_base(repo: &Repo) {
@@ -1031,7 +1135,14 @@ fn a_feature_whose_red_before_green_cannot_run_says_so() {
     let (out, text) = ci(&repo);
     assert!(out.ok, "{}", out.stdout);
     assert!(text.contains("**Proven**"), "{text}");
-    assert!(text.contains("Red before green did not run"), "{text}");
+    assert!(
+        text.contains("the changed tests of `tests` did not run on the base commit"),
+        "{text}"
+    );
+    assert!(
+        text.contains("To show it: make the check run on the base commit"),
+        "{text}"
+    );
 }
 
 #[test]
