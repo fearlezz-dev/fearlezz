@@ -186,6 +186,10 @@ fn main() {
     });
     let tests: &[(&str, fn())] = &[
         (
+            "a_browser_that_never_answers_fails_its_test",
+            browser::a_browser_that_never_answers_fails_its_test,
+        ),
+        (
             "installed_says_yes_for_a_repository_with_the_app",
             installed_says_yes_for_a_repository_with_the_app,
         ),
