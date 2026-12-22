@@ -78,8 +78,6 @@ jobs:
     needs: [release-please, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
-    outputs:
-      newest: ${{ steps.newest.outputs.newest }}
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
@@ -183,8 +181,8 @@ jobs:
           git commit -qam "fearlezz $version"
           git push origin HEAD
 
-  # A failure nobody sees leaves a release half done, so it opens an issue, which closes when
-  # the newest release is out whole. The release pull request has an issue of its own.
+  # A failure nobody sees leaves a release half done, so it opens an issue for that release,
+  # which closes when it is out whole. The release pull request has an issue of its own.
   tell:
     needs: [release-please, build, publish]
     if: always()
@@ -195,7 +193,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -205,16 +202,17 @@ jobs:
         env:
           TITLE: Release pull request failed
           OUTCOME: ${{ needs.release-please.result == 'success' && 'works' || 'failed' }}
-        run: SAYS="release-please on $GITHUB_SHA, $RUN" .github/scripts/standing-issue.sh
+        run: |
+          SAYS="release-please on $GITHUB_SHA, $RUN. After a failure, look whether the newest release has its files; if not, run this workflow by hand from main with its tag." \
+            .github/scripts/standing-issue.sh
+      # Nothing is said of a push that released nothing, which has no tag.
       - name: The release
         if: >-
-          !cancelled() && (
-          contains(fromJSON('["failure", "cancelled"]'), needs.build.result)
-          || contains(fromJSON('["failure", "cancelled"]'), needs.publish.result)
-          || needs.publish.outputs.newest == 'true')
+          !cancelled() && (needs.release-please.outputs.tag_name || inputs.tag)
+          && needs.build.result != 'skipped'
         env:
-          TITLE: Release failed
-          OUTCOME: ${{ needs.build.result == 'success' && needs.publish.result == 'success' && 'works' || 'failed' }}
+          TITLE: Release ${{ needs.release-please.outputs.tag_name || inputs.tag }} failed
+          OUTCOME: ${{ needs.publish.result == 'success' && 'works' || 'failed' }}
         run: |
-          SAYS="Release ${TAG:-not tagged yet}: $RUN. After a failure, rerun its failed jobs: they carry the same binaries on." \
+          SAYS="$RUN. To finish a half done release, rerun its failed jobs: they carry the same binaries on. If the release-please job failed too, run this workflow by hand from main with the tag instead." \
             .github/scripts/standing-issue.sh

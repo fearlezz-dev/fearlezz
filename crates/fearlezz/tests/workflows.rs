@@ -11,8 +11,8 @@ fn root() -> PathBuf {
 }
 
 /// Runs `standing-issue.sh` for the outcome with a `gh` that has these open issues (as `gh
-/// issue list --json number,title` prints them) and refuses to assign `robot[bot]`. Returns
-/// the writes it asked of GitHub.
+/// issue list --json number,title` prints them), started by `actor`. Returns the writes it asked
+/// of GitHub.
 fn told(outcome: &str, open: &str, actor: &str) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let gh = dir.path().join("gh");
