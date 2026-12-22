@@ -277,6 +277,7 @@ tests = "junit"                                   # the JUnit report in $FEARLEZ
 tests = { junit = "**/build/test-results/*.xml" } # JUnit reports anywhere this run wrote them
 tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed' }  # numbers a pattern captures in the output, or one per match
 tests = { count = '...', failed = '(?m)^---- (.+?) stdout ----$' }    # and each failed test's name, its first capture
+tests = { count = '...', passed = '(?m)^test (.+?) \.\.\. ok$' }         # and the name of each test that passed, which red before green names its tests by
 ```
 
 Only reports written by the run count, so an old report never passes for a new run.
@@ -310,7 +311,7 @@ uncovered = "flag"   # one level, whatever the coverage
 
 `test_files` names which files are a check's tests; the language pieces set them (Rust only for `tests` folders, since unit tests inside `src` cannot be split from the code). A check takes only those in the folder it runs in, and a copy of an `each` check leaves out the projects its other copies run, so the root's copy is never judged on a nested project's tests. When the change touches some of them, the final stage and CI run the check again on the base commit with the change's test files laid over it:
 
-- `red before green <check>`: it fails there and passes here. A check with a JUnit reader names the tests that failed there; a test that does not build there counts as failing, and says so.
+- `red before green <check>`: it fails there and passes here. A check whose reader names the tests that passed (JUnit, or a `passed` pattern, as the rust piece has) names the tests that failed there; a test that does not build there counts as failing, and says so.
 - `not red before green <check>`: it passes there too, naming the change's tests that passed on both.
 - `the base already fails`: it fails there without the change's test files too, so failing there shows nothing.
 

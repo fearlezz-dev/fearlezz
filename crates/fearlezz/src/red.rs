@@ -3,7 +3,8 @@
 //! does; when it passes there too, they do not.
 //!
 //! Which files are tests comes from the check's `test_files`. The whole check runs, not only
-//! the new tests, so it works for any runner. A check with a JUnit reader also names its tests:
+//! the new tests, so it works for any runner. A check whose reader names the tests that passed
+//! (JUnit reports, or a `passed` pattern) also names its tests:
 //! those that failed on the base and pass on the change, or the change's tests that pass on
 //! both. A test that does not build on the base commit (it calls new code) counts as failing
 //! there, as SWE-bench counts it. When the check fails on the base without the change's test
@@ -17,7 +18,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::base::{Base, Bases, Checkout};
 use crate::config::{Check, Config};
-use crate::counts::{Case, Reader};
+use crate::counts::Case;
 use crate::env::EnvCtx;
 use crate::git::Git;
 use crate::proof::{RED_NEXT, Red, Verdict};
@@ -112,7 +113,9 @@ pub(crate) fn run(
                 .filter(|c| c.failed && !c.flaky && passes(head, &c.name)),
         );
         let plain = on_base(store, check, (&base, &mut *base.plain(config)?), stage, env)?;
-        let names_tests = matches!(check.tests, Some(Reader::Junit { .. }));
+        // Only when the change's own run named what passed does naming none here mean that the
+        // tests never ran.
+        let names_tests = head.cases.iter().any(|c| !c.failed);
         if plain.outcome == Outcome::Failed {
             tests.retain(|t| !fails(&plain, t));
             if tests.is_empty() {

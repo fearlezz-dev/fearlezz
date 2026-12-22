@@ -232,3 +232,33 @@ tests = { count = '--- (?:PASS|FAIL):' }
     let (_, line, out) = ci_line(&repo);
     assert!(line.contains("  3 tests  "), "{out}");
 }
+
+#[test]
+fn a_passed_pattern_names_each_test_that_passed_in_the_proof() {
+    let config = r#"
+[check.tests]
+run = "printf 'test a::adds ... ok\\ntest a::same ... ok\\ntest b::skips ... ignored\\ntest a::same ... ok\\ntest result: ok. 3 passed; 0 failed\\n'"
+stage = "working"
+inputs = ["src/**"]
+tests = { count = '(\d+) passed; (\d+) failed', passed = '(?m)^test (.+?) \.\.\. ok$' }
+"#;
+    let repo = repo(config, &[("src/a.txt", "1\n")]);
+    let out = repo.fz(&["run", "--ci", "--proof", "proof"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let proof = std::fs::read_to_string(repo.path("proof/proof.json")).unwrap();
+    let proof: serde_json::Value = serde_json::from_str(&proof).unwrap();
+    let check = proof["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "tests")
+        .unwrap();
+    // Two tests of one name stay two: a part linked to that name needs both.
+    let names: Vec<&str> = check["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["a::adds", "a::same", "a::same"]);
+}

@@ -691,6 +691,74 @@ fn a_rebase_onto_a_new_base_needs_red_before_green_again() {
     );
 }
 
+/// What `cargo test` prints, run by the rust piece's own reader: the test of `tests/new.rs`
+/// passes when `src/value` is 2, and stops the build when it calls what `src/new_api` holds.
+const CARGO: &str = r#"
+use = ["rust"]
+
+[check.settings]
+off = true
+
+[check.fmt]
+off = true
+
+[check.clippy]
+off = true
+
+[check.tests]
+run = """
+if grep -q new_api tests/new.rs && ! test -e src/new_api; then echo 'error[E0425]: cannot find'; exit 101; fi
+echo 'test old ... ok'
+echo 'test tests::panics - should panic ... ok'
+if ! test -e tests/new.rs; then echo 'test result: ok. 2 passed; 0 failed'; exit 0; fi
+if test "$(cat src/value)" = 2; then echo 'test new::is_two ... ok'; echo 'test result: ok. 3 passed; 0 failed'; exit 0; fi
+printf 'test new::is_two ... FAILED\\n\\n---- new::is_two stdout ----\\nleft: 1\\n\\ntest result: FAILED. 2 passed; 1 failed\\n'
+exit 101
+"""
+"#;
+
+fn cargo_repo() -> Repo {
+    let files = [
+        (".gitignore", ".runs/\n"),
+        ("src/value", "1\n"),
+        ("tests/old.rs", "old\n"),
+    ];
+    let repo = Repo::new(CARGO, &files);
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("change");
+    repo.write("src/value", "2\n");
+    repo
+}
+
+#[test]
+fn a_cargo_check_names_the_tests_that_fail_only_without_the_change() {
+    let repo = cargo_repo();
+    repo.write("tests/new.rs", "is two\n");
+    repo.commit("fix: the value is two");
+    let (out, text) = ci(&repo);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        text.contains("Failed on the base, passed here: `new::is_two`."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_cargo_test_that_does_not_build_on_the_base_commit_says_so() {
+    let repo = cargo_repo();
+    repo.write("src/new_api", "here\n");
+    repo.write("tests/new.rs", "calls new_api\n");
+    repo.commit("fix: the value is two");
+    let (out, _) = ci(&repo);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("on the base commit, which counts as failing"),
+        "{}",
+        out.stdout
+    );
+}
+
 // The language pieces
 
 /// A project on the language piece `piece`, whose test check `check` (its other checks off)
