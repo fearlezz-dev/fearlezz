@@ -173,7 +173,8 @@ enum Cmd {
         #[arg(long, value_name = "DIR", requires = "ci", conflicts_with = "checks")]
         gate: Option<PathBuf>,
         /// With --plan or --gate: the bundle of the base branch's CI proof, whose passes a pull
-        /// request reuses for checks that read the same inputs on the same platform.
+        /// request reuses for checks that read the same inputs on the same platform. Its folder
+        /// `same` may hold the proof an earlier run of the pull request made of this same commit.
         #[arg(long, value_name = "DIR", requires = "ci", conflicts_with = "leg")]
         reuse: Option<PathBuf>,
         /// With --ci: prove the checks with `schedule = true` instead, the ones too slow,
@@ -553,18 +554,36 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
 
 /// Prints the legs a matrix runs, as JSON for GitHub's `matrix.include`. A pull request leaves
 /// out each check whose pass the base branch's CI proof shows for the same inputs on the same
-/// platform, and every leg left with nothing to run.
+/// platform, or an earlier run of its own shows of this very commit, and every leg left with
+/// nothing to run.
 fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let workflow = action::Workflow::read();
     let ctx = ctx()?;
     let mut wt = ctx.worktree()?;
-    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some());
-    let planned = legs_planned(&ctx, &mut wt, reuse.as_ref())?;
+    let kept = Kept::read(reuse, &workflow, &report::ci_proof(&ctx, &workflow)?);
+    let planned = legs_planned(&ctx, &mut wt, &kept)?;
     let ids: Vec<String> = planned.iter().map(|l| l.id.clone()).collect();
     let entries: Vec<serde_json::Value> = planned.iter().map(|l| legs::entry(l, &ids)).collect();
     // Output for a program: the JSON alone, with no next: line.
     println!("{}", serde_json::to_string(&entries)?);
     Ok(true)
+}
+
+/// The CI proofs a pull request keeps passes of: the base branch's, and the one an earlier run
+/// of its own made of this very commit.
+struct Kept {
+    base: Option<legs::Reuse>,
+    earlier: Option<legs::Earlier>,
+}
+
+impl Kept {
+    /// Both, from the folder `--reuse` names, for the commit `now` proves.
+    fn read(dir: Option<&Path>, workflow: &action::Workflow, now: &proof::Proof) -> Kept {
+        Kept {
+            base: legs::Reuse::read(dir, workflow.pull().is_some()),
+            earlier: legs::Earlier::read(dir, now, workflow.own_branch()),
+        }
+    }
 }
 
 /// The pass of `check` on `platform` that `reuse` shows and that still holds for this change.
@@ -587,35 +606,55 @@ fn reused(
     Ok((on_base == key).then_some(pass))
 }
 
-/// The legs of the plan: each leg with the checks whose pass `reuse` does not show for the same
-/// inputs on the same platform, and none left with nothing to run.
-fn legs_planned<'c>(
-    ctx: &'c Ctx,
-    wt: &mut Worktree,
-    reuse: Option<&legs::Reuse>,
-) -> Result<Vec<legs::Leg<'c>>> {
+/// The legs of the plan: each leg with the checks whose pass neither the base's proof nor the
+/// commit's earlier one shows, and none left with nothing to run. A check with pictures the
+/// earlier proof shows runs again when its leg does, or when it runs on another platform: the
+/// proof host keeps a leg's pictures on the leg's newest run, and would lose them.
+fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<legs::Leg<'c>>> {
     let mut planned = Vec::new();
+    // The leg and check of each pass only the earlier proof shows, whose pictures may be lost.
+    let mut showing: Vec<(usize, &config::Check)> = Vec::new();
     for mut leg in legs::legs(&ctx.config) {
-        if let Some(reuse) = reuse {
-            let platform = leg.platform_name();
-            let mut keep = Vec::new();
-            for check in leg.checks {
-                if reused(ctx, wt, reuse, check, platform.as_deref())?.is_none() {
-                    keep.push(check);
+        let platform = leg.platform_name();
+        let mut keep = Vec::new();
+        for check in leg.checks {
+            if let Some(base) = &kept.base
+                && reused(ctx, wt, base, check, platform.as_deref())?.is_some()
+            {
+                continue;
+            }
+            if let Some(earlier) = &kept.earlier {
+                let key = wt.inputs(check)?.key;
+                if earlier.pass(&check.id, platform.as_deref(), &key).is_some() {
+                    if earlier.shows(&check.id) {
+                        showing.push((planned.len(), check));
+                    }
+                    continue;
                 }
             }
-            leg.checks = keep;
+            keep.push(check);
         }
-        if !leg.checks.is_empty() {
-            planned.push(leg);
+        leg.checks = keep;
+        planned.push(leg);
+    }
+    // One that runs again starts its leg, which may hold others.
+    while let Some(at) = showing.iter().position(|(leg, check)| {
+        planned.iter().enumerate().any(|(i, l)| {
+            i == *leg && !l.checks.is_empty() || l.checks.iter().any(|c| c.id == check.id)
+        })
+    }) {
+        let (leg, check) = showing.swap_remove(at);
+        if let Some(leg) = planned.get_mut(leg) {
+            leg.checks.push(check);
         }
     }
+    planned.retain(|l| !l.checks.is_empty());
     Ok(planned)
 }
 
 /// Combines the bundles of every leg in `dir` into one proof of the commit: each check on each
-/// of its platforms from its leg, or reused from the base branch's CI proof by a pull request,
-/// and otherwise not proven. Judges red before green over every leg and what the change
+/// of its platforms from its leg, or, when the plan left it out, reused from the base branch's
+/// CI proof or kept from the commit's earlier one, and otherwise not proven. Judges red before green over every leg and what the change
 /// weakens, writes the bundle when asked and
 /// the job summary GitHub Actions names. It always reports to the proof host, with a run of
 /// its own that runs no check and names the plan of its attempt, also when the plan left no
@@ -624,24 +663,24 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     let workflow = action::Workflow::read();
     let ctx = ctx()?;
     let mut wt = ctx.worktree()?;
-    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some());
     let found = legs::read_legs(dir)?;
     let mut proof = report::ci_proof(&ctx, &workflow)?;
+    let kept = Kept::read(reuse, &workflow, &proof);
     println!(
         "commit {}: the gate over {} legs in {}",
         proof.commit,
         found.len(),
         dir.display()
     );
+    let to_run = legs_planned(&ctx, &mut wt, &kept)?;
     let planned = report::Planned {
-        legs: legs_planned(&ctx, &mut wt, reuse.as_ref())?
-            .into_iter()
-            .map(|l| l.id)
-            .collect(),
+        legs: to_run.iter().map(|l| l.id.clone()).collect(),
         gate: true,
     };
     let (mut stream, unsent) = report::ci_stream(&ctx, &workflow, &proof, Vec::new(), planned);
     let page = stream.as_ref().map(|s| s.url.clone());
+    // The checks whose result the commit's earlier proof gives.
+    let mut from_earlier: Vec<String> = Vec::new();
     for leg in legs::legs(&ctx.config) {
         let platform = leg.platform_name();
         for check in &leg.checks {
@@ -655,10 +694,22 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
             let entry = if let Some(entry) = from_leg {
                 entry
             } else {
-                let pass = match &reuse {
-                    Some(reuse) => reused(&ctx, &mut wt, reuse, check, platform.as_deref())?,
-                    None => None,
-                };
+                let mut pass = None;
+                // One its leg was to run and did not is missing, whatever a proof shows.
+                let left_out = !to_run
+                    .iter()
+                    .any(|l| l.id == leg.id && l.checks.iter().any(|c| c.id == check.id));
+                if let Some(base) = kept.base.as_ref().filter(|_| left_out) {
+                    pass = reused(&ctx, &mut wt, base, check, platform.as_deref())?;
+                }
+                if let Some(earlier) = kept.earlier.as_ref().filter(|_| left_out && pass.is_none())
+                {
+                    let key = wt.inputs(check)?.key;
+                    pass = earlier.pass(&check.id, platform.as_deref(), &key);
+                    if pass.is_some() {
+                        from_earlier.push(check.id.clone());
+                    }
+                }
                 pass.unwrap_or_else(|| {
                     let away =
                         proof::Away::Unproven(legs::missing(check, platform.as_deref(), &leg.id));
@@ -686,6 +737,18 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     }
     // Each leg that needs the preview deploys the same tree; the first one found names it.
     proof.preview = found.iter().find_map(|l| l.proof.preview.clone());
+    if let Some(earlier) = kept.earlier.as_ref().filter(|_| !from_earlier.is_empty()) {
+        proof.looks.extend(earlier.looks(&from_earlier));
+        proof.preview = proof.preview.or_else(|| earlier.preview());
+        println!(
+            "{} checks keep what an earlier run proved of this same commit{}",
+            from_earlier.len(),
+            earlier
+                .run_url()
+                .map(|url| format!(": {url}"))
+                .unwrap_or_default()
+        );
+    }
     let floor = floor::Floor::read(&ctx.config, &wt, &ctx.bases)?;
     proof.weakened.clone_from(&floor.weakened);
     let gate = if floor.holds() {

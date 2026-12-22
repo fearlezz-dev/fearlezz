@@ -146,6 +146,13 @@ impl Workflow {
         self.event.pointer("/pull_request/head/repo/fork") == Some(&Value::Bool(true))
     }
 
+    /// Whether the event is a pull request whose branch is in this repository, so whoever pushed
+    /// it can write to it. Unknown is no: GitHub names no repository for a deleted fork.
+    pub(crate) fn own_branch(&self) -> bool {
+        let from = self.text("/pull_request/head/repo/full_name");
+        from.is_some() && from == self.repository.as_deref()
+    }
+
     /// The pull request's head commit, when the event is one.
     pub(crate) fn head(&self) -> Option<&str> {
         self.text("/pull_request/head/sha")

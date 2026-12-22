@@ -655,16 +655,13 @@ fn a_pull_request_that_reverts_its_base_reuses_no_older_pass() {
     );
 }
 
-/// The run whose proof the action's step takes for a pull request on `base`, when `gh` lists
-/// `runs` (a run's id and its commit, newest first) as the ended proof runs of the base
-/// branch's pushes, and only those in `kept` still have their proof, with the folder it puts the
-/// proof in; empty when it takes none.
-fn run_taken(repo: &Repo, base: &str, runs: &[(u32, &str)], kept: &[u32]) -> String {
+/// The run whose proof the action's step `name` takes, with the folder it puts the proof in,
+/// when `gh`, asked with `asked`, lists `runs`, and only those in `KEPT` still have their proof;
+/// empty when it takes none.
+fn step_taken(repo: &Repo, name: &str, asked: &str, runs: &str, env: &[(&str, &str)]) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let action = std::fs::read_to_string(root.join("action.yml")).unwrap();
-    let (_, step) = action
-        .split_once("- name: The base's newest proof")
-        .unwrap();
+    let (_, step) = action.split_once(&format!("- name: {name}\n")).unwrap();
     let (_, run) = step.split_once("run: |\n").unwrap();
     let script = run
         .lines()
@@ -672,14 +669,9 @@ fn run_taken(repo: &Repo, base: &str, runs: &[(u32, &str)], kept: &[u32]) -> Str
         .fold(String::new(), |script, l| {
             script + l.trim_start_matches("        ") + "\n"
         });
-    let kept: Vec<String> = kept.iter().map(u32::to_string).collect();
-    let kept = kept.join(" ");
     let bin = repo.path(".runs/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let list = runs.iter().fold(String::new(), |list, (id, sha)| {
-        list + &format!("{id} {sha}\n")
-    });
-    std::fs::write(repo.path(".runs/list"), list).unwrap();
+    std::fs::write(repo.path(".runs/list"), runs).unwrap();
     let taken = repo.path(".runs/taken");
     std::fs::write(&taken, "").unwrap();
     std::fs::write(
@@ -687,8 +679,7 @@ fn run_taken(repo: &Repo, base: &str, runs: &[(u32, &str)], kept: &[u32]) -> Str
         r#"#!/bin/sh
 case "$2" in
   list)
-    # Only a push's proof counts: never a pull request's, nor a scheduled run's.
-    case "$*" in *"--branch main --event push"*) cat "$LIST" ;; *) exit 2 ;; esac ;;
+    case "$*" in *"$ASKED"*) cat "$LIST" ;; *) exit 2 ;; esac ;;
   download)
     case " $KEPT " in *" $3 "*) ;; *) exit 1 ;; esac
     for into; do :; done
@@ -713,16 +704,14 @@ esac
         .env("PATH", path)
         .env("LIST", repo.path(".runs/list"))
         .env("TAKEN", &taken)
-        .env("KEPT", kept)
-        .env("BASE_SHA", base)
-        .env("BASE_REF", "main")
-        .env("DEFAULT_BRANCH", "main")
+        .env("ASKED", asked)
         .env("GITHUB_REPOSITORY", "owner/repo")
         .env(
             "WORKFLOW_REF",
             "owner/repo/.github/workflows/proof.yml@refs/pull/7/merge",
         )
         .env("RUNNER_TEMP", repo.path(".runs"))
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     assert!(
@@ -731,6 +720,28 @@ esac
         String::from_utf8_lossy(&out.stderr)
     );
     std::fs::read_to_string(taken).unwrap()
+}
+
+/// What the action takes for a pull request on `base`, when `gh` lists `runs` (a run's id and its
+/// commit, newest first) as the ended proof runs of the base branch's pushes.
+fn run_taken(repo: &Repo, base: &str, runs: &[(u32, &str)], kept: &[u32]) -> String {
+    let list = runs.iter().fold(String::new(), |list, (id, sha)| {
+        list + &format!("{id} {sha}\n")
+    });
+    let kept: Vec<String> = kept.iter().map(u32::to_string).collect();
+    step_taken(
+        repo,
+        "The base's newest proof",
+        // Only a push's proof counts: never a pull request's, nor a scheduled run's.
+        "--branch main --event push",
+        &list,
+        &[
+            ("KEPT", &kept.join(" ")),
+            ("BASE_SHA", base),
+            ("BASE_REF", "main"),
+            ("DEFAULT_BRANCH", "main"),
+        ],
+    )
 }
 
 /// A base branch needs a while to prove a commit, so a pull request opened meanwhile takes the
@@ -902,6 +913,276 @@ fn a_plan_without_a_base_proof_prints_only_its_json() {
         &[("GITHUB_EVENT_PATH", event.to_str().unwrap())],
     );
     assert_eq!(legs.len(), 3, "{legs:?}");
+}
+
+// An edited pull request keeps what the same commit already proved
+
+/// The event file of pull request 7 titled `title`, its branch in `from`.
+fn edited(repo: &Repo, title: &str, from: &str) -> String {
+    let path = repo.path(".runs/edited.json");
+    let event = serde_json::json!({
+        "action": "edited",
+        "pull_request": {
+            "number": 7,
+            "title": title,
+            "head": { "sha": "abc", "ref": "feat/x", "repo": { "full_name": from } },
+        },
+    });
+    std::fs::write(&path, event.to_string()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+const OWN: &str = "owner/repo";
+
+/// The plan and the gate of pull request 7 titled `title`, its branch in `from`, given what
+/// `base/` holds.
+struct Edit<'a> {
+    repo: &'a Repo,
+    event: String,
+    base: String,
+}
+
+impl<'a> Edit<'a> {
+    fn new(repo: &'a Repo, title: &str, from: &str) -> Edit<'a> {
+        std::fs::create_dir_all(repo.path("base")).unwrap();
+        Edit {
+            repo,
+            event: edited(repo, title, from),
+            base: repo.path("base").to_str().unwrap().to_string(),
+        }
+    }
+
+    fn env(&self) -> [(&str, &str); 2] {
+        [
+            ("GITHUB_EVENT_PATH", &self.event),
+            ("GITHUB_REPOSITORY", OWN),
+        ]
+    }
+
+    /// Each leg of the plan with its checks, such as `linux: fmt tests`.
+    fn plan(&self) -> Vec<String> {
+        plan(self.repo, &["--reuse", &self.base], &self.env())
+            .iter()
+            .map(|l| {
+                format!(
+                    "{}: {}",
+                    l["leg"].as_str().unwrap(),
+                    l["checks"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    /// Runs what it plans.
+    fn legs(&self) {
+        for planned in self.plan() {
+            let (id, checks) = planned.split_once(": ").unwrap();
+            let checks: Vec<&str> = checks.split(' ').collect();
+            run_leg(self.repo, id, &checks, &self.env());
+        }
+    }
+
+    fn gate(&self) -> (common::Output, String, Value) {
+        gate(self.repo, &["--reuse", &self.base], &self.env())
+    }
+
+    /// Proves the pull request in full and leaves the gate's bundle where the action puts the
+    /// proof an earlier run of the same pull request kept.
+    fn proved(&self) {
+        self.legs();
+        self.gate();
+        std::fs::remove_dir_all(self.repo.path("legs")).unwrap();
+        std::fs::rename(self.repo.path("out"), self.repo.path("base/same")).unwrap();
+    }
+}
+
+/// Changes the earlier proof in `base/same`, as another run could have left it.
+fn edit_same(repo: &Repo, edit: impl FnOnce(&mut Value)) {
+    let path = repo.path("base/same/proof.json");
+    let mut proof: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    edit(&mut proof);
+    std::fs::write(&path, serde_json::to_vec(&proof).unwrap()).unwrap();
+}
+
+#[test]
+fn an_edit_runs_nothing_the_same_commit_already_proved() {
+    let repo = branch();
+    Edit::new(&repo, "feat: x", OWN).proved();
+    let ran = runs(&repo.path(".runs/tests"));
+    let edit = Edit::new(&repo, "feat: x, said better", OWN);
+    assert!(edit.plan().is_empty(), "{:?}", edit.plan());
+    let (out, text, proof) = edit.gate();
+    assert_ok(&out);
+    assert!(text.contains("**Proven**"), "{text}");
+    assert_eq!(proof["checks"].as_array().unwrap().len(), 4, "{proof}");
+    assert_eq!(runs(&repo.path(".runs/tests")), ran);
+    // Said, since no leg of this run shows it.
+    assert!(
+        out.stdout
+            .contains("4 checks keep what an earlier run proved of this same commit"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn only_a_pull_request_of_this_repository_keeps_its_earlier_proof() {
+    let repo = branch();
+    Edit::new(&repo, "feat: x", OWN).proved();
+    let fork = Edit::new(&repo, "feat: x", "someone/repo");
+    assert_eq!(fork.plan().len(), 3, "{:?}", fork.plan());
+    let (out, ..) = fork.gate();
+    assert!(!out.ok, "{}", out.stdout);
+}
+
+#[test]
+fn a_proof_of_another_commit_or_pull_request_is_not_kept() {
+    let repo = branch();
+    Edit::new(&repo, "feat: x", OWN).proved();
+    let edit = Edit::new(&repo, "feat: x", OWN);
+    edit_same(&repo, |p| p["pull"]["number"] = 8.into());
+    assert_eq!(edit.plan().len(), 3, "{:?}", edit.plan());
+    edit_same(&repo, |p| p["pull"]["number"] = 7.into());
+    assert!(edit.plan().is_empty(), "{:?}", edit.plan());
+    // Another merge of the same head: the base branch moved.
+    repo.write("docs/readme.md", "other docs\n");
+    repo.commit("the base moved");
+    assert_eq!(edit.plan().len(), 3, "{:?}", edit.plan());
+}
+
+#[test]
+fn an_edit_runs_again_what_failed_or_is_unstable() {
+    let repo = branch();
+    Edit::new(&repo, "feat: x", OWN).proved();
+    let edit = Edit::new(&repo, "feat: x", OWN);
+    edit_same(&repo, |p| ui(p)["unstable"] = true.into());
+    assert_eq!(edit.plan(), ["mac/ui: ui"]);
+    edit_same(&repo, |p| {
+        ui(p)["unstable"] = false.into();
+        ui(p)["outcome"] = "failed".into();
+    });
+    assert_eq!(edit.plan(), ["mac/ui: ui"]);
+    // Its leg did not finish, so the pass or failure from before does not stand in for it.
+    let (out, ..) = edit.gate();
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("check `ui` on mac did not run"),
+        "{}",
+        out.stdout
+    );
+}
+
+/// `render` keeps texts for a person to look at, in one leg with the check that reads the title.
+const TITLED: &str = r#"
+use = ["commits"]
+
+[platform.linux]
+runs-on = "ubuntu-latest"
+default = true
+
+[platform.mac]
+runs-on = "macos-latest"
+
+[check.fmt]
+run = "true"
+stage = "working"
+inputs = ["src/**"]
+
+[check.render]
+run = "cp src/lib.rs \"$FEARLEZZ_OUT/shown.txt\""
+stage = "look"
+inputs = ["src/**"]
+texts = "*.txt"
+
+[check.tests]
+run = "true"
+stage = "working"
+on = ["mac"]
+inputs = ["src/**"]
+"#;
+
+/// The host keeps a leg's pictures on the leg's newest run, so a leg that runs again takes them
+/// again: else the review would lose them.
+#[test]
+fn a_new_title_runs_the_check_that_reads_it_and_its_legs_pictures() {
+    let repo = repo_with(TITLED);
+    repo.branch("feat/x");
+    repo.write("src/lib.rs", "fn b() {}\n");
+    repo.commit("feat: b");
+    Edit::new(&repo, "feat: x", OWN).proved();
+    let same = Edit::new(&repo, "feat: x", OWN);
+    assert!(same.plan().is_empty(), "{:?}", same.plan());
+    let (out, _, proof) = same.gate();
+    assert_ok(&out);
+    let looks = proof["looks"].as_array().unwrap();
+    assert_eq!(looks.len(), 1, "{proof}");
+    let after = looks[0]["items"][0]["after"].as_str().unwrap();
+    assert!(repo.path("out").join(after).is_file(), "{proof}");
+
+    let edit = Edit::new(&repo, "feat: y", OWN);
+    let planned = edit.plan();
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert!(planned[0].starts_with("linux: "), "{planned:?}");
+    for (check, runs) in [("commits", true), ("render", true), ("fmt", false)] {
+        assert_eq!(planned[0].contains(check), runs, "{check}: {planned:?}");
+    }
+    edit.legs();
+    let (out, _, proof) = edit.gate();
+    assert_ok(&out);
+    assert_eq!(proof["looks"].as_array().unwrap().len(), 1, "{proof}");
+}
+
+#[test]
+fn a_title_edited_to_a_fix_is_judged_with_what_the_tests_showed() {
+    let repo = fix_branch("test -e src/value\n");
+    let feature = Edit::new(&repo, "feat: the value is two", OWN);
+    feature.proved();
+    let (out, ..) = feature.gate();
+    assert_ok(&out);
+    let fix = Edit::new(&repo, "fix: the value is two", OWN);
+    assert!(fix.plan().is_empty(), "{:?}", fix.plan());
+    let (out, text, _) = fix.gate();
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        text.contains("| the tests of `tests` do not show the fix |"),
+        "{text}"
+    );
+}
+
+/// The run whose proof the action takes for an edit, when `gh` lists `runs` (newest first) as
+/// the ended runs of the same head and only those in `kept` still have their proof.
+#[test]
+fn the_action_takes_the_newest_earlier_proof_of_an_edited_pull_request() {
+    let repo = repo_with(CONFIG);
+    let taken = |runs: &str, kept: &str| {
+        step_taken(
+            &repo,
+            "The same commit's earlier proof",
+            "--commit abc --event pull_request",
+            runs,
+            &[("KEPT", kept), ("HEAD_SHA", "abc"), ("GITHUB_RUN_ID", "9")],
+        )
+    };
+    assert_eq!(taken("9\n4\n3\n", "3 4 9"), "4 in fearlezz-base/same");
+    assert_eq!(taken("4\n3\n", "3"), "3 in fearlezz-base/same");
+    assert_eq!(taken("4\n", ""), "");
+    assert_eq!(taken("", ""), "");
+    let action = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../action.yml"),
+    )
+    .unwrap();
+    let step = |name: &str| {
+        let (_, rest) = action.split_once(&format!("- name: {name}\n")).unwrap();
+        rest.split("\n    - ").next().unwrap().to_string()
+    };
+    let found = step("The same commit's earlier proof");
+    assert!(
+        found.contains("if: inputs.plan == 'true' && github.event.action == 'edited'\n"),
+        "{found}"
+    );
+    // With its pictures and logs, which the gate's proof holds again.
+    let kept = step("Keep the base's proof for the gate");
+    assert!(kept.contains("/fearlezz-base/same/**\n"), "{kept}");
 }
 
 #[test]

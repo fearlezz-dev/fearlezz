@@ -162,6 +162,30 @@ runs:
             break
           fi
         done <<< "$runs"
+    # An edited pull request proves the same commit again, since its title decides whether it is
+    # a fix. The gate's bundle of its newest ended run holds what the checks showed, with their
+    # pictures; Fearlezz keeps it only for exactly the same commit, and never from a fork.
+    - name: The same commit's earlier proof
+      if: inputs.plan == 'true' && github.event.action == 'edited'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+      run: |
+        workflow=${WORKFLOW_REF%@*}
+        workflow=${workflow##*/}
+        runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$HEAD_SHA" \
+          --event pull_request --status completed --limit 20 --json databaseId --jq '.[].databaseId' || true)
+        for run in $runs; do
+          # This run, when its plan runs again.
+          if [ "$run" = "$GITHUB_RUN_ID" ]; then continue; fi
+          if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name fearlezz-proof \
+            --dir "$RUNNER_TEMP/fearlezz-base/same"; then
+            echo "Keeping what run $run proved of the same commit."
+            break
+          fi
+        done
     - name: Plan
       id: plan
       if: inputs.plan == 'true'
@@ -180,6 +204,7 @@ runs:
         path: |
           ${{ runner.temp }}/fearlezz-base/looked
           ${{ runner.temp }}/fearlezz-base/**/proof.json
+          ${{ runner.temp }}/fearlezz-base/same/**
         if-no-files-found: ignore
         overwrite: true
     # By pattern, since a name that is not there fails the step.

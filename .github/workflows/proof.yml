@@ -20,10 +20,11 @@ permissions:
 # A newer run of a pull request cancels the whole run before it, so the older one ends cancelled
 # instead of failing. An edit fires seconds after the push that opened or moved the pull
 # request, and with each job in a group of its own the edit's plan cancelled only the push's
-# plan, whose gate then ran without a build to download and failed the required check.
+# plan, whose gate then ran without a build to download and failed the required check. An edit
+# itself cancels nothing: it waits for the run before it, whose results it keeps.
 concurrency:
   group: proof-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.action != 'edited' }}
 
 # Fearlezz proves itself through its own action, built from this commit, so the action and
 # `fearlezz run --ci` on GitHub Actions run on every pull request: the plan prints the legs of

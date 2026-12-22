@@ -88,11 +88,11 @@ permissions:
 jobs:
   proof:
     runs-on: ubuntu-latest
-    # A newer push to a pull request cancels the run of the one before it; each push to
-    # main is proven to its end.
+    # A newer push to a pull request cancels the run of the one before it, an edit waits for
+    # it; each push to main is proven to its end.
     concurrency:
       group: proof-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -280,7 +280,7 @@ jobs:
 
 The plan (`fearlezz run --ci --plan`) prints the legs for `matrix.include`. Each leg (`--leg`) runs its own checks and keeps its bundle. The gate (`--gate`) combines them into one proof with one job summary: a leg that failed, was cancelled or never ran leaves the commit not proven, and the gate alone judges what the change weakens. Dropping a platform from a check's `on`, or giving a platform another runner, weakens the proof.
 
-A pull request reuses a check's pass from the newest proof a push to its base branch kept, of the base commit or one before it, when the check read the same inputs on the same platform there and on the base commit, so a change runs only the checks its inputs reach; the summary marks those `reused`. A push proves everything fresh, so a check whose `inputs` leave out a file it reads is caught on the base branch. Locally a check runs once, unless every platform it is on names another `os`.
+A pull request reuses a check's pass from the newest proof a push to its base branch kept, of the base commit or one before it, when the check read the same inputs on the same platform there and on the base commit, so a change runs only the checks its inputs reach; the summary marks those `reused`. An edited pull request (`edited`) keeps what its newest earlier run proved of the very same commit, never for a pull request from a fork: a new title runs only the checks that read it (with the checks in the same leg that show pictures), and the gate judges red before green again. A push proves everything fresh, so a check whose `inputs` leave out a file it reads is caught on the base branch. Locally a check runs once, unless every platform it is on names another `os`.
 
 ## License
 

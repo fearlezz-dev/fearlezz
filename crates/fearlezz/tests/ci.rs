@@ -1424,6 +1424,17 @@ fn the_proof_workflows_run_again_when_the_title_changes() {
     // skips the proof: a description edit must not unblock a red pull request.
     assert!(!own.contains("changes.title"), "{own}");
     assert!(!shown.contains("changes.title"), "{shown}");
+    // An edit of words waits for the proof that runs instead of throwing it away.
+    for workflow in [own.as_str(), shown] {
+        let cancel = workflow
+            .lines()
+            .find(|l| l.trim_start().starts_with("cancel-in-progress:"))
+            .unwrap();
+        assert!(
+            cancel.contains("github.event.action != 'edited'"),
+            "{cancel}"
+        );
+    }
 }
 
 #[test]

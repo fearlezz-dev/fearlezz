@@ -6,7 +6,8 @@
 //!
 //! A pull request reuses a check's pass from the base branch's CI proof when it read the same
 //! inputs on the same platform, so a change runs only the checks it can affect; a push proves
-//! everything fresh.
+//! everything fresh. One that was only edited keeps what an earlier run proved of the very same
+//! commit ([`Earlier`]), so a new description runs nothing.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -393,13 +394,7 @@ impl Reuse {
     /// never one whose inputs gave both outcomes.
     /// A pass it reused itself counts too: it read the same inputs.
     pub(crate) fn pass(&self, id: &str, platform: Option<&str>, key: &str) -> Option<proof::Check> {
-        let found = self.base.checks.iter().find(|c| {
-            c.id == id
-                && c.platform.as_deref() == platform
-                && c.key.as_deref() == Some(key)
-                && c.outcome == Ran::Passed
-                && !c.unstable
-        })?;
+        let found = pass_in(&self.base, id, platform, key)?;
         let from = found
             .reused
             .clone()
@@ -413,6 +408,101 @@ impl Reuse {
             ..found.clone()
         })
     }
+}
+
+/// The pass of `id` on `platform` that read exactly `key` in `proof`; never one whose inputs gave
+/// both outcomes.
+fn pass_in<'p>(
+    proof: &'p Proof,
+    id: &str,
+    platform: Option<&str>,
+    key: &str,
+) -> Option<&'p proof::Check> {
+    proof.checks.iter().find(|c| {
+        c.id == id
+            && c.platform.as_deref() == platform
+            && c.key.as_deref() == Some(key)
+            && c.outcome == Ran::Passed
+            && !c.unstable
+    })
+}
+
+/// What an earlier CI run of the same pull request proved of the same commit, with its pictures
+/// and logs: an edited pull request proves its commit again, since its title decides whether it
+/// is a fix, but what its checks showed still holds.
+pub(crate) struct Earlier(LegProof);
+
+impl Earlier {
+    /// The gate's bundle in the folder `same` of `dir`, when it is of the pull request and the
+    /// commit `now` proves: the same head, merged with the same base. Never for a pull request
+    /// from a fork (`own` is whether its branch is in this repository): only people who can
+    /// write to the repository are trusted with their own results.
+    pub(crate) fn read(dir: Option<&Path>, now: &Proof, own: bool) -> Option<Earlier> {
+        let dir = dir.filter(|_| own)?.join("same");
+        let path = dir.join("proof.json");
+        if !path.is_file() {
+            return None;
+        }
+        let proof = match read_proof(&path) {
+            Ok(proof) => proof,
+            Err(e) => {
+                // Stderr: the plan's stdout is JSON alone.
+                eprintln!("reuse: {e:#}, so nothing it proved is kept");
+                return None;
+            }
+        };
+        let number = |p: &Proof| p.pull.as_ref().map(|pull| pull.number);
+        // The commit names its merge with the base too.
+        let same = proof.commit == now.commit
+            && proof.head == now.head
+            && proof.repository == now.repository
+            && number(&proof).is_some()
+            && number(&proof) == number(now);
+        if !same {
+            eprintln!(
+                "reuse: {} proves {}, not this commit of this pull request, so it is not used",
+                path.display(),
+                proof.commit
+            );
+            return None;
+        }
+        Some(Earlier(LegProof { dir, proof }))
+    }
+
+    /// Its pass of `id` on `platform` that read exactly `key`, as the gate's bundle holds it.
+    pub(crate) fn pass(&self, id: &str, platform: Option<&str>, key: &str) -> Option<proof::Check> {
+        pass_in(&self.0.proof, id, platform, key).map(|c| from_leg(&self.0, c))
+    }
+
+    /// Whether the check `id` left pictures or texts for a person to look at.
+    pub(crate) fn shows(&self, id: &str) -> bool {
+        self.0.proof.looks.iter().any(|l| l.check == id)
+    }
+
+    /// The looks of the checks `ids`.
+    pub(crate) fn looks(&self, ids: &[String]) -> Vec<crate::look::Look> {
+        let mut looks = looks_of(&self.0);
+        looks.retain(|l| ids.contains(&l.check));
+        looks
+    }
+
+    /// Where the preview of the commit lives, when it had one.
+    pub(crate) fn preview(&self) -> Option<String> {
+        self.0.proof.preview.clone()
+    }
+
+    /// The page of the run that proved it.
+    pub(crate) fn run_url(&self) -> Option<&str> {
+        self.0.proof.run_url.as_deref()
+    }
+}
+
+/// The proof in the file `path`.
+fn read_proof(path: &Path) -> Result<Proof> {
+    std::fs::read(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
+        .with_context(|| format!("reading {}", path.display()))
 }
 
 /// The plan's entry of `leg` for GitHub's `matrix.include`: its id, platform, runner, checks
@@ -474,8 +564,7 @@ pub(crate) fn read_legs(dir: &Path) -> Result<Vec<LegProof>> {
     dirs.sort();
     for dir in dirs {
         let path = dir.join("proof.json");
-        let proof: Proof = serde_json::from_slice(&std::fs::read(&path)?)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let proof = read_proof(&path)?;
         found.push(LegProof { dir, proof });
     }
     Ok(found)
