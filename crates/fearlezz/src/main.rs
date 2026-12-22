@@ -44,6 +44,7 @@ mod showcase;
 mod sops;
 mod state;
 mod store;
+mod tap;
 mod text;
 mod title;
 mod version;

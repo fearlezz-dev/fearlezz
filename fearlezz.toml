@@ -26,6 +26,7 @@ inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-track/**", "crat
 # All features, so the routes only the tests build in are linted too.
 [check."clippy/ee"]
 on = ["linux"]
+job = "host"
 run = "cargo clippy --all-targets --all-features --quiet --message-format=json"
 inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "crates/fearlezz-track/**"]
 
@@ -36,6 +37,7 @@ inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "cr
 # tests and the host keep.
 [check."tests/ee"]
 on = ["linux"]
+job = "host"
 alone = true
 inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "crates/fearlezz-track/**"]
 
@@ -66,6 +68,8 @@ inputs = ["ee/app/**", "crates/fearlezz/tests/fixtures/compare/**"]
 # mobile, light and dark, against a stand in host. Fearlezz compares each still with the same
 # run on the base commit, so a change to the pages shows on the pull request as pictures.
 [check.ee-page-look]
+on = ["linux"]
+job = "pages"
 run = "playwright test --update-snapshots=all"
 dir = "ee/app"
 stage = "look"
@@ -75,6 +79,14 @@ films = "films/**/*.webm"
 # The page builds and runs the comparison (ee/compare over crates/fearlezz-compare) and compares
 # the CLI's fixtures with it.
 inputs = ["ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "crates/fearlezz/tests/fixtures/compare/**", "devenv.nix", "devenv.lock"]
+
+# .gitleaks.toml leaves these folders out of the secret scan because git ignores them, so no
+# change may put a file there (`git add -f`, or an edit to .gitignore).
+[rule.unscanned-folders]
+level = "gate"
+message = "A file in a folder the secret scan leaves out."
+fix = "keep build output out of git, or take the folder out of .gitleaks.toml first"
+changed = ["target/**", "ee/target/**", ".devenv/**", "ee/host/build/**", "ee/host/.wrangler/**", "**/node_modules/**", "ee/app/dist/**"]
 
 [check.actionlint]
 run = "actionlint"
@@ -121,8 +133,9 @@ tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed', failed = '(?m
 test_files = ["crates/fearlezz/tests/env.rs", "crates/fearlezz/tests/record.rs"]
 inputs = ["crates/fearlezz/src/record.rs", "crates/fearlezz/src/record/**", "crates/fearlezz/src/env.rs", "crates/fearlezz/tests/env.rs", "crates/fearlezz/tests/record.rs", "crates/fearlezz/tests/common/**", "Cargo.toml", "crates/fearlezz/Cargo.toml", "Cargo.lock", "devenv.nix", "devenv.lock"]
 
-# CI proves the commit in legs, Linux every check but the two above. Locally the developer's
-# machine stands in for both.
+# CI proves the commit in legs: macOS the two checks above, Linux every other one. The two
+# slowest Linux checks have jobs of their own (`job`), so they run beside the others instead of
+# after them. Locally the developer's machine stands in for all.
 [platform.linux]
 runs-on = "ubuntu-latest"
 default = true
