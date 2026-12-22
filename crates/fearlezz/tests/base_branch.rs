@@ -494,3 +494,232 @@ fn where_the_default_branch_names_no_base_and_there_is_no_main_only_it_can_be_na
     assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(out.stdout.contains("(trunk, now feat/x)"), "{}", out.stdout);
 }
+
+/// `main` moved on at `remote` by a commit the local `main` lacks, and a branch from there
+/// with one change.
+fn left_behind(remote: &str) -> Repo {
+    let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    repo.branch("feat/x");
+    repo.write("b.txt", "somebody else's\n");
+    repo.commit("feat: somebody else's");
+    repo.git(&["remote", "add", remote, "/nowhere"]);
+    let there = format!("refs/remotes/{remote}/main");
+    repo.git(&["update-ref", &there, "HEAD"]);
+    repo.write("a.txt", "mine\n");
+    repo.commit("feat: mine");
+    repo
+}
+
+#[test]
+fn a_local_base_left_behind_does_not_put_other_peoples_work_in_the_change() {
+    // The second is a fork, whose `origin` stands still while `upstream` moves on.
+    for remote in ["origin", "upstream"] {
+        let out = left_behind(remote).fz(&["run", "--ci"]);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(
+            out.stdout.contains(" 1 changed files"),
+            "{remote}: {}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn moving_the_local_base_onto_the_change_hides_nothing() {
+    let repo = gutted("", "");
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    repo.git(&["branch", "-f", "main", "HEAD"]);
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("weakens tests: it runs another command"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn a_base_not_fetched_for_long_is_said_without_fetching() {
+    let repo = left_behind("origin");
+    let at = |days: i64| {
+        let now = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * days);
+        now.to_string()
+    };
+    let note = "note: origin/main is as this machine knew it 21 days ago; git fetch origin";
+    for args in [&[][..], &["run", "--stage", "working"]] {
+        let old = repo.fz_env(args, &[("FEARLEZZ_NOW", &at(21))]);
+        assert!(old.stdout.contains(note), "{args:?}: {}", old.stdout);
+        let new = repo.fz_env(args, &[("FEARLEZZ_NOW", &at(2))]);
+        assert!(
+            !new.stdout.contains("as this machine knew"),
+            "{}",
+            new.stdout
+        );
+    }
+    // A fetch that found nothing new makes it known again, one of another branch does not;
+    // nor is a clone old on its first day, however old its newest commit is.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_hours(20 * 24);
+    for (file, text, known) in [
+        ("FETCH_HEAD", "1\t\tbranch 'feat/y' of /nowhere\n", false),
+        // A fork's main is not that of the remote the base came from.
+        ("FETCH_HEAD", "1\t\tbranch 'main' of /my/fork\n", false),
+        ("FETCH_HEAD", "1\t\tbranch 'main' of /nowhere\n", true),
+        ("logs/refs/remotes/origin/HEAD", "clone\n", true),
+    ] {
+        let path = repo.path(".git").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        let open = std::fs::File::options().write(true).open(&path).unwrap();
+        open.set_modified(later).unwrap();
+        let out = repo.fz_env(&[], &[("FEARLEZZ_NOW", &at(21))]);
+        assert_eq!(
+            !out.stdout.contains("as this machine knew"),
+            known,
+            "{text}: {}",
+            out.stdout
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
+fn a_remote_with_a_slash_in_its_name_is_fetched_by_its_whole_name() {
+    let now = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 30);
+    let out = left_behind("team/fork").fz_env(&[], &[("FEARLEZZ_NOW", &now.to_string())]);
+    assert!(
+        out.stdout.contains("git fetch team/fork,"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn work_without_shared_history_is_an_error_not_compared_with_itself() {
+    for base in ["", "x"] {
+        let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n")]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        repo.git(&["switch", "-q", "--orphan", "x"]);
+        gut(&repo, base);
+        repo.git(&["branch", "-f", "main", "HEAD"]);
+        let out = repo.fz(&["run", "--ci"]);
+        assert!(!out.ok, "{base}: {}", out.stdout);
+        assert!(
+            out.stderr
+                .contains("shares no history with the base branch main"),
+            "{base}: {}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn commits_on_main_no_remote_has_are_the_change() {
+    let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    repo.write("a.txt", "mine\n");
+    repo.commit("feat: straight on main");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains(" 1 changed files"), "{}", out.stdout);
+}
+
+#[test]
+fn a_local_base_that_differs_is_named_with_the_commit_used_instead() {
+    let repo = left_behind("origin");
+    let used = repo.git(&["rev-parse", "--short", "origin/main"]);
+    let note = format!(
+        "note: compared with {}, where this work left origin/main; the local main is not the same",
+        used.trim()
+    );
+    for args in [&[][..], &["run", "--stage", "working"]] {
+        let out = repo.fz(args);
+        assert!(out.stdout.contains(&note), "{args:?}: {}", out.stdout);
+    }
+    repo.git(&["branch", "-f", "main", "origin/main"]);
+    let out = repo.fz(&[]);
+    assert!(!out.stdout.contains("compared with"), "{}", out.stdout);
+}
+
+#[test]
+fn without_a_remote_the_local_base_counts_and_nothing_is_said_of_it() {
+    let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n")]);
+    repo.branch("feat/x");
+    repo.write("a.txt", "mine\n");
+    repo.commit("feat: mine");
+    let ci = repo.fz(&["run", "--ci"]);
+    assert!(ci.ok, "{}\n{}", ci.stdout, ci.stderr);
+    assert!(ci.stdout.contains(" 1 changed files"), "{}", ci.stdout);
+    let later = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 90);
+    let see = repo.fz_env(&[], &[("FEARLEZZ_NOW", &later.to_string())]);
+    assert!(see.ok, "{}\n{}", see.stdout, see.stderr);
+    assert!(!see.stdout.contains("note:"), "{}", see.stdout);
+}
+
+#[test]
+fn a_maintenance_branch_of_another_remote_than_origin_may_name_itself_too() {
+    let repo = maintained(&config("release/1.x", CHECK), &[]);
+    repo.git(&["update-ref", "-d", "refs/remotes/origin/release/1.x"]);
+    repo.git(&["remote", "add", "upstream", "/nowhere"]);
+    let there = "refs/remotes/upstream/release/1.x";
+    repo.git(&["update-ref", there, "release/1.x"]);
+    repo.branch("fix/y");
+    repo.write("a.txt", "b\n");
+    repo.commit("feat: a change");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains(" 1 changed files"), "{}", out.stdout);
+}
+
+#[test]
+fn nothing_is_said_of_a_base_whose_age_nobody_noted() {
+    // As in a clone that keeps no reflogs.
+    let repo = left_behind("origin");
+    std::fs::remove_dir_all(repo.path(".git/logs")).unwrap();
+    let now = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 30);
+    let out = repo.fz_env(&[], &[("FEARLEZZ_NOW", &now.to_string())]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        !out.stdout.contains("as this machine knew"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn a_base_that_names_a_remote_with_a_slash_is_fetched_from_that_remote() {
+    let repo = Repo::with_skill(&config("team/fork/main", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["remote", "add", "team/fork", "/nowhere"]);
+    repo.git(&["update-ref", "refs/remotes/team/fork/main", "main"]);
+    repo.branch("feat/x");
+    let now = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 30);
+    let out = repo.fz_env(&[], &[("FEARLEZZ_NOW", &now.to_string())]);
+    assert!(
+        out.stdout.contains("git fetch team/fork,"),
+        "{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+}
+
+#[test]
+fn a_default_branch_origin_no_longer_has_is_not_looked_for_in_an_old_local_copy() {
+    let repo = Repo::with_skill(&config("master", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["branch", "master"]);
+    repo.write("fearlezz.toml", &config("", CHECK));
+    repo.commit("chore: the default branch is main");
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    // `git fetch --prune` leaves it pointing at the branch that is gone.
+    repo.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/master",
+    ]);
+    repo.branch("feat/x");
+    repo.write("a.txt", "b\n");
+    repo.commit("feat: a change");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains(" 1 changed files"), "{}", out.stdout);
+}

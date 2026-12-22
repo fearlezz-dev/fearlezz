@@ -374,6 +374,11 @@ impl Ctx {
         Journal::open(&self.git.common, &name)
     }
 
+    /// What a developer should know of the commit this work is compared with.
+    pub(crate) fn base_notes(&self) -> Vec<String> {
+        self.git.base_notes(&self.config.base, self.now)
+    }
+
     fn worktree(&self) -> Result<Worktree> {
         Worktree::read(self.git.clone(), &self.config)
     }
@@ -1320,6 +1325,11 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
     }
     if let Some((at, text)) = &v.last_note {
         println!("note ({}): {text}", ago(ctx.now, *at));
+    }
+    if v.live {
+        for note in ctx.base_notes() {
+            println!("{note}");
+        }
     }
     if let Some(behind) = version::behind(&ctx.config) {
         println!("update: {behind}");

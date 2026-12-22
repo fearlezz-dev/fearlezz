@@ -46,7 +46,8 @@ impl Bases {
             return written.to_string();
         }
         let target = workflow.target();
-        let here = |branch: &String| git.merge_base(branch).is_some();
+        // One that is here but shares no history is an error too, not leave to name another.
+        let here = |branch: &String| git.has_branch(branch);
         let github = target.or(workflow.default_branch()).map(str::to_string);
         let Some(left) = github
             .or_else(|| git.default_branch().filter(here))
@@ -80,7 +81,7 @@ impl Bases {
 
     /// Whether something besides the change says that `written` is its base: its pull request
     /// goes into it; a push proves it and GitHub protects it; or, away from GitHub, the branch
-    /// `origin` has by that name says so too, as a maintenance branch does. A run on GitHub
+    /// a remote has by that name says so too, as a maintenance branch does. A run on GitHub
     /// for no pull request takes no unprotected branch's own word: a run started by hand on a
     /// change's branch would prove the commit its pull request shows. `origin/x` names `x`.
     fn vouched(&self, git: &Git, written: &str, workflow: &Workflow) -> bool {
@@ -93,7 +94,7 @@ impl Bases {
         }
         // A config that does not load says nothing. Nor does one that names none, or a `main`
         // like that would vouch for a change that drops the base its own branch names.
-        git.merge_base_on_origin(branch).is_some_and(|commit| {
+        git.merge_base_on_remote(branch).is_some_and(|commit| {
             matches!(self.said_at(git, &commit), Ok(Said::Base(said)) if plain(&said) == branch)
         })
     }

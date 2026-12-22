@@ -17,7 +17,7 @@ use crate::state::Worktree;
 /// what `Bases::vouched` asks for.
 const BASE_NOTE: &str = "  note: a maintenance branch may name itself as base: in a pull request \
                          into it, in a run on that branch itself where GitHub protects it, and in local \
-                         work once the branch on origin names itself; the pull request that first \
+                         work once the branch on its remote names itself; the pull request that first \
                          names it starts as a draft";
 
 /// Where what a change weakens gets past the job that judges it.
