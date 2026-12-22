@@ -2,6 +2,7 @@
 
 mod action;
 mod base;
+mod cannot_start;
 mod commits;
 mod config;
 mod counts;
@@ -1349,6 +1350,14 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
     for line in lines {
         println!("{line}");
     }
+    let stopped = if v.live {
+        cannot_start::lines(&ctx.git, ctx.now)
+    } else {
+        Vec::new()
+    };
+    for line in &stopped {
+        println!("{line}");
+    }
     if open > 0 {
         let notes = if open == 1 {
             "the open note".to_owned()
@@ -1358,6 +1367,11 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
         println!(
             "next: fearlezz --notes shows {notes} a person left, with their pictures; then {}",
             v.next
+        );
+    } else if !stopped.is_empty() && matches!(v.next, Next::Ready) {
+        // The work is proven here, but CI is what lets it merge.
+        println!(
+            "next: all proof is in here, but CI could not start: do what its fix says (above)"
         );
     } else {
         println!("next: {}", v.next);
