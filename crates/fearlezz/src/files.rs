@@ -3,8 +3,11 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 /// Whether `path` ends in one of `extensions` (without the dot), in any case.
@@ -131,6 +134,51 @@ pub(crate) fn write_atomic(path: &Path, content: impl AsRef<[u8]>) -> Result<()>
     temp.persist(path)
         .map(drop)
         .with_context(|| format!("writing {}", path.display()))
+}
+
+/// How long an answer [`kept`] holds.
+const FRESH: Duration = Duration::from_secs(60);
+
+/// The answer `ask` gives about `key`, kept a minute in the user's cache folder below `folder`,
+/// so commands and hooks that follow each other ask a slow program once. A cache that cannot be
+/// read or written only means asking again.
+pub(crate) fn kept<T: Serialize + DeserializeOwned>(
+    folder: &str,
+    key: &str,
+    ask: impl FnOnce() -> T,
+) -> T {
+    /// One answer, with the seconds since the Unix epoch when it was given.
+    #[derive(Serialize, Deserialize)]
+    struct Kept<T> {
+        at: u64,
+        answer: T,
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let path = UserDir::Cache
+        .path()
+        .ok()
+        .map(|dir| dir.join(folder).join(format!("{}.json", sha256_hex(key))));
+    let fresh = path
+        .as_ref()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|bytes| serde_json::from_slice::<Kept<T>>(&bytes).ok())
+        .filter(|k| now.saturating_sub(k.at) < FRESH.as_secs());
+    if let Some(kept) = fresh {
+        return kept.answer;
+    }
+    let kept = Kept {
+        at: now,
+        answer: ask(),
+    };
+    if let Some(path) = path {
+        let written = serde_json::to_vec(&kept)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| write_atomic(&path, json));
+        drop(written);
+    }
+    kept.answer
 }
 
 #[cfg(test)]
