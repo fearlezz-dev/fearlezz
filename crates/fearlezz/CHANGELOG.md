@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.10.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.10.0...v0.10.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* a fork's last stage answers for that fork alone ([#204](https://github.com/fearlezz-dev/fearlezz/issues/204)) ([3b56984](https://github.com/fearlezz-dev/fearlezz/commit/3b569849cc7d9e9e6f14504dd627d971d73013f2))
+* a hosted note cannot pass for a line of Fearlezz ([#209](https://github.com/fearlezz-dev/fearlezz/issues/209)) ([6033ad7](https://github.com/fearlezz-dev/fearlezz/commit/6033ad7293064dde9ebc25481cbcf9ebf6d54754))
+* the gate of a cancelled run never turns green ([#202](https://github.com/fearlezz-dev/fearlezz/issues/202)) ([f19c8b1](https://github.com/fearlezz-dev/fearlezz/commit/f19c8b111e81d7d7f03af833fe18c25db5de7ea3))
+
 ## [0.10.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.9.0...v0.10.0) (2026-12-22)
 
 
