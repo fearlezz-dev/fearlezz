@@ -476,6 +476,7 @@ fn project() -> Repo {
             (".gitignore", ".runs/\n"),
             ("src/app.sh", "echo one\n"),
             ("src/quiet.sh", "# Says nothing.\ntrue\ntrue\n"),
+            ("src/tool2.sh", "true\n"),
             ("src/kinds", "true\n"),
             ("gen/kinds.sh", "true\n"),
             ("src/lib.rs", LIB),
@@ -483,6 +484,8 @@ fn project() -> Repo {
             ("docs/help.sh", "true\n"),
             ("deploy.yaml", "a: 1\n"),
             ("tests/old.sh", "test -e src/app.sh\n"),
+            // Data a test reads says nothing of the language tests are written in.
+            ("tests/fixtures/sample.py", "print(1)\n"),
         ],
     );
     std::fs::create_dir_all(repo.path(".runs")).unwrap();
@@ -513,6 +516,20 @@ fn a_fix_or_feature_without_a_test_is_told_and_passes() {
             "src/lib.rs",
             &LIB.replace("    1\n", "    2\n"),
             "no test shows the fix",
+        ),
+        // Code below the tests inside is still code.
+        (
+            "fix: it is two",
+            "src/lib.rs",
+            &format!("{LIB}\npub fn two() -> u8 {{\n    2\n}}\n"),
+            "no test shows the fix",
+        ),
+        // The project's Rust tests are all inside its source files, and this one has none.
+        (
+            "feat: three",
+            "src/three.rs",
+            "pub fn three() -> u8 {\n    3\n}\n",
+            "no test shows the new behavior",
         ),
     ] {
         let repo = project();
@@ -605,6 +622,12 @@ fn a_change_that_needs_no_test_is_not_told_to_add_one() {
         "e2e/menu.look.ts",
         "web/menu.spec.ts",
         "integration_test/app_test.dart",
+        "app/src/androidTest/java/Menu.kt",
+        "AppUITests/Login.swift",
+        "Sources/LoginTests.swift",
+        "src/snapshots/menu.snap",
+        "pkg/testdata/menu.golden",
+        "web/menu-test.js",
     ] {
         let named = project();
         named.write("src/more.sh", "true\n");
@@ -614,6 +637,33 @@ fn a_change_that_needs_no_test_is_not_told_to_add_one() {
         assert!(out.ok, "{}", out.stdout);
         assert!(!text.contains(NOT_SHOWN), "{test}: {text}");
     }
+    // Nothing in the file is other than before.
+    let same = project();
+    same.git(&["mv", "src/quiet.sh", "src/silent.sh"]);
+    same.git(&["update-index", "--chmod=+x", "src/tool2.sh"]);
+    same.git(&["commit", "-qm", "fix: a"]);
+    same.git(&["reset", "-q", "--hard"]);
+    let (out, text) = ci(&same);
+    assert!(out.ok, "{}", out.stdout);
+    assert!(!text.contains(NOT_SHOWN), "moved: {text}");
+    // One project has tests, and the change is in another that has none.
+    let nested = Repo::new(
+        "[check.tests]\nrun = \"true\"\nstage = \"working\"\neach = \"project.txt\"\n\
+         test_files = [\"**/tests/**\"]\n",
+        &[
+            (".gitignore", ".runs/\n"),
+            ("one/project.txt", "\n"),
+            ("one/tests/old.sh", "true\n"),
+            ("two/project.txt", "\n"),
+        ],
+    );
+    std::fs::create_dir_all(nested.path(".runs")).unwrap();
+    nested.branch("change");
+    nested.write("two/tool.sh", "true\n");
+    nested.commit("feat: a");
+    let (out, text) = ci(&nested);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(!text.contains(NOT_SHOWN), "nested: {text}");
     // The only tests are of another folder.
     let elsewhere = Repo::new(
         &CHECKS
@@ -628,6 +678,87 @@ fn a_change_that_needs_no_test_is_not_told_to_add_one() {
     let (out, text) = ci(&elsewhere);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(!text.contains(NOT_SHOWN), "elsewhere: {text}");
+}
+
+/// Every language here has a test, so only what changed decides.
+#[test]
+fn a_line_that_does_not_run_needs_no_test() {
+    const PAGE: &str = "<script>\nlet a = 1;\n</script>\n<p>a</p>\n<style>\np {}\n</style>\n";
+    const TOOL: &str = "def one():\n    \"\"\"One.\n\n    More of it.\n    \"\"\"\n    return 1\n";
+    const APP: &str = "/*\n   What it is.\n*/\nexport const a = 1;\n";
+    for (path, before, after, told) in [
+        (
+            "src/Menu.vue",
+            "<template>\n<p>a</p>\n</template>\n<script>\n</script>\n",
+            "<template>\n<p>b</p>\n</template>\n<script>\n</script>\n".into(),
+            false,
+        ),
+        (
+            "src/Page.svelte",
+            PAGE,
+            PAGE.replace("p {}", "p { top: 0 }"),
+            false,
+        ),
+        ("src/Page.svelte", PAGE, PAGE.replace("<p>a", "<p>b"), false),
+        (
+            "src/Page.svelte",
+            PAGE,
+            PAGE.replace("a = 1", "a = 2"),
+            true,
+        ),
+        (
+            "src/tool.py",
+            TOOL,
+            TOOL.replace("More of", "All of"),
+            false,
+        ),
+        (
+            "src/tool.py",
+            TOOL,
+            TOOL.replace("return 1", "return 2"),
+            true,
+        ),
+        ("src/app.ts", APP, APP.replace("What", "All"), false),
+        ("src/app.ts", APP, APP.replace("a = 1", "a = 2"), true),
+        ("setup.py", "a = 1\n", "a = 2\n".into(), false),
+        ("Package.swift", "let a = 1\n", "let a = 2\n".into(), false),
+        (".eslintrc.cjs", "a = 1\n", "a = 2\n".into(), false),
+        ("vite.config.ts", "a = 1\n", "a = 2\n".into(), false),
+        ("src/a.d.ts", "type A = 1;\n", "type A = 2;\n".into(), false),
+        ("src/a.stories.tsx", "a = 1\n", "a = 2\n".into(), false),
+        ("examples/a.py", "a = 1\n", "a = 2\n".into(), false),
+    ] {
+        let repo = Repo::new(
+            "[check.tests]\nrun = \"true\"\nstage = \"working\"\ntest_files = [\"tests/**\"]\n",
+            &[
+                (".gitignore", ".runs/\n"),
+                ("tests/old.ts", "a\n"),
+                ("tests/old.py", "a\n"),
+                ("tests/old.swift", "a\n"),
+                (path, before),
+            ],
+        );
+        std::fs::create_dir_all(repo.path(".runs")).unwrap();
+        repo.branch("change");
+        repo.write(path, &after);
+        repo.commit("fix: a");
+        let (out, text) = ci(&repo);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert_eq!(text.contains(NOT_SHOWN), told, "{path}: {after}: {text}");
+    }
+}
+
+#[test]
+fn a_changed_text_shows_what_weak_tests_do_not() {
+    for (code, told) in [("echo two\n", false), ("echo one #\n", true)] {
+        let repo = project();
+        repo.write("src/app.sh", code);
+        repo.write("tests/new.sh", "true\n");
+        repo.commit("feat: a");
+        let (out, text) = ci(&repo);
+        assert!(out.ok, "{}", out.stdout);
+        assert_eq!(text.contains(NOT_SHOWN), told, "{text}");
+    }
 }
 
 #[test]

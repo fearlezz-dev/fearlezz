@@ -586,6 +586,28 @@ fn a_check_over_its_budget_is_stopped_and_fails() {
 // Locally
 
 #[test]
+fn locally_a_missing_test_is_left_to_ci_when_pictures_are() {
+    for (texts, told) in [("texts = \"*.txt\"\n", false), ("", true)] {
+        let config = format!(
+            "[platform.here]\nruns-on = \"ubuntu-latest\"\ndefault = true\n\n\
+             [platform.there]\nruns-on = \"windows-latest\"\nos = \"{}\"\n\n\
+             [check.a]\nrun = \"true\"\nstage = \"working\"\ntest_files = [\"tests/**\"]\n\n\
+             [check.b]\nrun = \"true\"\nstage = \"working\"\non = [\"there\"]\n{texts}",
+            elsewhere()
+        );
+        let repo = repo_with(&config);
+        repo.write("tests/old.sh", "true\n");
+        repo.commit("a test");
+        repo.branch("feat/x");
+        repo.write("src/more.sh", "true\n");
+        repo.commit("feat: more");
+        let out = repo.fz(&["run", "--stage", "merge"]);
+        assert_ok(&out);
+        assert_eq!(out.stdout.contains("no test shows"), told, "{}", out.stdout);
+    }
+}
+
+#[test]
 fn locally_a_check_no_platform_fits_is_left_to_ci() {
     let config = format!(
         "[platform.here]\nruns-on = \"ubuntu-latest\"\ndefault = true\n\n\

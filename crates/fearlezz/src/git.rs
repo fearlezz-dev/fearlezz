@@ -154,6 +154,29 @@ impl Git {
         Ok(paths)
     }
 
+    /// The files committed or staged since `from`, the base commit, whose content is as it was
+    /// there: only moved, or with another mode.
+    pub(crate) fn same_content(&self, from: &str) -> Result<BTreeSet<String>> {
+        let diff = self.git(&["diff", "--numstat", "-M100%", "--no-ext-diff", "-z", from])?;
+        let mut same = BTreeSet::new();
+        let mut fields = diff.split('\0');
+        while let Some(entry) = fields.next() {
+            // `added deleted path`, or for a move an empty path and then the old and the new.
+            let Some((counts, path)) = entry.rsplit_once('\t') else {
+                continue;
+            };
+            let path = if path.is_empty() {
+                fields.nth(1).unwrap_or_default()
+            } else {
+                path
+            };
+            if counts == "0\t0" {
+                same.insert(path.to_string());
+            }
+        }
+        Ok(same)
+    }
+
     /// The lines that differ from `from`, the base commit, for judging findings.
     pub(crate) fn changed_lines(&self, from: &str) -> Result<crate::findings::Changed> {
         // Fixed prefixes: the developer's diff settings (noprefix, mnemonicPrefix) must not

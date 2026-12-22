@@ -54,7 +54,8 @@ pub struct Proof {
     pub head: String,
     /// The base branch.
     pub base: String,
-    /// What the change says it does, once red before green compared its tests; none for a
+    /// What the change says it does, once red before green compared its tests or found it
+    /// touches none; none for a
     /// change that claims nothing a test should show, and for a run of only some checks (a
     /// leg, or checks named by hand), which cannot tell whether a test shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

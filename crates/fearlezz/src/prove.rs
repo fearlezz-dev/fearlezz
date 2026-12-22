@@ -818,7 +818,12 @@ fn red_before_green(
         compared.push(check.id.as_str());
     }
     if compared.is_empty() {
-        if whole && proof.leg.is_none() {
+        // Pictures only another machine takes may show it: CI knows.
+        let elsewhere = ctx
+            .config
+            .due()
+            .any(|c| ctx.config.takes_pictures(c) && legs::left_to_ci(&ctx.config, c).is_some());
+        if whole && proof.leg.is_none() && !elsewhere {
             crate::untested::note(&ctx.config, wt, proof)?;
         }
         return Ok(());

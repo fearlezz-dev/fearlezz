@@ -100,7 +100,11 @@ impl Proof {
         let claim = self.claim.and_then(|claim| {
             if !weak.is_empty() {
                 Some(Unshown::Claim { claim, weak })
-            } else if !self.untested.is_empty() && self.may_say_claim() {
+            } else if !self.untested.is_empty()
+                && self.may_say_claim()
+                // What did not run records a window, whose pictures may show it.
+                && self.checks.iter().all(|c| c.not_run.is_none())
+            {
                 Some(Unshown::Untested {
                     claim,
                     files: self.untested.clone(),
@@ -205,7 +209,7 @@ impl Unshown {
                     "the change touches no test, and changes {}",
                     test_names(files, "`")
                 ),
-                fix: ADD_A_TEST.into(),
+                fix: "add a test that fails without this change".into(),
             },
             Unshown::NotRun { check, why } => Item {
                 what: format!("`{check}` did not run"),
