@@ -117,7 +117,7 @@ pub struct Note {
     pub link: Option<String>,
     /// The other pictures of its check it is on, when it was made on a change that they show
     /// too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
-    /// page chooses them (the pictures whose `media::same_change` keys match); the host only checks
+    /// page chooses them (the pictures that show the same change, `media::same_change`); the host only checks
     /// the run has each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,

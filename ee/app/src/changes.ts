@@ -10,7 +10,7 @@ import { toLookAt } from "./review";
 
 /** One change many pictures show: what a person judges and notes once. */
 export type Change = {
-  /** The check and the change's keys: the same change across runs. */
+  /** The check and the change's word: the same change across runs. */
   key: string;
   check: string;
   /** Its pictures, in the order the tool took them. */
@@ -20,26 +20,27 @@ export type Change = {
 /** The two passes: the changes, then the rest. */
 export type Pass = "changes" | "rest";
 
-/** What a changed still's change is made of, as one word: its tint and its parts' keys, each
- * once and sorted, as the proof model's `same_change` compares them. None for a picture that
- * joins no change: a film, a still that is not changed or was not keyed, a flaky one. */
-export function keysOf(p: Shown): string | undefined {
+/** A changed still's whole change as one word, as the proof model's `same_change` compares it:
+ * the hash of every changed spot's exact pixels and how the spots lie to each other. None for a
+ * picture that joins no change: a film, a still that is not changed or whose marks changed, a
+ * flaky one, and one from a CLI that did not say it, whose colour keys alone could hide a
+ * change. */
+export function changeOf(p: Shown): string | undefined {
   const c = p.picture.comparison;
   if (!c || !c.still || c.verdict !== "changed" || isFilm(p.picture) || !toLookAt(p)) return undefined;
-  const keys = new Set([...(c.tint ? [`t${c.tint}`] : []), ...(c.parts ?? []).map((part) => `p${part.key}`)]);
-  return keys.size ? [...keys].sort().join(" ") : undefined;
+  return c.change ?? undefined;
 }
 
 /** The changes among `pictures`, `apart` (keys of pictures split off) left out: pictures of one
- * check whose keys are exactly the same, two or more, the biggest first and otherwise in the
+ * check whose change is exactly the same, two or more, the biggest first and otherwise in the
  * order the tool took their first picture. A missed change only costs time; a wrong one would
  * hide a picture, so nothing looser joins. */
 export function changesOf(run: Run, pictures: Shown[], apart: ReadonlySet<string>): Change[] {
   const byKey = new Map<string, Change>();
   for (const p of tookOrder(run, pictures)) {
-    const keys = apart.has(p.key) ? undefined : keysOf(p);
-    if (!keys) continue;
-    const key = `${p.check}\0${keys}`;
+    const change = apart.has(p.key) ? undefined : changeOf(p);
+    if (!change) continue;
+    const key = `${p.check}\0${change}`;
     const known = byKey.get(key);
     if (known) known.members.push(p);
     else byKey.set(key, { key, check: p.check, members: [p] });

@@ -4,7 +4,7 @@
 #![cfg(test)]
 
 use fearlezz_compare::{Comparison, Cut, Film, Format, Picture, Reread, Unfit, Verdict, compare};
-use fearlezz_proof::media::{Mark, Marks, Span, Timing};
+use fearlezz_proof::media::{Mark, Marks, Span, Timing, same_change};
 
 /// A film in memory: each frame's bytes, in one format and size, a tenth of a second each.
 struct Frames {
@@ -367,6 +367,143 @@ fn the_same_change_elsewhere_has_the_same_key_and_another_change_another() {
     assert_ne!(keys(&here), keys(&green));
     let both = compared(&red, &page(20, [0, 0, 200], [0, 160, 0]));
     assert_eq!(keys(&both), ["c0000c", "0000a0"], "{both:?}");
+}
+
+/// Whether the stills of `all`, each before and after, are named as one change.
+fn one_change(all: &[(&Frames, &Frames)]) -> bool {
+    let all: Vec<Comparison> = all.iter().map(|(b, a)| compared(b, a)).collect();
+    assert!(all.iter().all(|c| c.verdict == Verdict::Changed), "{all:?}");
+    same_change(&all.iter().map(Some).collect::<Vec<_>>()) == [(0..all.len()).collect::<Vec<_>>()]
+}
+
+/// A page of colour `paper` with letters in `ink`, each at its place across and with its arm at
+/// its height.
+fn letters(paper: [u8; 3], ink: [u8; 3], each: &[(usize, usize)]) -> Frames {
+    still(240, 160, paper, |px, w| {
+        for &(x, arm) in each {
+            fill(px, w, (x, x + 3), (40, 60), ink);
+            fill(px, w, (x, x + 12), (40 + arm, 43 + arm), ink);
+        }
+    })
+}
+
+/// Paper and ink for [`letters`]: strong, and faint enough that a film would not show it.
+const PAPER: [u8; 3] = [250, 250, 250];
+const INK: [u8; 3] = [20, 20, 30];
+const FAINT: [u8; 3] = [236, 236, 238];
+
+/// A letter that became another one is not the same change as one that became a third, though
+/// both are ink on paper before and after, however faint; the same letters elsewhere are.
+#[test]
+fn another_letter_in_the_same_colours_is_another_change() {
+    for ink in [INK, FAINT] {
+        let at = |x: usize, arm: usize| letters(PAPER, ink, &[(x, arm)]);
+        let from = at(40, 0);
+        assert!(one_change(&[
+            (&from, &at(40, 8)),
+            (&at(150, 0), &at(150, 8))
+        ]));
+        assert!(!one_change(&[(&from, &at(40, 8)), (&from, &at(40, 14))]));
+        // Nor is one a single pixel off, which in small text may be another letter.
+        assert!(!one_change(&[(&from, &at(40, 8)), (&from, &at(40, 9))]));
+    }
+}
+
+/// A still that shows the same change once more, or a faint one beside it, stays apart.
+#[test]
+fn a_still_with_anything_more_stays_apart() {
+    let before = letters(PAPER, INK, &[(40, 0), (150, 0)]);
+    let one = letters(PAPER, INK, &[(40, 8), (150, 0)]);
+    let both = letters(PAPER, INK, &[(40, 8), (150, 8)]);
+    let other = letters(PAPER, INK, &[(40, 0), (150, 8)]);
+    assert!(one_change(&[(&before, &one), (&before, &other)]));
+    assert!(!one_change(&[(&before, &one), (&before, &both)]));
+    let mut faint = letters(PAPER, INK, &[(40, 8), (150, 0)]);
+    fill(&mut faint.each[0], 240, (100, 130), (110, 130), FAINT);
+    assert!(!one_change(&[(&before, &one), (&before, &faint)]));
+}
+
+/// A line whose brightness lies between what is above and below it reads as smoothing, which a
+/// still's comparison does not count; its new colour keeps the still apart all the same.
+#[test]
+fn a_change_the_comparison_does_not_count_keeps_a_still_apart() {
+    let page = |button: [u8; 3], line: [u8; 3]| {
+        still(160, 100, [255, 255, 255], move |px, w| {
+            fill(px, w, (0, 160), (0, 30), [20, 20, 20]);
+            fill(px, w, (0, 160), (30, 31), line);
+            fill(px, w, (10, 40), (60, 80), button);
+        })
+    };
+    let (red, blue, grey) = ([230, 0, 0], [0, 0, 230], [128, 128, 128]);
+    let before = page(red, grey);
+    let (button, line) = (page(blue, grey), page(blue, red));
+    assert_eq!(
+        compared(&before, &button).pairs[0].boxes,
+        compared(&before, &line).pairs[0].boxes
+    );
+    assert!(!one_change(&[(&before, &button), (&before, &line)]));
+}
+
+/// A button that landed somewhere else is another change, though what left and what came look
+/// the same; the whole move elsewhere on the page is not.
+#[test]
+fn how_far_a_thing_moved_keeps_a_still_apart() {
+    let at = |x: usize, y: usize| {
+        still(400, 200, [255, 255, 255], move |px, w| {
+            fill(px, w, (x, x + 30), (y, y + 12), [0, 0, 230]);
+        })
+    };
+    let from = at(40, 40);
+    assert_eq!(compared(&from, &at(140, 40)).pairs[0].boxes.len(), 2);
+    assert!(!one_change(&[(&from, &at(140, 40)), (&from, &at(240, 40))]));
+    assert!(one_change(&[
+        (&from, &at(140, 40)),
+        (&at(60, 120), &at(160, 120))
+    ]));
+}
+
+/// Marks that changed are a change no pixel shows, so such a still does not say its change.
+#[test]
+fn a_still_whose_marks_changed_never_joins() {
+    let page = still(160, 100, [255, 255, 255], |_, _| {});
+    for name in ["paid", "sent"] {
+        let c = marked(
+            (&page, marks(&[("opened", 0.0)])),
+            (&page, marks(&[(name, 0.0)])),
+        );
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+        assert_eq!(c.change, None, "{c:?}");
+    }
+}
+
+/// Under a theme's change of ground every pixel changes, so a card that did not follow it, or
+/// words that changed with it, keep a still apart.
+#[test]
+fn a_change_under_a_tint_keeps_a_still_apart() {
+    let (white, dark) = ([255, 255, 255], [18, 18, 18]);
+    let card = |paper: [u8; 3], card: [u8; 3]| {
+        still(240, 160, paper, move |px, w| {
+            fill(px, w, (60, 120), (60, 90), card);
+        })
+    };
+    let before = card(white, [250, 250, 250]);
+    let (followed, gone) = (card(dark, [30, 30, 30]), card(dark, dark));
+    assert!(one_change(&[(&before, &followed), (&before, &followed)]));
+    assert!(!one_change(&[(&before, &followed), (&before, &gone)]));
+    let words = |paper, arm| letters(paper, [120, 120, 130], &[(40, arm)]);
+    let from = words(white, 0);
+    assert!(!one_change(&[
+        (&from, &words(dark, 0)),
+        (&from, &words(dark, 8))
+    ]));
+}
+
+/// A change too faint for a film still has a part in a still, so a page can show where it is.
+#[test]
+fn a_faint_change_has_a_part() {
+    let at = |arm| letters(PAPER, FAINT, &[(40, arm)]);
+    let c = compared(&at(0), &at(8));
+    assert_eq!(c.parts.len(), 1, "{c:?}");
 }
 
 /// A tint over the whole page, as a theme's background change gives, is split off as one key

@@ -137,11 +137,12 @@ function changedStill(name: string, at: string): Picture {
   };
 }
 
-/** A changed still whose comparison keyed its change: the parts `keys`, at the still's boxes. */
+/** A changed still whose comparison says its change: the parts `keys`, at the still's boxes, and
+ * a whole change that is the same for the same keys. */
 function keyedStill(name: string, at: string, keys: string[]): Picture {
   const still = changedStill(name, at);
   const boxes = still.comparison!.moments.map((m) => m.box);
-  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })) } };
+  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })), change: keys.join(" ") } };
 }
 
 const same = (name: string, file: string): Picture => ({ name, kind: "still", change: "same", summary: "The same as before.", before: file, after: file, comparison: null });

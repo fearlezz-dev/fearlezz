@@ -102,11 +102,18 @@ pub struct Comparison {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<Key>,
     /// What a changed still's change is made of once its tint is split off: each box of it with
-    /// its key. Stills whose tint and keys are all the same show the same change
-    /// ([`same_change`]). Empty for a film, a still of another size, and from a CLI that did not
-    /// write it.
+    /// its key. They say where and roughly what, never that two stills show the same change:
+    /// other words in the same colours have the same key. Empty for a film, a still of another
+    /// size, and from a CLI that did not write it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
+    /// A changed still's whole change as one word: a hash of the exact pixels, before and after,
+    /// of every box in which any pixel is not equal (also what `pairs` does not count, such as
+    /// smoothing), and how those boxes lie to each other, wherever the whole is on the page.
+    /// Stills with the same one show the same change ([`same_change`]). None for a film, a still
+    /// of another size or whose marks changed, and from a CLI that did not write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
 }
 
 /// One box of a still's change and its key.
@@ -164,31 +171,28 @@ impl<'de> Deserialize<'de> for Key {
     }
 }
 
-/// Which pictures show the same change, so a person judges it once: changed stills whose tint
-/// and part keys are exactly the same set. A still with a key more or less stays apart, since
-/// a wrong merge would hide a change where a missed one only costs time; one without keys (a
-/// film, a still of another size, one that is not changed or was not keyed) joins nothing.
+/// Which pictures show the same change, so a person judges it once: changed stills whose
+/// changed boxes hold exactly the same pixels before and after and lie the same to each other
+/// ([`Comparison::change`]); only where the whole is on the page does not count. A still with
+/// anything more, less or else stays apart, since a wrong merge would hide a change where a
+/// missed one only costs time; one that does not say its change (a film, a still of another
+/// size, one that is not changed or whose marks changed, or one from an older CLI) joins
+/// nothing.
 /// Each group has two members or more, as indexes into `comparisons` in order, groups in the
 /// order of their first member.
 #[must_use]
 pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
-    let mut groups: Vec<(std::collections::BTreeSet<(bool, Key)>, Vec<usize>)> = Vec::new();
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
     for (i, c) in comparisons.iter().enumerate() {
-        let Some(c) = c.filter(|c| c.still && c.verdict == Verdict::Changed) else {
+        let Some(change) = c
+            .filter(|c| c.still && c.verdict == Verdict::Changed)
+            .and_then(|c| c.change.as_deref())
+        else {
             continue;
         };
-        let keys: std::collections::BTreeSet<(bool, Key)> = c
-            .tint
-            .map(|t| (true, t))
-            .into_iter()
-            .chain(c.parts.iter().map(|p| (false, p.key)))
-            .collect();
-        if keys.is_empty() {
-            continue;
-        }
-        match groups.iter_mut().find(|(k, _)| *k == keys) {
+        match groups.iter_mut().find(|(known, _)| *known == change) {
             Some((_, members)) => members.push(i),
-            None => groups.push((keys, vec![i])),
+            None => groups.push((change, vec![i])),
         }
     }
     groups
