@@ -378,6 +378,7 @@ pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     let run = first.open(&["tests", "fmt"]);
     let mut flaky = entry("tests", "passed");
     flaky["seconds"] = json!(40.0);
+    flaky["key"] = json!("the same inputs");
     flaky["cases"] = json!([{"name": "a::b", "failed": false, "flaky": true}]);
     let answer = first.done(&run.id, &[flaky, entry("fmt", "passed")], &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
@@ -385,6 +386,7 @@ pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     let run = second.open(&["tests"]);
     let mut failed = entry("tests", "failed");
     failed["seconds"] = json!(90.0);
+    failed["key"] = json!("the same inputs");
     let answer = second.done(&run.id, &[failed], &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     // A run still going counts once it ends with its proof.
@@ -407,6 +409,7 @@ pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     assert_eq!(health["checks"][0]["newest"], 90.0, "{health:#}");
     assert_eq!(health["flaky"][0]["name"], "a::b", "{health:#}");
     assert_eq!(health["flaky"][0]["times"], 1, "{health:#}");
+    assert_eq!(health["flips"][0]["check"], "tests", "{health:#}");
     assert_eq!(
         health["history"].as_array().map(Vec::len),
         Some(2),

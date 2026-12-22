@@ -513,16 +513,16 @@ function Step(props: { check: LaneCheck; row: number; at: (t: number) => string 
   );
 }
 
-// 3. Health, with the flaky tests.
+// 3. Health, with the checks and tests that change their answer by themselves.
 
-/** Health and the flaky tests before a run ended with its proof: both sheets, in hidden lines. */
+/** Health and what is flaky before a run ended with its proof: both sheets, in hidden lines. */
 function HealthGhost() {
   return (
     <>
       <Sheet n={3} title="Health">
         <Ghost shape={<GhostBars />} />
       </Sheet>
-      <Sheet title="Flaky tests">
+      <Sheet title="Flaky">
         <Ghost shape={<GhostRows rows={3} />} />
       </Sheet>
     </>
@@ -532,6 +532,7 @@ function HealthGhost() {
 function HealthBlock(props: { health: Health; now: number }) {
   const rate = () => passRate(props.health.history);
   const most = () => failsMost(props.health.checks);
+  const flaky = () => props.health.flips.length + props.health.flaky.length;
   return (
     <>
       <Sheet n={3} title="Health" sum={`last ${props.health.history.length} ${props.health.history.length === 1 ? "run" : "runs"}`}>
@@ -540,9 +541,9 @@ function HealthBlock(props: { health: Health; now: number }) {
             <dt>runs passed</dt>
             <dd>{rate().percent}%</dd>
           </div>
-          <div classList={{ "is-pen": props.health.flaky.length > 0 }}>
-            <dt>flaky tests</dt>
-            <dd>{props.health.flaky.length}</dd>
+          <div classList={{ "is-pen": flaky() > 0 }}>
+            <dt>flaky</dt>
+            <dd>{flaky()}</dd>
           </div>
           <div>
             <dt>fails most</dt>
@@ -551,9 +552,26 @@ function HealthBlock(props: { health: Health; now: number }) {
         </dl>
         <FailBars runs={props.health.history} now={props.now} />
       </Sheet>
-      <Sheet title="Flaky tests" sum="failed, then passed on a rerun">
-        <Show when={props.health.flaky.length > 0} fallback={<Ghost shape={<GhostRows rows={3} />} fill={<Fill icon={<Icon name="check" />}>No test passed only when run again.</Fill>} />}>
-          <ol class="rp-rows" aria-label="Flaky tests">
+      <Sheet title="Flaky" sum="passed and failed with nothing changed">
+        <Show when={flaky() > 0} fallback={<Ghost shape={<GhostRows rows={3} />} fill={<Fill icon={<Icon name="check" />}>No check or test changed its answer by itself.</Fill>} />}>
+          <ol class="rp-rows" aria-label="Flaky checks and tests">
+            <For each={props.health.flips}>
+              {(f) => (
+                <li class="rp-row rp-flaky" data-flip={f.check} title={`passed and failed on the same inputs, last ${ago(props.now - f.last)}`}>
+                  <a class="rp-name" href={f.path}>
+                    <b>{f.check}</b>
+                  </a>
+                  <span class="rp-mono rp-detail">
+                    {f.times} {f.times === 1 ? "time" : "times"}
+                  </span>
+                  <span class="rp-end">
+                    <Mark level="strong" seed={f.check}>
+                      flips
+                    </Mark>
+                  </span>
+                </li>
+              )}
+            </For>
             <For each={props.health.flaky}>
               {(t) => (
                 <li class="rp-row rp-flaky" data-test={t.name} title={`${t.check}, last ${ago(props.now - t.last)}`}>

@@ -207,7 +207,11 @@ palette jump to (a sixth, admin, comes later).
   `GET /api/v2/health/<owner>/<repo>`, `fearlezz_proof::health::Health` over the repository's
   newest 50 CI runs that ended with their proof, any branch: each check's runs, failures,
   typical (median), longest and newest time, a pass reused from an earlier run not counted, and
-  each test that passed only when run again, with how often and when last. It also carries every
+  each test that passed only when run again, with how often and when last. It names each check
+  that passed in one run and failed in another on the same inputs and platform (`flips`: on how
+  many inputs, when last, and the work's page where it last failed); a reused pass, and a
+  failure before the check could say anything (`no_answer`, such as without its secret), are no
+  answer. It also carries every
   run (`history`: when, how long, its branch and work page, passed or the checks that failed, how
   many it reused), each check's `trail` (passed, failed, reused or absent in each run, newest
   first), the tests that failed most (`failing`), how many checks reuse spared and the seconds
@@ -219,7 +223,7 @@ palette jump to (a sixth, admin, comes later).
   workflow runs of those runs; an attempt missing a leg its plan made (a rerun of only the failed
   legs, or one the window cut) is left out. What happens before a job opens its run (its queue
   and setup) the host never hears of. Section 2 draws the lanes on one scale and names the job
-  that sets the pace; section 3 how often a run passed, the flaky tests, the check that fails
+  that sets the pace; section 3 how often a run passed, the checks and tests that are flaky, the check that fails
   most and every run's failed checks; section 4 each check's time trend over the runs, the quick
   steady ones folded.
 - **5 Releases**: the host keeps no releases yet, so it says so.
