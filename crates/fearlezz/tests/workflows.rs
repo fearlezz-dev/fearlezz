@@ -267,7 +267,23 @@ fn a_release_starts_hidden_and_fearlezz_publishes_it() {
     let checkout = &publish["steps"][0];
     assert_eq!(checkout["uses"], "actions/checkout@v5");
     assert_eq!(checkout["with"]["ref"], "${{ env.TAG }}");
+    // Its token stays in the checkout, for the push of the major version tag.
+    assert!(checkout["with"]["persist-credentials"].is_null());
+    assert_eq!(publish["permissions"]["contents"], "write");
+    let uses = |action: &str| {
+        let steps = publish["steps"].as_array().unwrap();
+        steps
+            .iter()
+            .position(|s| s["uses"].as_str().is_some_and(|u| u.starts_with(action)))
+            .unwrap_or_else(|| panic!("no step uses {action}"))
+    };
+    let (shell, files) = (
+        uses("./.github/actions/devenv"),
+        uses("actions/download-artifact"),
+    );
+    assert_eq!(publish["steps"][files]["with"]["path"], "dist");
     let (at, run) = step(&workflow, "publish", "run --release");
+    assert!(shell < at && files < at);
     let env = &publish["steps"][at]["env"];
     assert_eq!(env["GH_TOKEN"], "${{ github.token }}");
     assert_eq!(
@@ -306,25 +322,46 @@ fn a_release_starts_hidden_and_fearlezz_publishes_it() {
     );
 }
 
-/// What was released before Fearlezz released itself would go out in part, or not at all, and
-/// still be called done.
+/// A release whose own github place leaves it hidden would never be called done, so it is
+/// refused before anything is built, and no issue opens that nothing could close.
 #[test]
 fn a_release_from_before_fearlezz_released_itself_is_refused() {
-    let (_, run) = step(&release_workflow(), "publish", "cannot be built again");
-    for (tag, taken) in [
-        ("v0.7.0", false),
-        ("v0.9.0", false),
-        ("v0.9.1", true),
-        ("v0.10.0", true),
-        ("v1.0.0", true),
+    let workflow = release_workflow();
+    let (_, run) = step(&workflow, "allowed", "cannot be built again");
+    let now = std::fs::read_to_string(root().join("crates/fearlezz/presets/github.toml")).unwrap();
+    let before = "[release.github]\npublish = \"gh release upload\"\n";
+    for (piece, taken) in [
+        (Some(now.as_str()), true),
+        (Some(before), false),
+        (None, false),
     ] {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(piece) = piece {
+            let file = dir.path().join("crates/fearlezz/presets/github.toml");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, piece).unwrap();
+        }
         let out = Command::new("bash")
             .args(["-e", "-c", &run])
-            .env("TAG", tag)
+            .env("TAG", "v0.8.0")
+            .current_dir(dir.path())
             .output()
             .unwrap();
-        assert_eq!(out.status.success(), taken, "{tag}");
+        assert_eq!(out.status.success(), taken, "{piece:?}");
     }
+    let jobs = &workflow["jobs"];
+    assert_eq!(
+        jobs["allowed"]["if"],
+        "github.event_name == 'workflow_dispatch'"
+    );
+    let builds = jobs["build"]["if"].as_str().unwrap();
+    assert!(
+        builds.contains("needs.allowed.result == 'success'"),
+        "{builds}"
+    );
+    let (at, _) = step(&workflow, "tell", "To finish a half done release");
+    let tells = jobs["tell"]["steps"][at]["if"].as_str().unwrap();
+    assert!(tells.contains("needs.build.result != 'skipped'"), "{tells}");
 }
 
 /// GitHub is often out of macOS machines, so a release asks for one, not two, and every target

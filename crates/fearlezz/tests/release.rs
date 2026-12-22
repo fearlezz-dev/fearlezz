@@ -695,10 +695,15 @@ fn hidden_release(
             r#"#!/usr/bin/env bash
 set -eu
 case "$1 $2" in
-  "release view") [ "$*" = "release view v1.2.0 --json apiUrl --jq .apiUrl" ] && echo https://api/releases/7; exit ;;
+  "release view")
+    [ "$1 $2 $3 $4 $5 $6" = "release view v1.2.0 --json isDraft,apiUrl --jq" ]
+    draft=true
+    if [ -e '{public}' ]; then draft=false; fi
+    jq -r "$7" <<< "{{\"isDraft\": $draft, \"apiUrl\": \"https://api/releases/7\"}}"
+    exit ;;
   "release upload") {uploads} ;;
   "api --method")
-    [ "$*" = "api --method PATCH https://api/releases/7 -F draft=false -f make_latest=legacy --silent" ]
+    [ "$*" = "api --method PATCH https://api/releases/7 -F draft=false -f tag_name=v1.2.0 -f make_latest=legacy --silent" ]
     grep -q '^release upload' '{calls}'
     cp '{ready}' '{public}' ;;
   *) echo "gh $*" >&2; exit 3 ;;
@@ -748,6 +753,46 @@ fn a_hidden_github_release_is_public_only_once_it_has_its_files() {
             assert_eq!(calls, "");
         }
     }
+}
+
+/// Which release is the latest may be a person's choice, or that of a repository with several
+/// packages, so a release that is public already only gets its files.
+#[test]
+fn a_public_github_release_only_gets_its_files() {
+    let reg = FakeRegistry::start();
+    let dir = tempfile::tempdir().unwrap();
+    let calls = hidden_release(dir.path(), &reg, RELEASE_PATH, "{}", true);
+    reg.put(RELEASE_PATH, &github_release(&[]));
+    let repo = Repo::new(
+        "use = [\"github\"]\n[release.github]\nversion = \"Cargo.toml\"\nfiles = [\"dist/*\"]\nwait = 0\n",
+        &[("Cargo.toml", CARGO), ("dist/widget.tar.gz", "the binary")],
+    );
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let out = repo.fz_env(
+        &["run", "--release"],
+        &[
+            ("PATH", &path),
+            ("GITHUB_API_URL", &reg.url),
+            ("GITHUB_REPOSITORY", "acme/widget"),
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(calls).unwrap(),
+        "release upload\n",
+        "{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+    // The publish itself worked; the stand in just never shows the file.
+    assert!(
+        out.stdout.contains("did not land within 0 s"),
+        "{}",
+        out.stdout
+    );
 }
 
 /// Whoever may write to the repository could be shown a draft, which nobody else is offered.

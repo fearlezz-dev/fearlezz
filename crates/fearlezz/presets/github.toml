@@ -15,14 +15,17 @@
 #
 # With "draft": true and "force-tag-creation": true in release-please's config the release starts
 # hidden, so a build that fails leaves people on the last good one. It is made public here once
-# it has its files, and GitHub marks the highest version as the latest (make_latest=legacy), so
-# an older release finished late never takes its place.
+# it has its files, and GitHub picks the latest release by date and version (make_latest=legacy),
+# so an older release finished late does not take its place. One that is public already only gets
+# its files.
 
 [release.github]
-publish = '''
+publish = """
 gh release upload "$FEARLEZZ_TAG" "$@" --clobber &&
-release=$(gh release view "$FEARLEZZ_TAG" --json apiUrl --jq .apiUrl) &&
-gh api --method PATCH "$release" -F draft=false -f make_latest=legacy --silent'''
+draft=$(gh release view "$FEARLEZZ_TAG" --json isDraft,apiUrl --jq 'select(.isDraft).apiUrl') &&
+if [ -n "$draft" ]; then
+  gh api --method PATCH "$draft" -F draft=false -f tag_name="$FEARLEZZ_TAG" -f make_latest=legacy --silent
+fi"""
 landed = { read = "github" }
 env = ["GH_REPO"]
 secrets = ["GH_TOKEN", "GITHUB_TOKEN"]
