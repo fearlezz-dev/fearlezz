@@ -17,7 +17,7 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 
 ## The loop
 
-1. Work on a branch; its journal starts by itself.
+1. Work on a branch; its journal starts by itself. Before you build, say what was asked with `fearlezz say asked` and show that list to the developer (What was asked, below); no answer is needed to go on.
 2. When the change fixes a bug or adds behavior, add a test that shows it, so a check proves it.
 3. Change code. `fearlezz --plan` shows the checks per stage and where each stands; any change needs every check not on a schedule.
 4. `fearlezz run` runs the checks due in the current stage. A check whose inputs did not change reuses its earlier result, so run it often.
@@ -40,6 +40,16 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 - `unstable` means the same inputs gave both outcomes: the check is flaky or reads something it does not declare. Fix that; do not rerun until green.
 - When only the developer can decide, `fearlezz say ask "<question>"` and stop. Their journal moves to the top of `fearlezz --all`.
 - Leave `fearlezz say note "<one line>"` at turning points so whoever catches up later knows why.
+
+## What was asked
+
+A person who opens the work first reads what was asked and, for each part, whether anything shows it. You write that list; Fearlezz decides where each part stands. It is no proof and never holds the work.
+
+- `fearlezz say asked "<what it is for>" "<part>" "<part>"` before you build: what the work is for in one line, then at most five parts, each one thing that should change, in words the developer would use. Leave out what stays as it was; the other checks guard that. Then show the list in your own reply.
+- `fearlezz say part 2 --by "<check>: <test or picture>"` once you know what shows a part: a test by its name (with its class when another test has the same name), or a picture or text by the name `fearlezz run` prints, where `*` stands for any text (`"ee-page-look: */shared/*"`). `--by` again for each more; a later call replaces the links. Link only what would fail or look different without that part.
+- `fearlezz say part 2 --text "<new words>"` when the developer changes what they ask, `--drop "<why>"` when it leaves this work, `fearlezz say part "<words>"` for one more. Old words and dropped parts stay visible; tell the developer what changed.
+- `fearlezz --asked` shows where each part stands and prints the block to put in the pull request's description, as it is, when you open it and when the list changes.
+- **shown**: a linked test fails without the change and passes with it, or a person said the changed picture looks right. **waits for your look**: a linked picture changed and nobody judged it. **weak**: what is linked passes but does not tell the change apart (it passes without it too, did not run or build there, or the check does not name its tests); write a test that fails without the change. **nothing shows this**: no link, one that finds nothing, or its check failed or has not run on this code. Tests run without the change only at the final stage, so until then a tested part reads weak. When nothing can show a part, leave it so and say why to the developer; never link something that does not show it.
 
 ## Stills and films
 
@@ -109,6 +119,7 @@ On a developer's machine that sets `FEARLEZZ_QUEUE=<slots>` (the developer's cho
 ## Seeing the work
 
 - `fearlezz`: this journal in 12 lines or fewer.
+- `fearlezz --asked`: what was asked, where each part stands, and the block for the pull request.
 - `fearlezz --all`: every journal, most urgent first.
 - `fearlezz --since 2h`: what happened since a moment.
 - `fearlezz --check <check>`: the latest result, with its proof folder.

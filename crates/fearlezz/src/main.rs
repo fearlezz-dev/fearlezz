@@ -1,6 +1,7 @@
 //! `fearlezz`: helps coding agents prove their work. See the README for the model.
 
 mod action;
+mod asked;
 mod base;
 mod commits;
 mod config;
@@ -103,6 +104,9 @@ struct See {
     /// saved and its region drawn. Needs `fearlezz setup login`.
     #[arg(long)]
     notes: bool,
+    /// What was asked, where each part stands, and the block for the pull request.
+    #[arg(long)]
+    asked: bool,
 }
 
 #[derive(Subcommand)]
@@ -181,6 +185,28 @@ enum Say {
     Note { text: String },
     /// Ask the developer something and wait for them.
     Ask { question: String },
+    /// Say what was asked, before you build: what the work is for, then what should change, at
+    /// most five parts. Your words, which prove nothing.
+    Asked {
+        purpose: String,
+        #[arg(value_name = "PART")]
+        parts: Vec<String>,
+    },
+    /// Link, change or drop a part of what was asked by its number, or add one by its words.
+    Part {
+        #[arg(value_name = "NUMBER|WORDS")]
+        part: String,
+        /// What shows it: `<check>: <test or picture>`, where `*` in a picture's name stands
+        /// for any text. Replaces the links it had; give it once for each.
+        #[arg(long, value_name = "LINK")]
+        by: Vec<String>,
+        /// Its new words; the old ones stay visible.
+        #[arg(long, value_name = "WORDS", conflicts_with = "drop")]
+        text: Option<String>,
+        /// Why it is no longer part of this work; it stays visible.
+        #[arg(long, value_name = "WHY")]
+        drop: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -800,6 +826,21 @@ fn say(ctx: &Ctx, what: Say) -> Result<bool> {
             println!("noted in {}", j.name);
             println!("next: {}", ctx.view(&j)?.next);
         }
+        Say::Asked { purpose, parts } => asked::say(ctx, &purpose, &parts)?,
+        Say::Part {
+            part,
+            by,
+            text,
+            drop,
+        } => asked::say_part(
+            ctx,
+            asked::Told {
+                part,
+                by,
+                text,
+                drop,
+            },
+        )?,
     }
     Ok(true)
 }
@@ -1175,6 +1216,8 @@ fn see(see: &See) -> Result<bool> {
         let found = ctx.all_views()?.into_iter().find(|(v, _)| v.name == *name);
         let (v, _) = found.with_context(|| format!("no journal \"{name}\""))?;
         print_status(&ctx, &v, (Vec::new(), 0));
+    } else if see.asked {
+        asked::see(&ctx)?;
     } else if see.plan {
         plan(&ctx)?;
     } else if let Some(when) = &see.since {
@@ -1260,6 +1303,14 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
         v.group.label()
     );
     println!("now: {}", v.now);
+    if let Some(asked) = &v.asked {
+        let open = asked.parts.iter().filter(|p| p.dropped.is_none()).count();
+        println!(
+            "asked: {} ({}; fearlezz --asked shows where each stands)",
+            asked.purpose,
+            fearlezz_proof::plural(open as u64, "part")
+        );
+    }
     if v.live
         && let Some(s) = env::EnvState::open(&ctx.git.common).services(&ctx.git.root)
     {
@@ -1357,6 +1408,21 @@ fn since(ctx: &Ctx, when: &str) -> Result<()> {
                     Some(r) => println!("  stage {to}: {r}"),
                     None => println!("  stage {to}"),
                 },
+                Event::Asked { purpose, .. } => println!("  what was asked: {purpose}"),
+                Event::PartAdded { text, .. } => println!("  asked too: {text}"),
+                Event::PartChanged {
+                    part,
+                    text,
+                    dropped,
+                    ..
+                } => {
+                    if let Some(text) = text {
+                        println!("  part {part} is now: {text}");
+                    }
+                    if let Some(why) = dropped {
+                        println!("  dropped part {part}: {why}");
+                    }
+                }
                 Event::Retired => {}
                 Event::Ran { outcome, .. } => {
                     runs += 1;

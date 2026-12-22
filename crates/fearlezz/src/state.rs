@@ -121,6 +121,8 @@ pub(crate) struct View {
     pub checks: Vec<CheckView>,
     pub waiting: Option<String>,
     pub last_note: Option<(Timestamp, String)>,
+    /// What was asked, when the agent said it.
+    pub asked: Option<fearlezz_proof::asked::Asked>,
     pub last_at: Option<Timestamp>,
     /// False when the branch is not checked out anywhere, so staleness is unknown.
     pub live: bool,
@@ -200,8 +202,8 @@ pub(crate) enum Next {
     Run(Vec<String>),
     /// The change takes away proof the base branch requires.
     Floor,
-    /// Nothing changed yet.
-    Change,
+    /// Nothing changed yet, and whether the agent said what was asked.
+    Change { asked: bool },
     /// Red before green holds a fix: what to do, as [`crate::red::Mark::next`] says it.
     Red(String),
     /// The stage is done; the next one is called this.
@@ -244,8 +246,16 @@ impl std::fmt::Display for Next {
                  ask the developer whether a person with admin rights should merge past the \
                  required check: fearlezz say ask \"<question>\"",
             ),
-            Next::Change => {
-                f.write_str("make a change; fearlezz --plan shows the proof it will need")
+            Next::Change { asked } => {
+                f.write_str("make a change; fearlezz --plan shows the proof it will need")?;
+                if *asked {
+                    return Ok(());
+                }
+                write!(
+                    f,
+                    "; before you build, say what was asked: {}",
+                    crate::asked::SAY
+                )
             }
             Next::Red(line) => f.write_str(line),
             Next::WhenReady(stage) => write!(f, "when ready: fearlezz run --stage {stage}"),
@@ -289,7 +299,10 @@ pub(crate) fn view(
             Event::Ran { .. } => waiting = None,
             Event::Wait { question } => waiting = Some(question.clone()),
             Event::Note { text } => last_note = Some((entry.at, text.clone())),
-            Event::Retired => {}
+            Event::Asked { .. }
+            | Event::PartAdded { .. }
+            | Event::PartChanged { .. }
+            | Event::Retired => {}
         }
     }
     let last_at = journal.entries.last().map(|e| e.at);
@@ -354,11 +367,12 @@ pub(crate) fn view(
         checks,
         waiting,
         last_note,
+        asked: crate::asked::of(journal),
         last_at,
         live,
         group: Group::Idle,
         now: String::new(),
-        next: Next::Change,
+        next: Next::Change { asked: false },
     };
     let failing = view
         .checks
@@ -604,7 +618,9 @@ fn next(
         return Next::Floor;
     }
     if v.checks.is_empty() {
-        return Next::Change;
+        return Next::Change {
+            asked: v.asked.is_some(),
+        };
     }
     if let Some(line) = red {
         return Next::Red(line);

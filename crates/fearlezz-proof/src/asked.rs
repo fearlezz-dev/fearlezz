@@ -25,10 +25,10 @@ pub const MAX_PARTS: usize = 5;
 const MAX_READ: usize = 20;
 
 /// The most links, or earlier words, read for one part.
-const MAX_LINES: usize = 10;
+pub const MAX_LINES: usize = 10;
 
 /// The most characters of one text; a longer one is cut.
-const MAX_TEXT: usize = 300;
+pub const MAX_TEXT: usize = 300;
 
 const OPEN: &str = "<!-- fearlezz asked -->";
 const CLOSE: &str = "<!-- /fearlezz asked -->";
@@ -475,7 +475,8 @@ fn numbered(line: &str) -> Option<&str> {
 
 /// `text` on one line, without characters that hide or reorder what a person reads: controls,
 /// zero width characters, marks of direction, soft hyphens and invisible tags.
-fn plain(text: &str) -> String {
+#[must_use]
+pub fn plain(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut shown = words.join(" ");
     shown.retain(|c| {
