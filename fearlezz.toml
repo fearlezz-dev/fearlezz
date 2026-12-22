@@ -13,7 +13,7 @@ no_proof = ["*.md", "docs/**", "LICENSE-*", ".gitignore"]
 # read the embedded agent skill, setup guide and pieces, the fixtures, the proof workflow and
 # README.md, which no_proof leaves out of the default key. They leave out ee/, which has checks of its own.
 [check.tests]
-inputs = ["crates/**/*.rs", "Cargo.toml", "crates/**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "skills/fearlezz/SKILL.md", "skills/fearlezz/GUIDE.md", "crates/fearlezz/presets/**", "crates/fearlezz/tests/fixtures/**", "README.md", ".github/workflows/proof.yml", "action.yml"]
+inputs = ["crates/**/*.rs", "Cargo.toml", "crates/**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "skills/fearlezz/SKILL.md", "skills/fearlezz/GUIDE.md", "crates/fearlezz/presets/**", "crates/fearlezz/tests/fixtures/**", "README.md", ".github/workflows/proof.yml", "action.yml", ".github/scripts/**"]
 
 # The proof host in ee/ is a Cargo workspace of its own, built to wasm, so the rust piece runs
 # its checks there too (`fmt/ee`, `clippy/ee`, `tests/ee`). These read ee/ and the core crates it
@@ -84,6 +84,12 @@ stage = "working"
 [check.packaging]
 run = "jq empty release-please-config.json .release-please-manifest.json && yq '.' action.yml > /dev/null && shellcheck install.sh"
 stage = "working"
+
+# The scripts the workflows run, which actionlint does not read.
+[check.workflow-scripts]
+run = "shellcheck .github/scripts/*.sh"
+stage = "working"
+inputs = [".github/scripts/**"]
 
 # macOS proves only what Linux cannot: it lints the code only macOS compiles (recording, window
 # parking, copy on write clones) and runs the tests that reach it. Their inputs are the files

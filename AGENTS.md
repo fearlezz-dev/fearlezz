@@ -68,6 +68,7 @@ Fearlezz helps coding agents prove their work. It is a Rust CLI in `crates/fearl
 ## Releases
 
 - release-please opens the release PR from commits on `main`; merging it tags `vX.Y.Z` and builds the binaries (`.github/workflows/release.yml`).
+- A failed release, release pull request or proof host deploy opens one issue (`.github/scripts/standing-issue.sh`), which closes when it works again. Pick a half done release up by rerunning its failed jobs, which carry the same binaries on; starting the workflow by hand builds new ones.
 - Only conventional commits count: a change that should release starts with `fix:` or `feat:` (`feat!:` for a breaking one). Plain sentence commits are fine but cause no release; with a squash merge the pull request title is the commit.
 
 ## Free and paid
