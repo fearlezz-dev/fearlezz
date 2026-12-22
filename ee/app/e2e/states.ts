@@ -8,6 +8,7 @@ import type {
   AskKind,
   Home,
   Live,
+  Merging,
   Check,
   Comparison,
   Health,
@@ -338,6 +339,34 @@ function stuckWorld(viewer: Viewer): World {
   };
 }
 
+/** A proven work whose merge stands as `merging`, shown to `viewer`. */
+export function mergeWorld(merging: Merging, viewer: Viewer = WRITER): World {
+  return {
+    viewer,
+    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging }) })),
+  };
+}
+
+/** Work that is ready to merge, whose newest run is an agent's local one of the same head. */
+export function mergeAfterLocalWorld(): World {
+  const local = run("l1", HEAD, "done", allPassed(), { kind: "local", login: "claude" }, NOW - 60);
+  return {
+    viewer: WRITER,
+    live: live(
+      snapshot([local, run("r2", HEAD, "done", allPassed()), earlierRun], {
+        review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }),
+      }),
+    ),
+  };
+}
+
+/** The live event that says a proven work's merge stands as `merging`. */
+export const reviewed = (seq: number, merging: Merging): Live => ({
+  kind: "work",
+  seq,
+  change: { kind: "review", review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging }) },
+});
+
 /** The stuck work once Check again settled it: the run closed, its pictures wait for a look. */
 export const STUCK_SETTLED: Live = live(
   snapshot([run("r2", HEAD, "done", allPassed(), ci("linux", 1201), NOW - 2700), earlierRun], {
@@ -486,6 +515,15 @@ export const WORK: Record<string, { path?: string; world: World }> = {
         ),
       ),
     },
+  },
+  "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
+  merging: { world: mergeWorld({ kind: "asked" }) },
+  merged: { world: mergeWorld({ kind: "merged" }) },
+  "merge-refused": {
+    world: mergeWorld({
+      kind: "refused",
+      why: "GitHub would not merge it: the Fearlezz app may not merge in this repository. It needs the permissions Contents write and Pull requests write.",
+    }),
   },
   failed: {
     world: {

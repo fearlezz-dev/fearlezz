@@ -187,9 +187,9 @@ export function carried(verdict: PictureVerdict, run: Run): string {
   return "";
 }
 
-/** Sends what a person says about run `run` (`verdicts` or `accept`). The error the host gave,
- * if it refused. */
-const say = async (run: string, what: "verdicts" | "accept", body: object) =>
+/** Sends what a person says about run `run` (`verdicts`, `accept` or `merge`). The error the host
+ * gave, if it refused. */
+const say = async (run: string, what: "verdicts" | "accept" | "merge", body: object) =>
   refusal(await post(`/api/v2/runs/${encodeURIComponent(run)}/${what}`, body));
 
 /** Says picture `p` of run `run` looks right, as `by`, shown at once with the picture's open
@@ -227,6 +227,9 @@ export function withdraw(run: Run, p: Shown): Promise<string | undefined> {
 }
 
 export const accept = (run: string) => say(run, "accept", {});
+
+/** Asks GitHub, through the host, to merge the pull request at the head run `run` proved. */
+export const merge = (run: string) => say(run, "merge", {});
 
 /** Whether `value` is a viewer as the host answers it. */
 export function isViewer(value: unknown): value is Viewer {

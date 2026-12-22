@@ -166,11 +166,11 @@ pub(crate) fn the_overview_asks_each_person_only_what_they_may_do() {
         &weakened(),
     );
     assert_eq!(answer.status, 200, "{}", answer.text());
-    asks::passed(772, "home/merge");
+    merge::passed(772, "home/merge");
     world()
         .github
         .mergeable("owner/review", 773, &commit("a773"), Some(false));
-    asks::passed(773, "home/conflict");
+    merge::passed(773, "home/conflict");
     let job = Job::pull("owner/review", 774, "home/failed").at(&commit("a774"), 774);
     let failed = job.open(&["tests"]);
     let answer = job.done(&failed.id, &[entry("tests", "failed")], &[]);

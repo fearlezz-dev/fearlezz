@@ -590,7 +590,7 @@ fn messages(browser: &Subscriber, tag: &str, count: usize) -> Vec<Value> {
 }
 
 /// Wakes the room of pull request `number`, which looks again at what its work asks.
-fn room_wakes(number: u64) {
+pub(crate) fn room_wakes(number: u64) {
     let work = format!("repo = 'owner/pushes' AND pull = {number}");
     overdue_where(&work);
     let swept = Sweep::hold().run();

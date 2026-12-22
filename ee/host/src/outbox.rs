@@ -22,8 +22,9 @@
 //! A merge is a squash merge of exactly the head it was asked for (GitHub refuses it once the
 //! head moved), whose commit is the pull request's title. It is owed until GitHub says it
 //! merged; one GitHub refuses (not mergeable, the head moved, the app may not) is blocked with
-//! GitHub's reason in plain words, which the person's wait says (`asks.rs`). One whose review no
-//! longer passes when it is due is withdrawn, never sent.
+//! GitHub's reason in plain words, which the review says (`Review::merging`), until a person asks
+//! again: a merge is never sent by itself later, whatever the app may do by then. One whose
+//! review no longer passes when it is due is withdrawn, never sent.
 //!
 //! Every query of the outbox is here, so the store under it can move.
 
@@ -41,6 +42,10 @@ const MARKER: &str = "<!-- fearlezz-review -->";
 /// The first wait before trying a failed write again, and the longest.
 const FIRST_WAIT: f64 = 5.0;
 const LONGEST_WAIT: f64 = 3600.0;
+
+/// The longest a merge waits to be sent again, in seconds: past it the merge is given up and its
+/// person asked again, so none lands long after they pressed.
+const MERGE_PATIENCE: f64 = 120.0;
 
 /// A record the app keeps on a pull request.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -287,11 +292,20 @@ fn upsert(
     )
 }
 
-/// Sends what work `work` owes GitHub and is due, and answers when the next owed record is due
-/// (seconds since the epoch), None when nothing is owed. Only the work's room calls it, on its
+/// What sending did.
+#[derive(Default)]
+pub(crate) struct Sent {
+    /// When the next owed record is due (seconds since the epoch), None when nothing is owed.
+    pub next: Option<f64>,
+    /// Whether a merge that was owed no longer is: GitHub merged or refused it, or it was
+    /// withdrawn.
+    pub merge_ended: bool,
+}
+
+/// Sends what work `work` owes GitHub and is due. Only the work's room calls it, on its
 /// alarm, which never runs twice at once. A failure is the record's: it stays owed or becomes
 /// blocked, and the others are still sent.
-pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
+pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Sent> {
     #[derive(Deserialize)]
     struct Owed {
         repository: String,
@@ -321,20 +335,38 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
         .next()
         .map(|o| o.repository)
     else {
-        return Ok(None);
+        return Ok(Sent::default());
     };
     let now = now() as f64;
     let (due, later): (Vec<Row>, Vec<Row>) = owed.into_iter().partition(|r| r.next_at <= now);
     let mut next = later.iter().map(|r| r.next_at).reduce(f64::min);
     if due.is_empty() {
-        return Ok(next);
+        return Ok(Sent {
+            next,
+            merge_ended: false,
+        });
     }
+    let owed = due.len();
     let due = withdrawn(&db, work, due).await?;
+    let mut merge_ended = due.len() < owed;
     let config = Config::from(env)?;
     let token = match github::installation_token(&config, &repository).await {
         Ok(Some(token)) => Some(token),
         Ok(None) => None,
-        Err(error) => return no_token(&db, &due, &repository, work, &error, next).await,
+        Err(error) => {
+            worker::console_error!(
+                "no installation token for {repository}, so what work {work} owes GitHub waits: \
+                 {error}; it is tried again"
+            );
+            for row in &due {
+                let failed = github::Unwritten::from(worker::Error::RustError(error.to_string()));
+                match failed_write(&db, row, &failed).await? {
+                    Some(at) => next = min(next, Some(at)),
+                    None => merge_ended = true,
+                }
+            }
+            return Ok(Sent { next, merge_ended });
+        }
     };
     for row in &due {
         let Some(token) = &token else {
@@ -345,6 +377,7 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
                 "the Fearlezz app is not installed on the repository, or its installation is suspended",
             )
             .await?;
+            merge_ended |= kind(row) == Some(Kind::Merge);
             continue;
         };
         let sent = match kind(row) {
@@ -354,7 +387,10 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
             None => continue,
         };
         match sent {
-            Ok(id) => confirm(&db, row, id).await?,
+            Ok(id) => {
+                confirm(&db, row, id).await?;
+                merge_ended |= kind(row) == Some(Kind::Merge);
+            }
             Err(Unsent::Gone) => {
                 // The record GitHub held is gone (a person deleted the comment): made again.
                 forget(&db, row).await?;
@@ -368,7 +404,10 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
                     row.pull,
                     failed.error
                 );
-                next = min(next, failed_write(&db, row, &failed).await?);
+                match failed_write(&db, row, &failed).await? {
+                    Some(at) => next = min(next, Some(at)),
+                    None => merge_ended = true,
+                }
             }
             Err(Unsent::Failed(refused)) => {
                 worker::console_error!(
@@ -390,10 +429,11 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Option<f64>> {
                     Some(Kind::CheckRun | Kind::Comment) | None => refused.error.to_string(),
                 };
                 block(&db, row, by, &why).await?;
+                merge_ended |= kind(row) == Some(Kind::Merge);
             }
         }
     }
-    Ok(next)
+    Ok(Sent { next, merge_ended })
 }
 
 fn min(a: Option<f64>, b: Option<f64>) -> Option<f64> {
@@ -412,19 +452,22 @@ fn kind(row: &Row) -> Option<Kind> {
     }
 }
 
-/// Why GitHub would not merge a pull request, in plain words: its own message when it gave
-/// one, else what its answer means.
+/// Why GitHub would not merge a pull request, in plain words: what the app lacks when it may
+/// not, since GitHub's own message then names nothing a person can do; else GitHub's message
+/// when it gave one, or what its answer means.
 fn merge_refused(refused: &github::Unwritten) -> String {
-    let meant = match refused.status {
+    let why = match refused.status {
         Some(403 | 404) => {
-            "the Fearlezz app may not merge in this repository; it needs Contents and Pull requests write"
+            "the Fearlezz app may not merge in this repository. It needs the permissions Contents \
+             write and Pull requests write"
         }
-        Some(405) => "the pull request cannot be merged now",
-        Some(409) => "its head moved since it was proven",
-        _ => "GitHub refused the merge",
+        status => refused.said().unwrap_or(match status {
+            Some(405) => "the pull request cannot be merged now",
+            Some(409) => "its head moved since it was proven",
+            _ => "it gave no reason",
+        }),
     };
-    let why = refused.said().unwrap_or(meant);
-    format!("GitHub would not merge it: {why}")
+    format!("GitHub would not merge it: {}.", why.trim_end_matches('.'))
 }
 
 /// Whether the merge `row` owes is still wanted: the review of the work's head, the head it is
@@ -603,30 +646,10 @@ async fn confirm(db: &D1Database, row: &Row, id: u64) -> worker::Result<()> {
     Ok(())
 }
 
-/// GitHub did not hand out an installation token for `repository`: said in the log, and every
-/// record due waits as a failed write does. Answers when the alarm is next needed.
-async fn no_token(
-    db: &D1Database,
-    due: &[Row],
-    repository: &str,
-    work: &str,
-    error: &worker::Error,
-    mut next: Option<f64>,
-) -> worker::Result<Option<f64>> {
-    worker::console_error!(
-        "no installation token for {repository}, so what work {work} owes GitHub waits: {error}; \
-         it is tried again"
-    );
-    for row in due {
-        let failed = github::Unwritten::from(worker::Error::RustError(error.to_string()));
-        next = min(next, failed_write(db, row, &failed).await?);
-    }
-    Ok(next)
-}
-
 /// A write failed in a way that may pass: tried again after the wait GitHub asked for, else five
 /// seconds doubling with each failure, never sooner than five seconds nor later than an hour.
 /// Answers when. A body the review asked for meanwhile is owed at once, so it keeps its own time.
+/// None for a merge that would wait longer than `MERGE_PATIENCE`: it is blocked instead.
 async fn failed_write(
     db: &D1Database,
     row: &Row,
@@ -637,6 +660,14 @@ async fn failed_write(
         .retry_after
         .map_or(backoff, |seconds| seconds as f64)
         .clamp(FIRST_WAIT, LONGEST_WAIT);
+    if kind(row) == Some(Kind::Merge) && wait > MERGE_PATIENCE {
+        let why = format!(
+            "GitHub did not take the merge ({}). Try again.",
+            answered(failed)
+        );
+        block(db, row, Access::Given, &why).await?;
+        return Ok(None);
+    }
     let tried = now() as f64;
     let at = tried + wait;
     let mut binds = key(row).to_vec();
@@ -674,7 +705,7 @@ enum Access {
 }
 
 /// GitHub refused the write for good: blocked with `why` until the review asks for another body,
-/// or, refused over the app's access (`by`), until its installation changes.
+/// or, refused over the app's access (`by`), until its installation changes (`unblock`).
 async fn block(db: &D1Database, row: &Row, by: Access, why: &str) -> worker::Result<()> {
     let mut binds = key(row).to_vec();
     binds.extend([
@@ -693,7 +724,8 @@ async fn block(db: &D1Database, row: &Row, by: Access, why: &str) -> worker::Res
 
 /// Every record the app's access got refused on the repositories `repos` names (a `LIKE`
 /// pattern of lowercase `owner/name`) is owed again, as the app's installation there changed:
-/// answers the works they are for. A body GitHub found wrong stays refused.
+/// answers the works they are for. A body GitHub found wrong stays refused, and a merge waits for
+/// its person: one asked for long ago never lands on its own.
 pub(crate) async fn unblock(db: &D1Database, repos: &str) -> worker::Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Unblocked {
@@ -703,6 +735,7 @@ pub(crate) async fn unblock(db: &D1Database, repos: &str) -> worker::Result<Vec<
         .prepare(
             "UPDATE outbox SET blocked = NULL, tries = 0, next_at = 0 \
              WHERE repo LIKE ?1 ESCAPE '\\' AND blocked IS NOT NULL AND blocked_by_access = 1 \
+             AND kind != 'merge' \
              RETURNING work",
         )
         .bind(&[repos.into()])?

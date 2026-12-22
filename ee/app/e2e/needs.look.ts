@@ -43,13 +43,9 @@ test("the overview has a column per kind, the longest waiting first, and keys mo
   await expect(page).toHaveURL((url) => url.pathname === `/${REPOSITORY}/pull/1` && url.hash === "#review");
 });
 
-test("a merge leads to GitHub in a tab of its own, with its proof one click away", async ({ page, context }) => {
-  await context.route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>GitHub</title>" }));
+test("a merge leads to its page, where a person merges it", async ({ page }) => {
   await show(page, "/", NEEDS_STATES.overview!);
-  const opened = page.waitForEvent("popup");
   await page.keyboard.press("Enter");
-  expect((await opened).url()).toBe(`https://github.com/${REPOSITORY}/pull/137`);
-  await card(page, "merge", 137).getByRole("link", { name: "Its proof" }).click();
   await expect(page).toHaveURL((url) => url.pathname === `/${REPOSITORY}/pull/137`);
 });
 
