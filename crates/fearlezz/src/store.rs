@@ -66,6 +66,9 @@ pub(crate) struct RunResult {
     /// (from patterns, those the `failed` and `passed` ones it has name).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<crate::counts::Case>,
+    /// The tests its runner skipped, for a check whose reader names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
     /// Why it failed, known where it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,

@@ -106,6 +106,8 @@ fn entry(id: &str, outcome: Ran) -> Check {
         exit_code: None,
         tests: None,
         cases: Vec::new(),
+        skipped: Vec::new(),
+        gone: None,
         findings: Vec::new(),
         findings_elsewhere: 0,
         output: None,

@@ -17,12 +17,23 @@ pub(crate) enum Reader {
     /// The test cases, not skipped, in the JUnit reports matching the glob that this run wrote.
     Junit(Glob),
     /// The tests a pattern finds in the output: the numbers it captures, or one per match;
-    /// and the failed and the passed tests other patterns name, each by its first capture.
+    /// and the failed, passed and skipped tests other patterns name, each by its first
+    /// capture.
     Count {
         count: Regex,
         failed: Option<Regex>,
         passed: Option<Regex>,
+        skipped: Option<Regex>,
     },
+}
+
+/// What a runner said of its tests, `count` how many ran.
+pub(crate) struct Counted<N> {
+    pub count: N,
+    /// The cases that ran and it named.
+    pub cases: Vec<Case>,
+    /// The names of those it skipped.
+    pub skipped: Vec<String>,
 }
 
 /// Only what was written, since this is part of a check's key.
@@ -34,6 +45,7 @@ impl std::fmt::Debug for Reader {
                 count,
                 failed,
                 passed,
+                skipped,
             } => {
                 let mut tuple = f.debug_tuple("Count");
                 tuple.field(&count.as_str());
@@ -42,6 +54,9 @@ impl std::fmt::Debug for Reader {
                 }
                 if let Some(passed) = passed {
                     tuple.field(&("passed", passed.as_str()));
+                }
+                if let Some(skipped) = skipped {
+                    tuple.field(&("skipped", skipped.as_str()));
                 }
                 tuple.finish()
             }
@@ -54,8 +69,8 @@ const OUT_REPORT: &str = "$FEARLEZZ_OUT/junit.xml";
 
 impl Reader {
     /// From `tests = "junit"`, `tests = { junit = "<glob>" }` or
-    /// `tests = { count = "<pattern>", failed = "<pattern>", passed = "<pattern>" }`, `failed`
-    /// and `passed` optional.
+    /// `tests = { count = "<pattern>", failed = "<pattern>", passed = "<pattern>",
+    /// skipped = "<pattern>" }`, all but `count` optional.
     pub(crate) fn parse(raw: &toml::Value) -> Result<Reader> {
         let table = raw.as_table();
         let text = |key: &str| table.and_then(|t| t.get(key)).and_then(toml::Value::as_str);
@@ -64,8 +79,8 @@ impl Reader {
         };
         let junit = |glob: &str| Glob::parse(glob, "tests junit").map(Reader::Junit);
         let len = table.map_or(0, toml::Table::len);
-        let (failed, passed) = (text("failed"), text("passed"));
-        let named = usize::from(failed.is_some()) + usize::from(passed.is_some());
+        let (failed, passed, skipped) = (text("failed"), text("passed"), text("skipped"));
+        let named = [failed, passed, skipped].iter().flatten().count();
         match (raw.as_str(), text("junit"), text("count")) {
             (Some("junit"), ..) => junit(OUT_REPORT),
             (_, Some(glob), None) if len == 1 => junit(glob),
@@ -73,11 +88,13 @@ impl Reader {
                 count: regex("count", count)?,
                 failed: failed.map(|f| regex("failed", f)).transpose()?,
                 passed: passed.map(|p| regex("passed", p)).transpose()?,
+                skipped: skipped.map(|s| regex("skipped", s)).transpose()?,
             }),
             _ => bail!(
                 "tests = {raw}: no such reader; use \"junit\", {{ junit = \"<glob>\" }} or \
-                 {{ count = \"<pattern>\" }}, with failed = \"<pattern>\" to name the failed tests \
-                 and passed = \"<pattern>\" to name those that passed"
+                 {{ count = \"<pattern>\" }}, with failed = \"<pattern>\" to name the failed tests, \
+                 passed = \"<pattern>\" those that passed and skipped = \"<pattern>\" those \
+                 skipped"
             ),
         }
     }
@@ -119,19 +136,20 @@ impl Reader {
 
     /// How many tests ran and the cases it names (from JUnit reports each case that ran, from
     /// a `failed` pattern each failed test once, from a `passed` pattern each test that
-    /// passed, two of one name twice). Without a count, why there is none, beside the cases it
+    /// passed, two of one name twice), and those it skipped. Without a count, why there is none, beside the cases it
     /// still named: a runner that dies before its summary line has named some. A JUnit glob
     /// names reports from the repository root, whatever folder the check runs in.
-    pub(crate) fn count(&self, run: &Run<'_>) -> (Result<u64, String>, Vec<Case>) {
+    pub(crate) fn count(&self, run: &Run<'_>) -> Counted<Result<u64, String>> {
         match self {
             Reader::Count {
                 count: re,
                 failed,
                 passed,
+                skipped,
             } => {
                 let text: String = match Source::Output.read(run, "output") {
                     Ok(read) => read.into_iter().map(|r| r.text).collect(),
-                    Err(why) => return (Err(why), Vec::new()),
+                    Err(why) => return Counted::none(why),
                 };
                 let mut found = None;
                 for caps in re.captures_iter(&text) {
@@ -188,7 +206,13 @@ impl Reader {
                         re.as_str()
                     )
                 });
-                (count, cases)
+                let skipped = skipped.iter().flat_map(|s| s.captures_iter(&text));
+                let name = |caps: regex::Captures<'_>| Some(caps.get(1)?.as_str().to_string());
+                Counted {
+                    count,
+                    cases,
+                    skipped: skipped.filter_map(name).collect(),
+                }
             }
             Reader::Junit(glob) => {
                 let at_root = Run {
@@ -197,13 +221,31 @@ impl Reader {
                 };
                 match Source::Glob(glob).read(&at_root, "JUnit report") {
                     Ok(read) => {
-                        let cases: Vec<Case> =
-                            read.iter().flat_map(|r| junit_cases(&r.text)).collect();
-                        (Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)), cases)
+                        let mut skipped = Vec::new();
+                        let cases: Vec<Case> = read
+                            .iter()
+                            .flat_map(|r| junit_cases(&r.text, &mut skipped))
+                            .collect();
+                        Counted {
+                            count: Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)),
+                            cases,
+                            skipped,
+                        }
                     }
-                    Err(why) => (Err(why), Vec::new()),
+                    Err(why) => Counted::none(why),
                 }
             }
+        }
+    }
+}
+
+impl Counted<Result<u64, String>> {
+    /// Nothing could be read, for this reason.
+    fn none(why: String) -> Self {
+        Counted {
+            count: Err(why),
+            cases: Vec::new(),
+            skipped: Vec::new(),
         }
     }
 }
@@ -308,12 +350,13 @@ pub(crate) fn attr(tag: &BytesStart<'_>, name: &str) -> Option<String> {
     )
 }
 
-/// The test cases of one report that were not skipped: those with a `<failure>` or `<error>`
+/// The test cases of one report that were not skipped, the names of the others going to
+/// `skips`: those with a `<failure>` or `<error>`
 /// inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
 /// failed attempt before a pass, which Playwright and nextest write too) passed only on a
 /// rerun. A `<rerunFailure>` comes after a `<failure>`, so a test that failed its reruns too
 /// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut.
-fn junit_cases(text: &str) -> Vec<Case> {
+fn junit_cases(text: &str, skips: &mut Vec<String>) -> Vec<Case> {
     #[derive(Default)]
     struct Open {
         case: Option<Case>,
@@ -341,6 +384,9 @@ fn junit_cases(text: &str) -> Vec<Case> {
                     skipped,
                     failed,
                 } = std::mem::take(&mut open);
+                if let Some(case) = case.as_ref().filter(|_| skipped) {
+                    skips.push(case.name.clone());
+                }
                 if let (Some(mut case), false) = (case, skipped) {
                     // nextest, by default, writes a `<failure>` beside the flaky attempts as
                     // well (and exits non zero, which fails the check on its own).
@@ -417,7 +463,8 @@ mod tests {
             folder: None,
             since: std::time::SystemTime::UNIX_EPOCH,
         };
-        assert_eq!(reader.count(&run), (Ok(9), Vec::new()));
+        let read = reader.count(&run);
+        assert_eq!((read.count, read.cases), (Ok(9), Vec::new()));
     }
 
     #[test]
@@ -433,17 +480,15 @@ mod tests {
             folder: None,
             since: std::time::SystemTime::UNIX_EPOCH,
         };
-        assert_eq!(
-            Reader::parse(&raw).unwrap().count(&run),
-            (Ok(2), Vec::new())
-        );
+        let read = Reader::parse(&raw).unwrap().count(&run);
+        assert_eq!((read.count, read.cases), (Ok(2), Vec::new()));
     }
 
     #[test]
     fn a_careless_junit_report_is_read_past_its_mistake() {
         let report = r#"<testsuite><testcase name="a"><system-out>a < b</system-out></testcase>
 <testcase name="b"><failure/></testcase></testsuite>"#;
-        let cases = super::junit_cases(report);
+        let cases = super::junit_cases(report, &mut Vec::new());
         let names: Vec<(&str, bool)> = cases.iter().map(|c| (c.name.as_str(), c.failed)).collect();
         assert_eq!(names, [("a", false), ("b", true)]);
     }
@@ -456,7 +501,7 @@ mod tests {
 <testcase classname="a.test.ts" name="errs" file="src/a.test.ts"><error/></testcase>
 <testcase classname="x" name="skip"><skipped/></testcase>
 </testsuite></testsuites>"#;
-        let cases = super::junit_cases(report);
+        let cases = super::junit_cases(report, &mut Vec::new());
         let names: Vec<(&str, bool)> = cases.iter().map(|c| (c.name.as_str(), c.failed)).collect();
         assert_eq!(
             names,

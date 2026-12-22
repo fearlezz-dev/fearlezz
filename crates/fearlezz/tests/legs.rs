@@ -686,6 +686,94 @@ fn a_pull_request_reuses_a_pass_its_base_proof_shows_for_the_same_inputs() {
     assert!(text.contains("| ui on mac | reused |"), "{text}");
 }
 
+/// `tests` on both platforms and `ui`, each naming the tests in a file of its own.
+const NAMED: &str = r#"
+[platform.linux]
+runs-on = "ubuntu-latest"
+default = true
+
+[platform.mac]
+runs-on = "macos-latest"
+
+[check.tests]
+run = "cat src/list.txt"
+stage = "working"
+on = ["linux", "mac"]
+inputs = ["src/**"]
+tests = { count = '(?m)^ok ', passed = '(?m)^ok (.+)$' }
+
+[check.ui]
+run = "cat ui/list.txt"
+stage = "merge"
+on = ["mac"]
+job = "ui"
+inputs = ["ui/**"]
+tests = { count = '(?m)^ok ', passed = '(?m)^ok (.+)$' }
+"#;
+
+/// The gate of a pull request that loses the test `adds`, against main's proof as `edit` left it.
+fn gate_after_loss(
+    legs: &[&str],
+    edit: impl FnOnce(&mut Value),
+) -> (common::Output, String, Value) {
+    let repo = repo_with(NAMED);
+    repo.write("src/list.txt", "ok adds\nok parses\n");
+    repo.write("ui/list.txt", "ok draws\n");
+    repo.commit("tests");
+    repo.branch("feat/x");
+    repo.write("src/list.txt", "ok parses\n");
+    repo.commit("change");
+    base_proof(&repo);
+    edit_base(&repo, edit);
+    let event = pull_request(&repo);
+    let env = [("GITHUB_EVENT_PATH", event.to_str().unwrap())];
+    for id in legs {
+        let out = run_leg(&repo, id, &[], &env);
+        assert_ok(&out);
+        assert!(!out.stdout.contains("no longer run"), "{}", out.stdout);
+    }
+    let base = repo.path("base");
+    let result = gate(&repo, &["--reuse", base.to_str().unwrap()], &env);
+    assert_ok(&result.0);
+    result
+}
+
+#[test]
+fn the_gate_says_which_tests_of_main_no_longer_run_on_each_platform() {
+    let (out, text, proof) = gate_after_loss(&["linux", "mac"], |_| {});
+    for said in [&out.stdout, &text] {
+        for on in ["linux", "mac"] {
+            let line = format!("1 test of `tests on {on}` no longer runs");
+            assert_eq!(said.matches(&line).count(), 1, "{said}");
+        }
+        // Its pass was reused, so it ran nothing here and lost nothing.
+        assert!(!said.contains("draws"), "{said}");
+    }
+    assert!(text.contains("**Proven**"), "{text}");
+    assert!(proof["checks"][0]["gone"]["lost"][0] == "adds", "{proof}");
+}
+
+#[test]
+fn tests_that_ran_on_another_platform_or_other_inputs_are_not_compared() {
+    let mac_only = |proof: &mut Value| {
+        for c in proof["checks"].as_array_mut().unwrap() {
+            if c["platform"] == "linux" {
+                c["cases"] = Value::Array(Vec::new());
+            }
+        }
+    };
+    let (_, text, _) = gate_after_loss(&["linux", "mac"], mac_only);
+    assert!(text.contains("`tests on mac` no longer runs"), "{text}");
+    assert!(!text.contains("`tests on linux` no longer runs"), "{text}");
+    let other = |proof: &mut Value| {
+        for c in proof["checks"].as_array_mut().unwrap() {
+            c["key"] = "of other files".into();
+        }
+    };
+    let (_, text, _) = gate_after_loss(&["linux", "mac", "mac/ui"], other);
+    assert!(!text.contains("no longer run"), "{text}");
+}
+
 /// The proof may come from a commit before the base. A change that takes a file back to what it
 /// was there reads the inputs that proof saw, but not the base's: what it changes must show.
 #[test]

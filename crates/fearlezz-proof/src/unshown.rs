@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::look::Change;
-use crate::{DID_NOT_RUN_FIX, Item, Proof, Ran, Verdict, test_names};
+use crate::{DID_NOT_RUN_FIX, Item, Proof, Ran, Verdict, plural, test_names};
 
 /// What a change says it does, by its title or commits, when a test should show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +50,17 @@ pub enum Unshown {
         /// The code it touches that a test would be expected for.
         files: Vec<String>,
     },
+    /// Tests of a check that passed on the base commit no longer run.
+    Gone {
+        /// The check.
+        check: String,
+        /// The base branch.
+        base: String,
+        /// Those that are nowhere in the run.
+        lost: Vec<String>,
+        /// Those its runner skips now.
+        skipped: Vec<String>,
+    },
     /// A check did not run, so nothing says whether it holds.
     NotRun {
         /// The check.
@@ -83,8 +94,8 @@ pub enum Because {
 }
 
 impl Proof {
-    /// What the proof does not show: a claim no test bears out, then the checks that did not
-    /// run. Empty when it leaves nothing open that Fearlezz knows of, and for one leg of a
+    /// What the proof does not show: a claim no test bears out, then the tests that no longer
+    /// run, then the checks that did not run. Empty when it leaves nothing open that Fearlezz knows of, and for one leg of a
     /// split run, which knows only its own checks: the gate's proof says it over every leg.
     pub fn unshown(&self) -> Vec<Unshown> {
         if self.leg.is_some() {
@@ -94,6 +105,16 @@ impl Proof {
             Some(Unshown::NotRun {
                 check: c.name(),
                 why: c.not_run.clone()?,
+            })
+        });
+        let gone = self.checks.iter().filter_map(|c| {
+            let gone = c.gone.as_ref()?;
+            let any = !gone.lost.is_empty() || !gone.skipped.is_empty();
+            any.then(|| Unshown::Gone {
+                check: c.name(),
+                base: self.base.clone(),
+                lost: gone.lost.clone(),
+                skipped: gone.skipped.clone(),
             })
         });
         let weak = self.weak();
@@ -113,7 +134,7 @@ impl Proof {
                 None
             }
         });
-        claim.into_iter().chain(not_run).collect()
+        claim.into_iter().chain(gone).chain(not_run).collect()
     }
 
     /// Whether nothing but a test could show the claim: no check failed that may hold one, and
@@ -183,6 +204,12 @@ impl Weak {
     }
 }
 
+/// That `names`, `n` tests, passed on `base`.
+fn passed(n: usize, base: &str, names: &[String]) -> String {
+    let they = if n == 1 { "it" } else { "they" };
+    format!("{they} passed on `{base}`: {}", test_names(names, "`"))
+}
+
 impl Unshown {
     /// The head over a list of these, wherever one is shown.
     pub const HEAD: &str = "What this proof does not show";
@@ -211,6 +238,41 @@ impl Unshown {
                 ),
                 fix: "add a test that fails without this change".into(),
             },
+            Unshown::Gone {
+                check,
+                base,
+                lost,
+                skipped,
+            } => {
+                let runs = if lost.len() == 1 { "runs" } else { "run" };
+                let is = if skipped.len() == 1 { "is" } else { "are" };
+                let (what, why) = match (lost.len(), skipped.len()) {
+                    (0, n) => (
+                        format!("{} of `{check}` {is} skipped now", plural(n, "test")),
+                        passed(n, base, skipped),
+                    ),
+                    (n, 0) => (
+                        format!("{} of `{check}` no longer {runs}", plural(n, "test")),
+                        passed(n, base, lost),
+                    ),
+                    (n, m) => (
+                        format!(
+                            "{} of `{check}` no longer {runs} and {m} {is} skipped now",
+                            plural(n, "test")
+                        ),
+                        format!(
+                            "gone since `{base}`: {}; skipped: {}",
+                            test_names(lost, "`"),
+                            test_names(skipped, "`")
+                        ),
+                    ),
+                };
+                Item {
+                    what,
+                    why,
+                    fix: "run them again, or say in the pull request why they can go".into(),
+                }
+            }
             Unshown::NotRun { check, why } => Item {
                 what: format!("`{check}` did not run"),
                 why: format!("it records an app's window, and {why}"),

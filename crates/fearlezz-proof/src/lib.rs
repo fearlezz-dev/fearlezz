@@ -11,6 +11,7 @@ pub mod asked;
 pub mod events;
 pub mod findings;
 pub mod floor;
+pub mod gone;
 pub mod health;
 pub mod look;
 pub mod media;
@@ -173,6 +174,13 @@ pub struct Check {
     /// Each test case, for a check whose reader names them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<Case>,
+    /// The name of each test its runner skipped, for a check whose reader names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
+    /// What became of the tests that passed on the base commit and do not run now, when a pass
+    /// of the base commit's inputs was there to compare with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<gone::Gone>,
     /// The findings on lines the change touched, worst first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<Finding>,

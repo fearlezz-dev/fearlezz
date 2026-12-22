@@ -280,6 +280,7 @@ tests = { junit = "**/build/test-results/*.xml" } # JUnit reports anywhere this 
 tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed' }  # numbers a pattern captures in the output, or one per match
 tests = { count = '...', failed = '(?m)^---- (.+?) stdout ----$' }    # and each failed test's name, its first capture
 tests = { count = '...', failed = '...', passed = '(?m)^test (.+?) \.\.\. ok$' }  # and each passed test's name; with both, red before green names tests
+tests = { count = '...', passed = '...', skipped = '(?m)^test (.+?) \.\.\. ignored' }  # and each skipped test's name, told apart from a lost one
 ```
 
 Only reports written by the run count, so an old report never passes for a new run.
@@ -324,7 +325,7 @@ The change is a fix when its pull request title starts with `fix:`; the title de
 test_files = ["tests/**"]
 ```
 
-A proof can pass and still leave something open. The final stage and CI say it in one block, `What this proof does not show`, in the terminal and the job summary: a fix or a feature (`feat:`) whose changed tests do not show it (they pass on the base commit too, could not run there, or, for a fix, do not build there), one that touches code but no test, and a check that did not run. It never blocks, and it says nothing of a claim another check may still show: one that failed or is new, one whose base already fails, or, in a run of named checks, the ones left out. A changed or new picture or text also keeps it silent, since a person sees the change there. Add the test it asks for when one can show the change; else tell the developer what is not shown.
+A proof can pass and still leave something open. The final stage and CI say it in one block, `What this proof does not show`, in the terminal and the job summary: a fix or a feature (`feat:`) whose changed tests do not show it (they pass on the base commit too, could not run there, or, for a fix, do not build there), one that touches code but no test, tests that passed on the base commit and no longer run or are skipped now, and a check that did not run. It never blocks, and it says nothing of a claim another check may still show: one that failed or is new, one whose base already fails, or, in a run of named checks, the ones left out. A changed or new picture or text also keeps it silent, since a person sees the change there. Add the test it asks for when one can show the change; else tell the developer what is not shown.
 
 ```
 passed go-test  2.8 s  2 tests  go test -v ./...
