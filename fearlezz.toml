@@ -145,10 +145,9 @@ default = true
 runs-on = "macos-latest"
 os = "macos"
 
-# Where a release of Fearlezz goes. The release workflow still publishes with its own steps and
-# then only looks with `fearlezz run --release --plan`, which has to find every place done
-# before publishing moves here. The built files are in dist/, one archive and its checksum per
-# target.
+# Where a release of Fearlezz goes: the release workflow runs `fearlezz run --release` with the
+# binary it just built. The release starts hidden, and is public once it has its files. They are
+# in dist/, one archive and its checksum per target.
 [release.github]
 version = "crates/fearlezz/Cargo.toml"
 files = ["dist/*"]

@@ -672,6 +672,111 @@ fn the_github_piece_asks_the_project_for_its_version_and_files() {
     );
 }
 
+/// A `gh` in `bin` for a release that is still hidden: it takes the files, unless `uploads` is
+/// false, and only once it has them can it be made public, which puts `release` at `path` on the
+/// API. Returns the file its calls are noted in.
+fn hidden_release(
+    bin: &std::path::Path,
+    api: &FakeRegistry,
+    path: &str,
+    release: &str,
+    uploads: bool,
+) -> std::path::PathBuf {
+    std::fs::create_dir_all(bin).unwrap();
+    let (calls, ready) = (bin.join("calls"), bin.join("release.json"));
+    std::fs::write(&ready, release).unwrap();
+    let public = api.dir.join(path);
+    std::fs::create_dir_all(public.parent().unwrap()).unwrap();
+    let gh = bin.join("gh");
+    // Its commands get a clean environment, so everything it needs is written into it.
+    std::fs::write(
+        &gh,
+        format!(
+            r#"#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+  "release view") [ "$*" = "release view v1.2.0 --json apiUrl --jq .apiUrl" ] && echo https://api/releases/7; exit ;;
+  "release upload") {uploads} ;;
+  "api --method")
+    [ "$*" = "api --method PATCH https://api/releases/7 -F draft=false -f make_latest=legacy --silent" ]
+    grep -q '^release upload' '{calls}'
+    cp '{ready}' '{public}' ;;
+  *) echo "gh $*" >&2; exit 3 ;;
+esac
+echo "$1 $2" >> '{calls}'
+"#,
+            calls = calls.display(),
+            ready = ready.display(),
+            public = public.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    calls
+}
+
+#[test]
+fn a_hidden_github_release_is_public_only_once_it_has_its_files() {
+    let tar = "the binary";
+    let release = github_release(&[("widget.tar.gz", &sha256(tar.as_bytes()))]);
+    for uploads in [true, false] {
+        let reg = FakeRegistry::start();
+        let dir = tempfile::tempdir().unwrap();
+        let calls = hidden_release(dir.path(), &reg, RELEASE_PATH, &release, uploads);
+        let repo = Repo::new(
+            "use = [\"github\"]\n[release.github]\nversion = \"Cargo.toml\"\nfiles = [\"dist/*\"]\nwait = 2\n",
+            &[("Cargo.toml", CARGO), ("dist/widget.tar.gz", tar)],
+        );
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let out = repo.fz_env(
+            &["run", "--release"],
+            &[
+                ("PATH", &path),
+                ("GITHUB_API_URL", &reg.url),
+                ("GITHUB_REPOSITORY", "acme/widget"),
+            ],
+        );
+        let calls = std::fs::read_to_string(calls).unwrap_or_default();
+        assert_eq!(out.ok, uploads, "{}\n{}", out.stdout, out.stderr);
+        if uploads {
+            assert_eq!(calls, "release upload\napi --method\n");
+        } else {
+            assert_eq!(calls, "");
+        }
+    }
+}
+
+/// Whoever may write to the repository could be shown a draft, which nobody else is offered.
+#[test]
+fn a_draft_has_not_landed_though_it_has_every_file() {
+    let reg = FakeRegistry::start();
+    let tar = "the binary";
+    let release = github_release(&[("widget.tar.gz", &sha256(tar.as_bytes()))]);
+    reg.put(
+        RELEASE_PATH,
+        &release.replacen('{', "{\"draft\": true, ", 1),
+    );
+    let repo = Repo::new(
+        &github_place(&reg, "false"),
+        &[("Cargo.toml", CARGO), ("dist/widget.tar.gz", tar)],
+    );
+    let out = repo.fz_env(
+        &["run", "--release", "--plan"],
+        &[("GITHUB_REPOSITORY", "acme/widget")],
+    );
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("the release of v1.2.0 is still a draft"),
+        "{}",
+        out.stdout
+    );
+}
+
 #[test]
 fn a_place_a_piece_brings_can_be_turned_off() {
     let repo = Repo::new(
@@ -1600,8 +1705,9 @@ fn a_tap_is_not_reached_without_the_host_keys_github_says() {
     assert_eq!(world.commits(), 1);
 }
 
-/// Fearlezz's own release, with the places and the formula this repository holds: once its
-/// files are on GitHub, the major version tag and the tap follow, and a plan sees it all there.
+/// Fearlezz's own release, with the places and the formula this repository holds: its hidden
+/// release gets its files and becomes public, then the major version tag and the tap follow, and
+/// a plan sees it all there.
 #[test]
 fn fearlezz_releases_itself_to_every_place() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1610,6 +1716,10 @@ fn fearlezz_releases_itself_to_every_place() {
     let mut config = toml::Table::new();
     config.insert("use".into(), vec!["github"].into());
     config.insert("release".into(), own["release"].clone());
+    config["release"]["github"]
+        .as_table_mut()
+        .unwrap()
+        .insert("wait".into(), 2.into());
     let world = TapWorld::of(
         &toml::to_string(&config).unwrap(),
         "fearlezz-dev/homebrew-tap",
@@ -1639,9 +1749,12 @@ fn fearlezz_releases_itself_to_every_place() {
         }
     }
     let there: Vec<(&str, &str)> = assets.iter().map(|(n, d)| (&**n, &**d)).collect();
-    world.api.put(
+    hidden_release(
+        &world.dir.path().join("bin"),
+        &world.api,
         "repos/fearlezz-dev/fearlezz/releases/tags/v1.2.0",
         &github_release(&there),
+        true,
     );
     // The newest release has a commit of its own, so the major version tag has to move.
     repo.git(&["push", "-q", "origin", "HEAD:refs/tags/v1"]);
@@ -1663,7 +1776,7 @@ fn fearlezz_releases_itself_to_every_place() {
     assert!(!plan.ok, "{}", plan.stdout);
     assert!(
         plan.stdout
-            .contains("not released yet: homebrew, major-tag;"),
+            .contains("not released yet: github, homebrew, major-tag;"),
         "{}\n{}",
         plan.stdout,
         plan.stderr

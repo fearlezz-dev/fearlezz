@@ -219,73 +219,6 @@ fn path_with(dir: &Path) -> String {
     format!("{}:{}", dir.display(), std::env::var("PATH").unwrap())
 }
 
-/// Runs `release-publish.sh` for `tag` against a GitHub whose newest public release is `latest`,
-/// where uploading works or not. Returns whether it passed, what it wrote to GitHub, in order,
-/// and what it told the steps after it.
-fn publish(tag: &str, latest: &str, uploads: bool) -> (bool, Vec<String>, String) {
-    let dir = tempfile::tempdir().unwrap();
-    executable(
-        &dir.path().join("gh"),
-        r#"#!/usr/bin/env bash
-set -eu
-if [ "$1 $2" = "release view" ]; then echo "$LATEST"; exit; fi
-if [ "$1 $2" = "release upload" ] && [ "$UPLOADS" = false ]; then echo "no upload" >&2; exit 1; fi
-echo "$*" >> "$WRITES"
-"#,
-    );
-    let (writes, output) = (dir.path().join("writes"), dir.path().join("output"));
-    let out = Command::new("bash")
-        .arg(root().join(".github/scripts/release-publish.sh"))
-        .args(["a.tar.gz", "a.tar.gz.sha256"])
-        .env("PATH", path_with(dir.path()))
-        .env("LATEST", latest)
-        .env("UPLOADS", uploads.to_string())
-        .env("WRITES", &writes)
-        .env("GITHUB_OUTPUT", &output)
-        .env("GITHUB_REPOSITORY", "acme/widget")
-        .env("TAG", tag)
-        .output()
-        .unwrap();
-    let wrote = std::fs::read_to_string(writes).unwrap_or_default();
-    (
-        out.status.success(),
-        wrote.lines().map(String::from).collect(),
-        std::fs::read_to_string(output).unwrap_or_default(),
-    )
-}
-
-#[test]
-fn a_hidden_release_is_public_only_once_it_has_its_files() {
-    let (passed, wrote, told) = publish("v0.10.0", "v0.9.0", true);
-    assert!(passed);
-    assert_eq!(
-        wrote,
-        [
-            "release upload v0.10.0 a.tar.gz a.tar.gz.sha256 --clobber --repo acme/widget",
-            "release edit v0.10.0 --draft=false --latest=true --repo acme/widget",
-        ]
-    );
-    assert_eq!(told, "newest=true\n");
-
-    let (passed, wrote, told) = publish("v0.10.0", "v0.9.0", false);
-    assert!(!passed);
-    assert_eq!((wrote.len(), told.as_str()), (0, ""));
-}
-
-/// Finished late, or built again: what people install stays the newest release.
-#[test]
-fn an_older_release_never_becomes_the_newest() {
-    let (passed, wrote, told) = publish("v0.9.0", "v0.10.0", true);
-    assert!(passed);
-    assert_eq!(
-        wrote[1],
-        "release edit v0.9.0 --draft=false --latest=false --repo acme/widget"
-    );
-    assert_eq!(told, "newest=false\n");
-    // The newest one built again stays the newest.
-    assert_eq!(publish("v0.10.0", "v0.10.0", true).2, "newest=true\n");
-}
-
 /// The release workflow, as JSON.
 fn release_workflow() -> serde_json::Value {
     let out = Command::new("yq")
@@ -311,8 +244,10 @@ fn step(workflow: &serde_json::Value, job: &str, text: &str) -> (usize, String) 
     one
 }
 
+/// Fearlezz releases itself: it fills the hidden release, makes it public, then moves the major
+/// version tag and the tap (`fearlezz_releases_itself_to_every_place`).
 #[test]
-fn a_release_starts_hidden_and_the_tag_and_the_tap_follow_once_it_is_public() {
+fn a_release_starts_hidden_and_fearlezz_publishes_it() {
     let config: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(root().join("release-please-config.json")).unwrap(),
     )
@@ -322,78 +257,74 @@ fn a_release_starts_hidden_and_the_tag_and_the_tap_follow_once_it_is_public() {
     assert_eq!(config["force-tag-creation"], true);
 
     let workflow = release_workflow();
-    let (public, _) = step(&workflow, "publish", "release-publish.sh");
-    let (major, _) = step(&workflow, "publish", "refs/tags/$major");
-    let (tap, _) = step(&workflow, "publish", "homebrew-tap.git");
-    assert!(public < major && major < tap);
-
     let publish = &workflow["jobs"]["publish"];
     let runs = publish["if"].as_str().unwrap();
     assert!(runs.contains("needs.build.result == 'success'"), "{runs}");
-    for at in [major, tap] {
-        assert_eq!(
-            publish["steps"][at]["if"],
-            "steps.public.outputs.newest == 'true'"
-        );
-    }
-    // Two at once would both think they are the newest, and the older could have the last word.
+    // Two at once could each find itself the newest, and the older have the last word.
     assert_eq!(publish["concurrency"]["group"], "publish");
     assert_eq!(publish["concurrency"]["cancel-in-progress"], false);
-}
+    // The version and the places are the release's own, not what main has since.
+    let checkout = &publish["steps"][0];
+    assert_eq!(checkout["uses"], "actions/checkout@v5");
+    assert_eq!(checkout["with"]["ref"], "${{ env.TAG }}");
+    let (at, run) = step(&workflow, "publish", "run --release");
+    let env = &publish["steps"][at]["env"];
+    assert_eq!(env["GH_TOKEN"], "${{ github.token }}");
+    assert_eq!(
+        env["HOMEBREW_TAP_DEPLOY_KEY"],
+        "${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}"
+    );
 
-/// The publish job checks out the workflow's own commit, which is not the release's when an
-/// older one is built again.
-#[test]
-fn the_major_tag_moves_to_the_release_not_to_what_is_checked_out() {
+    // The binary that was just built does it.
     let dir = tempfile::tempdir().unwrap();
-    let (origin, work) = (dir.path().join("origin"), dir.path().join("work"));
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    };
-    git(&["init", "-q", "-b", "main", "origin"]);
-    git(&["-C", "origin", "commit", "-q", "--allow-empty", "-m", "one"]);
-    git(&["-C", "origin", "tag", "v0"]);
-    git(&["-C", "origin", "commit", "-q", "--allow-empty", "-m", "two"]);
-    git(&["-C", "origin", "tag", "v0.9.0"]);
-    git(&[
-        "-C",
-        "origin",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "three",
-    ]);
-    let url = format!("file://{}", origin.display());
-    git(&["clone", "-q", "--depth", "1", "--no-tags", &url, "work"]);
-
-    let (_, run) = step(&release_workflow(), "publish", "refs/tags/$major");
+    let name = "fearlezz-x86_64-unknown-linux-musl";
+    std::fs::create_dir_all(dir.path().join("dist")).unwrap();
+    std::fs::create_dir(dir.path().join(name)).unwrap();
+    executable(
+        &dir.path().join(name).join("fearlezz"),
+        "#!/usr/bin/env bash\necho \"fearlezz $*\"\n",
+    );
+    let packed = Command::new("tar")
+        .args(["-czf", &format!("dist/{name}.tar.gz"), name])
+        .current_dir(dir.path())
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    let temp = dir.path().join("temp");
+    std::fs::create_dir(&temp).unwrap();
     let out = Command::new("bash")
         .args(["-e", "-c", &run])
-        .env("TAG", "v0.9.0")
-        .current_dir(&work)
+        .env("RUNNER_TEMP", &temp)
+        .current_dir(dir.path())
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "fearlezz run --release\n",
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(
-        git(&["-C", "origin", "rev-parse", "v0"]),
-        git(&["-C", "origin", "rev-parse", "v0.9.0"])
-    );
+}
+
+/// What was released before Fearlezz released itself would go out in part, or not at all, and
+/// still be called done.
+#[test]
+fn a_release_from_before_fearlezz_released_itself_is_refused() {
+    let (_, run) = step(&release_workflow(), "publish", "cannot be built again");
+    for (tag, taken) in [
+        ("v0.7.0", false),
+        ("v0.9.0", false),
+        ("v0.9.1", true),
+        ("v0.10.0", true),
+        ("v1.0.0", true),
+    ] {
+        let out = Command::new("bash")
+            .args(["-e", "-c", &run])
+            .env("TAG", tag)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), taken, "{tag}");
+    }
 }
 
 /// GitHub is often out of macOS machines, so a release asks for one, not two, and every target
