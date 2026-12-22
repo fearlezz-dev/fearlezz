@@ -135,7 +135,10 @@ enum Cmd {
         /// Publish to every place in `[release]` that does not have its version yet, and wait
         /// until each shows it. Places that have it are skipped, so running it again finishes
         /// a half done release.
-        #[arg(long, conflicts_with_all = ["checks", "stage", "ci", "fresh"])]
+        #[arg(long, conflicts_with_all = [
+            "checks", "stage", "reason", "no_run", "ci", "fresh", "proof", "leg", "gate", "reuse",
+            "scheduled",
+        ])]
         release: bool,
         /// With --ci: print the legs a matrix runs, one per platform and job, as JSON for
         /// GitHub's `matrix.include`; a pull request leaves out what --reuse shows still holds.

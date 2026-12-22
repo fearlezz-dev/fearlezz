@@ -1220,3 +1220,73 @@ fn a_plan_belongs_to_a_proof_or_a_release() {
         out.stderr
     );
 }
+
+#[test]
+fn a_flag_of_another_run_never_publishes() {
+    let repo = Repo::new(
+        &shop("tap", "touch .tap", ""),
+        &[("Cargo.toml", CARGO), (".gitignore", ".*\n")],
+    );
+    for flags in [
+        &["--gate", "."][..],
+        &["--leg", "linux"],
+        &["--proof", "out"],
+        &["--reuse", "."],
+        &["--scheduled"],
+        &["--no-run"],
+        &["--reason", "why"],
+    ] {
+        let out = repo.fz(&[&["run", "--release"], flags].concat());
+        assert!(!out.ok, "{flags:?}: {}", out.stdout);
+        assert_eq!(order(&repo), Vec::<String>::new(), "{flags:?}");
+    }
+}
+
+#[test]
+fn a_prerelease_is_never_the_newest() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, _origin) = tagged(
+        &config,
+        &["v1.2.0", "v1.3.0-rc.1", "v1.3.0-rc.2", "v2024-01-01", "v7"],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(order(&repo), ["tap"]);
+
+    // Released itself, it leaves the place to the newest release.
+    repo.write("Cargo.toml", &CARGO.replace("1.2.0", "1.3.0-rc.1"));
+    repo.remove(".tap");
+    let pre = repo.fz(&["run", "--release"]);
+    assert!(pre.ok, "{}\n{}", pre.stdout, pre.stderr);
+    assert!(
+        pre.stdout
+            .contains("tap: stays as it is: v1.3.0-rc.1 is a prerelease"),
+        "{}",
+        pre.stdout
+    );
+    assert_eq!(order(&repo), ["tap"]);
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_needs_the_release_tagged_by_its_own_pattern() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, _origin) = tagged(&config, &["cli-v1.2.0", "cli-v1.10.0"]);
+    let why = "origin has no tag v1.2.0, so whether it is the newest release is unknown; \
+               set tag in [release.tap] to how the release is tagged";
+    for (args, start) in [
+        (&["run", "--release"][..], "tap: "),
+        (
+            &["run", "--release", "--plan"],
+            "tap: widget 1.2.0 is not there: ",
+        ),
+    ] {
+        let out = repo.fz(args);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(
+            out.stdout.contains(&format!("{start}{why}")),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(order(&repo), Vec::<String>::new());
+    }
+}

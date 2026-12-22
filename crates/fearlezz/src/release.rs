@@ -433,24 +433,54 @@ pub(crate) fn run(places: &[Place], at: &At<'_>, mode: Mode) -> bool {
     ok
 }
 
-/// The newest release tag on origin when it is newer than `version`. Only tags of the place's
-/// own pattern count.
-fn newer(place: &Place, version: &str, git: &Git) -> Result<Option<String>> {
-    let (before, after) = place.tag.split_once("{version}").unwrap_or_default();
-    let newest = git
+/// Where a release stands among the ones origin has tagged.
+enum Standing {
+    Newest,
+    /// It is not the newest, and why.
+    Older(String),
+    /// Origin does not have its tag, so nothing can be said, and why.
+    Untagged(String),
+}
+
+/// Whether `release` is the newest by the tags on origin of the place's own pattern. Only a
+/// released version of three numbers counts, so neither a prerelease nor a tag that moves
+/// (`v1`) is ever the newest.
+fn standing(place: &Place, release: &Release, git: &Git) -> Result<Standing> {
+    let (tag, version) = (&release.tag, release.package.version.as_str());
+    if version.split('+').next().is_some_and(|v| v.contains('-')) {
+        return Ok(Standing::Older(format!("{tag} is a prerelease")));
+    }
+    let tags = git
         .origin_tags()
-        .context("asking origin for its tags, to see whether this release is the newest")?
-        .into_iter()
+        .context("asking origin for its tags, to see whether this release is the newest")?;
+    if !tags.contains(tag) {
+        return Ok(Standing::Untagged(format!(
+            "origin has no tag {tag}, so whether it is the newest release is unknown; set tag \
+             in [release.{}] to how the release is tagged",
+            place.name
+        )));
+    }
+    let (before, after) = place.tag.split_once("{version}").unwrap_or_default();
+    let newest = tags
+        .iter()
         .filter_map(|tag| {
             let version = tag.strip_prefix(before)?.strip_suffix(after)?;
-            version
-                .starts_with(|c: char| c.is_ascii_digit())
-                .then(|| (Version::parse(version), tag.clone()))
+            released(version).then(|| (Version::parse(version), tag))
         })
         .max();
-    Ok(newest
-        .filter(|(newest, _)| *newest > Version::parse(version))
-        .map(|(_, tag)| tag))
+    Ok(match newest {
+        Some((newest, newer)) if newest > Version::parse(version) => {
+            Standing::Older(format!("{newer} is newer than {tag}"))
+        }
+        _ => Standing::Newest,
+    })
+}
+
+/// Whether `version` is three numbers, with or without build metadata.
+fn released(version: &str) -> bool {
+    let numbers = version.split('+').next().unwrap_or_default();
+    let parts: Vec<&str> = numbers.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|p| p.parse::<u64>().is_ok())
 }
 
 /// What the place lacks that only the project can name. A piece may leave it out, so it is
@@ -479,20 +509,22 @@ fn lacks(place: &Place) -> Result<()> {
 fn release(place: &Place, at: &At<'_>, mode: Mode) -> Result<Came> {
     lacks(place)?;
     let package = package(place, at.root)?;
-    if place.keeps == Keeps::Newest
-        && let Some(newer) = newer(place, &package.version, at.git)?
-    {
-        let tag = place.tag.replace("{version}", &package.version);
-        return Ok(Came::Has(format!(
-            "stays as it is: {newer} is newer than {tag}"
-        )));
-    }
     let release = Release {
         tag: place.tag.replace("{version}", &package.version),
         files: files(&place.files, at.root)?,
         package,
     };
     let shown = release.shown(place);
+    if place.keeps == Keeps::Newest {
+        match standing(place, &release, at.git)? {
+            Standing::Newest => {}
+            Standing::Older(why) => return Ok(Came::Has(format!("stays as it is: {why}"))),
+            Standing::Untagged(why) if mode == Mode::Plan => {
+                return Ok(Came::Lacks(format!("{shown} is not there: {why}")));
+            }
+            Standing::Untagged(why) => bail!(why),
+        }
+    }
     // Absolute, so a command that runs in the place's folder finds them too.
     let files: Vec<String> = release
         .files
