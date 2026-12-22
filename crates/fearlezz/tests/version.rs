@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, executable};
 
 const CHECK: &str = r#"
 [check.tests]
@@ -132,15 +132,10 @@ fn action(config: &str, version: &str, action_ref: &str) -> (bool, String) {
     .unwrap();
     let installed = at.join("installed");
     std::fs::create_dir_all(&installed).unwrap();
-    std::fs::write(
-        installed.join("fearlezz"),
+    executable(
+        &installed.join("fearlezz"),
         "#!/bin/sh\necho fearlezz 0.1.0\n",
-    )
-    .unwrap();
-    std::process::Command::new("chmod")
-        .args(["+x", installed.join("fearlezz").to_str().unwrap()])
-        .status()
-        .unwrap();
+    );
     let path = format!(
         "{}:{}",
         installed.display(),

@@ -8,7 +8,6 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::executable;
 
@@ -431,29 +430,31 @@ echo "$target" > "target/$target/release/fearlezz"
     }
 }
 
-/// Every test file writes programs with `common::executable` while its other tests start
-/// programs of their own, which must not make one "Text file busy".
+/// Every test file writes its programs with `common::executable`, while other tests start
+/// programs of their own, which must not make one "Text file busy". These are long, so that
+/// writing one from this process would take long enough to fail.
 #[test]
 fn a_program_a_test_wrote_runs_while_other_tests_start_programs() {
-    let dir = tempfile::tempdir().unwrap();
-    let done = AtomicBool::new(false);
-    let failed: Vec<_> = std::thread::scope(|scope| {
-        for _ in 0..48 {
+    let writer = std::thread::spawn(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!("#!/bin/sh\nexit 0\n{}", "#\n".repeat(128 * 1024));
+        (0..30)
+            .filter_map(|n| {
+                let program = dir.path().join(n.to_string());
+                executable(&program, &script);
+                Command::new(program).output().err()
+            })
+            .collect::<Vec<_>>()
+    });
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
             scope.spawn(|| {
-                while !done.load(Ordering::Relaxed) {
+                while !writer.is_finished() {
                     Command::new("true").current_dir("/").output().unwrap();
                 }
             });
         }
-        let failed = (0..60)
-            .filter_map(|n| {
-                let program = dir.path().join(n.to_string());
-                executable(&program, "#!/bin/sh\n");
-                Command::new(program).output().err()
-            })
-            .collect();
-        done.store(true, Ordering::Relaxed);
-        failed
     });
+    let failed = writer.join().unwrap();
     assert!(failed.is_empty(), "{failed:?}");
 }
