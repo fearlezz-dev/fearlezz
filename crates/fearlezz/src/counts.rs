@@ -83,20 +83,20 @@ impl Reader {
 
     /// How many tests ran and the cases it names (from JUnit reports each case that ran, from
     /// a `failed` pattern each failed test once, from a `passed` pattern each test that
-    /// passed, two of one name twice), or why there is no count. A JUnit glob
+    /// passed, two of one name twice). Without a count, why there is none, beside the cases it
+    /// still named: a runner that dies before its summary line has named some. A JUnit glob
     /// names reports from the repository root, whatever folder the check runs in.
-    pub(crate) fn count(&self, run: &Run<'_>) -> Result<(u64, Vec<Case>), String> {
+    pub(crate) fn count(&self, run: &Run<'_>) -> (Result<u64, String>, Vec<Case>) {
         match self {
             Reader::Count {
                 count: re,
                 failed,
                 passed,
             } => {
-                let text: String = Source::Output
-                    .read(run, "output")?
-                    .into_iter()
-                    .map(|r| r.text)
-                    .collect();
+                let text: String = match Source::Output.read(run, "output") {
+                    Ok(read) => read.into_iter().map(|r| r.text).collect(),
+                    Err(why) => return (Err(why), Vec::new()),
+                };
                 let mut found = None;
                 for caps in re.captures_iter(&text) {
                     let numbers: Vec<u64> = caps
@@ -145,25 +145,28 @@ impl Reader {
                         output: None,
                     })
                 }));
-                found.map(|n| (n, cases)).ok_or_else(|| {
+                let count = found.ok_or_else(|| {
                     format!(
                         "no line of its output matches {}; a runner that prints another summary \
                          needs its own tests reader",
                         re.as_str()
                     )
-                })
+                });
+                (count, cases)
             }
             Reader::Junit(glob) => {
                 let at_root = Run {
                     folder: None,
                     ..*run
                 };
-                let cases: Vec<Case> = Source::Glob(glob)
-                    .read(&at_root, "JUnit report")?
-                    .iter()
-                    .flat_map(|r| junit_cases(&r.text))
-                    .collect();
-                Ok((u64::try_from(cases.len()).unwrap_or(u64::MAX), cases))
+                match Source::Glob(glob).read(&at_root, "JUnit report") {
+                    Ok(read) => {
+                        let cases: Vec<Case> =
+                            read.iter().flat_map(|r| junit_cases(&r.text)).collect();
+                        (Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)), cases)
+                    }
+                    Err(why) => (Err(why), Vec::new()),
+                }
             }
         }
     }
@@ -378,7 +381,7 @@ mod tests {
             folder: None,
             since: std::time::SystemTime::UNIX_EPOCH,
         };
-        assert_eq!(reader.count(&run), Ok((9, Vec::new())));
+        assert_eq!(reader.count(&run), (Ok(9), Vec::new()));
     }
 
     #[test]
@@ -396,7 +399,7 @@ mod tests {
         };
         assert_eq!(
             Reader::parse(&raw).unwrap().count(&run),
-            Ok((2, Vec::new()))
+            (Ok(2), Vec::new())
         );
     }
 

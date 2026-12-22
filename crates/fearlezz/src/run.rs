@@ -310,17 +310,14 @@ fn count_tests(
     run: &crate::read::Run<'_>,
     errors: &mut Vec<String>,
 ) -> (Option<u64>, Vec<crate::counts::Case>) {
-    let mut cases = Vec::new();
-    let tests = check.tests.as_ref().map(|reader| match reader.count(run) {
-        Ok((n, found)) => {
-            cases = found;
-            n
-        }
-        Err(why) => {
+    let (tests, mut cases) = match check.tests.as_ref().map(|reader| reader.count(run)) {
+        Some((Ok(n), cases)) => (Some(n), cases),
+        Some((Err(why), cases)) => {
             errors.push(why);
-            0
+            (Some(0), cases)
         }
-    });
+        None => (None, Vec::new()),
+    };
     for case in cases.iter_mut().filter(|c| c.flaky) {
         case.failed = !check.flaky_tests.is_match(&case.name);
     }

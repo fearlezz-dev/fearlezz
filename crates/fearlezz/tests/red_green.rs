@@ -692,7 +692,8 @@ fn a_rebase_onto_a_new_base_needs_red_before_green_again() {
 }
 
 /// What `cargo test` prints, run by the rust piece's own reader: the test of `tests/new.rs`
-/// passes when `src/value` is 2, and stops the build when it calls what `src/new_api` holds.
+/// passes when `src/value` is 2, stops the build when it calls what `src/new_api` holds, ends its
+/// process when it crashes, and shares its name with an old test when it says so.
 const CARGO: &str = r#"
 use = ["rust"]
 
@@ -709,10 +710,13 @@ off = true
 run = """
 if grep -q new_api tests/new.rs && ! test -e src/new_api; then echo 'error[E0425]: cannot find'; exit 101; fi
 echo 'test old ... ok'
+if grep -q shared tests/new.rs; then echo 'test is_two ... ok'; fi
 echo 'test tests::panics - should panic ... ok'
 if ! test -e tests/new.rs; then echo 'test result: ok. 2 passed; 0 failed'; exit 0; fi
-if test "$(cat src/value)" = 2; then echo 'test new::is_two ... ok'; echo 'test result: ok. 3 passed; 0 failed'; exit 0; fi
-printf 'test new::is_two ... FAILED\\n\\n---- new::is_two stdout ----\\nleft: 1\\n\\ntest result: FAILED. 2 passed; 1 failed\\n'
+if test "$(cat src/value)" = 2; then echo 'test is_two ... ok'; echo 'test result: ok. 3 passed; 0 failed'; exit 0; fi
+if grep -q crash tests/new.rs; then echo 'error: test failed, to rerun pass --test new'; exit 101; fi
+if grep -q hang tests/new.rs; then exec sleep 60; fi
+printf 'test is_two ... FAILED\\n\\n---- is_two stdout ----\\nleft: 1\\n\\ntest result: FAILED. 2 passed; 1 failed\\n'
 exit 101
 """
 "#;
@@ -738,7 +742,7 @@ fn a_cargo_check_names_the_tests_that_fail_only_without_the_change() {
     let (out, text) = ci(&repo);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(
-        text.contains("Failed on the base, passed here: `new::is_two`."),
+        text.contains("Failed on the base, passed here: `is_two`."),
         "{text}"
     );
 }
@@ -757,6 +761,53 @@ fn a_cargo_test_that_does_not_build_on_the_base_commit_says_so() {
         "{}",
         out.stdout
     );
+}
+
+/// What red before green says of the check of `config` when `tests/new.rs` holds `test`.
+fn cargo_red(config: &str, test: &str) -> String {
+    let repo = Repo::new(config, &[(".gitignore", ".runs/\n"), ("src/value", "1\n")]);
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("change");
+    repo.write("src/value", "2\n");
+    repo.write("src/new_api", "here\n");
+    repo.write("tests/new.rs", test);
+    repo.commit("fix: the value is two");
+    let (out, text) = ci(&repo);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    text.lines()
+        .find(|l| l.contains("Red before green: "))
+        .unwrap_or_else(|| panic!("{text}"))
+        .to_string()
+}
+
+#[test]
+fn a_cargo_test_that_crashes_or_hangs_on_the_base_commit_still_built_there() {
+    for (test, extra) in [("crash\n", ""), ("hang\n", "timeout = \"2s\"\n")] {
+        let red = cargo_red(&format!("{CARGO}{extra}"), test);
+        assert!(red.contains("fails on the base commit"), "{test}: {red}");
+        assert!(!red.contains("build"), "{test}: {red}");
+    }
+}
+
+#[test]
+fn a_cargo_test_that_shares_its_name_with_one_that_passes_is_not_named() {
+    let red = cargo_red(CARGO, "shared\n");
+    assert!(red.contains("fails on the base commit"), "{red}");
+    assert!(!red.contains("is_two"), "{red}");
+}
+
+#[test]
+fn a_passed_pattern_alone_never_says_a_test_did_not_build() {
+    // Without the rust piece, whose `failed` pattern a project's own table would keep.
+    let run = &CARGO[CARGO.find("[check.tests]").unwrap()..];
+    let config = format!(
+        "{run}stage = \"working\"\ntest_files = [\"tests/**\"]\n\
+         tests = {{ count = '(\\d+) passed; (\\d+) failed', passed = '(?m)^test (.+?) \\.\\.\\. ok$' }}\n"
+    );
+    // One that prints no test at all there, so only the missing pattern decides.
+    let config = config.replace("echo 'error[E0425]: cannot find'", "echo 'it failed'");
+    let red = cargo_red(&config, "calls new_api\n");
+    assert!(red.contains("fails on the base commit"), "{red}");
 }
 
 // The language pieces

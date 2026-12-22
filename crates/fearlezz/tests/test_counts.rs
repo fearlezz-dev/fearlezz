@@ -253,7 +253,7 @@ tests = { count = '(\d+) passed; (\d+) failed', passed = '(?m)^test (.+?) \.\.\.
         .iter()
         .find(|c| c["id"] == "tests")
         .unwrap();
-    // Two tests of one name stay two: a part linked to that name needs both.
+    // Two tests of one name stay two, since each is a test of its own.
     let names: Vec<&str> = check["cases"]
         .as_array()
         .unwrap()
