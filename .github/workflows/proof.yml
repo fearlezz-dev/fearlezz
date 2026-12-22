@@ -39,18 +39,22 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The Linux leg's Cargo build, which holds this one.
-      - uses: ./.github/actions/devenv
+      # The plan and the gate only read git, the config and the legs' bundles, so they need
+      # Fearlezz but no devenv shell: the runner's own Rust builds it in a cache of its own.
+      - uses: actions/cache@v4
         with:
-          # Only main fills the shared Nix cache: a branch's devenv.nix runs before the push.
-          op-service-account-token: ${{ github.event_name == 'push' && secrets.OP_SERVICE_ACCOUNT_TOKEN || '' }}
-          rust: restore
-          rust-key: leg-linux
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-plan-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-plan-
       - name: Build Fearlezz from this commit
         run: |
-          devenv shell -- cargo build --quiet
+          cargo build --quiet --package fearlezz
           echo "$PWD/target/debug" >> "$GITHUB_PATH"
-      # The gate runs the same build, without a toolchain of its own.
+      # The gate runs the same build, on the same runner image.
       - uses: actions/upload-artifact@v4
         with:
           name: fearlezz-bin
@@ -103,9 +107,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The plan's build is linked against the devenv's glibc in the Nix store; entering the
-      # shell once (from the cache, with no build) puts it there.
-      - uses: ./.github/actions/devenv
       - uses: actions/download-artifact@v4
         with:
           name: fearlezz-bin
