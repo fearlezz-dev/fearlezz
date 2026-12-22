@@ -114,13 +114,12 @@ for (const [name, world] of Object.entries(HOME_STATES)) {
 // still is, is the page loaded dark. Drawn again only in the parts that changed, as Chromium does
 // by default, a tile mixed the light drawing into the shading of the dark strokes, in a way that
 // differed from run to run, so the look found pictures changed that no change touched. Each overview
-// is drawn three times over, since drawn in part it often still came out the same.
-test("a page drawn again in another theme is the page drawn in it at once", async ({ context }) => {
-  // Every overview three times takes ten seconds on an idle machine, so three times a still's budget.
-  test.setTimeout(90_000);
-  const differ: string[] = [];
-  for (let round = 0; round < 3; round++) {
-    for (const [name, world] of Object.entries(NEEDS_STATES)) {
+// is drawn three times over, since drawn in part it often still came out the same, and each in a test
+// of its own, so a new state never eats into the time the others have.
+for (const [name, world] of Object.entries(NEEDS_STATES)) {
+  test(`needs page: ${name}, drawn again in another theme, is the page drawn in it at once`, async ({ context }) => {
+    const differ: number[] = [];
+    for (let round = 1; round <= 3; round++) {
       const page = await context.newPage();
       // Two frames on, then as a still is taken (playwright.config.ts).
       const shot = async () => {
@@ -133,12 +132,12 @@ test("a page drawn again in another theme is the page drawn in it at once", asyn
       const switched = await shot();
       await page.reload();
       await settled(page, !!world.files, connecting(world));
-      if (!switched.equals(await shot())) differ.push(name);
+      if (!switched.equals(await shot())) differ.push(round);
       await page.close();
     }
-  }
-  expect(differ).toEqual([]);
-});
+    expect(differ, "the rounds whose switched page differs from the one loaded dark").toEqual([]);
+  });
+}
 
 // A work is in a repository: the band marks Repositories as where the page is, and on a phone
 // the Repos tab does.
