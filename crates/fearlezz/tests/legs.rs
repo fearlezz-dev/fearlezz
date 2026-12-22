@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{Repo, runs};
+use common::{Repo, executable, runs};
 use serde_json::Value;
 
 /// An OS that is never this machine's, so a platform on it is never local.
@@ -674,8 +674,8 @@ fn step_taken(repo: &Repo, name: &str, asked: &str, runs: &str, env: &[(&str, &s
     std::fs::write(repo.path(".runs/list"), runs).unwrap();
     let taken = repo.path(".runs/taken");
     std::fs::write(&taken, "").unwrap();
-    std::fs::write(
-        bin.join("gh"),
+    executable(
+        &bin.join("gh"),
         r#"#!/bin/sh
 case "$1 $2" in
   "run list" | "api "*)
@@ -686,13 +686,7 @@ case "$1 $2" in
     printf %s "$3 in ${into#"$RUNNER_TEMP/"}" > "$TAKEN" ;;
 esac
 "#,
-    )
-    .unwrap();
-    let made = std::process::Command::new("chmod")
-        .args(["+x", bin.join("gh").to_str().unwrap()])
-        .status()
-        .unwrap();
-    assert!(made.success());
+    );
     let path = format!(
         "{}:{}",
         bin.display(),

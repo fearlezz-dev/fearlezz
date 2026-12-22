@@ -7,8 +7,8 @@
 
 mod common;
 
-use common::Repo;
 use common::registry::FakeRegistry;
+use common::{Repo, executable};
 use sha2::Digest as _;
 
 const CARGO: &str = "[package]\nname = \"widget\"\nversion = \"1.2.0\"\nedition = \"2024\"\n";
@@ -689,7 +689,7 @@ fn hidden_release(
     std::fs::create_dir_all(public.parent().unwrap()).unwrap();
     let gh = bin.join("gh");
     // Its commands get a clean environment, so everything it needs is written into it.
-    std::fs::write(
+    executable(
         &gh,
         format!(
             r#"#!/usr/bin/env bash
@@ -714,9 +714,7 @@ echo "$1 $2" >> '{calls}'
             ready = ready.display(),
             public = public.display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     calls
 }
 
@@ -1504,7 +1502,7 @@ impl TapWorld {
         // GitHub over ssh: notes how it was called, then serves the tap from its folder.
         let ssh = dir.path().join("bin/ssh");
         std::fs::create_dir_all(ssh.parent().unwrap()).unwrap();
-        std::fs::write(
+        executable(
             &ssh,
             r#"#!/usr/bin/env bash
 while [ $# -gt 1 ]; do
@@ -1518,10 +1516,7 @@ done
 { echo "to $host"; stat -c "key mode %a" "$key" 2>/dev/null || stat -f "key mode %Lp" "$key"; cat "$key" "$hosts"; } > "$SSH_SEEN"
 cd "$TAPS" && exec sh -c "$1"
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        );
         let api = FakeRegistry::start();
         api.put("meta", r#"{"ssh_keys": ["ssh-ed25519 AAAAhost"]}"#);
         TapWorld {

@@ -7,10 +7,8 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt as _;
-
 use common::host::{FakeHost, HOST_TOKEN};
-use common::{Output, Repo};
+use common::{Output, Repo, executable};
 use serde_json::{Value, json};
 
 const HEAD: &str = "abc1234def";
@@ -76,9 +74,8 @@ cat "$d/$n.json"
             dir = repo.path(".git/rounds").display(),
             last = rounds.len(),
         );
-        repo.write(".git/fake-bin/gh", &script);
         let gh = repo.path(".git/fake-bin/gh");
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable(&gh, &script);
         let path = format!(
             "{}:{}",
             gh.parent().unwrap().display(),

@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, executable};
 
 /// The checks Fearlezz knows, as its error for an unknown check lists them.
 fn checks(repo: &Repo) -> String {
@@ -813,7 +813,6 @@ fn flutter_film_runs_its_entry_file_as_a_plain_command() {
 
 #[test]
 fn the_flutter_look_tests_of_an_app_in_a_folder_run_there_beside_their_helpers() {
-    use std::os::unix::fs::PermissionsExt as _;
     let repo = Repo::new(
         "use = [\"flutter-look\"]\n[check.flutter-look]\ndir = \"app\"\n",
         &[("app/pubspec.yaml", "name: app\n")],
@@ -824,13 +823,11 @@ fn the_flutter_look_tests_of_an_app_in_a_folder_run_there_beside_their_helpers()
     // A flutter that passes only in the app's folder, with the helpers its tests import.
     let bin = tempfile::tempdir().unwrap();
     let flutter = bin.path().join("flutter");
-    std::fs::write(
+    executable(
         &flutter,
         "#!/bin/sh\ntest -f pubspec.yaml && test -f look_test/fearlezz_look.dart || exit 1\n\
          echo '+1: All tests passed!'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&flutter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = format!(
         "{}:{}",
         bin.path().display(),
@@ -941,16 +938,13 @@ fn the_go_race_piece_runs_the_tests_once_at_the_merge_stage() {
 /// A folder of stand ins for tools devenv does not give, each printing `output` to stdout and
 /// exiting with `code`, and PATH with that folder first.
 fn stand_ins(tools: &[(&str, &str, i32)]) -> (tempfile::TempDir, String) {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     for (tool, output, code) in tools {
         let path = dir.path().join(tool);
-        std::fs::write(
+        executable(
             &path,
             format!("#!/bin/sh\ncat <<'OUT'\n{output}\nOUT\nexit {code}\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
     }
     let path = format!(
         "{}:{}",
@@ -1042,12 +1036,10 @@ fn the_oxlint_piece_writes_every_rule_and_gates_a_finding_on_a_changed_line() {
 
 /// A folder with executable `scripts` (name, body), and PATH with that folder first.
 fn scripts(scripts: &[(&str, &str)]) -> (tempfile::TempDir, String) {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     for (name, body) in scripts {
         let path = dir.path().join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable(&path, format!("#!/bin/sh\n{body}\n"));
     }
     let path = format!(
         "{}:{}",

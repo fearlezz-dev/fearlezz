@@ -7,7 +7,7 @@
 mod common;
 
 use common::github::FakeGitHub;
-use common::{Repo, runs};
+use common::{Repo, executable, runs};
 
 /// `tests` fails while `src/broken` exists. Each check appends a line to `.runs/<name>`.
 const CHECKS: &str = r#"
@@ -1486,12 +1486,10 @@ fn checks_that_record_pictures_get_ffmpeg_on_the_runner() {
 
 /// A folder holding ffmpeg and ffprobe that do nothing.
 fn fake_ffmpeg(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::create_dir_all(dir).unwrap();
     for name in ["ffmpeg", "ffprobe"] {
         let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable(&path, "#!/bin/sh\nexit 0\n");
     }
 }
 

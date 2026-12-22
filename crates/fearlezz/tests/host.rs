@@ -9,8 +9,8 @@
 
 mod common;
 
-use common::Repo;
 use common::host::{FakeHost, OIDC};
+use common::{Repo, executable};
 use serde_json::{Value, json};
 
 /// Two checks, each calling the fake host when its command runs, so the calls show when.
@@ -1126,22 +1126,19 @@ fn a_webp_copy_is_made_with_the_ffmpeg_of_the_project_shell() {
     let calls = tools.path().join("calls");
     let path = std::env::var_os("PATH").unwrap();
     for name in ["ffmpeg", "ffprobe"] {
-        use std::os::unix::fs::PermissionsExt as _;
         let real = std::env::split_paths(&path)
             .map(|dir| dir.join(name))
             .find(|p| p.is_file())
             .unwrap_or_else(|| panic!("{name} is needed for this test"));
         let wrapper = tools.path().join(name);
-        std::fs::write(
+        executable(
             &wrapper,
             format!(
                 "#!/bin/sh\necho \"{name} $*\" >> '{}'\nexec '{}' \"$@\"\n",
                 calls.display(),
                 real.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
     }
     let host = FakeHost::start();
     let repo = filmed(&host, 0, 2, None);

@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Repo, runs};
+use common::{Repo, executable, runs};
 
 /// `tests` passes unless `src/broken` exists; `lint` checks a value in `src/`.
 /// Each check appends a line to `.runs/<name>` so tests can see real runs. `.runs/` is ignored.
@@ -1127,10 +1127,10 @@ fn missing_tool() -> Repo {
 
 /// Puts an executable `lintr` that passes into `folder`.
 fn install_tool(repo: &Repo, folder: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let path = repo.path(&format!("{folder}/lintr"));
-    repo.write(&format!("{folder}/lintr"), "#!/bin/sh\nexit 0\n");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable(
+        &repo.path(&format!("{folder}/lintr")),
+        "#!/bin/sh\nexit 0\n",
+    );
 }
 
 #[test]
