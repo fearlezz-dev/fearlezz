@@ -1,6 +1,7 @@
 name: release
 
-# Merging the release pull request tags and publishes the release. A tag made with the
+# Merging the release pull request tags and publishes the release; one that holds a fix merges
+# itself once green. A tag made with the
 # workflow token starts no other workflow, so the binaries are built and uploaded here.
 on:
   push:
@@ -26,14 +27,42 @@ jobs:
       release_created: ${{ steps.release.outputs['crates/fearlezz--release_created'] }}
       tag_name: ${{ steps.release.outputs['crates/fearlezz--tag_name'] }}
     steps:
+      # The repository's own release app, once it is set up (AGENTS.md). What it does starts
+      # workflows as a person's work does: the proof of the release pull request, and this
+      # workflow once GitHub merges it. Without it, a person merges.
+      - id: app
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Held while its words and version trail this push; also when the next step fails.
+      - name: Hold the release pull request
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: .github/scripts/release-auto-merge.sh off
       - id: release
         uses: googleapis/release-please-action@v5.0.0
         with:
+          token: ${{ steps.app.outputs.token || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      - name: Merge a release that holds a fix once it is green
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: .github/scripts/release-auto-merge.sh on
       # A pull request opened with the workflow token starts no workflow, so main's required
       # proof check would never run on it. A dispatched run is allowed and reports on its head.
       - name: Prove the release pull request
+        if: vars.RELEASE_APP_CLIENT_ID == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -192,6 +221,7 @@ jobs:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
+      ASSIGNEE: ${{ vars.RELEASE_ASSIGNEE }}
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v5

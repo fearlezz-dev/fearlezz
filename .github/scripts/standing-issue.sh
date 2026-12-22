@@ -3,7 +3,7 @@
 # it, a later one comments on it, and it closes when the thing works again.
 #
 # TITLE names the issue, OUTCOME is `failed` or `works`, SAYS is what to tell (with a link to the
-# run). Needs GH_TOKEN with issues: write.
+# run). ASSIGNEE is who to tell of a run a bot started. Needs GH_TOKEN with issues: write.
 set -euo pipefail
 
 # Listed, not searched: the search index lags, which could open a second issue.
@@ -18,8 +18,10 @@ case "$OUTCOME" in
       gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$SAYS"
     else
       # GitHub tells an assignee, also one who does not watch the repository; a bot cannot be one.
+      who=$GITHUB_ACTOR
+      [[ $who != *"[bot]" ]] || who=${ASSIGNEE:-}
       assign=()
-      [[ $GITHUB_ACTOR == *"[bot]" ]] || assign=(--assignee "$GITHUB_ACTOR")
+      [ -z "$who" ] || assign=(--assignee "$who")
       gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$SAYS" ${assign[@]+"${assign[@]}"}
     fi
     ;;

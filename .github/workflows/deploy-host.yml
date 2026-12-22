@@ -70,6 +70,7 @@ jobs:
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
+          ASSIGNEE: ${{ vars.RELEASE_ASSIGNEE }}
           TITLE: Proof host deploy failed
           OUTCOME: ${{ needs.deploy.result == 'success' && 'works' || 'failed' }}
           SHA: ${{ github.event.workflow_run.head_sha }}
