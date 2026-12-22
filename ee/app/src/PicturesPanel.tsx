@@ -214,13 +214,15 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   // The pictures of the change a yes on the one shown answers for: less than all of them where
   // more changed on another than on this one, or where one has a note that is not on this one,
   // since a yes resolves the notes of its picture.
-  const answered = createMemo(() => {
+  const answered = createMemo<Shown[] | undefined>((were) => {
     const p = current();
     const c = change();
     if (!p || !c) return undefined;
     const notesOf = (m: Shown) => notesOn(props.state, m.check, m.picture.name, props.run).map((n) => n.note.id);
     const seen = new Set(notesOf(p));
-    return answeredBy(p, c.members).filter((m) => m.key === p.key || notesOf(m).every((id) => seen.has(id)));
+    const now = answeredBy(p, c.members).filter((m) => m.key === p.key || notesOf(m).every((id) => seen.has(id)));
+    // The same pictures stay the same list, so an event that changes none of them draws nothing.
+    return were?.length === now.length && now.every((m, i) => m === were[i]) ? were : now;
   });
   // A phone: the index is a sheet pulled up from the bottom, one plate shows revision B or,
   // flipped by a tap, A, and a hold shows the redline until the pointer lifts.
@@ -685,6 +687,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     if (!list.every((q) => standingOf(props.state, props.run, q) === "looks_right")) return undefined;
     return { n: list.length, by: verdictOf(props.state, props.run, p)?.by };
   });
+  // Those a note on the picture shown is on too, also one with a note of its own.
+  const alike = createMemo(() => {
+    const p = current();
+    const c = change();
+    return p && c ? alikeOf(p, c.members).filter((m) => m.key !== p.key) : [];
+  });
   const changeWaits = (c: Change) => c.members.filter(waits).length;
   const position = () => (pass() === "changes" ? changes().findIndex((c) => c === change()) + 1 : order().findIndex((o) => o.key === currentKey()) + 1);
   const of = () => (pass() === "changes" ? changes().length : order().length);
@@ -946,6 +954,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                   return look && look.key !== dotKey() ? () => pickDot(look.key) : undefined;
                 })()}
                 change={answered()}
+                alike={alike()}
                 onSplit={change() ? split : undefined}
                 variants={screenOf()?.variants ?? []}
                 viewports={screenOf()?.viewports ?? []}
@@ -1294,6 +1303,8 @@ function ReviewBar(props: {
   onFocus: (key: string) => void;
   /** The pictures of the change shown, in the first pass, that looks right answers for. */
   change: Shown[] | undefined;
+  /** The other pictures of the change on which exactly the same changed: a note is on them too. */
+  alike: Shown[];
   /** Splits the picture shown off its change. */
   onSplit: (() => void) | undefined;
 }) {
@@ -1386,7 +1397,7 @@ function ReviewBar(props: {
         words: text,
         ...(link ? { link } : {}),
         // On a change, the one note is on each picture on which exactly the same changed.
-        ...(props.change ? { also: alikeOf(props.shown, props.change).filter((q) => q.key !== props.shown.key).map((q) => q.picture.name) } : {}),
+        ...(props.change ? { also: props.alike.map((q) => q.picture.name) } : {}),
       },
       by(),
     );
@@ -1517,7 +1528,7 @@ function ReviewBar(props: {
         </Switch>
         <Show when={props.canNote && !props.draft}>
           <Button kind="outline" keyHint="N" data-whole title={noteHint()} onClick={whole}>
-            Note<Show when={alikeOf(props.shown, props.change ?? []).length > 1}><span class="rv-long"> the change</span></Show>
+            Note<Show when={props.alike.length}><span class="rv-long"> the change</span></Show>
           </Button>
         </Show>
         <Show when={props.onSplit}>

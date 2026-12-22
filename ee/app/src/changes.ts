@@ -6,7 +6,7 @@
 
 import { type Shown, isFilm, screensOf } from "./pictures";
 import type { Box } from "./pictures";
-import type { Run } from "./proof";
+import type { Run, Spot } from "./proof";
 import { toLookAt } from "./review";
 
 /** Pictures a person judges at once. */
@@ -29,15 +29,24 @@ type Laid = { spots: { change: string; x: number; y: number }[]; at: Map<string,
 /** A place as one number, for the sets of places. */
 const place = (x: number, y: number) => x * 1_000_000 + y;
 
+/** What was read of a comparison's spots, which never change: a step through a large change asks
+ * for those of all its pictures. */
+const read = new WeakMap<Spot[], Laid | undefined>();
+
 /** All that changed on a changed still. None for a picture that joins no change: a film, a still
  * that is not changed or whose marks changed, a flaky one, and one from a CLI that did not say
  * it, whose colour keys alone could hide a change. */
 function laid(p: Shown): Laid | undefined {
   const c = p.picture.comparison;
   if (!c || !c.still || c.verdict !== "changed" || isFilm(p.picture) || !toLookAt(p) || !c.spots?.length) return undefined;
+  if (!read.has(c.spots)) read.set(c.spots, readSpots(c.spots));
+  return read.get(c.spots);
+}
+
+function readSpots(all: Spot[]): Laid | undefined {
   const spots: Laid["spots"] = [];
   const at: Laid["at"] = new Map();
-  for (const { change, boxes } of c.spots) {
+  for (const { change, boxes } of all) {
     const [first] = boxes;
     if (!first) return undefined;
     const [x, y] = first;

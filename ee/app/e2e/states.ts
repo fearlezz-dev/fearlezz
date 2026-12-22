@@ -346,20 +346,21 @@ export const STUCK_SETTLED: Live = live(
   }),
 );
 
-/** One change that 60 pictures show, as a colour that moved on every screen, and nothing else. */
-export const ONE_CHANGE: World = (() => {
-  const items = Array.from({ length: 60 }, (_, n) => keyedStill(`screen-${String(n + 1).padStart(2, "0")}/desktop/light.png`, "profile/light", LIGHT));
+/** One change that `count` pictures show, as a colour that moved on every screen, and nothing
+ * else: `spots` changed on each. */
+export function oneChange(count: number, spots: string[] = LIGHT): World {
+  const items = Array.from({ length: count }, (_, n) => keyedStill(`screen-${String(n + 1).padStart(2, "0")}/desktop/light.png`, "profile/light", spots));
   const keys = Object.fromEntries(items.map((p, i) => [p.name, `one-key-${i}`]));
   return {
     viewer: WRITER,
     files: FILES,
     live: live(
       snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look: { ...LOOK, items }, keys } : c)))], {
-        review: review("waits", "60 pictures wait for your look at 8f3c2a1", { pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" })) }),
+        review: review("waits", `${count} pictures wait for your look at 8f3c2a1`, { pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" })) }),
       }),
     ),
   };
-})();
+}
 
 /** The work page's states, by name: the still's screen is `work/<name>`. */
 /** The look whose changes are keyed, with `right` already said to look right. */

@@ -531,7 +531,22 @@ fn a_choice_that_moved_elsewhere_is_never_answered_for() {
             }
         })
     };
-    let rows: [&dyn Fn(Option<usize>) -> Frames; 3] = [&radio, &dots, &swatches];
+    // Tabs, each with a label of its own, so no end looks like the other.
+    let tabs = |chosen: Option<usize>| {
+        still(500, 100, white, move |px, w| {
+            for i in 0..4 {
+                let (x, on) = (20 + i * 110, chosen == Some(i));
+                let (paper, ink) = if on {
+                    (blue, white)
+                } else {
+                    (grey, [20, 20, 20])
+                };
+                fill(px, w, (x, x + 70), (40, 64), paper);
+                fill(px, w, (x + 8, x + 20 + i * 12), (48, 56), ink);
+            }
+        })
+    };
+    let rows: [&dyn Fn(Option<usize>) -> Frames; 4] = [&radio, &dots, &swatches, &tabs];
     for (n, row) in rows.iter().enumerate() {
         let from = row(Some(0));
         let second = row(Some(1));
@@ -543,6 +558,23 @@ fn a_choice_that_moved_elsewhere_is_never_answered_for() {
             );
         }
     }
+}
+
+/// What one place showed may show in two others now: all three are one change, so none of them
+/// is answered for alone.
+#[test]
+fn what_shows_in_two_places_now_is_one_change() {
+    let squares = |colours: [[u8; 3]; 3]| {
+        still(400, 100, [255, 255, 255], move |px, w| {
+            for (i, c) in colours.into_iter().enumerate() {
+                fill(px, w, (40 + i * 60, 50 + i * 60), (40, 50), c);
+            }
+        })
+    };
+    let (blue, red, grey, dark) = ([0, 90, 230], [230, 0, 0], [150, 150, 150], [20, 20, 20]);
+    let c = compared(&squares([blue, grey, dark]), &squares([red, blue, blue]));
+    assert_eq!(c.spots.len(), 1, "{:?}", c.spots);
+    assert_eq!(c.spots[0].boxes.len(), 3, "{:?}", c.spots);
 }
 
 /// Two changes that lie otherwise to each other than on the still looked at are not what was

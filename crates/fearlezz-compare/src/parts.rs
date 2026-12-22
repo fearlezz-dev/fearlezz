@@ -51,38 +51,41 @@ const TINT_SHARE: usize = 3;
 /// smoothing), said by its exact pixels, wherever it is on the page.
 ///
 /// Boxes that may be the ends of one move are one spot together, said by how they lie to each
-/// other too, so who saw a thing move has not seen it go: all those in which something only came
-/// or went, on plain ground, and those where what one showed before is what another shows now,
-/// as when the choice in a row of equal options moves on.
+/// other too, so that who saw a thing move is not taken to have seen it go:
+/// - all those in which something only came or went, on plain ground;
+/// - those that show now what another showed before, pixel for pixel, as when the choice in a
+///   row of equal options moves on;
+/// - those that swap their main colours, as when the choice among tabs with labels of their own
+///   does.
+///
+/// Ends that are none of these (a thing that changed its look on the way) stay apart.
 pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
     let boxes = unequal(before, after);
-    // Each box's spot, as the index of the first box in it.
-    let mut spot_of: Vec<usize> = (0..boxes.len()).collect();
-    let mut join = |a: usize, b: usize| {
-        let (one, other) = (spot_of[a].min(spot_of[b]), spot_of[a].max(spot_of[b]));
-        if one != other {
-            for of in spot_of.iter_mut().filter(|of| **of == other) {
-                *of = one;
-            }
-        }
-    };
-    let mut ends = (0..boxes.len()).filter(|i| came_or_went(before, after, boxes[*i]));
-    if let Some(first) = ends.next() {
-        ends.for_each(|i| join(first, i));
-    }
-    let shown: HashMap<String, usize> = boxes
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (said(&[after], &[*b]), i))
-        .collect();
+    let mut joined = Joined::new(boxes.len());
+    let ends = (0..boxes.len()).filter(|i| came_or_went(before, after, boxes[*i]));
+    joined.join(&ends.collect::<Vec<_>>());
+    // What was in a box and what is in it now, by each word for it: the boxes in which it was,
+    // and those in which it is.
+    let mut seen: HashMap<String, [Vec<usize>; 2]> = HashMap::new();
+    // Two colours in either order: the boxes that turn the lower into the higher, and back.
+    let mut colours: HashMap<[[u8; 3]; 2], [Vec<usize>; 2]> = HashMap::new();
     for (i, b) in boxes.iter().enumerate() {
-        if let Some(now) = shown.get(&said(&[before], &[*b])) {
-            join(i, *now);
+        for (side, img) in [before, after].into_iter().enumerate() {
+            seen.entry(said(&[img], &[*b])).or_default()[side].push(i);
+        }
+        if let Some((was, now)) = main_colours(before, after, *b) {
+            let pair = [was.min(now), was.max(now)];
+            colours.entry(pair).or_default()[usize::from(was > now)].push(i);
+        }
+    }
+    for [one, other] in seen.into_values().chain(colours.into_values()) {
+        if !one.is_empty() && !other.is_empty() {
+            joined.join(&[one, other].concat());
         }
     }
     let mut spots: BTreeMap<usize, Vec<Box4>> = BTreeMap::new();
-    for (of, b) in spot_of.into_iter().zip(boxes) {
-        spots.entry(of).or_default().push(b);
+    for (i, b) in boxes.into_iter().enumerate() {
+        spots.entry(joined.first(i)).or_default().push(b);
     }
     spots
         .into_values()
@@ -91,6 +94,52 @@ pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
             boxes,
         })
         .collect()
+}
+
+/// Which of a number of things belong together: each points to one before it, or to itself when
+/// it is the first of its own.
+struct Joined(Vec<usize>);
+
+impl Joined {
+    fn new(n: usize) -> Joined {
+        Joined((0..n).collect())
+    }
+
+    /// The first of those `i` belongs with.
+    fn first(&mut self, mut i: usize) -> usize {
+        while self.0[i] != i {
+            self.0[i] = self.0[self.0[i]];
+            i = self.0[i];
+        }
+        i
+    }
+
+    fn join(&mut self, all: &[usize]) {
+        let Some((one, others)) = all.split_first() else {
+            return;
+        };
+        for other in others {
+            let (a, b) = (self.first(*one), self.first(*other));
+            self.0[a.max(b)] = a.min(b);
+        }
+    }
+}
+
+/// The most common before and after colour of the pixels that are not equal in the box `b`, the
+/// lowest of those as common.
+fn main_colours(before: &Image, after: &Image, b: Box4) -> Option<([u8; 3], [u8; 3])> {
+    let mut counts: HashMap<_, usize> = HashMap::new();
+    let on = |img: &Image, i: usize| [img.px[i], img.px[i + 1], img.px[i + 2]];
+    for i in pixels(before.w, b) {
+        let pair = (on(before, i), on(after, i));
+        if pair.0 != pair.1 {
+            *counts.entry(pair).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .max_by(|x, y| x.1.cmp(&y.1).then(y.0.cmp(&x.0)))
+        .map(|(pair, _)| pair)
 }
 
 /// The indexes of the first sample of each pixel in the box `b` of a still `w` wide.
