@@ -121,6 +121,11 @@ jobs:
     needs: [release-please, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    # One at a time, so of two releases that waited for a machine the older never has the last
+    # word on which is the newest.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
@@ -236,7 +241,7 @@ jobs:
           TITLE: Release pull request failed
           OUTCOME: ${{ needs.release-please.result == 'success' && 'works' || 'failed' }}
         run: |
-          SAYS="release-please on $GITHUB_SHA, $RUN. After a failure, look whether a release is still a draft; if so, run this workflow by hand from main with its tag." \
+          SAYS="release-please on $GITHUB_SHA, $RUN. After a failure, look whether a release is still a draft; if so, run this workflow by hand from main with its tag, and give its merged pull request the label 'autorelease: tagged' in place of 'autorelease: pending', or the next push makes the release again." \
             .github/scripts/standing-issue.sh
       # Nothing is said of a push that released nothing, which has no tag.
       - name: The release

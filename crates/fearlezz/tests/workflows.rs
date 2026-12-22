@@ -326,6 +326,19 @@ fn a_release_starts_hidden_and_the_tag_and_the_tap_follow_once_it_is_public() {
     let (major, _) = step(&workflow, "publish", "refs/tags/$major");
     let (tap, _) = step(&workflow, "publish", "homebrew-tap.git");
     assert!(public < major && major < tap);
+
+    let publish = &workflow["jobs"]["publish"];
+    let runs = publish["if"].as_str().unwrap();
+    assert!(runs.contains("needs.build.result == 'success'"), "{runs}");
+    for at in [major, tap] {
+        assert_eq!(
+            publish["steps"][at]["if"],
+            "steps.public.outputs.newest == 'true'"
+        );
+    }
+    // Two at once would both think they are the newest, and the older could have the last word.
+    assert_eq!(publish["concurrency"]["group"], "publish");
+    assert_eq!(publish["concurrency"]["cancel-in-progress"], false);
 }
 
 /// The publish job checks out the workflow's own commit, which is not the release's when an
