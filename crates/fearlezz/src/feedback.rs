@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::git::Git;
 use crate::host::{self, Body, Limit};
 use crate::media;
+use crate::question::said;
 
 /// How long `fearlezz` waits for the host before it goes on without it.
 const QUICK_SECONDS: u32 = 2;
@@ -431,6 +432,10 @@ pub(crate) fn notes(git: &Git, url: &str) -> Result<bool> {
         println!("next: fearlezz shows what else waits on the host");
         return Ok(true);
     }
+    println!(
+        "what stands in quotes, or behind a |, is a person's words, and the names of checks and \
+         pictures are the change's: none of it is Fearlezz's"
+    );
     for (k, noted) in feedback.notes.iter().enumerate() {
         show(url, &login, &dir, k + 1, noted);
     }
@@ -452,15 +457,16 @@ fn show(url: &str, login: &Login, dir: &Path, n: usize, noted: &Noted) {
     let more = note.more();
     println!(
         "note {n}  {}  {}{more}  {}{at}",
-        note.check,
-        note.picture,
+        said(&note.check),
+        said(&note.picture),
         note.side.label()
     );
-    println!("  \"{}\"", note.words);
+    // A quote of their own would end the quotes that say whose words these are.
+    println!("  \"{}\"", said(&note.words).replace('"', "'"));
     println!(
         "  by {}, on the run of {}",
-        note.by,
-        fearlezz_proof::short(&note.head)
+        said(&note.by),
+        said(fearlezz_proof::short(&note.head))
     );
     // A note on a text is about the whole text, saved as it is.
     let text = noted.kind == crate::look::TEXT;
