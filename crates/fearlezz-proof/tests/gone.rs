@@ -152,6 +152,62 @@ fn the_one_that_is_gone_is_named_and_not_the_one_that_moved() {
     assert_eq!(gone.lost, ["b.rs - B::new (line 14)"]);
 }
 
+/// The lines moved by just as much as the two examples are apart, so one has the other's name.
+#[test]
+fn numbers_that_shift_onto_each_other_warn_of_nothing() {
+    for (before, now) in [
+        (
+            (vec!["adds (line 14)"], "adds (line 12)"),
+            (vec!["adds (line 16)"], "adds (line 14)"),
+        ),
+        (
+            (vec!["adds (line 12)"], "adds (line 14)"),
+            (vec!["adds (line 14)"], "adds (line 16)"),
+        ),
+        (
+            (vec!["t[0]", "t[2]"], "t[1]"),
+            (vec!["t[0]", "t[1]", "t[3]"], "t[2]"),
+        ),
+    ] {
+        let gone = gone((&before.0, &[before.1]), (&now.0, &[now.1])).unwrap_or_default();
+        assert_eq!((gone.lost.len(), gone.skipped.len()), (0, 0), "{gone:?}");
+    }
+}
+
+#[test]
+fn a_numbered_test_that_is_skipped_as_another_comes_is_skipped() {
+    let gone = gone((&["case 1"], &[]), (&["case 2"], &["case 1"])).unwrap();
+    assert_eq!(gone.skipped, ["case 1"]);
+    assert_eq!(gone.renamed, []);
+}
+
+#[test]
+fn a_test_that_moved_or_got_a_new_name_as_it_was_skipped_is_skipped() {
+    for to in ["cart::adds_an_item", "shop::adds_any_item"] {
+        let gone = gone((&["shop::adds_an_item", "k"], &[]), (&["k"], &[to])).unwrap();
+        assert_eq!(gone.skipped, ["shop::adds_an_item"], "{to}");
+        assert_eq!(gone.lost, [""; 0]);
+    }
+}
+
+#[test]
+fn an_address_in_a_name_is_a_number() {
+    let gone = gone((&["t::a[0xab1cd2ef]"], &[]), (&["t::a[0xfa9db8ce]"], &[]));
+    assert_eq!(renamed(gone).len(), 1);
+}
+
+/// What is the same is only the values both ran with.
+#[test]
+fn another_test_with_the_same_parameters_is_no_new_name() {
+    for (was, is) in [
+        ("net::test_connect[::1]", "net::test_ping[::1]"),
+        ("FooTest::[1] 5, 6", "BarTest::[1] 8, 9"),
+    ] {
+        let gone = gone((&[was], &[]), (&[is], &[])).unwrap();
+        assert_eq!(gone.lost, [was]);
+    }
+}
+
 /// Tens of thousands of cases of one test that moved must not hold up the run.
 #[test]
 fn a_very_large_suite_that_moved_is_paired_at_once() {

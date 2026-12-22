@@ -283,7 +283,7 @@ tests = { count = '...', failed = '...', passed = '(?m)^test (.+?) \.\.\. ok$' }
 tests = { count = '...', passed = '...', skipped = '(?m)^test (.+?) \.\.\. ignored' }  # and each skipped test's name, told apart from a lost one
 ```
 
-A test that passed on the base commit and no longer runs is told only when the reader names every test it counts: `passed` and `failed` together match exactly as many tests as `count`.
+A test that passed on the base commit and no longer runs is told only when the reader names every test it counts: `passed` and `failed` together match exactly as many tests as `count`. It is read from a pass of the base commit that is there already (the base branch's CI proof when the proof is split over CI jobs, an earlier result on this machine otherwise), so when nothing is said and there is no such pass, no one looked.
 
 Only reports written by the run count, so an old report never passes for a new run.
 

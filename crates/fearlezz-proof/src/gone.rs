@@ -66,57 +66,50 @@ impl Gone {
         if !before.all() || !now.all() {
             return None;
         }
-        let mut here = Names::of(now.cases.iter().map(|c| c.name.as_str()));
-        let mut skipped = Names::of(now.skipped.iter().map(String::as_str));
-        let mut gone = Gone::default();
-        let mut lost = Vec::new();
+        let mut families: BTreeMap<Shape, Family<'_>> = BTreeMap::new();
         for case in before.cases {
-            if here.take(&case.name) {
-                continue;
-            }
-            if skipped.take(&case.name) {
-                gone.skipped.push(case.name.clone());
-            } else {
-                lost.push(case.name.as_str());
-            }
+            let name = case.name.as_str();
+            families.entry(Shape::of(name)).or_default().ran.push(name);
         }
-        // A test the base commit skipped is not new, nor newly skipped, also when a number in
-        // its name changed, such as its line.
-        let mut before_skips = Vec::new();
         for name in before.skipped {
-            if !skipped.take(name) && !here.take(name) {
-                before_skips.push(name.as_str());
-            }
+            families
+                .entry(Shape::of(name))
+                .or_default()
+                .skipped
+                .push(name);
         }
-        let (new, skips) = (here.left(), skipped.left());
-        let (was_skipped, is) = (shapes(&before_skips), shapes(&new));
-        let (was, skips) = (shapes(&lost), shapes(&skips));
-        let mut old = Found::default();
-        old.same(was_skipped.iter(), skips.iter());
-        let mut pairs = Found::default();
-        pairs.same(was.iter(), is.iter());
-        let mut now_skipped = Found {
-            used: old.used,
-            ..Found::default()
-        };
-        // A test that still runs is not the skipped one beside it.
-        now_skipped.same(
-            was.iter()
-                .enumerate()
-                .map(|(i, s)| (pairs.of.contains_key(&i), s)),
-            skips.iter().map(|s| (false, s)),
-        );
-        pairs.alike(&lost, &new, (&was, &is), &now_skipped);
-        for (i, name) in lost.into_iter().enumerate() {
-            if now_skipped.of.contains_key(&i) {
-                gone.skipped.push(name.into());
-            } else if let Some(to) = pairs.of.get(&i).and_then(|j| new.get(*j)) {
-                gone.renamed.push(Renamed {
+        for case in now.cases {
+            let name = case.name.as_str();
+            families.entry(Shape::of(name)).or_default().runs.push(name);
+        }
+        for name in now.skipped {
+            families
+                .entry(Shape::of(name))
+                .or_default()
+                .skips
+                .push(name);
+        }
+        let mut gone = Gone::default();
+        let (mut lost, mut new, mut skips) = (Vec::new(), Vec::new(), Vec::new());
+        for (shape, family) in &families {
+            let left = family.settle(&mut gone);
+            lost.extend(left.lost.into_iter().map(|name| (name, shape)));
+            new.extend(left.new.into_iter().map(|name| (name, shape)));
+            skips.extend(left.skips.into_iter().map(|name| (name, shape)));
+        }
+        // A test that still runs goes before one that is skipped.
+        let running = new.len();
+        new.append(&mut skips);
+        let pairs = Found::of(&lost, &new);
+        for (i, (name, _)) in lost.into_iter().enumerate() {
+            let to = pairs.of.get(&i).and_then(|j| Some((*j, new.get(*j)?.0)));
+            match to {
+                Some((j, to)) if j < running => gone.renamed.push(Renamed {
                     from: name.into(),
-                    to: (*to).into(),
-                });
-            } else {
-                gone.lost.push(name.into());
+                    to: to.into(),
+                }),
+                Some(_) => gone.skipped.push(name.into()),
+                None => gone.lost.push(name.into()),
             }
         }
         (gone != Gone::default()).then_some(gone)
@@ -163,12 +156,71 @@ impl<'a> Names<'a> {
             _ => false,
         }
     }
+}
 
-    fn left(self) -> Vec<&'a str> {
-        self.0
-            .into_iter()
-            .flat_map(|(name, n)| std::iter::repeat_n(name, n))
-            .collect()
+/// The tests of both runs whose names are the same but for their numbers. A number may be a
+/// line or a place in a table, which an edit elsewhere shifts onto another test's, so how many
+/// there are says whether one is gone, and the exact names only say which to name.
+#[derive(Default)]
+struct Family<'a> {
+    ran: Vec<&'a str>,
+    skipped: Vec<&'a str>,
+    runs: Vec<&'a str>,
+    skips: Vec<&'a str>,
+}
+
+/// What one family leaves for the others: its tests that are gone, and those that are new.
+struct Left<'a> {
+    lost: Vec<&'a str>,
+    new: Vec<&'a str>,
+    skips: Vec<&'a str>,
+}
+
+/// The names of `these` that are not in `those`, one taken for each.
+fn beyond<'a>(these: &[&'a str], those: &[&'a str]) -> Vec<&'a str> {
+    let mut those = Names::of(those.iter().copied());
+    let these = these.iter().copied();
+    these.filter(|name| !those.take(name)).collect()
+}
+
+impl<'a> Family<'a> {
+    /// Notes in `gone` what this family alone explains.
+    fn settle(&self, gone: &mut Gone) -> Left<'a> {
+        let was = beyond(&self.ran, &self.runs);
+        let mut new = beyond(&self.runs, &self.ran);
+        let mut skips = beyond(&self.skips, &self.skipped);
+        let more = self.skips.len().saturating_sub(self.skipped.len());
+
+        // Those skipped under their own name are named first.
+        let mut open = Names::of(skips.iter().copied());
+        let (mut gone_first, mut others) = (Vec::new(), Vec::new());
+        for name in was {
+            if gone_first.len() < more && open.take(name) {
+                gone_first.push(name);
+            } else {
+                others.push(name);
+            }
+        }
+        skips = beyond(&skips, &gone_first);
+        let fewer = self.ran.len().saturating_sub(self.runs.len());
+        let skipped = more.min(fewer.max(gone_first.len()));
+        gone_first.append(&mut others);
+        let mut lost = gone_first.split_off(skipped);
+        gone.skipped
+            .extend(gone_first.into_iter().map(String::from));
+        skips.truncate(more - skipped);
+
+        let same = lost.len().min(new.len());
+        for (from, to) in lost.drain(..same).zip(new.drain(..same)) {
+            gone.renamed.push(Renamed {
+                from: from.into(),
+                to: to.into(),
+            });
+        }
+        // A test the base commit skipped is not new.
+        let woken = self.skipped.len().saturating_sub(self.skips.len());
+        new.drain(..woken.min(new.len()));
+        Left { lost, new, skips }
     }
 }
 
@@ -195,8 +247,9 @@ fn is_uuid(text: &[char]) -> bool {
 
 /// `word` with each number in it as `#`, and a hash as one.
 fn plain(word: &str) -> String {
+    let hex = |text: &str| text.chars().all(|c| c.is_ascii_hexdigit());
     let digits = word.contains(|c: char| c.is_ascii_digit());
-    if digits && word.len() >= 6 && word.chars().all(|c| c.is_ascii_hexdigit()) {
+    if digits && word.len() >= 6 && hex(word.strip_prefix("0x").unwrap_or(word)) {
         return "#".into();
     }
     let mut out = String::new();
@@ -208,6 +261,27 @@ fn plain(word: &str) -> String {
         }
     }
     out
+}
+
+/// A name's class and the test's own part, which starts after the last `::` that is not in the
+/// brackets of its parameters, such as the address in `connects[::1]`.
+fn split(name: &str) -> (&str, &str) {
+    let mut depth = 0_usize;
+    let mut parts = ("", name);
+    for (i, c) in name.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => {
+                let (class, rest) = name.split_at(i);
+                if let Some(own) = rest.strip_prefix("::") {
+                    parts = (class, own);
+                }
+            }
+            _ => {}
+        }
+    }
+    parts
 }
 
 impl Shape {
@@ -231,7 +305,7 @@ impl Shape {
             at += 1;
         }
         all.push_str(&plain(&word));
-        let (class, own) = all.rsplit_once("::").unwrap_or(("", &all));
+        let (class, own) = split(&all);
         let mut pieces: Vec<(char, char)> = own.chars().zip(own.chars().skip(1)).collect();
         pieces.sort_unstable();
         pieces.dedup();
@@ -240,6 +314,11 @@ impl Shape {
             own: own.into(),
             pieces,
         }
+    }
+
+    /// Whether its own part says more than the values a test ran with, such as `[1] 5, 6`.
+    fn says(&self) -> bool {
+        self.own.contains(char::is_alphabetic)
     }
 
     /// How much two own parts are the same, from 0 to 1.
@@ -268,10 +347,6 @@ impl Shape {
 /// run. Where thousands of tests went and thousands of other names came, they are told as lost.
 const COMPARED: usize = 4_000_000;
 
-fn shapes(names: &[&str]) -> Vec<Shape> {
-    names.iter().map(|n| Shape::of(n)).collect()
-}
-
 /// Which name of one list counts as which of another, each used once.
 #[derive(Default)]
 struct Found {
@@ -287,44 +362,27 @@ impl Found {
         }
     }
 
-    /// Pairs what is left of the lost tests with the new ones: first the same own name (a test
+    /// Pairs the lost tests with the new ones of other families: first the same own name (a test
     /// that moved), then the same but for its numbers, then the most alike, one of its own
-    /// class before another. None that is `skipped` now.
-    fn alike(
-        &mut self,
-        lost: &[&str],
-        new: &[&str],
-        (was, is): (&[Shape], &[Shape]),
-        skipped: &Found,
-    ) {
-        fn own<'a>(name: &&'a str) -> &'a str {
-            name.rsplit_once("::").map_or(name, |(_, own)| own)
-        }
-        let gone = |i: usize| !skipped.of.contains_key(&i);
-        let still = |(i, key)| gone(i).then_some(key);
-        self.same(
-            lost.iter().map(own).enumerate().map(still),
-            new.iter().map(|n| Some(own(n))),
-        );
-        self.same(
-            was.iter()
-                .map(|s| &s.own)
-                .enumerate()
-                .map(|(i, k)| gone(i).then_some(k)),
-            is.iter().map(|s| Some(&s.own)),
-        );
-        let lost: Vec<(usize, &Shape)> = was
+    /// class before another.
+    fn of(lost: &[(&str, &Shape)], new: &[(&str, &Shape)]) -> Found {
+        let mut found = Found::default();
+        found.same(lost, new, |(name, _)| Some(split(name).1));
+        found.same(lost, new, |(_, shape)| shape.says().then_some(&*shape.own));
+        let lost: Vec<(usize, &Shape)> = lost
             .iter()
             .enumerate()
-            .filter(|(i, _)| gone(*i) && !self.of.contains_key(i))
+            .filter(|(i, (_, shape))| shape.says() && !found.of.contains_key(i))
+            .map(|(i, (_, shape))| (i, *shape))
             .collect();
-        let new: Vec<(usize, &Shape)> = is
+        let new: Vec<(usize, &Shape)> = new
             .iter()
             .enumerate()
-            .filter(|(j, _)| !self.used.contains(j))
+            .filter(|(j, (_, shape))| shape.says() && !found.used.contains(j))
+            .map(|(j, (_, shape))| (j, *shape))
             .collect();
         if lost.len().saturating_mul(new.len()) > COMPARED {
-            return;
+            return found;
         }
         let mut all: Vec<(bool, f64, usize, usize)> = Vec::new();
         for (i, a) in &lost {
@@ -340,19 +398,29 @@ impl Found {
             better.then((a.2, a.3).cmp(&(b.2, b.3)))
         });
         for (_, _, i, j) in all {
-            self.pair(i, j);
+            found.pair(i, j);
         }
+        found
     }
 
     /// Pairs what is left of both lists with the same key, in order.
-    fn same<K: Ord>(&mut self, lost: impl Iterator<Item = K>, new: impl Iterator<Item = K>) {
-        let mut left: BTreeMap<K, VecDeque<usize>> = BTreeMap::new();
-        for (j, key) in new.enumerate().filter(|(j, _)| !self.used.contains(j)) {
-            left.entry(key).or_default().push_back(j);
+    fn same<'a>(
+        &mut self,
+        lost: &[(&'a str, &'a Shape)],
+        new: &[(&'a str, &'a Shape)],
+        key: impl Fn(&(&'a str, &'a Shape)) -> Option<&'a str>,
+    ) {
+        let mut left: BTreeMap<&str, VecDeque<usize>> = BTreeMap::new();
+        for (j, test) in new.iter().enumerate() {
+            if let Some(key) = key(test).filter(|_| !self.used.contains(&j)) {
+                left.entry(key).or_default().push_back(j);
+            }
         }
-        for (i, key) in lost.enumerate() {
+        for (i, test) in lost.iter().enumerate() {
             if !self.of.contains_key(&i)
-                && let Some(j) = left.get_mut(&key).and_then(VecDeque::pop_front)
+                && let Some(j) = key(test)
+                    .and_then(|key| left.get_mut(key))
+                    .and_then(VecDeque::pop_front)
             {
                 self.pair(i, j);
             }

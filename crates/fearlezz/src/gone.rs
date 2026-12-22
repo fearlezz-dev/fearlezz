@@ -34,6 +34,10 @@ pub(crate) fn in_gate(
         return Ok(());
     }
     let key = base_key(ctx, wt, check)?;
+    // The same inputs run the same tests.
+    if entry.key.as_ref() == Some(&key) {
+        return Ok(());
+    }
     if let Some(before) = reuse.pass(&check.id, entry.platform.as_deref(), &key) {
         let before = Named {
             count: before.tests,
