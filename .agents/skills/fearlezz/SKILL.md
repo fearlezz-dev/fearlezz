@@ -34,6 +34,10 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 - Do not open a pull request before `fearlezz` says ready to merge. When you report proof, report that line from the journal.
 - Hooks hold you to this. A pull request needs ready, unless it is a draft (`--draft`); merging past the required checks (`gh pr merge --admin`) is for the developer; stopping with unproven work is blocked once, unless you asked the developer with `fearlezz say ask`. When a hook refuses, do what its message says; never work around it.
 
+## The base
+
+A change is compared with the commit where it left its base branch, as the newest copy a remote gave this machine has it; the local branch counts only when no remote has it. Fearlezz never fetches. Two lines say what to know: `note: compared with <commit>, ...` means the local branch would have given another commit and is not used, which needs nothing; `note: origin/main is as this machine knew it <n> days ago` means the copy may be old, so run the `git fetch` it names before trusting which pictures changed.
+
 ## Rules
 
 - A run counts only for the inputs it ran on. Any edit to them makes the check stale again.
