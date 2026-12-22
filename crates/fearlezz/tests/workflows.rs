@@ -26,6 +26,7 @@ if [ "$1 $2" = "issue list" ]; then
   jq -r "$2" <<< "$OPEN"
   exit
 fi
+if [[ "$*" == *"--assignee nobody"* ]]; then echo "no such user" >&2; exit 1; fi
 echo "$*" >> "$WRITES"
 "#,
     )
@@ -83,6 +84,14 @@ fn a_failure_opens_one_issue_and_tells_who_started_it() {
 }
 
 #[test]
+fn an_issue_opens_though_nobody_can_be_assigned() {
+    assert_eq!(
+        told("failed", "[]", "nobody"),
+        ["issue create --repo acme/widget --title Release failed --body v1.2.0: https://run"]
+    );
+}
+
+#[test]
 fn a_later_failure_comments_on_the_open_issue() {
     assert_eq!(
         told("failed", OPEN, "dev"),
@@ -109,7 +118,10 @@ fn auto_merge(mode: &str, body: Option<&str>, merging: bool) -> (String, Vec<Str
         r#"#!/usr/bin/env bash
 set -eu
 if [ "$1 $2" = "pr list" ]; then
-  [[ "$*" == *'--state open --base main --label autorelease: pending'* ]] || exit 3
+  # By its branch: asked by label, GitHub answers from its search index, which lags and does
+  # not know a pull request that was just opened.
+  [[ "$*" == *"--state open --base main --head release-please--branches--main--components--fearlezz "* ]] || exit 3
+  [[ "$*" != *"--label"* ]] || exit 3
   echo "$PULLS"
   exit
 fi
@@ -163,7 +175,7 @@ fn a_release_with_a_fix_merges_itself_once_green() {
 }
 
 #[test]
-fn a_release_that_waits_for_a_person_is_left_alone() {
+fn a_release_that_waits_for_a_person_never_merges_itself() {
     for (body, why) in [
         (None, "no release pull request is open"),
         (Some("### Features\n\n* more"), "holds no fix"),
@@ -175,6 +187,15 @@ fn a_release_that_waits_for_a_person_is_left_alone() {
         let (said, wrote) = auto_merge("on", body, false);
         assert!(said.contains(why), "{why}: {said}");
         assert_eq!(wrote, Vec::<String>::new(), "{why}");
+        // One set to merge by a run that knew less is held again.
+        if body.is_some() {
+            let (_, wrote) = auto_merge("on", body, true);
+            assert_eq!(
+                wrote,
+                ["pr merge 9 --repo acme/widget --disable-auto"],
+                "{why}"
+            );
+        }
     }
 }
 

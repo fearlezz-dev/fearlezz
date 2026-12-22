@@ -20,9 +20,11 @@ case "$OUTCOME" in
       # GitHub tells an assignee, also one who does not watch the repository; a bot cannot be one.
       who=$GITHUB_ACTOR
       [[ $who != *"[bot]" ]] || who=${ASSIGNEE:-}
-      assign=()
-      [ -z "$who" ] || assign=(--assignee "$who")
-      gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$SAYS" ${assign[@]+"${assign[@]}"}
+      new=(gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$SAYS")
+      # An issue without an assignee says more than none, when GitHub refuses the name.
+      if [ -z "$who" ] || ! "${new[@]}" --assignee "$who"; then
+        "${new[@]}"
+      fi
     fi
     ;;
   works)

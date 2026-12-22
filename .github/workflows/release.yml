@@ -21,6 +21,10 @@ jobs:
   release-please:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    # One at a time, so an older push never has the last word on whether the release merges.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     # The package lives at crates/fearlezz, so the action names its outputs by that path;
     # the unprefixed release_created and tag_name are only set for a package at the root.
     outputs:
@@ -66,7 +70,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          branch=$(gh pr list --repo "$GITHUB_REPOSITORY" --label "autorelease: pending" --state open --json headRefName --jq '.[0].headRefName // empty')
+          branch=$(gh pr list --repo "$GITHUB_REPOSITORY" --head release-please--branches--main--components--fearlezz --state open --json headRefName --jq '.[0].headRefName // empty')
           if [ -n "$branch" ]; then
             gh workflow run proof.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
           fi
