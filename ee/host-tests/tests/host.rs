@@ -171,8 +171,19 @@ fn world() -> &'static World {
     })
 }
 
+/// How many tests run at once, at most. One host serves them all, and it gives up on a call to
+/// GitHub after 10 seconds: with a test for each core of a large machine that is busy with other
+/// work, the fake GitHub's answers reached it later than that and it answered 500. That 4 prevents
+/// it is likely, not proven: 16 at once failed one of two measured rounds and 4 neither, under a
+/// load that differed, with no clear difference in time.
+const AT_ONCE: usize = 4;
+
 fn main() {
-    let args = Arguments::from_args();
+    let mut args = Arguments::from_args();
+    // `--test-threads` still decides, to measure with another number.
+    args.test_threads.get_or_insert_with(|| {
+        std::thread::available_parallelism().map_or(AT_ONCE, |cores| cores.get().min(AT_ONCE))
+    });
     let tests: &[(&str, fn())] = &[
         (
             "installed_says_yes_for_a_repository_with_the_app",
