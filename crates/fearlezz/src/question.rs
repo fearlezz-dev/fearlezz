@@ -10,7 +10,7 @@ use fearlezz_proof::notes::Region;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::gate;
+use crate::gate::{self, Address};
 use crate::journal::{Entry, Event, Journal};
 
 /// What a question shows, as its journal entry keeps it.
@@ -18,8 +18,18 @@ use crate::journal::{Entry, Event, Journal};
 pub(crate) struct Shown {
     /// The question's id, which each answer names.
     pub id: String,
+    #[serde(flatten)]
+    pub shows: Shows,
+}
+
+/// What the person looks at.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Shows {
     /// The copy of the picture made when it was asked, so it stays what the person was asked.
-    pub picture: PathBuf,
+    Picture(PathBuf),
+    /// The running app, as it is by the time they look.
+    App(Address),
 }
 
 /// What a person said should change, and where.
@@ -27,8 +37,11 @@ pub(crate) struct Shown {
 pub(crate) struct Pointed {
     pub id: String,
     pub words: String,
-    /// Where on the picture, in fractions of it.
+    /// Where on the picture, or on what the app showed of itself, in fractions of it.
     pub region: Region,
+    /// The page of the app the person was on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 /// A question that shows something, with what was said of it.
@@ -36,7 +49,7 @@ pub(crate) struct Pointed {
 pub(crate) struct Question {
     pub id: String,
     pub text: String,
-    pub picture: PathBuf,
+    pub shows: Shows,
     pub asked: Timestamp,
     pub notes: Vec<Noted>,
     /// When the person said yes, if they did, and how many browsers were let in by then.
@@ -70,7 +83,7 @@ impl Questions {
                 } => all.0.push(Question {
                     id: shown.id.clone(),
                     text: question.clone(),
-                    picture: shown.picture.clone(),
+                    shows: shown.shows.clone(),
                     asked: entry.at,
                     notes: Vec::new(),
                     yes: None,
@@ -188,32 +201,43 @@ fn private(path: &Path) -> Result<()> {
         .with_context(|| format!("making {}", path.display()))
 }
 
-/// Asks `question` with the picture at `picture`, and prints the link that opens it.
-pub(crate) fn ask(
-    journal: &mut Journal,
-    at: Timestamp,
-    question: &str,
-    picture: &Path,
-) -> Result<()> {
-    let bytes = std::fs::read(picture)
-        .with_context(|| format!("reading the picture to show, {}", picture.display()))?;
+/// What `show` names, checked and kept in `folder` as what the question `id` shows.
+fn shows(show: &str, folder: &Path, id: &str) -> Result<Shows> {
+    if show.contains("://") {
+        let app = Address::try_from(show.to_owned())?;
+        app.connect()?;
+        return Ok(Shows::App(app));
+    }
+    let bytes = std::fs::read(show).with_context(|| {
+        format!("reading the picture to show, {show} (a running app is an address, http://...)")
+    })?;
     let Some(kind) = Picture::of(&bytes) else {
-        bail!(
-            "{} is no picture a question can show: give a PNG, JPEG or WebP",
-            picture.display()
-        );
+        bail!("{show} is no picture a question can show: give a PNG, JPEG or WebP");
     };
-    let earlier = Questions::of(&journal.entries);
-    let folder = folder(journal)?;
-    private(&folder)?;
-    let id = gate::secret(4)?;
     let kept = folder.join(format!("{id}.{}", kind.extension()));
     crate::files::write_atomic(&kept, &bytes)?;
+    Ok(Shows::Picture(kept))
+}
+
+/// Asks `question` with what `show` names, a picture's path or a running app's address, and
+/// prints the link that opens it.
+pub(crate) fn ask(journal: &mut Journal, at: Timestamp, question: &str, show: &str) -> Result<()> {
+    let earlier = Questions::of(&journal.entries);
+    let folder = folder(journal)?;
+    let id = gate::secret(4)?;
+    private(&folder)?;
+    let shows = shows(show, &folder, &id)?;
+    let keep = match shows {
+        Shows::Picture(_) => "do only work that cannot change what they look at",
+        Shows::App(_) => {
+            "keep the app running while they try it, and do only work that does not break it"
+        }
+    };
     journal.append(
         at,
         Event::Wait {
             question: question.to_owned(),
-            shown: Some(Shown { id, picture: kept }),
+            shown: Some(Shown { id, shows }),
         },
     )?;
     let link = gate::open(journal)?;
@@ -226,8 +250,7 @@ pub(crate) fn ask(
     println!("link: {link}");
     println!(
         "next: give the developer the link (it opens in one browser, on this machine only; their \
-         harness may forward port {}), then do only work that cannot change what they look at; \
-         fearlezz says what they answered",
+         harness may forward port {}), then {keep}; fearlezz says what they answered",
         link.port
     );
     Ok(())
@@ -263,11 +286,17 @@ pub(crate) fn print_notes(journal: &mut Journal, at: Timestamp) -> Result<Option
             continue;
         }
         println!("on your question \"{}\":", q.text);
-        println!("  {}  the picture it showed", q.picture.display());
+        match &q.shows {
+            Shows::Picture(picture) => println!("  {}  the picture it showed", picture.display()),
+            Shows::App(app) => println!("  {app}  the app it showed"),
+        }
         for Noted { note, read } in shown {
             n += 1;
             let before = if *read { "  (read before)" } else { "" };
             println!("note {n}  \"{}\"{before}", said(&note.words));
+            if let Some(page) = &note.page {
+                println!("  on {}", said(page));
+            }
             let picture = note_picture(&folder, &note.id);
             if picture.exists() {
                 println!("  {}  the picture, the spot drawn", picture.display());
@@ -290,7 +319,7 @@ pub(crate) fn print_notes(journal: &mut Journal, at: Timestamp) -> Result<Option
     let next = if newest.yes.is_some() {
         "settle each note; the developer said yes otherwise, so go on: fearlezz"
     } else {
-        "settle each note, then ask again: fearlezz say ask \"<question>\" --show <picture>"
+        "settle each note, then ask again: fearlezz say ask \"<question>\" --show <picture or address>"
     };
     if !unread.is_empty() {
         journal.append(at, Event::Read { notes: unread })?;
