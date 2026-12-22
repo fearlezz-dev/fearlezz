@@ -4,19 +4,20 @@
 // table and the checks of the run picked. On a phone the two are one column in that order.
 // Everything updates live.
 
-import { type JSX, Match, Show, Switch, batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { type JSX, Match, Show, Switch, batch, createEffect, createMemo, createSignal, mergeProps, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { agoShort, span } from "./admin";
 import { Failures, failedOf } from "./Failures";
 import { hoped, seen } from "./hopes";
 import { GATHER_MS, Feed, type Status, connect } from "./live";
+import { same } from "./notes";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { Loader } from "./parts/Loader";
 import { TitleFooter } from "./parts/TitleBlock";
 import { PictureReview, reviewDoor } from "./PicturesPanel";
 import { pageOf } from "./place";
-import type { Review, Run, Snapshot } from "./proof";
+import type { PictureVerdict, Review, Run, Snapshot } from "./proof";
 import { type Looker, canSay, opening, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
 import { stuckShown } from "./StuckSheet";
@@ -36,6 +37,10 @@ export function App(props: { shared?: string | undefined }) {
   const [status, setStatus] = createSignal<Status["kind"]>("connecting");
   const [gone, setGone] = createSignal("");
   const [work, setWork] = createStore<{ state?: Snapshot }>({});
+  // The verdicts stay as they came, out of the store: every picture asks for its own, and a list
+  // the store changes in place could not be sorted by picture once (see `review.ts`). A list that
+  // says the same, as each event of a work nobody judged brings, draws nothing again.
+  const [verdicts, setVerdicts] = createSignal<PictureVerdict[]>([], { equals: same });
   // The run a person picked; until then the one `opening` names, so a new run shows as it opens.
   const [picked, setPicked] = createSignal<string | null>(null);
   // Running checks show their time as it passes.
@@ -46,7 +51,8 @@ export function App(props: { shared?: string | undefined }) {
     if (next.kind === "live") {
       const { state } = next;
       batch(() => {
-        setWork("state", reconcile(state, { key: "id" }));
+        setVerdicts(state.verdicts ?? []);
+        setWork("state", reconcile({ ...state, verdicts: [] }, { key: "id" }));
         seen();
       });
     }
@@ -57,7 +63,12 @@ export function App(props: { shared?: string | undefined }) {
     clearInterval(tick);
   });
   // The work with what this person said that the host has not settled yet, for the pictures.
-  const said = createMemo(() => work.state && hoped(work.state));
+  const whole = mergeProps(() => work.state, {
+    get verdicts() {
+      return verdicts();
+    },
+  }) as Snapshot;
+  const said = createMemo(() => work.state && hoped(whole));
   const shown = createMemo(() => {
     const runs = work.state?.runs ?? [];
     return runs.find((r) => r.id === picked()) ?? opening(runs);
