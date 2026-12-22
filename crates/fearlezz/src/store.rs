@@ -14,6 +14,7 @@ use fearlezz_proof::why::{Generated, NoPreview, Why};
 
 use crate::config::Check;
 use crate::files::sha256_hex;
+use crate::title::Whose;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,10 +40,10 @@ pub(crate) struct RunResult {
     pub tree: String,
     /// The journal that ran it, so a result's origin is always visible.
     pub journal: String,
-    /// Whether the work was a pull request from a fork when it ran; none when that was not known,
-    /// as for results stored before this was kept.
+    /// Whose work it was when it ran; none when that was not known, as for results stored before
+    /// this was kept.
     #[serde(default)]
-    pub fork: Option<bool>,
+    pub whose: Option<Whose>,
     pub stage: String,
     pub outcome: Outcome,
     pub exit_code: Option<i32>,
@@ -113,21 +114,27 @@ impl<'a> AtFinal<'a> {
         }
     }
 
-    /// One made at the final stage counts, but a fork's not for work that is no fork's: a journal
-    /// can go on over branches. One made earlier only when it was known then that the work was no
-    /// fork's pull request, and it has not turned out to be one since. A check that needs services
-    /// or the preview runs again there, since an earlier pass may have used data the work left
-    /// behind.
+    /// The journal alone does not say whose a pass is, since one can go on over branches. A pass
+    /// of the project's own counts unless the work here turns out to be a fork's; one made before
+    /// the final stage not for a check that needs services or the preview, since it may have used
+    /// data the work left behind. A fork's counts only when made at the final stage, and only for
+    /// that same pull request. Of one made while it was not known whose it was, only the final
+    /// stage's own counts, or work `gh` cannot be asked about would never be done.
     pub(crate) fn counts(&self, run: &RunResult) -> bool {
         if run.journal != self.journal {
             return false;
         }
-        let from_fork = || crate::title::from_fork(self.git);
-        if run.stage == self.stage {
-            return run.fork != Some(true) || from_fork() != Some(false);
-        }
+        let at_final = run.stage == self.stage;
         let needs = &self.check.needs;
-        run.fork == Some(false) && !needs.services && !needs.preview && from_fork() != Some(true)
+        let here = || crate::title::whose(self.git);
+        match run.whose {
+            Some(Whose::Own) => {
+                (at_final || !needs.services && !needs.preview)
+                    && !matches!(here(), Some(Whose::Fork(_)))
+            }
+            Some(Whose::Fork(_)) => at_final && here() == run.whose,
+            None => at_final,
+        }
     }
 }
 
