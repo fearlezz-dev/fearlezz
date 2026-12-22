@@ -109,6 +109,13 @@ export const proving = (works: Home["mine"]): number => works.filter((w) => w.st
 /** What the overview says when GitHub did not answer about `n` repositories. */
 export const unsureLine = (n: number): string => `GitHub did not answer about ${count(n, "repository", "repositories")}, so more may wait there.`;
 
+/** Why more may wait than `home` says: GitHub did not answer, or the host still finds the person's
+ * repositories. None when all of it is known. */
+export function gapLine(home: Pick<Home, "unsure" | "finding">): string | undefined {
+  if (home.unsure > 0) return unsureLine(home.unsure);
+  return home.finding ? "Fearlezz is still finding your repositories, so more may wait there." : undefined;
+}
+
 /** What goes on without the person, from their own open works: what CI proves, and what failed,
  * stopped or has open notes, which someone has to work on first. None of it asks them for
  * anything. */

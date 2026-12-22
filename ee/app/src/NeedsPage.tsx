@@ -10,7 +10,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCle
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
 import { type HomeState, readHome } from "./home";
-import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, moveOf, moved, proving, pullOf, quietLine, tabTitle, titleOf, unsureLine } from "./needs";
+import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietLine, tabTitle, titleOf } from "./needs";
 import { LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
@@ -22,6 +22,11 @@ import "./needs.css";
 
 /** How long a shown page keeps what the host said, in milliseconds. */
 const EVERY = 20_000;
+/** The same while the host still finds the person's repositories, a few each time it is asked. */
+const FINDING = 3_000;
+/** How many of those quick reads a page makes: enough to hear of every repository the host
+ * considers. A GitHub that never answers is then asked as seldom as ever. */
+const FINDS = 40;
 
 /** What the host said of the signed in person: their home, or why it could not say. */
 type Said = Exclude<HomeState, { kind: "signed-out" }>;
@@ -32,12 +37,14 @@ export function NeedsPage(props: { first: Said }) {
   // The last home the host gave: a read that fails keeps it, and the band says Offline.
   const [home, setHome] = createSignal(props.first.kind === "home" ? props.first.home : undefined);
   const [now, setNow] = createSignal(Date.now() / 1000);
+  const [reads, setReads] = createSignal(0);
   let reading = false;
   const read = async () => {
     if (reading || document.visibilityState !== "visible") return;
     reading = true;
     const next = await readHome();
     reading = false;
+    setReads((n) => n + 1);
     setNow(Date.now() / 1000);
     // Signed out elsewhere: the page opened again is what anyone sees.
     if (next.kind === "signed-out") return location.reload();
@@ -50,12 +57,15 @@ export function NeedsPage(props: { first: Said }) {
     const kept = (e: PageTransitionEvent) => {
       if (e.persisted) back();
     };
-    const again = setInterval(back, EVERY);
+    const every = createMemo(() => (home()?.finding && reads() < FINDS ? FINDING : EVERY));
+    createEffect(() => {
+      const again = setInterval(back, every());
+      onCleanup(() => clearInterval(again));
+    });
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", back);
     window.addEventListener("pageshow", kept);
     onCleanup(() => {
-      clearInterval(again);
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", back);
       window.removeEventListener("pageshow", kept);
@@ -72,7 +82,7 @@ export function NeedsPage(props: { first: Said }) {
   });
   const keys = (): Key[] => {
     if (!home()) return [];
-    if (!asks()) return home()!.unsure ? [] : [["R", "repositories"]];
+    if (!asks()) return gapLine(home()!) ? [] : [["R", "repositories"]];
     return [
       [cols().length > 1 ? `1 to ${cols().length}` : "1", "jump to a column"],
       ["j k h l", "move"],
@@ -86,7 +96,10 @@ export function NeedsPage(props: { first: Said }) {
         {(known) => (
           <Switch fallback={<Overview cols={cols()} home={known()} now={now()} />}>
             <Match when={!asks() && known().unsure > 0}>
-              <Unread why={`${unsureLine(known().unsure)} If this stays, sign out and in again.`} />
+              <Unread why={`${gapLine(known())} If this stays, sign out and in again.`} />
+            </Match>
+            <Match when={!asks() && known().finding}>
+              <Finding />
             </Match>
             <Match when={!asks()}>
               <Empty home={known()} />
@@ -154,9 +167,9 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
           <Mark level="strong">{asksLine(asks().length)}</Mark>
         </div>
         <Measure>{measureLine(asks(), props.now)}</Measure>
-        <Show when={props.home.unsure > 0}>
+        <Show when={gapLine(props.home)}>
           <p class="ny-unsure" role="status" data-unsure>
-            {unsureLine(props.home.unsure)}
+            {gapLine(props.home)}
           </p>
         </Show>
       </header>
@@ -239,6 +252,18 @@ function Empty(props: { home: Home }) {
             Your repositories
           </LinkButton>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** The host has not found every repository of the person yet, and none it has asks for them. */
+function Finding() {
+  return (
+    <div class="ny-alone" data-finding>
+      <div class="ny-empty" role="status">
+        <h1 data-headline>Finding your repositories</h1>
+        <p>What waits for you shows here as they are found.</p>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { columns, from, keyOf, leadsTo, measureLine, moveOf, moved, quietLine, short, tabTitle, titleOf, unsureLine } from "./needs";
+import { columns, from, gapLine, keyOf, leadsTo, measureLine, moveOf, moved, quietLine, short, tabTitle, titleOf, unsureLine } from "./needs";
 import type { AskKind, Listed, ListedStanding, Waiting } from "./proof";
 
 const NOW = 1_795_000_000;
@@ -52,6 +52,12 @@ describe("the overview", () => {
   test("says when GitHub did not answer, so nothing shown is not nothing waiting", () => {
     expect(unsureLine(1)).toBe("GitHub did not answer about 1 repository, so more may wait there.");
     expect(unsureLine(2)).toContain("2 repositories");
+  });
+
+  test("says why more may wait than is shown, and nothing when all of it is known", () => {
+    expect(gapLine({ unsure: 2, finding: true })).toBe(unsureLine(2));
+    expect(gapLine({ unsure: 0, finding: true })).toContain("still finding your repositories");
+    expect(gapLine({ unsure: 0, finding: false })).toBeUndefined();
   });
 
   test("a background tab's title says how many wait", () => {

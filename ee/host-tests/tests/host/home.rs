@@ -274,6 +274,40 @@ pub(crate) fn what_github_does_not_say_is_never_nothing_waiting() {
     drop(failing);
     let again = home_once(&doubter, |home| lists(home, "owner/doubted"));
     assert_eq!(again["unsure"], 0, "{again:#}");
+
+    // They read it, but what waits there needs a role GitHub does not say.
+    let job = Job::pull("owner/doubted", 780, "home/doubted").at(&commit("a780"), 780);
+    let run = job.open(&["tests"]);
+    let answer = job.close_with(&run.id, &[entry("tests", "passed")], &[], &[], &weakened());
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let role = "/repos/owner/doubted/collaborators/doubter/permission";
+    let failing = github.fail(role, github::Failure::Down);
+    // The repository itself is read, so only the role can be what is not known.
+    home_once(&doubter, |home| {
+        lists(home, "owner/doubted") && home["unsure"] == 1
+    });
+    drop(failing);
+    home_once(&doubter, |home| home["unsure"] == 0);
+}
+
+pub(crate) fn someone_new_is_told_while_their_repositories_are_still_found() {
+    Job::push("owner/doubted", "main").open(&["tests"]);
+    let github = &world().github;
+    github.take_login("newcomer-code", "newcomer");
+    let newcomer = sign_in("newcomer-code", "/");
+    let failing = github.fail("@newcomer", github::Failure::Down);
+    let first = home(&newcomer);
+    assert_eq!(first["asks"], json!([]), "{first:#}");
+    assert_eq!(
+        first["unsure"], 0,
+        "never how many repositories there are of others: {first:#}"
+    );
+    assert_eq!(
+        first["finding"], true,
+        "nothing known yet is not nothing waiting: {first:#}"
+    );
+    drop(failing);
+    home_once(&newcomer, |home| home["finding"] == false);
 }
 
 pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {

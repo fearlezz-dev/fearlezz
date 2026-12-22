@@ -51,6 +51,10 @@ asks: Array<Waiting>,
  */
 unsure: number, 
 /**
+ * Whether the host still finds which repositories they may see, so more may wait there.
+ */
+finding: boolean, 
+/**
  * The open works `asks` are of, each once. Newest first.
  */
 waits: Array<Listed>, 

@@ -603,6 +603,9 @@ pub struct Home {
     /// How many repositories GitHub did not answer about, so what waits there is not known.
     #[serde(default)]
     pub unsure: u32,
+    /// Whether the host still finds which repositories they may see, so more may wait there.
+    #[serde(default)]
+    pub finding: bool,
     /// The open works `asks` are of, each once. Newest first.
     pub waits: Vec<Listed>,
     /// Open works of theirs: their pull requests and their local runs. Newest first.

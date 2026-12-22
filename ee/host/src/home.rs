@@ -13,6 +13,8 @@
 //! on them any more. What each asks of the person, by their role, is `Home::asks`
 //! (`repository::Row::asks`): the overview. Where GitHub does not say what a person may read or
 //! do, what waits is not known, and `Home::unsure` counts it, so it never looks like nothing.
+//! `Home::finding` says that repositories are still to be asked about for the person, never how
+//! many: those are everyone's, also ones they may not read.
 //!
 //! A load asks GitHub only who may read and what role a person has, all at once and only where
 //! the word kept is older than `GITHUB_SECONDS`; each repository's default branch is what the
@@ -127,11 +129,14 @@ pub(crate) async fn remember(
     Ok(())
 }
 
-/// The repositories a person reads, and how many of those they read when GitHub last said it
-/// does not say about now.
+/// What is known of the repositories a person reads.
 struct Readable {
     repos: Vec<String>,
+    /// How many of those they read when GitHub last said it does not say about now.
     unsure: usize,
+    /// Whether some may still be found: a later load asks about them, or GitHub did not answer
+    /// and none they read is known.
+    finding: bool,
 }
 
 /// The repositories of `candidates` (lowercased, newest activity first) that `person` reads,
@@ -165,6 +170,7 @@ async fn readable(
         .filter(|r| word(r).is_some_and(|(reads, at)| reads && !fresh(at)))
         .take(SHOWN);
     let unknown = candidates.iter().filter(|r| word(r).is_none());
+    let left = unknown.clone().count() > FINDS;
     let mut unread: Vec<&String> = candidates
         .iter()
         .filter(|r| word(r).is_some_and(|(reads, at)| !reads && now - at > STALE))
@@ -199,8 +205,14 @@ async fn readable(
         })
         .take(SHOWN)
         .cloned()
-        .collect();
-    Ok(Readable { repos, unsure })
+        .collect::<Vec<_>>();
+    // One repository GitHub never answers about does not keep a person who reads others waiting.
+    let nothing_said = repos.is_empty() && said.values().any(Option::is_none);
+    Ok(Readable {
+        repos,
+        unsure,
+        finding: left || nothing_said,
+    })
 }
 
 async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refusal> {
@@ -211,7 +223,11 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         .all()
         .await?
         .results::<RepoRow>()?;
-    let Readable { repos, unsure } = readable(
+    let Readable {
+        repos,
+        unsure,
+        finding,
+    } = readable(
         env,
         config,
         person,
@@ -222,6 +238,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         login: person.login.clone(),
         asks: Vec::new(),
         unsure: unsure as u32,
+        finding,
         waits: Vec::new(),
         mine: Vec::new(),
         repositories: Vec::new(),

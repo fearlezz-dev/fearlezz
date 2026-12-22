@@ -7,6 +7,7 @@ import { type HomeState, homeOf } from "./home";
 import { Icon } from "./icons";
 import { Landing } from "./Landing";
 import { Group, RepoName, Rows, StateIcon } from "./Rows";
+import { gapLine } from "./needs";
 import type { Home, Watched } from "./proof";
 import { TopBar } from "./Shell";
 
@@ -46,23 +47,29 @@ export function HomePage() {
   );
 }
 
-/** What waits for a person, as the page's headline. */
-function waitsLine(n: number): string {
-  if (n === 0) return "Nothing waits for you";
+/** What waits for a person, as the page's headline; `gap` is why more may wait. */
+function waitsLine(n: number, gap?: string): string {
+  if (n === 0) return gap ? "Not all is known yet" : "Nothing waits for you";
   return n === 1 ? "1 change waits for you" : `${n} changes wait for you`;
 }
 
 function SignedIn(props: { home: Home; now: number }) {
   const failing = () => props.home.repositories.reduce((n, r) => n + (r.main?.standing === "failed" ? 1 : 0), 0);
+  const gap = () => gapLine(props.home);
   return (
     <div class="r-home">
       <header class="r-head r-home-head">
         <div class="r-head-name">
-          <h1>{waitsLine(props.home.waits.length)}</h1>
+          <h1>{waitsLine(props.home.waits.length, gap())}</h1>
           <p class="r-hello">
             Signed in as <b>{props.home.login}</b>.{" "}
             <Show when={failing() > 0}>{failing() === 1 ? "1 default branch fails." : `${failing()} default branches fail.`}</Show>
           </p>
+          <Show when={gap()}>
+            <p class="r-hello" role="status" data-unsure>
+              {gap()}
+            </p>
+          </Show>
         </div>
       </header>
       <Group
@@ -75,9 +82,11 @@ function SignedIn(props: { home: Home; now: number }) {
         <Show
           when={props.home.waits.length > 0}
           fallback={
-            <p class="r-calm" data-nothing-waits>
-              <Icon name="check" size={16} /> You are all caught up.
-            </p>
+            <Show when={!gap()} fallback={<p class="r-hello">Nothing in the repositories that are known.</p>}>
+              <p class="r-calm" data-nothing-waits>
+                <Icon name="check" size={16} /> You are all caught up.
+              </p>
+            </Show>
           }
         >
           <Rows label="What waits for you" works={props.home.waits} now={props.now} repository />
@@ -97,7 +106,11 @@ function SignedIn(props: { home: Home; now: number }) {
       >
         <Show
           when={props.home.repositories.length > 0}
-          fallback={<p class="r-calm">No repository has sent a proof yet. One shows here once its CI proves a change.</p>}
+          fallback={
+            <Show when={!gap()} fallback={<p class="r-hello">None is known yet.</p>}>
+              <p class="r-calm">No repository has sent a proof yet. One shows here once its CI proves a change.</p>
+            </Show>
+          }
         >
           <ul class="r-cards" aria-label="Repositories">
             <For each={props.home.repositories}>{(watched) => <Repository watched={watched} now={props.now} />}</For>

@@ -956,6 +956,7 @@ export const HOME_STATES: Record<string, World> = {
       login: "mara",
       asks: LOOKS,
       unsure: 0,
+      finding: false,
       waits: [
         listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
         other(12, "seamlezz/site", "feat/pricing", "feat: a new pricing table", { notes: 1 }),
@@ -985,11 +986,14 @@ export const HOME_STATES: Record<string, World> = {
       login: "mara",
       asks: [],
       unsure: 0,
+      finding: false,
       waits: [],
       mine: [],
       repositories: [{ repository: REPOSITORY, main: listed(0, "main", null), waiting: 0, failing: 0, active: NOW - 600 }],
     },
   },
+  // GitHub did not answer about the only repository they read before.
+  unsure: { home: { login: "mara", asks: [], unsure: 1, finding: false, waits: [], mine: [], repositories: [] } },
 };
 
 /** The repository's health: the landing's, with a few quick checks more, which fold away. */
@@ -1096,6 +1100,8 @@ export const NEEDS_STATES: Record<string, World> = {
   // GitHub did not answer about some repositories: beside an ask, and with none known.
   "unsure-some": needing(LOOKS.slice(0, 1), { unsure: 1 }),
   "unsure-all": needing([], { unsure: 2 }),
+  // Someone new, whose repositories the host still looks for.
+  finding: needing([], { finding: true, waits: [], mine: [], repositories: [] }),
   // More than any window holds.
   many: needing(Array.from({ length: 24 }, (_, i) => ask("look", 200 + i, `feat: part ${i + 1} of the redesign`, `${i + 2} pictures to look at.`, 24 * 60 - i))),
 };

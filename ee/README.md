@@ -262,12 +262,15 @@ asks again about those they read whose word is older; finding new ones is spread
 asks about six more at most, those with no word first (newest activity first), then the oldest
 of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
 no word: `unsure` counts the repositories they read before, or that ask something, that GitHub
-did not answer about, and the page says so instead of showing nothing waiting. Their role is asked only where something waits. Those are the only questions a load
+did not answer about, and `finding` says that repositories are still to be asked about for them
+(never how many, since those are everyone's), so the page says so instead of showing nothing
+waiting. Their role is asked only where something waits. Those are the only questions a load
 asks GitHub, all at once, and none while every word is fresh: each repository's default branch
 is what the schedule stored, and the repositories are found among the 2000 most recently active
 works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
 `GET /api/v2/home` again; while a word is older than five minutes, that page waits for those
 access questions as the API did. The overview reads it again every 20 seconds while it is shown
+(every 3 while their repositories are still being found)
 and when a person comes back to it.
 
 `/` is that overview for a signed in person (`ee/app/src/NeedsPage.tsx`), where every page's Esc
