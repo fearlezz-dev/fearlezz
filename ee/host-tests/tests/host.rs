@@ -2439,11 +2439,15 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
         browser.eval(r#"document.querySelectorAll('[data-stage] [data-side="before"]').length"#),
         json!(0)
     );
-    // The work page counts what there is.
+    // The work page under the review opens with the first of them, large, both sides loaded.
     assert_eq!(
-        browser.eval(r#"document.querySelector('[data-count="changed"] b').textContent"#),
-        json!("4"),
-        "changed pictures counted"
+        browser.eval("document.querySelector('[data-first]').dataset.glance"),
+        json!("screens/card/light.png"),
+        "the first changed picture, large"
+    );
+    browser.wait_for(
+        "(() => { const all = [...document.querySelectorAll('[data-first] img')]; \
+         return all.length === 2 && all.every((e) => e.naturalWidth > 0); })()",
     );
     // What has nothing to look at is in the review too, folded.
     assert_eq!(
