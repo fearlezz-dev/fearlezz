@@ -235,14 +235,18 @@ fn a_merge_queue_names_the_target_too() {
 
 #[test]
 fn a_target_the_checkout_lacks_is_an_error() {
-    let out = ci_into(&gutted("", ""), "release/1.x");
-    assert!(!out.ok, "{}", out.stdout);
-    assert!(
-        out.stderr
-            .contains("the base branch release/1.x is not here"),
-        "{}",
-        out.stderr
-    );
+    let shallow = gutted("", "");
+    shallow.git(&["branch", "-D", "main"]);
+    for (repo, target) in [(gutted("", ""), "release/1.x"), (shallow, "main")] {
+        let out = ci_into(&repo, target);
+        assert!(!out.ok, "{}", out.stdout);
+        for line in [
+            &format!("the base branch {target} is not here"),
+            "fetch-depth: 0",
+        ] {
+            assert!(out.stderr.contains(line), "{line}: {}", out.stderr);
+        }
+    }
 }
 
 #[test]
@@ -346,7 +350,7 @@ fn a_pull_request_is_compared_with_its_target_where_no_main_and_no_config_names_
         repo.branch("feat/x");
         gut(&repo, "feat/x");
         let out = ci_into(&repo, "trunk");
-        assert!(!out.stdout.contains(" 0 changed files"), "{}", out.stdout);
+        assert!(out.stdout.contains(" 2 changed files"), "{}", out.stdout);
         if with_config {
             assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
             assert!(
@@ -389,8 +393,87 @@ fn a_maintenance_branch_github_does_not_protect_is_told_what_it_needs() {
     assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(
         out.stdout
-            .contains("note: a maintenance branch may name itself as base: in a pull request into it, where GitHub protects it"),
+            .contains("note: a maintenance branch may name itself as base: in a pull request into it, in a run on that branch itself where GitHub protects it"),
         "{}",
         out.stdout
+    );
+}
+
+#[test]
+fn a_base_branch_that_names_one_that_is_gone_can_be_repaired() {
+    let repo = Repo::with_skill(&config("develop", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    repo.branch("fix/base");
+    repo.write("fearlezz.toml", &config("main", CHECK));
+    repo.commit("chore: the base is main");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains(" 1 changed files"), "{}", out.stdout);
+    // It is still held to that branch.
+    gut(&repo, "main");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(
+        out.stdout
+            .contains("weakens tests: it runs another command"),
+        "{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+}
+
+#[test]
+fn a_branch_called_as_the_remotes_copy_is_not_taken_for_it() {
+    let repo = Repo::with_skill(&config("origin/main", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    repo.branch("origin/main");
+    gut(&repo, "origin/main");
+    let out = ci_for(&repo, "origin/main", "false");
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains(" 2 changed files"), "{}", out.stdout);
+}
+
+#[test]
+fn the_remotes_copy_of_the_same_branch_is_no_other_base() {
+    for (base, now) in [
+        ("", "origin/main"),
+        ("origin/main", "main"),
+        ("main", "origin/main"),
+    ] {
+        let repo = Repo::with_skill(&config(base, CHECK), &[("a.txt", "a\n")]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        repo.branch("feat/x");
+        repo.write("fearlezz.toml", &config(now, CHECK));
+        repo.commit("chore: say the base");
+        for out in [
+            repo.fz(&["run", "--ci"]),
+            ci_into(&repo, "main"),
+            ci_for(&repo, "feat/x", "false"),
+        ] {
+            assert!(out.ok, "{base} {now}: {}\n{}", out.stdout, out.stderr);
+        }
+    }
+}
+
+#[test]
+fn a_default_branch_github_names_is_not_replaced_by_another_that_is_here() {
+    let repo = gutted("", "");
+    let file = repo.path(".git/event.json");
+    let event = serde_json::json!({"repository": {"default_branch": "trunk"}});
+    std::fs::write(&file, event.to_string()).unwrap();
+    let out = repo.fz_env(
+        &["run", "--ci"],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_REF", "refs/heads/feat/x"),
+            ("GITHUB_EVENT_PATH", file.to_str().unwrap()),
+        ],
+    );
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stderr.contains("the base branch trunk is not here"),
+        "{}\n{}",
+        out.stdout,
+        out.stderr
     );
 }
