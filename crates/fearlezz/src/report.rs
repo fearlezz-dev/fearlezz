@@ -249,7 +249,7 @@ impl Report {
             None => Gate::Job,
         };
         if self.ci {
-            summary(&self.proof, self.page.as_deref(), self.unsent, &gate)?;
+            summary(&self.proof, self.page.as_deref(), self.unsent, &gate, None)?;
         }
         if self.proof.leg.is_some() {
             if !floor.holds() {
@@ -462,16 +462,23 @@ pub(crate) fn print_unshown(proof: &Proof) {
     }
 }
 
-/// Appends the job summary to the file GitHub Actions names, when it names one.
+/// Appends the job summary to the file GitHub Actions names, when it names one. `kept` is the
+/// line that says which checks an earlier run of the same commit proved.
 pub(crate) fn summary(
     proof: &Proof,
     page: Option<&str>,
     unsent: Option<&str>,
     gate: &Gate,
+    kept: Option<&str>,
 ) -> Result<()> {
     use std::io::Write as _;
     if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
-        let summary = action::summary(proof, page, unsent, gate)?;
+        let mut summary = action::summary(proof, page, unsent, gate)?;
+        if let Some(kept) = kept {
+            for part in ["\n", kept, "\n"] {
+                summary.push_str(part);
+            }
+        }
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
