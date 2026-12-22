@@ -309,3 +309,95 @@ fn a_ci_run_the_host_refuses_as_too_old_says_to_raise_the_workflows_version() {
         out.stdout
     );
 }
+
+/// What a comment names a change of Fearlezz by. Built here, so this file names none itself.
+fn change(number: u32) -> String {
+    format!("fearlezz{}{number}", '#')
+}
+
+/// The lines `fearlezz` gives about workarounds that can go.
+fn workarounds(out: &common::Output) -> Vec<String> {
+    out.lines()
+        .into_iter()
+        .filter(|l| l.starts_with("workaround: "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// #120 is a fix of 0.7.0, by the changelog this binary ships.
+#[test]
+fn a_workaround_whose_fix_this_fearlezz_has_is_named_with_its_place() {
+    let host = host(OURS, "0.0.0");
+    let repo = repo(&host, "");
+    repo.write(
+        "ci/push.sh",
+        &format!("#!/bin/sh\n# Until {} is out.\nask=no\n", change(120)),
+    );
+    let out = repo.fz(&[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let lines = workarounds(&out);
+    assert_eq!(lines.len(), 1, "{}", out.stdout);
+    let expected = format!("workaround: ci/push.sh:2 ({}, in 0.7.0): ", change(120));
+    assert!(lines[0].starts_with(&expected), "{}", lines[0]);
+    assert!(lines[0].contains("CI"), "{}", lines[0]);
+    assert!(out.last_line().starts_with("next: "), "{}", out.stdout);
+
+    // Gone once the comment is.
+    repo.write("ci/push.sh", "#!/bin/sh\n");
+    assert_eq!(workarounds(&repo.fz(&[])), Vec::<String>::new());
+}
+
+#[test]
+fn only_a_comment_that_names_a_released_change_is_a_workaround() {
+    let host = host(OURS, "0.0.0");
+    let repo = repo(&host, "");
+    // Not out yet, another project's, a longer name, and prose that tells of the change.
+    repo.write(
+        "notes.txt",
+        &format!(
+            "{}\nwidget#120\nmy-{}\nhttps://github.com/fearlezz-dev/fearlezz/pull/120\n#120\n",
+            change(999_999),
+            change(120)
+        ),
+    );
+    repo.write("docs/history.md", &format!("Since {}.\n", change(120)));
+    let out = repo.fz(&[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(workarounds(&out), Vec::<String>::new());
+}
+
+#[test]
+fn many_workarounds_are_counted_after_the_first_three() {
+    let host = host(OURS, "0.0.0");
+    let repo = repo(&host, "");
+    repo.write(
+        "a.toml",
+        &format!("# fearlezz-dev/{}\n", change(120)).repeat(5),
+    );
+    let lines = workarounds(&repo.fz(&[]));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("a.toml:3 "), "{}", lines[0]);
+    assert!(!lines[0].contains("a.toml:4 "), "{}", lines[0]);
+    assert!(lines[0].contains(") and 2 more: "), "{}", lines[0]);
+}
+
+#[test]
+fn an_agents_session_start_is_told_of_a_workaround_that_can_go() {
+    let host = host(OURS, "0.0.0");
+    let repo = repo(&host, "");
+    repo.write("a.toml", &format!("# Until {}.\n", change(120)));
+    let input = json!({
+        "hook_event_name": "SessionStart",
+        "cwd": repo.root.to_str().unwrap(),
+    })
+    .to_string();
+    let out = repo.fz_input_env(&["setup", "hook", "claude", "session-start"], &input, &[]);
+    let answer: Value = serde_json::from_str(&out.stdout).unwrap();
+    let context = answer["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        context.contains(&format!("Workaround: a.toml:1 ({}, in 0.7.0)", change(120))),
+        "{context}"
+    );
+}

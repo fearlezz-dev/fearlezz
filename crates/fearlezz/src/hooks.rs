@@ -137,6 +137,8 @@ pub(crate) struct Work {
     pub open_notes: usize,
     /// How this Fearlezz is behind its proof host, asked only at a session start.
     pub behind: Option<String>,
+    /// Workarounds this Fearlezz makes unneeded, looked for only at a session start.
+    pub workarounds: Option<String>,
 }
 
 pub(crate) enum Answer {
@@ -159,9 +161,14 @@ pub(crate) fn judge(config: &Config, work: &Work, event: Event, input: &Input) -
                 .as_ref()
                 .map(|b| format!(" Update: {b}."))
                 .unwrap_or_default();
+            let workarounds = work
+                .workarounds
+                .as_ref()
+                .map(|w| format!(" Workaround: {w}."))
+                .unwrap_or_default();
             Answer::Context(format!(
                 "This repository proves work with Fearlezz (see the fearlezz skill); only \
-                 fearlezz run counts as proof. Journal {}: {}. next: {}{behind}",
+                 fearlezz run counts as proof. Journal {}: {}. next: {}{behind}{workarounds}",
                 work.name, work.now, work.next
             ))
         }

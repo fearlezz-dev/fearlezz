@@ -48,6 +48,7 @@ mod tap;
 mod text;
 mod title;
 mod version;
+mod workarounds;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -818,6 +819,9 @@ fn hook_answer(event: hooks::Event, input: &hooks::Input) -> Result<hooks::Answe
             .then(|| version::behind(&ctx.config))
             .flatten()
             .map(|b| b.to_string()),
+        workarounds: matches!(event, hooks::Event::SessionStart)
+            .then(|| workarounds::done(&ctx.git.root))
+            .flatten(),
         // Asked of the host only where it can hold the agent: a stop it has not held yet.
         open_notes: if matches!(event, hooks::Event::Stop) && !input.again {
             feedback::open_notes(&ctx.git, &host_url(Some(&ctx.config)))
@@ -1402,6 +1406,9 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
     }
     if let Some(behind) = version::behind(&ctx.config) {
         println!("update: {behind}");
+    }
+    if let Some(places) = workarounds::done(&ctx.git.root) {
+        println!("workaround: {places}");
     }
     let (lines, open) = host;
     for line in lines {

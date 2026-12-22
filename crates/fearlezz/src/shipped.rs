@@ -1,5 +1,5 @@
 //! What a Fearlezz binary ships, as one digest: its own source, the proof model's and the
-//! comparison's, the locked dependencies, its built in presets and the agent skill it embeds. The
+//! comparison's, the locked dependencies, its built in presets, and the changelog and agent skill it embeds. The
 //! build script computes it into `FEARLEZZ_SHIPPED`; the built in checks key their results on it,
 //! since their code and the files they compare against decide their verdicts, and two builds may
 //! say the same version while shipping different files.
@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 /// The folders and files, relative to the crate's folder, that make what the binary ships.
 pub(crate) const SOURCES: &[&str] = &[
     "Cargo.toml",
+    "CHANGELOG.md",
     "src",
     "presets",
     "../../skills/fearlezz",
