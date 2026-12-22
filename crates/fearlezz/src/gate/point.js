@@ -297,8 +297,8 @@
     if (!words.value.trim()) return words.focus();
     const [at, on, saw] = [spot, question.id, seen];
     sending = words.readOnly = $("send").disabled = $("drop").disabled = true;
-    // Drawn now: the page may show the next question's picture once this is sent.
-    const image = await drawn(at, saw.still).catch(() => undefined);
+    // The words never wait for the picture, which a slow page takes a while to draw.
+    const drawing = drawn(at, saw.still).catch(() => undefined);
     let note;
     try {
       note = await send("POST", "notes", JSON.stringify({ question: on, words: words.value, region: at, page: saw.page }));
@@ -312,6 +312,7 @@
     pointing(false);
     $("said").textContent = "Sent to the agent. Point at more, or keep looking.";
     try {
+      const image = await drawing;
       if (!image) throw new Error("no picture");
       await send("PUT", `notes/${note.id}/picture`, image, "image/png");
     } catch {

@@ -15,7 +15,7 @@
 //! the question is answered or gone.
 
 use std::io::{Read as _, Write as _};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -47,6 +47,8 @@ const HEAD_TIME: Duration = Duration::from_secs(20);
 const BODY_TIME: Duration = Duration::from_secs(120);
 /// The most browsers and other programs that are answered at once; one more is hung up on.
 const AT_ONCE: usize = 64;
+/// How long a browser that got its reply may take to hang up.
+const GONE: Duration = Duration::from_secs(2);
 /// How long an answered question stays open, so its page can say what happened.
 const GOODBYE: i64 = 60;
 /// How long `say ask` waits for the gate to listen; a busy machine starts it slowly.
@@ -401,12 +403,12 @@ impl Gate {
         };
         stream.until = Instant::now() + BODY_TIME;
         let app = match self.route(&mut request, &mut stream)? {
-            Answer::Own(reply) => return reply.write(&mut stream.stream),
+            Answer::Own(reply) => return stream.end(reply),
             Answer::App(app) => app,
         };
         match app.connect() {
             Ok(to) => app.pass(&request, &stream.stream, &to),
-            Err(e) => Reply::away(&e).write(&mut stream.stream),
+            Err(e) => stream.end(Reply::away(&e)),
         }
     }
 
@@ -580,6 +582,19 @@ impl Gate {
 struct Timed {
     stream: TcpStream,
     until: Instant,
+}
+
+impl Timed {
+    /// Sends `reply` and hangs up once the browser has it. Hanging up over a body nobody read
+    /// would reset the connection, which can throw the reply away.
+    fn end(mut self, reply: Reply) -> Result<()> {
+        reply.write(&mut self.stream)?;
+        self.stream.shutdown(Shutdown::Write)?;
+        self.until = Instant::now() + GONE;
+        // A browser that does not hang up in time is left.
+        drop(std::io::copy(&mut self, &mut std::io::sink()));
+        Ok(())
+    }
 }
 
 impl std::io::Read for Timed {

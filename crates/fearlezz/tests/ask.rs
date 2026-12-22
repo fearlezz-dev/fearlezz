@@ -311,6 +311,18 @@ fn a_page_of_another_origin_cannot_answer() {
     assert_eq!(browser.question()["yes"], false);
 }
 
+/// A connection closed over unread bytes is reset, which can throw the answer away.
+#[test]
+fn a_refusal_arrives_though_the_gate_never_read_the_body() {
+    let repo = repo();
+    let link = link(&ask(&repo, QUESTION));
+    let body = vec![b'x'; 200_000];
+    for _ in 0..20 {
+        let reply = send(link.port, "POST", "/__fearlezz/notes", &[], &body);
+        assert_eq!(reply.status, 403);
+    }
+}
+
 /// A browser sends the cookie to every port of this machine, so a server on another one knows it
 /// and can say any origin. It never gets the key, which only the gate's own page holds.
 #[test]
