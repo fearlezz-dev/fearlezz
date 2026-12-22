@@ -134,7 +134,8 @@ impl Git {
         self.merge_base(base).with_context(|| {
             format!(
                 "the base branch {base} is not here (neither {base} nor origin/{base}); fetch \
-                 it, or set base = \"<branch>\" in fearlezz.toml"
+                 it with its history (fetch-depth: 0 for actions/checkout), or, when this work \
+                 goes into another branch, set base = \"<branch>\" in fearlezz.toml"
             )
         })
     }
@@ -220,9 +221,10 @@ impl Git {
 impl Git {
     /// Where this branch left the branch `base`, if it exists here, locally or as
     /// `origin/<base>` (a CI checkout often has only the remote branch). Only branches count:
-    /// `HEAD` or a commit would compare a change with itself.
+    /// `HEAD` or a commit would compare a change with itself. `origin/main` is the remote's
+    /// before a local branch called that, which a change could be on.
     pub(crate) fn merge_base(&self, base: &str) -> Option<String> {
-        ["heads", "remotes", "remotes/origin"]
+        ["remotes", "heads", "remotes/origin"]
             .map(|kind| format!("refs/{kind}/{base}"))
             .iter()
             .find_map(|b| self.git(&["merge-base", "HEAD", b]).ok())

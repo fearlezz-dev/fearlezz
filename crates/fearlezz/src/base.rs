@@ -35,40 +35,29 @@ impl Bases {
 
     /// The branch the change in `git` is compared with. Its own `written` base is only a
     /// claim: a change that named itself there would be compared with itself, and nothing it
-    /// weakens would show. So the config of the branch it left says it: the pull request's
-    /// target, which GitHub names, else the default branch of `origin` or of the event, else
-    /// `main`. `written` counts where something else vouches for it ([`Bases::vouched`]), and
-    /// where there is nothing to ask: no such branch here, or none of its config.
-    pub(crate) fn branch(&self, git: &Git, written: &str, workflow: &Workflow) -> Result<String> {
+    /// weakens would show. So the config of the branch it left says it: the one GitHub names
+    /// (the pull request's target, else the default branch), else the default branch of
+    /// `origin`, else `main`. `written` counts where something else vouches for it
+    /// ([`Bases::vouched`]), and where nobody else names one. The branch may not be here:
+    /// then comparing with it is the error ([`Git::base_commit`]), so a command that compares
+    /// nothing still runs.
+    pub(crate) fn branch(&self, git: &Git, written: &str, workflow: &Workflow) -> String {
         if self.vouched(git, written, workflow) {
-            return Ok(written.to_string());
+            return written.to_string();
         }
         let target = workflow.target();
-        if let Some(target) = target {
-            // Another branch in its place would judge the change by the wrong config.
-            git.merge_base(target).with_context(|| {
-                format!(
-                    "the base branch {target} is not here, and the pull request goes into it: \
-                     fetch it with its history (fetch-depth: 0 for actions/checkout)"
-                )
-            })?;
-        }
-        let default = git.default_branch();
-        let left = [
-            target,
-            default.as_deref(),
-            workflow.default_branch(),
-            Some(DEFAULT_BASE),
-        ]
-        .into_iter()
-        .flatten()
-        .find_map(|branch| Some((branch, git.merge_base(branch)?)));
-        let Some((branch, commit)) = left else {
-            // Comparing with one GitHub names that is not here is an error, not leave to name
-            // another.
-            return Ok(workflow.default_branch().unwrap_or(written).to_string());
+        let here = |branch: &String| git.merge_base(branch).is_some();
+        let github = target.or(workflow.default_branch()).map(str::to_string);
+        let Some(left) = github
+            .or_else(|| git.default_branch().filter(here))
+            .or_else(|| Some(DEFAULT_BASE.to_string()).filter(here))
+        else {
+            return written.to_string();
         };
-        Ok(match self.said_at(git, &commit) {
+        let Some(commit) = git.merge_base(&left) else {
+            return left;
+        };
+        match self.said_at(git, &commit) {
             // It names none and there is no `main`: only a change can name the first one, which
             // a pull request may do for its target alone.
             Ok(Said::Nothing) if git.merge_base(DEFAULT_BASE).is_none() => match target {
@@ -76,12 +65,14 @@ impl Bases {
                 _ => written.to_string(),
             },
             Ok(Said::Nothing) => DEFAULT_BASE.to_string(),
+            // It names one that is gone, which this change repairs.
+            Ok(Said::Base(said)) if said != written && !here(&said) => left,
             Ok(Said::Base(said)) => said,
             Ok(Said::NoConfig) => target.unwrap_or(written).to_string(),
             // A change that repairs a config that does not load must still be able to work.
             // Compared with that very branch, its floor reports the error, so nothing passes.
-            Err(_) => branch.to_string(),
-        })
+            Err(_) => left,
+        }
     }
 
     /// Whether something besides the change says that `written` is its base: its pull request
@@ -90,18 +81,17 @@ impl Bases {
     /// for no pull request takes no unprotected branch's own word: a run started by hand on a
     /// change's branch would prove the commit its pull request shows. `origin/x` names `x`.
     fn vouched(&self, git: &Git, written: &str, workflow: &Workflow) -> bool {
-        let named = |base: &str| base.strip_prefix("origin/").unwrap_or(base).to_string();
-        let branch = named(written);
+        let branch = plain(written);
         if let Some(target) = workflow.target() {
             return target == branch;
         }
         if workflow.actions {
-            return workflow.protected_branch() == Some(&branch);
+            return workflow.protected_branch() == Some(branch);
         }
         // A config that does not load says nothing. Nor does one that names none, or a `main`
         // like that would vouch for a change that drops the base its own branch names.
-        git.merge_base_on_origin(&branch).is_some_and(|commit| {
-            matches!(self.said_at(git, &commit), Ok(Said::Base(said)) if named(&said) == branch)
+        git.merge_base_on_origin(branch).is_some_and(|commit| {
+            matches!(self.said_at(git, &commit), Ok(Said::Base(said)) if plain(&said) == branch)
         })
     }
 
@@ -123,6 +113,11 @@ impl Bases {
             .as_ref()
             .map_or(Said::NoConfig, |c| Said::by(c.table())))
     }
+}
+
+/// The branch `base` names, without the remote it may name it by: `origin/main` is `main`.
+pub(crate) fn plain(base: &str) -> &str {
+    base.strip_prefix("origin/").unwrap_or(base)
 }
 
 /// What a commit's config says the base branch is.

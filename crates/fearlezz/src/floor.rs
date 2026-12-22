@@ -7,7 +7,7 @@ use anyhow::Result;
 use fearlezz_proof::floor::{Change, PAST, Part, Weakening, names_diff};
 use fearlezz_proof::review::Accept;
 
-use crate::base::Bases;
+use crate::base::{Bases, plain};
 use crate::config::{self, Builtin, Config, Env, Ports};
 use crate::findings::Scope;
 use crate::names::Named as _;
@@ -16,7 +16,7 @@ use crate::state::Worktree;
 /// How a branch that rightly names itself as `base`, such as a maintenance branch, is believed:
 /// what `Bases::vouched` asks for.
 const BASE_NOTE: &str = "  note: a maintenance branch may name itself as base: in a pull request \
-                         into it, where GitHub protects it (a push, a run by hand), and in local \
+                         into it, in a run on that branch itself where GitHub protects it, and in local \
                          work once the branch on origin names itself; the pull request that first \
                          names it starts as a draft";
 
@@ -166,7 +166,7 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
     }
     // `head.base` is the branch the base branch says (see `Bases::branch`), so this change is
     // compared with it whatever it writes; once merged, later ones would follow what it wrote.
-    if head.base_written != head.base {
+    if plain(&head.base_written) != plain(&head.base) {
         found.push((
             Part::Setting("base".into()),
             Change::replaced(
