@@ -4,7 +4,7 @@
 //! matrix. `fearlezz run --ci --plan` prints the legs, each leg runs its own checks with
 //! `--leg`, and `--gate` combines their bundles into one proof, the one required check.
 //!
-//! A pull request reuses a check's pass from the base commit's CI proof when it read the same
+//! A pull request reuses a check's pass from the base branch's CI proof when it read the same
 //! inputs on the same platform, so a change runs only the checks it can affect; a push proves
 //! everything fresh.
 
@@ -342,33 +342,55 @@ impl Asked {
     }
 }
 
-/// The base commit's CI proof, whose passes a pull request may reuse.
+/// The CI proof of a push to the base branch, on the base commit or one before it, whose passes
+/// a pull request may reuse.
 pub(crate) struct Reuse {
     base: Proof,
 }
 
 impl Reuse {
-    /// The proof in `dir` (a bundle with `proof.json`), when a pull request is proved: a push
-    /// reuses nothing. None also when the base commit has no proof yet.
-    pub(crate) fn read(dir: Option<&Path>, pull: bool) -> Result<Option<Reuse>> {
-        let Some(dir) = dir.filter(|_| pull) else {
-            return Ok(None);
-        };
-        let path = dir.join("proof.json");
-        if !path.exists() {
+    /// The proof in `dir` (a bundle with `proof.json`) or, of a commit before the base, in its
+    /// folder `older`, when a pull request is proved: a push reuses nothing. None also when the
+    /// base branch has no proof yet or none that can be read, and for a proof of a pull
+    /// request: only what the base branch itself proved counts.
+    pub(crate) fn read(dir: Option<&Path>, pull: bool) -> Option<Reuse> {
+        let dir = dir.filter(|_| pull)?;
+        let Some(path) = [dir.join("proof.json"), dir.join("older/proof.json")]
+            .into_iter()
+            .find(|p| p.exists())
+        else {
             // Stderr: the plan's stdout is JSON alone.
             eprintln!(
-                "reuse: no proof of the base commit in {}, so every check runs",
+                "reuse: no proof of the base branch in {}, so every check runs",
                 dir.display()
             );
-            return Ok(None);
+            return None;
+        };
+        let read = std::fs::read(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| Ok(serde_json::from_slice::<Proof>(&bytes)?));
+        let base = match read {
+            Ok(base) => base,
+            Err(e) => {
+                eprintln!(
+                    "reuse: {} cannot be read ({e:#}), so every check runs",
+                    path.display()
+                );
+                return None;
+            }
+        };
+        if base.pull.is_some() {
+            eprintln!(
+                "reuse: {} proves a pull request, not the base branch, so every check runs",
+                path.display()
+            );
+            return None;
         }
-        let base: Proof = serde_json::from_slice(&std::fs::read(&path)?)
-            .with_context(|| format!("reading {}", path.display()))?;
-        Ok(Some(Reuse { base }))
+        Some(Reuse { base })
     }
 
-    /// The base's pass of `id` on `platform` that read exactly `key`, when it saw one there.
+    /// The base's pass of `id` on `platform` that read exactly `key`, when it saw one there;
+    /// never one whose inputs gave both outcomes.
     /// A pass it reused itself counts too: it read the same inputs.
     pub(crate) fn pass(&self, id: &str, platform: Option<&str>, key: &str) -> Option<proof::Check> {
         let found = self.base.checks.iter().find(|c| {
@@ -376,6 +398,7 @@ impl Reuse {
                 && c.platform.as_deref() == platform
                 && c.key.as_deref() == Some(key)
                 && c.outcome == Ran::Passed
+                && !c.unstable
         })?;
         let from = found
             .reused

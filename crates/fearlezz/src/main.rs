@@ -163,7 +163,7 @@ enum Cmd {
         /// the required check: a leg that did not finish is not proven.
         #[arg(long, value_name = "DIR", requires = "ci", conflicts_with = "checks")]
         gate: Option<PathBuf>,
-        /// With --plan or --gate: the bundle of the base commit's CI proof, whose passes a pull
+        /// With --plan or --gate: the bundle of the base branch's CI proof, whose passes a pull
         /// request reuses for checks that read the same inputs on the same platform.
         #[arg(long, value_name = "DIR", requires = "ci", conflicts_with = "leg")]
         reuse: Option<PathBuf>,
@@ -540,19 +540,39 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
 }
 
 /// Prints the legs a matrix runs, as JSON for GitHub's `matrix.include`. A pull request leaves
-/// out each check whose pass the base commit's CI proof shows for the same inputs on the same
+/// out each check whose pass the base branch's CI proof shows for the same inputs on the same
 /// platform, and every leg left with nothing to run.
 fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let workflow = action::Workflow::read();
     let ctx = ctx()?;
     let mut wt = ctx.worktree()?;
-    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some())?;
+    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some());
     let planned = legs_planned(&ctx, &mut wt, reuse.as_ref())?;
     let ids: Vec<String> = planned.iter().map(|l| l.id.clone()).collect();
     let entries: Vec<serde_json::Value> = planned.iter().map(|l| legs::entry(l, &ids)).collect();
     // Output for a program: the JSON alone, with no next: line.
     println!("{}", serde_json::to_string(&entries)?);
     Ok(true)
+}
+
+/// The pass of `check` on `platform` that `reuse` shows and that still holds for this change.
+/// The proof may be of a commit before the base, so the check must read the same on the base
+/// commit too: a change that takes files back to what they were there differs from its base,
+/// and what it changes must run and show.
+fn reused(
+    ctx: &Ctx,
+    wt: &mut Worktree,
+    reuse: &legs::Reuse,
+    check: &config::Check,
+    platform: Option<&str>,
+) -> Result<Option<proof::Check>> {
+    let key = wt.inputs(check)?.key;
+    let Some(pass) = reuse.pass(&check.id, platform, &key) else {
+        return Ok(None);
+    };
+    let base = ctx.bases.at(&wt.git, &wt.base)?;
+    let on_base = base.plain(&ctx.config)?.wt.inputs(check)?.key;
+    Ok((on_base == key).then_some(pass))
 }
 
 /// The legs of the plan: each leg with the checks whose pass `reuse` does not show for the same
@@ -568,8 +588,7 @@ fn legs_planned<'c>(
             let platform = leg.platform_name();
             let mut keep = Vec::new();
             for check in leg.checks {
-                let key = wt.inputs(check)?.key;
-                if reuse.pass(&check.id, platform.as_deref(), &key).is_none() {
+                if reused(ctx, wt, reuse, check, platform.as_deref())?.is_none() {
                     keep.push(check);
                 }
             }
@@ -583,7 +602,7 @@ fn legs_planned<'c>(
 }
 
 /// Combines the bundles of every leg in `dir` into one proof of the commit: each check on each
-/// of its platforms from its leg, or reused from the base commit's CI proof by a pull request,
+/// of its platforms from its leg, or reused from the base branch's CI proof by a pull request,
 /// and otherwise not proven. Judges red before green over every leg and what the change
 /// weakens, writes the bundle when asked and
 /// the job summary GitHub Actions names. It always reports to the proof host, with a run of
@@ -593,7 +612,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     let workflow = action::Workflow::read();
     let ctx = ctx()?;
     let mut wt = ctx.worktree()?;
-    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some())?;
+    let reuse = legs::Reuse::read(reuse, workflow.pull().is_some());
     let found = legs::read_legs(dir)?;
     let mut proof = report::ci_proof(&ctx, &workflow)?;
     println!(
@@ -624,11 +643,11 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
             let entry = if let Some(entry) = from_leg {
                 entry
             } else {
-                let key = wt.inputs(check)?.key;
-                let reused = reuse
-                    .as_ref()
-                    .and_then(|r| r.pass(&check.id, platform.as_deref(), &key));
-                reused.unwrap_or_else(|| {
+                let pass = match &reuse {
+                    Some(reuse) => reused(&ctx, &mut wt, reuse, check, platform.as_deref())?,
+                    None => None,
+                };
+                pass.unwrap_or_else(|| {
                     let away =
                         proof::Away::Unproven(legs::missing(check, platform.as_deref(), &leg.id));
                     let stage = ctx.config.stages.name(check.stage);

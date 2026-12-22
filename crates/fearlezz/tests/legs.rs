@@ -595,6 +595,262 @@ fn a_pull_request_reuses_a_pass_its_base_proof_shows_for_the_same_inputs() {
     assert!(text.contains("| ui on mac | reused |"), "{text}");
 }
 
+/// The proof may come from a commit before the base. A change that takes a file back to what it
+/// was there reads the inputs that proof saw, but not the base's: what it changes must show.
+#[test]
+fn a_pull_request_that_reverts_its_base_reuses_no_older_pass() {
+    let repo = branch();
+    base_proof(&repo);
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("ui/app.rs", "fn other() {}\n");
+    repo.commit("another ui");
+    repo.git(&["checkout", "-q", "-b", "feat/revert"]);
+    repo.write("ui/app.rs", "fn ui() {}\n");
+    repo.commit("the first ui again");
+    let event = pull_request(&repo);
+    let base = repo.path("base");
+    let env = [("GITHUB_EVENT_PATH", event.to_str().unwrap())];
+    let reuse = ["--reuse", base.to_str().unwrap()];
+    let legs = plan(&repo, &reuse, &env);
+    // Nothing touched src/ since the proof, so its passes hold; ui differs from the base.
+    let ids: Vec<&str> = legs.iter().filter_map(|l| l["leg"].as_str()).collect();
+    assert_eq!(ids, ["mac/ui"], "{legs:?}");
+    // The gate judges by the same rule: it never fills in the pass the plan refused.
+    let (out, _, _) = gate(&repo, &reuse, &env);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("check `ui` on mac did not run"),
+        "{}",
+        out.stdout
+    );
+}
+
+/// The run whose proof the action's step takes for a pull request on `base`, when `gh` lists
+/// `runs` (a run's id and its commit, newest first) as the ended proof runs of the base
+/// branch's pushes, and only those in `kept` still have their proof, with the folder it puts the
+/// proof in; empty when it takes none.
+fn run_taken(repo: &Repo, base: &str, runs: &[(u32, &str)], kept: &[u32]) -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let action = std::fs::read_to_string(root.join("action.yml")).unwrap();
+    let (_, step) = action
+        .split_once("- name: The base's newest proof")
+        .unwrap();
+    let (_, run) = step.split_once("run: |\n").unwrap();
+    let script = run
+        .lines()
+        .take_while(|l| l.starts_with("        ") || l.is_empty())
+        .fold(String::new(), |script, l| {
+            script + l.trim_start_matches("        ") + "\n"
+        });
+    let kept: Vec<String> = kept.iter().map(u32::to_string).collect();
+    let kept = kept.join(" ");
+    let bin = repo.path(".runs/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let list = runs.iter().fold(String::new(), |list, (id, sha)| {
+        list + &format!("{id} {sha}\n")
+    });
+    std::fs::write(repo.path(".runs/list"), list).unwrap();
+    let taken = repo.path(".runs/taken");
+    std::fs::write(&taken, "").unwrap();
+    std::fs::write(
+        bin.join("gh"),
+        r#"#!/bin/sh
+case "$2" in
+  list)
+    # Only a push's proof counts: never a pull request's, nor a scheduled run's.
+    case "$*" in *"--branch main --event push"*) cat "$LIST" ;; *) exit 2 ;; esac ;;
+  download)
+    case " $KEPT " in *" $3 "*) ;; *) exit 1 ;; esac
+    for into; do :; done
+    printf %s "$3 in ${into#"$RUNNER_TEMP/"}" > "$TAKEN" ;;
+esac
+"#,
+    )
+    .unwrap();
+    let made = std::process::Command::new("chmod")
+        .args(["+x", bin.join("gh").to_str().unwrap()])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = std::process::Command::new("bash")
+        .args(["-eo", "pipefail", "-c", &script])
+        .current_dir(&repo.root)
+        .env("PATH", path)
+        .env("LIST", repo.path(".runs/list"))
+        .env("TAKEN", &taken)
+        .env("KEPT", kept)
+        .env("BASE_SHA", base)
+        .env("BASE_REF", "main")
+        .env("DEFAULT_BRANCH", "main")
+        .env("GITHUB_REPOSITORY", "owner/repo")
+        .env(
+            "WORKFLOW_REF",
+            "owner/repo/.github/workflows/proof.yml@refs/pull/7/merge",
+        )
+        .env("RUNNER_TEMP", repo.path(".runs"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::read_to_string(taken).unwrap()
+}
+
+/// A base branch needs a while to prove a commit, so a pull request opened meanwhile takes the
+/// newest proof of a commit its base holds, and never one of a commit it does not.
+#[test]
+fn the_action_takes_the_newest_proof_the_base_holds() {
+    let repo = repo_with(CONFIG);
+    let head = || repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let first = head();
+    let commit = |name: &str| {
+        repo.write("src/lib.rs", &format!("fn {name}() {{}}\n"));
+        repo.commit(name);
+        head()
+    };
+    let second = commit("second");
+    let base = commit("base");
+    let later = commit("later");
+    let runs = [
+        (4, later.as_str()),
+        (3, base.as_str()),
+        (2, second.as_str()),
+        (1, first.as_str()),
+    ];
+    assert_eq!(
+        run_taken(&repo, &base, &runs, &[1, 2, 3, 4]),
+        "3 in fearlezz-base"
+    );
+    // Apart from the base's own, so a Fearlezz that cannot tell it is older never reads it.
+    assert_eq!(
+        run_taken(&repo, &base, &runs, &[1, 2, 4]),
+        "2 in fearlezz-base/older"
+    );
+    assert_eq!(run_taken(&repo, &base, &runs, &[4]), "");
+    assert_eq!(run_taken(&repo, &base, &[], &[]), "");
+}
+
+/// Changes the base's proof in `base/`, as another run could have left it.
+fn edit_base(repo: &Repo, edit: impl FnOnce(&mut Value)) {
+    let path = repo.path("base/proof.json");
+    let mut proof: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    edit(&mut proof);
+    std::fs::write(&path, serde_json::to_vec(&proof).unwrap()).unwrap();
+}
+
+/// The ids of the legs a pull request plans against the proof in `base/`.
+fn planned(repo: &Repo) -> Vec<String> {
+    let event = pull_request(repo);
+    let base = repo.path("base");
+    plan(
+        repo,
+        &["--reuse", base.to_str().unwrap()],
+        &[("GITHUB_EVENT_PATH", event.to_str().unwrap())],
+    )
+    .iter()
+    .map(|l| l["leg"].as_str().unwrap().to_string())
+    .collect()
+}
+
+fn ui(proof: &mut Value) -> &mut Value {
+    proof["checks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["id"] == "ui")
+        .unwrap()
+}
+
+#[test]
+fn a_failed_or_unstable_result_of_the_base_is_never_reused() {
+    let repo = branch();
+    base_proof(&repo);
+    assert!(!planned(&repo).contains(&"mac/ui".into()));
+    edit_base(&repo, |p| ui(p)["unstable"] = true.into());
+    assert!(planned(&repo).contains(&"mac/ui".into()));
+    edit_base(&repo, |p| {
+        ui(p)["unstable"] = false.into();
+        ui(p)["outcome"] = "failed".into();
+    });
+    assert!(planned(&repo).contains(&"mac/ui".into()));
+}
+
+#[test]
+fn a_proof_of_an_older_commit_is_read_from_its_own_folder() {
+    let repo = branch();
+    base_proof(&repo);
+    std::fs::create_dir_all(repo.path("base/older")).unwrap();
+    std::fs::rename(
+        repo.path("base/proof.json"),
+        repo.path("base/older/proof.json"),
+    )
+    .unwrap();
+    assert!(!planned(&repo).contains(&"mac/ui".into()));
+}
+
+#[test]
+fn a_proof_that_cannot_be_read_reuses_nothing() {
+    let repo = branch();
+    base_proof(&repo);
+    std::fs::write(repo.path("base/proof.json"), "{\"schema\": 1, ").unwrap();
+    assert!(planned(&repo).contains(&"mac/ui".into()));
+}
+
+/// The gate reads the proof the plan kept, not whatever is newest by then.
+#[test]
+fn the_action_hands_the_plans_proof_to_the_gate() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let action = std::fs::read_to_string(root.join("action.yml")).unwrap();
+    let step = |name: &str| {
+        let (_, rest) = action.split_once(&format!("- name: {name}\n")).unwrap();
+        rest.split("\n    - ").next().unwrap().to_string()
+    };
+    let found = step("The base's newest proof");
+    assert!(found.contains("if: inputs.plan == 'true' &&"), "{found}");
+    let kept = step("Keep the base's proof for the gate");
+    assert!(kept.contains("name: fearlezz-base\n"), "{kept}");
+    // Always there, so a plan run again without a proof leaves none of an earlier one.
+    assert!(kept.contains("/fearlezz-base/looked\n"), "{kept}");
+    let used = step("The base's proof the plan used");
+    assert!(used.contains("if: inputs.gate == 'true'\n"), "{used}");
+    assert!(used.contains("pattern: fearlezz-base\n"), "{used}");
+}
+
+#[test]
+fn a_proof_of_a_pull_request_is_never_reused() {
+    let repo = branch();
+    base_proof(&repo);
+    edit_base(&repo, |p| {
+        p["pull"] = serde_json::json!({ "number": 3, "title": "feat: y" });
+    });
+    assert!(planned(&repo).contains(&"mac/ui".into()));
+}
+
+/// The base's push never ran a scheduled check, so a change that takes it off its schedule
+/// runs it.
+#[test]
+fn a_scheduled_check_of_the_base_is_never_reused() {
+    let scheduled = CONFIG.replace("job = \"ui\"", "job = \"ui\"\nschedule = true");
+    let repo = repo_with(&scheduled);
+    for id in ["linux", "mac"] {
+        assert_ok(&run_leg(&repo, id, &[], &[]));
+    }
+    assert_ok(&gate(&repo, &[], &[]).0);
+    std::fs::rename(repo.path("out"), repo.path("base")).unwrap();
+    repo.branch("feat/x");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write("fearlezz.toml", &config.replace("schedule = true\n", ""));
+    repo.commit("prove ui on every change");
+    assert_eq!(planned(&repo), ["mac/ui"]);
+}
+
 #[test]
 fn a_push_reuses_nothing() {
     let repo = branch();

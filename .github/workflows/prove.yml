@@ -9,7 +9,7 @@ name: Fearlezz proof
 # The plan job prints the legs `fearlezz.toml` makes (one per platform and job), each leg runs
 # its own checks on its platform's runner, and the gate combines their proofs into one: the
 # job to require. Its caller grants `contents: read` and `actions: read` (a pull request reuses
-# passes from its base commit's proof), and `id-token: write` to send the proof to the proof
+# passes from its base branch's proof), and `id-token: write` to send the proof to the proof
 # host. A leg that needs its own setup steps (a toolchain action, a display server) uses the
 # action in the project's own three jobs instead; the README shows them.
 
@@ -48,7 +48,7 @@ jobs:
 
   leg:
     needs: plan
-    # Every check reused from the base commit's proof leaves no leg to run.
+    # Every check reused from the base branch's proof leaves no leg to run.
     if: needs.plan.outputs.legs != '[]'
     name: leg ${{ matrix.leg }}
     strategy:

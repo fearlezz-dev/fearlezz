@@ -12,7 +12,7 @@ on:
 
 permissions:
   contents: read
-  # A pull request reuses passes from the proof its base commit's push kept.
+  # A pull request reuses passes from the newest proof a push to its base branch kept.
   actions: read
   # Lets the run prove itself to the proof host and send it the proof.
   id-token: write
