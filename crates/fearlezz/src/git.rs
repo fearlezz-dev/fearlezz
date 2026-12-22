@@ -229,6 +229,13 @@ impl Git {
             .map(|s| s.trim().to_string())
     }
 
+    /// Where this branch left the branch `base` of `origin`, if `origin` has it.
+    pub(crate) fn merge_base_on_origin(&self, base: &str) -> Option<String> {
+        let branch = format!("refs/remotes/origin/{base}");
+        let commit = self.git(&["merge-base", "HEAD", &branch]).ok()?;
+        Some(commit.trim().to_string())
+    }
+
     /// A checkout of `commit` shared by every journal, and a hold on it: while the returned
     /// file lives, no other command removes it. Keeps the three most recently used and
     /// removes older ones nobody holds. `name` tells apart checkouts of one commit, such as

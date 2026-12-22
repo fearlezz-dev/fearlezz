@@ -41,6 +41,8 @@ pub(crate) struct Workflow {
     pub file: Option<String>,
     /// The ref the run is for, such as `refs/heads/main` or `refs/pull/24/merge`.
     git_ref: Option<String>,
+    /// Whether GitHub protects that ref, `GITHUB_REF_PROTECTED`.
+    protected: bool,
     /// The event that started the workflow, such as `push` or `pull_request`.
     event_name: Option<String>,
     /// The event, Null without one or when its file cannot be read.
@@ -101,6 +103,7 @@ impl Workflow {
             job: var("GITHUB_JOB"),
             ci_job: CiJob::read(&var),
             git_ref: var("GITHUB_REF"),
+            protected: var("GITHUB_REF_PROTECTED").is_some_and(|v| v == "true"),
             event_name: var("GITHUB_EVENT_NAME"),
             event,
         }
@@ -115,9 +118,20 @@ impl Workflow {
         self.text("/pull_request/title")
     }
 
-    /// The branch the pull request goes into, when the event is one.
+    /// The branch the change goes into, when the event is a pull request or a merge queue's.
     pub(crate) fn target(&self) -> Option<&str> {
-        self.text("/pull_request/base/ref")
+        self.text("/pull_request/base/ref").or_else(|| {
+            self.text("/merge_group/base_ref")?
+                .strip_prefix("refs/heads/")
+        })
+    }
+
+    /// The branch the run is for, when GitHub protects it.
+    pub(crate) fn protected_branch(&self) -> Option<&str> {
+        self.git_ref
+            .as_deref()?
+            .strip_prefix("refs/heads/")
+            .filter(|_| self.protected)
     }
 
     /// The repository's default branch, as the event names it.
