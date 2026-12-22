@@ -1,5 +1,5 @@
 //! This repository's own workflows: what they tell a person when a deploy or a release fails,
-//! and which release merges itself.
+//! which release merges itself, and which run starts again because GitHub had no Mac for it.
 
 // Clippy applies its test allowances (unwrap, expect, panic) only to cfg(test) code.
 #![cfg(test)]
@@ -457,4 +457,290 @@ fn a_program_a_test_wrote_runs_while_other_tests_start_programs() {
     });
     let failed = writer.join().unwrap();
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// What GitHub says of a job it never gave a machine, and of one a newer run cancelled.
+const NO_MACHINE: &str =
+    "The job was not acquired by Runner of type hosted even after multiple attempts";
+const CANCELLED: &str = "Canceling since a higher priority waiting request for proof-7 exists";
+
+/// GitHub as `retry-mac.sh` asks it: one run of a workflow, its jobs with what GitHub noted on
+/// each, and what else is on its branch.
+struct Ended {
+    run: serde_json::Value,
+    jobs: Vec<serde_json::Value>,
+    notes: Vec<&'static str>,
+    /// What GitHub noted on job 3, for a run with two that waited.
+    third: Vec<&'static str>,
+    /// The other runs of the proof on its branch.
+    others: Vec<serde_json::Value>,
+    tip: &'static str,
+    pulls: serde_json::Value,
+}
+
+/// A job that ran on a machine.
+fn ran(name: &str, conclusion: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": 1, "name": name, "conclusion": conclusion, "runner_id": 1_000,
+        "labels": ["ubuntu-latest"], "steps": [{ "name": "Set up job" }],
+    })
+}
+
+/// A job that ended without a machine.
+fn waited(name: &str, label: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": 2, "name": name, "conclusion": "cancelled", "runner_id": 0,
+        "labels": [label], "steps": [],
+    })
+}
+
+/// Another run of the proof on the same branch name.
+fn other(id: u64, event: &str, repository: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "event": event, "head_repository": { "full_name": repository },
+    })
+}
+
+impl Ended {
+    /// A pull request's proof whose Mac never came, which fails its gate.
+    fn proof() -> Ended {
+        Ended {
+            run: serde_json::json!({
+                "id": 70, "status": "completed", "conclusion": "failure", "run_attempt": 1, "event": "pull_request",
+                "path": ".github/workflows/proof.yml", "head_branch": "fix/a b", "head_sha": "abc",
+                "head_repository": { "full_name": "acme/widget" },
+            }),
+            jobs: vec![
+                ran("plan", "success"),
+                ran("leg linux", "success"),
+                waited("leg macos", "macos-latest"),
+                ran("proof", "failure"),
+            ],
+            notes: vec![NO_MACHINE, "Due to capacity constraints, jobs may wait."],
+            third: vec![],
+            others: vec![other(60, "pull_request", "acme/widget")],
+            tip: "abc",
+            pulls: serde_json::json!([{ "head": { "sha": "abc" } }]),
+        }
+    }
+
+    /// A release whose Mac build never came.
+    fn release() -> Ended {
+        let mut release = Ended::proof();
+        release.run["path"] = ".github/workflows/release.yml".into();
+        release.run["event"] = "push".into();
+        release.run["head_branch"] = "main".into();
+        release.jobs = vec![
+            ran("build (linux-x86_64)", "success"),
+            waited("build (macos)", "macos-latest"),
+            ran("publish", "skipped"),
+            ran("tell", "success"),
+        ];
+        // Pushes after it start runs of their own, which release nothing.
+        release.others = vec![other(90, "push", "acme/widget")];
+        release.tip = "def";
+        release.pulls = serde_json::json!([]);
+        release
+    }
+
+    /// Whether the end of its attempt `attempt` starts its failed jobs again, once, and what
+    /// it said.
+    fn retried_at(&self, attempt: u64) -> (bool, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = |name: &str, value: serde_json::Value| {
+            std::fs::write(dir.path().join(name), value.to_string()).unwrap();
+        };
+        answer("run", self.run.clone());
+        answer("jobs", serde_json::json!({ "jobs": self.jobs }));
+        for (file, notes) in [("notes", &self.notes), ("third", &self.third)] {
+            let notes: Vec<_> = notes
+                .iter()
+                .map(|m| serde_json::json!({ "message": m }))
+                .collect();
+            answer(file, notes.into());
+        }
+        let mut runs = self.others.clone();
+        runs.push(self.run.clone());
+        answer("runs", serde_json::json!({ "workflow_runs": runs }));
+        answer(
+            "branch",
+            serde_json::json!({ "commit": { "sha": self.tip } }),
+        );
+        answer("pulls", self.pulls.clone());
+        executable(
+            &dir.path().join("gh"),
+            r#"#!/usr/bin/env bash
+set -eu
+[ "$1" = api ] || exit 3
+shift
+filter=.
+method=GET
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --paginate) ;;
+    --jq) filter=$2; shift ;;
+    --method) method=$2; shift ;;
+    *) asked=$1 ;;
+  esac
+  shift
+done
+r=repos/acme/widget
+case "$method $asked" in
+  "POST $r/actions/runs/70/rerun-failed-jobs") echo again >> "$ANSWERS/writes"; exit ;;
+esac
+[ "$method" = GET ] || exit 3
+case "$asked" in
+  "$r/actions/runs/70") file=run ;;
+  "$r/actions/runs/70/attempts/$ATTEMPT/jobs?per_page=100") file=jobs ;;
+  "$r/check-runs/2/annotations?per_page=100") file=notes ;;
+  "$r/check-runs/3/annotations?per_page=100") file=third ;;
+  "$r/actions/workflows/proof.yml/runs?branch=fix%2Fa%20b&per_page=50") file=runs ;;
+  "$r/branches/fix%2Fa%20b") file=branch ;;
+  "$r/pulls?state=open&head=acme:fix%2Fa%20b") file=pulls ;;
+  *) echo "asked $asked" >&2; exit 3 ;;
+esac
+jq -r "$filter" "$ANSWERS/$file"
+"#,
+        );
+        let out = Command::new("bash")
+            .arg(root().join(".github/scripts/retry-mac.sh"))
+            .env("PATH", path_with(dir.path()))
+            .env("ANSWERS", dir.path())
+            .env("GITHUB_REPOSITORY", "acme/widget")
+            .env("RUN_ID", "70")
+            .env("ATTEMPT", attempt.to_string())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success(),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let writes = std::fs::read_to_string(dir.path().join("writes")).unwrap_or_default();
+        assert!(writes.lines().count() <= 1, "{writes}");
+        (!writes.is_empty(), said)
+    }
+
+    fn retried(&self) -> bool {
+        self.retried_at(1).0
+    }
+
+    fn with(mut self, change: impl FnOnce(&mut Ended)) -> Ended {
+        change(&mut self);
+        self
+    }
+}
+
+#[test]
+fn a_run_starts_again_when_github_never_gave_it_a_mac() {
+    let (again, said) = Ended::proof().retried_at(1);
+    assert!(again, "{said}");
+    assert!(said.contains("leg macos"), "it says which job: {said}");
+    assert!(Ended::release().retried());
+    let push = Ended::proof().with(|e| {
+        e.run["event"] = "push".into();
+        e.pulls = serde_json::json!([]);
+    });
+    assert!(push.retried());
+}
+
+#[test]
+fn a_run_starts_at_most_three_times() {
+    let at = |attempt: u64| {
+        let ended = Ended::proof().with(|e| e.run["run_attempt"] = attempt.into());
+        ended.retried_at(attempt).0
+    };
+    assert!(at(2));
+    assert!(!at(3));
+    assert!(!at(9), "restarts by hand count too");
+}
+
+#[test]
+fn a_run_someone_started_again_is_left_alone() {
+    let started = Ended::proof().with(|e| e.run["run_attempt"] = 2.into());
+    assert!(!started.retried_at(1).0);
+    let going = Ended::proof().with(|e| e.run["status"] = "in_progress".into());
+    assert!(!going.retried());
+}
+
+#[test]
+fn a_job_that_failed_or_was_cancelled_never_starts_again() {
+    let mac = |change: fn(&mut serde_json::Value)| {
+        Ended::proof().with(|e| change(&mut e.jobs[2])).retried()
+    };
+    assert!(!mac(|job| job["conclusion"] = "failure".into()));
+    assert!(!mac(|job| job["conclusion"] = "timed_out".into()));
+    assert!(!mac(|job| job["runner_id"] = 1_000.into()));
+    assert!(!mac(|job| job["runner_id"] = serde_json::Value::Null));
+    assert!(!mac(
+        |job| job["steps"] = serde_json::json!([{ "name": "Set up job" }])
+    ));
+    assert!(!mac(
+        |job| job["labels"] = serde_json::json!(["ubuntu-latest"])
+    ));
+    // GitHub's own words decide: a cancelled job that was still waiting looks the same.
+    let noted = |notes: Vec<&'static str>| Ended::proof().with(|e| e.notes = notes).retried();
+    assert!(!noted(vec![CANCELLED]));
+    assert!(!noted(vec![NO_MACHINE, CANCELLED]));
+    assert!(!noted(vec![]));
+}
+
+#[test]
+fn a_real_failure_beside_the_missing_mac_keeps_the_run_as_it_is() {
+    let linux = |conclusion: &'static str| {
+        Ended::proof()
+            .with(|e| e.jobs[1] = ran("leg linux", conclusion))
+            .retried()
+    };
+    assert!(!linux("failure"));
+    assert!(!linux("cancelled"));
+    let gate = Ended::proof().with(|e| e.jobs[3] = ran("proof", "cancelled"));
+    assert!(!gate.retried(), "someone cancelled the run");
+    let release = Ended::release().with(|e| e.jobs[0] = ran("build (linux-x86_64)", "failure"));
+    assert!(!release.retried());
+    // Only the proof's gate fails because of the Mac.
+    let release = Ended::release().with(|e| e.jobs[2] = ran("proof", "failure"));
+    assert!(!release.retried());
+    // Each job that waited must have GitHub's word that it had no machine.
+    let two = |notes: Vec<&'static str>| {
+        let mut second = waited("leg macos/ui", "macos-latest");
+        second["id"] = 3.into();
+        let ended = Ended::proof().with(|e| {
+            e.jobs.push(second);
+            e.third = notes;
+        });
+        ended.retried()
+    };
+    assert!(two(vec![NO_MACHINE]));
+    assert!(!two(vec![CANCELLED]));
+    let green = Ended::proof().with(|e| e.jobs.truncate(2));
+    assert!(!green.retried());
+}
+
+/// A job that always runs still ends well when someone cancels the run at its very end.
+#[test]
+fn a_cancelled_run_never_starts_again() {
+    let cancelled = |ended: Ended| ended.with(|e| e.run["conclusion"] = "cancelled".into());
+    assert!(!cancelled(Ended::release()).retried());
+    assert!(!cancelled(Ended::proof()).retried());
+}
+
+/// Starting an older proof again would cancel the newer one, which shares its concurrency group.
+#[test]
+fn only_the_newest_proof_of_open_work_starts_again() {
+    let beside = |event: &str, repository: &str| {
+        let other = other(71, event, repository);
+        Ended::proof().with(|e| e.others.push(other)).retried()
+    };
+    assert!(!beside("pull_request", "acme/widget"));
+    // Neither shares the group, though the branch has the same name.
+    assert!(beside("pull_request", "else/widget"));
+    assert!(beside("workflow_dispatch", "acme/widget"));
+    assert!(!Ended::proof().with(|e| e.tip = "def").retried());
+    let closed = Ended::proof().with(|e| e.pulls = serde_json::json!([]));
+    assert!(!closed.retried());
+    let fork = Ended::proof()
+        .with(|e| e.run["head_repository"] = serde_json::json!({ "full_name": "else/widget" }));
+    assert!(!fork.retried());
 }
