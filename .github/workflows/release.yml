@@ -208,9 +208,10 @@ jobs:
         run: SAYS="release-please on $GITHUB_SHA, $RUN" .github/scripts/standing-issue.sh
       - name: The release
         if: >-
+          !cancelled() && (
           contains(fromJSON('["failure", "cancelled"]'), needs.build.result)
           || contains(fromJSON('["failure", "cancelled"]'), needs.publish.result)
-          || needs.publish.outputs.newest == 'true'
+          || needs.publish.outputs.newest == 'true')
         env:
           TITLE: Release failed
           OUTCOME: ${{ needs.build.result == 'success' && needs.publish.result == 'success' && 'works' || 'failed' }}
