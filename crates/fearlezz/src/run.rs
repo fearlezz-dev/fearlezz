@@ -23,8 +23,8 @@ pub(crate) struct Where<'a> {
     pub shell: Option<&'a str>,
     pub tree: &'a str,
     pub journal: &'a str,
-    /// Whether the work is a pull request from a fork; none when that is not known.
-    pub fork: Option<bool>,
+    /// Whose the work is; none when that is not known.
+    pub whose: Option<crate::title::Whose>,
     pub stage: &'a str,
     /// Extra variables for this run, such as the ports of running services. Not inputs:
     /// a port says where a service listens, not what the check proves.
@@ -157,7 +157,7 @@ pub(crate) fn execute(
         parts: inputs.parts.clone(),
         tree: at.tree.to_string(),
         journal: at.journal.to_string(),
-        fork: at.fork,
+        whose: at.whose,
         stage: at.stage.to_string(),
         outcome: if passed {
             Outcome::Passed

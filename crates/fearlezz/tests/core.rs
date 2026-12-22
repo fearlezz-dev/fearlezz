@@ -705,7 +705,7 @@ fn the_final_stage_never_counts_a_pass_of_other_work() {
 fn the_final_stage_counts_nothing_of_a_pull_request_from_a_fork() {
     for (answer, fresh) in [
         (r#""isCrossRepository":false"#, false),
-        (r#""isCrossRepository":true"#, true),
+        (r#""isCrossRepository":true,"number":7"#, true),
         // Whether it is one is not known.
         (r#""number":7"#, true),
     ] {
@@ -761,9 +761,12 @@ fn runs_again_after(stage: &str, first: &str, then: &str) -> bool {
 
 #[test]
 fn a_pass_keeps_whether_it_was_made_on_a_fork() {
-    let pull = |state: &str, fork: bool| {
-        format!(r#"echo '{{"title":"feat: a","state":"{state}","isCrossRepository":{fork}}}'"#)
+    let numbered = |number: u32, state: &str, fork: bool| {
+        format!(
+            r#"echo '{{"number":{number},"title":"feat: a","state":"{state}","isCrossRepository":{fork}}}'"#
+        )
     };
+    let pull = |state: &str, fork: bool| numbered(7, state, fork);
     let down = "echo 'no network' >&2; exit 1";
     // Closed since, so the branch has no open pull request any more.
     assert!(runs_again(&pull("OPEN", true), &pull("CLOSED", true)));
@@ -779,8 +782,14 @@ fn a_pass_keeps_whether_it_was_made_on_a_fork() {
     // A journal can go on over branches: a fork's last stage answers for the fork alone.
     let at_last = |then: &str| runs_again_after("merge", &pull("OPEN", true), then);
     assert!(at_last(&pull("OPEN", false)));
+    assert!(at_last(&numbered(8, "OPEN", true)), "another fork");
+    assert!(at_last(down), "it may be other work now");
     assert!(!at_last(&pull("OPEN", true)));
-    assert!(!at_last(down));
+    assert!(!at_last(&pull("CLOSED", true)));
+    // Nor does the project's own last stage answer for a fork.
+    let own = pull("OPEN", false);
+    assert!(runs_again_after("merge", &own, &pull("OPEN", true)));
+    assert!(!runs_again_after("merge", &own, down));
 }
 
 /// Where Fearlezz cannot tell a fork from the project's own work, nothing counts as its own.
