@@ -456,7 +456,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const p = current();
     return g && p && !right(p) && g.list.some(right) ? g : undefined;
   };
-  /** Takes back the last looks right, all of it, on the picture it was said on; elsewhere the one
+  /** Takes back the last looks right, all of it, on any picture it was said of; elsewhere the one
    * on the picture shown (on its whole change once all of it looks right), else the last one,
    * back on its picture. What the host said if it refused. */
   const undo = async () => {
@@ -466,13 +466,15 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const members = change()?.members ?? [p];
     const here = members.every(right) ? members : [p].filter(right);
     const last = g?.list.filter(right) ?? [];
-    const list = g && last.length && (!here.length || (g.key === p.key && g.pass === pass())) ? last : here;
+    const list = g && last.length && (!here.length || last.some((q) => q.key === p.key)) ? last : here;
     if (g && list === last) {
       show(g.pass, g.key);
       setGave(undefined);
     }
-    const refused = await Promise.all(batch(() => list.map((q) => withdraw(props.run, q))));
-    return refused.find((r) => r);
+    const refused = (await Promise.all(batch(() => list.map((q) => withdraw(props.run, q))))).find((r) => r);
+    // Refused, it stands again, so the next Undo is of all of it too.
+    if (refused && list === last) setGave((now) => now ?? g);
+    return refused;
   };
   const [keysShown, setKeysShown] = createSignal(false);
   // The choice of how far a looks right reaches (Shift+Y), floating over the stage.
@@ -1308,16 +1310,17 @@ function ReviewBar(props: {
   // Pressed once what it would say holds: on a change, once every picture of it looks right,
   // so one that looked right before never keeps the rest waiting.
   const pressed = () => (props.change ? props.change.every((q) => standingOf(props.state, props.run, q) === "looks_right") : !!verdict());
-  // Looks right was pressed before the picture was on the screen: said until it is.
-  const [early, setEarly] = createSignal<string>();
-  createEffect(() => props.shows === "shown" && setEarly(undefined));
+  // Looks right was pressed before the picture was on the screen: said until it is pressed again
+  // or another picture shows, since the picture may come a moment later.
+  const [early, setEarly] = createSignal(false);
+  createEffect(on(() => props.shown.key, () => setEarly(false), { defer: true }));
   // On to the next picture at once; a refusal is said on whichever picture shows then.
   const send = async (list: Shown[] = reach()) => {
     if (props.shows !== "shown") {
-      setEarly(props.shown.key);
+      setEarly(true);
       return;
     }
-    setEarly(undefined);
+    setEarly(false);
     setError("");
     props.onMenu(false);
     const named = title(props.shown.parts);
@@ -1335,6 +1338,8 @@ function ReviewBar(props: {
     document.addEventListener("pointerdown", away);
     onCleanup(() => document.removeEventListener("pointerdown", away));
   });
+  /** The way out when the earlier run on the left is what does not load. */
+  const orBase = () => (props.onlyNow && props.shown.picture.before ? ", or compare with the base (B)" : "");
   const whole = () => {
     const side = props.shown.picture.after ? "after" : "before";
     props.onDraft({ side, region: { x: 0, y: 0, w: 1, h: 1 } });
@@ -1498,9 +1503,13 @@ function ReviewBar(props: {
             </Button>
           )}
         </Show>
-        <Show when={early() === props.shown.key && props.shows !== "shown"}>
+        <Show when={early()}>
           <p class="said" data-early role="status">
-            {props.shows === "failed" ? `This picture did not load, so it cannot look right yet. Reload the page${props.onlyNow && props.shown.picture.before ? ", or compare with the base (B)" : ""}.` : "Not said yet: this picture is still loading. Press again once you see it."}
+            {props.shows === "shown"
+              ? "Not said yet: the picture was not here when you pressed. Press again."
+              : props.shows === "failed"
+                ? `This picture did not load, so it cannot look right yet. Reload the page${orBase()}.`
+                : `Not said yet: this picture is still loading. Press again once you see it${orBase()}.`}
           </p>
         </Show>
         <Show when={standing() === "needs_change"}>

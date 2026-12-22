@@ -9,7 +9,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { agoShort, span } from "./admin";
 import { Failures, failedOf } from "./Failures";
 import { hoped, seen } from "./hopes";
-import { Feed, type Status, connect } from "./live";
+import { GATHER_MS, Feed, type Status, connect } from "./live";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { Loader } from "./parts/Loader";
@@ -51,7 +51,7 @@ export function App(props: { shared?: string | undefined }) {
       });
     }
     if (next.kind === "gone") setGone(next.why);
-  });
+  }, GATHER_MS);
   onCleanup(() => {
     stop();
     clearInterval(tick);

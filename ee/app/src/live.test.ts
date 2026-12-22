@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Feed, apply, applyWork, connect, namedTests, stateOf } from "./live";
+import { Feed, GATHER_MS, apply, applyWork, connect, namedTests, stateOf } from "./live";
 import type { Case, Check, Live, PictureVerdict, Review, Run, Snapshot } from "./proof";
 
 const run: Run = {
@@ -217,7 +217,7 @@ describe("connect", () => {
 
   test("a burst of events is handed on once, with the newest", async () => {
     const shown: unknown[] = [];
-    const stop = connect<number, number>("/work", feed, (s) => shown.push(s.kind === "live" ? s.state : s.kind));
+    const stop = connect<number, number>("/work", feed, (s) => shown.push(s.kind === "live" ? s.state : s.kind), GATHER_MS);
     for (let n = 1; n <= 100; n++) Socket.last.send(n);
     expect(shown).toEqual([1]);
     await Bun.sleep(80);
@@ -225,9 +225,19 @@ describe("connect", () => {
     stop();
   });
 
+  // The board adds the tree of efforts to its feed beside the connection, so a state kept back
+  // here would put the board before it back on the page.
+  test("without a time to gather, each state is handed on as it comes", () => {
+    const shown: unknown[] = [];
+    const stop = connect<number, number>("/board", feed, (s) => shown.push(s.kind === "live" ? s.state : s.kind));
+    for (let n = 1; n <= 3; n++) Socket.last.send(n);
+    expect(shown).toEqual([1, 2, 3]);
+    stop();
+  });
+
   test("what came before the connection dropped still shows", () => {
     const shown: unknown[] = [];
-    const stop = connect<number, number>("/work", feed, (s) => shown.push(s.kind === "live" ? s.state : s.kind));
+    const stop = connect<number, number>("/work", feed, (s) => shown.push(s.kind === "live" ? s.state : s.kind), GATHER_MS);
     Socket.last.send(1);
     Socket.last.send(2);
     Socket.last.onclose?.({ code: 1008, reason: "gone" });
@@ -237,7 +247,7 @@ describe("connect", () => {
 
   test("a page that left hears nothing more", async () => {
     const shown: unknown[] = [];
-    const stop = connect<number, number>("/work", feed, (s) => shown.push(s.kind));
+    const stop = connect<number, number>("/work", feed, (s) => shown.push(s.kind), GATHER_MS);
     Socket.last.send(1);
     Socket.last.send(2);
     stop();

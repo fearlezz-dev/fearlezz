@@ -4,7 +4,7 @@
 // the difference a redline; looks right is a stamp. A phone has a layout of its own.
 
 import { type Page, expect, test } from "@playwright/test";
-import { openIndex, pick, settled, show } from "./host";
+import { onScreen, openIndex, pick, settled, show } from "./host";
 import { MANY, REVIEW_PATH, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
@@ -253,6 +253,7 @@ test("a picture that looks right carries the approval stamp", async ({ page }) =
 
 test("y stamps every sheet of a change", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK.changes!.world);
+  await onScreen(page);
   await page.keyboard.press("y");
   await page.keyboard.press("k");
   await expect(page.locator("[data-stamp]")).toContainText("3 SHEETS");
@@ -260,6 +261,7 @@ test("y stamps every sheet of a change", async ({ page }) => {
 
 test("a change that looks right is marked so in the index, the strongest mark in the ok tone", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK.changes!.world);
+  await onScreen(page);
   await page.keyboard.press("y");
   const ok = ".bp-mark-strong.is-ok";
   await openIndex(page);

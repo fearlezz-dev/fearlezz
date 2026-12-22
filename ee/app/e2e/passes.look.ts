@@ -3,7 +3,7 @@
 // the proof, F grows the picture, Shift+Y picks how far looks right reaches and y reuses it.
 
 import { type Page, expect, test } from "@playwright/test";
-import { openIndex, pick, settled, show } from "./host";
+import { onScreen, openIndex, pick, settled, show } from "./host";
 import { REVIEW_PATH, WORK, WORK_PATH } from "./states";
 
 const CHANGES = WORK.changes!.world;
@@ -37,6 +37,7 @@ test("pass 1 lists changes biggest first and y judges every picture of one", asy
   await expect(page.locator("[data-change-key]").nth(0)).toHaveAttribute("data-size", "3");
   await expect(page.locator("[data-change-key]").nth(1)).toHaveAttribute("data-size", "2");
   expect(await spotNames(page)).toEqual(LIGHT);
+  await onScreen(page);
   await page.keyboard.press("y");
   // On to the next change that waits, the first all looking right.
   expect(await spotNames(page)).toEqual(DARK);
@@ -53,6 +54,7 @@ test("y says looks right on the rest of a change one picture of which looked rig
   await page.keyboard.press("h");
   await expect(page.locator(current)).toHaveAttribute("data-picture", "ee-page-look/profile/desktop/light.png");
   await expect(page.locator('[data-say="looks_right"]')).toHaveAttribute("aria-pressed", "false");
+  await onScreen(page);
   await page.keyboard.press("y");
   await page.keyboard.press("k");
   for (const name of LIGHT) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
@@ -149,11 +151,13 @@ test("Shift+Y picks how far looks right reaches and y reuses it", async ({ page 
   await expect(page.locator("[data-say-menu]")).toBeVisible();
   // Its viewport: the desktop light and dark.
   await page.keyboard.press("2");
+  await onScreen(page);
   await page.keyboard.press("y");
   await expect(page.locator("[data-say-menu]")).toBeHidden();
   for (const name of ["profile/desktop/light.png", "profile/desktop/dark.png"]) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
   // y alone reaches as far again, on the mobile viewport.
   await pick(page, "ee-page-look/profile/mobile/light.png");
+  await onScreen(page);
   await page.keyboard.press("y");
   for (const name of ["profile/mobile/light.png", "profile/mobile/dark.png"]) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
 });

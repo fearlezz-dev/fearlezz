@@ -23,6 +23,7 @@ test("looks right shows at once, and a refusal takes it back", async ({ page }) 
   });
   const first = await page.locator(current).getAttribute("data-picture");
   const tile = page.locator(`[data-picture="${first}"]`);
+  await onScreen(page);
   await page.keyboard.press("y");
   await expect(tile).toHaveAttribute("data-verdict", "looks_right");
   await expect(page.locator(current)).not.toHaveAttribute("data-picture", first!);
@@ -112,11 +113,14 @@ test("a picture still loading gets no looks right, and says so", async ({ page }
   await expect(page.locator("[data-early]")).toContainText("still loading");
   await expect(page.locator(current)).toHaveAttribute("data-picture", here);
   await expect(picture).toHaveAttribute("data-verdict", "none");
-  // Once it shows, the words go, and nothing was said for the person meanwhile.
+  // Once it shows, nothing was said for the person meanwhile, and the words stay until they press
+  // again: a picture that came a moment after the press would take them away unread.
   load();
-  await expect(page.locator("[data-early]")).toHaveCount(0);
+  await expect(page.locator("[data-early]")).toContainText("Press again");
+  await expect(page.locator("[data-early]")).not.toContainText("still loading");
   await expect(picture).toHaveAttribute("data-verdict", "none");
   await page.keyboard.press("y");
+  await expect(page.locator("[data-early]")).toHaveCount(0);
   await expect(picture).toHaveAttribute("data-verdict", "looks_right");
 });
 
@@ -145,6 +149,29 @@ test("u takes back all of the last looks right on its own picture too, a film's 
   await page.keyboard.press("y");
   await expect(still).toHaveAttribute("data-verdict", "looks_right");
   await pick(page, "ee-page-look/profile/desktop/light.webm");
+  await page.keyboard.press("u");
+  await expect(film).toHaveAttribute("data-verdict", "none");
+  await expect(still).toHaveAttribute("data-verdict", "none");
+});
+
+test("u on another picture of the last looks right takes back all of it, again after a refusal", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  const film = page.locator('[data-picture="ee-page-look/profile/desktop/light.webm"]');
+  const still = page.locator('[data-picture="ee-page-look/profile/desktop/light.png"]');
+  let refuse = true;
+  await page.route("**/verdicts", (route) =>
+    route.request().method() === "DELETE" && refuse ? route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }) : route.fulfill({ json: {} }),
+  );
+  await pick(page, "ee-page-look/profile/desktop/light.webm");
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(still).toHaveAttribute("data-verdict", "looks_right");
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  await page.keyboard.press("u");
+  await expect(page.getByText("the proof host failed; try again")).toBeVisible();
+  await expect(film).toHaveAttribute("data-verdict", "looks_right");
+  await expect(still).toHaveAttribute("data-verdict", "looks_right");
+  refuse = false;
   await page.keyboard.press("u");
   await expect(film).toHaveAttribute("data-verdict", "none");
   await expect(still).toHaveAttribute("data-verdict", "none");
@@ -237,6 +264,7 @@ const swatch = (page: import("@playwright/test").Page, name: string) => page.loc
 test("a film's looks right reaches the still of its viewport and theme", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
   await pick(page, "ee-page-look/profile/desktop/light.webm");
+  await onScreen(page);
   await page.keyboard.press("y");
   await expect(swatch(page, "desktop/light.webm")).toHaveAttribute("data-verdict", "looks_right");
   await expect(swatch(page, "desktop/light.png")).toHaveAttribute("data-verdict", "looks_right");
@@ -268,6 +296,7 @@ test("Shift+Y opens the board: a shape picks, a tile is taken out, and Y says it
   await expect(tile(page, "desktop/light.png")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("[data-reach-tally]")).toContainText("Marks 3");
   await expect(page.locator('[data-say-scope="viewport"]')).toHaveAttribute("aria-pressed", "false");
+  await onScreen(page);
   await page.keyboard.press("y");
   await expect(page.locator("[data-say-menu]")).toBeHidden();
   for (const name of ["desktop/light.webm", "desktop/dark.webm", "desktop/dark.png"])
@@ -319,6 +348,7 @@ test("the board shows what already looks right and the note a looks right resolv
   await pick(page, "ee-page-look/profile/desktop/dark.png");
   await board(page);
   await page.keyboard.press("2");
+  await onScreen(page);
   await page.keyboard.press("y");
   await pick(page, "ee-page-look/profile/mobile/dark.png");
   await page.keyboard.press("n");
@@ -339,6 +369,7 @@ test("the board shows what already looks right and the note a looks right resolv
   await expect(tile(page, "desktop/light.png")).toHaveAttribute("aria-pressed", "false");
   await tile(page, "desktop/light.png").click();
   await expect(tile(page, "desktop/light.png")).toHaveAttribute("aria-pressed", "false");
+  await onScreen(page);
   await page.locator("[data-say-reach]").click();
   await expect(swatch(page, "mobile/dark.png")).toHaveAttribute("data-verdict", "looks_right");
 });
@@ -440,6 +471,7 @@ test("stepping through the pictures never scrolls the page, only the sidebar", a
 test("keys say looks right, take it back, and start a note", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   const first = await page.locator(current).getAttribute("data-picture");
+  await onScreen(page);
   await page.keyboard.press("y");
   await expect(page.locator(current)).not.toHaveAttribute("data-picture", first!);
   await page.keyboard.press("n");
@@ -576,6 +608,7 @@ test("the page opens on the first picture that waits for a look", async ({ page 
   await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
   await expect(page.locator(current)).toHaveAttribute("data-picture", "ee-page-look/profile/mobile/light.png");
   // Opened, it stays while what waits changes.
+  await onScreen(page);
   await page.keyboard.press("y");
   await expect(page.locator(current)).toHaveAttribute("data-picture", "ee-page-look/profile/mobile/dark.png");
 });
