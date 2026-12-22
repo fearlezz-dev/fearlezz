@@ -266,7 +266,7 @@ jobs:
           leg: ${{ toJSON(matrix) }}
   gate:
     needs: [plan, leg]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -278,7 +278,7 @@ jobs:
           gate: true
 ```
 
-The plan (`fearlezz run --ci --plan`) prints the legs for `matrix.include`. Each leg (`--leg`) runs its own checks and keeps its bundle. The gate (`--gate`) combines them into one proof with one job summary: a leg that failed, was cancelled or never ran leaves the commit not proven, and the gate alone judges what the change weakens. Dropping a platform from a check's `on`, or giving a platform another runner, weakens the proof.
+The plan (`fearlezz run --ci --plan`) prints the legs for `matrix.include`. Each leg (`--leg`) runs its own checks and keeps its bundle. The gate (`--gate`) combines them into one proof with one job summary: a leg that failed, was cancelled or never ran leaves the commit not proven (give the gate `if: ${{ !cancelled() }}`, never `always()`, with which the gate of a cancelled run could still turn green for an old title), and the gate alone judges what the change weakens. Dropping a platform from a check's `on`, or giving a platform another runner, weakens the proof.
 
 A pull request reuses a check's pass from the newest proof a push to its base branch kept, of the base commit or one before it, when the check read the same inputs on the same platform there and on the base commit, so a change runs only the checks its inputs reach; the summary marks those `reused`. An edited pull request (`edited`) keeps what its newest earlier run proved of the very same commit, never for a pull request from a fork, nor for a check that failed, is unstable or could not run on the base commit: a new title runs only the checks that read it (with the checks in the same leg that show pictures), and the gate judges red before green again. Give the workflow the `concurrency` shown at the top, for the whole workflow, so a new description waits for the proof that runs. A push proves everything fresh, so a check whose `inputs` leave out a file it reads is caught on the base branch. Locally a check runs once, unless every platform it is on names another `os`.
 
