@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::names::Named;
+use crate::state::Next;
 
 /// What a session start hook that failed tells the agent. No single quote, since the hook
 /// prints it from a single quoted shell word.
@@ -127,16 +128,18 @@ impl Input {
 /// What Fearlezz knows about the work, for judging a hook.
 pub(crate) struct Work {
     pub name: String,
-    pub ready: bool,
-    pub waiting: bool,
     /// The change touches files outside `no_proof`.
     pub needs_proof: bool,
     pub now: String,
-    pub next: String,
+    pub next: Next,
+    /// A question with something to look at still waits for the developer.
+    pub asked: bool,
     /// Notes people left on the proof host that are still open.
     pub open_notes: usize,
     /// How this Fearlezz is behind its proof host, asked only at a session start.
     pub behind: Option<String>,
+    /// Workarounds this Fearlezz makes unneeded, looked for only at a session start.
+    pub workarounds: Option<String>,
 }
 
 pub(crate) enum Answer {
@@ -159,9 +162,14 @@ pub(crate) fn judge(config: &Config, work: &Work, event: Event, input: &Input) -
                 .as_ref()
                 .map(|b| format!(" Update: {b}."))
                 .unwrap_or_default();
+            let workarounds = work
+                .workarounds
+                .as_ref()
+                .map(|w| format!(" Workaround: {w}."))
+                .unwrap_or_default();
             Answer::Context(format!(
                 "This repository proves work with Fearlezz (see the fearlezz skill); only \
-                 fearlezz run counts as proof. Journal {}: {}. next: {}{behind}",
+                 fearlezz run counts as proof. Journal {}: {}. next: {}{behind}{workarounds}",
                 work.name, work.now, work.next
             ))
         }
@@ -171,7 +179,9 @@ pub(crate) fn judge(config: &Config, work: &Work, event: Event, input: &Input) -
              why they fail. Ask the developer: fearlezz say ask \"<question>\""
                 .into(),
         ),
-        Event::BeforeShell if work.needs_proof && opens_pull_request(command) && !work.ready => {
+        Event::BeforeShell
+            if work.needs_proof && opens_pull_request(command) && work.next != Next::Ready =>
+        {
             Answer::Deny(format!(
                 "Fearlezz: a pull request that is not a draft needs the work ready to merge. Open \
                  it with --draft, or first: {}",
@@ -197,9 +207,21 @@ pub(crate) fn judge(config: &Config, work: &Work, event: Event, input: &Input) -
                  \"<question>\""
             ))
         }
-        Event::Stop if input.again || work.waiting || work.ready || !work.needs_proof => {
+        Event::Stop if !input.again && matches!(work.next, Next::Notes(_)) => Answer::KeepGoing(
+            format!("Fearlezz: the developer answered. next: {}", work.next),
+        ),
+        Event::Stop
+            if input.again
+                || matches!(work.next, Next::Waiting(_) | Next::Ready)
+                || !work.needs_proof =>
+        {
             Answer::Nothing
         }
+        Event::Stop if work.asked => Answer::KeepGoing(format!(
+            "Fearlezz: this work is not proven yet, and your question to the developer is still \
+             open. next: {}. If nothing is left that cannot change what they look at, stop.",
+            work.next
+        )),
         Event::Stop => Answer::KeepGoing(format!(
             "Fearlezz: this work is not proven yet. next: {}. If only the developer can decide, \
              run fearlezz say ask \"<question>\" and stop.",

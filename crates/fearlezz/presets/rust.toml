@@ -18,15 +18,18 @@ findings = { read = "cargo", lints = ["clippy", "rustc"] }
 # component) and write in fearlezz.toml:
 #
 #   [check.tests]
-#   run = "cargo llvm-cov --quiet --lcov --output-path \"$FEARLEZZ_OUT/lcov.info\""
+#   run = "cargo llvm-cov --no-fail-fast --lcov --output-path \"$FEARLEZZ_OUT/lcov.info\""
 #   coverage = "lcov"
 [check.tests]
-run = "cargo test --quiet"
+# Not --quiet, which leaves out the names of the tests that passed. --no-fail-fast, so a failing
+# test binary does not keep the ones after it from running, and every failed test is named.
+run = "cargo test --no-fail-fast"
 stage = "working"
 each = "Cargo.toml"
 # Each test binary prints "test result: ok. N passed; M failed; ...", and a block
-# "---- <name> stdout ----" per failed test.
-tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed', failed = '(?m)^---- (.+?) stdout ----$' }
+# "---- <name> stdout ----" per failed test. A test that passed is a line "test <name> ... ok",
+# where one that should panic says so after its name, which its failure does not.
+tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed', failed = '(?m)^---- (.+?) stdout ----$', passed = '(?m)^test (.+?)(?: - should panic)? \.\.\. ok$' }
 # Integration tests live in tests folders; unit tests inside src cannot be told apart
 # from the code, so only the former show red before green.
 test_files = ["**/tests/**"]

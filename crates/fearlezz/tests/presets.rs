@@ -234,7 +234,7 @@ fn show_prints_a_piece_as_shipped_with_its_lints_counted() {
     assert!(out.ok, "{}", out.stderr);
     for shipped in [
         "[check.clippy]",
-        "run = \"cargo test --quiet\"",
+        "run = \"cargo test --no-fail-fast\"",
         "each = \"Cargo.toml\"",
         "# Production code never unwraps or panics; tests may.",
         "allow-unwrap-in-tests = true",

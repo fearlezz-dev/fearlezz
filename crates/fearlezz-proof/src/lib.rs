@@ -124,7 +124,7 @@ pub struct Check {
     /// The hash of what it read, so CI on a later commit can tell a pass still holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Where its pass was seen, when it did not run here: the base branch's CI, which ran it
+    /// Where its pass was seen, when it did not run here: the base commit's CI, which ran it
     /// on the same inputs (that run's page, or the commit without one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reused: Option<String>,
@@ -180,7 +180,7 @@ impl Check {
         }
     }
 
-    /// How it came out as people read it: `reused` for a pass the base branch's CI saw.
+    /// How it came out as people read it: `reused` for a pass the base commit's CI saw.
     pub fn word(&self) -> &'static str {
         if self.reused.is_some() {
             "reused"

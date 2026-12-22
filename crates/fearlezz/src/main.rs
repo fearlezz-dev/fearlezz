@@ -3,6 +3,7 @@
 mod action;
 mod asked;
 mod base;
+mod cannot_start;
 mod commits;
 mod config;
 mod counts;
@@ -13,6 +14,7 @@ mod ffmpeg;
 mod files;
 mod findings;
 mod floor;
+mod gate;
 mod generated;
 mod git;
 mod grow;
@@ -30,6 +32,7 @@ mod presets;
 mod process;
 mod proof;
 mod prove;
+mod question;
 mod queue;
 mod read;
 mod record;
@@ -48,6 +51,7 @@ mod tap;
 mod text;
 mod title;
 mod version;
+mod workarounds;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -190,7 +194,14 @@ enum Say {
     /// Leave a one line note for whoever catches up later.
     Note { text: String },
     /// Ask the developer something and wait for them.
-    Ask { question: String },
+    Ask {
+        question: String,
+        /// Show this picture (PNG, JPEG or WebP) with it. Prints a link that opens it in one
+        /// browser, where the developer points at what is wrong or says yes; fearlezz --notes
+        /// shows what they pointed at.
+        #[arg(long, value_name = "PICTURE")]
+        show: Option<PathBuf>,
+    },
     /// Say what was asked, before you build: what the work is for, then what should change, at
     /// most five parts. Your words, which prove nothing.
     Asked {
@@ -252,6 +263,10 @@ enum Setup {
         #[arg(value_enum)]
         event: hooks::Event,
     },
+    /// Serve the newest question of a journal that shows something, to a browser on this machine
+    /// that has its link, until it is answered. `say ask --show` starts it.
+    #[command(hide = true)]
+    Gate { journal: String },
     /// Take one still or film of a window through ScreenCaptureKit (macOS) for the `fearlezz`
     /// that runs this, from a copy of itself, and end. A film ends when stdin closes.
     #[command(hide = true)]
@@ -828,15 +843,17 @@ fn hook_answer(event: hooks::Event, input: &hooks::Input) -> Result<hooks::Answe
     let view = ctx.view(&journal)?;
     let work = hooks::Work {
         name: journal.name.clone(),
-        ready: view.next == Next::Ready,
-        waiting: view.waiting.is_some(),
         needs_proof: wt.changed.iter().any(|p| ctx.config.needs_proof(p)),
         now: view.now.clone(),
-        next: view.next.to_string(),
+        asked: view.questions.waits(ctx.now),
+        next: view.next,
         behind: matches!(event, hooks::Event::SessionStart)
             .then(|| version::behind(&ctx.config))
             .flatten()
             .map(|b| b.to_string()),
+        workarounds: matches!(event, hooks::Event::SessionStart)
+            .then(|| workarounds::done(&ctx.git.root))
+            .flatten(),
         // Asked of the host only where it can hold the agent: a stop it has not held yet.
         open_notes: if matches!(event, hooks::Event::Stop) && !input.again {
             feedback::open_notes(&ctx.git, &host_url(Some(&ctx.config)))
@@ -849,12 +866,20 @@ fn hook_answer(event: hooks::Event, input: &hooks::Input) -> Result<hooks::Answe
 
 fn say(ctx: &Ctx, what: Say) -> Result<bool> {
     match what {
-        Say::Ask { question } => {
+        Say::Ask {
+            question,
+            show: Some(picture),
+        } => question::ask(&mut ctx.journal()?, ctx.now, &question, &picture)?,
+        Say::Ask {
+            question,
+            show: None,
+        } => {
             let mut j = ctx.journal()?;
             j.append(
                 ctx.now,
                 Event::Wait {
                     question: question.clone(),
+                    shown: None,
                 },
             )?;
             println!("asked the developer: {question}");
@@ -1001,7 +1026,20 @@ fn here_host_url() -> String {
 /// `fearlezz --notes`: the open notes on the proof host, with their pictures.
 fn notes() -> Result<bool> {
     let ctx = ctx()?;
-    feedback::notes(&ctx.git, &host_url(Some(&ctx.config)))
+    let url = host_url(Some(&ctx.config));
+    // A detached HEAD has no journal, so no question either.
+    let next = match ctx.journal() {
+        Ok(mut journal) => question::print_notes(&mut journal, ctx.now)?,
+        Err(_) => None,
+    };
+    // The host is asked too, but it cannot take away what this machine knows.
+    if let Some(next) = next
+        && feedback::open_notes(&ctx.git, &url) == 0
+    {
+        println!("next: {next}");
+        return Ok(true);
+    }
+    feedback::notes(&ctx.git, &url)
 }
 
 fn setup(what: Setup) -> Result<bool> {
@@ -1036,6 +1074,9 @@ fn setup(what: Setup) -> Result<bool> {
         } => {
             let film = matches!(kind, CaptureKind::Film);
             return Ok(record::serve_capture(film, window, &path, crop_top));
+        }
+        Setup::Gate { journal } => {
+            gate::serve(&Git::discover(&std::env::current_dir()?)?.common, &journal)?;
         }
         Setup::Down { all } => setup_down(all)?,
     }
@@ -1255,7 +1296,7 @@ fn see(see: &See) -> Result<bool> {
     } else if let Some(name) = &see.journal {
         let found = ctx.all_views()?.into_iter().find(|(v, _)| v.name == *name);
         let (v, _) = found.with_context(|| format!("no journal \"{name}\""))?;
-        print_status(&ctx, &v, (Vec::new(), 0));
+        print_status(&ctx, &v, (Vec::new(), 0))?;
     } else if see.plan {
         plan(&ctx)?;
     } else if let Some(when) = &see.since {
@@ -1286,7 +1327,7 @@ fn see(see: &See) -> Result<bool> {
     } else {
         let j = ctx.journal()?;
         let host = feedback::status(&ctx.git, &host_url(Some(&ctx.config)));
-        print_status(&ctx, &ctx.view(&j)?, host);
+        print_status(&ctx, &ctx.view(&j)?, host)?;
     }
     Ok(true)
 }
@@ -1331,9 +1372,30 @@ fn plan(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+/// Where the newest question that shows something stands: its link while it is open, and who the
+/// link let in.
+fn print_question(ctx: &Ctx, v: &View, q: &question::Question) -> Result<()> {
+    if let Some((_, browsers)) = q.yes {
+        println!("the developer said yes: {}", q.text);
+        println!("{}", gate::let_in(browsers));
+    } else {
+        println!("open question: {}", q.text);
+        match Journal::open(&ctx.git.common, &v.name).map(|j| gate::link(&j))? {
+            Some(link) => {
+                println!("link: {link}");
+                if link.browsers > 0 {
+                    println!("{}", gate::let_in(link.browsers));
+                }
+            }
+            None => println!("  its link ended; ask again if it still matters"),
+        }
+    }
+    Ok(())
+}
+
 /// Where a work stands, then what waits on the proof host (`host`: its lines and how many notes
 /// are open), then what to do next.
-fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
+fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) -> Result<()> {
     println!(
         "{}  stage {}  [{}]",
         v.name,
@@ -1411,6 +1473,9 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
         let shown: Vec<&str> = why.iter().take(3).map(String::as_str).collect();
         println!("stale: {id}, {} changed", shown.join(", "));
     }
+    if let Some(q) = v.questions.newest() {
+        print_question(ctx, v, q)?;
+    }
     if let Some((at, text)) = &v.last_note {
         println!("note ({}): {text}", ago(ctx.now, *at));
     }
@@ -1422,10 +1487,27 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
     if let Some(behind) = version::behind(&ctx.config) {
         println!("update: {behind}");
     }
+    if let Some(places) = workarounds::done(&ctx.git.root) {
+        println!("workaround: {places}");
+    }
     let (lines, open) = host;
     for line in lines {
         println!("{line}");
     }
+    let stopped = if v.live {
+        cannot_start::of(&ctx.git, ctx.now)
+    } else {
+        cannot_start::Stopped::default()
+    };
+    for line in &stopped.lines {
+        println!("{line}");
+    }
+    let next = if stopped.here && matches!(v.next, Next::Ready) {
+        // The work is proven here, but a job that did not start can keep it from merging.
+        "all proof is in here, but not every CI job started: do what the fix says (above)".into()
+    } else {
+        v.next.to_string()
+    };
     if open > 0 {
         let notes = if open == 1 {
             "the open note".to_owned()
@@ -1433,12 +1515,12 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) {
             format!("the {open} open notes")
         };
         println!(
-            "next: fearlezz --notes shows {notes} a person left, with their pictures; then {}",
-            v.next
+            "next: fearlezz --notes shows {notes} a person left, with their pictures; then {next}"
         );
     } else {
-        println!("next: {}", v.next);
+        println!("next: {next}");
     }
+    Ok(())
 }
 
 fn since(ctx: &Ctx, when: &str) -> Result<()> {
@@ -1453,7 +1535,11 @@ fn since(ctx: &Ctx, when: &str) -> Result<()> {
         for e in &recent {
             match &e.event {
                 Event::Note { text } => println!("  note: {text}"),
-                Event::Wait { question } => println!("  asked you: {question}"),
+                Event::Wait { question, .. } => println!("  asked you: {question}"),
+                Event::Pointed { note, .. } => {
+                    println!("  you pointed: {}", question::said(&note.words));
+                }
+                Event::Yes { .. } => println!("  you said yes"),
                 Event::Stage { to, reason } => match reason {
                     Some(r) => println!("  stage {to}: {r}"),
                     None => println!("  stage {to}"),
@@ -1473,7 +1559,7 @@ fn since(ctx: &Ctx, when: &str) -> Result<()> {
                         println!("  dropped part {part}: {why}");
                     }
                 }
-                Event::Retired => {}
+                Event::Read { .. } | Event::Retired => {}
                 Event::Ran { outcome, .. } => {
                     runs += 1;
                     red += usize::from(*outcome == Outcome::Failed);

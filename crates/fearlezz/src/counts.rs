@@ -16,8 +16,12 @@ pub(crate) enum Reader {
     /// The test cases, not skipped, in the JUnit reports matching the glob that this run wrote.
     Junit(Glob),
     /// The tests a pattern finds in the output: the numbers it captures, or one per match;
-    /// and the failed tests another pattern names, by its first capture.
-    Count { count: Regex, failed: Option<Regex> },
+    /// and the failed and the passed tests other patterns name, each by its first capture.
+    Count {
+        count: Regex,
+        failed: Option<Regex>,
+        passed: Option<Regex>,
+    },
 }
 
 /// Only what was written, since this is part of a check's key.
@@ -25,11 +29,18 @@ impl std::fmt::Debug for Reader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Reader::Junit(glob) => f.debug_tuple("Junit").field(glob).finish(),
-            Reader::Count { count, failed } => {
+            Reader::Count {
+                count,
+                failed,
+                passed,
+            } => {
                 let mut tuple = f.debug_tuple("Count");
                 tuple.field(&count.as_str());
                 if let Some(failed) = failed {
                     tuple.field(&failed.as_str());
+                }
+                if let Some(passed) = passed {
+                    tuple.field(&("passed", passed.as_str()));
                 }
                 tuple.finish()
             }
@@ -42,7 +53,8 @@ const OUT_REPORT: &str = "$FEARLEZZ_OUT/junit.xml";
 
 impl Reader {
     /// From `tests = "junit"`, `tests = { junit = "<glob>" }` or
-    /// `tests = { count = "<pattern>", failed = "<pattern>" }`, `failed` optional.
+    /// `tests = { count = "<pattern>", failed = "<pattern>", passed = "<pattern>" }`, `failed`
+    /// and `passed` optional.
     pub(crate) fn parse(raw: &toml::Value) -> Result<Reader> {
         let table = raw.as_table();
         let text = |key: &str| table.and_then(|t| t.get(key)).and_then(toml::Value::as_str);
@@ -51,33 +63,40 @@ impl Reader {
         };
         let junit = |glob: &str| Glob::parse(glob, "tests junit").map(Reader::Junit);
         let len = table.map_or(0, toml::Table::len);
-        match (raw.as_str(), text("junit"), text("count"), text("failed")) {
+        let (failed, passed) = (text("failed"), text("passed"));
+        let named = usize::from(failed.is_some()) + usize::from(passed.is_some());
+        match (raw.as_str(), text("junit"), text("count")) {
             (Some("junit"), ..) => junit(OUT_REPORT),
-            (_, Some(glob), None, None) if len == 1 => junit(glob),
-            (_, None, Some(count), failed) if len == 1 + usize::from(failed.is_some()) => {
-                Ok(Reader::Count {
-                    count: regex("count", count)?,
-                    failed: failed.map(|f| regex("failed", f)).transpose()?,
-                })
-            }
+            (_, Some(glob), None) if len == 1 => junit(glob),
+            (_, None, Some(count)) if len == 1 + named => Ok(Reader::Count {
+                count: regex("count", count)?,
+                failed: failed.map(|f| regex("failed", f)).transpose()?,
+                passed: passed.map(|p| regex("passed", p)).transpose()?,
+            }),
             _ => bail!(
                 "tests = {raw}: no such reader; use \"junit\", {{ junit = \"<glob>\" }} or \
-                 {{ count = \"<pattern>\" }}, with failed = \"<pattern>\" to name the failed tests"
+                 {{ count = \"<pattern>\" }}, with failed = \"<pattern>\" to name the failed tests \
+                 and passed = \"<pattern>\" to name those that passed"
             ),
         }
     }
 
     /// How many tests ran and the cases it names (from JUnit reports each case that ran, from
-    /// a `failed` pattern each failed test once), or why there is no count. A JUnit glob
+    /// a `failed` pattern each failed test once, from a `passed` pattern each test that
+    /// passed, two of one name twice). Without a count, why there is none, beside the cases it
+    /// still named: a runner that dies before its summary line has named some. A JUnit glob
     /// names reports from the repository root, whatever folder the check runs in.
-    pub(crate) fn count(&self, run: &Run<'_>) -> Result<(u64, Vec<Case>), String> {
+    pub(crate) fn count(&self, run: &Run<'_>) -> (Result<u64, String>, Vec<Case>) {
         match self {
-            Reader::Count { count: re, failed } => {
-                let text: String = Source::Output
-                    .read(run, "output")?
-                    .into_iter()
-                    .map(|r| r.text)
-                    .collect();
+            Reader::Count {
+                count: re,
+                failed,
+                passed,
+            } => {
+                let text: String = match Source::Output.read(run, "output") {
+                    Ok(read) => read.into_iter().map(|r| r.text).collect(),
+                    Err(why) => return (Err(why), Vec::new()),
+                };
                 let mut found = None;
                 for caps in re.captures_iter(&text) {
                     let numbers: Vec<u64> = caps
@@ -116,25 +135,38 @@ impl Reader {
                         });
                     }
                 }
-                found.map(|n| (n, cases)).ok_or_else(|| {
+                let names = passed.iter().flat_map(|p| p.captures_iter(&text));
+                cases.extend(names.filter_map(|caps| {
+                    Some(Case {
+                        name: caps.get(1)?.as_str().to_string(),
+                        file: None,
+                        failed: false,
+                        flaky: false,
+                        output: None,
+                    })
+                }));
+                let count = found.ok_or_else(|| {
                     format!(
                         "no line of its output matches {}; a runner that prints another summary \
                          needs its own tests reader",
                         re.as_str()
                     )
-                })
+                });
+                (count, cases)
             }
             Reader::Junit(glob) => {
                 let at_root = Run {
                     folder: None,
                     ..*run
                 };
-                let cases: Vec<Case> = Source::Glob(glob)
-                    .read(&at_root, "JUnit report")?
-                    .iter()
-                    .flat_map(|r| junit_cases(&r.text))
-                    .collect();
-                Ok((u64::try_from(cases.len()).unwrap_or(u64::MAX), cases))
+                match Source::Glob(glob).read(&at_root, "JUnit report") {
+                    Ok(read) => {
+                        let cases: Vec<Case> =
+                            read.iter().flat_map(|r| junit_cases(&r.text)).collect();
+                        (Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)), cases)
+                    }
+                    Err(why) => (Err(why), Vec::new()),
+                }
             }
         }
     }
@@ -349,7 +381,7 @@ mod tests {
             folder: None,
             since: std::time::SystemTime::UNIX_EPOCH,
         };
-        assert_eq!(reader.count(&run), Ok((9, Vec::new())));
+        assert_eq!(reader.count(&run), (Ok(9), Vec::new()));
     }
 
     #[test]
@@ -367,7 +399,7 @@ mod tests {
         };
         assert_eq!(
             Reader::parse(&raw).unwrap().count(&run),
-            Ok((2, Vec::new()))
+            (Ok(2), Vec::new())
         );
     }
 

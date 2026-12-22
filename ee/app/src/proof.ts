@@ -1351,7 +1351,7 @@ platform?: string | null,
  */
 key?: string | null, 
 /**
- * Where its pass was seen, when it did not run here: the base branch's CI, which ran it
+ * Where its pass was seen, when it did not run here: the base commit's CI, which ran it
  * on the same inputs (that run's page, or the commit without one).
  */
 reused?: string | null, 
