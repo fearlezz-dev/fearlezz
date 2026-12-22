@@ -60,7 +60,8 @@ test("a click anywhere on a card opens it, and its GitHub link its pull request"
   const opened = page.waitForEvent("popup");
   await accept.getByRole("link", { name: "GitHub" }).click();
   expect((await opened).url()).toBe(`https://github.com/${REPOSITORY}/pull/3`);
-  await accept.locator(".ny-card-ask").click();
+  // The title's link lies over the whole card, so the mouse presses it where the words are.
+  await accept.locator(".ny-card-ask").click({ force: true });
   await expect(page).toHaveURL((url) => url.pathname === `/${REPOSITORY}/pull/3`);
 });
 
