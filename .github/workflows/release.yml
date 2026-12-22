@@ -1,8 +1,9 @@
 name: release
 
-# Merging the release pull request tags and publishes the release; one that holds a fix merges
-# itself once green. A tag made with the
-# workflow token starts no other workflow, so the binaries are built and uploaded here.
+# Merging the release pull request tags the release and makes it as a draft, which nobody is
+# offered; one that holds a fix merges itself once green. A tag made with the workflow token
+# starts no other workflow, so the binaries are built here, and the release is made public once
+# it has them.
 on:
   push:
     branches: [main]
@@ -80,31 +81,40 @@ jobs:
     if: ${{ !cancelled() && (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: false
+      # GitHub is often out of macOS machines, so one builds both macOS binaries.
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { name: linux-x86_64, targets: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { name: linux-aarch64, targets: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { name: macos, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-latest }
+    name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    env:
+      TARGETS: ${{ matrix.targets }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
-      - run: rustup target add ${{ matrix.target }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Build
+        run: |
+          for target in $TARGETS; do
+            rustup target add "$target"
+            cargo build --release --locked --target "$target"
+          done
       - name: Package
         run: |
-          name="fearlezz-${{ matrix.target }}"
-          mkdir "$name"
-          cp "target/${{ matrix.target }}/release/fearlezz" LICENSE-MIT LICENSE-APACHE README.md "$name"
-          tar -czf "$name.tar.gz" "$name"
-          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          for target in $TARGETS; do
+            name="fearlezz-$target"
+            mkdir "$name"
+            cp "target/$target/release/fearlezz" LICENSE-MIT LICENSE-APACHE README.md "$name"
+            tar -czf "$name.tar.gz" "$name"
+            shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.name }}
           path: fearlezz-*.tar.gz*
 
   publish:
@@ -115,36 +125,25 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
     steps:
+      # The workflow's own commit, since an older release's tag may not have the script.
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - name: Attach the binaries to the release
-        run: gh release upload "$TAG" fearlezz-*.tar.gz* --clobber --repo "$GITHUB_REPOSITORY"
-      # Building an older tag again only replaces its files: what follows the newest release,
-      # the major version tag and the tap, never goes back.
-      - name: Whether this is the newest release
-        id: newest
-        run: |
-          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          if [ "$TAG" = "$latest" ]; then
-            echo "newest=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "$TAG is not the newest release ($latest); the major version tag and the tap stay as they are"
-          fi
+      - name: Attach the binaries and make the release public
+        id: public
+        run: .github/scripts/release-publish.sh fearlezz-*.tar.gz*
       # The action `fearlezz-dev/fearlezz@v0` follows the newest 0.x release.
       - name: Move the major version tag
-        if: steps.newest.outputs.newest == 'true'
+        if: steps.public.outputs.newest == 'true'
         run: |
           major="${TAG%%.*}"
-          git tag -f "$major"
-          git push -f origin "refs/tags/$major"
+          git fetch --depth 1 origin "refs/tags/$TAG"
+          git push -f origin "FETCH_HEAD^{commit}:refs/tags/$major"
       # The tap's formula is written whole from the files just uploaded, so `brew upgrade`
       # finds the release.
       - name: Update the Homebrew tap
-        if: steps.newest.outputs.newest == 'true'
+        if: steps.public.outputs.newest == 'true'
         env:
           DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
@@ -214,7 +213,7 @@ jobs:
           git commit -qam "fearlezz $version"
           git push origin HEAD
 
-  # A failure nobody sees leaves a release half done, so it opens an issue for that release,
+  # A failure nobody sees leaves a release hidden or half done, so it opens an issue for that release,
   # which closes when it is out whole. The release pull request has an issue of its own.
   tell:
     needs: [release-please, build, publish]
@@ -237,7 +236,7 @@ jobs:
           TITLE: Release pull request failed
           OUTCOME: ${{ needs.release-please.result == 'success' && 'works' || 'failed' }}
         run: |
-          SAYS="release-please on $GITHUB_SHA, $RUN. After a failure, look whether the newest release has its files; if not, run this workflow by hand from main with its tag." \
+          SAYS="release-please on $GITHUB_SHA, $RUN. After a failure, look whether a release is still a draft; if so, run this workflow by hand from main with its tag." \
             .github/scripts/standing-issue.sh
       # Nothing is said of a push that released nothing, which has no tag.
       - name: The release
