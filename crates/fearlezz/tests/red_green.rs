@@ -799,9 +799,9 @@ fn a_cargo_test_that_shares_its_name_with_one_that_passes_is_not_named() {
 #[test]
 fn a_passed_pattern_alone_never_says_a_test_did_not_build() {
     // Without the rust piece, whose `failed` pattern a project's own table would keep.
-    let run = &CARGO[CARGO.find("[check.tests]").unwrap()..];
+    let (_, run) = CARGO.split_once("[check.tests]").unwrap();
     let config = format!(
-        "{run}stage = \"working\"\ntest_files = [\"tests/**\"]\n\
+        "[check.tests]{run}stage = \"working\"\ntest_files = [\"tests/**\"]\n\
          tests = {{ count = '(\\d+) passed; (\\d+) failed', passed = '(?m)^test (.+?) \\.\\.\\. ok$' }}\n"
     );
     // One that prints no test at all there, so only the missing pattern decides.
