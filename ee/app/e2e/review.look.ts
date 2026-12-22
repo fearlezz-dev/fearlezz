@@ -124,6 +124,26 @@ test("a picture still loading gets no looks right, and says so", async ({ page }
   await expect(picture).toHaveAttribute("data-verdict", "looks_right");
 });
 
+test("the words that a press came too early go once a note is begun, so nobody presses it away", async ({ page }) => {
+  await show(page, REVIEW_PATH, MANY);
+  let load = () => {};
+  const held = new Promise<void>((done) => (load = done));
+  await page.route((url) => url.pathname.startsWith("/files/"), async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.reload();
+  await expect(page.locator('[data-say="looks_right"]')).toBeVisible();
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-early]")).toBeVisible();
+  load();
+  await onScreen(page);
+  await expect(page.locator("[data-early]")).toBeVisible();
+  await page.keyboard.press("n");
+  await expect(page.locator("textarea[data-words]")).toBeVisible();
+  await expect(page.locator("[data-early]")).toHaveCount(0);
+});
+
 test("u goes back to the last looks right and takes it back, on the whole change", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK.changes!.world);
   const first = await page.locator(current).getAttribute("data-picture");
@@ -167,6 +187,7 @@ test("u on another picture of the last looks right takes back all of it, again a
   await page.keyboard.press("y");
   await expect(still).toHaveAttribute("data-verdict", "looks_right");
   await pick(page, "ee-page-look/profile/desktop/light.png");
+  await expect(page.locator("[data-withdraw]")).toHaveAttribute("title", /on all 2 pictures/);
   await page.keyboard.press("u");
   await expect(page.getByText("the proof host failed; try again")).toBeVisible();
   await expect(film).toHaveAttribute("data-verdict", "looks_right");

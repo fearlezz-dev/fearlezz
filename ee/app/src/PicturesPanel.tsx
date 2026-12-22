@@ -456,24 +456,28 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const p = current();
     return g && p && !right(p) && g.list.some(right) ? g : undefined;
   };
-  /** Takes back the last looks right, all of it, on any picture it was said of; elsewhere the one
-   * on the picture shown (on its whole change once all of it looks right), else the last one,
-   * back on its picture. What the host said if it refused. */
-  const undo = async () => {
+  /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
+   * the one on the picture shown (on its whole change once all of it looks right), else the last. */
+  const toUndo = (): { list: Shown[]; last: boolean } => {
     const p = current();
     const g = gave();
-    if (!p) return undefined;
+    if (!p) return { list: [], last: false };
     const members = change()?.members ?? [p];
     const here = members.every(right) ? members : [p].filter(right);
     const last = g?.list.filter(right) ?? [];
-    const list = g && last.length && (!here.length || last.some((q) => q.key === p.key)) ? last : here;
-    if (g && list === last) {
+    return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
+  };
+  /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
+  const undo = async () => {
+    const g = gave();
+    const { list, last } = toUndo();
+    if (g && last) {
       show(g.pass, g.key);
       setGave(undefined);
     }
     const refused = (await Promise.all(batch(() => list.map((q) => withdraw(props.run, q))))).find((r) => r);
     // Refused, it stands again, so the next Undo is of all of it too.
-    if (refused && list === last) setGave((now) => now ?? g);
+    if (refused && last) setGave((now) => now ?? g);
     return refused;
   };
   const [keysShown, setKeysShown] = createSignal(false);
@@ -917,6 +921,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 shows={shows()}
                 onUndo={undo}
                 undoes={gaveElsewhere()?.list}
+                undoCount={toUndo().list.length}
                 onKeys={() => setKeysShown((v) => !v)}
                 elsewhere={fromVariants()}
                 onYourLook={!!against()?.said}
@@ -1248,6 +1253,8 @@ function ReviewBar(props: {
   onUndo: () => Promise<string | undefined>;
   /** What the last looks right was said on, when Undo would go back to it. */
   undoes: Shown[] | undefined;
+  /** How many pictures Undo takes looks right back from. */
+  undoCount: number;
   onKeys: () => void;
   /** Open notes on the screen's other variants. */
   elsewhere: Elsewhere[];
@@ -1310,10 +1317,11 @@ function ReviewBar(props: {
   // Pressed once what it would say holds: on a change, once every picture of it looks right,
   // so one that looked right before never keeps the rest waiting.
   const pressed = () => (props.change ? props.change.every((q) => standingOf(props.state, props.run, q) === "looks_right") : !!verdict());
-  // Looks right was pressed before the picture was on the screen: said until it is pressed again
-  // or another picture shows, since the picture may come a moment later.
+  // Looks right was pressed before the picture was on the screen, which may come a moment later:
+  // said until it is pressed again, another picture shows, or something else is said of this one.
   const [early, setEarly] = createSignal(false);
-  createEffect(on(() => props.shown.key, () => setEarly(false), { defer: true }));
+  const about = createMemo(() => [props.shown.key, standing(), pressed(), !!props.draft].join());
+  createEffect(on(about, () => setEarly(false), { defer: true }));
   // On to the next picture at once; a refusal is said on whichever picture shows then.
   const send = async (list: Shown[] = reach()) => {
     if (props.shows !== "shown") {
@@ -1524,7 +1532,7 @@ function ReviewBar(props: {
                 by <b>{v().by}</b>
               </span>
               <Show when={canSay(props.viewer) && !never()}>
-                <Button kind="text" keyHint="U" data-withdraw title="Take back looks right (u)" onClick={() => void undo()}>
+                <Button kind="text" keyHint="U" data-withdraw title={props.undoCount > 1 ? `Take back looks right on all ${props.undoCount} pictures it was said of (u)` : "Take back looks right (u)"} onClick={() => void undo()}>
                   Undo
                 </Button>
               </Show>
