@@ -947,34 +947,30 @@ test("the review holds the focus while open and gives it back to its button", as
   expect(await button.evaluate((b) => b.closest("[inert]") === null)).toBe(true);
 });
 
-test("a picture on the work page opens the review on it, in its change when it shows one", async ({ page }) => {
+test("a picture on the work page opens the review on it, in its change when many show it", async ({ page }) => {
   await show(page, WORK_PATH, WORK.changes!.world);
   const review = page.locator("[data-review]");
-  // The profile's dark phone picture shows the second change; settings changed alone.
-  for (const [key, pass] of [
-    ["ee-page-look/profile/mobile/dark.png", "changes"],
-    ["ee-page-look/settings/desktop/light.png", "rest"],
-  ]) {
-    const plate = page.locator(`[data-glance="${key}"]`);
-    await plate.click();
-    await expect(review).toHaveAttribute("data-pass", pass!);
-    await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", key!);
+  // Settings changed alone, so it is the large one; the second change is the dark pictures'.
+  for (const [way, key, pass] of [
+    ["[data-first]", "ee-page-look/settings/desktop/light.png", "rest"],
+    ["[data-shared-change] >> nth=1", "ee-page-look/profile/desktop/dark.png", "changes"],
+  ] as const) {
+    const from = page.locator(way);
+    await from.click();
+    await expect(review).toHaveAttribute("data-pass", pass);
+    await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", key);
     await page.keyboard.press("Escape");
     await expect(review).toHaveCount(0);
-    await expect(plate).toBeFocused();
+    await expect(from).toBeFocused();
     // The way back is a step of the browser's, made a moment later.
     await expect(page).not.toHaveURL(/#review$/);
   }
 });
 
-test("a picture that stayed the same opens the review on it too", async ({ page }) => {
-  const world = structuredClone(WORK["waits-for-you"]!.world);
-  const live = world.live as Snapshot;
-  for (const check of live.runs.flatMap((r) => r.checks)) if (check.look) check.look.items = check.look.items.filter((p) => ["same", "changed"].includes(p.change)).slice(-3);
-  await show(page, WORK_PATH, world);
-  const key = "ee-page-look/security/desktop/dark.png";
-  await page.locator(`[data-glance="${key}"]`).click();
-  await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", key);
+test("Review opens on the large picture while it waits", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.changes!.world);
+  await page.locator("[data-open-review]").click();
+  await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", "ee-page-look/settings/desktop/light.png");
 });
 
 test("a new run opens the review again on what waits, not on the picture it was opened from", async ({ page }) => {
@@ -983,16 +979,59 @@ test("a new run opens the review again on what waits, not on the picture it was 
   const socket = await serve(page, world);
   await page.goto(WORK_PATH);
   await settled(page, true);
-  const plate = page.locator('[data-glance="ee-page-look/profile/mobile/dark.png"]');
-  await plate.click();
+  const from = page.locator("[data-shared-change]").nth(1);
+  await from.click();
   const stage = page.locator("[data-stage]");
-  await expect(stage).toHaveAttribute("data-key", "ee-page-look/profile/mobile/dark.png");
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/profile/desktop/dark.png");
   const run = live.runs[0]!;
   socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, runs: [{ ...run, id: "r9" }, ...live.runs] });
   await expect(stage).toHaveAttribute("data-key", "ee-page-look/profile/desktop/light.png");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-review]")).toHaveCount(0);
-  await expect(plate).toBeFocused();
+  await expect(from).toBeFocused();
+});
+
+test("after the last picture the review goes back to the work, once its stamp was seen", async ({ page }) => {
+  await show(page, WORK_PATH, ONE_CHANGE);
+  const url = page.url();
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect(page).toHaveURL(url);
+});
+
+test("after the last picture a person who does something more stays in the review", async ({ page }) => {
+  await show(page, REVIEW_PATH, ONE_CHANGE);
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  await page.keyboard.press("n");
+  await expect(page.locator("textarea[data-words]")).toBeVisible();
+  // Longer than the review waits before it closes.
+  await page.waitForTimeout(1500);
+  await expect(page.locator("textarea[data-words]")).toBeVisible();
+});
+
+test("after the last picture the review waits for the host: a late refusal is said in it, a late yes closes it", async ({ page }) => {
+  await show(page, REVIEW_PATH, ONE_CHANGE);
+  let refuse = true;
+  await page.route("**/verdicts", async (route) => {
+    // Longer than the stamp shows.
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.fulfill(refuse ? { status: 403, json: { error: "no write access" } } : { json: {} });
+  });
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.getByRole("alert")).toContainText("no write access");
+  await page.waitForTimeout(1200);
+  await expect(page.locator("[data-review]")).toBeVisible();
+  refuse = false;
+  await page.keyboard.press("y");
+  await page.waitForTimeout(1200);
+  await expect(page.locator("[data-review]"), "no answer yet").toBeVisible();
+  await expect(page.locator("[data-review]")).toHaveCount(0);
 });
 
 test("the browser's Back closes the review and stays on the work, and Forward opens it", async ({ page }) => {

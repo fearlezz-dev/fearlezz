@@ -23,11 +23,11 @@ import { FIT, type View, panned, stepped, transform, zoomedAt } from "./zoom";
 
 /** The ways to compare: key, name, and the short name a phone shows. */
 export const MODES = [
-  ["side", "Side by side", "Side"],
-  ["slider", "Cutting plane", "Cut"],
-  ["onion", "Tracing paper", "Tracing"],
-  ["diff", "Redline", "Redline"],
-  ["blink", "Flip", "Flip"],
+  ["side", "Side by side"],
+  ["slider", "Slider"],
+  ["onion", "See through"],
+  ["diff", "Only changes"],
+  ["blink", "Switch"],
 ] as const;
 
 export type Mode = (typeof MODES)[number][0];
@@ -638,7 +638,7 @@ function Compare(props: {
       <Match when={props.mode === "diff"}>
         <figure class="layers one plate">
           <Strip right={`${props.boxes.length} ${props.boxes.length === 1 ? "change" : "changes"}`}>
-            <span class="rev">REDLINE</span>
+            <span class="rev">ONLY CHANGES</span>
             <span>
               <b>A</b> to <b>B</b>
             </span>
@@ -706,7 +706,7 @@ function Slider(props: Layered) {
         <span data-caption="before" title={props.beforeLabel}>
           {props.beforeWord}
         </span>
-        <span class="cut-words">← cut →</span>
+        <span class="cut-words">← slide →</span>
         <span class="rev">
           REV <b>B</b>
         </span>
@@ -821,7 +821,7 @@ function Onion(props: Layered) {
         <span data-caption="after" title={props.afterLabel}>
           {props.afterWord}
         </span>
-        <span class="cut-words">traced over</span>
+        <span class="cut-words">see through to</span>
         <span class="rev">
           <b>A</b>
         </span>

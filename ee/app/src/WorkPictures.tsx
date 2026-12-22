@@ -1,41 +1,146 @@
-// A run's pictures on the work page: a sheet with how many changed, are new, are gone and stayed
-// the same on its strip, and a glance at the first ones on plates, each with its name, viewport
-// and theme and a mark for its kind of change. A plate opens the review on its picture; the
-// Review button in what needs the person now opens it on what waits. Before there are any, a
-// quiet sheet says what to expect.
+// A run's pictures on the work page. The first changed one is large, before beside after, as the
+// first thing a person sees (`First`); what the work is for stands under it with its parts
+// (`For`); then the other pictures that changed on their own, and each change many pictures share
+// as one row (`Rest`). A picture opens the review on itself. Before there are any, a quiet sheet
+// says what to expect; when none changed, one line says so.
 
-import { For, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
+import { type Asked, type AskedPart, type PartStanding, STANDS, askedOf, firstPicture } from "./asked";
+import { changesOf, restOf } from "./changes";
 import { failedOf } from "./Failures";
-import { grantOf } from "./grant";
+import { fileUrl, grantOf } from "./grant";
 import { BreakLine } from "./parts/BreakLine";
 import { Mark } from "./parts/Mark";
-import { type Shown, WORDS, counts, isText, picturesOf } from "./pictures";
-import type { PictureChange, Run, Snapshot } from "./proof";
+import { type Shown, WORDS, isFilm, isText, picturesOf } from "./pictures";
+import type { Run, Snapshot } from "./proof";
+import { standingOf, toLookAt } from "./review";
 import { Thumb } from "./Thumb";
 import { Sheet } from "./WorkNow";
 
-/** How many pictures the work page shows at a glance. */
+/** How many pictures that changed on their own the work page shows, after the large one. */
 const GLANCE = 6;
 
-/** The kinds of change a person looks at get the pen; the rest a quiet mark. */
-const QUIET: PictureChange[] = ["same", "timing"];
+const nameOf = (p: Shown) => [p.parts.screen, p.parts.state].filter(Boolean).join(" / ") || p.check;
+const whereOf = (p: Shown) => [p.parts.viewport, p.parts.theme, isFilm(p.picture) && "film"].filter(Boolean).join(", ");
 
-export function Pictures(props: { run: Run; state: Snapshot; onReview: (picture?: string) => void }) {
-  const pictures = () => picturesOf(props.run);
+/** The pictures to look at: those changed on their own first, then the changes many share. */
+function split(run: Run) {
+  const all = picturesOf(run);
+  const look = all.filter(toLookAt);
+  const groups = changesOf(run, look, new Set());
+  return { all, look, groups, alone: restOf(run, look, groups) };
+}
+
+/** The picture the page opens with, one a person can see at a glance: never a text. */
+export function firstOf(run: Run, state: Snapshot): Shown | undefined {
+  const { alone, groups } = split(run);
+  return firstPicture([...alone, ...groups.map((g) => g.members[0]!)].filter((p) => !isText(p.picture)), askedOf(state));
+}
+
+/** The first changed picture, large: before beside after, or the one there is. */
+export function First(props: { shown: Shown; run: Run; onOpen: (key: string) => void }) {
+  const files = grantOf(() => props.run.id);
+  const p = () => props.shown.picture;
+  // A film shows the middle of the first moment that changed.
+  const moment = (side: "before" | "after") => {
+    const span = p().comparison?.moments[0]?.[side];
+    return span && (span[0] + span[1]) / 2;
+  };
+  const side = (path: string, word: string, at?: number) => (
+    <span class="wk-first-side">
+      <span class="wk-first-word">{word}</span>
+      <Show when={files()} fallback={<span class="blank" />}>
+        {(files) => (
+          <Show when={isFilm(p())} fallback={<img src={fileUrl(files(), path)} alt={`${word}: ${nameOf(props.shown)}`} loading="lazy" />}>
+            <Thumb shown={{ ...props.shown, picture: { ...p(), after: path } }} files={files()} at={at} />
+          </Show>
+        )}
+      </Show>
+    </span>
+  );
+  return (
+    <button type="button" class="wk-first" data-first data-glance={props.shown.key} title="Open the review on this picture" onClick={() => props.onOpen(props.shown.key)}>
+      <span class="wk-first-sides" data-sides={p().before && p().after ? 2 : 1}>
+        <Show when={p().before}>{(path) => side(path(), p().after ? "Before" : "Gone", moment("before"))}</Show>
+        <Show when={p().after}>{(path) => side(path(), p().before ? "After" : "New", moment("after"))}</Show>
+      </span>
+      <span class="wk-first-name">
+        <b>{nameOf(props.shown)}</b> <span>{whereOf(props.shown)}</span>
+      </span>
+    </button>
+  );
+}
+
+/** What the work is for, and where each part of it stands. */
+export function WhatFor(props: { asked: Asked; run: Run; state: Snapshot; onOpen: (key: string) => void }) {
+  const pictures = createMemo(() => new Map(picturesOf(props.run).map((p) => [p.key, p])));
+  // A person's looks right shows here at once, as on the pictures.
+  const stands = (part: AskedPart): PartStanding => {
+    if (part.standing !== "waits") return part.standing;
+    const shown = (part.pictures ?? []).flatMap((key) => pictures().get(key) ?? []);
+    return shown.length && shown.every((p) => standingOf(props.state, props.run, p) === "looks_right") ? "shown" : "waits";
+  };
+  return (
+    <Sheet title="What it is for" class="wk-for" data={{ "data-asked": "" }}>
+      <p class="wk-purpose">{props.asked.purpose}</p>
+      <Show when={props.asked.parts.length}>
+        <ul class="wk-parts">
+          <For each={props.asked.parts}>
+            {(part) => {
+              const stand = createMemo(() => stands(part));
+              const line = () => (
+                <>
+                  <span class="wk-part-text">
+                    <b>{part.text}</b>
+                    <Show when={part.why}>
+                      <span>{part.why}</span>
+                    </Show>
+                  </span>
+                  <Mark level={stand() === "shown" ? "quiet" : "normal"} tone={stand() === "shown" ? "ok" : "pen"} seed={part.text}>
+                    {STANDS[stand()]}
+                  </Mark>
+                </>
+              );
+              return (
+                <li data-part={stand()}>
+                  <Show when={part.pictures?.[0]} fallback={<span class="wk-part">{line()}</span>}>
+                    {(key) => (
+                      <button type="button" class="wk-part" title="Open the picture that shows it" onClick={() => props.onOpen(key())}>
+                        {line()}
+                      </button>
+                    )}
+                  </Show>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+      </Show>
+    </Sheet>
+  );
+}
+
+/** The pictures after the first: the others that changed on their own, then each shared change. */
+export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefined; onReview: (picture?: string) => void }) {
+  const files = grantOf(() => props.run.id);
+  const parts = createMemo(() => split(props.run));
   const any = () => props.run.checks.some((c) => c.look);
   // A run that failed says why above; that it took no pictures is no news then.
   const empty = () => {
     if (props.run.state === "running") return "Pictures show here as checks take them.";
     return failedOf(props.run).length ? "" : "No pictures in this run.";
   };
-  const glance = () => pictures().filter((p) => !isText(p.picture)).slice(0, GLANCE);
-  const more = () => pictures().length - glance().length;
-  const files = grantOf(() => props.run.id);
+  const alone = createMemo(() => {
+    const first = props.first?.key;
+    return parts().alone.filter((p) => p.key !== first);
+  });
+  const same = () => parts().all.length - parts().look.length;
+  const waits = (p: Shown) => standingOf(props.state, props.run, p) === "none";
   return (
     <Show
-      when={any()}
+      when={any() && parts().look.length}
       fallback={
-        <Show when={empty()}>
+        <Show when={any() ? `No picture changed. ${same()} stayed the same.` : empty()}>
           {(words) => (
             <div class="bp-hatched wk-quiet" data-pictures data-empty>
               <section class="wk-sheet wk-in">
@@ -46,55 +151,63 @@ export function Pictures(props: { run: Run; state: Snapshot; onReview: (picture?
         </Show>
       }
     >
-      <Sheet
-        class="wk-pictures"
-        data={{ "data-pictures": "" }}
-        title="Pictures"
-        end={
-          <span class="wk-counts" aria-label="Pictures by change">
-            <For each={counts(pictures())}>
-              {(c, i) => (
-                <span data-count={c.change}>
-                  {i() ? " · " : ""}
-                  <b>{c.n}</b> {WORDS[c.change].toLowerCase()}
-                </span>
-              )}
-            </For>
-          </span>
-        }
-      >
-        <ul class="wk-plates" aria-label="Some of the pictures">
-          <For each={glance()}>{(p) => <Plate shown={p} files={files() ?? ""} onOpen={() => props.onReview(p.key)} />}</For>
-        </ul>
-        <Show when={more() > 0}>
-          <button type="button" class="wk-fold" onClick={() => props.onReview()}>
-            <BreakLine seed="pictures">{more()} more in the review</BreakLine>
-          </button>
-        </Show>
-      </Sheet>
+      <Show when={alone().length || parts().groups.length}>
+        <Sheet class="wk-pictures" data={{ "data-pictures": "" }} title="More pictures" end={same() ? `${same()} stayed the same` : undefined}>
+          <Show when={alone().length}>
+            <ul class="wk-plates" aria-label="Changed on their own">
+              <For each={alone().slice(0, GLANCE)}>{(p) => <Plate shown={p} files={files() ?? ""} right={!waits(p)} onOpen={() => props.onReview(p.key)} />}</For>
+            </ul>
+            <Show when={alone().length > GLANCE}>
+              <button type="button" class="wk-fold" onClick={() => props.onReview()}>
+                <BreakLine seed="pictures">{alone().length - GLANCE} more in the review</BreakLine>
+              </button>
+            </Show>
+          </Show>
+          <Show when={parts().groups.length}>
+            <ul class="wk-shared-changes" aria-label="Changes many pictures share">
+              <For each={parts().groups}>
+                {(g) => (
+                  <li>
+                    <button type="button" data-shared-change={g.key} data-glance={g.members[0]!.key} onClick={() => props.onReview(g.members[0]!.key)}>
+                      <span class="wk-few" aria-hidden="true">
+                        <For each={g.members.slice(0, 3)}>{(m) => <Thumb shown={m} files={files() ?? ""} />}</For>
+                      </span>
+                      <span class="wk-part-text">
+                        <b>{g.members.length} pictures show the same change</b>
+                        <span>One "looks right" is enough for all of them.</span>
+                      </span>
+                      <Show when={!g.members.some(waits)}>
+                        <Mark level="quiet" tone="ok" seed={g.key}>
+                          looks right
+                        </Mark>
+                      </Show>
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </Sheet>
+      </Show>
     </Show>
   );
 }
 
 /** One picture on its plate: the picture small, its name, where it was taken, and its change. */
-function Plate(props: { shown: Shown; files: string; onOpen: () => void }) {
-  const p = () => props.shown.parts;
-  const name = () => [p().screen, p().state].filter(Boolean).join(" / ") || props.shown.check;
-  const where = () => [p().viewport, p().theme].filter(Boolean).join(" ");
-  const change = () => props.shown.picture.change;
+function Plate(props: { shown: Shown; files: string; right: boolean; onOpen: () => void }) {
   return (
     <li class="wk-plate">
-      <button type="button" data-glance={props.shown.key} title={`${name()} ${where()}`.trim()} onClick={() => props.onOpen()}>
+      <button type="button" data-glance={props.shown.key} title={`${nameOf(props.shown)} ${whereOf(props.shown)}`.trim()} onClick={() => props.onOpen()}>
         <span class="wk-shot">
           <Thumb shown={props.shown} files={props.files} />
         </span>
         <span class="wk-plate-name">
-          <b>{name()}</b>
-          <span>{where()}</span>
+          <b>{nameOf(props.shown)}</b>
+          <span>{whereOf(props.shown)}</span>
         </span>
         <span class="wk-plate-mark">
-          <Mark level={QUIET.includes(change()) ? "quiet" : "normal"} seed={props.shown.key}>
-            {WORDS[change()].toLowerCase()}
+          <Mark level={props.right ? "quiet" : "normal"} tone={props.right ? "ok" : "pen"} seed={props.shown.key}>
+            {props.right ? "looks right" : WORDS[props.shown.picture.change].toLowerCase()}
           </Mark>
         </span>
       </button>

@@ -9,8 +9,6 @@ import { failedOf } from "./Failures";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
-import { WORDS, counts, picturesOf } from "./pictures";
-import { changesCount } from "./PicturesPanel";
 import type { Review, Run, Snapshot } from "./proof";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, signIn, signedIn } from "./review";
 import { short } from "./short";
@@ -38,6 +36,8 @@ export function Now(props: {
   shared: string | undefined;
   now: number;
   onReview: () => void;
+  /** The first changed picture, large. */
+  first: (() => JSX.Element) | undefined;
 }) {
   const stuck = () => (props.shared ? undefined : stuckShown(props.state.review, props.now));
   const kind = (): Kind => {
@@ -52,12 +52,6 @@ export function Now(props: {
   };
   const pictured = () => props.run.checks.some((c) => c.look);
   const preview = () => (props.review?.head === props.run.head ? webAddress(props.review?.preview) : undefined);
-  // The kinds of change among the pictures, as the pictures card counts them.
-  const kinds = () =>
-    counts(picturesOf(props.run))
-      .filter((c) => c.change !== "same")
-      .map((c) => `${c.n} ${WORDS[c.change].toLowerCase()}`)
-      .join(", ");
   const review = (kind: "filled" | "outline") => (
     <Show when={pictured()}>
       <Button kind={kind} keyHint="R" onClick={() => props.onReview()} data-open-review>
@@ -86,24 +80,25 @@ export function Now(props: {
               <Accept review={props.review!} run={props.run} runs={props.state.runs} viewer={props.viewer} repository={props.state.work.repository} />
             </Match>
             <Match when={kind() === "look" && canSay(props.viewer)}>
-              <Card level="needs" title="Waits for you" count={<Mark level="strong">look</Mark>} seed="now">
+              <Card level="needs" title="Waits for you" seed="now">
                 <div class="wk-in">
-                  <p class="wk-big">{sentence(props.line.detail)}</p>
-                  <p class="wk-soft">
-                    <Show when={kinds()}>{(k) => <>{sentence(k())} </>}</Show>
-                    <Show when={changesCount(props.run) > 1}>The review shows the changes many pictures share first. </Show>
-                    The proof is done when the pictures are looked at.
-                  </p>
-                  <div class="wk-act">
-                    {review("filled")}
-                    <Show when={preview()}>
-                      {(url) => (
-                        <LinkButton kind="text" href={url()} target="_blank" rel="noopener noreferrer">
-                          Open the preview
-                        </LinkButton>
-                      )}
-                    </Show>
+                  <div class="wk-ask">
+                    <div>
+                      <p class="wk-big">{sentence(props.line.detail)}</p>
+                      <p class="wk-soft">After that, the proof is done.</p>
+                    </div>
+                    <div class="wk-act">
+                      <Show when={preview()}>
+                        {(url) => (
+                          <LinkButton kind="text" href={url()} target="_blank" rel="noopener noreferrer">
+                            Open the preview
+                          </LinkButton>
+                        )}
+                      </Show>
+                      {review("filled")}
+                    </div>
                   </div>
+                  {props.first?.()}
                 </div>
               </Card>
             </Match>
@@ -170,6 +165,9 @@ export function Now(props: {
             </Match>
           </Switch>
         </div>
+        <Show when={props.first && !(kind() === "look" && canSay(props.viewer))}>
+          <Sheet title="First picture">{props.first?.()}</Sheet>
+        </Show>
       </Show>
     </div>
   );

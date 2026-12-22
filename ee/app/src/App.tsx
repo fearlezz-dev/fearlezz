@@ -18,14 +18,15 @@ import { TitleFooter } from "./parts/TitleBlock";
 import { PictureReview, reviewDoor } from "./PicturesPanel";
 import { pageOf } from "./place";
 import type { PictureVerdict, Review, Run, Snapshot } from "./proof";
-import { type Looker, canSay, opening, viewerOf } from "./review";
+import { type Looker, canSay, opening, standingOf, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
 import { stuckShown } from "./StuckSheet";
 import { short } from "./short";
 import { Frame, type Key } from "./shell/Frame";
 import { type Headline, conflictLine, headline } from "./standing";
 import { Now } from "./WorkNow";
-import { Pictures } from "./WorkPictures";
+import { askedOf } from "./asked";
+import { First, Rest, WhatFor, firstOf } from "./WorkPictures";
 import { Checks, Runs, roundOf } from "./WorkRuns";
 import { Weakenings } from "./Weakenings";
 import { lastOf, webAddress } from "./work";
@@ -98,6 +99,15 @@ export function App(props: { shared?: string | undefined }) {
   });
   const stuck = () => (props.shared ? undefined : stuckShown(work.state?.review, now()));
   const door = reviewDoor();
+  // Review opens on the large picture while it waits, else on what waits.
+  const first = createMemo(() => {
+    const run = shown();
+    return run && work.state ? firstOf(run, work.state) : undefined;
+  });
+  const opensOn = (run: Run) => {
+    const large = first();
+    return large && standingOf(said() ?? work.state!, run, large) === "none" ? large.key : undefined;
+  };
   const pictured = () => !!shown()?.checks.some((c) => c.look);
   const keys = (): Key[] => {
     const k: Key[] = [];
@@ -146,15 +156,17 @@ export function App(props: { shared?: string | undefined }) {
                             viewer={viewer()}
                             shared={props.shared}
                             now={now()}
-                            onReview={() => door.show(true)}
+                            onReview={() => door.show(true, opensOn(run))}
+                            first={first() && (() => <First shown={first()!} run={run} onOpen={(key) => door.show(true, key)} />)}
                           />
                           <Show when={failedOf(run).length}>
                             <Failures checks={failedOf(run)} />
                           </Show>
                           <Show when={review()?.weakened.length ? review() : undefined}>{(r) => <Weakenings review={r()} />}</Show>
-                          <Pictures run={run} state={said() ?? state()} onReview={(picture) => door.show(true, picture)} />
+                          <Show when={askedOf(state())}>{(asked) => <WhatFor asked={asked()} run={run} state={said() ?? state()} onOpen={(key) => door.show(true, key)} />}</Show>
+                          <Rest run={run} state={said() ?? state()} first={first()} onReview={(picture) => door.show(true, picture)} />
                           <Show when={pictured()}>
-                            <PictureReview run={run} state={said() ?? state()} viewer={viewer()} door={door} />
+                            <PictureReview run={run} state={said() ?? state()} viewer={viewer()} door={{ ...door, show: (on, picture) => door.show(on, picture ?? (on ? opensOn(run) : undefined)) }} />
                           </Show>
                         </>
                       )}

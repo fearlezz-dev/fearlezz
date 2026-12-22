@@ -4,7 +4,8 @@
 // the difference a redline; looks right is a stamp. A phone has a layout of its own.
 
 import { type Page, expect, test } from "@playwright/test";
-import { onScreen, openIndex, pick, settled, show } from "./host";
+import type { Snapshot } from "../src/proof";
+import { onScreen, openIndex, pick, serve, settled, show } from "./host";
 import { MANY, REVIEW_PATH, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
@@ -276,11 +277,37 @@ test("in full screen the band and the keys go; the drawing and its title strips 
   await expect(stage(page).locator("figcaption").filter({ visible: true }).first()).toBeVisible();
 });
 
-test("the ways to compare sit in the band as words with their keys", async ({ page }) => {
+test("the work page opens with the first picture that changed on its own, large, and each shared change is one row", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.changes!.world);
+  const large = page.locator("[data-first]");
+  await expect(large).toHaveAttribute("data-glance", "ee-page-look/settings/desktop/light.png");
+  await expect(large).toBeInViewport({ ratio: 1 });
+  await expect(large.locator("img")).toHaveCount(2);
+  await expect(page.locator("[data-shared-change]")).toHaveText([/^3 pictures show the same change/, /^2 pictures show the same change/]);
+});
+
+test("a film large on the work page shows the moment that changed", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["look-again"]!.world);
+  const large = page.locator("[data-first]");
+  await expect(large).toContainText("film");
+  const at = () => large.locator("video").evaluateAll((all) => all.map((v) => (v as HTMLVideoElement).currentTime));
+  await expect.poll(at).toEqual([1.5, 1.5]);
+});
+
+test("the work page says so when no picture changed", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  for (const check of (world.live as Snapshot).runs.flatMap((r) => r.checks)) if (check.look) check.look.items = check.look.items.filter((p) => p.change === "same");
+  await serve(page, world);
+  await page.goto(WORK_PATH);
+  await expect(page.locator("[data-pictures]")).toHaveText("No picture changed. 2 stayed the same.");
+  await expect(page.locator("[data-first]")).toHaveCount(0);
+});
+
+test("the ways to compare sit in the band as plain words", async ({ page }) => {
   deskOnly();
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   const modes = page.locator("[data-band] [data-mode]");
-  await expect(modes).toHaveText(["Side1", "Cut2", "Tracing3", "Redline4", "Flip5"]);
+  await expect(modes).toHaveText(["Side by side", "Slider", "See through", "Only changes", "Switch"]);
 });
 
 test("a phone shows one plate: a tap flips A and B, a hold shows the redline", async ({ page }) => {

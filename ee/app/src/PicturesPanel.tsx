@@ -112,6 +112,9 @@ function leave(hold: HTMLElement, table: HTMLElement) {
   slide.onfinish = () => over.remove();
 }
 
+/** How long the last picture's stamp shows before the review goes back to the work. */
+const SEEN_MS = 1000;
+
 /** How many pictures after the one shown are fetched ahead. */
 const AHEAD = 3;
 
@@ -505,16 +508,34 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   let hold: HTMLElement | undefined;
   // The last looks right given in this visit: what it was said on, and where, to take it back.
   const [gave, setGave] = createSignal<{ list: Shown[]; pass: Pass; key: string }>();
-  const said = (list: Shown[]) => {
+  const said = (list: Shown[], taken: Promise<boolean>) => {
+    asking.add(taken);
+    void taken.then(() => asking.delete(taken));
     const key = currentKey();
     if (!key) return;
     setGave({ list, pass: pass(), key });
     const next = upNext();
     setFresh(next ? undefined : key);
-    if (!next) return;
+    if (!next) return void ending();
     if (hold && table) leave(hold, table);
     show(...next);
   };
+  // After the last picture the review goes back to the work, once its stamp was seen and the host
+  // took every looks right: a refusal is said here, so it keeps the review open. So does anything
+  // a person does meanwhile.
+  const asking = new Set<Promise<boolean>>();
+  let turn = 0;
+  const stay = () => {
+    turn += 1;
+  };
+  const ending = async () => {
+    stay();
+    const mine = turn;
+    const taken = await Promise.all([...asking, new Promise<true>((done) => setTimeout(() => done(true), SEEN_MS))]);
+    if (mine === turn && taken.every(Boolean)) close();
+  };
+  onCleanup(stay);
+  createEffect(on([currentKey, draft, gave], stay, { defer: true }));
   const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right" && !!verdictOf(props.state, props.run, p);
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
@@ -766,10 +787,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     <Show when={current() && comparable(current()!, against())}>
       <nav class="rv-modes" aria-label="How to compare">
         <For each={MODES}>
-          {([key, label, brief], k) => (
+          {([key, label], k) => (
             <button type="button" data-mode={key} aria-pressed={mode() === key} title={`${label} (${k() + 1})`} onClick={() => setMode(key)}>
-              {brief}
-              <kbd aria-hidden="true">{k() + 1}</kbd>
+              {label}
             </button>
           )}
         </For>
@@ -973,7 +993,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
           <Show when={phone() && current() && !isText(current()!.picture)}>
             <p class="rv-gestures" aria-hidden="true">
               <span>← swipe: sheets →</span>
-              <span>tap: A ↔ B · hold: redline</span>
+              <span>tap: before ↔ after · hold: only changes</span>
             </p>
           </Show>
           <Show when={current()}>
@@ -1022,7 +1042,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
             )}
           </Show>
           <p class="rv-keys" data-keys-line aria-label="Keys">
-            <For each={pass() === "changes" ? FOOT_CHANGES : FOOT_REST}>
+            <For each={FOOT}>
               {([key, does]) => (
                 <span>
                   <kbd>{key}</kbd> {does}
@@ -1060,25 +1080,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
 }
 
 /** The keys along the foot in each pass. */
-const FOOT_CHANGES: [string, string][] = [
-  ["J K", "change"],
-  ["H L", "picture"],
-  ["Y", "looks right, all"],
-  ["X", "split off"],
-  ["N", "note the change"],
-  ["F", "grow"],
-  ["P", "proof"],
-  ["Esc", "back"],
-];
-const FOOT_REST: [string, string][] = [
-  ["J K", "picture"],
+const FOOT: [string, string][] = [
   ["Y", "looks right"],
-  ["⇧Y", "how far"],
+  ["J", "next"],
   ["N", "note"],
-  ["T V", "theme, viewport"],
-  ["F", "grow"],
-  ["P", "proof"],
   ["Esc", "back"],
+  ["?", "all keys"],
 ];
 
 /** Every key of the review, as the list `?` shows says them. */
@@ -1094,8 +1101,8 @@ const KEYS: [string[], string][] = [
   [["A"], "Add a note of another variant here, in its place"],
   [["T"], "The other theme of this screen"],
   [["V"], "The other viewport of this screen"],
-  [["1", "5"], "Side by side, cutting plane, tracing paper, redline, flip"],
-  [["←", "→"], "Move the cutting plane"],
+  [["1", "5"], "Side by side, slider, see through, only changes, switch"],
+  [["←", "→"], "Move the slider"],
   [["[", "]"], "Compare now with the older or newer run on the strip"],
   [["B"], "Compare now with the base"],
   [["F"], "Grow the drawing, the bands gone, and back"],
@@ -1322,8 +1329,9 @@ function ReviewBar(props: {
   /** What `position` counts: changes in the first pass, pictures in the second. */
   unit: "change" | "picture";
   onStep: (by: number) => void;
-  /** Looks right was said on these: on to the next picture that waits. */
-  onSaid: (list: Shown[]) => void;
+  /** Looks right was said on these, and whether the host took all of it: on to the next picture
+   * that waits. */
+  onSaid: (list: Shown[], taken: Promise<boolean>) => void;
   /** Whether the picture is on the screen: before that it gets no looks right. */
   shows: Shows;
   /** Takes back looks right here, or the last one given; what the host said if it refused. */
@@ -1411,8 +1419,9 @@ function ReviewBar(props: {
     const named = title(props.shown.parts);
     // Shown as one step, however many pictures it is on.
     const said = batch(() => list.map((q) => say(props.state, props.run, q, by())));
-    props.onSaid(list);
-    const refused = (await Promise.all(said)).filter((r): r is string => !!r);
+    const answers = Promise.all(said);
+    props.onSaid(list, answers.then((all) => all.every((r) => !r)));
+    const refused = (await answers).filter((r): r is string => !!r);
     if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]}` : `Looks right on ${named}: ${refused[0]}`);
   };
   // A press outside the choice closes it.

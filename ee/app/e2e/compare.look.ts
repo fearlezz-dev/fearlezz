@@ -59,11 +59,8 @@ test("[ and ] step the strip to the older and newer run, and B goes back to the 
     await expect(dot(page, to), `${key} reaches ${to}`).toHaveAttribute("aria-pressed", "true");
   }
   await expect(stage(page)).not.toHaveAttribute("data-against");
-  // With a keyboard, each way to compare says its key on its button, and the strip says its
-  // own; a touch screen shows no keys.
+  // With a keyboard, the strip says its keys; a touch screen shows none.
   const keys = test.info().project.name !== "mobile";
-  await expect(page.locator('[data-mode="slider"] kbd')).toBeVisible({ visible: keys });
-  await expect(page.locator('[data-mode="slider"] kbd')).toHaveText("2");
   await expect(page.locator("[data-strip-keys]")).toBeVisible({ visible: keys });
 });
 
