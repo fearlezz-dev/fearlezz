@@ -696,7 +696,7 @@ default = true
 runs-on = "macos-latest"
 
 [check.tests]
-run = "cat src/list.txt"
+run = "cat src/list.txt; ! grep -q BROKEN src/list.txt"
 stage = "working"
 on = ["linux", "mac"]
 inputs = ["src/**"]
@@ -711,20 +711,27 @@ inputs = ["ui/**"]
 tests = { count = '(?m)^ok ', passed = '(?m)^ok (.+)$' }
 "#;
 
-/// The gate of a pull request that loses the test `adds`, against main's proof as `edit` left it.
-fn gate_after_loss(
-    legs: &[&str],
-    edit: impl FnOnce(&mut Value),
-) -> (common::Output, String, Value) {
+/// A pull request whose tests become `after`, which loses `adds`, against main's proof as `edit`
+/// left it.
+fn lost_a_test(after: &str, edit: impl FnOnce(&mut Value)) -> Repo {
     let repo = repo_with(NAMED);
     repo.write("src/list.txt", "ok adds\nok parses\n");
     repo.write("ui/list.txt", "ok draws\n");
     repo.commit("tests");
     repo.branch("feat/x");
-    repo.write("src/list.txt", "ok parses\n");
+    repo.write("src/list.txt", after);
     repo.commit("change");
     base_proof(&repo);
     edit_base(&repo, edit);
+    repo
+}
+
+/// Its gate over `legs`.
+fn gate_after_loss(
+    legs: &[&str],
+    edit: impl FnOnce(&mut Value),
+) -> (common::Output, String, Value) {
+    let repo = lost_a_test("ok parses\n", edit);
     let event = pull_request(&repo);
     let env = [("GITHUB_EVENT_PATH", event.to_str().unwrap())];
     for id in legs {
@@ -751,6 +758,22 @@ fn the_gate_says_which_tests_of_main_no_longer_run_on_each_platform() {
     }
     assert!(text.contains("**Proven**"), "{text}");
     assert!(proof["checks"][0]["gone"]["lost"][0] == "adds", "{proof}");
+}
+
+/// A runner that stopped early names few of its tests.
+#[test]
+fn the_gate_says_nothing_of_lost_tests_of_a_check_that_failed() {
+    let repo = lost_a_test("ok parses\nBROKEN\n", |_| {});
+    let event = pull_request(&repo);
+    let env = [("GITHUB_EVENT_PATH", event.to_str().unwrap())];
+    for id in ["linux", "mac"] {
+        assert!(!run_leg(&repo, id, &[], &env).ok);
+    }
+    let base = repo.path("base");
+    let (out, text, proof) = gate(&repo, &["--reuse", base.to_str().unwrap()], &env);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(proof["checks"][0]["cases"].is_array(), "{proof}");
+    assert!(!text.contains("no longer run"), "{text}");
 }
 
 #[test]

@@ -270,7 +270,7 @@ impl Unshown {
                 Item {
                     what,
                     why,
-                    fix: "run them again, or say in the pull request why they can go".into(),
+                    fix: "bring them back, or say in the pull request why they can go".into(),
                 }
             }
             Unshown::NotRun { check, why } => Item {

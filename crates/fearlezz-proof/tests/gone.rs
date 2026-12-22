@@ -26,10 +26,12 @@ fn gone(before: (&[&str], &[&str]), now: (&[&str], &[&str])) -> Option<Gone> {
     let (is, is_skipped) = (cases(now.0), strings(now.1));
     Gone::of(
         Named {
+            count: Some(u64::try_from(was.len()).unwrap()),
             cases: &was,
             skipped: &was_skipped,
         },
         Named {
+            count: Some(u64::try_from(is.len()).unwrap()),
             cases: &is,
             skipped: &is_skipped,
         },
@@ -80,10 +82,65 @@ fn a_test_that_moved_goes_before_one_that_is_only_alike() {
 
 #[test]
 fn a_number_in_a_name_may_be_another_one() {
-    for (was, is) in [("run 1732", "run 98451"), ("a 8f3c2a1b", "a 01d9e77f")] {
+    for (was, is) in [
+        ("run 1732", "run 98451"),
+        ("a 8f3c2a1b", "a 01d9e77f"),
+        (
+            "id 3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+            "id 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+        ),
+    ] {
         assert_eq!(renamed(gone((&[was], &[]), (&[is], &[]))).len(), 1, "{was}");
     }
     // Fewer numbered cases are still fewer tests.
     let gone = gone((&["case 1", "case 2"], &[]), (&["case 1"], &[]));
     assert_eq!(gone.unwrap().lost, ["case 2"]);
+}
+
+/// A runner whose output another program's cuts into names fewer tests than it counts.
+#[test]
+fn a_run_that_names_fewer_tests_than_it_counts_is_not_compared() {
+    let (all, one) = (cases(&["adds", "parses"]), cases(&["parses"]));
+    let named = |cases, count| Named {
+        count: Some(count),
+        cases,
+        skipped: &[],
+    };
+    assert_eq!(Gone::of(named(&all, 2), named(&one, 2)), None);
+    assert_eq!(Gone::of(named(&all, 3), named(&one, 1)), None);
+    assert!(Gone::of(named(&all, 2), named(&one, 1)).is_some());
+}
+
+#[test]
+fn the_same_name_elsewhere_goes_before_one_with_another_number() {
+    let gone = gone((&["a::case 1", "a::case 2"], &[]), (&["b::case 2"], &[])).unwrap();
+    assert_eq!(gone.lost, ["a::case 1"]);
+    assert_eq!(gone.renamed.len(), 1);
+}
+
+/// A doc test is named by its line, which any edit above it moves.
+#[test]
+fn a_test_whose_number_changed_as_it_was_skipped_is_skipped() {
+    let gone = gone(
+        (&["src/lib.rs - adds (line 12)", "parses"], &[]),
+        (&["parses"], &["src/lib.rs - adds (line 14)"]),
+    )
+    .unwrap();
+    assert_eq!(gone.skipped, ["src/lib.rs - adds (line 12)"]);
+    assert_eq!(gone.lost, [""; 0]);
+}
+
+/// Tens of thousands of cases of one test that moved must not hold up the run.
+#[test]
+fn a_very_large_suite_that_moved_is_paired_at_once() {
+    let names = |class: &str| -> Vec<String> {
+        (0..40_000).map(|n| format!("{class}::case {n}")).collect()
+    };
+    let (was, is) = (names("a"), names("b"));
+    let was: Vec<&str> = was.iter().map(String::as_str).collect();
+    let is: Vec<&str> = is.iter().map(String::as_str).collect();
+    let started = std::time::Instant::now();
+    let gone = gone((&was, &[]), (&is, &[])).unwrap();
+    assert_eq!((gone.renamed.len(), gone.lost.len()), (40_000, 0));
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }

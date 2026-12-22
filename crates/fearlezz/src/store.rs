@@ -367,8 +367,9 @@ impl Hasher {
 }
 
 /// The format of a stored result, part of every key. Bump it when what a result holds or
-/// means changes, so results stored before run again (2: JUnit results keep each case).
-const RESULT_FORMAT: &str = "fearlezz/2";
+/// means changes, so results stored before run again (2: JUnit results keep each case;
+/// 3: and the name of each skipped one).
+const RESULT_FORMAT: &str = "fearlezz/3";
 
 /// A part of the key from a definition as Fearlezz parsed it, so a field added to it joins
 /// the key without anyone writing it down.

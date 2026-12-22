@@ -234,10 +234,10 @@ fn losing_one_of_two_tests_of_one_name_is_told() {
 /// What cargo prints of a test `#[ignore]` skips, and a JUnit report of a skipped one.
 #[test]
 fn cargo_and_junit_name_the_tests_they_skip() {
-    let cargo = |lib: &str| -> (&'static str, String) {
+    let cargo = |lib: &str, passed: usize| -> (&'static str, String) {
         (
             "cat list.txt",
-            format!("{lib}test result: ok. 1 passed; 0 failed\n"),
+            format!("{lib}test result: ok. {passed} passed; 0 failed\n"),
         )
     };
     let junit = |inside: &str| -> (&'static str, String) {
@@ -258,8 +258,11 @@ fn cargo_and_junit_name_the_tests_they_skip() {
     for (reader, (run, before), (_, after)) in [
         (
             rust.as_str(),
-            cargo("test adds ... ok\ntest parses ... ok\n"),
-            cargo("test adds ... ignored, needs a device\ntest parses ... ok\n"),
+            cargo("test adds ... ok\ntest parses ... ok\n", 2),
+            cargo(
+                "test adds ... ignored, needs a device\ntest parses ... ok\n",
+                1,
+            ),
         ),
         ("\"junit\"", junit(""), junit("<skipped/>")),
     ] {

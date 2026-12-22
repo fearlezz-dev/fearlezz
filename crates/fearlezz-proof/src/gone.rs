@@ -2,7 +2,7 @@
 //! that got a new name is neither, so a lost test is matched with a new one of nearly the same
 //! name, one to one, and the pair is kept for whoever wants to check it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,9 +33,11 @@ pub struct Renamed {
     pub to: String,
 }
 
-/// The tests one run of a check named: each case that ran, and the names of the skipped ones.
+/// The tests one run of a check named.
 #[derive(Clone, Copy, Debug)]
 pub struct Named<'a> {
+    /// How many ran.
+    pub count: Option<u64>,
     /// Those that ran.
     pub cases: &'a [Case],
     /// Those it skipped.
@@ -47,13 +49,21 @@ pub struct Named<'a> {
 /// less.
 const ALIKE: f64 = 0.75;
 
+impl Named<'_> {
+    /// Whether it names every test that ran. Another program's output can cut into the line
+    /// that names one, and a test nobody named is not gone.
+    fn all(&self) -> bool {
+        !self.cases.is_empty() && u64::try_from(self.cases.len()).ok() == self.count
+    }
+}
+
 impl Gone {
     /// What became of the tests that passed in `before` and do not run in `now`, two runs of
-    /// one check on one platform. None when each still runs, and when either names no test,
-    /// since then nothing says which ran.
+    /// one check on one platform. None when each still runs, and when either does not name every
+    /// test it ran, since then nothing says which did.
     #[must_use]
     pub fn of(before: Named<'_>, now: Named<'_>) -> Option<Gone> {
-        if now.cases.is_empty() {
+        if !before.all() || !now.all() {
             return None;
         }
         let mut here = Names::of(now.cases.iter().map(|c| c.name.as_str()));
@@ -70,9 +80,26 @@ impl Gone {
                 lost.push(case.name.as_str());
             }
         }
-        // A test the base commit skipped is not new.
+        // A test the base commit skipped is not new, nor newly skipped.
         for name in before.skipped {
             here.take(name);
+            skipped.take(name);
+        }
+        // One named by a number that changed, such as its line, may be skipped all the same.
+        let (names, skips) = (lost.clone(), skipped.left());
+        let whole = |name: &&str| {
+            let shape = Shape::of(name);
+            (shape.class, shape.own)
+        };
+        let mut also = Found::default();
+        also.same(names.iter().map(whole), skips.iter().map(whole));
+        lost.clear();
+        for (i, name) in names.into_iter().enumerate() {
+            if also.of.contains_key(&i) {
+                gone.skipped.push(name.into());
+            } else {
+                lost.push(name);
+            }
         }
         let new = here.left();
         let pairs = pairs(&lost, &new);
@@ -143,82 +170,173 @@ impl<'a> Names<'a> {
 struct Shape {
     class: String,
     own: String,
-    pieces: BTreeSet<(char, char)>,
+    /// Each two letters in a row of its own part, sorted, each once.
+    pieces: Vec<(char, char)>,
+}
+
+/// How long a UUID is, such as `3f2504e0-4f89-11d3-9a0c-0305e82c3301`.
+const UUID: usize = 36;
+
+fn is_uuid(text: &[char]) -> bool {
+    text.len() == UUID
+        && text.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// `word` with each number in it as `#`, and a hash as one.
+fn plain(word: &str) -> String {
+    let digits = word.contains(|c: char| c.is_ascii_digit());
+    if digits && word.len() >= 6 && word.chars().all(|c| c.is_ascii_hexdigit()) {
+        return "#".into();
+    }
+    let mut out = String::new();
+    for c in word.chars() {
+        if !c.is_ascii_digit() {
+            out.extend(c.to_lowercase());
+        } else if !out.ends_with('#') {
+            out.push('#');
+        }
+    }
+    out
 }
 
 impl Shape {
     fn of(name: &str) -> Shape {
-        let mut plain = String::new();
+        let chars: Vec<char> = name.chars().collect();
+        let mut all = String::new();
         let mut word = String::new();
-        let end = |word: &mut String, plain: &mut String| {
-            let digits = word.chars().any(|c| c.is_ascii_digit());
-            let hex = word.len() >= 6 && word.chars().all(|c| c.is_ascii_hexdigit());
-            if digits && hex {
-                plain.push('#');
-            } else {
-                let mut number = false;
-                for c in word.chars() {
-                    if !c.is_ascii_digit() {
-                        plain.extend(c.to_lowercase());
-                    } else if !number {
-                        plain.push('#');
-                    }
-                    number = c.is_ascii_digit();
-                }
+        let mut at = 0;
+        while let Some(c) = chars.get(at) {
+            if word.is_empty() && chars.get(at..at + UUID).is_some_and(is_uuid) {
+                all.push('#');
+                at += UUID;
+                continue;
             }
-            word.clear();
-        };
-        for c in name.chars() {
             if c.is_alphanumeric() {
-                word.push(c);
+                word.push(*c);
             } else {
-                end(&mut word, &mut plain);
-                plain.push(c);
+                all.push_str(&plain(&std::mem::take(&mut word)));
+                all.push(*c);
             }
+            at += 1;
         }
-        end(&mut word, &mut plain);
-        let (class, own) = plain.rsplit_once("::").unwrap_or(("", &plain));
+        all.push_str(&plain(&word));
+        let (class, own) = all.rsplit_once("::").unwrap_or(("", &all));
+        let mut pieces: Vec<(char, char)> = own.chars().zip(own.chars().skip(1)).collect();
+        pieces.sort_unstable();
+        pieces.dedup();
         Shape {
             class: class.into(),
             own: own.into(),
-            pieces: own.chars().zip(own.chars().skip(1)).collect(),
+            pieces,
         }
     }
 
-    /// How much two names are the same, from 0 to 1, and more for the same own part (a test
-    /// that moved) or the same class.
-    fn alike(&self, other: &Shape) -> Option<f64> {
-        let same = if self.own == other.own {
-            2.0
-        } else {
-            let both = self.pieces.intersection(&other.pieces).count();
-            let all = self.pieces.len() + other.pieces.len();
-            #[expect(clippy::cast_precision_loss, reason = "a share of a name's letters")]
-            let share = 2.0 * both as f64 / all.max(1) as f64;
-            share
-        };
-        let class = if self.class == other.class { 0.5 } else { 0.0 };
-        (same >= ALIKE).then_some(same + class)
+    /// How much two own parts are the same, from 0 to 1.
+    fn alike(&self, other: &Shape) -> f64 {
+        let (mut a, mut b) = (
+            self.pieces.iter().peekable(),
+            other.pieces.iter().peekable(),
+        );
+        let mut both = 0_u32;
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            let order = x.cmp(y);
+            both += u32::from(order.is_eq());
+            if order.is_le() {
+                a.next();
+            }
+            if order.is_ge() {
+                b.next();
+            }
+        }
+        let all = u32::try_from(self.pieces.len() + other.pieces.len()).unwrap_or(u32::MAX);
+        2.0 * f64::from(both) / f64::from(all.max(1))
     }
 }
 
-/// Which of `new` each of `lost` counts as, the most alike first, each used once.
+/// The most pairs of names compared letter by letter. A change that loses and adds thousands of
+/// tests of other names is no renaming, and comparing them all would hold up the run.
+const COMPARED: usize = 1_000_000;
+
+/// Which of `new` each of `lost` counts as, each used once: first the same own name (a test
+/// that moved), then the same but for its numbers, in its own class before another, and then
+/// the most alike.
 fn pairs(lost: &[&str], new: &[&str]) -> BTreeMap<usize, usize> {
     let shapes = |names: &[&str]| -> Vec<Shape> { names.iter().map(|n| Shape::of(n)).collect() };
-    let (lost, new) = (shapes(lost), shapes(new));
-    let mut all: Vec<(f64, usize, usize)> = Vec::new();
-    for (i, a) in lost.iter().enumerate() {
-        for (j, b) in new.iter().enumerate() {
-            all.extend(a.alike(b).map(|same| (same, i, j)));
+    let (was, is) = (shapes(lost), shapes(new));
+    let own = |name: &str| {
+        name.rsplit_once("::")
+            .map_or(name, |(_, own)| own)
+            .to_string()
+    };
+    let mut found = Found::default();
+    found.same(lost.iter().map(|n| own(n)), new.iter().map(|n| own(n)));
+    let whole = |s: &Shape| (s.class.clone(), s.own.clone());
+    found.same(was.iter().map(whole), is.iter().map(whole));
+    found.same(was.iter().map(|s| &s.own), is.iter().map(|s| &s.own));
+    let lost: Vec<(usize, &Shape)> = was
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !found.of.contains_key(i))
+        .collect();
+    let new: Vec<(usize, &Shape)> = is
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| !found.used.contains(j))
+        .collect();
+    if lost.len().saturating_mul(new.len()) > COMPARED {
+        return found.of;
+    }
+    let mut all: Vec<(f64, bool, usize, usize)> = Vec::new();
+    for (i, a) in &lost {
+        for (j, b) in &new {
+            let same = a.alike(b);
+            if same >= ALIKE {
+                all.push((same, a.class == b.class, *i, *j));
+            }
         }
     }
-    all.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
-    let mut found = BTreeMap::new();
-    let mut used = BTreeSet::new();
-    for (_, i, j) in all {
-        if !found.contains_key(&i) && used.insert(j) {
-            found.insert(i, j);
+    all.sort_by(|a, b| {
+        let better = (b.1, b.0).partial_cmp(&(a.1, a.0));
+        better
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then((a.2, a.3).cmp(&(b.2, b.3)))
+    });
+    for (_, _, i, j) in all {
+        found.pair(i, j);
+    }
+    found.of
+}
+
+/// The pairs found so far.
+#[derive(Default)]
+struct Found {
+    /// The new test each lost one counts as.
+    of: BTreeMap<usize, usize>,
+    used: BTreeSet<usize>,
+}
+
+impl Found {
+    fn pair(&mut self, i: usize, j: usize) {
+        if !self.of.contains_key(&i) && self.used.insert(j) {
+            self.of.insert(i, j);
         }
     }
-    found
+
+    /// Pairs what is left of the lost and the new tests with the same key, in order.
+    fn same<K: Ord>(&mut self, lost: impl Iterator<Item = K>, new: impl Iterator<Item = K>) {
+        let mut left: BTreeMap<K, VecDeque<usize>> = BTreeMap::new();
+        for (j, key) in new.enumerate().filter(|(j, _)| !self.used.contains(j)) {
+            left.entry(key).or_default().push_back(j);
+        }
+        for (i, key) in lost.enumerate() {
+            if !self.of.contains_key(&i)
+                && let Some(j) = left.get_mut(&key).and_then(VecDeque::pop_front)
+            {
+                self.pair(i, j);
+            }
+        }
+    }
 }

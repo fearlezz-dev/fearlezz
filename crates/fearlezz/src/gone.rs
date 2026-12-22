@@ -10,6 +10,7 @@ use crate::config::Check;
 use crate::proof;
 use crate::state::Worktree;
 use crate::store::Outcome;
+use fearlezz_proof::Ran;
 use fearlezz_proof::gone::{Gone, Named};
 
 /// The key of `check`'s inputs on the base commit.
@@ -27,13 +28,15 @@ pub(crate) fn in_gate(
     check: &Check,
     entry: &mut proof::Check,
 ) -> Result<()> {
-    // A reused pass ran nothing here: it is the base branch's own.
-    if entry.cases.is_empty() || entry.reused.is_some() {
+    // A reused pass is the base branch's own, so it lost nothing.
+    // One that failed may have stopped before it ran them all.
+    if entry.outcome != Ran::Passed || entry.cases.is_empty() || entry.reused.is_some() {
         return Ok(());
     }
     let key = base_key(ctx, wt, check)?;
     if let Some(before) = reuse.pass(&check.id, entry.platform.as_deref(), &key) {
         let before = Named {
+            count: before.tests,
             cases: &before.cases,
             skipped: &before.skipped,
         };
@@ -61,6 +64,7 @@ pub(crate) fn here(
     let newest = results.iter().rev().find(|r| r.outcome == Outcome::Passed);
     if let Some(before) = newest {
         let before = Named {
+            count: before.tests,
             cases: &before.cases,
             skipped: &before.skipped,
         };
@@ -71,6 +75,7 @@ pub(crate) fn here(
 
 fn note(entry: &mut proof::Check, before: Named<'_>) {
     let now = Named {
+        count: entry.tests,
         cases: &entry.cases,
         skipped: &entry.skipped,
     };
