@@ -564,6 +564,9 @@ pub(crate) struct FindingsSpec {
     /// Rules, as the tool reports them, that test code may break: the lints clippy's
     /// `allow-*-in-tests` settings name, for a check that reads clippy's table.
     pub in_tests: BTreeSet<String>,
+    /// The exit codes its tool ends with when it reported problems. Any other failing exit is a
+    /// crash, whatever it reported before.
+    pub exits: BTreeSet<u8>,
 }
 
 impl FindingsSpec {
@@ -580,16 +583,30 @@ impl FindingsSpec {
         found
     }
 
+    /// Whether findings explain this failing exit: the tool ends so when it reports problems.
+    pub(crate) fn explains(&self, exit: Option<i32>) -> bool {
+        exit.and_then(|code| u8::try_from(code).ok())
+            .is_some_and(|code| self.exits.contains(&code))
+    }
+
     /// Part of the inputs of the check: another reader, scope or default is another proof.
     /// The lint tables are a part of their own.
     pub(crate) fn judged(&self) -> impl fmt::Debug + '_ {
-        (&self.read, self.on, self.level, &self.fix, &self.in_tests)
+        (
+            &self.read,
+            self.on,
+            self.level,
+            &self.fix,
+            &self.in_tests,
+            &self.exits,
+        )
     }
 }
 
 /// `findings = "cargo"`, or
 /// `findings = { read = "cargo", on = "everywhere", lints = ["clippy", "rustc"] }`, and for a
-/// scanner whose results carry no level, `level = "gate"` and `fix = "..."`.
+/// scanner whose results carry no level, `level = "gate"` and `fix = "..."`. `exits = [2]` names
+/// the exit codes that mean it reported problems, where they are not the reader's own.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawFindings {
@@ -602,21 +619,23 @@ enum RawFindings {
         lints: Vec<String>,
         level: Option<Level>,
         fix: Option<String>,
+        exits: Option<BTreeSet<u8>>,
     },
 }
 
 impl RawFindings {
     /// The spec it says, its lint tables taken from `all`.
     fn resolve(self, all: &Lints) -> Result<FindingsSpec> {
-        let (read, on, lints, level, fix) = match self {
-            RawFindings::Read(read) => (read, Scope::Changed, Vec::new(), None, None),
+        let (read, on, lints, level, fix, exits) = match self {
+            RawFindings::Read(read) => (read, Scope::Changed, Vec::new(), None, None, None),
             RawFindings::Spec {
                 read,
                 on,
                 lints,
                 level,
                 fix,
-            } => (read, on, lints, level, fix),
+                exits,
+            } => (read, on, lints, level, fix, exits),
         };
         let tools = lints
             .iter()
@@ -632,6 +651,7 @@ impl RawFindings {
             fix,
             // Config::load fills it from the settings.
             in_tests: BTreeSet::new(),
+            exits: exits.unwrap_or_else(|| read.exits().iter().copied().collect()),
         })
     }
 }
@@ -1014,6 +1034,8 @@ fn built_in(
             in_tests: BTreeSet::new(),
             level: None,
             fix: None,
+            // It runs in process, so nothing of it exits.
+            exits: BTreeSet::new(),
         }),
         builtin: Some(builtin),
         light: true,

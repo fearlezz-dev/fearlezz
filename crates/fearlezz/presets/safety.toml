@@ -12,4 +12,5 @@
 [check.gitleaks]
 run = "gitleaks dir . --no-banner --redact --exit-code 0 --report-format sarif --report-path -"
 stage = "working"
-findings = { read = "sarif", level = "gate", fix = "remove the secret, rotate it because it has been exposed, and read it from the environment or SecretSpec instead" }
+# It never fails on what it finds, so any failing exit is a scan that broke off.
+findings = { read = "sarif", exits = [], level = "gate", fix = "remove the secret, rotate it because it has been exposed, and read it from the environment or SecretSpec instead" }

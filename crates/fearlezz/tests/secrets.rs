@@ -95,6 +95,26 @@ fn never_kept(repo: &Repo) {
 }
 
 #[test]
+fn masking_an_earlier_steps_findings_does_not_make_them_the_last_steps() {
+    let repo = repo(
+        r#"
+[check.eval]
+run = [
+  '''echo "{\"file\":\"secretspec.toml\",\"line\":1,\"level\":\"flag\",\"message\":\"$EVAL_API_KEY\"}" > "$FEARLEZZ_OUT/findings.jsonl"''',
+  "exit 1",
+]
+stage = "working"
+findings = "jsonl"
+secrets = ["EVAL_API_KEY"]
+"#,
+    );
+    let out = run(&repo, Some(VALUE));
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("a check of its own"), "{}", out.stdout);
+    never_kept(&repo);
+}
+
+#[test]
 fn a_secret_is_masked_when_a_later_step_cannot_start() {
     // The first step removes its own folder, so the second cannot start in it.
     let repo = Repo::new(
