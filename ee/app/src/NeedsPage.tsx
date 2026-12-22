@@ -10,12 +10,12 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCle
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
 import { type HomeState, readHome } from "./home";
-import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, moveOf, moved, pullOf, quietLine, tabTitle, titleOf } from "./needs";
+import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, moveOf, moved, proving, pullOf, quietLine, tabTitle, titleOf, unsureLine } from "./needs";
 import { LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { TitleFooter } from "./parts/TitleBlock";
-import type { Home, Waiting } from "./proof";
+import type { AskKind, Home, Waiting } from "./proof";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./needs.css";
@@ -72,7 +72,7 @@ export function NeedsPage(props: { first: Said }) {
   });
   const keys = (): Key[] => {
     if (!home()) return [];
-    if (!asks()) return [["R", "repositories"]];
+    if (!asks()) return home()!.unsure ? [] : [["R", "repositories"]];
     return [
       [cols().length > 1 ? `1 to ${cols().length}` : "1", "jump to a column"],
       ["j k h l", "move"],
@@ -85,6 +85,9 @@ export function NeedsPage(props: { first: Said }) {
       <Show when={home()} fallback={<Unread why={why()} />}>
         {(known) => (
           <Switch fallback={<Overview cols={cols()} home={known()} now={now()} />}>
+            <Match when={!asks() && known().unsure > 0}>
+              <Unread why={`${unsureLine(known().unsure)} If this stays, sign out and in again.`} />
+            </Match>
             <Match when={!asks()}>
               <Empty home={known()} />
             </Match>
@@ -139,7 +142,10 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
     return true;
   });
   const asks = () => props.home.asks;
-  const proving = () => props.home.mine.filter((w) => w.standing === "running").length;
+  // Named by value, so a read that changes nothing keeps every card and the focus in it.
+  const kinds = () => props.cols.map((c) => c.kind);
+  const columnOf = (kind: AskKind) => createMemo<Column>((had) => props.cols.find((c) => c.kind === kind) ?? had!);
+  const askOf = (key: string) => createMemo<Waiting>((had) => asks().find((a) => keyOf(a) === key) ?? had!);
   return (
     <div class="ny-overview">
       <header class="ny-head">
@@ -148,25 +154,38 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
           <Mark level="strong">{asksLine(asks().length)}</Mark>
         </div>
         <Measure>{measureLine(asks(), props.now)}</Measure>
+        <Show when={props.home.unsure > 0}>
+          <p class="ny-unsure" role="status" data-unsure>
+            {unsureLine(props.home.unsure)}
+          </p>
+        </Show>
       </header>
       <div class="ny-cols" style={{ "--cols": String(props.cols.length) }}>
-        <For each={props.cols}>
-          {(col, i) => (
-            <section class="ny-col" data-kind={col.kind} aria-label={col.name}>
-              <h2 class="ny-col-head">
-                <kbd>{i() + 1}</kbd>
-                {col.name}
-                <span class="ny-n">{col.asks.length}</span>
-              </h2>
-              <For each={col.asks}>{(ask) => <AskCard ask={ask} now={props.now} current={keyOf(ask) === current()} />}</For>
-            </section>
-          )}
+        <For each={kinds()}>
+          {(kind, i) => {
+            const col = columnOf(kind);
+            return (
+              <section class="ny-col" data-kind={kind} aria-label={col().name}>
+                <h2 class="ny-col-head">
+                  <kbd>{i() + 1}</kbd>
+                  {col().name}
+                  <span class="ny-n">{col().asks.length}</span>
+                </h2>
+                <For each={col().asks.map(keyOf)}>
+                  {(key) => {
+                    const ask = askOf(key);
+                    return <AskCard ask={ask()} now={props.now} current={key === current()} />;
+                  }}
+                </For>
+              </section>
+            );
+          }}
         </For>
       </div>
       <TitleFooter
         cells={[
           { label: "signed in", value: props.home.login },
-          { label: "CI proves, of yours", value: String(proving()) },
+          { label: "CI proves, of yours", value: String(proving(props.home.mine)) },
           { label: "repositories", value: String(props.home.repositories.length) },
           { label: "asks", value: String(asks().length) },
         ]}

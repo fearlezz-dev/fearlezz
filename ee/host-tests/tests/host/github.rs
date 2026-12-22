@@ -390,6 +390,11 @@ impl FakeGitHub {
                             admins: set(&[]),
                         },
                     ),
+                    // GitHub fails to say whether `doubter`, who alone reads it, may.
+                    (
+                        "owner/doubted".to_owned(),
+                        repo(true, Some(43), &["doubter"]),
+                    ),
                     // The settings tests: `sharer` writes it, makes a share, and loses it.
                     (
                         "owner/settled".to_owned(),

@@ -250,9 +250,7 @@ something their role lets them do (`Review::asks`): merge it (proven, looked at,
 it merges), look at its pictures, accept a weaker proof (an admin, and only when nothing else
 failed), a review stuck past the sweep, or a conflict with its base. What CI or an agent has to
 do first (a failed proof, an open note, a run still going) asks nobody. Beside them the open
-works with a pull request that wait for this person (pictures or notes when they may give
-verdicts, a weakening when they are an admin; a branch without a pull request has no merge for
-a look or an accept to hold, so it waits for no one), their own open works (pull requests the `pull_request` webhook names them
+works those asks are of, their own open works (pull requests the `pull_request` webhook names them
 the author of, `works.author`, and works whose newest run is their local run), and the
 repositories they may see, each with its default branch's work and how many open works wait or
 fail (a merge conflict counts as failing). Repositories are those the host holds works of
@@ -263,7 +261,8 @@ repository is shown only on a word as fresh as every page takes (five minutes), 
 asks again about those they read whose word is older; finding new ones is spread out: each load
 asks about six more at most, those with no word first (newest activity first), then the oldest
 of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
-no word. Their role is asked only where something waits. Those are the only questions a load
+no word: `unsure` counts the repositories they read before, or that ask something, that GitHub
+did not answer about, and the page says so instead of showing nothing waiting. Their role is asked only where something waits. Those are the only questions a load
 asks GitHub, all at once, and none while every word is fresh: each repository's default branch
 is what the schedule stored, and the repositories are found among the 2000 most recently active
 works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
@@ -273,8 +272,9 @@ and when a person comes back to it.
 
 `/` is that overview for a signed in person (`ee/app/src/NeedsPage.tsx`), where every page's Esc
 leads: one column per kind of ask, each card leading to where the person does it, a merge to
-GitHub. With nothing to do it says so, and what CI proves meanwhile; a host that cannot say is
-never shown as nothing waiting. Every page's band names how many asks wait. Signed out, `/` is
+GitHub. With nothing to do it says so, and what CI proves meanwhile; a host or GitHub that cannot say
+is never shown as nothing waiting. The band of the overview, a repository's page, a work's page
+and the settings names how many asks wait. Signed out, `/` is
 the landing; the list of works and repositories is at `/repositories`.
 
 **Pictures.** The page shows every look of the run it shows as it arrives, so a person can

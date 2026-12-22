@@ -10,9 +10,9 @@
 //! each load asks about a few repositories they have no word on, newest activity first, then
 //! the oldest of those they did not read.
 //! Closed works (a pull request closed or merged, a branch deleted) are left out: nothing waits
-//! on them any more. Only a work with a pull request waits for a person: a look or an accept
-//! holds a merge, and a branch without one (a spike) has none to hold. What each asks of the
-//! person, by their role, is `Home::asks` (`Review::asks` says what a head asks): the overview.
+//! on them any more. What each asks of the person, by their role, is `Home::asks`
+//! (`repository::Row::asks`): the overview. Where GitHub does not say what a person may read or
+//! do, what waits is not known, and `Home::unsure` counts it, so it never looks like nothing.
 //!
 //! A load asks GitHub only who may read and what role a person has, all at once and only where
 //! the word kept is older than `GITHUB_SECONDS`; each repository's default branch is what the
@@ -127,6 +127,13 @@ pub(crate) async fn remember(
     Ok(())
 }
 
+/// The repositories a person reads, and how many of those they read when GitHub last said it
+/// does not say about now.
+struct Readable {
+    repos: Vec<String>,
+    unsure: usize,
+}
+
 /// The repositories of `candidates` (lowercased, newest activity first) that `person` reads,
 /// at most `SHOWN`: those whose word is fresh, after asking GitHub again about the ones they
 /// read whose word is older and about a few to find new ones.
@@ -135,7 +142,7 @@ async fn readable(
     config: &Config,
     person: &Person,
     candidates: Vec<String>,
-) -> Result<Vec<String>, Refusal> {
+) -> Result<Readable, Refusal> {
     let kept: HashMap<String, (bool, f64)> = env
         .d1("DB")?
         .prepare(READABLE_QUERY)
@@ -168,24 +175,32 @@ async fn readable(
     });
     let asked: Vec<&String> = again.chain(unknown.chain(unread).take(FINDS)).collect();
     let viewer = Viewer::Person(person);
-    // `access::word` keeps what GitHub says of each in `readable`.
+    // `access::word` keeps what GitHub says of each in `readable`. None when it did not say: it
+    // failed, or refused the person's token, which leaves only what anyone may read.
     let said = join_all(asked.iter().map(async |repo| {
-        access::sees(env, config, viewer, repo, Asking::GitHub)
-            .await
-            .ok()
-            .flatten()
+        match access::sees(env, config, viewer, repo, Asking::GitHub).await {
+            Ok(Some(true)) => Some(true),
+            Err(refusal) if refusal.is_not_found() => Some(false),
+            Ok(_) | Err(_) => None,
+        }
     }))
     .await;
     let said: HashMap<String, Option<bool>> =
         asked.iter().map(|r| (*r).clone()).zip(said).collect();
-    Ok(candidates
-        .into_iter()
-        .filter(|repo| match said.get(repo) {
+    let unsure = said
+        .iter()
+        .filter(|(repo, said)| said.is_none() && word(repo).is_some_and(|(reads, _)| reads))
+        .count();
+    let repos = candidates
+        .iter()
+        .filter(|repo| match said.get(*repo) {
             Some(reads) => *reads == Some(true),
             None => word(repo).is_some_and(|(reads, at)| reads && fresh(at)),
         })
         .take(SHOWN)
-        .collect())
+        .cloned()
+        .collect();
+    Ok(Readable { repos, unsure })
 }
 
 async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refusal> {
@@ -196,7 +211,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         .all()
         .await?
         .results::<RepoRow>()?;
-    let repos = readable(
+    let Readable { repos, unsure } = readable(
         env,
         config,
         person,
@@ -206,29 +221,28 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
     let mut home = Home {
         login: person.login.clone(),
         asks: Vec::new(),
+        unsure: unsure as u32,
         waits: Vec::new(),
         mine: Vec::new(),
         repositories: Vec::new(),
     };
     let mains = repository::mains(&db, &repos).await?;
-    let asks = |h: &Owned| {
-        !h.asks.is_empty() || h.listed.pictures > 0 || h.listed.notes > 0 || h.listed.weakened
-    };
     // Every repository at once: its open works, and the person's role where something waits.
     let read = join_all(repos.iter().map(async |repo| {
         let open = repository::owned(&db, repo, Works::Open).await?;
-        let role = if open.iter().any(asks) {
-            access::role(env, config, person, repo)
-                .await
-                .unwrap_or(Role::Less)
+        // None when GitHub did not say, so what waits here is not known.
+        let role = if open.iter().any(|h| !h.asks.is_empty()) {
+            access::role(env, config, person, repo).await.ok()
         } else {
-            Role::Less
+            Some(Role::Less)
         };
         Ok::<_, Refusal>((repo, open, role))
     }))
     .await;
     for read in read {
         let (repo, open, role) = read?;
+        home.unsure += u32::from(role.is_none());
+        let role = role.unwrap_or(Role::Less);
         let main = mains.get(repo.as_str());
         let mut watched = Watched {
             repository: open
@@ -254,6 +268,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
                 Standing::Failed | Standing::Cancelled | Standing::Conflict => watched.failing += 1,
                 Standing::None | Standing::Running | Standing::Passed => {}
             }
+            let before = home.asks.len();
             home.asks.extend(
                 asks.into_iter()
                     .filter(|ask| role >= ask.kind.needs())
@@ -266,10 +281,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
                     }),
             );
             let theirs = author.is_some_and(|a| a.eq_ignore_ascii_case(&person.login));
-            let for_them = listed.work.pull.is_some()
-                && (((listed.pictures > 0 || listed.notes > 0) && role >= Role::Write)
-                    || (listed.weakened && role == Role::Admin));
-            if for_them {
+            if home.asks.len() > before {
                 home.waits.push(listed.clone());
             }
             if theirs {

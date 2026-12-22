@@ -69,7 +69,7 @@ function SignedIn(props: { home: Home; now: number }) {
         title="Waits for you"
         tone="waits"
         count={props.home.waits.length}
-        ask="Changes whose pictures, notes or weakenings you may answer."
+        ask="Changes that ask something of you."
         data={{ "data-section": "waits" }}
       >
         <Show

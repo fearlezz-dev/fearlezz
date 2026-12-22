@@ -103,14 +103,21 @@ export function measureLine(asks: readonly Waiting[], now: number): string {
   return `oldest waits ${short(now - oldest)} · ${count(pulls, "pull request")} in ${count(repositories, "repository", "repositories")}`;
 }
 
-/** What goes on without the person, from their own open works: what CI proves, and what failed
- * and so waits for a push. None of it asks them for anything. */
+/** How many of `works` CI proves now; a run on someone's own machine is none of its. */
+export const proving = (works: Home["mine"]): number => works.filter((w) => w.standing === "running" && w.latest?.source.kind !== "local").length;
+
+/** What the overview says when GitHub did not answer about `n` repositories. */
+export const unsureLine = (n: number): string => `GitHub did not answer about ${count(n, "repository", "repositories")}, so more may wait there.`;
+
+/** What goes on without the person, from their own open works: what CI proves, and what failed,
+ * stopped or has open notes, which someone has to work on first. None of it asks them for
+ * anything. */
 export function quietLine(mine: Home["mine"]): string {
-  const proving = mine.filter((w) => w.standing === "running").length;
+  const running = proving(mine);
   const failed = mine.filter((w) => w.standing === "failed" || w.standing === "cancelled").length;
   const said = [
-    proving ? `CI proves ${count(proving, "change")} of yours.` : "",
-    failed ? `${count(failed, "change")} of yours failed and ${failed === 1 ? "waits" : "wait"} for a push.` : "",
+    running ? `CI proves ${count(running, "change")} of yours.` : "",
+    failed ? `${count(failed, "change")} of yours ${failed === 1 ? "needs" : "need"} more work first.` : "",
   ];
   return said.filter(Boolean).join(" ") || "Nothing of yours is being proven.";
 }

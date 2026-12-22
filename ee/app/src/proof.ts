@@ -47,8 +47,11 @@ login: string,
  */
 asks: Array<Waiting>, 
 /**
- * Open works whose pictures, notes or weakening wait for a person with their role: a
- * look and notes for one who may give verdicts, a weakening for an admin. Newest first.
+ * How many repositories GitHub did not answer about, so what waits there is not known.
+ */
+unsure: number, 
+/**
+ * The open works `asks` are of, each once. Newest first.
  */
 waits: Array<Listed>, 
 /**

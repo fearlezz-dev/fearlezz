@@ -73,10 +73,30 @@ test("asks come and go when a person returns to the page, and the title counts t
   await serve(page, NEEDS_STATES.empty!);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
-  await expect(page.getByText("CI proves 1 change of yours. 1 change of yours failed and waits for a push.")).toBeVisible();
+  await expect(page.getByText("CI proves 1 change of yours. 1 change of yours needs more work first.")).toBeVisible();
   await expect(page).toHaveTitle("Needs you · Fearlezz");
   await page.keyboard.press("r");
   await expect(page).toHaveURL((url) => url.pathname === "/repositories");
+});
+
+test("a read that changes nothing keeps the focus where it was", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES.overview!);
+  const link = card(page, "accept", 3).getByRole("link", { name: "GitHub" });
+  await link.focus();
+  const read = page.waitForResponse("**/api/v2/home");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await read;
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(link).toBeFocused();
+});
+
+test("repositories GitHub did not answer about are said, never shown as nothing waiting", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES["unsure-some"]!);
+  await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");
+  await expect(page.locator("[data-ask]")).toHaveCount(1);
+  await show(page, "/", NEEDS_STATES["unsure-all"]!);
+  await expect(page.getByRole("alert")).toContainText("GitHub did not answer about 2 repositories");
+  await expect(page.locator("[data-empty]")).toHaveCount(0);
 });
 
 test("a host that cannot say is never shown as nothing waiting", async ({ page }) => {

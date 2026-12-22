@@ -955,6 +955,7 @@ export const HOME_STATES: Record<string, World> = {
     home: {
       login: "mara",
       asks: LOOKS,
+      unsure: 0,
       waits: [
         listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
         other(12, "seamlezz/site", "feat/pricing", "feat: a new pricing table", { notes: 1 }),
@@ -983,6 +984,7 @@ export const HOME_STATES: Record<string, World> = {
     home: {
       login: "mara",
       asks: [],
+      unsure: 0,
       waits: [],
       mine: [],
       repositories: [{ repository: REPOSITORY, main: listed(0, "main", null), waiting: 0, failing: 0, active: NOW - 600 }],
@@ -1091,6 +1093,9 @@ export const NEEDS_STATES: Record<string, World> = {
   "one-ask": needing(LOOKS.slice(0, 1)),
   // Nothing waits for them, while CI proves one change of theirs and another failed.
   empty: needing([]),
+  // GitHub did not answer about some repositories: beside an ask, and with none known.
+  "unsure-some": needing(LOOKS.slice(0, 1), { unsure: 1 }),
+  "unsure-all": needing([], { unsure: 2 }),
   // More than any window holds.
   many: needing(Array.from({ length: 24 }, (_, i) => ask("look", 200 + i, `feat: part ${i + 1} of the redesign`, `${i + 2} pictures to look at.`, 24 * 60 - i))),
 };

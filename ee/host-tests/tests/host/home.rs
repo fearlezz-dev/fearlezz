@@ -227,6 +227,53 @@ pub(crate) fn the_overview_asks_each_person_only_what_they_may_do() {
         assert_eq!(given.status, 201, "{}", given.text());
     }
     home_once(&writer, |home| asked(home, 770) == ["merge"]);
+
+    // What a passed head asked goes with the head: the new one is CI's to prove first.
+    let newer = commit("b770");
+    webhook(
+        "pull_request",
+        &pull_request("synchronize", 770, "home/look", &newer),
+    );
+    home_once(&writer, |home| asked(home, 770).is_empty());
+    // Closed, a pull request asks nothing any more.
+    webhook(
+        "pull_request",
+        &pull_request("closed", 773, "home/conflict", &commit("a773")),
+    );
+    home_once(&writer, |home| {
+        asked(home, 773).is_empty() && asked(home, 772) == ["merge"]
+    });
+}
+
+pub(crate) fn what_github_does_not_say_is_never_nothing_waiting() {
+    Job::push("owner/doubted", "main").open(&["tests"]);
+    let github = &world().github;
+    github.take_login("doubter-code", "doubter");
+    let doubter = sign_in("doubter-code", "/");
+    let page = live("/owner/doubted", &[("Cookie", &doubter)]);
+    assert_eq!(page.status, 200, "{}", page.text());
+    let known = home_once(&doubter, |home| lists(home, "owner/doubted"));
+    assert_eq!(known["unsure"], 0, "GitHub said all of it: {known:#}");
+    // The word it gave is old, and it fails as it is asked again.
+    let forget = || {
+        world().worker.sql(
+            "DELETE FROM cache WHERE key IN ('reads:doubter:owner/doubted', 'public:owner/doubted')",
+        );
+        world()
+            .worker
+            .sql("UPDATE readable SET checked = checked - 1000 WHERE login = 'doubter'");
+    };
+    forget();
+    let failing = github.fail("/repos/owner/doubted", github::Failure::Down);
+    let doubted = home(&doubter);
+    assert!(!lists(&doubted, "owner/doubted"), "{doubted:#}");
+    assert_eq!(
+        doubted["unsure"], 1,
+        "it says what it does not know: {doubted:#}"
+    );
+    drop(failing);
+    let again = home_once(&doubter, |home| lists(home, "owner/doubted"));
+    assert_eq!(again["unsure"], 0, "{again:#}");
 }
 
 pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {

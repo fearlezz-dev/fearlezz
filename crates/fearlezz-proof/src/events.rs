@@ -600,8 +600,10 @@ pub struct Home {
     /// What waits for this person to act, the longest waiting first.
     #[serde(default)]
     pub asks: Vec<Waiting>,
-    /// Open works whose pictures, notes or weakening wait for a person with their role: a
-    /// look and notes for one who may give verdicts, a weakening for an admin. Newest first.
+    /// How many repositories GitHub did not answer about, so what waits there is not known.
+    #[serde(default)]
+    pub unsure: u32,
+    /// The open works `asks` are of, each once. Newest first.
     pub waits: Vec<Listed>,
     /// Open works of theirs: their pull requests and their local runs. Newest first.
     pub mine: Vec<Listed>,

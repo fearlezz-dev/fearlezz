@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { columns, from, keyOf, leadsTo, measureLine, moveOf, moved, quietLine, short, tabTitle, titleOf } from "./needs";
+import { columns, from, keyOf, leadsTo, measureLine, moveOf, moved, quietLine, short, tabTitle, titleOf, unsureLine } from "./needs";
 import type { AskKind, Listed, ListedStanding, Waiting } from "./proof";
 
 const NOW = 1_795_000_000;
@@ -49,13 +49,20 @@ describe("the overview", () => {
     expect([short(20), short(25 * MIN), short(120 * MIN), short(3 * 24 * 60 * MIN)]).toEqual(["20s", "25m", "2h", "3d"]);
   });
 
+  test("says when GitHub did not answer, so nothing shown is not nothing waiting", () => {
+    expect(unsureLine(1)).toBe("GitHub did not answer about 1 repository, so more may wait there.");
+    expect(unsureLine(2)).toContain("2 repositories");
+  });
+
   test("a background tab's title says how many wait", () => {
     expect([tabTitle(0), tabTitle(3)]).toEqual(["Needs you · Fearlezz", "(3) Needs you · Fearlezz"]);
   });
 
   test("with nothing waiting says what CI proves and what failed, which ask nothing", () => {
     const mine = (...standings: ListedStanding[]) => standings.map((standing) => ({ standing }) as Listed);
-    expect(quietLine(mine("running", "running", "failed"))).toBe("CI proves 2 changes of yours. 1 change of yours failed and waits for a push.");
+    expect(quietLine(mine("running", "running", "failed"))).toBe("CI proves 2 changes of yours. 1 change of yours needs more work first.");
+    const local = { standing: "running", latest: { source: { kind: "local", login: "mara" } } } as Listed;
+    expect(quietLine([local])).toBe("Nothing of yours is being proven.");
     expect(quietLine(mine("passed"))).toBe("Nothing of yours is being proven.");
   });
 });

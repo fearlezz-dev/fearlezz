@@ -13,6 +13,7 @@
   overflow-wrap: anywhere;
 }
 .ny-head .bp-measure { background: var(--page); padding: 0 6px; }
+.ny-unsure { margin: 0; padding: 0 6px; background: var(--page); font-size: 13.5px; font-weight: 600; }
 .ny-col-head kbd {
   display: inline; min-width: 0; height: auto; margin: 0 2px; padding: 0; border: 0; background: none; box-shadow: none;
   font: 700 12px var(--mono); color: var(--key);
