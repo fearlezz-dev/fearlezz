@@ -326,6 +326,8 @@ The change is a fix when its pull request title starts with `fix:`; the title de
 test_files = ["tests/**"]
 ```
 
+A proof can pass and still leave something open. The final stage and CI say it in one block, `What this proof does not show`, in the terminal and the job summary: a fix or a feature (`feat:`) whose changed tests do not show it (they pass on the base commit too, could not run there, or, for a fix, do not build there), and a check that did not run. It never blocks, and it says nothing of a claim another check may still show: one that failed or is new, one whose base already fails, or, in a run of named checks, the ones left out. Add the test it asks for when one can show the change; else tell the developer what is not shown.
+
 ```
 passed go-test  2.8 s  2 tests  go test -v ./...
 red before green go-test: sum_test.go fails on the base commit and passes here
