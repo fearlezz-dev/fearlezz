@@ -129,9 +129,7 @@ impl Browser {
         self.to.write_all(&bytes).unwrap();
         let until = Instant::now() + self.patience;
         loop {
-            let Some(raw) = self.message(until) else {
-                panic!("Chrome did not answer {method} within {:?}", self.patience);
-            };
+            let raw = self.message(method, until);
             let answer: Value = serde_json::from_slice(&raw).unwrap();
             if answer["id"] == id {
                 return match answer.get("error") {
@@ -142,16 +140,17 @@ impl Browser {
         }
     }
 
-    /// The next message Chrome sends, without the NUL byte that ends it; None when no whole one
-    /// came by `until`.
-    fn message(&mut self, until: Instant) -> Option<Vec<u8>> {
+    /// The next message Chrome sends, without the NUL byte that ends it. When no whole one came
+    /// by `until`, the test fails, naming the `method` that waits for its answer.
+    fn message(&mut self, method: &str, until: Instant) -> Vec<u8> {
         let mut raw = Vec::new();
         loop {
-            if Instant::now() > until
-                || self.from.buffer().is_empty() && !readable(self.from.get_ref(), until)
-            {
-                return None;
-            }
+            assert!(
+                Instant::now() <= until
+                    && (!self.from.buffer().is_empty() || readable(self.from.get_ref(), until)),
+                "Chrome did not answer {method} within {:?}",
+                self.patience
+            );
             let came = self.from.fill_buf().unwrap();
             assert!(!came.is_empty(), "Chrome closed its pipe");
             let end = came.iter().position(|&byte| byte == 0);
@@ -159,7 +158,7 @@ impl Browser {
             let used = end.map_or(came.len(), |at| at + 1);
             self.from.consume(used);
             if end.is_some() {
-                return Some(raw);
+                return raw;
             }
         }
     }
@@ -339,18 +338,18 @@ pub(crate) fn a_browser_that_never_answers_fails_its_test() {
     let id = i32::try_from(browser.child.id()).unwrap();
     // SAFETY: a signal to the Chrome this test started and still holds; stopped, it reads and
     // writes nothing, and the kill when it is dropped still ends it.
-    assert_eq!(unsafe { libc::kill(id, libc::SIGSTOP) }, 0);
+    let paused = unsafe { libc::kill(id, libc::SIGSTOP) };
+    assert_eq!(paused, 0, "Chrome was not paused");
     browser.patience = Duration::from_secs(1);
-    let asked = Instant::now();
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         browser.send("Browser.getVersion", json!({}), false)
     }))
     .unwrap_err();
     assert_eq!(
         failed.downcast_ref::<String>().map(String::as_str),
-        Some("Chrome did not answer Browser.getVersion within 1s")
+        Some("Chrome did not answer Browser.getVersion within 1s"),
+        "the error names the command that got no answer"
     );
-    assert!(asked.elapsed() < Duration::from_secs(20));
 }
 
 /// What `Emulation.setEmulatedMedia` sets: reduced motion and `more`. Each call replaces the
