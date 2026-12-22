@@ -78,6 +78,16 @@ pub(crate) fn lint_rules(piece: &str, tool: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Whether every piece `table` uses is a built in one, none of which names the base branch.
+pub(crate) fn only_built_in(table: &Table) -> bool {
+    table
+        .get("use")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .all(|spec| BUILTIN.iter().any(|(name, _)| spec.as_str() == Some(name)))
+}
+
 /// The file next to `fearlezz.toml` that pins every piece from a repository, nested ones
 /// included, to a commit and the hash of its content. It is committed with the project, so a
 /// moved tag cannot change the rules on one machine and not another.

@@ -45,6 +45,24 @@ impl Git {
             .context("HEAD is detached; Fearlezz keeps a journal per branch, so switch to one")
     }
 
+    /// The default branch of `origin`, as its clone noted it.
+    pub(crate) fn default_branch(&self) -> Option<String> {
+        let head = self
+            .git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
+            .ok()?;
+        let name = head.trim().strip_prefix("refs/remotes/origin/")?;
+        Some(name.to_string())
+    }
+
+    /// The text of `path` in `commit`, None when it has no such file.
+    pub(crate) fn text_at(&self, commit: &str, path: &str) -> Result<Option<String>> {
+        let listed = self.git(&["ls-tree", "--name-only", "--full-tree", commit, "--", path])?;
+        if listed.trim().is_empty() {
+            return Ok(None);
+        }
+        self.git(&["show", &format!("{commit}:{path}")]).map(Some)
+    }
+
     /// `owner/name` of the repository on GitHub that `origin` points at, if it does.
     pub(crate) fn github_repository(&self) -> Option<String> {
         let url = self.git(&["remote", "get-url", "origin"]).ok()?;
@@ -200,10 +218,12 @@ impl Git {
 }
 
 impl Git {
-    /// Where this branch left `base`, if `base` exists here, locally or as `origin/<base>`
-    /// (a CI checkout often has only the remote branch).
-    fn merge_base(&self, base: &str) -> Option<String> {
-        [base.to_string(), format!("origin/{base}")]
+    /// Where this branch left the branch `base`, if it exists here, locally or as
+    /// `origin/<base>` (a CI checkout often has only the remote branch). Only branches count:
+    /// `HEAD` or a commit would compare a change with itself.
+    pub(crate) fn merge_base(&self, base: &str) -> Option<String> {
+        ["heads", "remotes", "remotes/origin"]
+            .map(|kind| format!("refs/{kind}/{base}"))
             .iter()
             .find_map(|b| self.git(&["merge-base", "HEAD", b]).ok())
             .map(|s| s.trim().to_string())
