@@ -57,13 +57,15 @@ fn level(levels: Levels, word: &str) -> Option<Level> {
     named(word).or_else(|| named("*"))
 }
 
-/// A findings format: its name in `findings`, where its tool writes, its severity words, and
-/// how its text is read into findings and what could not be read.
+/// A findings format: its name in `findings`, where its tool writes, its severity words, how
+/// its text is read into findings and what could not be read, and the exit codes its tools end
+/// with when they reported problems.
 struct Format {
     name: &'static str,
     source: Source<'static>,
     levels: Levels,
     parse: Parse,
+    exits: &'static [u8],
 }
 
 /// The findings a format read, and what it could not read.
@@ -126,17 +128,33 @@ impl Reader {
                 yamllint,
             ),
         };
+        let exits: &[u8] = match self {
+            Reader::Cargo => &[101],
+            // Infos, warnings, errors.
+            Reader::Dart => &[1, 2, 3],
+            // Errors, and with `--strict` warnings alone.
+            Reader::Yamllint => &[1, 2],
+            Reader::Sarif | Reader::Jsonl | Reader::Eslint | Reader::Svelte | Reader::Terraform => {
+                &[1]
+            }
+        };
         Format {
             name,
             source,
             levels,
             parse,
+            exits,
         }
     }
 
     /// As written in `findings`.
     pub(crate) fn name(self) -> &'static str {
         self.format().name
+    }
+
+    /// The exit codes its tools end with when they reported problems, unless the check says.
+    pub(crate) fn exits(self) -> &'static [u8] {
+        self.format().exits
     }
 
     /// Whether the check's stdout holds the findings, so it is kept apart from the log.
@@ -147,14 +165,42 @@ impl Reader {
     /// Reads the findings a run left, placed in the repository, and what could not be read.
     pub(crate) fn read(self, run: &Run<'_>, in_tests: &InTests) -> Read {
         let format = self.format();
+        let (found, errors) = (format.parse)(&self.text(run), format.levels, in_tests);
+        (place(found, run), errors)
+    }
+
+    fn text(self, run: &Run<'_>) -> String {
+        let format = self.format();
         // A stream or a file: never a glob, so never an error.
-        let text: String = format
+        format
             .source
             .read(run, format.name)
             .map(|reports| reports.into_iter().map(|r| r.text).collect())
-            .unwrap_or_default();
-        let (found, errors) = (format.parse)(&text, format.levels, in_tests);
-        (place(found, run), errors)
+            .unwrap_or_default()
+    }
+
+    /// The file in `out` its tool writes the findings into, and when and how long it is; None
+    /// where there is none, as when they are on stdout.
+    pub(crate) fn report(self, out: &Path) -> Option<(std::time::SystemTime, u64)> {
+        let Source::Out { file, .. } = self.format().source else {
+            return None;
+        };
+        let written = out.join(file).metadata().ok()?;
+        Some((written.modified().ok()?, written.len()))
+    }
+
+    /// Whether the tool's own words allow that it failed for what it found: cargo says how its
+    /// build ended, and one that succeeded, or never ended, failed for something else, such as
+    /// a test after it.
+    pub(crate) fn bears_out(self, run: &Run<'_>) -> bool {
+        self != Reader::Cargo
+            || self
+                .text(run)
+                .lines()
+                .filter(|line| line.starts_with("{\"reason\":\"build-finished\""))
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .next_back()
+                .is_some_and(|v| v.get("success") == Some(&Value::Bool(false)))
     }
 }
 
@@ -327,15 +373,9 @@ pub(crate) struct Verdict {
     pub elsewhere: usize,
 }
 
-/// Judges a run: it fails on a gate finding in scope, or when the tool failed without
-/// reporting any finding (a crash, not a lint).
-pub(crate) fn judge(
-    found: Vec<Finding>,
-    scope: Scope,
-    changed: &Changed,
-    exit_ok: bool,
-) -> Verdict {
-    let any = !found.is_empty();
+/// Judges a run's findings: it fails on a gate finding in scope. Whether its exit is one the
+/// findings explain is [`crate::config::FindingsSpec::explains`].
+pub(crate) fn judge(found: Vec<Finding>, scope: Scope, changed: &Changed) -> Verdict {
     // A tool may report one problem once per build target.
     let mut unique: Vec<Finding> = Vec::with_capacity(found.len());
     for f in found {
@@ -349,7 +389,7 @@ pub(crate) fn judge(
     counted.sort_by(|a, b| (b.level, &a.file, a.line).cmp(&(a.level, &b.file, b.line)));
     let gated = counted.iter().any(|f| f.level == Level::Gate);
     Verdict {
-        passed: !gated && (exit_ok || any),
+        passed: !gated,
         counted,
         elsewhere: other.len(),
     }
@@ -868,21 +908,14 @@ mod tests {
     fn a_gate_on_old_lines_does_not_fail_but_a_hard_error_does() {
         let changed = Changed::from_diff(DIFF, &[], &BTreeSet::new());
         let old = vec![finding("src/a.rs", 30, Level::Gate)];
-        let v = judge(old.clone(), Scope::Changed, &changed, false);
+        let v = judge(old.clone(), Scope::Changed, &changed);
         assert!(v.passed);
         assert_eq!((v.counted.len(), v.elsewhere), (0, 1));
-        assert!(!judge(old, Scope::Everywhere, &changed, false).passed);
+        assert!(!judge(old, Scope::Everywhere, &changed).passed);
 
         let mut broken_caller = finding("src/a.rs", 30, Level::Gate);
         broken_caller.anywhere = true;
-        assert!(!judge(vec![broken_caller], Scope::Changed, &changed, false).passed);
-    }
-
-    #[test]
-    fn a_failing_tool_without_findings_fails() {
-        let changed = Changed::default();
-        assert!(!judge(Vec::new(), Scope::Changed, &changed, false).passed);
-        assert!(judge(Vec::new(), Scope::Changed, &changed, true).passed);
+        assert!(!judge(vec![broken_caller], Scope::Changed, &changed).passed);
     }
 
     #[test]
@@ -896,7 +929,6 @@ mod tests {
             cargo(&format!("{lint}\n{lint}\n")),
             Scope::Everywhere,
             &Changed::default(),
-            false,
         );
         assert_eq!(twice.counted.len(), 1);
         assert_eq!(
@@ -915,10 +947,10 @@ mod tests {
         let failed = r#"{"reason":"build-finished","success":false}"#;
         let changed = Changed::from_diff(DIFF, &[], &BTreeSet::new());
         let script = cargo(&format!("{old_warning}\n{failed}\n"));
-        assert!(!judge(script, Scope::Changed, &changed, false).passed);
+        assert!(!judge(script, Scope::Changed, &changed).passed);
         let link = cargo(&format!("{old_warning}\n{linker}\n{failed}\n"));
         assert_eq!(link.iter().filter(|f| f.level == Level::Gate).count(), 1);
-        assert!(!judge(link, Scope::Changed, &changed, false).passed);
+        assert!(!judge(link, Scope::Changed, &changed).passed);
     }
 
     #[test]

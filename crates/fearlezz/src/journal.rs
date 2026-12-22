@@ -6,6 +6,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
+use fearlezz_proof::asked::Link;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +39,24 @@ pub(crate) enum Event {
     },
     Note {
         text: String,
+    },
+    /// The agent said what was asked: what it is for, and what should change.
+    Asked {
+        purpose: String,
+        parts: Vec<String>,
+    },
+    /// Another part of what was asked, with what should show it.
+    PartAdded {
+        text: String,
+        by: Vec<Link>,
+    },
+    /// The part numbered `part`, from 1, got other words, other links (which replace the ones
+    /// it had) or was dropped for a reason; what is none stayed as it was.
+    PartChanged {
+        part: usize,
+        text: Option<String>,
+        by: Option<Vec<Link>>,
+        dropped: Option<String>,
     },
     /// An event of a feature since removed (the kind, goal and claims of the work, approvals
     /// of pictures), kept readable so older journals still load.

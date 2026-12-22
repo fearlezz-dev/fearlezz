@@ -4,7 +4,7 @@
 //! the checks, never which files they read.
 
 use anyhow::Result;
-use fearlezz_proof::floor::{Change, PAST, Part, Weakening, names_diff};
+use fearlezz_proof::floor::{Change, Name, PAST, Part, Weakening, names_diff};
 use fearlezz_proof::review::Accept;
 
 use crate::base::{Bases, plain};
@@ -305,6 +305,14 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                     "its findings are read another way",
                     bf.read.name(),
                     hf.read.name(),
+                ));
+            }
+            // Another reader brings its own exit codes, and is named already.
+            if bf.read == hf.read {
+                let more = hf.exits.difference(&bf.exits);
+                found.extend(Change::names(
+                    "its tool may end with more exit codes when it reports problems",
+                    more.map(|code| Name::Added(code.to_string())).collect(),
                 ));
             }
             for tool in bf.tools.iter().filter(|t| !hf.tools.contains(t)) {
