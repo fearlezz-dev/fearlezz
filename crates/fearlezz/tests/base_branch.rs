@@ -116,11 +116,7 @@ fn the_remotes_default_branch_says_the_base_when_nothing_is_called_main() {
     gut(&repo, "feat/x");
     let out = repo.fz(&["run", "--ci"]);
     assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
-    assert!(
-        out.stdout.contains("(trunk, now feat/x)"),
-        "{}",
-        out.stdout
-    );
+    assert!(out.stdout.contains("(trunk, now feat/x)"), "{}", out.stdout);
 }
 
 #[test]
@@ -143,6 +139,13 @@ fn develop() -> Repo {
     repo.branch("develop");
     repo.write("fearlezz.toml", &config("develop", CHECK));
     repo.commit("chore: the base is develop");
+    for branch in ["main", "develop"] {
+        repo.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{branch}"),
+            branch,
+        ]);
+    }
     repo.branch("feat/x");
     repo.write("a.txt", "b\n");
     repo.commit("feat: a change");
@@ -178,4 +181,95 @@ fn a_base_that_is_no_branch_is_an_error_where_no_base_branch_says_one() {
         "{}",
         out.stderr
     );
+}
+
+#[test]
+fn work_on_a_branch_of_origin_that_names_itself_is_compared_with_it() {
+    let out = develop().fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains(" 1 changed files"), "{}", out.stdout);
+}
+
+/// `run --ci` on GitHub for `branch` and no pull request, a push or a run started by hand.
+fn ci_for(repo: &Repo, branch: &str, protected: &str) -> Output {
+    let git_ref = format!("refs/heads/{branch}");
+    repo.fz_env(
+        &["run", "--ci"],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_REF", &git_ref),
+            ("GITHUB_REF_PROTECTED", protected),
+        ],
+    )
+}
+
+#[test]
+fn on_github_only_a_protected_branch_may_name_itself() {
+    let repo = develop();
+    repo.git(&["switch", "-q", "develop"]);
+    let out = ci_for(&repo, "develop", "true");
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+
+    let repo = gutted("", "feat/x");
+    repo.git(&["update-ref", "refs/remotes/origin/feat/x", "feat/x"]);
+    assert_caught(&ci_for(&repo, "feat/x", "false"), "feat/x");
+}
+
+#[test]
+fn a_merge_queue_names_the_target_too() {
+    let repo = develop();
+    let file = repo.path(".git/event.json");
+    let event = serde_json::json!({"merge_group": {"base_ref": "refs/heads/develop"}});
+    std::fs::write(&file, event.to_string()).unwrap();
+    let out = repo.fz_env(
+        &["run", "--ci"],
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "merge_group"),
+            ("GITHUB_EVENT_PATH", file.to_str().unwrap()),
+        ],
+    );
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+}
+
+#[test]
+fn a_target_the_checkout_lacks_is_an_error() {
+    let out = ci_into(&gutted("", ""), "release/1.x");
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stderr
+            .contains("the base branch release/1.x is not here"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_config_that_does_not_load_on_the_base_branch_can_be_repaired_but_proves_nothing() {
+    let repo = Repo::with_skill("base = \n", &[("a.txt", "a\n")]);
+    repo.branch("fix/config");
+    repo.write("fearlezz.toml", &config("", CHECK));
+    repo.commit("fix: the config loads");
+    let see = repo.fz(&[]);
+    assert!(see.ok, "{}\n{}", see.stdout, see.stderr);
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(!out.ok, "{}", out.stdout);
+}
+
+#[test]
+fn a_change_can_name_the_first_base_where_there_is_no_main() {
+    let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["branch", "-m", "main", "trunk"]);
+    repo.git(&["update-ref", "refs/remotes/origin/trunk", "trunk"]);
+    repo.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/trunk",
+    ]);
+    repo.branch("feat/x");
+    repo.write("fearlezz.toml", &config("trunk", CHECK));
+    repo.commit("chore: the base is trunk");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
 }

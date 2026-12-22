@@ -236,10 +236,11 @@ pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
 
 /// The variables GitHub Actions sets for a step that Fearlezz reads, which tests set only on
 /// purpose.
-pub(crate) const ACTIONS_ENV: [&str; 20] = [
+pub(crate) const ACTIONS_ENV: [&str; 21] = [
     "GITHUB_ACTIONS",
     "GITHUB_JOB",
     "GITHUB_REF",
+    "GITHUB_REF_PROTECTED",
     "RUNNER_NAME",
     "ACTIONS_ID_TOKEN_REQUEST_URL",
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
