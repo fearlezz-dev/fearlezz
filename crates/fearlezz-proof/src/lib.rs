@@ -16,6 +16,7 @@ pub mod look;
 pub mod media;
 pub mod notes;
 pub mod review;
+pub mod unshown;
 pub mod version;
 pub mod why;
 
@@ -27,6 +28,7 @@ use crate::findings::Finding;
 use crate::floor::Weakening;
 use crate::look::Look;
 use crate::review::Accept;
+use crate::unshown::Claim;
 
 /// The version of `proof.json`; a reader refuses one it does not know.
 pub const SCHEMA: u32 = 1;
@@ -52,6 +54,11 @@ pub struct Proof {
     pub head: String,
     /// The base branch.
     pub base: String,
+    /// What the change says it does, once red before green compared its tests; none for a
+    /// change that claims nothing a test should show, and for a run of only some checks (a
+    /// leg, or checks named by hand), which cannot tell whether a test shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<Claim>,
     /// The CI run's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_url: Option<String>,
@@ -317,6 +324,7 @@ impl Proof {
             commit,
             head,
             base,
+            claim: None,
             run_url: None,
             leg: None,
             checks: Vec::new(),
@@ -395,23 +403,15 @@ impl Proof {
         self.blockers().len() - self.blocking_weakenings().count()
     }
 
-    /// What a reader should know besides the blockers: checks that did not run here, then
-    /// what red before green showed.
+    /// What red before green showed, in a sentence per check, but for the checks
+    /// [`Proof::unshown`] already names.
     pub fn notes(&self) -> Vec<String> {
-        let not_run = self.checks.iter().filter_map(|c| {
-            c.not_run.as_ref().map(|why| {
-                format!(
-                    "Not run: `{}` records an app's window, and {why}. It is proven on a \
-                     developer's machine.",
-                    c.id
-                )
-            })
-        });
-        let red = self
-            .checks
+        let weak = self.weak();
+        self.checks
             .iter()
-            .filter_map(|c| c.red.as_ref().map(|r| r.note(&c.id)));
-        not_run.chain(red).collect()
+            .filter(|c| weak.iter().all(|w| w.check != c.name()))
+            .filter_map(|c| c.red.as_ref().map(|r| r.note(&c.id)))
+            .collect()
     }
 }
 

@@ -26,6 +26,7 @@ use crate::prove::{Reuse, Site, prove};
 use crate::state::Worktree;
 use crate::store::{Outcome, RunResult, Store};
 use crate::title::{NoTitle, Title};
+use fearlezz_proof::unshown::Claim;
 
 /// The change's test files for `check`, by `test_files` alone: its inputs only decide reuse.
 /// A check run in a folder (`each`, or `dir`) takes only those in that folder, the ones it
@@ -269,11 +270,12 @@ impl Mark {
     }
 }
 
-/// Whether the change says it fixes a bug, and what says so.
+/// What the change says it does, and what says so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fix {
-    pub is: bool,
-    /// What decided it: the pull request title, the first `fix:` commit, or none of them.
+    pub claim: Option<Claim>,
+    /// What decided whether it is a fix: the pull request title, the first `fix:` commit, or
+    /// none of them.
     pub by: By,
 }
 
@@ -289,9 +291,14 @@ pub(crate) enum By {
 }
 
 impl Fix {
+    /// Whether it says it fixes a bug.
+    pub(crate) fn is(&self) -> bool {
+        self.claim == Some(Claim::Fix)
+    }
+
     /// The line saying whether red before green is needed, and what says so.
     pub(crate) fn line(&self) -> String {
-        let lead = if self.is {
+        let lead = if self.is() {
             "red before green"
         } else {
             "red before green not needed"
@@ -318,49 +325,54 @@ pub(crate) fn is_fix_change(git: &Git, base: &str) -> Result<Fix> {
     let why = match crate::title::of(git) {
         Ok(Title(title)) => {
             return Ok(Fix {
-                is: is_fix(&title),
+                claim: claim(&title),
                 by: By::Title(title),
             });
         }
         Err(why) => why,
     };
-    let fix = git
-        .commits_since(base)?
+    let commits = git.commits_since(base)?;
+    let feature = commits
+        .iter()
+        .find_map(|(_, subject)| claim(subject).filter(|c| *c == Claim::Feature));
+    let fix = commits
         .into_iter()
-        .find(|(_, subject)| is_fix(subject));
+        .find(|(_, subject)| claim(subject) == Some(Claim::Fix));
     Ok(match fix {
         Some((id, subject)) => Fix {
-            is: true,
+            claim: Some(Claim::Fix),
             by: By::Commit(why, id, subject),
         },
         None => Fix {
-            is: false,
+            claim: feature,
             by: By::NoFixCommit(why),
         },
     })
 }
 
-/// Whether a commit subject or title is a conventional `fix:` commit.
-pub(crate) fn is_fix(subject: &str) -> bool {
-    let Some((kind, _)) = subject.split_once(':') else {
-        return false;
-    };
+/// What a commit subject or title claims, when it is a conventional `fix:` or `feat:` commit.
+fn claim(subject: &str) -> Option<Claim> {
+    let (kind, _) = subject.split_once(':')?;
     let kind = kind.strip_suffix('!').unwrap_or(kind);
     let kind = kind.split_once('(').map_or(kind, |(k, _)| k);
-    kind.trim() == "fix"
+    match kind.trim() {
+        "fix" => Some(Claim::Fix),
+        "feat" => Some(Claim::Feature),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_fix;
+    use super::{Claim, claim};
 
     #[test]
-    fn a_fix_is_a_conventional_fix_commit() {
-        assert!(is_fix("fix: a"));
-        assert!(is_fix("fix(core): a"));
-        assert!(is_fix("fix!: a"));
-        assert!(!is_fix("feat: a"));
-        assert!(!is_fix("fixes the thing"));
-        assert!(!is_fix("prefix: a"));
+    fn a_claim_is_a_conventional_fix_or_feat_commit() {
+        assert_eq!(claim("fix: a"), Some(Claim::Fix));
+        assert_eq!(claim("fix(core): a"), Some(Claim::Fix));
+        assert_eq!(claim("fix!: a"), Some(Claim::Fix));
+        assert_eq!(claim("feat(core)!: a"), Some(Claim::Feature));
+        assert_eq!(claim("fixes the thing"), None);
+        assert_eq!(claim("prefix: a"), None);
     }
 }

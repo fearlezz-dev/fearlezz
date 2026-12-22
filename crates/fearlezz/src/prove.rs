@@ -422,7 +422,7 @@ pub(crate) fn run(
     } else {
         mode.next(&after, floor_holds)
     };
-    println!("next: {next}");
+    println!("next: {}", crate::next_said(ctx, &next));
     Ok(proven && mode.settled(&after, floor_holds))
 }
 
@@ -583,7 +583,8 @@ impl Run<'_> {
         // marks each run, so `fearlezz` and the hooks hold the work to the same verdict. A
         // leg never blocks on it: the gate judges it over every leg.
         if self.mode.last {
-            red_before_green(ctx, &self.wt, &green, &self.stage, proof, self.shown_before)?;
+            let before = (self.mode.whole, self.shown_before);
+            red_before_green(ctx, &self.wt, &green, &self.stage, proof, before)?;
         }
         let not_run = if skipped > 0 {
             format!(", {skipped} not run")
@@ -597,6 +598,7 @@ impl Run<'_> {
             failures.len() + cannot,
             self.started.elapsed().as_secs_f64()
         );
+        report::print_unshown(proof);
         Ok(())
     }
 }
@@ -760,15 +762,15 @@ fn nothing_to_run(
 /// ([`proof::Proof::judge_red`]) and prints one line per check. A change that is a fix no
 /// check shows blocks: its tests pass on the base or could not run there, since what cannot
 /// be decided is not proven. A leg sees only its own checks, so it records what they showed and
-/// leaves the judging to the gate, which sees every leg. `shown_before`: a check this run
-/// leaves out showed the fix already.
+/// leaves the judging to the gate, which sees every leg. `whole`: this run leaves no check
+/// out; `shown_before`: one it leaves out showed the fix already.
 fn red_before_green(
     ctx: &Ctx,
     wt: &Worktree,
     green: &[(&Check, &RunResult)],
     stage: &str,
     proof: &mut proof::Proof,
-    shown_before: bool,
+    (whole, shown_before): (bool, bool),
 ) -> Result<()> {
     let mut compared = Vec::new();
     for &(check, head) in green {
@@ -808,7 +810,8 @@ fn red_before_green(
     let decided = red::is_fix_change(&wt.git, &wt.base)?;
     println!("{}", decided.line());
     let leg = proof.leg.is_some();
-    proof.judge_red(decided.is && !leg && !shown_before);
+    proof.judge_red(decided.is() && !leg && !shown_before);
+    proof.claim = decided.claim.filter(|_| !leg && whole);
     for id in compared {
         let red = proof
             .checks
@@ -820,7 +823,7 @@ fn red_before_green(
         }
     }
     let reds = || proof.checks.iter().filter_map(|c| c.red.as_ref());
-    if leg && decided.is && !reds().any(|r| r.verdict.shows_fix()) {
+    if leg && decided.is() && !reds().any(|r| r.verdict.shows_fix()) {
         println!("the gate judges red before green over every leg");
     }
     Ok(())

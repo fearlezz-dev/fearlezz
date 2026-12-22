@@ -39,8 +39,15 @@ fn repo() -> Repo {
 fn ci_does_not_run_a_check_that_cannot_record_there_and_says_so() {
     let repo = repo();
     repo.commit("change");
-    let out = repo.fz_env(&["run", "--ci"], &[OFF]);
+    let summary = repo.path(".runs/summary.md");
+    let to = ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap());
+    let out = repo.fz_env(&["run", "--ci"], &[OFF, to]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let text = std::fs::read_to_string(&summary).unwrap();
+    for said in [&out.stdout, &text] {
+        assert!(said.contains("What this proof does not show"), "{said}");
+        assert!(said.contains("`app-look` did not run"), "{said}");
+    }
     assert!(
         out.stdout.contains("not run app-look: the recorder is off"),
         "{}",

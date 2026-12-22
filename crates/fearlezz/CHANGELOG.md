@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.8.0...v0.9.0) (2026-12-22)
+
+
+### Features
+
+* a question can show the running app to try ([#186](https://github.com/fearlezz-dev/fearlezz/issues/186)) ([b9cf388](https://github.com/fearlezz-dev/fearlezz/commit/b9cf388cb0270ce34ca5a455d7c3969836cd8e85))
+* fearlezz --wait says when a pull request needs the person or the agent ([#180](https://github.com/fearlezz-dev/fearlezz/issues/180)) ([1a559e2](https://github.com/fearlezz-dev/fearlezz/commit/1a559e23ffef36f7490b25746d04f9c7afee1836))
+* fearlezz says why CI could not start, in GitHub's own words ([#185](https://github.com/fearlezz-dev/fearlezz/issues/185)) ([7ab8d9d](https://github.com/fearlezz-dev/fearlezz/commit/7ab8d9d927c4a8a68101c34c58288020e42f1891))
+
+
+### Bug Fixes
+
+* a pull request reuses passes while its base commit is still proving ([#173](https://github.com/fearlezz-dev/fearlezz/issues/173)) ([4e4f1a3](https://github.com/fearlezz-dev/fearlezz/commit/4e4f1a3cb56facc99020965c718de1f4e03984c5))
+
 ## [0.8.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.7.0...v0.8.0) (2026-12-22)
 
 
