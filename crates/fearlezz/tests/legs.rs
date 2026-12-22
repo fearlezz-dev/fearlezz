@@ -816,6 +816,8 @@ fn the_action_hands_the_plans_proof_to_the_gate() {
     assert!(found.contains("if: inputs.plan == 'true' &&"), "{found}");
     let kept = step("Keep the base's proof for the gate");
     assert!(kept.contains("name: fearlezz-base\n"), "{kept}");
+    // Always there, so a plan run again without a proof leaves none of an earlier one.
+    assert!(kept.contains("/fearlezz-base/looked\n"), "{kept}");
     let used = step("The base's proof the plan used");
     assert!(used.contains("if: inputs.gate == 'true'\n"), "{used}");
     assert!(used.contains("pattern: fearlezz-base\n"), "{used}");
