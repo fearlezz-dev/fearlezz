@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 
@@ -67,6 +68,19 @@ impl Git {
     pub(crate) fn github_repository(&self) -> Option<String> {
         let url = self.git(&["remote", "get-url", "origin"]).ok()?;
         github_slug(url.trim())
+    }
+
+    /// The tags `origin` has now, asked over the network and never answered by a prompt.
+    pub(crate) fn origin_tags(&self) -> Result<Vec<String>> {
+        let mut cmd = Command::new("git");
+        cmd.args(["ls-remote", "--tags", "--refs", "origin"])
+            .current_dir(&self.root)
+            .env("GIT_TERMINAL_PROMPT", "0");
+        let out = crate::process::read(&mut cmd, Some(Duration::from_secs(30)))?;
+        Ok(String::from_utf8(out)?
+            .lines()
+            .filter_map(|l| Some(l.split_once("refs/tags/")?.1.to_string()))
+            .collect())
     }
 
     /// Every file in the worktree that git would track: committed, changed or new, not ignored.
