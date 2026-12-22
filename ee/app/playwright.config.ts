@@ -26,11 +26,13 @@ export default defineConfig({
   // Chromium draws a changed part of a tile into what the tile held before, so after a theme
   // change or a click the shading of a stroke depended on the order the parts were drawn in, and a
   // still differed from run to run. Each tile drawn whole is the same picture every time.
+  // Text is smoothed in grey everywhere: whether a machine smooths it in colour depends on its
+  // font settings, so the same page would give other pictures in CI than here.
   use: {
     baseURL: `http://localhost:${port}`,
     channel: "chromium",
     reducedMotion: "reduce",
-    launchOptions: { args: ["--disable-partial-raster"] },
+    launchOptions: { args: ["--disable-partial-raster", "--disable-lcd-text"] },
   },
   expect: { toHaveScreenshot: { animations: "disabled", caret: "hide" } },
   projects: [

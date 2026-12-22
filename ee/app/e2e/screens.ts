@@ -1,10 +1,18 @@
 // The pictures a run in these states took: small drawn screens of a made up app, as SVG, so the
 // fixtures need no binary files. Each takes the parts that differ between a before and after.
+import { readFileSync } from "node:fs";
 
 type Screen = { accent: string; rows: string[]; banner?: string; dark?: boolean };
 
 const W = 1280;
 const H = 800;
+
+// An image cannot use the page's fonts, and a machine's own font would draw every screen differently
+// in CI than on a developer's machine, so each screen carries its font.
+const FONT = readFileSync(
+  new URL("../node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2", import.meta.url),
+).toString("base64");
+export const FONT_FACE = `<style>@font-face{font-family:Screen;font-weight:200 800;src:url(data:font/woff2;base64,${FONT}) format("woff2")}</style>`;
 
 /** A settings screen of a made up app, `rows` as its fields. */
 export function screen({ accent, rows, banner, dark }: Screen): string {
@@ -20,7 +28,8 @@ export function screen({ accent, rows, banner, dark }: Screen): string {
     )
     .join("");
   const top = 302 + rows.length * 84;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Screen">
+  ${FONT_FACE}
   <rect width="${W}" height="${H}" fill="${bg}"/>
   <rect width="${W}" height="64" fill="${card}"/>
   <circle cx="44" cy="32" r="14" fill="${accent}"/>

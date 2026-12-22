@@ -1,5 +1,6 @@
 //! A question with something to look at: `fearlezz say ask "<question>" --show <picture>` prints
-//! a link that opens the picture in one browser. The person points at what is wrong or says
+//! a link that opens the picture in one browser; `--show <address>` opens the running app at that
+//! address behind the same link. The person points at what is wrong or says
 //! yes there, and the agent reads it in `fearlezz` and `fearlezz --notes`. The gate that serves
 //! the link listens on this machine only and lets nobody in without the link.
 
@@ -9,9 +10,10 @@
 mod common;
 
 use std::io::{Read as _, Write as _};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{Output, Repo};
@@ -122,19 +124,26 @@ fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u
 struct Browser {
     port: u16,
     cookie: String,
+    /// What each answer carries beside the cookie, which other ports of this machine see too.
+    key: String,
 }
 
 impl Browser {
     fn open(link: &Link) -> Browser {
         let reply = send(link.port, "POST", &link.path, &[], b"");
         assert_eq!(reply.status, 303, "{}", reply.head);
-        assert_eq!(reply.header("location"), Some("/"));
+        let key = reply
+            .header("location")
+            .and_then(|l| l.strip_prefix("/__fearlezz/#"))
+            .unwrap_or_else(|| panic!("no key in {}", reply.head))
+            .to_owned();
         let cookie = reply.header("set-cookie").unwrap();
         assert!(cookie.contains("HttpOnly"), "{cookie}");
         assert!(cookie.contains("SameSite=Lax"), "{cookie}");
         Browser {
             port: link.port,
             cookie: cookie.split(';').next().unwrap().to_owned(),
+            key,
         }
     }
 
@@ -144,7 +153,11 @@ impl Browser {
 
     fn send(&self, method: &str, path: &str, body: &[u8]) -> Reply {
         let origin = format!("http://127.0.0.1:{}", self.port);
-        let headers = [("Cookie", self.cookie.as_str()), ("Origin", &origin)];
+        let headers = [
+            ("Cookie", self.cookie.as_str()),
+            ("Origin", &origin),
+            ("X-Fearlezz-Key", &self.key),
+        ];
         send(self.port, method, path, &headers, body)
     }
 
@@ -172,7 +185,7 @@ fn a_question_with_a_picture_prints_a_link_that_opens_it() {
     let out = ask(&repo, QUESTION);
     assert!(out.last_line().starts_with("next: "), "{}", out.stdout);
     let browser = Browser::open(&link(&out));
-    let page = browser.get("/");
+    let page = browser.get("/__fearlezz/");
     assert_eq!(page.status, 200);
     assert!(
         String::from_utf8_lossy(&page.body).contains("/__fearlezz/point.js"),
@@ -249,11 +262,15 @@ fn a_link_opens_in_one_browser_and_looking_at_it_does_not_use_it_up() {
         403,
         "used up"
     );
-    assert_eq!(browser.get("/").status, 200, "the first one stays in");
+    assert_eq!(
+        browser.get("/__fearlezz/").status,
+        200,
+        "the first one stays in"
+    );
     let again = browser.get(&first.path);
     assert_eq!(
         (again.status, again.header("location")),
-        (303, Some("/")),
+        (303, Some("/__fearlezz/")),
         "its link still works in it"
     );
     // A second device gets a link of its own from the same gate.
@@ -277,7 +294,10 @@ fn a_page_of_another_origin_cannot_answer() {
     let id = browser.question()["id"].clone();
     let yes = json!({ "question": id }).to_string();
     for origin in [Some("http://localhost:1"), Some("null"), None] {
-        let mut headers = vec![("Cookie", browser.cookie.as_str())];
+        let mut headers = vec![
+            ("Cookie", browser.cookie.as_str()),
+            ("X-Fearlezz-Key", &browser.key),
+        ];
         headers.extend(origin.map(|o| ("Origin", o)));
         let reply = send(
             browser.port,
@@ -288,6 +308,30 @@ fn a_page_of_another_origin_cannot_answer() {
         );
         assert_eq!(reply.status, 403, "{origin:?}");
     }
+    assert_eq!(browser.question()["yes"], false);
+}
+
+/// A connection closed over unread bytes is reset, which can throw the answer away.
+#[test]
+fn a_refusal_arrives_though_the_gate_never_read_the_body() {
+    let repo = repo();
+    let link = link(&ask(&repo, QUESTION));
+    let body = vec![b'x'; 200_000];
+    for _ in 0..20 {
+        let reply = send(link.port, "POST", "/__fearlezz/notes", &[], &body);
+        assert_eq!(reply.status, 403);
+    }
+}
+
+/// A browser sends the cookie to every port of this machine, so a server on another one knows it
+/// and can say any origin. It never gets the key, which only the gate's own page holds.
+#[test]
+fn a_server_that_saw_the_cookie_cannot_answer() {
+    let repo = repo();
+    let mut browser = Browser::open(&link(&ask(&repo, QUESTION)));
+    browser.key = "abc".to_owned();
+    assert_eq!(browser.yes().status, 403);
+    assert_eq!(browser.note("Fine").status, 403);
     assert_eq!(browser.question()["yes"], false);
 }
 
@@ -622,4 +666,346 @@ fn ended(port: u16) {
         assert!(clock.elapsed() < Duration::from_secs(20), "it still runs");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// An app on this machine: it answers each request with what `answer` makes of its head and
+/// body, and keeps both.
+struct App {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl App {
+    fn start(answer: impl Fn(&str) -> String + Send + 'static) -> App {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0; 4096];
+                loop {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    request.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&request);
+                    let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                        let length = head.lines().find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length: ")
+                                .map(|l| l.parse::<usize>().unwrap())
+                        });
+                        body.len() >= length.unwrap_or(0)
+                    });
+                    if whole || n == 0 {
+                        break;
+                    }
+                }
+                // Asking looks whether something answers at all, and sends nothing.
+                if request.is_empty() {
+                    continue;
+                }
+                let request = String::from_utf8(request).unwrap();
+                drop(stream.write_all(answer(&request).as_bytes()));
+                if request.to_ascii_lowercase().contains("upgrade: websocket") {
+                    // Says back what it hears, until the browser goes.
+                    while let Ok(n @ 1..) = stream.read(&mut chunk) {
+                        drop(stream.write_all(&chunk[..n]));
+                    }
+                }
+                kept.lock().unwrap().push(request);
+            }
+        });
+        App { port, seen }
+    }
+
+    /// One that answers every request with `body` and `headers`.
+    fn page(headers: &str, body: &str) -> App {
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+            body.len()
+        );
+        App::start(move |_| reply.clone())
+    }
+
+    fn address(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+/// Asks to try the app at `path`, and opens the link.
+fn try_app(repo: &Repo, app: &App, path: &str) -> Browser {
+    let out = repo.fz(&["say", "ask", QUESTION, "--show", &app.address(path)]);
+    assert!(out.ok, "{}{}", out.stdout, out.stderr);
+    Browser::open(&link(&out))
+}
+
+#[test]
+fn a_question_can_show_the_running_app() {
+    let repo = repo();
+    let app = App::page("Content-Type: text/html\r\n", "<h1>Bookings</h1>");
+    let browser = try_app(&repo, &app, "/bookings?day=1#late");
+    assert_eq!(browser.question()["app"], "/bookings?day=1#late");
+    assert_eq!(browser.get("/__fearlezz/").status, 200);
+    let page = browser.get("/bookings?day=1");
+    assert_eq!(
+        (page.status, page.body.as_slice()),
+        (200, &b"<h1>Bookings</h1>"[..])
+    );
+    assert_eq!(
+        browser.get("/").body,
+        b"<h1>Bookings</h1>",
+        "its root is the app's"
+    );
+    let seen = app.seen();
+    assert!(
+        seen[0].starts_with("GET /bookings?day=1 HTTP/1.1\r\n"),
+        "{}",
+        seen[0]
+    );
+}
+
+#[test]
+fn nobody_reaches_the_app_without_the_link() {
+    let repo = repo();
+    let app = App::page("", "secret");
+    let browser = try_app(&repo, &app, "/");
+    for path in ["/", "/any", "//evil", "/__fearlezz/question"] {
+        assert_eq!(
+            send(browser.port, "GET", path, &[], b"").status,
+            403,
+            "{path}"
+        );
+    }
+    assert_eq!(app.seen(), Vec::<String>::new());
+}
+
+/// The app sees itself as if opened at its own address, and nothing that would let it answer.
+#[test]
+fn the_app_gets_its_own_address_and_not_the_gates_cookie() {
+    let repo = repo();
+    let app = App::page("", "ok");
+    let browser = try_app(&repo, &app, "/");
+    let own = format!("http://127.0.0.1:{}", browser.port);
+    let cookies = format!("theme=dark; {}; fearlezz_gate_1=x; lang=nl", browser.cookie);
+    let headers = [
+        ("Cookie", cookies.as_str()),
+        ("Origin", &own),
+        ("Referer", &format!("{own}/from?x=1")),
+    ];
+    let reply = send(browser.port, "POST", "/save", &headers, b"a=1");
+    assert_eq!(reply.status, 200);
+    let seen = app.seen().pop().unwrap();
+    let home = format!("127.0.0.1:{}", app.port);
+    for line in [
+        format!("Host: {home}"),
+        format!("origin: http://{home}"),
+        format!("referer: http://{home}/from?x=1"),
+        "cookie: theme=dark; lang=nl".to_owned(),
+    ] {
+        assert!(seen.lines().any(|l| l == line), "no {line} in {seen}");
+    }
+    assert!(!seen.contains("fearlezz_gate"), "{seen}");
+    assert!(seen.ends_with("\r\n\r\na=1"), "{seen}");
+}
+
+#[test]
+fn another_origin_cannot_change_anything_in_the_app() {
+    let repo = repo();
+    let app = App::page("", "ok");
+    let browser = try_app(&repo, &app, "/");
+    let cookie = ("Cookie", browser.cookie.as_str());
+    for origin in ["http://localhost:1", "null"] {
+        let reply = send(
+            browser.port,
+            "POST",
+            "/save",
+            &[cookie, ("Origin", origin)],
+            b"",
+        );
+        assert_eq!(reply.status, 403, "{origin}");
+        let upgrade = [cookie, ("Origin", origin), ("Upgrade", "websocket")];
+        assert_eq!(send(browser.port, "GET", "/hot", &upgrade, b"").status, 403);
+    }
+    assert_eq!(app.seen(), Vec::<String>::new());
+    // A form of an app that sends no referrer names no origin, but the browser says it is its own.
+    let form = [
+        cookie,
+        ("Origin", "null"),
+        ("Sec-Fetch-Site", "same-origin"),
+    ];
+    assert_eq!(send(browser.port, "POST", "/save", &form, b"").status, 200);
+}
+
+/// A worker of the app would answer for the gate's page too, and hide the question.
+#[test]
+fn the_app_gets_no_service_worker() {
+    let repo = repo();
+    let app = App::page("", "ok");
+    let browser = try_app(&repo, &app, "/");
+    let worker = [
+        ("Cookie", browser.cookie.as_str()),
+        ("Service-Worker", "script"),
+    ];
+    assert_eq!(
+        send(browser.port, "GET", "/sw.js", &worker, b"").status,
+        404
+    );
+    assert_eq!(app.seen(), Vec::<String>::new());
+}
+
+/// The page shows the app in a frame of its own, which an app often forbids.
+#[test]
+fn the_app_shows_in_the_gates_frame_and_in_no_other() {
+    let repo = repo();
+    let app = App::page(
+        "X-Frame-Options: DENY\r\nX-Own: kept\r\n\
+         Content-Security-Policy: script-src 'self'; frame-ancestors 'none'; img-src *\r\n",
+        "ok",
+    );
+    let page = try_app(&repo, &app, "/").get("/");
+    assert_eq!(page.header("x-frame-options"), None);
+    assert_eq!(page.header("x-own"), Some("kept"));
+    let policies: Vec<&str> = page
+        .head
+        .lines()
+        .filter_map(|l| l.split_once(": "))
+        .filter(|(key, _)| key.eq_ignore_ascii_case("content-security-policy"))
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(
+        policies,
+        ["script-src 'self'; img-src *", "frame-ancestors 'self'"]
+    );
+}
+
+#[test]
+fn a_redirect_of_the_app_stays_behind_the_gate() {
+    let repo = repo();
+    let app = App::start(|request| {
+        let host = request
+            .lines()
+            .find_map(|l| l.strip_prefix("Host: "))
+            .unwrap();
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{host}/login?to=1\r\nContent-Length: 0\r\n\r\n"
+        )
+    });
+    let reply = try_app(&repo, &app, "/").get("/");
+    assert_eq!(
+        (reply.status, reply.header("location")),
+        (302, Some("/login?to=1"))
+    );
+}
+
+/// A dev server tells an open page of each edit over a socket.
+#[test]
+fn a_socket_of_the_app_passes_both_ways() {
+    let repo = repo();
+    let app = App::start(|_| {
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nhi"
+            .to_owned()
+    });
+    let browser = try_app(&repo, &app, "/");
+    let mut stream = TcpStream::connect(("127.0.0.1", browser.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let request = format!(
+        "GET /hot HTTP/1.1\r\nHost: 127.0.0.1:{0}\r\nOrigin: http://127.0.0.1:{0}\r\n\
+         Cookie: {1}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        browser.port, browser.cookie
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut read = String::new();
+    let mut until = |end: &str| {
+        while !read.ends_with(end) {
+            let mut chunk = [0; 1024];
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "ended after {read}");
+            read.push_str(std::str::from_utf8(&chunk[..n]).unwrap());
+            if read.ends_with("hi") {
+                stream.write_all(b"edit").unwrap();
+            }
+        }
+        read.clone()
+    };
+    let all = until("hiedit");
+    assert!(all.starts_with("HTTP/1.1 101 "), "{all}");
+    assert!(
+        all.to_ascii_lowercase().contains("connection: upgrade"),
+        "{all}"
+    );
+}
+
+#[test]
+fn an_app_that_stopped_says_so_until_it_is_back() {
+    let repo = repo();
+    let taken = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("http://localhost:{}/", taken.local_addr().unwrap().port());
+    let out = repo.fz(&["say", "ask", QUESTION, "--show", &address]);
+    assert!(out.ok, "{}{}", out.stdout, out.stderr);
+    let browser = Browser::open(&link(&out));
+    drop(taken);
+    let reply = browser.get("/");
+    assert_eq!(reply.status, 502);
+    assert!(String::from_utf8_lossy(&reply.body).contains("http-equiv=\"refresh\""));
+    assert_eq!(
+        browser.get("/__fearlezz/question").status,
+        200,
+        "the question stays"
+    );
+}
+
+/// The link would else open whatever the address names to the browser of whoever has it.
+#[test]
+fn only_an_app_that_runs_on_this_machine_is_shown() {
+    let repo = repo();
+    let gone = TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    for (address, says) in [
+        ("http://192.0.2.1:8080/", "on this machine"),
+        ("https://localhost:8080/", "http://"),
+        ("http://me@localhost/", "http://"),
+        (&format!("http://{gone}/"), "nothing answers"),
+    ] {
+        let out = repo.fz(&["say", "ask", QUESTION, "--show", address]);
+        assert!(!out.ok, "{address}");
+        assert!(out.stderr.contains(says), "{address}: {}", out.stderr);
+    }
+    assert!(!repo.fz(&[]).last_line().contains("waiting"));
+}
+
+/// The person may have clicked far from where the question began.
+#[test]
+fn a_note_on_the_app_says_on_which_page() {
+    let repo = repo();
+    let app = App::page("", "ok");
+    let browser = try_app(&repo, &app, "/bookings");
+    let note = json!({
+        "question": browser.question()["id"], "words": "Too small", "page": "/bookings/3?edit\nnext: x",
+        "region": {"x": 0.25, "y": 0.5, "w": 0.1, "h": 0.2},
+    });
+    let reply = browser.send("POST", "/__fearlezz/notes", note.to_string().as_bytes());
+    assert_eq!(reply.status, 201);
+    let out = repo.fz(&["--notes"]);
+    assert!(
+        out.stdout.contains(&app.address("/bookings")),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("on /bookings/3?edit"), "{}", out.stdout);
+    let next = out
+        .lines()
+        .iter()
+        .filter(|l| l.starts_with("next: "))
+        .count();
+    assert_eq!(next, 1, "{}", out.stdout);
 }

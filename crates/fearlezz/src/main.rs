@@ -196,11 +196,12 @@ enum Say {
     /// Ask the developer something and wait for them.
     Ask {
         question: String,
-        /// Show this picture (PNG, JPEG or WebP) with it. Prints a link that opens it in one
-        /// browser, where the developer points at what is wrong or says yes; fearlezz --notes
-        /// shows what they pointed at.
-        #[arg(long, value_name = "PICTURE")]
-        show: Option<PathBuf>,
+        /// Show this picture (PNG, JPEG or WebP) with it, or the app that runs at this address
+        /// (http://localhost:<port>/<page>) to try. Prints a link that opens it in one browser,
+        /// where the developer points at what is wrong or says yes; fearlezz --notes shows what
+        /// they pointed at.
+        #[arg(long, value_name = "PICTURE|ADDRESS")]
+        show: Option<String>,
     },
     /// Say what was asked, before you build: what the work is for, then what should change, at
     /// most five parts. Your words, which prove nothing.
@@ -868,8 +869,8 @@ fn say(ctx: &Ctx, what: Say) -> Result<bool> {
     match what {
         Say::Ask {
             question,
-            show: Some(picture),
-        } => question::ask(&mut ctx.journal()?, ctx.now, &question, &picture)?,
+            show: Some(show),
+        } => question::ask(&mut ctx.journal()?, ctx.now, &question, &show)?,
         Say::Ask {
             question,
             show: None,
