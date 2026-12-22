@@ -1030,10 +1030,13 @@ test("a review opened again right after it closed stays open, one step from the 
   await page.locator("[data-open-review]").click();
   await expect(review).toBeVisible();
   // Both in one go, before the browser has gone back over the step.
-  await page.evaluate(() => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  const closed = await page.evaluate(() => {
+    document.querySelector("[data-review]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const gone = !document.querySelector("[data-review]");
     document.querySelector<HTMLElement>("[data-open-review]")!.click();
+    return gone;
   });
+  expect(closed).toBe(true);
   await expect(review).toBeVisible();
   await expect(page).toHaveURL(`${url}#review`);
   await page.goBack();
@@ -1049,12 +1052,19 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   await page.keyboard.press("n");
   const words = page.locator("textarea[data-words]");
   await words.fill("Too tight");
-  await page.evaluate(() => history.back());
-  await page.waitForFunction(() => location.hash === "#review");
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        addEventListener("popstate", () => done(), { once: true });
+        history.back();
+      }),
+  );
+  await expect(page).toHaveURL(/#review$/);
   await expect(words).toHaveValue("Too tight");
   await words.fill("");
   await page.goBack();
   await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${WORK_PATH}$`));
 });
 
 test("Tab switches pass from the review, and moves the focus on from a control a person tabbed to", async ({ page }) => {

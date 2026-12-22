@@ -179,10 +179,11 @@ export function reviewDoor(): Door {
   };
   onMount(() => {
     window.addEventListener("popstate", moved);
-    window.addEventListener("hashchange", moved);
+    // A page kept while the browser was elsewhere comes back without the event it left before.
+    window.addEventListener("pageshow", moved);
     onCleanup(() => {
       window.removeEventListener("popstate", moved);
-      window.removeEventListener("hashchange", moved);
+      window.removeEventListener("pageshow", moved);
     });
   });
   return {
@@ -247,9 +248,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   // The rest's pictures to look at first, those with nothing to look at after them, folded.
   const restToLook = createMemo(() => rest().filter(toLookAt));
   const restQuiet = createMemo(() => rest().filter((p) => !toLookAt(p)));
-  const at = untrack(() => pictures().find((p) => p.key === first)?.key);
-  const atRest = untrack(() => rest().some((p) => p.key === at));
-  const [quietOpen, setQuietOpen] = createSignal(untrack(() => restQuiet().some((p) => p.key === at)));
+  const at = pictures().find((p) => p.key === first)?.key;
+  const atRest = rest().some((p) => p.key === at);
+  const [quietOpen, setQuietOpen] = createSignal(restQuiet().some((p) => p.key === at));
   const [pass, setPass] = createSignal<Pass>(changes().length && !atRest ? "changes" : "rest");
   // The picture picked in each pass, so Tab comes back to where a person was.
   const [picked, setPicked] = createSignal<Record<Pass, string | undefined>>({ changes: atRest ? undefined : at, rest: atRest ? at : undefined });
