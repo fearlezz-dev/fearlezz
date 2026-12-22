@@ -374,7 +374,9 @@ use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, l
 
 [release.github]
 version = "Cargo.toml"         # the file the version comes from
-files = ["dist/*.tar.gz"]      # built before the release; landed when each is there with the same digest
+files = ["dist/*.tar.gz"]      # built before the release; landed when it is public and each is there with the same digest;
+                               # a draft ("draft" and "force-tag-creation" in release-please's config) is filled, then made
+                               # public, so a failed build never leaves an empty release
 # tag = "v{version}"           the default
 
 [release.homebrew]             # a Homebrew tap: publish, landed and keeps = "newest" are built in
