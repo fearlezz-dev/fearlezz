@@ -23,15 +23,15 @@ fn case(name: &str) -> Case {
     }
 }
 
-fn red(verdict: Verdict, tests: &[&str]) -> Option<Red> {
-    Some(Red {
+fn red(verdict: Verdict, tests: &[&str]) -> Red {
+    Red {
         verdict,
         files: vec!["tests/a.rs".into()],
         tests: tests.iter().map(|t| (*t).to_owned()).collect(),
         why: None,
         blocks: false,
         log: None,
-    })
+    }
 }
 
 fn look(id: &str, items: &[(&str, Change)]) -> Look {
@@ -95,7 +95,7 @@ fn a_test_that_fails_without_the_change_shows_a_part_by_its_name_with_or_without
     let mut tests = check("page");
     tests.tests = Some(2);
     tests.cases = vec![case(SHARE), case("slash::opens the palette")];
-    tests.red = red(Verdict::Red, &[SHARE]);
+    tests.red = Some(red(Verdict::Red, &[SHARE]));
     let at = |link: &str| stands(std::slice::from_ref(&tests), &[], &[], &[link]);
     for link in [
         "page: does nothing on a share link",
@@ -112,11 +112,11 @@ fn a_test_that_fails_without_the_change_shows_a_part_by_its_name_with_or_without
 fn a_name_several_tests_share_shows_a_part_only_when_each_fails_without_the_change() {
     let mut tests = check("page");
     tests.cases = vec![case("a::renders"), case("b::renders")];
-    tests.red = red(Verdict::Red, &["a::renders"]);
+    tests.red = Some(red(Verdict::Red, &["a::renders"]));
     let at = |t: &Check, link| stands(std::slice::from_ref(t), &[], &[], &[link]).0;
     assert_eq!(at(&tests, "page: renders"), Standing::Weak);
     assert_eq!(at(&tests, "page: a::renders"), Standing::Shown);
-    tests.red = red(Verdict::Red, &["a::renders", "b::renders"]);
+    tests.red = Some(red(Verdict::Red, &["a::renders", "b::renders"]));
     assert_eq!(at(&tests, "page: renders"), Standing::Shown);
 }
 
@@ -146,7 +146,7 @@ fn a_test_that_does_not_tell_the_change_from_the_base_is_weak() {
         tests.tests = Some(1);
         tests.cases = vec![case("a")];
         // Tests that pass on both are named too, and never show a part.
-        tests.red = verdict.and_then(|v| red(v, &["a"]));
+        tests.red = verdict.map(|v| red(v, &["a"]));
         let (standing, why) = stands(&[tests], &[], &[], &["tests: a"]);
         assert_eq!(standing, Standing::Weak, "{verdict:?}");
         assert_eq!(why, [said]);
@@ -164,7 +164,7 @@ fn an_unstable_check_shows_no_part_by_a_test_and_hides_no_picture() {
     let mut unstable = check("look");
     unstable.unstable = true;
     unstable.cases = vec![case("a")];
-    unstable.red = red(Verdict::Red, &["a"]);
+    unstable.red = Some(red(Verdict::Red, &["a"]));
     let checks = [unstable];
     let looks = [look("look", &[("home", Change::Changed)])];
     assert_eq!(stands(&checks, &looks, &[], &["look: a"]).0, Standing::Weak);
@@ -204,7 +204,7 @@ fn a_flaky_picture_is_weak_and_not_called_the_same() {
 fn a_check_that_only_counts_its_tests_or_is_named_whole_is_weak() {
     let mut tests = check("tests");
     tests.tests = Some(1084);
-    tests.red = red(Verdict::Red, &[]);
+    tests.red = Some(red(Verdict::Red, &[]));
     let (standing, why) = stands(std::slice::from_ref(&tests), &[], &[], &["tests: closes"]);
     assert_eq!(standing, Standing::Weak);
     assert_eq!(why, ["its check does not name the tests that passed"]);
@@ -258,7 +258,7 @@ fn a_changed_picture_waits_until_a_person_says_it_looks_right() {
 fn a_failed_check_and_a_picture_to_change_outweigh_what_shows_a_part() {
     let mut tests = check("tests");
     tests.cases = vec![case("a")];
-    tests.red = red(Verdict::Red, &["a"]);
+    tests.red = Some(red(Verdict::Red, &["a"]));
     let looks = [look("look", &[("home", Change::Changed)])];
     let links = ["tests: a", "look: home"];
     let checks = [tests.clone(), check("look")];
@@ -371,7 +371,7 @@ fn what_stood_under_a_part_whose_text_was_deleted_never_moves_to_the_part_above(
 fn a_test_name_is_found_however_its_spaces_are_written() {
     let mut tests = check("page");
     tests.cases = vec![case("list::shows  two")];
-    tests.red = red(Verdict::Red, &["list::shows  two"]);
+    tests.red = Some(red(Verdict::Red, &["list::shows  two"]));
     let found = stands(&[tests], &[], &[], &["page: shows  two"]);
     assert_eq!(found.0, Standing::Shown);
 }
