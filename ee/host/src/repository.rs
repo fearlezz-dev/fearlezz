@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use fearlezz_proof::events::{Latest, Listed, Listing, Source, Standing};
-use fearlezz_proof::review::{Review, State};
+use fearlezz_proof::review::{Ask, Merges, Review, State};
 use serde::Deserialize;
 use worker::{D1Database, Env, Headers, Request, Response};
 
@@ -29,6 +29,7 @@ const LISTED: u32 = 200;
 fn listed() -> String {
     format!(
         "SELECT w.id, {}, w.author, w.repo, w.repository, w.branch, w.pull, w.pull_title, w.pull_url, w.seq, w.review, \
+     w.head, w.mergeable, w.base, \
      COALESCE(w.active, 0) AS active, r.head AS run_head, r.source AS run_source, r.state AS run_state, \
      (SELECT COUNT(*) FROM checks c WHERE c.run = r.id AND json_extract(c.entry, '$.outcome') = 'failed') AS failed, \
      (SELECT COUNT(*) FROM notes n WHERE n.work = w.id AND n.state = 'open') AS notes \
@@ -52,19 +53,25 @@ struct Row {
     failed: f64,
     notes: f64,
     author: Option<String>,
+    head: Option<String>,
+    mergeable: Option<f64>,
+    base: Option<String>,
 }
 
 /// A listed work with who it is of: its pull request's author, or for a local run newest, the
-/// person who ran it.
+/// person who ran it; and what it asks of people (`Row::asks`).
 pub(crate) struct Owned {
     pub(crate) listed: Listed,
     pub(crate) author: Option<String>,
+    pub(crate) asks: Vec<Ask>,
 }
 
 impl Row {
     fn owned(self) -> worker::Result<Owned> {
         let author = self.author.clone();
-        let listed = self.listed()?;
+        let review = self.review()?;
+        let asks = self.asks(review.as_ref());
+        let listed = self.listed(review.as_ref())?;
         let local = match &listed.latest {
             Some(Latest {
                 source: Source::Local { login },
@@ -75,15 +82,33 @@ impl Row {
         Ok(Owned {
             author: author.or(local),
             listed,
+            asks,
         })
     }
 
-    fn listed(self) -> worker::Result<Listed> {
-        let review = self
-            .review
-            .as_deref()
-            .map(work::read::<Review>)
-            .transpose()?;
+    /// The stored review of its head.
+    fn review(&self) -> worker::Result<Option<Review>> {
+        self.review.as_deref().map(work::read).transpose()
+    }
+
+    /// What it asks of people now: only an open pull request does, since a branch without one
+    /// has no merge to hold, and only by the review of its newest head.
+    fn asks(&self, review: Option<&Review>) -> Vec<Ask> {
+        let Some(review) = review.filter(|r| self.head.as_deref() == Some(r.head.as_str())) else {
+            return Vec::new();
+        };
+        if self.work.pull.is_none() || self.work.closed != 0.0 {
+            return Vec::new();
+        }
+        let merges = match self.mergeable {
+            Some(0.0) => Merges::Conflicts(self.base.as_deref().unwrap_or("its base")),
+            Some(_) => Merges::Cleanly,
+            None => Merges::Unknown,
+        };
+        review.asks(merges, now() as f64)
+    }
+
+    fn listed(self, review: Option<&Review>) -> worker::Result<Listed> {
         let latest = match (self.run_head, self.run_source, self.run_state) {
             (Some(head), Some(source), Some(state)) => Some(Latest {
                 head,
@@ -104,18 +129,17 @@ impl Row {
             seq: self.seq as u64,
             active: self.active,
             latest,
-            pictures: review.as_ref().map_or(0, |r| r.waiting().count() as u32),
+            pictures: review.map_or(0, |r| r.waiting().count() as u32),
             notes: self.notes as u32,
-            weakened: review.as_ref().is_some_and(Review::weakenings_wait),
+            weakened: review.is_some_and(Review::weakenings_wait),
             conflict: review
-                .as_ref()
                 .filter(|r| r.state == State::Conflict)
                 .and_then(|r| r.conflict.clone()),
             standing: Standing::None,
             word: String::new(),
             waits: Vec::new(),
         }
-        .worded(review.as_ref()))
+        .worded(review))
     }
 }
 
@@ -289,7 +313,9 @@ pub async fn changed(env: &Env, work: &str) {
             return Ok(());
         };
         let repo = row.repo.clone();
-        let text = serde_json::to_string(&Listing::Work(Box::new(row.listed()?)))?;
+        let review = row.review()?;
+        let listed = row.listed(review.as_ref())?;
+        let text = serde_json::to_string(&Listing::Work(Box::new(listed)))?;
         room::send(env, &room::of_repository(&repo), &text).await
     };
     if let Err(error) = sent.await {

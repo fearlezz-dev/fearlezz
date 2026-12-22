@@ -5,6 +5,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type {
+  AskKind,
+  Home,
   Live,
   Check,
   Comparison,
@@ -22,12 +24,12 @@ import type {
   Snapshot,
   Source,
   Viewer,
+  Waiting,
   Weakening,
 } from "../src/proof";
 import type { Admin } from "../src/admin";
 import type { Push } from "../src/push";
 import type { Settings } from "../src/settings";
-import type { Shown } from "../src/space";
 import { NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
@@ -919,17 +921,40 @@ const LANDING_HEALTH: Health = (() => {
 /** The repository whose proof the landing page's foot names. */
 const SHOWCASE = "fearlezz-dev/fearlezz";
 
-/** The home page's states: the still's screen is `home/<name>`. */
 const other = (n: number, repository: string, branch: string, title: string, more: Partial<Listed> = {}): Listed => {
   const l = listed(n, branch, title, more);
   return { ...l, work: { ...l.work, repository }, path: `/${repository}/pull/${n}` };
 };
+
+/** An ask of pull request `n`, waiting for `minutes`. */
+const ask = (kind: AskKind, n: number, title: string, words: string, minutes: number, repository = REPOSITORY): Waiting => ({
+  kind,
+  work: { repository, branch: `feat/${n}`, pull: { number: n, title } },
+  path: `/${repository}/pull/${n}`,
+  words,
+  since: NOW - minutes * 60,
+});
+const LOOKS = [
+  ask("look", 1, "feat: save the profile in one step", "5 pictures to look at.", 14),
+  ask("look", 12, "feat: a new pricing table", "1 picture to look at.", 125, "seamlezz/site"),
+];
+const ASKS = [
+  ...LOOKS,
+  ask("merge", 137, "feat: a film plays on from where it was", "Proven, and every picture looks right.", 38),
+  ask("merge", 8, "chore: bump the ingress chart", "Proven, and nothing to look at.", 3, "seamlezz/infra"),
+  ask("accept", 3, "feat: tests run on one leg", "It proves less than its base requires.", 51),
+  ask("stuck", 139, "fix: a waiter names the check it waits behind", "Review says the proof was cancelled, though GitHub says every job passed.", 180),
+  ask("conflict", 10, "feat: share a work's page", "It conflicts with main, so no CI proves it.", 26 * 60),
+];
+
+/** The home page's states: the still's screen is `home/<name>`. */
 export const HOME_STATES: Record<string, World> = {
   "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH } },
   "signed-out-quiet": { home: "signed-out" },
   waits: {
     home: {
       login: "mara",
+      asks: LOOKS,
       waits: [
         listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5 }),
         other(12, "seamlezz/site", "feat/pricing", "feat: a new pricing table", { notes: 1 }),
@@ -957,6 +982,7 @@ export const HOME_STATES: Record<string, World> = {
   calm: {
     home: {
       login: "mara",
+      asks: [],
       waits: [],
       mine: [],
       repositories: [{ repository: REPOSITORY, main: listed(0, "main", null), waiting: 0, failing: 0, active: NOW - 600 }],
@@ -1056,77 +1082,18 @@ export const UNSTABLE_WORLD: World = {
   ),
 };
 
-/** The board's states: the still's screen is `board/<name>`. Times are in milliseconds, as the
- * track model keeps them. */
-const MS = NOW * 1000;
-const MINUTE = 60_000;
-const session = (id: string, more: Partial<Shown> & Pick<Shown, "standing">): Shown =>
-  ({
-    key: { agent: "claude_code", id },
-    place: { repository: REPOSITORY, branch: "feat/profile-save", folder: "fearlezz" },
-    started: MS - 90 * MINUTE,
-    last: MS - 2 * MINUTE,
-    since: MS - 2 * MINUTE,
-    turns: 3,
-    ...more,
-  }) as Shown;
-const board = (sessions: Shown[]): World => ({ live: { kind: "board", now: MS, sessions } });
+/** Mara's home, with `asks` waiting for them. */
+const needing = (asks: Waiting[], more: Partial<Home> = {}): World => ({ home: { ...(HOME_STATES.waits!.home as Home), asks, ...more } });
 
-const ASKS = session("asks", { standing: "needs_you", why: "permission", since: MS - 14 * MINUTE, last: MS - 14 * MINUTE, work: WORK_PATH });
-const TURN = session("turn", {
-  standing: "needs_you",
-  why: "turn",
-  place: { repository: "seamlezz/site", branch: "feat/pricing", folder: "site" },
-  since: MS - 3 * MINUTE,
-  last: MS - 3 * MINUTE,
-  turns: 7,
-});
-const INPUT = session("input", { standing: "needs_you", why: "input", key: { agent: "codex", id: "input" }, place: { folder: "notes" }, since: MS - MINUTE, last: MS - MINUTE, turns: 1 });
-
-export const BOARD_STATES: Record<string, World> = {
-  empty: board([]),
-  "needs-you": board([ASKS, TURN, INPUT]),
-  mixed: board([
-    INPUT,
-    session("lead", { standing: "working", last: MS - 30_000, since: MS - 40 * MINUTE, work: WORK_PATH }),
-    session("helper", {
-      standing: "working",
-      parent: { agent: "claude_code", id: "lead" },
-      started: MS - 20 * MINUTE,
-      last: MS - MINUTE,
-      since: MS - 20 * MINUTE,
-      turns: 1,
-    }),
-    TURN,
-    session("idle", { standing: "quiet", key: { agent: "cursor", id: "idle" }, place: { repository: "seamlezz/infra", branch: "chore/pins" }, last: MS - 3 * 60 * MINUTE, since: MS - 150 * MINUTE }),
-    session("done", { standing: "ended", place: { repository: REPOSITORY, branch: "fix/queue-slot" }, last: MS - 50 * MINUTE, since: MS - 50 * MINUTE, turns: 4 }),
-    ASKS,
-  ]),
+/** The overview's states: the still's screen is `needs/<name>`. */
+export const NEEDS_STATES: Record<string, World> = {
+  overview: needing(ASKS),
+  "one-ask": needing(LOOKS.slice(0, 1)),
+  // Nothing waits for them, while CI proves one change of theirs and another failed.
+  empty: needing([]),
+  // More than any window holds.
+  many: needing(Array.from({ length: 24 }, (_, i) => ask("look", 200 + i, `feat: part ${i + 1} of the redesign`, `${i + 2} pictures to look at.`, 24 * 60 - i))),
 };
-
-/** A session that asks for permission while the board is open, pushed as the host pushes it. */
-export const BOARD_ARRIVAL: Shown = session("arrives", {
-  standing: "needs_you",
-  why: "permission",
-  key: { agent: "codex", id: "arrives" },
-  place: { repository: "seamlezz/site", branch: "fix/footer", folder: "site" },
-  since: MS,
-  last: MS,
-  turns: 2,
-});
-
-/** A board longer than any window: two dozen sessions at work, so only its sidebar scrolls. */
-export const BOARD_MANY: World = board(
-  Array.from({ length: 24 }, (_, i) =>
-    session(`many-${i}`, {
-      standing: i < 3 ? "needs_you" : "working",
-      ...(i < 3 ? { why: "turn" as const } : {}),
-      place: { repository: REPOSITORY, branch: `feat/part-${i + 1}` },
-      last: MS - (i + 1) * MINUTE,
-      since: MS - (i + 1) * MINUTE,
-    }),
-  ),
-);
 
 /** What the admin section of the repository page is told, with something in every block. */
 export const ADMIN_FULL: Admin = {

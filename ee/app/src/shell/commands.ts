@@ -37,8 +37,6 @@ export const commands = new Registry();
 /** The pages every person may go to. The overview is where Esc leads. */
 const PAGES: [string, string][] = [
   ["Needs you", "/"],
-  ["Board", "/board"],
-  ["Recent", "/recent"],
   ["Repositories", "/repositories"],
 ];
 

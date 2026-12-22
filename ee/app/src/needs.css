@@ -1,9 +1,9 @@
-/* What needs you, in the blueprint style inside the shell: the overview's columns of asks, the
-   focus on one ask, and the empty overview. Text sits on sheets, the band or the page colour,
-   never on the grid. Classes start with `ny-`. */
+/* What needs you, in the blueprint style inside the shell: the overview's columns of asks and
+   the empty overview. Text sits on sheets, the band or the page colour, never on the grid.
+   Classes start with `ny-`. */
 
 /* One column as wide as the page, so a long line wraps instead of widening it. */
-.ny-overview, .ny-focus { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 2px 10px 16px; align-content: start; }
+.ny-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 2px 10px 16px; align-content: start; }
 
 /* The head: the headline and its mark on the page colour, a measure line under it. */
 .ny-head { display: grid; gap: 6px; }
@@ -13,84 +13,35 @@
   overflow-wrap: anywhere;
 }
 .ny-head .bp-measure { background: var(--page); padding: 0 6px; }
-.ny-where { margin-left: auto; padding: 2px 8px; background: var(--band); color: var(--band-soft); font-size: 13px; font-weight: 700; white-space: nowrap; }
-.ny-where kbd, .ny-col-head kbd, .ny-fold kbd {
+.ny-col-head kbd {
   display: inline; min-width: 0; height: auto; margin: 0 2px; padding: 0; border: 0; background: none; box-shadow: none;
   font: 700 12px var(--mono); color: var(--key);
 }
 
-/* A refused or overtaken answer, said once on a sheet above what comes next. */
-.ny-note { margin: 0; padding: 8px 12px; background: var(--sheet2); border-left: 3px solid var(--pen); font-weight: 600; }
-
-/* One column per kind of ask; wide enough to read, scrolled sideways only past five. */
-.ny-cols { display: grid; grid-template-columns: repeat(var(--cols), minmax(170px, 1fr)); gap: 14px; align-items: start; overflow-x: auto; padding: 6px 6px 8px; }
+/* One column per kind of ask, wide enough to read, and never so wide that a lone card stretches
+   over the page. */
+.ny-cols { display: grid; grid-template-columns: repeat(var(--cols), minmax(170px, 380px)); gap: 14px; align-items: start; overflow-x: auto; padding: 6px 6px 8px; }
 .ny-col { display: grid; gap: 10px; min-width: 0; }
 .ny-col-head {
   margin: 0; display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; background: var(--band); color: var(--band-soft);
   font-size: 12.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
 }
 .ny-n { margin-left: auto; color: var(--band-ink); letter-spacing: 0; }
-.ny-card {
-  position: relative; display: block; width: 100%; text-align: left; border: 0; padding: 11px 12px; background: var(--sheet); color: var(--ink);
-  font: inherit; cursor: pointer;
-}
-.ny-card:focus-visible { outline: 2px solid var(--chalk); outline-offset: 3px; }
-.ny-card-in { display: grid; gap: 3px; }
-.ny-card-title { font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
-.ny-card-from { color: var(--soft); font-size: 12.5px; font-weight: 600; }
-.ny-card-ask { font-size: 13.5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* A card is a link as a whole: its title's link covers it, and its second link sits above that. */
+.ny-card { position: relative; padding: 11px 12px; background: var(--sheet); color: var(--ink); }
+.ny-card-in { position: static; display: grid; gap: 3px; }
+.ny-card-title { color: inherit; font-size: 15px; font-weight: 700; line-height: 1.3; text-decoration: none; overflow-wrap: anywhere; }
+.ny-card-title::after { content: ""; position: absolute; inset: 0; }
+.ny-card-title:focus-visible { outline: none; }
+.ny-card-title:focus-visible::after { outline: 2px solid var(--chalk); outline-offset: 3px; }
 .ny-card:hover .ny-card-title { text-decoration: underline; text-underline-offset: 3px; }
-
-/* Decide first: set apart in the pen frame, which crosses at its corners, so it keeps room. */
-.ny-decide { position: relative; margin: 10px 10px 6px; background: var(--sheet); }
-.ny-decide-in { display: grid; gap: 10px; padding: 14px 16px; }
-.ny-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
-.ny-about { margin-left: auto; color: var(--soft); font-size: 13px; font-weight: 600; }
-.ny-error { margin: 0; color: var(--pen); font-weight: 700; }
-
-/* A question: its options, the recommended one marked, and a field of the person's own. */
-.ny-choose { display: grid; gap: 12px; }
-.ny-options { display: flex; flex-wrap: wrap; gap: 10px 14px; }
-.ny-option { display: inline-flex; align-items: center; gap: 8px; }
-.ny-field textarea {
-  display: block; width: 100%; resize: vertical; min-height: 44px; padding: 10px 12px; border: 1px solid var(--soft); border-radius: 0;
-  background: var(--sheet2); color: var(--ink); font: 15px/1.45 var(--sans);
-}
-.ny-field textarea::placeholder { color: var(--soft); }
-.ny-field textarea:focus { outline: 2px solid var(--chalk); outline-offset: 2px; }
-.ny-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-/* The agent's last message and the context, side by side. */
-.ny-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-.ny-sheet { background: var(--sheet); min-width: 0; }
-.ny-strip {
-  margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 7px 12px;
-  background: var(--band); color: var(--band-ink); font-size: 12.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
-}
-.ny-strip-sum { color: var(--band-soft); font-weight: 600; letter-spacing: 0; text-transform: none; }
-.ny-in { margin: 0; padding: 10px 12px 12px; }
-.ny-message { font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22em; overflow-y: auto; }
-.ny-soft { color: var(--soft); }
-.ny-rows { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 0 10px; }
-.ny-rows dt, .ny-rows dd { margin: 0; padding: 6px 0; border-top: 1px solid var(--hatch); }
-.ny-rows dt:first-of-type, .ny-rows dt:first-of-type + dd { border-top: 0; }
-.ny-rows dt { color: var(--soft); font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding-top: 8px; }
-.ny-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-/* The gap is the room after a mark on its line, so words that wrap start at the edge. */
-.ny-agent > :not(.bp-mark + .bp-mark) { margin-inline-start: 0; }
-.ny-agent > .bp-mark + .bp-mark { margin-inline-start: 4px; }
-.ny-branch { font-size: 12.5px; }
-.ny-link { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--soft); }
+.ny-card-from { color: var(--soft); font-size: 12.5px; font-weight: 600; }
+.ny-card-ask { font-size: 13.5px; overflow-wrap: anywhere; }
+.ny-card-foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin-top: 5px; font-size: 13px; }
+.ny-card-does { font-weight: 800; }
+.ny-link { position: relative; z-index: 1; color: var(--soft); font-weight: 600; text-underline-offset: 3px; }
 .ny-link:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
-
-/* What happened, folded behind a break line on the band. */
-.ny-happened { display: grid; gap: 10px; }
-/* Its label wraps before it widens the page; the break line keeps a little room. */
-.ny-fold .bp-break-label { white-space: normal; min-width: 0; }
-.ny-fold .bp-break-line { flex: 1 0 32px; }
-.ny-fold { display: block; width: 100%; border: 0; padding: 6px 12px; background: var(--band); color: var(--band-soft); font: inherit; cursor: pointer; text-align: left; }
-.ny-fold .bp-break-label { color: var(--band-soft); }
-.ny-fold:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
 
 /* Nothing needs you: a quiet sheet in a hatched margin, in the middle of the page. */
 .ny-alone { min-height: 100%; display: grid; align-content: center; justify-items: center; gap: 14px; padding: 16px; }
@@ -99,15 +50,10 @@
 .ny-empty h1 { margin: 0; font-size: 24px; font-weight: 800; }
 .ny-empty p { margin: 0 0 6px; color: var(--soft); }
 
-/* A phone: the overview is one list grouped by kind; the focus keeps decide first. */
+/* A phone: the overview is one list grouped by kind, its links wide enough for a thumb. */
 @media (max-width: 720px) {
-  .ny-overview, .ny-focus { padding: 2px 2px 16px; }
+  .ny-overview { padding: 2px 2px 16px; }
   .ny-title h1 { font-size: 22px; }
   .ny-cols { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
-  .ny-where { margin-left: 0; }
-  .ny-two { grid-template-columns: minmax(0, 1fr); }
-  .ny-about { margin-left: 0; flex-basis: 100%; }
-  /* A phone has no Space key to name. */
-  .ny-fold-key { display: none; }
-  .ny-decide { margin: 10px 8px 6px; }
+  .ny-link { padding: 8px 0 8px 12px; }
 }

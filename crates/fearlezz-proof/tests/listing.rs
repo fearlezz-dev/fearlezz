@@ -59,6 +59,7 @@ fn review(state: State) -> Review {
         pictures: Vec::new(),
         weakened: Vec::new(),
         accept: None,
+        broken: false,
         notes: Vec::new(),
         preview: None,
         missing: Vec::new(),

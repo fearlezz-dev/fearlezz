@@ -9,8 +9,8 @@ use fearlezz_proof::look::{Change, Item, Look};
 use fearlezz_proof::media::{Comparison, Mark, Marks, Pair, Verdict as Likeness};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{
-    self, Accept, Actions, ActionsJob, Attempt, LegJob, Missing, Standing, State, StuckCause,
-    Verdict,
+    self, Accept, Actions, ActionsJob, AskKind, Attempt, LegJob, Merges, Missing, Role, Standing,
+    State, StuckCause, Verdict,
 };
 use fearlezz_proof::{Check, Proof, Ran};
 
@@ -1795,4 +1795,83 @@ fn cancelled_while_every_job_passed_is_stuck() {
     );
     let settled = review::review("aaa", &[], &Actions::default(), &[], &[], None);
     assert_eq!(settled.stuck, None);
+}
+
+/// What a review asks of people, by kind, with GitHub saying it merges.
+fn asked(review: &review::Review) -> Vec<AskKind> {
+    let asks = review.asks(Merges::Cleanly, 2000.0);
+    asks.into_iter().map(|a| a.kind).collect()
+}
+
+#[test]
+fn a_head_asks_a_person_only_for_what_a_person_can_do() {
+    let of = |runs: &[(Run, Option<Proof>)], notes: &[Note]| {
+        review::review("aaa", runs, &Actions::default(), &[], notes, None)
+    };
+    let done = |items: &[Item]| [run("r1", "aaa", RunState::Done, items)];
+    let changed = [still("home", Change::Changed)];
+
+    assert_eq!(asked(&of(&done(&changed), &[])), [AskKind::Look]);
+    assert_eq!(asked(&of(&done(&[]), &[])), [AskKind::Merge]);
+    // CI and the agent have the next step: nobody is asked.
+    assert_eq!(asked(&of(&[], &[])), []);
+    let running = [run("r1", "aaa", RunState::Running, &changed)];
+    assert_eq!(asked(&of(&running, &[])), []);
+    let open = [note("home", "wrong colour", NoteState::Open)];
+    assert_eq!(asked(&of(&done(&changed), &open)), []);
+}
+
+#[test]
+fn a_weaker_proof_asks_an_admin_unless_a_check_failed_too() {
+    let of = |failing: bool| {
+        let (r, proof) = run("r1", "aaa", RunState::Done, &[]);
+        let mut proof = proof.unwrap();
+        proof.weakened = vec![gone("tests")];
+        if failing {
+            proof.checks.push(entry("lint", Ran::Failed));
+        }
+        review::review(
+            "aaa",
+            &[(r, Some(proof))],
+            &Actions::default(),
+            &[],
+            &[],
+            None,
+        )
+    };
+    assert_eq!(asked(&of(false)), [AskKind::Accept]);
+    assert_eq!(AskKind::Accept.needs(), Role::Admin);
+    let broken = of(true);
+    assert!(broken.weakenings_wait());
+    assert_eq!(asked(&broken), [], "its head needs a push first");
+}
+
+#[test]
+fn an_approved_head_asks_for_a_merge_only_once_github_says_it_merges() {
+    let runs = [run("r1", "aaa", RunState::Done, &[])];
+    let approved = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    assert_eq!(approved.asks(Merges::Unknown, 0.0), []);
+    let conflicts = approved.asks(Merges::Conflicts("main"), 0.0);
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind, AskKind::Conflict);
+    assert_eq!(conflicts[0].words, "Approved, but it conflicts with main.");
+
+    let actions = Actions {
+        conflict: Some("main".into()),
+        ..Actions::default()
+    };
+    let unproven = review::review("aaa", &[], &actions, &[], &[], None);
+    assert_eq!(asked(&unproven), [AskKind::Conflict]);
+}
+
+#[test]
+fn a_stuck_review_asks_a_person_only_after_the_sweep_looked_again() {
+    let runs = [run("r1", "aaa", RunState::Running, &[])];
+    let stuck = review::review("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None);
+    let since = stuck.stuck.as_ref().expect("a stuck review").since;
+    let late = since + review::STUCK_GRACE + review::SWEEP;
+    assert_eq!(stuck.asks(Merges::Unknown, late - 1.0), []);
+    let asks = stuck.asks(Merges::Unknown, late);
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].kind, AskKind::Stuck);
 }

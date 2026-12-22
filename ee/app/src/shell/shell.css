@@ -1,4 +1,4 @@
-/* The shell: the page fills the window and never scrolls; only a sidebar does. */
+/* The shell: the page fills the window and never scrolls; only its main region does. */
 html:has(.bp-shell), html:has(.bp-shell) body { height: 100%; overflow: hidden; }
 /* The glass page's glow is taller than a phone's window; a shell page has none. */
 body:has(.bp-shell)::before { display: none; }
@@ -18,11 +18,11 @@ body:has(.bp-shell)::before { display: none; }
 .bp-shell-body { min-height: 0; display: flex; gap: 16px; }
 .bp-shell-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
-/* A sidebar beside the page's main region, or the whole width when it is alone. */
-.bp-side { flex: 0 0 360px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
-.bp-side:last-child, .bp-side:has(+ .bp-shell-content:empty) { flex: 1; }
-.bp-shell-content:empty { display: none; }
-.bp-side:focus, .bp-side [data-item]:focus { outline: none; }
+/* How many asks wait, beside the overview's name in the band. */
+.bp-menu-badge {
+  display: inline-grid; place-items: center; min-width: 19px; height: 19px; box-sizing: border-box; margin-left: 7px; padding: 0 5px;
+  background: var(--pen); color: var(--on-pen); font: 800 11.5px/1 var(--sans); vertical-align: 1px;
+}
 
 /* The keys the page answers, on the band colour along its foot. */
 .bp-shell-keys {
@@ -43,7 +43,7 @@ body:has(.bp-shell)::before { display: none; }
   .bp-shell .bp-menu { display: none; }
   .bp-shell .bp-band-end .bp-btn { padding: 8px 10px; }
   .bp-tabs {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--band);
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: var(--band);
     padding-bottom: env(safe-area-inset-bottom, 0px); box-shadow: 0 -1px 0 color-mix(in srgb, var(--band-soft) 35%, transparent);
   }
   .bp-tab {
@@ -124,12 +124,3 @@ body:has(.bp-shell)::before { display: none; }
 @keyframes bp-palette-up {
   from { transform: translateY(40px); opacity: 0; }
 }
-
-/* The fold that ends a sidebar whose list runs on past its foot: on the band, a break line and
-   how many items it hides, held at the foot as the list scrolls under it. */
-.bp-side-fold {
-  position: sticky; bottom: 0; z-index: 2; box-sizing: border-box; display: flex; align-items: center; margin: 0 4px; padding: 7px 12px;
-  background: var(--band); color: var(--band-soft); pointer-events: none;
-}
-.bp-side-fold .bp-break { flex: 1; }
-.bp-side-fold .bp-break-label { color: var(--band-soft); font-size: 12.5px; }

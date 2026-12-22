@@ -1,6 +1,5 @@
-// The home page: for a signed in person what waits for them, their own works and the
-// repositories they may see, and a way to their board of agent sessions; for anyone else what
-// Fearlezz is and a way to sign in.
+// The repositories page: for a signed in person what waits for them, their own works and the
+// repositories they may see; for anyone else what Fearlezz is and a way to sign in.
 
 import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { ago } from "./ago";
@@ -20,14 +19,7 @@ export function HomePage() {
   // Someone signed out sees the landing page, which draws its own header.
   return (
     <Show when={home()?.kind !== "signed-out"} fallback={<Landing />}>
-      <TopBar crumbs={[]}>
-        {/* The board of the person's agent sessions, which only they see. */}
-        <Show when={home()?.kind === "home"}>
-          <a class="bar-link" href="/board" data-board-link>
-            Board
-          </a>
-        </Show>
-      </TopBar>
+      <TopBar crumbs={[]} />
       <main class="home r-page">
         <Show
           when={home()}

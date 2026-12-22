@@ -71,7 +71,7 @@ fn answer(cookie: &str, wait: &Value, answer: &str, key: &str) -> Answer {
 
 /// A pull request `pull` of branch `branch` whose proof passed with nothing to look at: ready
 /// to merge, as GitHub says it merges. Answers its head.
-fn passed(pull: u64, branch: &str) -> String {
+pub(crate) fn passed(pull: u64, branch: &str) -> String {
     let head = commit(&format!("a{pull}"));
     let job = Job::pull("owner/review", pull, branch).at(&head, pull);
     let (mut look, files) = one_still(b"same before", b"same before");

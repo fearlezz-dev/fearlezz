@@ -851,6 +851,10 @@ fn main() {
             home::the_home_page_shows_what_waits_for_each_person_and_their_own_work,
         ),
         (
+            "the_overview_asks_each_person_only_what_they_may_do",
+            home::the_overview_asks_each_person_only_what_they_may_do,
+        ),
+        (
             "the_health_of_a_repository_counts_its_ci_runs",
             home::the_health_of_a_repository_counts_its_ci_runs,
         ),

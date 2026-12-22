@@ -11,7 +11,8 @@
 //! the oldest of those they did not read.
 //! Closed works (a pull request closed or merged, a branch deleted) are left out: nothing waits
 //! on them any more. Only a work with a pull request waits for a person: a look or an accept
-//! holds a merge, and a branch without one (a spike) has none to hold.
+//! holds a merge, and a branch without one (a spike) has none to hold. What each asks of the
+//! person, by their role, is `Home::asks` (`Review::asks` says what a head asks): the overview.
 //!
 //! A load asks GitHub only who may read and what role a person has, all at once and only where
 //! the word kept is older than `GITHUB_SECONDS`; each repository's default branch is what the
@@ -20,7 +21,7 @@
 
 use std::collections::HashMap;
 
-use fearlezz_proof::events::{Home, Listed, Standing, Watched};
+use fearlezz_proof::events::{Home, Listed, Standing, Waiting, Watched};
 use fearlezz_proof::review::Role;
 use futures_util::future::join_all;
 use serde::Deserialize;
@@ -204,16 +205,19 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
     .await?;
     let mut home = Home {
         login: person.login.clone(),
+        asks: Vec::new(),
         waits: Vec::new(),
         mine: Vec::new(),
         repositories: Vec::new(),
     };
     let mains = repository::mains(&db, &repos).await?;
-    let asks = |l: &Listed| l.pictures > 0 || l.notes > 0 || l.weakened;
+    let asks = |h: &Owned| {
+        !h.asks.is_empty() || h.listed.pictures > 0 || h.listed.notes > 0 || h.listed.weakened
+    };
     // Every repository at once: its open works, and the person's role where something waits.
     let read = join_all(repos.iter().map(async |repo| {
         let open = repository::owned(&db, repo, Works::Open).await?;
-        let role = if open.iter().any(|h| asks(&h.listed)) {
+        let role = if open.iter().any(asks) {
             access::role(env, config, person, repo)
                 .await
                 .unwrap_or(Role::Less)
@@ -235,7 +239,12 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
             failing: 0,
             active: open.first().map_or(0.0, |h| h.listed.active),
         };
-        for Owned { listed, author } in open {
+        for Owned {
+            listed,
+            author,
+            asks,
+        } in open
+        {
             if main.map(String::as_str) == Some(listed.work.branch.as_str()) {
                 watched.main = Some(listed);
                 continue;
@@ -245,6 +254,17 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
                 Standing::Failed | Standing::Cancelled | Standing::Conflict => watched.failing += 1,
                 Standing::None | Standing::Running | Standing::Passed => {}
             }
+            home.asks.extend(
+                asks.into_iter()
+                    .filter(|ask| role >= ask.kind.needs())
+                    .map(|ask| Waiting {
+                        kind: ask.kind,
+                        work: listed.work.clone(),
+                        path: listed.path.clone(),
+                        words: ask.words,
+                        since: listed.active,
+                    }),
+            );
             let theirs = author.is_some_and(|a| a.eq_ignore_ascii_case(&person.login));
             let for_them = listed.work.pull.is_some()
                 && (((listed.pictures > 0 || listed.notes > 0) && role >= Role::Write)
@@ -260,6 +280,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
             home.repositories.push(watched);
         }
     }
+    home.asks.sort_by(|a, b| a.since.total_cmp(&b.since));
     let newest = |a: &Listed, b: &Listed| b.active.total_cmp(&a.active);
     home.waits.sort_by(newest);
     home.mine.sort_by(newest);

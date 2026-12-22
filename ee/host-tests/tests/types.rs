@@ -8,7 +8,7 @@ use std::path::Path;
 
 use fearlezz_proof::events::{
     Change, Home, Latest, Listed, Listing, Live, Run, RunCheck, RunState, Share, Snapshot, Source,
-    Standing as ListedStanding, Watched, Work, WorkChange,
+    Standing as ListedStanding, Waiting, Watched, Work, WorkChange,
 };
 use fearlezz_proof::findings::{Finding, Level};
 use fearlezz_proof::floor::Weakening;
@@ -25,8 +25,8 @@ use fearlezz_proof::media::{
 };
 use fearlezz_proof::notes::{Edit as NoteEdit, Note, NoteState, Region, Side as NoteSide};
 use fearlezz_proof::review::{
-    Accept, ChangedSince, Job, LegJob, Missing as ReviewMissing, Picture as ReviewPicture, Review,
-    Role, Standing as PictureStanding, State as ReviewState, Stuck, StuckCause,
+    Accept, AskKind, ChangedSince, Job, LegJob, Missing as ReviewMissing, Picture as ReviewPicture,
+    Review, Role, Standing as PictureStanding, State as ReviewState, Stuck, StuckCause,
     Title as ReviewTitle, Verdict as PictureVerdict, Viewer,
 };
 use fearlezz_proof::{Case, Check, Item, Pull, Ran, Red, Verdict};
@@ -41,6 +41,8 @@ fn declarations() -> String {
         Live::decl(&cfg),
         Listing::decl(&cfg),
         Home::decl(&cfg),
+        Waiting::decl(&cfg),
+        AskKind::decl(&cfg),
         Watched::decl(&cfg),
         Health::decl(&cfg),
         CheckHealth::decl(&cfg),

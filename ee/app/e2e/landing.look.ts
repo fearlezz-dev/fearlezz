@@ -492,7 +492,7 @@ test("a share's bar names only Fearlezz and whether it is live, with no way to o
   await expect(band).toContainText("Fearlezz");
   await expect(band.locator(".bp-live")).toHaveText("Live");
   // No places, no Jump, no tabs along a phone's foot.
-  await expect(page.locator("a[href='/'], a[href='/board'], a[href='/repositories'], a[href='/settings']")).toHaveCount(0);
+  await expect(page.locator("a[href='/'], a[href='/repositories'], a[href='/settings']")).toHaveCount(0);
   await expect(page.locator("[data-jump]")).toHaveCount(0);
   await expect(page.locator(".bp-tabs")).toHaveCount(0);
   // Nor keys in the foot that lead to them.

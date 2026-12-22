@@ -140,6 +140,95 @@ pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work(
     assert!(!lists(&strangers, "owner/listing"), "{strangers:#}");
 }
 
+/// What pull request `pull` of `owner/review` asks of the person whose `home` this is.
+fn asked(home: &Value, pull: u64) -> Vec<&str> {
+    let path = format!("/owner/review/pull/{pull}");
+    home["asks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no asks: {home:#}"))
+        .iter()
+        .filter(|a| a["path"] == path.as_str())
+        .filter_map(|a| a["kind"].as_str())
+        .collect()
+}
+
+pub(crate) fn the_overview_asks_each_person_only_what_they_may_do() {
+    // Pictures to look at, a weaker proof, one ready to merge, one that no longer merges and one
+    // whose tests failed, which waits for a push and so for nobody here.
+    let (_, run) = review_with_pictures(770, "home/look", &json!({}));
+    let job = Job::pull("owner/review", 771, "home/accept").at(&commit("a771"), 771);
+    let weaker = job.open(&["tests"]);
+    let answer = job.close_with(
+        &weaker.id,
+        &[entry("tests", "passed")],
+        &[],
+        &[],
+        &weakened(),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    asks::passed(772, "home/merge");
+    world()
+        .github
+        .mergeable("owner/review", 773, &commit("a773"), Some(false));
+    asks::passed(773, "home/conflict");
+    let job = Job::pull("owner/review", 774, "home/failed").at(&commit("a774"), 774);
+    let failed = job.open(&["tests"]);
+    let answer = job.done(&failed.id, &[entry("tests", "failed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    for pull in [770, 771, 774] {
+        observed_pull(pull);
+    }
+
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let reader = sign_in("reader-code", "/");
+    for cookie in [&writer, &admin, &reader] {
+        let page = live("/owner/review", &[("Cookie", cookie)]);
+        assert_eq!(page.status, 200, "{}", page.text());
+    }
+    let writers = home_once(&writer, |home| {
+        asked(home, 770) == ["look"]
+            && asked(home, 772) == ["merge"]
+            && asked(home, 773) == ["conflict"]
+    });
+    assert_eq!(
+        asked(&writers, 771),
+        Vec::<&str>::new(),
+        "only an admin accepts a weaker proof: {writers:#}"
+    );
+    assert_eq!(
+        asked(&writers, 774),
+        Vec::<&str>::new(),
+        "a failed proof waits for a push: {writers:#}"
+    );
+    let since: Vec<f64> = writers["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["since"].as_f64())
+        .collect();
+    assert!(since.is_sorted(), "the longest waiting first: {writers:#}");
+    home_once(&admin, |home| {
+        asked(home, 771) == ["accept"] && asked(home, 770) == ["look"]
+    });
+    let readers = home_once(&reader, |home| lists(home, "owner/review"));
+    for pull in 770..=774 {
+        assert_eq!(
+            asked(&readers, pull),
+            Vec::<&str>::new(),
+            "a reader may do none of it: {readers:#}"
+        );
+    }
+
+    // Once every picture looks right, the look is no ask any more and the merge is.
+    for picture in review_of(770)["pictures"].as_array().unwrap() {
+        let body = json!({"check": picture["check"], "picture": picture["name"]});
+        let given = say(&run, "verdicts", Some(&writer), &[], &body);
+        assert_eq!(given.status, 201, "{}", given.text());
+    }
+    home_once(&writer, |home| asked(home, 770) == ["merge"]);
+}
+
 pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
     let first = Job::push("owner/health", "main").at(&commit("e001"), 501);
     let run = first.open(&["tests", "fmt"]);

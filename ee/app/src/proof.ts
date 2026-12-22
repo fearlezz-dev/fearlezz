@@ -43,6 +43,10 @@ export type Home = {
  */
 login: string, 
 /**
+ * What waits for this person to act, the longest waiting first.
+ */
+asks: Array<Waiting>, 
+/**
  * Open works whose pictures, notes or weakening wait for a person with their role: a
  * look and notes for one who may give verdicts, a weakening for an admin. Newest first.
  */
@@ -55,6 +59,30 @@ mine: Array<Listed>,
  * The repositories they may see, newest activity first.
  */
 repositories: Array<Watched>, };
+
+export type Waiting = { 
+/**
+ * What it asks.
+ */
+kind: AskKind, 
+/**
+ * The work that asks it.
+ */
+work: Work, 
+/**
+ * The work's page on the host.
+ */
+path: string, 
+/**
+ * What it asks, in a few plain words.
+ */
+words: string, 
+/**
+ * Since when it waits, in seconds since the epoch.
+ */
+since: number, };
+
+export type AskKind = "merge" | "look" | "accept" | "stuck" | "conflict";
 
 export type Watched = { 
 /**
@@ -498,6 +526,11 @@ weakened: Array<Weakening>,
  * The accept of exactly those weakenings, once an admin gave it.
  */
 accept?: Accept | null, 
+/**
+ * Whether its proof failed for more than what it weakens: a check failed, so its head needs
+ * a push whatever an admin says of the weakening.
+ */
+broken?: boolean, 
 /**
  * The work's open notes on pictures the head asks a person to look at, oldest first: they
  * follow the work, not the head, and one whose picture the head does not show lapses.

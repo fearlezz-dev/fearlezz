@@ -17,13 +17,15 @@ function drawn({ w, h }: Size, r: Rng): Layer[] {
   ];
 }
 
-/** A page in the menu; `current` when it is the page shown, `hovered` pins hover for a still. */
-export function MenuItem(props: { href: string; current?: boolean; hovered?: boolean; children: JSX.Element; seed?: string }) {
+/** A page in the menu; `current` when it is the page shown, `label` what it is called aloud when
+ * it shows more than its name, `hovered` pins hover for a still. */
+export function MenuItem(props: { href: string; label?: string; current?: boolean; hovered?: boolean; children: JSX.Element; seed?: string }) {
   return (
     <a
       class={["bp-menu-item", props.current ? "is-current" : "", props.hovered ? "is-hover" : ""].join(" ").trim()}
       href={props.href}
       aria-current={props.current ? "page" : undefined}
+      aria-label={props.label}
     >
       <Sketch pad={12} seed={props.seed} draw={drawn} />
       <span class="over">{props.children}</span>
