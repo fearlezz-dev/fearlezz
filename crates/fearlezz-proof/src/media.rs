@@ -107,13 +107,25 @@ pub struct Comparison {
     /// size, and from a CLI that did not write it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
-    /// A changed still's whole change as one word: a hash of the exact pixels, before and after,
-    /// of every box in which any pixel is not equal (also what `pairs` does not count, such as
-    /// smoothing), and how those boxes lie to each other, wherever the whole is on the page.
-    /// Stills with the same one show the same change ([`same_change`]). None for a film, a still
-    /// of another size or whose marks changed, and from a CLI that did not write it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub change: Option<String>,
+    /// Everything that changed on a changed still, one spot after another: every pixel that is
+    /// not equal is in one of them, also what `pairs` does not count, such as smoothing. Which
+    /// stills one look answers for is read from them ([`same_change`]). Empty for a film, a
+    /// still of another size or whose marks changed, and from a CLI that did not write it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<Spot>,
+}
+
+/// One thing that changed on a still.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Spot {
+    /// What changed, as one word: a hash of the exact pixels of its boxes before and after, and
+    /// of how the boxes lie to each other. The same word is the same change, wherever it is on
+    /// the page.
+    pub change: String,
+    /// Where it is: one box, or several for what only came or went, since a thing that moved
+    /// went in one place and came in another.
+    pub boxes: Vec<Box4>,
 }
 
 /// One box of a still's change and its key.
@@ -171,35 +183,41 @@ impl<'de> Deserialize<'de> for Key {
     }
 }
 
-/// Which pictures show the same change, so a person judges it once: changed stills whose
-/// changed boxes hold exactly the same pixels before and after and lie the same to each other
-/// ([`Comparison::change`]); only where the whole is on the page does not count. A still with
-/// anything more, less or else stays apart, since a wrong merge would hide a change where a
-/// missed one only costs time; one that does not say its change (a film, a still of another
-/// size, one that is not changed or whose marks changed, or one from an older CLI) joins
-/// nothing.
-/// Each group has two members or more, as indexes into `comparisons` in order, groups in the
-/// order of their first member.
+/// Which changed stills one look answers for, so a person judges them once: each group is the
+/// still to look at and then the others, on which nothing changed that did not change the same
+/// on that one ([`Comparison::shows`]). So a yes on the first hides nothing on the others.
+///
+/// The stills on which most changed come first, so the fewest are looked at. A still that does
+/// not say its spots (a film, a still of another size, one that is not changed or whose marks
+/// changed, or one from an older CLI) joins nothing.
+/// Each group has two members or more, as indexes into `comparisons`, in the order of the still
+/// to look at.
 #[must_use]
 pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
-    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
-    for (i, c) in comparisons.iter().enumerate() {
-        let Some(change) = c
-            .filter(|c| c.still && c.verdict == Verdict::Changed)
-            .and_then(|c| c.change.as_deref())
-        else {
-            continue;
-        };
-        match groups.iter_mut().find(|(known, _)| *known == change) {
-            Some((_, members)) => members.push(i),
-            None => groups.push((change, vec![i])),
+    let mut left: Vec<(usize, &Comparison)> = comparisons
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| Some((i, c.filter(|c| c.says_its_spots())?)))
+        .collect();
+    // Stable, so of two on which as much changed the first is looked at.
+    left.sort_by_key(|(_, c)| std::cmp::Reverse(c.spots.len()));
+    let mut groups = Vec::new();
+    while !left.is_empty() {
+        let (first, shown) = left.remove(0);
+        let (mut others, rest): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|(_, c)| shown.shows(c));
+        left = rest;
+        others.sort_by_key(|(i, _)| *i);
+        if !others.is_empty() {
+            groups.push(
+                std::iter::once(first)
+                    .chain(others.into_iter().map(|(i, _)| i))
+                    .collect::<Vec<_>>(),
+            );
         }
     }
+    groups.sort();
     groups
-        .into_iter()
-        .map(|(_, members)| members)
-        .filter(|members| members.len() > 1)
-        .collect()
 }
 
 /// How late a film with the same pictures may come, in seconds, before a person looks at it:
@@ -208,6 +226,25 @@ pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
 pub const TIMING_BUDGET: f64 = 1.0;
 
 impl Comparison {
+    /// Whether it is a changed still that says everything that changed on it.
+    fn says_its_spots(&self) -> bool {
+        self.still && self.verdict == Verdict::Changed && !self.spots.is_empty()
+    }
+
+    /// Whether all that changed on `other` changed the same on this still, as often or more, so
+    /// who looked at this one has seen it. Never when either does not say its spots.
+    #[must_use]
+    pub fn shows(&self, other: &Comparison) -> bool {
+        let times =
+            |c: &Comparison, change: &str| c.spots.iter().filter(|s| s.change == change).count();
+        self.says_its_spots()
+            && other.says_its_spots()
+            && other
+                .spots
+                .iter()
+                .all(|s| times(self, &s.change) >= times(other, &s.change))
+    }
+
     /// Whether its timing differs by no more than [`TIMING_BUDGET`]: in each held state, in
     /// how long it runs past its last anchor, and in how long it runs in all, since each
     /// section between marks may come a little late and add up. Unknown, so never within it,

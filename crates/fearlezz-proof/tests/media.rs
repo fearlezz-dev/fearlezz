@@ -3,14 +3,15 @@
 // Clippy applies its test allowances (unwrap, expect, panic) only to cfg(test) code.
 #![cfg(test)]
 
-use fearlezz_proof::media::{Comparison, Key, Part, Verdict, same_change};
+use fearlezz_proof::media::{Comparison, Key, Part, Spot, Verdict, same_change};
 
 fn key(hex: &str) -> Key {
     hex.parse().unwrap()
 }
 
-/// A changed still of 1280 by 800 whose whole change is `change`, with one part keyed `c0000c`.
-fn still(change: Option<&str>) -> Comparison {
+/// A changed still of 1280 by 800 on which each of `changes` changed, with one part keyed
+/// `c0000c`.
+fn still(changes: &[&str]) -> Comparison {
     Comparison {
         verdict: Verdict::Changed,
         still: true,
@@ -32,7 +33,13 @@ fn still(change: Option<&str>) -> Comparison {
             area: [0, 0, 50, 20],
             key: key("c0000c"),
         }],
-        change: change.map(str::to_owned),
+        spots: changes
+            .iter()
+            .map(|c| Spot {
+                change: (*c).to_owned(),
+                boxes: vec![[0, 0, 50, 20]],
+            })
+            .collect(),
     }
 }
 
@@ -40,30 +47,69 @@ fn grouped(all: &[Comparison]) -> Vec<Vec<usize>> {
     same_change(&all.iter().map(Some).collect::<Vec<_>>())
 }
 
-/// Stills are one group by their whole change alone: the tint and the keys, the same for all of
-/// these, are only the most common colours, which other words in the same colours share.
+/// Stills are one group by their spots alone: the tint and the keys, the same for all of these,
+/// are only the most common colours, which other words in the same colours share.
 #[test]
 fn stills_with_exactly_the_same_change_are_one_group() {
-    let all = [
-        still(Some("aa")),
-        still(Some("bb")),
-        still(Some("aa")),
-        still(Some("cc")),
-        still(Some("bb")),
-    ];
+    let all = ["aa", "bb", "aa", "cc", "bb"].map(|c| still(&[c]));
     assert_eq!(grouped(&all), [vec![0, 2], vec![1, 4]]);
 }
 
-/// A comparison that does not say its whole change (a film, a still of another size, one from
-/// an older CLI, or none at all) never joins a group.
+/// The still on which most changed is looked at, and answers for those on which only some of it
+/// did; what changed on no still looked at before is looked at on its own.
+#[test]
+fn a_still_answers_for_those_on_which_only_some_of_it_changed() {
+    let all = [
+        still(&["aa"]),
+        still(&["bb"]),
+        still(&["aa", "bb"]),
+        still(&["aa", "cc"]),
+        still(&["dd", "aa"]),
+    ];
+    assert_eq!(grouped(&all), [vec![2, 0, 1]]);
+}
+
+/// Two stills that together show all that changed on a third do not answer for it: who said yes
+/// to one of them has not seen the rest.
+#[test]
+fn stills_answer_for_no_other_together() {
+    let all = [
+        still(&["aa", "bb"]),
+        still(&["cc", "dd"]),
+        still(&["aa", "cc"]),
+    ];
+    assert_eq!(grouped(&all), Vec::<Vec<usize>>::new());
+}
+
+/// The same change once more is more: who saw it once has not seen it twice.
+#[test]
+fn a_change_seen_once_is_not_seen_twice() {
+    let (once, twice) = (still(&["aa", "bb"]), still(&["aa", "aa"]));
+    assert!(!once.shows(&twice));
+    assert!(twice.shows(&still(&["aa"])));
+    assert_eq!(grouped(&[once, twice]), Vec::<Vec<usize>>::new());
+}
+
+/// A comparison that does not say its spots (a film, a still of another size, one from an older
+/// CLI, or none at all) never joins a group.
 #[test]
 fn a_still_that_does_not_say_its_change_never_joins() {
-    let mut film = still(Some("aa"));
+    let mut film = still(&["aa"]);
     film.still = false;
-    let mut same = still(Some("aa"));
+    let mut same = still(&["aa"]);
     same.verdict = Verdict::Same;
-    let older = still(None);
-    let all = [film.clone(), film, same.clone(), same, older.clone(), older];
+    let older = still(&[]);
+    let seen = still(&["aa"]);
+    assert!(!seen.shows(&older) && !older.shows(&seen) && !film.shows(&seen));
+    let all = [
+        seen,
+        film.clone(),
+        film,
+        same.clone(),
+        same,
+        older.clone(),
+        older,
+    ];
     assert_eq!(grouped(&all), Vec::<Vec<usize>>::new());
     assert_eq!(same_change(&[None, None]), Vec::<Vec<usize>>::new());
 }
@@ -88,14 +134,17 @@ fn a_comparison_without_keys_reads_and_writes_without_them() {
         "total_before":0.04,"total_after":0.04,"max_shift":0.0,"max_shift_at":null,
         "states_before":1,"states_after":1,"moments":[],"pairs":[]}"#;
     let c: Comparison = serde_json::from_str(old).unwrap();
-    assert!(c.tint.is_none() && c.parts.is_empty() && c.change.is_none());
+    assert!(c.tint.is_none() && c.parts.is_empty() && c.spots.is_empty());
     let text = serde_json::to_string(&c).unwrap();
-    for field in ["tint", "parts", "\"change\""] {
+    for field in ["tint", "parts", "spots"] {
         assert!(!text.contains(field), "{text}");
     }
-    let keyed = serde_json::to_value(still(Some("aa"))).unwrap();
+    let keyed = serde_json::to_value(still(&["aa"])).unwrap();
     assert_eq!(keyed["tint"], "fffeef");
-    assert_eq!(keyed["change"], "aa");
+    assert_eq!(
+        keyed["spots"],
+        serde_json::json!([{"change": "aa", "boxes": [[0, 0, 50, 20]]}])
+    );
     assert_eq!(
         keyed["parts"],
         serde_json::json!([{"box": [0, 0, 50, 20], "key": "c0000c"}])

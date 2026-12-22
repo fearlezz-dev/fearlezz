@@ -29,7 +29,7 @@ pub(crate) fn saved(dir: &Path) -> Option<Look> {
 }
 
 /// What a person reviews of `look`: each picture or text that is not the same as on the base,
-/// with the summary of its comparison, the stills that show the same change, and the before
+/// with the summary of its comparison, the stills one look at it answers for, and the before
 /// and after files to open, one per line, and for a text the start of its diff.
 pub(crate) fn lines(look: &Look) -> Vec<String> {
     let mut lines = Vec::new();
@@ -40,16 +40,19 @@ pub(crate) fn lines(look: &Look) -> Vec<String> {
             continue;
         }
         let flaky = if item.flaky { " (flaky)" } else { "" };
+        let name = |&o: &usize| look.items.get(o).map(|i| i.name.as_str());
         let same = groups
             .iter()
             .find(|g| g.contains(&at))
-            .map(|g| {
-                let others: Vec<&str> = g
-                    .iter()
-                    .filter(|&&o| o != at)
-                    .filter_map(|&o| look.items.get(o).map(|i| i.name.as_str()))
-                    .collect();
-                format!("; the same change as {}", names(&others))
+            .and_then(|g| g.split_first())
+            .map(|(first, others)| {
+                if *first == at {
+                    let others: Vec<&str> = others.iter().filter_map(name).collect();
+                    format!("; also shows all that changed on {}", names(&others))
+                } else {
+                    let first = name(first).unwrap_or_default();
+                    format!("; all that changed on it shows on {first}")
+                }
             })
             .unwrap_or_default();
         lines.push(format!("  {}{flaky}: {}{same}", item.name, item.summary));

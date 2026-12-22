@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { changeOf, changesOf, restOf, spotOf } from "./changes";
-import { picturesOf } from "./pictures";
+import { alikeOf, answeredBy, changesOf, restOf, spotOf } from "./changes";
+import { type Shown, picturesOf } from "./pictures";
 import type { Comparison, Look, Picture, PictureChange, Run } from "./proof";
 
-/** A still's comparison with a tint and parts keyed `keys`, each a box at `x`; its whole change
+/** A still's comparison with a tint and parts keyed `keys`, each a box at `x`; what changed on it
  * is what those keys say, unless a test says it is another. */
 const keyed = (tint: string | null, keys: [string, number][]): Comparison => ({
   verdict: "changed",
@@ -20,7 +20,7 @@ const keyed = (tint: string | null, keys: [string, number][]): Comparison => ({
   pairs: [],
   ...(tint ? { tint } : {}),
   parts: keys.map(([key, x]) => ({ key, box: [x, 100, x + 40, 120] })),
-  ...(keys.length ? { change: [tint, ...keys.map(([key]) => key)].join(" ") } : {}),
+  spots: [...(tint ? [tint] : []), ...keys.map(([key]) => key)].map((change) => ({ change, boxes: [[0, 0, 1, 1]] })),
 });
 const picture = (name: string, change: PictureChange, comparison: Comparison | null = null, extra: Partial<Picture> = {}): Picture => ({
   name,
@@ -68,7 +68,7 @@ describe("changesOf", () => {
     ]);
   });
 
-  test("a picture with a change more or less stays apart, and a change of one is none", () => {
+  test("the picture on which most changed is first, and holds those with some of it", () => {
     const more = run([
       look("screens", [
         picture("a.png", "changed", accent(1)),
@@ -76,14 +76,34 @@ describe("changesOf", () => {
         picture("c.png", "changed", keyed(null, [["c0000c", 1]])),
       ]),
     ]);
-    expect(changesOf(more, picturesOf(more), new Set())).toEqual([]);
+    const [change, ...others] = changesOf(more, picturesOf(more), new Set());
+    expect(names(change!.members)).toEqual(["b.png", "a.png", "c.png"]);
+    expect(others).toEqual([]);
+    // A yes on it answers for all; one on a picture with less never for one with more.
+    const [b, a, c] = change!.members as [Shown, Shown, Shown];
+    expect(names(answeredBy(b, change!.members))).toEqual(["b.png", "a.png", "c.png"]);
+    expect(names(answeredBy(a, change!.members))).toEqual(["a.png", "c.png"]);
+    expect(names(answeredBy(c, change!.members))).toEqual(["c.png"]);
+    // A note is about what is seen, so it is only on those with exactly the same.
+    expect(names(alikeOf(b, change!.members))).toEqual(["b.png"]);
+  });
+
+  test("pictures that only together show a third do not hold it, nor one its change twice", () => {
+    const words = (...all: string[]): Comparison => ({ ...accent(1), spots: all.map((change) => ({ change, boxes: [] })) });
+    const of = (...all: Comparison[]) => {
+      const r = run([look("s", all.map((c, i) => picture(`${i}.png`, "changed", c)))]);
+      return changesOf(r, picturesOf(r), new Set()).map((c) => names(c.members));
+    };
+    expect(of(words("aa", "bb"), words("cc", "dd"), words("aa", "cc"))).toEqual([]);
+    expect(of(words("aa", "bb"), words("aa", "aa"))).toEqual([]);
+    expect(of(words("aa"), words("aa", "aa"))).toEqual([["1.png", "0.png"]]);
   });
 
   // The keys are only the most common colours: other words in the same colours have the same.
   test("the same colours showing something else stay apart", () => {
     const showing = (change?: string): Comparison => {
-      const { change: _, ...rest } = accent(1);
-      return change ? { ...rest, change } : rest;
+      const { spots: _, ...rest } = accent(1);
+      return change ? { ...rest, spots: [{ change, boxes: [] }] } : rest;
     };
     const all = run([look("s", ["aa", "bb", "aa", undefined, undefined].map((change, i) => picture(`${i}.png`, "changed", showing(change))))]);
     expect(changesOf(all, picturesOf(all), new Set()).map((c) => names(c.members))).toEqual([["0.png", "2.png"]]);
@@ -95,10 +115,15 @@ describe("changesOf", () => {
   });
 
   test("a flaky still, a film and a still that does not say its change join none", () => {
-    const flaky = picturesOf(run([look("s", [picture("f.png", "changed", accent(1), { flaky: true })])]))[0]!;
-    const film = picturesOf(run([look("s", [picture("f.webm", "changed", { ...accent(1), still: false }, { kind: "film" })])]))[0]!;
-    const plain = picturesOf(run([look("s", [picture("p.png", "changed", keyed(null, []))])]))[0]!;
-    expect([changeOf(flaky), changeOf(film), changeOf(plain)]).toEqual([undefined, undefined, undefined]);
+    const all = run([
+      look("s", [
+        picture("a.png", "changed", accent(1)),
+        picture("f.png", "changed", accent(1), { flaky: true }),
+        picture("f.webm", "changed", { ...accent(1), still: false }, { kind: "film" }),
+        picture("p.png", "changed", keyed(null, [])),
+      ]),
+    ]);
+    expect(changesOf(all, picturesOf(all), new Set())).toEqual([]);
   });
 
   test("a picture split off leaves its change, which ends when one is left", () => {

@@ -1,52 +1,75 @@
-// Review in two passes. First the changes: pictures of one check that show exactly the same
-// change, judged and noted as one, the biggest first. Then the rest, alone, in the order the
-// tool took them (screen, state, then its variants). A person may split a picture off a change
-// when it does not belong, and it joins the rest.
+// Review in two passes. First the changes: pictures of one check that one look answers for,
+// since all that changed on the others changed the same on the first, judged as one, the biggest
+// first. Then the rest, alone, in the order the tool took them (screen, state, then its
+// variants). A person may split a picture off a change when it does not belong, and it joins
+// the rest.
 
 import { type Shown, isFilm, screensOf } from "./pictures";
 import type { Box } from "./pictures";
 import type { Run } from "./proof";
 import { toLookAt } from "./review";
 
-/** One change many pictures show: what a person judges and notes once. */
+/** Pictures a person judges at once. */
 export type Change = {
-  /** The check and the change's word: the same change across runs. */
+  /** The check and all that changed on the first picture: the same change across runs. */
   key: string;
   check: string;
-  /** Its pictures, in the order the tool took them. */
+  /** The picture to look at first, on which most changed, then those on which only some of that
+   * changed, in the order the tool took them. */
   members: Shown[];
 };
 
 /** The two passes: the changes, then the rest. */
 export type Pass = "changes" | "rest";
 
-/** A changed still's whole change as one word, as the proof model's `same_change` compares it:
- * the hash of every changed spot's exact pixels and how the spots lie to each other. None for a
- * picture that joins no change: a film, a still that is not changed or whose marks changed, a
- * flaky one, and one from a CLI that did not say it, whose colour keys alone could hide a
- * change. */
-export function changeOf(p: Shown): string | undefined {
+/** All that changed on a changed still, as the proof model's `same_change` reads it: a word for
+ * each spot, the same word for exactly the same change. None for a picture that joins no
+ * change: a film, a still that is not changed or whose marks changed, a flaky one, and one from
+ * a CLI that did not say it, whose colour keys alone could hide a change. */
+function wordsOf(p: Shown): string[] {
   const c = p.picture.comparison;
-  if (!c || !c.still || c.verdict !== "changed" || isFilm(p.picture) || !toLookAt(p)) return undefined;
-  return c.change ?? undefined;
+  if (!c || !c.still || c.verdict !== "changed" || isFilm(p.picture) || !toLookAt(p)) return [];
+  return (c.spots ?? []).map((s) => s.change);
 }
 
-/** The changes among `pictures`, `apart` (keys of pictures split off) left out: pictures of one
- * check whose change is exactly the same, two or more, the biggest first and otherwise in the
- * order the tool took their first picture. A missed change only costs time; a wrong one would
- * hide a picture, so nothing looser joins. */
+/** Whether who looked at `seen` has seen all that changed on `other`, as often as it is there
+ * (the proof model's `Comparison::shows`). */
+export function shows(seen: Shown, other: Shown): boolean {
+  const [has, needs] = [wordsOf(seen), wordsOf(other)];
+  const times = (words: string[], word: string) => words.filter((w) => w === word).length;
+  return seen.check === other.check && has.length > 0 && needs.length > 0 && needs.every((w) => times(has, w) >= times(needs, w));
+}
+
+/** Of a change's `members`, those a yes on `seen` answers for: itself first, then each on which
+ * nothing changed that `seen` does not show. On the first picture of a change, all of them. */
+export function answeredBy(seen: Shown, members: Shown[]): Shown[] {
+  return [seen, ...members.filter((m) => m.key !== seen.key && shows(seen, m))];
+}
+
+/** Of a change's `members`, those on which exactly the same changed as on `seen`, itself first:
+ * a note about it is about each of them. */
+export function alikeOf(seen: Shown, members: Shown[]): Shown[] {
+  return answeredBy(seen, members).filter((m) => m.key === seen.key || shows(m, seen));
+}
+
+/** The changes among `pictures`, `apart` (keys of pictures split off) left out, two pictures or
+ * more, the biggest first and otherwise in the order the tool took their first picture. A missed
+ * change only costs time; a wrong one would hide a picture, so nothing looser joins. */
 export function changesOf(run: Run, pictures: Shown[], apart: ReadonlySet<string>): Change[] {
-  const byKey = new Map<string, Change>();
-  for (const p of tookOrder(run, pictures)) {
-    const change = apart.has(p.key) ? undefined : changeOf(p);
-    if (!change) continue;
-    const key = `${p.check}\0${change}`;
-    const known = byKey.get(key);
-    if (known) known.members.push(p);
-    else byKey.set(key, { key, check: p.check, members: [p] });
+  const took = tookOrder(run, pictures).filter((p) => !apart.has(p.key) && wordsOf(p).length);
+  const at = new Map(took.map((p, i) => [p.key, i]));
+  // Sort is stable, so of two on which as much changed the first is looked at.
+  let left = [...took].sort((a, b) => wordsOf(b).length - wordsOf(a).length);
+  const changes: Change[] = [];
+  for (let first = left[0]; first; first = left[0]) {
+    const seen = first;
+    const others = left.filter((p) => p !== seen && shows(seen, p));
+    const held = new Set([seen, ...others]);
+    left = left.filter((p) => !held.has(p));
+    others.sort((a, b) => at.get(a.key)! - at.get(b.key)!);
+    if (others.length) changes.push({ key: `${seen.check}\0${wordsOf(seen).sort().join(" ")}`, check: seen.check, members: [seen, ...others] });
   }
-  // Sort is stable, so changes of one size keep the tool's order.
-  return [...byKey.values()].filter((c) => c.members.length > 1).sort((a, b) => b.members.length - a.members.length);
+  return changes.sort((a, b) => b.members.length - a.members.length || at.get(a.members[0]!.key)! - at.get(b.members[0]!.key)!);
 }
 
 /** The pictures no change holds, in the tool's order: screen by screen as it took them, a

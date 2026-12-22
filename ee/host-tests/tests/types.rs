@@ -21,7 +21,7 @@ use fearlezz_proof::look::{
 };
 use fearlezz_proof::media::{
     Comparison, Footage, Key as ChangeKey, Mark, Marks, Moment, Pair, Part as ChangePart, Section,
-    Span, Timing, Verdict as Likeness,
+    Span, Spot, Timing, Verdict as Likeness,
 };
 use fearlezz_proof::notes::{Edit as NoteEdit, Note, NoteState, Region, Side as NoteSide};
 use fearlezz_proof::review::{
@@ -101,6 +101,7 @@ fn declarations() -> String {
         Moment::decl(&cfg),
         Pair::decl(&cfg),
         ChangePart::decl(&cfg),
+        Spot::decl(&cfg),
         ChangeKey::decl(&cfg),
         Section::decl(&cfg),
         Footage::decl(&cfg),

@@ -1234,13 +1234,12 @@ tint?: Key | null,
  */
 parts?: Array<ChangePart>, 
 /**
- * A changed still's whole change as one word: a hash of the exact pixels, before and after,
- * of every box in which any pixel is not equal (also what `pairs` does not count, such as
- * smoothing), and how those boxes lie to each other, wherever the whole is on the page.
- * Stills with the same one show the same change ([`same_change`]). None for a film, a still
- * of another size or whose marks changed, and from a CLI that did not write it.
+ * Everything that changed on a changed still, one spot after another: every pixel that is
+ * not equal is in one of them, also what `pairs` does not count, such as smoothing. Which
+ * stills one look answers for is read from them ([`same_change`]). Empty for a film, a
+ * still of another size or whose marks changed, and from a CLI that did not write it.
  */
-change?: string | null, };
+spots?: Array<Spot>, };
 
 export type Likeness = "same" | "timing" | "changed";
 
@@ -1349,6 +1348,19 @@ box: [number, number, number, number],
  * What it changes.
  */
 key: Key, };
+
+export type Spot = { 
+/**
+ * What changed, as one word: a hash of the exact pixels of its boxes before and after, and
+ * of how the boxes lie to each other. The same word is the same change, wherever it is on
+ * the page.
+ */
+change: string, 
+/**
+ * Where it is: one box, or several for what only came or went, since a thing that moved
+ * went in one place and came in another.
+ */
+boxes: Array<[number, number, number, number]>, };
 
 export type Key = string;
 

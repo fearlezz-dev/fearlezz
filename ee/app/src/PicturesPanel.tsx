@@ -18,7 +18,7 @@ import { type Menu, Reach } from "./Reach";
 import { Thumb } from "./Thumb";
 import { fileUrl, grantOf, granted } from "./grant";
 import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
-import { type Change, type Pass, changesOf, restOf, spotOf } from "./changes";
+import { type Change, type Pass, alikeOf, answeredBy, changesOf, restOf, spotOf } from "./changes";
 import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
 import type { Note, Run, Snapshot } from "./proof";
 import {
@@ -211,6 +211,13 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   });
   const currentKey = createMemo(() => current()?.key);
   const change = createMemo(() => (pass() === "changes" ? changeOf(currentKey()) : undefined));
+  // The pictures of the change a yes on the one shown answers for: less than all of them where
+  // more changed on another than on this one.
+  const answered = createMemo(() => {
+    const p = current();
+    const c = change();
+    return p && c ? answeredBy(p, c.members) : undefined;
+  });
   // A phone: the index is a sheet pulled up from the bottom, one plate shows revision B or,
   // flipped by a tap, A, and a hold shows the redline until the pointer lifts.
   const phone = narrow();
@@ -457,12 +464,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return g && p && !right(p) && g.list.some(right) ? g : undefined;
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
-   * the one on the picture shown (on its whole change once all of it looks right), else the last. */
+   * the one on the picture shown (on all of its change it answers for, once those look right), else the last. */
   const toUndo = (): { list: Shown[]; last: boolean } => {
     const p = current();
     const g = gave();
     if (!p) return { list: [], last: false };
-    const members = change()?.members ?? [p];
+    const members = answered() ?? [p];
     const here = members.every(right) ? members : [p].filter(right);
     const last = g?.list.filter(right) ?? [];
     return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
@@ -665,7 +672,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const stamp = createMemo(() => {
     const p = current();
     if (!p) return undefined;
-    const list = change()?.members ?? [p];
+    const list = answered() ?? [p];
     if (!list.every((q) => standingOf(props.state, props.run, q) === "looks_right")) return undefined;
     return { n: list.length, by: verdictOf(props.state, props.run, p)?.by };
   });
@@ -812,7 +819,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                       <span class="rv-item-words">
                         <b>{[...new Set(c.members.map((m) => m.parts.screen || m.check))].join(", ")}</b>
                         <span class="rv-item-detail">
-                          one change, {c.members.length} {c.members.length === 1 ? "sheet" : "sheets"}
+                          one look, {c.members.length} {c.members.length === 1 ? "sheet" : "sheets"}
                         </span>
                         <span class="rv-cells" aria-hidden="true">
                           <For each={c.members}>{(m) => <i class={`rv-cell ${cellOf(props.state, props.run, m)}`} />}</For>
@@ -929,7 +936,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                   const look = dots().find((d) => d.look);
                   return look && look.key !== dotKey() ? () => pickDot(look.key) : undefined;
                 })()}
-                change={change()?.members}
+                change={answered()}
                 onSplit={change() ? split : undefined}
                 variants={screenOf()?.variants ?? []}
                 viewports={screenOf()?.viewports ?? []}
@@ -1010,7 +1017,7 @@ const KEYS: [string[], string][] = [
   [["J", "K"], "Next and previous change, or picture in the rest"],
   [["H", "L"], "Previous and next picture of the change"],
   [["X"], "Split the picture off its change: it waits in the rest"],
-  [["Y"], "Looks right: on every picture of the change, or as far as the last reach"],
+  [["Y"], "Looks right: on each picture of the change this one answers for, or as far as the last reach"],
   [["⇧", "Y"], "How far looks right reaches: 1 to 4 pick a shape, arrows or H J K L and Space a tile, Y says it"],
   [["U"], "Take back looks right, here or the last one you gave"],
   [["N"], "Note the whole picture, on the whole change in the first pass; drag on it to mark a region"],
@@ -1308,8 +1315,8 @@ function ReviewBar(props: {
   const both = () => !props.onlyNow && props.shown.picture.before != null && props.shown.picture.after != null;
   // Who says it: the page shows what they say at once, and the host settles it behind.
   const by = () => signedIn(props.viewer)?.login ?? "";
-  // What a plain looks right says looks right: every picture of the change shown, or as far as
-  // the last reach went (this picture and a film's still at first), but what looks right already.
+  // What a plain looks right says looks right: every picture of the change it answers for, or as
+  // far as the last reach went (this picture and a film's still at first), but what looks right already.
   const reach = () => {
     const list = props.change ? [props.shown, ...props.change.filter((q) => q.key !== props.shown.key)] : covered(props.shown, props.variants, lastReach());
     return list.filter((q, k) => k === 0 || standingOf(props.state, props.run, q) !== "looks_right");
@@ -1369,8 +1376,8 @@ function ReviewBar(props: {
         ...(props.time != null ? { time: hundredths(props.time) } : {}),
         words: text,
         ...(link ? { link } : {}),
-        // On a change, the one note is on each of its pictures.
-        ...(props.change ? { also: props.change.filter((q) => q.key !== props.shown.key).map((q) => q.picture.name) } : {}),
+        // On a change, the one note is on each picture on which exactly the same changed.
+        ...(props.change ? { also: alikeOf(props.shown, props.change).filter((q) => q.key !== props.shown.key).map((q) => q.picture.name) } : {}),
       },
       by(),
     );

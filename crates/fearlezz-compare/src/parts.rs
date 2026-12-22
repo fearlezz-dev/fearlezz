@@ -1,10 +1,12 @@
-//! What a changed still's change is made of, and which stills show the same one.
+//! What a changed still's change is made of, and what tells it from another.
 //!
-//! Whether two show the same change is said by [`change`] alone: a hash of the exact pixels of
-//! every box in which any pixel is not equal, before and after, and how the boxes lie to each
-//! other. Nothing looser is safe: keyed by its most common colours,
-//! 86 per cent of the changed spots of real stills stayed the same with one letter replaced, and
-//! allowing pixels to lie one apart still missed a letter in small text.
+//! Whether two show the same is said by their [`spots`] alone: a hash of the exact pixels of
+//! every box in which any pixel is not equal, before and after. Nothing looser is safe: keyed by
+//! its most common colours, 86 per cent of the changed spots of real stills stayed the same with
+//! one letter replaced, and allowing pixels to lie one apart still missed a letter in small text.
+//! Nor is a rule for recolours (each colour became one other, no edge lost) worth it: where it
+//! hides nothing it saved about a fifth of the looks at 78 stills under a new theme, since each
+//! had some twenty spots only it has.
 //!
 //! The parts say where the change is and roughly what: the slow change under its background (a
 //! theme's tint) split off and keyed on its own, and the rest boxed again and each box keyed by
@@ -24,13 +26,13 @@
               averages of samples stay within a sample's range"
 )]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sha2::{Digest as _, Sha256};
 
 use crate::diff::{PIX_THRESH, delta_boxes, unequal};
 use crate::{Box4, Image};
-use fearlezz_proof::media::{Key, Part};
+use fearlezz_proof::media::{Key, Part, Spot};
 
 /// The side of the square of pixels averaged into one sample of the background.
 const CELL: usize = 4;
@@ -44,14 +46,66 @@ const TINT_LEVELS: i16 = 6;
 /// A tint covers more than this share of the still, in tenths.
 const TINT_SHARE: usize = 3;
 
-/// The whole change of a still `before` to `after`, both of one size, as one word: a hash of
-/// the exact pixels of each box around pixels that are not equal, also those the comparison does
-/// not count (faint ones, smoothing), and of where each is from the first. Where the whole is on
-/// the page does not count.
-pub(crate) fn change(before: &Image, after: &Image) -> String {
-    let boxes = unequal(before, after);
+/// Everything that changed on a still `before` to `after`, both of one size: a spot for each box
+/// around pixels that are not equal, also those the comparison does not count (faint ones,
+/// smoothing), said by its exact pixels, wherever it is on the page.
+///
+/// A box in which something only came or went, with nothing but the ground around it on the other
+/// side, may be one end of a move, which its own pixels do not show: those are one spot together,
+/// said by how they lie to each other too.
+pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
+    let (ends, own): (Vec<Box4>, Vec<Box4>) = unequal(before, after)
+        .into_iter()
+        .partition(|b| came_or_went(before, after, *b));
+    let spot = |boxes: Vec<Box4>| Spot {
+        change: said(before, after, &boxes),
+        boxes,
+    };
+    let ends = (!ends.is_empty()).then(|| spot(ends));
+    ends.into_iter()
+        .chain(own.into_iter().map(|b| spot(vec![b])))
+        .collect()
+}
+
+/// The indexes of the first sample of each pixel in the box `b` of a still `w` wide.
+fn pixels(w: usize, b: Box4) -> impl Iterator<Item = usize> {
+    let [x0, y0, x1, y1] = b.map(|side| side as usize);
+    (y0..y1).flat_map(move |y| (x0..x1).map(move |x| (y * w + x) * 3))
+}
+
+/// Whether the pixels that are not equal in the box `b` are only ground on one side: every
+/// colour of them is also right around the box, or the box fills the still.
+fn came_or_went(before: &Image, after: &Image, b: Box4) -> bool {
+    let (w, h) = (before.w as u32, before.h as u32);
+    let [x0, y0, x1, y1] = b;
+    let (left, top) = (x0.saturating_sub(1), y0.saturating_sub(1));
+    let (right, bottom) = ((x1 + 1).min(w), (y1 + 1).min(h));
+    // The four sides just outside it, those past the still's edge empty.
+    let around = [
+        [left, top, right, y0],
+        [left, y1, right, bottom],
+        [left, y0, x0, y1],
+        [x1, y0, right, y1],
+    ];
+    let ground = |img: &Image| {
+        let outside: HashSet<&[u8]> = around
+            .iter()
+            .flat_map(|side| pixels(before.w, *side))
+            .map(|i| &img.px[i..i + 3])
+            .collect();
+        outside.is_empty()
+            || pixels(before.w, b)
+                .filter(|&i| before.px[i..i + 3] != after.px[i..i + 3])
+                .all(|i| outside.contains(&img.px[i..i + 3]))
+    };
+    ground(before) || ground(after)
+}
+
+/// The hash of the exact pixels of `boxes`, before and after, and of how far each is from the
+/// first, as hex.
+fn said(before: &Image, after: &Image, boxes: &[Box4]) -> String {
     let mut hash = Sha256::new();
-    for b in &boxes {
+    for b in boxes {
         let [x, y, ..] = boxes[0];
         for (side, from) in b.iter().zip([x, y, x, y]) {
             hash.update((i64::from(*side) - i64::from(from)).to_le_bytes());
@@ -210,8 +264,7 @@ fn tint(before: &Background, after: &Background) -> Option<Key> {
 fn key(before: &Image, after: &Image, tint: Option<Key>, area: Box4) -> Option<Key> {
     let w = before.w;
     let pairs = |far: i16| {
-        (area[1] as usize..area[3] as usize)
-            .flat_map(|y| (area[0] as usize..area[2] as usize).map(move |x| (y * w + x) * 3))
+        pixels(w, area)
             .filter_map(|i| {
                 let (b, a) = (&before.px[i..i + 3], &after.px[i..i + 3]);
                 let most = (0..3).map(|c| i16::from(b[c].abs_diff(a[c]))).max()?;
