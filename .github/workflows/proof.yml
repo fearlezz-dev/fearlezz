@@ -27,7 +27,7 @@ concurrency:
 
 # Fearlezz proves itself through its own action, built from this commit, so the action and
 # `fearlezz run --ci` on GitHub Actions run on every pull request: the plan prints the legs of
-# fearlezz.toml (Linux, and macOS for the code only macOS builds), each leg runs its checks,
+# fearlezz.toml (three for Linux, and macOS for the code only macOS builds), each leg runs its checks,
 # and the gate combines their proofs into the one required check.
 jobs:
   plan:

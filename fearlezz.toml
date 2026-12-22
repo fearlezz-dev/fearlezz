@@ -80,6 +80,14 @@ films = "films/**/*.webm"
 # the CLI's fixtures with it.
 inputs = ["ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "crates/fearlezz/tests/fixtures/compare/**", "devenv.nix", "devenv.lock"]
 
+# .gitleaks.toml leaves these folders out of the secret scan because git ignores them, so no
+# change may put a file there (`git add -f`, or an edit to .gitignore).
+[rule.unscanned-folders]
+level = "gate"
+message = "A file in a folder the secret scan leaves out."
+fix = "keep build output out of git, or take the folder out of .gitleaks.toml first"
+changed = ["target/**", "ee/target/**", ".devenv/**", "ee/host/build/**", "ee/host/.wrangler/**", "**/node_modules/**", "ee/app/dist/**"]
+
 [check.actionlint]
 run = "actionlint"
 stage = "working"

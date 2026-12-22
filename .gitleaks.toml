@@ -1,6 +1,7 @@
 # gitleaks does not read .gitignore, so without this it scans every build folder: 143 MB instead
-# of 6. A file git ignores never reaches the repository and never counts, since only lines a
-# change touches do. Name only folders .gitignore names: a secret below one of these is not seen.
+# of 6. Name only folders .gitignore names, each also in the rule
+# `unscanned-folders` of fearlezz.toml, which keeps a change from putting a file there: a secret
+# below one of these is not seen.
 [extend]
 useDefault = true
 
