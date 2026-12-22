@@ -610,9 +610,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   let root!: HTMLDivElement;
   onMount(() => {
     // A dialog over the work page: the page under it takes no focus nor clicks while it is
-    // open, it has the focus, and closing it gives the focus back to the way in: the plate it was
-    // opened from, found again since a new run draws it anew and Safari gives a clicked button no
-    // focus, else what had the focus, else the Review button.
+    // open, it has the focus, and closing it gives the focus back to the way in: what had the focus,
+    // else the plate it was opened from (Safari gives a clicked button no focus, and a new run
+    // draws the plates anew), else the Review button.
     const had = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     const under = [...(document.getElementById("app")?.children ?? [])].filter((e) => !e.contains(root) && !e.hasAttribute("inert"));
     for (const e of under) e.setAttribute("inert", "");
@@ -634,7 +634,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       root.removeEventListener("keydown", round);
       for (const e of under) e.removeAttribute("inert");
       const plate = props.door.from();
-      const back = (plate && document.querySelector<HTMLElement>(`[data-glance="${CSS.escape(plate)}"]`)) || (had?.isConnected && had) || document.querySelector<HTMLElement>("[data-open-review]");
+      const back = (had?.isConnected && had) || (plate && document.querySelector<HTMLElement>(`[data-glance="${CSS.escape(plate)}"]`)) || document.querySelector<HTMLElement>("[data-open-review]");
       if (back) back.focus({ preventScroll: true });
     });
   });
