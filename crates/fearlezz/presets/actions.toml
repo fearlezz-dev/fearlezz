@@ -8,4 +8,5 @@
 [check.zizmor]
 run = "zizmor --format sarif --offline --no-exit-codes ."
 stage = "working"
-findings = "sarif"
+# It never fails on what it finds, so any failing exit is an audit that broke off.
+findings = { read = "sarif", exits = [] }

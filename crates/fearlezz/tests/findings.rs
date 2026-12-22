@@ -375,3 +375,252 @@ dead_code_pub_in_binary = "gate"
     );
     assert!(!out.stdout.contains("proto/src/lib.rs"), "{}", out.stdout);
 }
+
+/// A tool that reports a flag on an old line, does `then`, and is read as `findings` says.
+fn reporting(then: &str, findings: &str) -> Repo {
+    let config = format!(
+        r#"
+[check.lint]
+run = '''
+echo '{{"file":"src/a.txt","line":1,"level":"flag","message":"old"}}' > "$FEARLEZZ_OUT/findings.jsonl"
+{then}
+'''
+stage = "working"
+findings = {findings}
+"#
+    );
+    let repo = Repo::new(&config, &[("src/a.txt", OLD)]);
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("src/a.txt", &format!("{OLD}five\n"));
+    repo
+}
+
+#[test]
+fn a_tool_that_crashes_after_a_finding_fails() {
+    // The shell reports a signal as 128 and its number.
+    for (then, told) in [
+        ("exit 2", true),
+        ("kill -9 $$", false),
+        ("sh -c 'kill -9 $$'", false),
+    ] {
+        let out = reporting(then, "\"jsonl\"").fz(&["run", "lint"]);
+        assert!(!out.ok, "{then}: {}", out.stdout);
+        assert!(
+            out.stdout.contains("fail lint: its tool ended with"),
+            "{then}: {}",
+            out.stdout
+        );
+        // A signal never means that a tool found problems.
+        let exits = out.stdout.contains("exits = [2]");
+        assert_eq!(exits, told, "{then}: {}", out.stdout);
+    }
+    let out = reporting("exit 1", "\"jsonl\"").fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+#[test]
+fn a_check_can_say_with_which_exits_its_tool_reports_problems() {
+    let repo = reporting("exit 2", "{ read = \"jsonl\", exits = [2] }");
+    let out = repo.fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+    let repo = reporting("exit 1", "{ read = \"jsonl\", exits = [2] }");
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+}
+
+#[test]
+fn taking_more_exits_for_problems_weakens_the_proof() {
+    let repo = reporting("exit 0", "\"jsonl\"");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let with = |exits: &str| {
+        let findings = format!("findings = {{ read = \"jsonl\", exits = [{exits}] }}");
+        repo.write(
+            "fearlezz.toml",
+            &config.replace("findings = \"jsonl\"", &findings),
+        );
+        repo.fz(&["run", "--ci"])
+    };
+    let wider = with("1, 2");
+    assert!(!wider.ok, "{}", wider.stdout);
+    assert!(wider.stdout.contains("weakens lint: "), "{}", wider.stdout);
+    let fewer = with("");
+    assert!(fewer.ok, "{}\n{}", fewer.stdout, fewer.stderr);
+}
+
+#[test]
+fn a_failing_cargo_whose_build_did_not_fail_is_not_excused_by_a_warning() {
+    let warning = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"warning","message":"unused","code":{"code":"dead_code"},"spans":[{"is_primary":true,"file_name":"src/a.txt","line_start":1,"line_end":1}],"children":[]}}"#;
+    let ended = |built| format!("echo '{{\"reason\":\"build-finished\",\"success\":{built}}}'");
+    for (build, fails) in [
+        (ended(true), "fail lint (exit 101)"),
+        (ended(false), "fail lint: blocking"),
+        // Cargo itself crashed before its build ended.
+        (String::new(), "fail lint (exit 101)"),
+    ] {
+        let config = format!(
+            r#"
+[check.lint]
+run = '''
+echo '{warning}'
+{build}
+exit 101
+'''
+stage = "working"
+findings = "cargo"
+"#
+        );
+        let repo = Repo::new(&config, &[("src/a.txt", OLD)]);
+        repo.branch("feat/x");
+        repo.fz(&["run", "--stage", "working", "--no-run"]);
+        repo.write("src/a.txt", &format!("{OLD}five\n"));
+        let out = repo.fz(&["run", "lint"]);
+        // A build that failed without an error in sight blocks by a finding of its own.
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(fails), "{}", out.stdout);
+    }
+}
+
+#[test]
+fn an_old_lint_cargo_fails_its_build_on_still_blocks_nothing() {
+    let config = r#"
+[check.lint]
+run = '''
+echo '{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"unwrap","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"src/a.txt","line_start":1,"line_end":1}],"children":[]}}'
+echo '{"reason":"build-finished","success":false}'
+exit 101
+'''
+stage = "working"
+findings = "cargo"
+"#;
+    let repo = Repo::new(config, &[("src/a.txt", OLD)]);
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("src/a.txt", &format!("{OLD}five\n"));
+    let out = repo.fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+#[test]
+fn a_finding_does_not_excuse_stale_generated_files() {
+    for exit in ["exit 0", "exit 1"] {
+        let repo = reporting(
+            &format!("echo new > gen.txt\n{exit}"),
+            "\"jsonl\"\ngenerates = [\"gen.txt\"]",
+        );
+        repo.write("gen.txt", "old\n");
+        repo.git(&["add", "gen.txt"]);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(!out.ok, "{exit}: {}", out.stdout);
+        assert!(out.stdout.contains("out of date"), "{exit}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn a_finding_does_not_excuse_two_pictures_of_one_name() {
+    let twice = "for f in a b; do echo x > \"$FEARLEZZ_OUT/$f.png\"; echo \"{\\\"kind\\\":\\\"still\\\",\\\"id\\\":\\\"home\\\",\\\"file\\\":\\\"$f.png\\\"}\" >> \"$FEARLEZZ_OUT/proof.jsonl\"; done";
+    for exit in ["exit 0", "exit 1"] {
+        let out = reporting(&format!("{twice}\n{exit}"), "\"jsonl\"").fz(&["run", "lint"]);
+        assert!(!out.ok, "{exit}: {}", out.stdout);
+        assert!(
+            out.stdout.contains("two pictures are both named home"),
+            "{exit}: {}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn a_report_that_breaks_off_does_not_explain_a_failing_exit() {
+    let half = "printf '{\"file\":\"src/a.t' >> \"$FEARLEZZ_OUT/findings.jsonl\"\nexit 1";
+    let out = reporting(half, "\"jsonl\"").fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("fail lint: findings.jsonl line 2"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn findings_explain_only_the_exit_of_the_last_step_that_reported_them() {
+    let report = r#"echo '{"file":"src/a.txt","line":1,"level":"flag","message":"old"}' > "$FEARLEZZ_OUT/findings.jsonl""#;
+    for (steps, passes) in [
+        // The step after it never ran.
+        (vec![format!("{report}\nexit 1"), "true".into()], false),
+        // Another tool failed than the one that reported.
+        (vec![report.to_string(), "exit 1".into()], false),
+        (vec!["true".into(), format!("{report}\nexit 1")], true),
+        // It adds its own to those of the step before.
+        (
+            vec![
+                report.to_string(),
+                format!("{}\nexit 1", report.replace("> \"", ">> \"")),
+            ],
+            true,
+        ),
+    ] {
+        let run: Vec<String> = steps.iter().map(|s| format!("'''\n{s}\n'''")).collect();
+        let config = format!(
+            "[check.lint]\nrun = [{}]\nstage = \"working\"\nfindings = \"jsonl\"\n",
+            run.join(", ")
+        );
+        let repo = Repo::new(&config, &[("src/a.txt", OLD)]);
+        repo.branch("feat/x");
+        repo.fz(&["run", "--stage", "working", "--no-run"]);
+        repo.write("src/a.txt", &format!("{OLD}five\n"));
+        let out = repo.fz(&["run", "lint"]);
+        assert_eq!(out.ok, passes, "{steps:?}: {}", out.stdout);
+        let told = out.stdout.contains("a check of its own");
+        assert_eq!(told, !passes, "{steps:?}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn a_failed_test_beside_findings_is_told_by_the_runners_own_exit() {
+    for code in [1, 100] {
+        let then = format!("echo '---- adds stdout ----'\necho '1 passed; 1 failed'\nexit {code}");
+        let findings = "\"jsonl\"\ntests = { count = '(\\d+) passed; (\\d+) failed', failed = '(?m)^---- (.+?) stdout ----$' }";
+        let out = reporting(&then, findings).fz(&["run", "lint"]);
+        assert!(!out.ok, "{}", out.stdout);
+        let fails = format!("fail lint (exit {code})");
+        assert!(out.stdout.contains(&fails), "{fails}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn a_scanner_told_never_to_fail_on_what_it_finds_only_fails_by_crashing() {
+    for (piece, check, tool) in [
+        ("safety", "gitleaks", "gitleaks"),
+        ("betterleaks", "betterleaks", "betterleaks"),
+        ("trufflehog", "trufflehog", "trufflehog"),
+        ("actions", "zizmor", "zizmor"),
+    ] {
+        let config = format!("use = [\"{piece}\"]\n[check.{check}]\nstage = \"working\"\n");
+        let repo = Repo::new(&config, &[("src/a.txt", OLD)]);
+        repo.branch("feat/x");
+        repo.fz(&["run", "--stage", "working", "--no-run"]);
+        repo.write("src/a.txt", &format!("{OLD}five\n"));
+        // As gitleaks does after a partial scan: what it found so far, then exit 1.
+        repo.write(
+            &format!("node_modules/.bin/{tool}"),
+            r#"#!/bin/sh
+echo '{"runs":[{"results":[{"ruleId":"r","level":"note","message":{"text":"old"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a.txt"},"region":{"startLine":1}}}]}]}]}'
+exit 1
+"#,
+        );
+        let path = repo.path(&format!("node_modules/.bin/{tool}"));
+        std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(&path)
+            .status()
+            .unwrap();
+        let out = repo.fz(&["run", check]);
+        assert!(!out.ok, "{piece}: {}\n{}", out.stdout, out.stderr);
+        assert!(
+            out.stdout.contains("its tool ended with exit code 1"),
+            "{piece}: {}",
+            out.stdout
+        );
+    }
+}
