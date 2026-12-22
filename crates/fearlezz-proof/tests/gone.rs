@@ -130,6 +130,28 @@ fn a_test_whose_number_changed_as_it_was_skipped_is_skipped() {
     assert_eq!(gone.lost, [""; 0]);
 }
 
+/// Two examples of one item, one of them skipped, and an edit above both: nothing changed.
+#[test]
+fn a_test_that_only_moved_beside_a_skipped_one_is_not_skipped() {
+    let doc = |n: usize| format!("src/lib.rs - adds (line {n})");
+    for (skipped_before, now) in [(vec![doc(30)], doc(32)), (Vec::new(), doc(20))] {
+        let skipped: Vec<&str> = skipped_before.iter().map(String::as_str).collect();
+        let gone = gone((&[&doc(12)], &skipped), (&[&doc(14)], &[&now])).unwrap();
+        assert_eq!((gone.lost.len(), gone.skipped.len()), (0, 0), "{gone:?}");
+        assert_eq!(gone.renamed.len(), 1);
+    }
+}
+
+#[test]
+fn the_one_that_is_gone_is_named_and_not_the_one_that_moved() {
+    let gone = gone(
+        (&["a.rs - A::new (line 12)", "b.rs - B::new (line 14)"], &[]),
+        (&["a.rs - A::new (line 14)"], &[]),
+    )
+    .unwrap();
+    assert_eq!(gone.lost, ["b.rs - B::new (line 14)"]);
+}
+
 /// Tens of thousands of cases of one test that moved must not hold up the run.
 #[test]
 fn a_very_large_suite_that_moved_is_paired_at_once() {
