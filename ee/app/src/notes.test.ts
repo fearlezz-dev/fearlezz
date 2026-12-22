@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyWork } from "./live";
-import { type Draft, copyAsk, elsewhere, fromWhere, linkedWith, notesOn, onSide, regionBetween, sidesOf } from "./notes";
+import { type Draft, copyAsk, elsewhere, fromWhere, keptRows, linkedWith, notesOn, onSide, regionBetween, sidesOf } from "./notes";
 import { parts } from "./pictures";
 import type { Shown as Picture } from "./pictures";
 import type { Note, Run, Snapshot } from "./proof";
@@ -59,6 +59,16 @@ describe("notesOn a change", () => {
     expect(on("card-dark.png")).toEqual([["change", 1]]);
     expect(on("menu.png")).toEqual([["change", 1], ["own", 2]]);
     expect(notesOn(s, "other", "menu.png", run("r1", "aaa1111bbb"))).toEqual([]);
+  });
+});
+
+describe("keptRows", () => {
+  test("a row that says the same stays the same row, one that says something else is new", () => {
+    const were = [{ note: note("a"), n: 1, old: false }, { note: note("b"), n: 2, old: false }];
+    const rows = keptRows(were, [{ note: note("a"), n: 1, old: false }, { note: { ...note("b"), words: "Other words." }, n: 2, old: false }]);
+    expect(rows[0]).toBe(were[0]!);
+    expect(rows[1]).not.toBe(were[1]!);
+    expect(rows[1]!.note.words).toBe("Other words.");
   });
 });
 

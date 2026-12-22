@@ -19,7 +19,7 @@ import { Thumb } from "./Thumb";
 import { fileUrl, grantOf, granted } from "./grant";
 import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
 import { type Change, type Pass, changesOf, restOf, spotOf } from "./changes";
-import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
+import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
 import type { Note, Run, Snapshot } from "./proof";
 import {
   type Looker,
@@ -323,10 +323,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   let table: HTMLDivElement | undefined;
   // The pictures take what the window leaves, so the review never scrolls.
   onMount(() => onCleanup(fitting(table!)));
-  const notes = createMemo<Noted[]>(() => {
+  const notes = createMemo<Noted[]>((were) => {
     const p = current();
-    return p ? notesOn(props.state, p.check, p.picture.name, props.run) : [];
-  });
+    return keptRows(were, p ? notesOn(props.state, p.check, p.picture.name, props.run) : []);
+  }, []);
   // The screen of the picture shown, with every variant of it: the same objects while the
   // pictures stay, so the board of how far looks right reaches keeps its tiles as a person moves.
   const screens = createMemo(() => screensOf(pictures()));
@@ -335,10 +335,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return screens().find((s) => s.variants.some((v) => v.key === key));
   });
   // The open notes on the other variants of the screen on the stage, to make here too.
-  const fromVariants = createMemo<Elsewhere[]>(() => {
+  const fromVariants = createMemo<Elsewhere[]>((were) => {
     const p = current();
-    return p && pass() === "rest" ? elsewhere(props.state, p, screenOf()?.variants ?? []) : [];
-  });
+    return keptRows(were, p && pass() === "rest" ? elsewhere(props.state, p, screenOf()?.variants ?? []) : []);
+  }, []);
   // Notes may be made on any run, a local one too: that is how they reach the agent early.
   const canNote = () => canSay(props.viewer);
   const noting: Noting = {
@@ -1707,13 +1707,20 @@ function ReviewBar(props: {
                         kind="outline"
                         keyHint={k() === props.elsewhere.findIndex((o) => o.place) ? "A" : undefined}
                         data-copy-note
+                        disabled={pending(from.note)}
                         title="The same words on the same place of this picture (a)"
                         onClick={() => void copy(from)}
                       >
                         Add here
                       </Button>
                     </Show>
-                    <Button kind="text" data-use-words title="These words in a note on this picture; drag to mark where" onClick={() => useWords(from)}>
+                    <Button
+                      kind="text"
+                      data-use-words
+                      disabled={pending(from.note)}
+                      title="These words in a note on this picture; drag to mark where"
+                      onClick={() => useWords(from)}
+                    >
                       Use words
                     </Button>
                   </span>

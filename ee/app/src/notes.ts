@@ -25,6 +25,23 @@ export type Shown = { note: Note; n: number; old: boolean };
 export const isOn = (note: Note, check: string, picture: string) =>
   note.check === check && (note.picture === picture || (note.also ?? []).includes(picture));
 
+/** `rows`, each one that says the same as one of `were` kept as that one. The page derives its
+ * rows of notes afresh whenever the work changes (a live event, a note a person made settling,
+ * which swaps the note as the page showed it for the same note as the host sent it), and a list
+ * keyed by its rows would then make each row's buttons again, so a press under way on one never
+ * became a click. */
+export function keptRows<T extends object>(were: readonly T[], rows: T[]): T[] {
+  return rows.map((row) => were.find((was) => same(was, row)) ?? row);
+}
+
+/** Whether two values say the same: equal, or objects whose every field says the same. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
 /** The open notes on picture `picture` of check `check`, a note on a change it shows too, oldest
  * first and numbered, as run `run` shows them. */
 export function notesOn(state: Snapshot, check: string, picture: string, run: Run): Shown[] {
@@ -74,7 +91,8 @@ export function makeNote(run: Run, ask: Ask, by: string): Promise<string | undef
   );
 }
 
-/** Whether a note is still on its way to the host, so it cannot be edited or resolved yet. */
+/** Whether a note is still on its way to the host, so it cannot be edited, resolved or
+ * linked with yet. */
 export const pending = (note: Note) => note.id.startsWith("pending-");
 
 /** Gives note `note` new words, with `linked` on every open note linked with it too, shown at
