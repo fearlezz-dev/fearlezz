@@ -77,9 +77,11 @@ const CONFIGURES: &[&str] = &[
     "Gruntfile.js",
 ];
 
-/// Folders of the data tests read or compare with.
+/// Folders of the data tests read or compare with, or stand in for the rest with.
 const TEST_DATA: &[&str] = &[
     "fixtures",
+    "__fixtures__",
+    "__mocks__",
     "testdata",
     "resources",
     "snapshots",
@@ -96,16 +98,16 @@ fn extension(path: &str) -> Option<&str> {
     Path::new(path).extension()?.to_str()
 }
 
-/// The language of `path`; None for a file that is no code, only configures a tool or only
-/// shows how to use the rest.
+/// The language of `path`; None for a file that is no code, only configures a tool only
+/// shows how to use the rest or is data of a test.
 fn language(path: &str) -> Option<&'static Language> {
     let (mut folders, name) = split(path);
     if CONFIGURES.contains(&name)
         || name.starts_with('.')
-        || [".config.", ".d.ts", ".stories."]
+        || [".config.", ".setup.", ".d.ts", ".stories."]
             .iter()
             .any(|n| name.contains(n))
-        || folders.any(|f| matches!(f, "example" | "examples"))
+        || folders.any(|f| matches!(f, "example" | "examples") || TEST_DATA.contains(&f))
     {
         return None;
     }
@@ -117,7 +119,7 @@ fn language(path: &str) -> Option<&'static Language> {
 /// the ones no check names in its `test_files`, such as browser tests that only take pictures.
 fn named_as_test(path: &str) -> bool {
     let is_test = |word: &str| {
-        matches!(word, "test" | "tests" | "spec" | "specs" | "e2e")
+        matches!(word, "test" | "tests" | "spec" | "specs" | "e2e" | "cy")
             || ["Test", "Tests", "Spec", "Specs"]
                 .iter()
                 .any(|t| word.ends_with(t))
@@ -133,18 +135,38 @@ fn named_as_test(path: &str) -> bool {
 }
 
 impl Language {
+    /// Whether `line` starts with a comment block or a docstring, what closes it, and
+    /// whether the line does so itself.
+    fn block(&self, line: &str) -> Option<(&'static str, bool)> {
+        self.blocks.iter().find_map(|(open, close)| {
+            // A quote may carry a prefix, as in a raw docstring.
+            let line = if open == close {
+                line.trim_start_matches(['r', 'R', 'u', 'U', 'b', 'B', 'f', 'F'])
+            } else {
+                line
+            };
+            let rest = line.strip_prefix(open)?;
+            Some((*close, rest.contains(close)))
+        })
+    }
+
     /// The lines of `text` that run, counted from 1. In a Svelte or Vue file those are its
     /// scripts: no unit test sees its styles and markup.
     fn running<'a>(&self, path: &str, text: &'a str) -> Vec<(u32, &'a str)> {
         let page = matches!(extension(path), Some("svelte" | "vue"));
         let mut script = !page;
-        let mut closes: Option<&str> = None;
+        // What closes the text being read, and whether that text is code: a string some code
+        // opened, not a comment or a docstring.
+        let mut inside: Option<(&str, bool)> = None;
         let mut found = Vec::new();
         for (n, raw) in (1..).zip(text.lines()) {
             let line = raw.trim();
-            if let Some(close) = closes {
+            if let Some((close, code)) = inside {
                 if line.contains(close) {
-                    closes = None;
+                    inside = None;
+                }
+                if code {
+                    found.push((n, raw));
                 }
                 continue;
             }
@@ -152,34 +174,33 @@ impl Language {
                 script = line.starts_with("<script") && !line.contains("</script");
                 continue;
             }
-            let block = self.blocks.iter().find_map(|(open, close)| {
-                let rest = line.strip_prefix(open)?;
-                Some((!rest.contains(close)).then_some(*close))
-            });
-            if let Some(open) = block {
-                closes = open;
+            if let Some((close, closed)) = self.block(line) {
+                inside = (!closed).then_some((close, false));
                 continue;
             }
-            if script && !line.is_empty() && !line.starts_with(self.comment) {
-                found.push((n, raw));
+            if !script || line.is_empty() || line.starts_with(self.comment) {
+                continue;
             }
+            inside = self
+                .blocks
+                .iter()
+                .find(|(open, close)| open == close && line.matches(open).count() % 2 == 1)
+                .map(|(_, close)| (*close, true));
+            found.push((n, raw));
         }
         found
     }
 }
 
 /// What the change did to one file of code.
-#[derive(Default)]
 struct Touched {
     /// It added or changed a line that runs.
     code: bool,
     /// It added or changed a line of the Rust tests inside it.
     test: bool,
-    /// It holds Rust tests, touched or not.
-    tests_inside: bool,
 }
 
-/// The text of `path` in the worktree; none for a file that is gone or is no text.
+/// The text of `path` in the worktree; empty for a file that is gone or is no text.
 fn text(wt: &Worktree, path: &str) -> String {
     std::fs::read_to_string(wt.git.root.join(path)).unwrap_or_default()
 }
@@ -188,16 +209,45 @@ fn holds_rust_tests(line: &str) -> bool {
     RUST_TESTS.iter().any(|t| line.contains(t))
 }
 
+/// Where reading a Rust test item stands. As rustfmt writes it, an item with a body ends at the
+/// brace on its own indent, whatever a raw string in it holds; one without ends with its line.
+struct TestItem {
+    indent: usize,
+    body: bool,
+}
+
+impl TestItem {
+    /// Whether `line` is its last one.
+    fn ends(&mut self, line: &str, indent: usize) -> bool {
+        let line = line.trim();
+        if indent != self.indent || line.starts_with('#') {
+            return false;
+        }
+        let ends = line.starts_with('}') || !self.body && line.ends_with(['}', ';', ',']);
+        self.body |= line.ends_with('{');
+        ends
+    }
+}
+
 fn touched(wt: &Worktree, path: &str, language: &Language) -> Touched {
     let rust = language.files == ["rs"];
-    let mut found = Touched::default();
-    // The indent of the test item being read: it ends at the first line there that closes it.
-    let mut test: Option<usize> = None;
-    for (n, line) in language.running(path, &text(wt, path)) {
+    let text = text(wt, path);
+    // An example in a doc comment is a test `cargo test` runs.
+    let example = |(n, line): (u32, &str)| {
+        line.trim_start().starts_with("/// ```") && wt.lines.has_line(path, n)
+    };
+    let mut found = Touched {
+        code: false,
+        test: rust && (1..).zip(text.lines()).any(example),
+    };
+    let mut test: Option<TestItem> = None;
+    for (n, line) in language.running(path, &text) {
         let indent = line.len() - line.trim_start().len();
         if rust && test.is_none() && holds_rust_tests(line) {
-            test = Some(indent);
-            found.tests_inside = true;
+            test = Some(TestItem {
+                indent,
+                body: false,
+            });
         }
         if wt.lines.has_line(path, n) {
             if test.is_some() {
@@ -206,8 +256,7 @@ fn touched(wt: &Worktree, path: &str, language: &Language) -> Touched {
                 found.code = true;
             }
         }
-        let attribute = line.trim_start().starts_with('#');
-        if test == Some(indent) && !attribute && line.trim_end().ends_with(['}', ';']) {
+        if test.as_mut().is_some_and(|t| t.ends(line, indent)) {
             test = None;
         }
     }
@@ -226,8 +275,7 @@ fn expected(config: &Config, wt: &Worktree, checks: &[&Check], path: &str, of: &
         check.reads(path)
             && own(path)
             && files.any(|p| {
-                let data = split(p).0.any(|f| TEST_DATA.contains(&f));
-                (check.is_test(p) && !data)
+                check.is_test(p)
                     || (of.files == ["rs"] && text(wt, p).lines().any(holds_rust_tests))
             })
     })

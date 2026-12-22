@@ -683,10 +683,55 @@ fn a_change_that_needs_no_test_is_not_told_to_add_one() {
 /// Every language here has a test, so only what changed decides.
 #[test]
 fn a_line_that_does_not_run_needs_no_test() {
+    const QUERY: &str = "SQL = \"\"\"\nselect 1\n\"\"\"\n\n\ndef one():\n    r\"\"\"One.\n\n    More of it.\n    \"\"\"\n    return 1\n";
+    const RAW: &str = "pub fn one() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {\n        let a = r#\"<a>\n</a>\"#;\n        assert_eq!(a.len(), 8);\n    }\n}\n";
+    const FIELD: &str = "pub struct A {\n    #[cfg(test)]\n    calls: u8,\n}\n\nimpl A {\n    pub fn one() -> u8 {\n        1\n    }\n}\n";
     const PAGE: &str = "<script>\nlet a = 1;\n</script>\n<p>a</p>\n<style>\np {}\n</style>\n";
     const TOOL: &str = "def one():\n    \"\"\"One.\n\n    More of it.\n    \"\"\"\n    return 1\n";
     const APP: &str = "/*\n   What it is.\n*/\nexport const a = 1;\n";
+    let mut wrong = Vec::new();
     for (path, before, after, told) in [
+        (
+            "src/query.py",
+            QUERY,
+            QUERY.replace("More of", "All of"),
+            false,
+        ),
+        (
+            "src/query.py",
+            QUERY,
+            QUERY.replace("return 1", "return 2"),
+            true,
+        ),
+        (
+            "src/query.py",
+            QUERY,
+            QUERY.replace("select 1", "select 2"),
+            true,
+        ),
+        (
+            "src/raw.rs",
+            RAW,
+            RAW.replace("    1\n", "    2\n").replace("(), 8", "(), 9"),
+            false,
+        ),
+        ("src/raw.rs", RAW, RAW.replace("    1\n", "    2\n"), true),
+        (
+            "src/field.rs",
+            FIELD,
+            FIELD.replace("        1\n", "        2\n"),
+            true,
+        ),
+        (
+            "src/doc.rs",
+            "pub fn one() {}\n",
+            "/// ```\n/// a::one();\n/// ```\npub fn one() {\n    two();\n}\n".into(),
+            false,
+        ),
+        ("vitest.setup.ts", "a = 1\n", "a = 2\n".into(), false),
+        ("src/Button.cy.tsx", "a = 1\n", "a = 2\n".into(), false),
+        ("src/__mocks__/a.ts", "a = 1\n", "a = 2\n".into(), false),
+        ("fixtures/a.ts", "a = 1\n", "a = 2\n".into(), false),
         (
             "src/Menu.vue",
             "<template>\n<p>a</p>\n</template>\n<script>\n</script>\n",
@@ -735,6 +780,7 @@ fn a_line_that_does_not_run_needs_no_test() {
                 ("tests/old.ts", "a\n"),
                 ("tests/old.py", "a\n"),
                 ("tests/old.swift", "a\n"),
+                ("tests/old.rs", "a\n"),
                 (path, before),
             ],
         );
@@ -744,8 +790,11 @@ fn a_line_that_does_not_run_needs_no_test() {
         repo.commit("fix: a");
         let (out, text) = ci(&repo);
         assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
-        assert_eq!(text.contains(NOT_SHOWN), told, "{path}: {after}: {text}");
+        if text.contains(NOT_SHOWN) != told {
+            wrong.push(format!("{path}, told {}: {after}", !told));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
