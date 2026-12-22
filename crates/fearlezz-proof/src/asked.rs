@@ -11,7 +11,6 @@
 //! lines, and a page shows them as plain text.
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -389,27 +388,24 @@ impl Asked {
     /// [`Asked::read`] reads it back.
     #[must_use]
     pub fn block(&self) -> String {
-        let mut text = format!(
-            "{OPEN}\n### What was asked, in the agent's words\n\nFor: {}\n",
-            one_line(&self.purpose)
-        );
+        let mut lines = vec![
+            OPEN.to_owned(),
+            "### What was asked, in the agent's words".into(),
+            String::new(),
+            format!("For: {}", one_line(&self.purpose)),
+            String::new(),
+        ];
         for (i, part) in self.parts.iter().enumerate() {
-            let blank = if i == 0 { "\n" } else { "" };
-            // Writing to a String never fails.
-            let _ = writeln!(text, "{blank}{}. {}", i + 1, one_line(&part.text));
-            for was in &part.was {
-                let _ = writeln!(text, "   - was: {}", one_line(was));
-            }
-            for link in &part.links {
-                let _ = writeln!(text, "   - see: `{}`", one_line(&link.to_string()));
-            }
-            if let Some(why) = &part.dropped {
-                let _ = writeln!(text, "   - dropped: {}", one_line(why));
-            }
+            lines.push(format!("{}. {}", i + 1, one_line(&part.text)));
+            let was = part.was.iter();
+            lines.extend(was.map(|w| format!("   - was: {}", one_line(w))));
+            let links = part.links.iter();
+            lines.extend(links.map(|l| format!("   - see: `{}`", one_line(&l.to_string()))));
+            let dropped = part.dropped.iter();
+            lines.extend(dropped.map(|why| format!("   - dropped: {}", one_line(why))));
         }
-        text.push_str(CLOSE);
-        text.push('\n');
-        text
+        lines.push(format!("{CLOSE}\n"));
+        lines.join("\n")
     }
 
     /// The list in a pull request's description, when it holds a whole block that says what the
