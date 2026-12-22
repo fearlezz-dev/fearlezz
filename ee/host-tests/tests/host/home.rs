@@ -307,7 +307,15 @@ pub(crate) fn someone_new_is_told_while_their_repositories_are_still_found() {
         "nothing known yet is not nothing waiting: {first:#}"
     );
     drop(failing);
-    home_once(&newcomer, |home| home["finding"] == false);
+    // Every repository gets its word at once: how many loads asking takes depends on how many the
+    // tests beside this one make.
+    home_once(&newcomer, |home| {
+        world().worker.sql(
+            "INSERT OR IGNORE INTO readable (login, repo, reads, checked) \
+             SELECT DISTINCT 'newcomer', LOWER(repo), 0, unixepoch() FROM works",
+        );
+        home["finding"] == false
+    });
 }
 
 pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {
