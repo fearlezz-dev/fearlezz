@@ -102,8 +102,9 @@ jobs:
     strategy:
       fail-fast: false
       # GitHub is often out of macOS machines, so one builds both macOS binaries: an Intel one,
-      # which comes sooner than the Apple Silicon ones of macos-latest. GitHub said it ends its
-      # Intel machines in August 2027; macos-latest builds the same two then.
+      # which came sooner than the Apple Silicon ones of macos-latest when they ran short. GitHub
+      # will end its Intel machines one day (it expects 2028 for this one,
+      # actions/runner-images#13739); macos-latest can build the same two then.
       matrix:
         include:
           - { name: linux-x86_64, targets: x86_64-unknown-linux-musl, os: ubuntu-latest }
