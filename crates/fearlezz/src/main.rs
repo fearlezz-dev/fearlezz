@@ -75,6 +75,9 @@ struct Cli {
     command: Option<Cmd>,
     #[command(flatten)]
     see: See,
+    /// What was asked, where each part stands, and the block for the pull request.
+    #[arg(long, conflicts_with = "See")]
+    asked: bool,
 }
 
 /// What `fearlezz` on its own shows: by default this journal and what to do next.
@@ -104,9 +107,6 @@ struct See {
     /// saved and its region drawn. Needs `fearlezz setup login`.
     #[arg(long)]
     notes: bool,
-    /// What was asked, where each part stands, and the block for the pull request.
-    #[arg(long)]
-    asked: bool,
 }
 
 #[derive(Subcommand)]
@@ -324,6 +324,7 @@ fn main() -> ExitCode {
         None => match &cli.see.still {
             Some(window) => still(window),
             None if cli.see.notes => notes(),
+            None if cli.asked => prepared().and_then(|ctx| asked::see(&ctx)).map(|()| true),
             None => see(&cli.see),
         },
     };
@@ -834,7 +835,7 @@ fn say(ctx: &Ctx, what: Say) -> Result<bool> {
             drop,
         } => asked::say_part(
             ctx,
-            asked::Told {
+            &asked::Told {
                 part,
                 by,
                 text,
@@ -1216,8 +1217,6 @@ fn see(see: &See) -> Result<bool> {
         let found = ctx.all_views()?.into_iter().find(|(v, _)| v.name == *name);
         let (v, _) = found.with_context(|| format!("no journal \"{name}\""))?;
         print_status(&ctx, &v, (Vec::new(), 0));
-    } else if see.asked {
-        asked::see(&ctx)?;
     } else if see.plan {
         plan(&ctx)?;
     } else if let Some(when) = &see.since {

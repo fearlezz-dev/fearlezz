@@ -323,3 +323,14 @@ fn a_person_saying_a_picture_looks_right_shows_a_part_at_that_commit_only() {
     let said = at(head.trim());
     assert!(said.contains("It shows two: shown"), "{said}");
 }
+
+#[test]
+fn asked_shows_one_thing_at_a_time_like_every_other_flag() {
+    let repo = repo();
+    for other in ["--plan", "--notes", "--all"] {
+        let out = repo.fz(&["--asked", other]);
+        assert!(!out.ok, "{other}: {}", out.stdout);
+        assert!(out.stderr.contains("cannot be used with"), "{}", out.stderr);
+    }
+    assert!(!repo.fz(&["--notes", "--plan"]).ok);
+}

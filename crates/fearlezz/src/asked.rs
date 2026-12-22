@@ -111,7 +111,7 @@ pub(crate) struct Told {
 }
 
 /// `fearlezz say part`: adds a part, or changes, links or drops the one with that number.
-pub(crate) fn say_part(ctx: &Ctx, told: Told) -> Result<()> {
+pub(crate) fn say_part(ctx: &Ctx, told: &Told) -> Result<()> {
     let mut journal = ctx.journal()?;
     let list = of(&journal)
         .with_context(|| format!("this work does not say what was asked yet: {SAY}"))?;
@@ -183,9 +183,11 @@ pub(crate) fn say_part(ctx: &Ctx, told: Told) -> Result<()> {
 
 /// Ends with `line`, unless the developer has a question to answer first.
 fn next(ctx: &Ctx, journal: &Journal, line: &str) -> Result<()> {
-    match ctx.view(journal)?.next {
-        waiting @ Next::Waiting(_) => println!("next: {waiting}"),
-        _ => println!("next: {line}"),
+    let shown = ctx.view(journal)?.next;
+    if matches!(shown, Next::Waiting(_)) {
+        println!("next: {shown}");
+    } else {
+        println!("next: {line}");
     }
     Ok(())
 }
