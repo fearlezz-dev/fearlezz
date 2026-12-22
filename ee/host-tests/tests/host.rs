@@ -190,6 +190,10 @@ fn main() {
             installed_says_yes_for_a_repository_with_the_app,
         ),
         (
+            "a_browser_that_never_answers_fails_its_test",
+            browser::a_browser_that_never_answers_fails_its_test,
+        ),
+        (
             "installed_says_no_with_the_install_link",
             installed_says_no_with_the_install_link,
         ),

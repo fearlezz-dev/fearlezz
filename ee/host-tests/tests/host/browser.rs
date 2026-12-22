@@ -20,8 +20,14 @@ pub struct Browser {
     next: u64,
     /// The session of the page commands go to, once a page is open.
     page: Option<String>,
+    /// How long Chrome may take to answer one command.
+    patience: Duration,
     _profile: tempfile::TempDir,
 }
+
+/// How long Chrome may take to answer one command, as long as the host gets for one request. A
+/// Chrome that hangs would otherwise hold its test, and with it the whole suite, forever.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Where Chrome is: the macOS apps, or a binary on `PATH` as Linux and CI runners have it.
 fn chrome() -> PathBuf {
@@ -93,6 +99,7 @@ impl Browser {
             from: BufReader::new(File::from(OwnedFd::from(from))),
             next: 0,
             page: None,
+            patience: PATIENCE,
             _profile: profile,
         }
     }
@@ -120,17 +127,39 @@ impl Browser {
         let mut bytes = message.to_string().into_bytes();
         bytes.push(0);
         self.to.write_all(&bytes).unwrap();
+        let until = Instant::now() + self.patience;
         loop {
-            let mut raw = Vec::new();
-            let read = self.from.read_until(0, &mut raw).unwrap();
-            assert!(read > 0, "Chrome closed its pipe");
-            raw.pop();
+            let Some(raw) = self.message(until) else {
+                panic!("Chrome did not answer {method} within {:?}", self.patience);
+            };
             let answer: Value = serde_json::from_slice(&raw).unwrap();
             if answer["id"] == id {
                 return match answer.get("error") {
                     Some(error) => Err(error.clone()),
                     None => Ok(answer["result"].clone()),
                 };
+            }
+        }
+    }
+
+    /// The next message Chrome sends, without the NUL byte that ends it; None when no whole one
+    /// came by `until`.
+    fn message(&mut self, until: Instant) -> Option<Vec<u8>> {
+        let mut raw = Vec::new();
+        loop {
+            if Instant::now() > until
+                || self.from.buffer().is_empty() && !readable(self.from.get_ref(), until)
+            {
+                return None;
+            }
+            let came = self.from.fill_buf().unwrap();
+            assert!(!came.is_empty(), "Chrome closed its pipe");
+            let end = came.iter().position(|&byte| byte == 0);
+            raw.extend(came.iter().take(end.unwrap_or(came.len())));
+            let used = end.map_or(came.len(), |at| at + 1);
+            self.from.consume(used);
+            if end.is_some() {
+                return Some(raw);
             }
         }
     }
@@ -278,6 +307,50 @@ impl Drop for Browser {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Waits until `pipe` has something to read, or its other end closed, which the read then says;
+/// false when neither came by `until`.
+fn readable(pipe: &File, until: Instant) -> bool {
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let mut asked = libc::pollfd {
+            fd: pipe.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let wait = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: `asked` is the one entry the count names, and `pipe` stays open meanwhile.
+        match unsafe { libc::poll(&raw mut asked, 1, wait) } {
+            0 => return false,
+            1.. => return true,
+            _ => {
+                let error = std::io::Error::last_os_error();
+                assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "{error}");
+            }
+        }
+    }
+}
+
+/// A Chrome that hangs fails its test with the command it did not answer.
+pub(crate) fn a_browser_that_never_answers_fails_its_test() {
+    let mut browser = Browser::start();
+    browser.send("Browser.getVersion", json!({}), false);
+    let id = i32::try_from(browser.child.id()).unwrap();
+    // SAFETY: a signal to the Chrome this test started and still holds; stopped, it reads and
+    // writes nothing, and the kill when it is dropped still ends it.
+    assert_eq!(unsafe { libc::kill(id, libc::SIGSTOP) }, 0);
+    browser.patience = Duration::from_secs(1);
+    let asked = Instant::now();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        browser.send("Browser.getVersion", json!({}), false)
+    }))
+    .unwrap_err();
+    assert_eq!(
+        failed.downcast_ref::<String>().map(String::as_str),
+        Some("Chrome did not answer Browser.getVersion within 1s")
+    );
+    assert!(asked.elapsed() < Duration::from_secs(20));
 }
 
 /// What `Emulation.setEmulatedMedia` sets: reduced motion and `more`. Each call replaces the
