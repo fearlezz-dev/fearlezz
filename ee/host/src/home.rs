@@ -134,8 +134,8 @@ struct Readable {
     repos: Vec<String>,
     /// How many of those they read when GitHub last said it does not say about now.
     unsure: usize,
-    /// Whether some may still be found: a later load asks about them, or GitHub did not answer
-    /// and none they read is known.
+    /// Whether some may still be found: a later load asks about them, for the first time or
+    /// since GitHub did not answer.
     finding: bool,
 }
 
@@ -205,13 +205,14 @@ async fn readable(
         })
         .take(SHOWN)
         .cloned()
-        .collect::<Vec<_>>();
-    // One repository GitHub never answers about does not keep a person who reads others waiting.
-    let nothing_said = repos.is_empty() && said.values().any(Option::is_none);
+        .collect();
+    let unanswered = said
+        .iter()
+        .any(|(repo, said)| said.is_none() && word(repo).is_none());
     Ok(Readable {
         repos,
         unsure,
-        finding: left || nothing_said,
+        finding: left || unanswered,
     })
 }
 

@@ -9,7 +9,7 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
-import { type HomeState, readHome } from "./home";
+import { FINDING, FINDS, type HomeState, readHome } from "./home";
 import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietLine, tabTitle, titleOf } from "./needs";
 import { LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
@@ -22,11 +22,6 @@ import "./needs.css";
 
 /** How long a shown page keeps what the host said, in milliseconds. */
 const EVERY = 20_000;
-/** The same while the host still finds the person's repositories, a few each time it is asked. */
-const FINDING = 3_000;
-/** How many of those quick reads a page makes: enough to hear of every repository the host
- * considers. A GitHub that never answers is then asked as seldom as ever. */
-const FINDS = 40;
 
 /** What the host said of the signed in person: their home, or why it could not say. */
 type Said = Exclude<HomeState, { kind: "signed-out" }>;

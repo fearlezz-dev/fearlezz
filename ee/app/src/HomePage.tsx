@@ -1,9 +1,9 @@
 // The repositories page: for a signed in person what waits for them, their own works and the
 // repositories they may see; for anyone else what Fearlezz is and a way to sign in.
 
-import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
 import { ago } from "./ago";
-import { type HomeState, homeOf } from "./home";
+import { FINDING, FINDS, type HomeState, homeOf, readHome } from "./home";
 import { Icon } from "./icons";
 import { Landing } from "./Landing";
 import { Group, RepoName, Rows, StateIcon } from "./Rows";
@@ -12,10 +12,27 @@ import type { Home, Watched } from "./proof";
 import { TopBar } from "./Shell";
 
 export function HomePage() {
-  const [home] = createResource<HomeState>(homeOf);
+  const [home, { mutate }] = createResource<HomeState>(homeOf);
   const [now, setNow] = createSignal(Date.now() / 1000);
   const tick = setInterval(() => setNow(Date.now() / 1000), 30_000);
   onCleanup(() => clearInterval(tick));
+  // While the host still finds their repositories the page asks again, so what it says of them
+  // comes true by itself. A read that fails keeps what is shown.
+  let finds = 0;
+  let reading = false;
+  createEffect(() => {
+    const state = home();
+    if (state?.kind !== "home" || !state.home.finding) return;
+    const again = setInterval(async () => {
+      if (reading || finds >= FINDS || document.visibilityState !== "visible") return;
+      finds += 1;
+      reading = true;
+      const next = await readHome();
+      reading = false;
+      if (next.kind !== "failed") mutate(next);
+    }, FINDING);
+    onCleanup(() => clearInterval(again));
+  });
   document.title = "Fearlezz";
   // Someone signed out sees the landing page, which draws its own header.
   return (

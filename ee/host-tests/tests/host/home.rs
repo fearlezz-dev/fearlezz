@@ -307,15 +307,54 @@ pub(crate) fn someone_new_is_told_while_their_repositories_are_still_found() {
         "nothing known yet is not nothing waiting: {first:#}"
     );
     drop(failing);
-    // Every repository gets its word at once: how many loads asking takes depends on how many the
-    // tests beside this one make.
-    home_once(&newcomer, |home| {
+    // GitHub answers, but there are more than one load asks about.
+    for repo in [
+        "owner/found-1",
+        "owner/found-2",
+        "owner/found-3",
+        "owner/found-4",
+        "owner/found-5",
+        "owner/found-6",
+        "owner/found-7",
+    ] {
+        Job::push(repo, "main").open(&["tests"]);
+    }
+    let more = home(&newcomer);
+    assert_eq!(more["finding"], true, "some are left to ask: {more:#}");
+
+    // Every repository but one gets its word at once, and they read one of them: how many loads
+    // asking takes depends on how many the tests beside this one make.
+    let all_but_one = || {
         world().worker.sql(
-            "INSERT OR IGNORE INTO readable (login, repo, reads, checked) \
-             SELECT DISTINCT 'newcomer', LOWER(repo), 0, unixepoch() FROM works",
+            "INSERT OR REPLACE INTO readable (login, repo, reads, checked) \
+             SELECT DISTINCT 'newcomer', LOWER(repo), LOWER(repo) = 'owner/found-1', unixepoch() \
+             FROM works WHERE LOWER(repo) != 'owner/doubted'",
         );
+    };
+    world()
+        .worker
+        .sql("DELETE FROM readable WHERE login = 'newcomer' AND repo = 'owner/doubted'");
+    world().worker.sql(
+        "DELETE FROM cache WHERE key IN ('reads:newcomer:owner/doubted', 'public:owner/doubted')",
+    );
+    all_but_one();
+    let failing = github.fail("/repos/owner/doubted", github::Failure::Down);
+    let unanswered = home(&newcomer);
+    assert!(lists(&unanswered, "owner/found-1"), "{unanswered:#}");
+    assert_eq!(
+        unanswered["finding"], true,
+        "one GitHub did not answer about may hold what waits: {unanswered:#}"
+    );
+    drop(failing);
+
+    // One GitHub refuses them for good is not theirs, so nothing is left to find.
+    let _refusing = github.fail("/repos/owner/doubted", github::Failure::Refused);
+    let known = home_once(&newcomer, |home| {
+        all_but_one();
         home["finding"] == false
     });
+    assert!(!lists(&known, "owner/doubted"), "{known:#}");
+    assert_eq!(known["unsure"], 0, "{known:#}");
 }
 
 pub(crate) fn the_health_of_a_repository_counts_its_ci_runs() {

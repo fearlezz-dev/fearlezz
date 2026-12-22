@@ -260,8 +260,8 @@ the person reads, at most 24, by what GitHub last said with their own token, kep
 repository is shown only on a word as fresh as every page takes (five minutes), so each load
 asks again about those they read whose word is older; finding new ones is spread out: each load
 asks about six more at most, those with no word first (newest activity first), then the oldest
-of those they did not read once their word is an hour old. A rate limit or a GitHub failure is
-no word: `unsure` counts the repositories they read before, or that ask something, that GitHub
+of those they did not read once their word is an hour old. A repository GitHub refuses their
+token on for good is one they do not read; a rate limit or a GitHub failure is no word: `unsure` counts the repositories they read before, or that ask something, that GitHub
 did not answer about, and `finding` says that repositories are still to be asked about for them
 (never how many, since those are everyone's), so the page says so instead of showing nothing
 waiting. Their role is asked only where something waits. Those are the only questions a load
@@ -270,8 +270,8 @@ is what the schedule stored, and the repositories are found among the 2000 most 
 works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
 `GET /api/v2/home` again; while a word is older than five minutes, that page waits for those
 access questions as the API did. The overview reads it again every 20 seconds while it is shown
-(every 3 while their repositories are still being found)
-and when a person comes back to it.
+and when a person comes back to it; it and `/repositories` read it every 3 seconds while their
+repositories are still being found.
 
 `/` is that overview for a signed in person (`ee/app/src/NeedsPage.tsx`), where every page's Esc
 leads: one column per kind of ask, each card leading to where the person does it, a merge to

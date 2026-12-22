@@ -109,6 +109,15 @@ test("someone whose repositories are still being found is told so, and sees what
   await expect(page.locator("[data-ask]")).toHaveCount(1, { timeout: 10_000 });
 });
 
+test("the repositories page finds a person's repositories without a reload", async ({ page }) => {
+  await show(page, "/repositories", NEEDS_STATES.finding!);
+  await expect(page.locator("[data-unsure]")).toContainText("still finding your repositories");
+  await expect(page.locator("[data-nothing-waits]")).toHaveCount(0);
+  await serve(page, HOME_STATES.calm!);
+  await expect(page.locator("[data-nothing-waits]")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("[data-unsure]")).toHaveCount(0);
+});
+
 test("the repositories page never says all is done when GitHub did not answer", async ({ page }) => {
   await show(page, "/repositories", HOME_STATES.unsure!);
   await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");

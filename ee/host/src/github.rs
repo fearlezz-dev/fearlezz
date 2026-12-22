@@ -504,7 +504,8 @@ pub async fn installation_token(config: &Config, repo: &str) -> Result<Option<St
 pub enum Sight {
     /// Public, or one they may read.
     Reads,
-    /// Private and not theirs, or not there: GitHub does not tell these apart.
+    /// Private and not theirs, or not there: GitHub does not tell these apart. Also one GitHub
+    /// refuses their token on for good, as when its organization asks for its own sign in.
     Nothing,
     /// The token no longer works.
     BadToken,
@@ -537,6 +538,7 @@ pub async fn sight(config: &Config, repo: &str, token: &str) -> Result<Sight> {
         },
         401 => Sight::BadToken,
         404 => Sight::Nothing,
+        403 | 451 if !reply.silent() => Sight::Nothing,
         // A rate limit or GitHub failing says nothing of who may read it.
         status => {
             return Err(worker::Error::RustError(format!(

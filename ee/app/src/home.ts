@@ -7,6 +7,13 @@ import type { Home } from "./proof";
 /** What the home page shows. */
 export type HomeState = { kind: "home"; home: Home } | { kind: "signed-out" } | { kind: "failed"; why: string };
 
+/** How long a shown page waits before it asks again while the host still finds the person's
+ * repositories, a few each time it is asked, in milliseconds. */
+export const FINDING = 3_000;
+/** How many such reads a page makes at most: enough to hear of every repository the host
+ * considers. A GitHub that never answers is then asked as seldom as ever. */
+export const FINDS = 40;
+
 let first: Promise<HomeState> | undefined;
 
 /** What the home page shows the person whose session this page holds: what the host put in

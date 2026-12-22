@@ -227,6 +227,9 @@ pub(crate) enum Failure {
     /// It refuses the host's own client credentials, as it does a host set up wrong: an OAuth
     /// `error` that says nothing of the person.
     Unconfigured,
+    /// It refuses the person's token on the repository for good, as an organization that asks
+    /// for its own sign in does: `403` that is no rate limit.
+    Refused,
 }
 
 /// An Actions job of a workflow run.
@@ -1190,13 +1193,19 @@ fn serve(stream: TcpStream, state: &Mutex<State>, keys: &Keys) {
             .unwrap_or_else(|e| eprintln!("the fake GitHub could not answer: {e}"));
             return;
         }
-        Some(how @ (Failure::Empty | Failure::Secondary | Failure::Unconfigured)) => {
+        Some(
+            how @ (Failure::Empty | Failure::Secondary | Failure::Unconfigured | Failure::Refused),
+        ) => {
             let (status, answer) = match how {
                 Failure::Secondary => (
                     403,
                     r#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#,
                 ),
                 Failure::Unconfigured => (200, r#"{"error":"incorrect_client_credentials"}"#),
+                Failure::Refused => (
+                    403,
+                    r#"{"message":"Resource protected by organization SAML enforcement."}"#,
+                ),
                 Failure::Empty | Failure::Down | Failure::Limited => (200, "{}"),
             };
             let mut stream = stream;
