@@ -142,7 +142,7 @@ fn the_same_tree_deploys_once() {
     let out = s.fz(&["run", "--stage", "working"]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert_eq!(s.deploys().len(), 1, "two checks, one deploy");
-    // The final stage runs every check again, fresh, on the same tree.
+    // The final stage runs every check that needs the deploy again, on the same tree.
     let out = s.fz(&["run", "--stage", "merge"]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert_eq!(

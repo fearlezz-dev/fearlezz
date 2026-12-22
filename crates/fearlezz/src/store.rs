@@ -39,6 +39,10 @@ pub(crate) struct RunResult {
     pub tree: String,
     /// The journal that ran it, so a result's origin is always visible.
     pub journal: String,
+    /// Whether the work was a pull request from a fork when it ran; none when that was not known,
+    /// as for results stored before this was kept.
+    #[serde(default)]
+    pub fork: Option<bool>,
     pub stage: String,
     pub outcome: Outcome,
     pub exit_code: Option<i32>,
@@ -81,11 +85,49 @@ impl RunResult {
     pub(crate) fn proves_nothing(&self) -> bool {
         self.why.as_ref().is_some_and(Why::proves_nothing)
     }
+}
 
-    /// Whether `journal` made this run at its final stage `final_stage`: the only kind of
-    /// pass the final stage counts, so the proof before a merge is fresh.
-    pub(crate) fn made_at_final(&self, journal: &str, final_stage: &str) -> bool {
-        self.journal == journal && self.stage == final_stage
+/// Which passes of a check the final stage of a piece of work counts: only ones the work made
+/// itself, so nothing another branch or a fork's code left in the store stands in for it.
+#[derive(Clone, Copy)]
+pub(crate) struct AtFinal<'a> {
+    journal: &'a str,
+    stage: &'a str,
+    check: &'a Check,
+    git: &'a crate::git::Git,
+}
+
+impl<'a> AtFinal<'a> {
+    /// For `check` at the final stage `stage` of `journal`, in `git`'s worktree.
+    pub(crate) fn of(
+        journal: &'a str,
+        stage: &'a str,
+        check: &'a Check,
+        git: &'a crate::git::Git,
+    ) -> AtFinal<'a> {
+        AtFinal {
+            journal,
+            stage,
+            check,
+            git,
+        }
+    }
+
+    /// One made at the final stage counts, but a fork's not for work that is no fork's: a journal
+    /// can go on over branches. One made earlier only when it was known then that the work was no
+    /// fork's pull request, and it has not turned out to be one since. A check that needs services
+    /// or the preview runs again there, since an earlier pass may have used data the work left
+    /// behind.
+    pub(crate) fn counts(&self, run: &RunResult) -> bool {
+        if run.journal != self.journal {
+            return false;
+        }
+        let from_fork = || crate::title::from_fork(self.git);
+        if run.stage == self.stage {
+            return run.fork != Some(true) || from_fork() != Some(false);
+        }
+        let needs = &self.check.needs;
+        run.fork == Some(false) && !needs.services && !needs.preview && from_fork() != Some(true)
     }
 }
 

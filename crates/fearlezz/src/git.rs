@@ -97,6 +97,16 @@ impl Git {
         github_slug(url.trim())
     }
 
+    /// Whether every remote, if there is any, is a folder on this machine.
+    pub(crate) fn only_on_this_machine(&self) -> bool {
+        self.git(&["remote", "-v"]).is_ok_and(|remotes| {
+            remotes
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .all(|(_, url)| ["/", ".", "file://"].iter().any(|p| url.starts_with(p)))
+        })
+    }
+
     /// The tags `origin` has now, asked over the network and never answered by a prompt.
     pub(crate) fn origin_tags(&self) -> Result<Vec<String>> {
         let mut cmd = Command::new("git");

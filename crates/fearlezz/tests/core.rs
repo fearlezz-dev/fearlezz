@@ -577,7 +577,7 @@ fn committed_change() -> Repo {
 }
 
 #[test]
-fn ready_needs_only_fresh_proof_of_a_committed_change() {
+fn ready_needs_only_proof_of_a_committed_change() {
     let repo = committed_change();
     let out = repo.fz(FINAL);
     assert!(out.ok, "{}", out.stdout);
@@ -665,24 +665,154 @@ fn only_a_final_run_of_the_whole_work_answers_for_it() {
 // Stages
 
 #[test]
-fn the_final_stage_runs_every_check_fresh_once() {
-    let repo = repo();
-    repo.write("src/lib.rs", "fn b() {}\n");
-    repo.fz(&["run", "--stage", "look", "--no-run"]);
-    repo.fz(&["run"]);
-    assert_eq!(runs(&repo.path(".runs/tests")), 1);
-
-    repo.fz(&["run", "--stage", "merge", "--no-run"]);
-    repo.fz(&["run"]);
-    assert_eq!(runs(&repo.path(".runs/tests")), 2, "fresh at merge");
+fn the_final_stage_counts_what_this_work_already_passed_and_says_from_when() {
+    let repo = committed_change();
+    assert!(repo.fz(&["run", "--stage", "working"]).ok);
+    let later = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(20 * 60 + 20);
+    let out = repo.fz_env(FINAL, &[("FEARLEZZ_NOW", &later.to_string())]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(out.last_line(), READY);
+    assert_eq!(runs(&repo.path(".runs/tests")), 1, "not run again");
     assert_eq!(runs(&repo.path(".runs/e2e")), 1);
+    let said = |id: &str| {
+        let line = format!("reused {id}: this work passed it 20 min ago on the same inputs");
+        out.lines().iter().filter(|l| **l == line).count()
+    };
+    let said = (said("tests"), said("docs"), said("e2e"));
+    assert_eq!(said, (1, 1, 0), "{}", out.stdout);
 
-    repo.fz(&["run"]);
-    assert_eq!(
-        runs(&repo.path(".runs/tests")),
-        2,
-        "a fresh merge result is reused"
-    );
+    let out = repo.fz(&["run", "--fresh"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(runs(&repo.path(".runs/tests")), 2, "--fresh runs all");
+    assert!(!out.stdout.contains("reused tests"), "{}", out.stdout);
+}
+
+#[test]
+fn the_final_stage_never_counts_a_pass_of_other_work() {
+    let repo = committed_change();
+    repo.fz(&["run", "tests"]);
+    let other = repo.worktree("feat/y");
+    std::fs::create_dir_all(other.root.join(".runs")).unwrap();
+    // While working it is taken over, as before; for the last stage the work passes itself.
+    assert!(other.fz(&["run", "tests"]).stdout.contains("1 reused"));
+    let out = other.fz(FINAL);
+    assert_eq!(out.last_line(), READY, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(runs(&other.root.join(".runs/tests")), 1, "{}", out.stdout);
+}
+
+/// Only people who can write to the repository are trusted with their own results.
+#[test]
+fn the_final_stage_counts_nothing_of_a_pull_request_from_a_fork() {
+    for (answer, fresh) in [
+        (r#""isCrossRepository":false"#, false),
+        (r#""isCrossRepository":true"#, true),
+        // Whether it is one is not known.
+        (r#""number":7"#, true),
+    ] {
+        let repo = committed_change();
+        let path = repo.fake_gh(&format!(
+            r#"printf '{{"title":"feat: a","state":"OPEN",{answer}}}'"#
+        ));
+        let env = [("PATH", path.as_str())];
+        assert!(repo.fz_env(&["run", "--stage", "working"], &env).ok);
+        repo.fz_env(&["run", "--stage", "merge", "--no-run"], &env);
+        let status = repo.fz_env(&[], &env);
+        assert_eq!(
+            status.stdout.contains("needs a fresh run"),
+            fresh,
+            "{answer}: {}",
+            status.stdout
+        );
+        let out = repo.fz_env(&["run"], &env);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        let ran = 1 + usize::from(fresh);
+        assert_eq!(runs(&repo.path(".runs/tests")), ran, "{answer}");
+        // What it passed at the last stage itself holds.
+        repo.fz_env(&["run"], &env);
+        assert_eq!(runs(&repo.path(".runs/tests")), ran, "{answer}");
+    }
+}
+
+/// `gh` doing `first` while working and `then` at the last stage; whether `tests` ran again.
+fn runs_again(first: &str, then: &str) -> bool {
+    runs_again_after("working", first, then)
+}
+
+/// As [`runs_again`], with the first run at `stage`.
+fn runs_again_after(stage: &str, first: &str, then: &str) -> bool {
+    let repo = committed_change();
+    let path = repo.fake_gh(". .runs/gh-says");
+    let cache = repo.path(".runs/cache");
+    repo.write(".runs/gh-says", first);
+    let before = repo.fz_env(&["run", "--stage", stage], &[("PATH", &path)]);
+    assert!(before.ok, "{}\n{}", before.stdout, before.stderr);
+    repo.write(".runs/gh-says", then);
+    // Another cache folder, as if the kept answer were a minute old.
+    let env = [
+        ("PATH", path.as_str()),
+        ("XDG_CACHE_HOME", cache.to_str().unwrap()),
+    ];
+    let out = repo.fz_env(FINAL, &env);
+    // With an open pull request it also says how to wait for it.
+    let ready = out.last_line().starts_with(READY);
+    assert!(ready, "{}\n{}", out.stdout, out.stderr);
+    runs(&repo.path(".runs/tests")) == 2
+}
+
+#[test]
+fn a_pass_keeps_whether_it_was_made_on_a_fork() {
+    let pull = |state: &str, fork: bool| {
+        format!(r#"echo '{{"title":"feat: a","state":"{state}","isCrossRepository":{fork}}}'"#)
+    };
+    let down = "echo 'no network' >&2; exit 1";
+    // Closed since, so the branch has no open pull request any more.
+    assert!(runs_again(&pull("OPEN", true), &pull("CLOSED", true)));
+    // Closed or merged before the first run: GitHub still says whose branch it is.
+    for state in ["CLOSED", "MERGED"] {
+        assert!(runs_again(&pull(state, true), &pull(state, true)));
+        assert!(!runs_again(&pull(state, false), &pull(state, false)));
+    }
+    assert!(runs_again(down, &pull("OPEN", false)));
+    assert!(runs_again(&pull("CLOSED", false), &pull("OPEN", true)));
+    // What was known stays known when GitHub does not answer.
+    assert!(!runs_again(&pull("OPEN", false), down));
+    // A journal can go on over branches: a fork's last stage answers for the fork alone.
+    let at_last = |then: &str| runs_again_after("merge", &pull("OPEN", true), then);
+    assert!(at_last(&pull("OPEN", false)));
+    assert!(!at_last(&pull("OPEN", true)));
+    assert!(!at_last(down));
+}
+
+/// Where Fearlezz cannot tell a fork from the project's own work, nothing counts as its own.
+#[test]
+fn work_on_a_remote_that_cannot_be_asked_runs_again_at_the_final_stage() {
+    for (name, url, again) in [
+        ("origin", "/srv/git/widget.git", false),
+        ("origin", "file:///srv/git/widget.git", false),
+        ("origin", "git@github-work:acme/widget.git", true),
+        ("origin", "https://someone@github.com/acme/widget.git", true),
+        ("origin", "https://git.example.com/acme/widget.git", true),
+        ("upstream", "https://github.com/acme/widget.git", true),
+    ] {
+        let repo = committed_change();
+        repo.git(&["remote", "add", name, url]);
+        assert!(repo.fz(&["run", "--stage", "working"]).ok);
+        let out = repo.fz(FINAL);
+        assert!(out.ok, "{url}: {}\n{}", out.stdout, out.stderr);
+        let ran = runs(&repo.path(".runs/tests"));
+        assert_eq!(ran, 1 + usize::from(again), "{name} {url}");
+    }
+}
+
+#[test]
+fn a_newer_pass_of_other_work_does_not_hide_the_works_own() {
+    let repo = committed_change();
+    repo.fz(&["run", "tests"]);
+    let other = repo.worktree("feat/y");
+    std::fs::create_dir_all(other.root.join(".runs")).unwrap();
+    assert_eq!(other.fz(FINAL).last_line(), READY);
+    assert_eq!(repo.fz(FINAL).last_line(), READY);
+    assert_eq!(runs(&repo.path(".runs/tests")), 1);
 }
 
 #[test]
