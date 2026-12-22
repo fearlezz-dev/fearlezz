@@ -52,6 +52,18 @@ async function fullScreen(page: Page) {
   );
 }
 
+// A page whose fonts did not load falls back to the system's, whose letters are wider, so every
+// still would show line breaks and cut off names the real page does not have.
+test("a page is drawn in its own fonts", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const fonts = await page.evaluate(() => [...document.fonts].map((f) => ({ family: f.family.replaceAll('"', ""), status: f.status })));
+  expect(fonts.filter((f) => f.status === "error")).toEqual([]);
+  expect([...new Set(fonts.filter((f) => f.status === "loaded").map((f) => f.family))].sort()).toEqual([
+    "Atkinson Hyperlegible Mono Variable",
+    "Atkinson Hyperlegible Next Variable",
+  ]);
+});
+
 for (const [name, { path, world }] of Object.entries(WORK)) {
   test(`work page: ${name}`, async ({ page }) => {
     await show(page, path ?? WORK_PATH, world);
