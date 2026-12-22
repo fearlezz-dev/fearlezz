@@ -9,6 +9,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use regex::Regex;
+
 /// Every release up to this one, newest first, as release-please writes it.
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 
@@ -48,17 +50,29 @@ fn released(changelog: &str) -> BTreeMap<u64, &str> {
 /// around none, so it is left out.
 pub(crate) fn done(root: &Path) -> Option<String> {
     let mut cmd = Command::new("git");
-    cmd.args(["grep", "-I", "-n", "-o", "-z", "--no-color", "--untracked"])
-        .args(["-E", "(^|[^[:alnum:]_-])fearlezz#[0-9]+"])
-        .args(["--", ".", ":(exclude,icase)*.md"])
+    // Fixed text, which git finds several times faster than a pattern; what is around it is
+    // read here.
+    cmd.args(["grep", "-I", "-n", "-z", "-i", "-F", "--no-color"])
+        .args(["--untracked", "--no-recurse-submodules"])
+        .args(["-e", "fearlezz#", "--", ".", ":(exclude,icase)*.md"])
         .current_dir(root);
     // It also fails when nothing matches.
     let found = crate::process::read(&mut cmd, Some(BUDGET)).ok()?;
+    // Ours alone: no longer name, and no other owner's repository.
+    let change = Regex::new(r"(?i)(?:^|[^\w/-]|\bfearlezz-dev/)fearlezz#([0-9]+)").ok()?;
     let releases = released(CHANGELOG);
     let found = String::from_utf8_lossy(&found);
     let places: Vec<String> = found
         .lines()
-        .filter_map(|line| place(line, &releases))
+        .filter_map(matched)
+        .flat_map(|(file, at, text)| {
+            let numbers = change.captures_iter(text).filter_map(|c| c.get(1));
+            numbers
+                .filter_map(|n| n.as_str().parse::<u64>().ok())
+                .filter_map(|n| Some((n, releases.get(&n)?)))
+                .map(|(n, version)| format!("{file}:{at} (fearlezz#{n}, in {version})"))
+                .collect::<Vec<_>>()
+        })
         .collect();
     let named = places.get(..NAMED).unwrap_or(&places).join(", ");
     let more = match places.len().saturating_sub(NAMED) {
@@ -73,14 +87,12 @@ pub(crate) fn done(root: &Path) -> Option<String> {
     })
 }
 
-/// One match of git's, its file, line and text apart by a NUL (the line's by a colon in an
-/// older git), when its change is in a release.
-fn place(found: &str, releases: &BTreeMap<u64, &str>) -> Option<String> {
+/// The file, line number and text of one line git found, apart by a NUL (the last two by a
+/// colon in an older git).
+fn matched(found: &str) -> Option<(&str, &str, &str)> {
     let (file, rest) = found.split_once('\0')?;
     let (at, text) = rest.split_once(['\0', ':'])?;
-    let number: u64 = text.rsplit_once('#')?.1.parse().ok()?;
-    let version = releases.get(&number)?;
-    Some(format!("{file}:{at} (fearlezz#{number}, in {version})"))
+    Some((file, at, text))
 }
 
 #[cfg(test)]

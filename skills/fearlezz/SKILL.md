@@ -126,7 +126,7 @@ On a developer's machine that sets `FEARLEZZ_QUEUE=<slots>` (the developer's cho
 - `fearlezz --since 2h`: what happened since a moment.
 - `fearlezz --check <check>`: the latest result, with its proof folder.
 - `update: ...` in `fearlezz` or at a session start: a newer Fearlezz is out, or the proof host no longer takes this one. Update it the way this machine installed it and tell the developer; the pin in `fearlezz.toml` moves only when the config needs a newer Fearlezz. `FEARLEZZ_NO_UPDATE_CHECK=1` turns the daily check off on a machine; that is the developer's choice, so never set it yourself.
-- `workaround: ...` in `fearlezz` or at a session start: a file names a change this Fearlezz has, so what works around it may go. When you work around Fearlezz in a project, name the change you wait for in a comment beside it, `fearlezz#` and the number of its pull request, so it is found later. Remove it only once CI and every machine run the version it names (raise the pin in `fearlezz.toml` in the same change), and tell the developer. Markdown files are not searched.
+- `workaround: ...` in `fearlezz` or at a session start: a file names a change this Fearlezz has, so what works around it may go. When you work around Fearlezz in a project, name the change you wait for in a comment beside it, `fearlezz#` and the number of its pull request, so it is found later (only a change Fearlezz's changelog lists is, which most fixes and features are). Remove it only once CI and every machine run the version it names (raise the pin in `fearlezz.toml` in the same change), and tell the developer. Markdown files are not searched.
 
 ## Writing a check
 

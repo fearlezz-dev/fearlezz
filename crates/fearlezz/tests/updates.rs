@@ -355,8 +355,9 @@ fn only_a_comment_that_names_a_released_change_is_a_workaround() {
     repo.write(
         "notes.txt",
         &format!(
-            "{}\nwidget#120\nmy-{}\nhttps://github.com/fearlezz-dev/fearlezz/pull/120\n#120\n",
+            "{}\nwidget#120\nmy-{}\nsomeone/{}\nhttps://github.com/fearlezz-dev/fearlezz/pull/120\n#120\n",
             change(999_999),
+            change(120),
             change(120)
         ),
     );
@@ -400,4 +401,25 @@ fn an_agents_session_start_is_told_of_a_workaround_that_can_go() {
         context.contains(&format!("Workaround: a.toml:1 ({}, in 0.7.0)", change(120))),
         "{context}"
     );
+}
+
+#[test]
+fn a_change_is_found_as_people_write_it_whatever_their_git_settings() {
+    let host = host(OURS, "0.0.0");
+    let repo = repo(&host, "");
+    repo.git(&["config", "submodule.recurse", "true"]);
+    repo.write(
+        "a.toml",
+        &format!(
+            "# {} and fearlezz-dev/{}\n",
+            change(120).replace('f', "F"),
+            change(148)
+        ),
+    );
+    let lines = workarounds(&repo.fz(&[]));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for number in [120, 148] {
+        let place = format!("a.toml:1 ({}, in 0.7.0)", change(number));
+        assert!(lines[0].contains(&place), "{place}: {}", lines[0]);
+    }
 }
