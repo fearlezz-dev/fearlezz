@@ -101,12 +101,15 @@ jobs:
     if: ${{ !cancelled() && (needs.release-please.outputs.release_created == 'true' || needs.allowed.result == 'success') }}
     strategy:
       fail-fast: false
-      # GitHub is often out of macOS machines, so one builds both macOS binaries.
+      # GitHub is often out of macOS machines, so one builds both macOS binaries: an Intel one,
+      # which came sooner than the Apple Silicon ones of macos-latest when they ran short. GitHub
+      # will end its Intel machines one day (it expects 2028 for this one,
+      # actions/runner-images#13739); macos-latest can build the same two then.
       matrix:
         include:
           - { name: linux-x86_64, targets: x86_64-unknown-linux-musl, os: ubuntu-latest }
           - { name: linux-aarch64, targets: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { name: macos, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-latest }
+          - { name: macos, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-26-intel }
     name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     env:

@@ -7,8 +7,8 @@
 
 mod common;
 
-use common::Repo;
 use common::host::{FakeHost, HOST_TOKEN};
+use common::{Repo, executable};
 use serde_json::{Value, json};
 
 const BILLING: &str = "The job was not started because recent account payments have failed or \
@@ -93,8 +93,8 @@ fn shown(repo: &Repo, api: &str, now: &str) -> String {
 /// The same with `env` besides.
 fn shown_with(repo: &Repo, api: &str, now: &str, env: &[(&str, &str)]) -> String {
     let path = repo.fake_gh("");
-    repo.write(
-        ".git/fake-bin/gh",
+    executable(
+        &repo.path(".git/fake-bin/gh"),
         &format!(
             r#"#!/bin/sh
 case "$1" in

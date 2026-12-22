@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, executable};
 
 /// `tests` passes; `unit` and each step of `validate` start with a command an agent would run
 /// by hand, and pass here without a Cargo project or terraform.
@@ -121,12 +121,7 @@ fn sync_writes_hooks_for_the_agents_the_project_uses() {
 fn fake_fearlezz(body: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fearlezz");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    executable(&path, format!("#!/bin/sh\n{body}\n"));
     dir
 }
 

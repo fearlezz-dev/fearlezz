@@ -7,7 +7,7 @@
 mod common;
 
 use common::github::FakeGitHub;
-use common::{Repo, runs};
+use common::{Repo, executable, runs};
 
 /// `tests` fails while `src/broken` exists. Each check appends a line to `.runs/<name>`.
 const CHECKS: &str = r#"
@@ -1440,6 +1440,28 @@ fn the_proof_workflows_run_again_when_the_title_changes() {
     }
 }
 
+/// GitHub lets a job with `always()` finish in a run that was cancelled, so a gate would turn
+/// green on the title or commit that is no longer there. With `!cancelled()` it ends cancelled,
+/// which is no pass, and it still judges a run in which only a leg was cancelled.
+#[test]
+fn the_gate_of_a_cancelled_run_never_passes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for file in [
+        ".github/workflows/proof.yml",
+        ".github/workflows/prove.yml",
+        "README.md",
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let gates: Vec<&str> = text
+            .split("needs: [plan, leg]\n")
+            .skip(1)
+            .filter_map(|after| after.lines().next())
+            .map(str::trim)
+            .collect();
+        assert_eq!(gates, ["if: ${{ !cancelled() }}"], "{file}");
+    }
+}
+
 #[test]
 fn checks_that_record_pictures_get_ffmpeg_on_the_runner() {
     for field in [
@@ -1464,12 +1486,10 @@ fn checks_that_record_pictures_get_ffmpeg_on_the_runner() {
 
 /// A folder holding ffmpeg and ffprobe that do nothing.
 fn fake_ffmpeg(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::create_dir_all(dir).unwrap();
     for name in ["ffmpeg", "ffprobe"] {
         let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable(&path, "#!/bin/sh\nexit 0\n");
     }
 }
 

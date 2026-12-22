@@ -7,7 +7,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{Repo, runs};
+use common::{Repo, executable, runs};
 
 const RECORD: &str = r#"set -e
 echo run >> "$COUNTER"
@@ -561,7 +561,6 @@ echo '<testsuites><testsuite tests="1"><testcase name="home"/></testsuite></test
 
 #[test]
 fn the_playwright_piece_compares_the_stills_playwright_writes() {
-    use std::os::unix::fs::PermissionsExt as _;
     let repo = Repo::new(
         "use = [\"playwright\"]\n",
         &[
@@ -571,12 +570,7 @@ fn the_playwright_piece_compares_the_stills_playwright_writes() {
         ],
     );
     // Installed in the main checkout only, as npm does; the piece clones it into the base.
-    repo.write("node_modules/.bin/playwright", FAKE_PLAYWRIGHT);
-    std::fs::set_permissions(
-        repo.path("node_modules/.bin/playwright"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    executable(&repo.path("node_modules/.bin/playwright"), FAKE_PLAYWRIGHT);
     repo.branch("feat/blue");
     repo.write("src/color.css", "blue");
     repo.fz(&["run", "--stage", "look", "--no-run"]);
@@ -1075,10 +1069,8 @@ fn on_path(tool: &str) -> PathBuf {
 
 /// A folder with `script` as an executable called `name`.
 fn tool(dir: &std::path::Path, name: &str, script: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
     let path = dir.join(name);
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable(&path, script);
 }
 
 /// A folder holding ffmpeg and ffprobe that run `before`, then the real program, and `calls`,

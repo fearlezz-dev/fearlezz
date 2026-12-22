@@ -14,7 +14,7 @@ Read https://github.com/fearlezz-dev/fearlezz/blob/main/SETUP.md and set up Fear
 
 - A project declares **checks** in `fearlezz.toml`: any command and the stage it belongs to. `use = ["rust"]` pulls in ready pieces (built in, from the repo, or from someone's repo) that the project tunes field by field.
 - Each piece of work has a **journal**. The agent runs every check of its stage and moves through **stages**: exploring, working, look, merge.
-- Results are stored by the hash of their inputs (every file outside `no_proof`, or the files a check names), so unchanged work is never run twice, across worktrees too; an edit to prose reruns nothing. The final stage counts only what this work passed itself on the same inputs, says from when, and runs the rest; a check that needs services or the preview, and every check of a pull request from a fork, runs again there. That needs an `origin` on github.com and a signed in `gh`, which says whether a pull request is from a fork; without them every check runs again, unless the repository has no remote on another machine. `--fresh` runs everything.
+- Results are stored by the hash of their inputs (every file outside `no_proof`, or the files a check names), so unchanged work is never run twice, across worktrees too; an edit to prose reruns nothing. The final stage counts only what this work passed itself on the same inputs, says from when, and runs the rest; a check that needs services or the preview, and every check of a pull request from a fork, runs again there. Whether a pull request is from a fork it asks a signed in `gh`, for an `origin` plainly on GitHub (no ssh alias); what passed before the final stage while that was not known runs again, unless the repository has no remote on another machine. `--fresh` runs everything.
 - Checks can report **findings** at file and line (clippy, SARIF from any linter, or their own). Only findings on lines the change touched block, so old code never blocks new work.
 - **Rules** cover what tests cannot: paths a change may not touch, naming, files that need a companion, and code patterns per language (through ast-grep), judged like findings.
 - Pieces also carry **settings** (lint levels, analyzer rules, agent permissions). `fearlezz setup sync` writes them into each tool's own file, so editors agree, and a check catches drift.
@@ -266,7 +266,7 @@ jobs:
           leg: ${{ toJSON(matrix) }}
   gate:
     needs: [plan, leg]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -278,7 +278,7 @@ jobs:
           gate: true
 ```
 
-The plan (`fearlezz run --ci --plan`) prints the legs for `matrix.include`. Each leg (`--leg`) runs its own checks and keeps its bundle. The gate (`--gate`) combines them into one proof with one job summary: a leg that failed, was cancelled or never ran leaves the commit not proven, and the gate alone judges what the change weakens. Dropping a platform from a check's `on`, or giving a platform another runner, weakens the proof.
+The plan (`fearlezz run --ci --plan`) prints the legs for `matrix.include`. Each leg (`--leg`) runs its own checks and keeps its bundle. The gate (`--gate`) combines them into one proof with one job summary: a leg that failed, was cancelled or never ran leaves the commit not proven, and the gate alone judges what the change weakens. Give the gate `if: ${{ !cancelled() }}`, never `always()`: with that, the gate of a cancelled run could still turn green for an old title. Dropping a platform from a check's `on`, or giving a platform another runner, weakens the proof.
 
 A pull request reuses a check's pass from the newest proof a push to its base branch kept, of the base commit or one before it, when the check read the same inputs on the same platform there and on the base commit, so a change runs only the checks its inputs reach; the summary marks those `reused`. An edited pull request (`edited`) keeps what its newest earlier run proved of the very same commit, never for a pull request from a fork, nor for a check that failed, is unstable or could not run on the base commit: a new title runs only the checks that read it (with the checks in the same leg that show pictures), and the gate judges red before green again. Give the workflow the `concurrency` shown at the top, for the whole workflow, so a new description waits for the proof that runs. A push proves everything fresh, so a check whose `inputs` leave out a file it reads is caught on the base branch. Locally a check runs once, unless every platform it is on names another `os`.
 

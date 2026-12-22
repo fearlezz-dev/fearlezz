@@ -45,8 +45,18 @@ type Asked = Result<Pull, NoTitle>;
 struct Pull {
     title: String,
     open: bool,
-    /// Whether its branch is in a fork; none when `gh` did not say.
-    fork: Option<bool>,
+    /// None when `gh` did not say.
+    whose: Option<Whose>,
+}
+
+/// Whose work it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Whose {
+    /// The project's own: of someone who can write to the repository.
+    Own,
+    /// The pull request with this number, from a fork.
+    Fork(u64),
 }
 
 /// Why the change has no title.
@@ -102,19 +112,19 @@ pub(crate) fn of(git: &Git) -> Found {
     }
 }
 
-/// Whether the work here is a pull request from a fork, also one that is closed or merged; none
-/// when that is not known. A branch without a pull request is the developer's own, and so is any
+/// Whose the work here is, a fork's also when its pull request is closed or merged; none when
+/// that is not known. A branch without a pull request is the developer's own, and so is any
 /// in a repository with no remote but folders on this machine. Of any other remote that is not
 /// plainly GitHub's nobody can be asked, so it is not known.
-pub(crate) fn from_fork(git: &Git) -> Option<bool> {
+pub(crate) fn whose(git: &Git) -> Option<Whose> {
     // A runner's results stay on it, so there it is never asked.
     if crate::action::Workflow::read().actions {
         return None;
     }
     match pull(git) {
-        Ok(pull) => pull.fork,
-        Err(NoTitle::NoOpenPull) => Some(false),
-        Err(NoTitle::NotOnGitHub) => git.only_on_this_machine().then_some(false),
+        Ok(pull) => pull.whose,
+        Err(NoTitle::NoOpenPull) => Some(Whose::Own),
+        Err(NoTitle::NotOnGitHub) => git.only_on_this_machine().then_some(Whose::Own),
         Err(
             NoTitle::NoPullRequestEvent
             | NoTitle::NoBranch
@@ -144,7 +154,7 @@ fn local(git: &Git) -> Asked {
     git.github_repository().ok_or(NoTitle::NotOnGitHub)?;
     let branch = git.branch().ok().ok_or(NoTitle::NoBranch)?;
     let key = format!("{}\n{branch}", git.common.display());
-    kept("pulls", &key, || ask(git))
+    kept("pull", &key, || ask(git))
 }
 
 /// What `gh pr view` says about the checked out branch's pull request.
@@ -153,15 +163,21 @@ fn ask(git: &Git) -> Asked {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Said {
+        number: Option<u64>,
         title: String,
         state: String,
         is_cross_repository: Option<bool>,
     }
     let mut cmd = Command::new("gh");
-    cmd.args(["pr", "view", "--json", "title,state,isCrossRepository"])
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .current_dir(&git.root);
+    cmd.args([
+        "pr",
+        "view",
+        "--json",
+        "number,title,state,isCrossRepository",
+    ])
+    .env("GH_PROMPT_DISABLED", "1")
+    .env("GH_NO_UPDATE_NOTIFIER", "1")
+    .current_dir(&git.root);
     let out = match crate::process::read(&mut cmd, Some(BUDGET)) {
         Ok(out) => out,
         Err(Failed::Start { .. }) => return Err(NoTitle::NoGh),
@@ -180,6 +196,10 @@ fn ask(git: &Git) -> Asked {
     Ok(Pull {
         title: said.title,
         open: said.state == "OPEN",
-        fork: said.is_cross_repository,
+        whose: match (said.is_cross_repository, said.number) {
+            (Some(false), _) => Some(Whose::Own),
+            (Some(true), Some(number)) => Some(Whose::Fork(number)),
+            _ => None,
+        },
     })
 }

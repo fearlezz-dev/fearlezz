@@ -10,8 +10,9 @@ pub(crate) mod registry;
 pub(crate) mod server;
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
+use std::process::{Command as StdCommand, Stdio};
 
 use assert_cmd::Command;
 use tempfile::TempDir;
@@ -105,9 +106,8 @@ impl Repo {
         let bin = self.path(".git/fake-bin");
         fs::create_dir_all(&bin).unwrap();
         let gh = bin.join("gh");
-        let asked = r#"[ "$*" = "pr view --json title,state,isCrossRepository" ] || { echo "gh asked: $*" >&2; exit 2; }"#;
-        fs::write(&gh, format!("#!/bin/sh\n{asked}\n{script}\n")).unwrap();
-        fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let asked = r#"[ "$*" = "pr view --json number,title,state,isCrossRepository" ] || { echo "gh asked: $*" >&2; exit 2; }"#;
+        executable(&gh, format!("#!/bin/sh\n{asked}\n{script}\n"));
         format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
     }
 
@@ -217,6 +217,23 @@ pub(crate) fn bare_path(tools: &[&str]) -> TempDir {
         std::os::unix::fs::symlink(real, bin.path().join(tool)).unwrap();
     }
     bin
+}
+
+/// Writes `script` to `path` as a program a test can run. A process of its own writes it: a
+/// program another test starts at that moment would hold this process's open file for a while,
+/// and Linux runs no file that is open for writing ("Text file busy").
+pub(crate) fn executable(path: &Path, script: impl AsRef<str>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut writer = StdCommand::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = writer.stdin.take().unwrap();
+    stdin.write_all(script.as_ref().as_bytes()).unwrap();
+    drop(stdin);
+    assert!(writer.wait().unwrap().success(), "{}", path.display());
 }
 
 pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
@@ -330,8 +347,7 @@ fn sealed_gh() -> PathBuf {
                 .join(format!("fearlezz-tests-sealed-gh-{}", std::process::id()));
             fs::create_dir_all(&bin).unwrap();
             let gh = bin.join("gh");
-            fs::write(&gh, "#!/bin/sh\necho 'gh is sealed in tests' >&2\nexit 1\n").unwrap();
-            fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            executable(&gh, "#!/bin/sh\necho 'gh is sealed in tests' >&2\nexit 1\n");
             bin
         })
         .clone()

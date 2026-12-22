@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, executable};
 
 /// A linter that flags every line containing TODO (gate) or XXX (flag), anywhere in src.
 const CONFIG: &str = r#"
@@ -602,19 +602,13 @@ fn a_scanner_told_never_to_fail_on_what_it_finds_only_fails_by_crashing() {
         repo.fz(&["run", "--stage", "working", "--no-run"]);
         repo.write("src/a.txt", &format!("{OLD}five\n"));
         // As gitleaks does after a partial scan: what it found so far, then exit 1.
-        repo.write(
-            &format!("node_modules/.bin/{tool}"),
+        executable(
+            &repo.path(&format!("node_modules/.bin/{tool}")),
             r#"#!/bin/sh
 echo '{"runs":[{"results":[{"ruleId":"r","level":"note","message":{"text":"old"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a.txt"},"region":{"startLine":1}}}]}]}]}'
 exit 1
 "#,
         );
-        let path = repo.path(&format!("node_modules/.bin/{tool}"));
-        std::process::Command::new("chmod")
-            .arg("+x")
-            .arg(&path)
-            .status()
-            .unwrap();
         let out = repo.fz(&["run", check]);
         assert!(!out.ok, "{piece}: {}\n{}", out.stdout, out.stderr);
         assert!(
