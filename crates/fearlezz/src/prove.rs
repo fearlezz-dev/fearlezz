@@ -350,9 +350,13 @@ pub(crate) fn run(
         .as_ref()
         .and_then(|o| o.workflow.pushed_default())
         .map(str::to_string);
-    let mut report = match out {
-        Some(out) => Report::ci(ctx, &wt, &targets, out, leg.as_ref())?,
-        None => Report::local(ctx, &targets)?,
+    let mut report = if let Some(out) = out {
+        Report::ci(ctx, &wt, &targets, out, leg.as_ref())?
+    } else {
+        for note in ctx.base_notes() {
+            println!("{note}");
+        }
+        Report::local(ctx, &targets)?
     };
     report.proof.checks.extend(left_out);
     if targets.is_empty() {

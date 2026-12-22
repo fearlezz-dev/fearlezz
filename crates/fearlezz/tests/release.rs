@@ -991,3 +991,601 @@ fn an_xcconfig_without_a_product_name_is_named_by_its_file() {
         out.stdout
     );
 }
+
+/// A place of its own for widget 1.2.0 that has it once `.<name>` is there, and says in
+/// `.order` when it publishes. `more` holds its other fields.
+fn shop(name: &str, publish: &str, more: &str) -> String {
+    format!(
+        "[release.{name}]\npublish = \"echo {name} >> .order; {publish}\"\nlanded = \"test -f .{name}\"\nversion = \"Cargo.toml\"\nwait = 0\n{more}\n"
+    )
+}
+
+/// The places that published, in the order they did.
+fn order(repo: &Repo) -> Vec<String> {
+    std::fs::read_to_string(repo.path(".order"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+/// A repository of widget 1.2.0 with these places, whose origin has these tags.
+fn tagged(config: &str, tags: &[&str]) -> (Repo, tempfile::TempDir) {
+    let repo = Repo::new(config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+    let origin = tempfile::tempdir().unwrap();
+    let url = origin.path().to_str().unwrap();
+    repo.git(&["init", "-q", "--bare", url]);
+    repo.git(&["remote", "add", "origin", url]);
+    for tag in tags {
+        repo.git(&["push", "-q", "origin", &format!("HEAD:refs/tags/{tag}")]);
+    }
+    (repo, origin)
+}
+
+#[test]
+fn a_place_publishes_after_the_ones_it_names() {
+    let config = [
+        shop("a", "touch .a", "after = [\"b\"]"),
+        shop("b", "touch .b", "after = [\"c\"]"),
+        shop("c", "touch .c", ""),
+    ]
+    .concat();
+    let repo = Repo::new(&config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(order(&repo), ["c", "b", "a"]);
+}
+
+#[test]
+fn a_place_is_not_tried_until_the_ones_before_it_have_the_release() {
+    let config = [
+        shop("github", "test -f .fixed && touch .github", ""),
+        shop("other", "touch .other", ""),
+        shop("tap", "touch .tap", "after = [\"github\"]"),
+        shop("site", "touch .site", "after = [\"tap\"]"),
+    ]
+    .concat();
+    let repo = Repo::new(&config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert_eq!(order(&repo), ["github", "other"]);
+    for line in [
+        "tap: not tried: github does not have its release yet",
+        "site: not tried: tap does not have its release yet",
+    ] {
+        assert!(out.stdout.contains(line), "{}", out.stdout);
+    }
+
+    // The cause fixed, running it again finishes the release from where it stopped.
+    repo.write(".fixed", "");
+    let again = repo.fz(&["run", "--release"]);
+    assert!(again.ok, "{}\n{}", again.stdout, again.stderr);
+    assert_eq!(order(&repo), ["github", "other", "github", "tap", "site"]);
+}
+
+#[test]
+fn an_order_that_cannot_be_is_an_error_before_anything_publishes() {
+    for (config, why) in [
+        (
+            shop("tap", "touch .tap", "after = [\"githbu\"]"),
+            "release.tap: after names \"githbu\", which is no place of [release]; places are tap",
+        ),
+        (
+            [
+                shop("a", "touch .a", "after = [\"b\"]"),
+                shop("b", "touch .b", "after = [\"a\"]"),
+                shop("c", "touch .c", ""),
+            ]
+            .concat(),
+            "release: a, b wait for each other through after; drop one of them",
+        ),
+    ] {
+        let repo = Repo::new(&config, &[("Cargo.toml", CARGO), (".gitignore", ".*\n")]);
+        let out = repo.fz(&["run", "--release"]);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(out.stderr.contains(why), "{}", out.stderr);
+        assert_eq!(order(&repo), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_stays_when_an_older_release_is_built_again() {
+    let config = [
+        shop("files", "touch .files", ""),
+        shop(
+            "tap",
+            "touch .tap",
+            "keeps = \"newest\"\nafter = [\"files\"]",
+        ),
+        shop("site", "touch .site", "after = [\"tap\"]"),
+    ]
+    .concat();
+    // 1.10.0 is newer than 1.2.0 by its numbers, not its letters; the other tags are of
+    // something else.
+    let (repo, _origin) = tagged(
+        &config,
+        &["v1.2.0", "v1.10.0", "v1", "other-v9.0.0", "vnext"],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("tap: stays as it is: v1.10.0 is newer than v1.2.0"),
+        "{}",
+        out.stdout
+    );
+    // A place that stays has what it should, so the one after it goes on.
+    assert_eq!(order(&repo), ["files", "site"]);
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_follows_the_newest_release() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, _origin) = tagged(&config, &["v1.1.0", "v1.2.0"]);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(order(&repo), ["tap"]);
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_never_guesses_what_the_newest_is() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, origin) = tagged(&config, &["v1.2.0"]);
+    drop(origin);
+    let out = repo.fz(&["run", "--release"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("tap: asking origin for its tags"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(order(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn a_release_plan_says_what_each_place_has_and_publishes_nothing() {
+    let reg = FakeRegistry::start();
+    let tar = "the binary";
+    reg.put(RELEASE_PATH, &github_release(&[]));
+    let config = [
+        github_place(&reg, "echo github >> .order"),
+        shop("shelf", "touch .shelf", ""),
+        shop("tap", "touch .tap", "after = [\"github\"]"),
+    ]
+    .concat();
+    let repo = Repo::new(
+        &config,
+        &[
+            ("Cargo.toml", CARGO),
+            (".gitignore", ".*\n"),
+            ("dist/widget.tar.gz", tar),
+        ],
+    );
+    repo.write(".shelf", "");
+    let before = repo.git(&["status", "--porcelain", "--ignored"]);
+    let plan = || {
+        repo.fz_env(
+            &["run", "--release", "--plan"],
+            &[("GITHUB_REPOSITORY", "acme/widget")],
+        )
+    };
+    let out = plan();
+    assert!(!out.ok, "{}", out.stdout);
+    for line in [
+        "github: widget v1.2.0 is not there: widget.tar.gz is not there",
+        "shelf: widget 1.2.0 is already there",
+        "tap: widget 1.2.0 is not there, and goes after github",
+    ] {
+        assert!(out.stdout.contains(line), "{}", out.stdout);
+    }
+    assert_eq!(
+        out.last_line(),
+        "next: not released yet: github, tap; the release workflow publishes with fearlezz run --release"
+    );
+    assert_eq!(order(&repo), Vec::<String>::new());
+    assert_eq!(before, repo.git(&["status", "--porcelain", "--ignored"]));
+
+    // Once every place has it, the plan says so and passes.
+    reg.put(
+        RELEASE_PATH,
+        &github_release(&[("widget.tar.gz", &sha256(tar.as_bytes()))]),
+    );
+    repo.write(".tap", "");
+    let done = plan();
+    assert!(done.ok, "{}\n{}", done.stdout, done.stderr);
+    assert_eq!(done.last_line(), "next: every place has its release");
+}
+
+#[test]
+fn a_release_plan_that_cannot_ask_a_place_says_so() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, origin) = tagged(&config, &["v1.2.0"]);
+    drop(origin);
+    let out = repo.fz(&["run", "--release", "--plan"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert_eq!(
+        out.last_line(),
+        "next: fix what could not be asked, then fearlezz run --release --plan again"
+    );
+}
+
+#[test]
+fn a_plan_belongs_to_a_proof_or_a_release() {
+    let repo = Repo::new("", &[]);
+    let out = repo.fz(&["run", "--plan"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("--ci") && out.stderr.contains("--release"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_flag_of_another_run_never_publishes() {
+    let repo = Repo::new(
+        &shop("tap", "touch .tap", ""),
+        &[("Cargo.toml", CARGO), (".gitignore", ".*\n")],
+    );
+    for flags in [
+        &["--gate", "."][..],
+        &["--leg", "linux"],
+        &["--proof", "out"],
+        &["--reuse", "."],
+        &["--scheduled"],
+        &["--no-run"],
+        &["--reason", "why"],
+    ] {
+        let out = repo.fz(&[&["run", "--release"], flags].concat());
+        assert!(!out.ok, "{flags:?}: {}", out.stdout);
+        assert_eq!(order(&repo), Vec::<String>::new(), "{flags:?}");
+    }
+}
+
+#[test]
+fn a_prerelease_is_never_the_newest() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, _origin) = tagged(
+        &config,
+        &["v1.2.0", "v1.3.0-rc.1", "v1.3.0-rc.2", "v2024-01-01", "v7"],
+    );
+    let out = repo.fz(&["run", "--release"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(order(&repo), ["tap"]);
+
+    // Released itself, it leaves the place to the newest release.
+    repo.write("Cargo.toml", &CARGO.replace("1.2.0", "1.3.0-rc.1"));
+    repo.remove(".tap");
+    let pre = repo.fz(&["run", "--release"]);
+    assert!(pre.ok, "{}\n{}", pre.stdout, pre.stderr);
+    assert!(
+        pre.stdout
+            .contains("tap: stays as it is: v1.3.0-rc.1 is a prerelease"),
+        "{}",
+        pre.stdout
+    );
+    assert_eq!(order(&repo), ["tap"]);
+}
+
+#[test]
+fn a_place_that_keeps_the_newest_needs_the_release_tagged_by_its_own_pattern() {
+    let config = shop("tap", "touch .tap", "keeps = \"newest\"");
+    let (repo, _origin) = tagged(&config, &["cli-v1.2.0", "cli-v1.10.0"]);
+    let why = "origin has no tag v1.2.0, so whether it is the newest release is unknown; \
+               set tag in [release.tap] to how the release is tagged";
+    for (args, start) in [
+        (&["run", "--release"][..], "tap: "),
+        (
+            &["run", "--release", "--plan"],
+            "tap: widget 1.2.0 is not there: ",
+        ),
+    ] {
+        let out = repo.fz(args);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(
+            out.stdout.contains(&format!("{start}{why}")),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(order(&repo), Vec::<String>::new());
+    }
+}
+
+/// The formula a project keeps, with what each release fills in.
+const FORMULA: &str = r##"class Widget < Formula
+  version "{{version}}"
+  url "https://example.com/{{tag}}/widget.tar.gz"
+  sha256 "{{sha256 widget.tar.gz}}"
+
+  test do
+    assert_match "widget #{version}", shell_output("#{bin}/widget")
+  end
+end
+"##;
+
+/// Homebrew's place for widget 1.2.0, and GitHub's tap `acme/homebrew-tap` in a folder.
+struct TapWorld {
+    repo: Repo,
+    _origin: tempfile::TempDir,
+    dir: tempfile::TempDir,
+    api: FakeRegistry,
+}
+
+impl TapWorld {
+    fn new(formula: &str, tags: &[&str]) -> TapWorld {
+        let config = "[release.homebrew]\nversion = \"Cargo.toml\"\ntap = \"acme/homebrew-tap\"\nformula = \"packaging/widget.rb\"\nfiles = [\"dist/*.tar.gz\"]\nwait = 0\n";
+        let (repo, origin) = tagged(config, tags);
+        repo.write("packaging/widget.rb", formula);
+        repo.write("dist/widget.tar.gz", "the binary");
+        let dir = tempfile::tempdir().unwrap();
+        let tap = dir.path().join("taps/acme/homebrew-tap.git");
+        std::fs::create_dir_all(&tap).unwrap();
+        repo.git(&["init", "-q", "--bare", "-b", "main", tap.to_str().unwrap()]);
+        // A tap has a README before its first formula.
+        let seed = dir.path().join("seed");
+        repo.git(&["clone", "-q", tap.to_str().unwrap(), seed.to_str().unwrap()]);
+        std::fs::write(seed.join("README.md"), "The tap.\n").unwrap();
+        let at = seed.to_str().unwrap();
+        repo.git(&["-C", at, "add", "-A"]);
+        repo.git(&[
+            "-C",
+            at,
+            "-c",
+            "user.name=Dev",
+            "-c",
+            "user.email=dev@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "a tap",
+        ]);
+        repo.git(&["-C", at, "push", "-q", "origin", "HEAD:main"]);
+        // GitHub over ssh: notes how it was called, then serves the tap from its folder.
+        let ssh = dir.path().join("bin/ssh");
+        std::fs::create_dir_all(ssh.parent().unwrap()).unwrap();
+        std::fs::write(
+            &ssh,
+            r#"#!/usr/bin/env bash
+while [ $# -gt 1 ]; do
+  case "$1" in
+    -i) key=$2; shift 2 ;;
+    -F) shift 2 ;;
+    -o) case "$2" in UserKnownHostsFile=*) hosts=${2#*=} ;; Global*) echo "$2" > "$SSH_SEEN.global" ;; esac; shift 2 ;;
+    *) host=$1; shift ;;
+  esac
+done
+{ echo "to $host"; stat -c "key mode %a" "$key" 2>/dev/null || stat -f "key mode %Lp" "$key"; cat "$key" "$hosts"; } > "$SSH_SEEN"
+cd "$TAPS" && exec sh -c "$1"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let api = FakeRegistry::start();
+        api.put("meta", r#"{"ssh_keys": ["ssh-ed25519 AAAAhost"]}"#);
+        TapWorld {
+            repo,
+            _origin: origin,
+            dir,
+            api,
+        }
+    }
+
+    fn release(&self, more: &[&str]) -> common::Output {
+        self.release_env(more, &[])
+    }
+
+    fn release_env(&self, more: &[&str], env: &[(&str, &str)]) -> common::Output {
+        let at = |p: &str| self.dir.path().join(p).to_str().unwrap().to_string();
+        let path = format!("{}:{}", at("bin"), std::env::var("PATH").unwrap());
+        let (taps, seen) = (at("taps"), at("seen"));
+        let mut all = vec![
+            ("PATH", path.as_str()),
+            ("TAPS", &taps),
+            ("SSH_SEEN", &seen),
+            ("GITHUB_API_URL", &self.api.url),
+            (
+                "HOMEBREW_TAP_DEPLOY_KEY",
+                "-----KEY-----\nc2VjcmV0\n-----END-----",
+            ),
+        ];
+        all.extend_from_slice(env);
+        self.repo
+            .fz_env(&[&["run", "--release"], more].concat(), &all)
+    }
+
+    fn tap(&self, args: &[&str]) -> String {
+        let tap = self.dir.path().join("taps/acme/homebrew-tap.git");
+        self.repo
+            .git(&[&["-C", tap.to_str().unwrap()], args].concat())
+    }
+
+    fn commits(&self) -> usize {
+        self.tap(&["log", "--format=%s", "main"]).lines().count()
+    }
+}
+
+#[test]
+fn a_homebrew_tap_gets_the_formula_of_the_release() {
+    let world = TapWorld::new(FORMULA, &["v1.2.0"]);
+    let out = world.release(&[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("homebrew: widget 1.2.0 landed"),
+        "{}",
+        out.stdout
+    );
+    let formula = world.tap(&["show", "main:Formula/widget.rb"]);
+    let expected = FORMULA
+        .replace("{{version}}", "1.2.0")
+        .replace("{{tag}}", "v1.2.0")
+        .replace("{{sha256 widget.tar.gz}}", &sha256(b"the binary"));
+    assert_eq!(formula.trim_end(), expected.trim_end());
+    assert_eq!(
+        world.tap(&["log", "-1", "--format=%s", "main"]).trim_end(),
+        "widget 1.2.0"
+    );
+    // The rest of the tap stays, and GitHub is reached with the deploy key alone, checked
+    // against the host keys GitHub says it has.
+    assert!(
+        world
+            .tap(&["ls-tree", "--name-only", "main"])
+            .contains("README.md")
+    );
+    let seen = std::fs::read_to_string(world.dir.path().join("seen")).unwrap();
+    let machine = std::fs::read_to_string(world.dir.path().join("seen.global"));
+    assert_eq!(
+        machine.unwrap_or_default().trim_end(),
+        "GlobalKnownHostsFile=/dev/null",
+        "the machine's own host keys count too"
+    );
+    assert_eq!(
+        seen,
+        "to git@github.com\nkey mode 600\n-----KEY-----\nc2VjcmV0\n-----END-----\ngithub.com ssh-ed25519 AAAAhost\n"
+    );
+    assert!(!out.stdout.contains("c2VjcmV0") && !out.stderr.contains("c2VjcmV0"));
+
+    let again = world.release(&[]);
+    assert!(again.ok, "{}\n{}", again.stdout, again.stderr);
+    assert!(
+        again
+            .stdout
+            .contains("homebrew: widget 1.2.0 is already there"),
+        "{}",
+        again.stdout
+    );
+    assert_eq!(world.commits(), 2);
+}
+
+#[test]
+fn a_release_built_again_with_other_bytes_updates_the_tap() {
+    let world = TapWorld::new(FORMULA, &["v1.2.0"]);
+    assert!(world.release(&[]).ok);
+    world.repo.write("dist/widget.tar.gz", "other bytes");
+    let out = world.release(&[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        world
+            .tap(&["show", "main:Formula/widget.rb"])
+            .contains(&sha256(b"other bytes"))
+    );
+}
+
+#[test]
+fn a_tap_is_only_read_by_a_plan_and_never_goes_back() {
+    let world = TapWorld::new(FORMULA, &["v1.2.0"]);
+    let plan = world.release(&["--plan"]);
+    assert!(!plan.ok, "{}", plan.stdout);
+    assert!(
+        plan.stdout.contains(
+            "homebrew: widget 1.2.0 is not there: acme/homebrew-tap has no Formula/widget.rb"
+        ),
+        "{}",
+        plan.stdout
+    );
+    assert_eq!(world.commits(), 1);
+
+    let old = TapWorld::new(FORMULA, &["v1.2.0", "v1.3.0"]);
+    let out = old.release(&[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("homebrew: stays as it is"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(old.commits(), 1);
+}
+
+#[test]
+fn a_formula_that_cannot_be_filled_in_never_reaches_the_tap() {
+    for (formula, why) in [
+        (
+            "sha256 \"{{sha256 widget-mac.tar.gz}}\"\n",
+            "packaging/widget.rb names widget-mac.tar.gz, which is none of its files: widget.tar.gz",
+        ),
+        (
+            "version \"{{verison}}\"\n",
+            "packaging/widget.rb has {{verison}}; Fearlezz fills in {{version}}, {{tag}} and {{sha256 <file>}}",
+        ),
+    ] {
+        let world = TapWorld::new(formula, &["v1.2.0"]);
+        let out = world.release(&[]);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(why), "{}", out.stdout);
+        assert_eq!(world.commits(), 1);
+    }
+}
+
+#[test]
+fn a_place_says_how_it_publishes_or_names_a_tap() {
+    for (place, why) in [
+        (
+            "version = \"Cargo.toml\"\n",
+            "release.shop: it needs publish and landed, or tap and formula",
+        ),
+        (
+            "tap = \"acme/homebrew-tap\"\nversion = \"Cargo.toml\"\n",
+            "release.shop: a tap needs formula, the formula's file in this repository",
+        ),
+        (
+            "tap = \"homebrew-tap\"\nformula = \"w.rb\"\nversion = \"Cargo.toml\"\n",
+            "release.shop: tap = \"homebrew-tap\" is no GitHub repository, such as acme/homebrew-tap",
+        ),
+        (
+            "formula = \"w.rb\"\npublish = \"true\"\nlanded = \"true\"\nversion = \"Cargo.toml\"\n",
+            "release.shop: formula needs tap, the tap's repository on GitHub",
+        ),
+        (
+            "tap = \"acme/homebrew-tap\"\nformula = \"w.rb\"\npublish = \"true\"\nversion = \"Cargo.toml\"\n",
+            "release.shop: a tap has its own publish and landed; drop them",
+        ),
+    ] {
+        let repo = Repo::new(
+            &format!("[release.shop]\n{place}"),
+            &[("Cargo.toml", CARGO)],
+        );
+        let out = repo.fz(&["run", "--release"]);
+        assert!(!out.ok, "{}", out.stdout);
+        assert!(out.stderr.contains(why), "{}", out.stderr);
+    }
+}
+
+/// Whoever runs the release may have git set up for work of their own: a repository in the
+/// environment, as a git hook has, and other line ends. Neither reaches the tap.
+#[test]
+fn a_tap_is_written_whatever_repository_the_caller_is_in() {
+    let world = TapWorld::new(FORMULA, &["v1.2.0"]);
+    let config = world.dir.path().join("gitconfig");
+    std::fs::write(&config, "[core]\n\tautocrlf = true\n").unwrap();
+    let head = world.repo.git(&["rev-parse", "HEAD"]);
+    let own = world.repo.path(".git");
+    let env = [
+        ("GIT_CONFIG_GLOBAL", config.to_str().unwrap()),
+        ("GIT_DIR", own.to_str().unwrap()),
+        ("GIT_WORK_TREE", world.repo.root.to_str().unwrap()),
+    ];
+    for says in ["widget 1.2.0 landed", "widget 1.2.0 is already there"] {
+        let out = world.release_env(&[], &env);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(out.stdout.contains(says), "{}", out.stdout);
+    }
+    assert_eq!(world.commits(), 2);
+    assert_eq!(world.repo.git(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn a_tap_is_not_reached_without_the_host_keys_github_says() {
+    let world = TapWorld::new(FORMULA, &["v1.2.0"]);
+    world.api.put("meta.status", "403");
+    let out = world.release(&[]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("answered 403 without GitHub's ssh host keys"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(world.commits(), 1);
+}

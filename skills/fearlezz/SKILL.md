@@ -28,9 +28,13 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 - Only `fearlezz run` on your journal is proof. Raw commands (`cargo test`, `bun test`, a project's `check` script) are quick feedback; running them proves nothing.
 - `fearlezz run --ci` proves a commit for CI. They say nothing about the work and keep no journal. On the base branch itself it runs every check not on a schedule (`--scheduled` runs only those). On GitHub Actions it writes the job summary: proven or not, each blocker with why and what to do, each weakening as a diff of the config, every check, and the changed pictures for a person to review on the pull request, with a link to the proof page when the repository sends the proof to the proof host. It writes nothing to the pull request; a person reviews it there as usual. Only CI writes these; the developer reads them, not your output.
 - A check whose `on` names only platforms with another `os` than this machine's is `left to CI`: its leg in CI proves it, and it never holds the work here. Dropping a platform from a check's `on` weakens the proof.
-- The base branch's `fearlezz.toml` is the floor. At the final stage and in CI, a change that turns a check off, changes its command or env list, moves it to a later stage, stops counting its tests or findings or reads them another way, lowers or unsets the one `level` its findings get, takes or records fewer pictures or texts or calls more of them flaky, calls more tests flaky, checks fewer generated files, lowers or unsets a lint, turns off, lowers, narrows or changes a rule, changes the `[settings]` of a tool that judges code or anything in `[env]` but its inputs, or widens `no_proof`, `flaky` or `flaky_tests` (a new glob, a `!` glob dropped, or a new order that lets a glob win over a `!` glob) fails with `weakens ...`, on a pull request too; only a person with admin rights can merge past it, after reading why. With the proof host, it fails the CI job just the same until an admin accepts exactly that weakening of the head on the proof page, which runs the job again, and then it passes. Proof is about behaviour (checks pass, red before green, test counts, pictures), so no file is ever judged unproven. Never weaken proof to get green; when it must change, ask the developer.
+- The base branch's `fearlezz.toml` is the floor. At the final stage and in CI, a change that names another `base` (it is still compared with the branch the base branch names), turns a check off, changes its command or env list, moves it to a later stage, stops counting its tests or findings or reads them another way, lowers or unsets the one `level` its findings get, takes or records fewer pictures or texts or calls more of them flaky, calls more tests flaky, checks fewer generated files, lowers or unsets a lint, turns off, lowers, narrows or changes a rule, changes the `[settings]` of a tool that judges code or anything in `[env]` but its inputs, or widens `no_proof`, `flaky` or `flaky_tests` (a new glob, a `!` glob dropped, or a new order that lets a glob win over a `!` glob) fails with `weakens ...`, on a pull request too; only a person with admin rights can merge past it, after reading why. With the proof host, it fails the CI job just the same until an admin accepts exactly that weakening of the head on the proof page, which runs the job again, and then it passes. Proof is about behaviour (checks pass, red before green, test counts, pictures), so no file is ever judged unproven. Never weaken proof to get green; when it must change, ask the developer.
 - Do not open a pull request before `fearlezz` says ready to merge. When you report proof, report that line from the journal.
 - Hooks hold you to this. A pull request needs ready, unless it is a draft (`--draft`); merging past the required checks (`gh pr merge --admin`) is for the developer; stopping with unproven work is blocked once, unless you asked the developer with `fearlezz say ask`. When a hook refuses, do what its message says; never work around it.
+
+## The base
+
+A change is compared with the commit where it left its base branch, as the newest copy a remote gave this machine has it; the local branch counts only when no remote has it. Fearlezz never fetches. Two lines say what to know: `note: compared with <commit>, ...` means the local branch would have given another commit and is not used, which needs nothing; `note: origin/main is as this machine knew it <n> days ago` means the copy may be old, so run the `git fetch` it names before trusting which pictures changed.
 
 ## Rules
 
@@ -342,7 +346,7 @@ needs = ["preview"]
 
 ## Releases
 
-`[release.<place>]` names a place a release goes to. Its `dry` run becomes the check `release/<place>` at the last stage, so a release pull request proves the bumped version will publish. `fearlezz run --release` (CI, after the release is tagged) publishes to every place that does not have its version yet and waits until each shows it; places that have it are skipped, so running it again finishes a half done release. The version is the one in the place's own file (`Cargo.toml`, `package.json`, `pubspec.yaml`), which release-please bumps. An Apple app names its file with `version`: its `Info.plist` (`CFBundleShortVersionString`, bumped by release-please's `xml` updater) or, for an Xcode project, the `.xcconfig` that sets `MARKETING_VERSION` (bumped by its `generic` updater); never `project.pbxproj`, which release-please cannot bump.
+`[release.<place>]` names a place a release goes to. Its `dry` run becomes the check `release/<place>` at the last stage, so a release pull request proves the bumped version will publish. `fearlezz run --release` (CI, after the release is tagged) publishes to every place that does not have its version yet and waits until each shows it; places that have it are skipped, so running it again finishes a half done release. `fearlezz run --release --plan` only asks each place what it has: it runs no publish command, and exits non-zero until every place has the release. A place with `files` compares them, so plan it where the released files are, such as the release job; files built again elsewhere may differ. Never run `fearlezz run --release` yourself unless the developer asks for the release. The version is the one in the place's own file (`Cargo.toml`, `package.json`, `pubspec.yaml`), which release-please bumps. An Apple app names its file with `version`: its `Info.plist` (`CFBundleShortVersionString`, bumped by release-please's `xml` updater) or, for an Xcode project, the `.xcconfig` that sets `MARKETING_VERSION` (bumped by its `generic` updater); never `project.pbxproj`, which release-please cannot bump.
 
 ```toml
 use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, landed), github (files on the release)
@@ -351,6 +355,13 @@ use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, l
 version = "Cargo.toml"         # the file the version comes from
 files = ["dist/*.tar.gz"]      # built before the release; landed when each is there with the same digest
 # tag = "v{version}"           the default
+
+[release.homebrew]             # a Homebrew tap: publish, landed and keeps = "newest" are built in
+version = "Cargo.toml"
+tap = "acme/homebrew-tap"      # landed when it holds exactly this formula, as Formula/widget.rb
+formula = "packaging/widget.rb"   # kept here; each release fills in {{version}}, {{tag}} and {{sha256 <file>}}
+files = ["dist/*.tar.gz"]      # the files whose digests the formula names
+after = ["github"]             # pushed with the secret HOMEBREW_TAP_DEPLOY_KEY, a deploy key of the tap that may write
 
 [release.shop]                 # a place of your own
 dry = "shop check"
@@ -361,4 +372,7 @@ env = ["SHOP_REGION"]          # seen by publish and landed, shown as it is; nev
 secrets = ["SHOP_TOKEN"]       # a token CI gives the job, for publish and landed only; shows as *** in what they print;
                                # without it the tool logs in its own way (cargo login, OIDC trusted publishing)
 # wait = 600                   seconds it may take to show the version
+# after = ["github"]           not tried until these places are done
+# keeps = "newest"             it holds one version, as a Homebrew tap does: a prerelease, or a release origin has a newer
+                               # tag than, leaves it as it is and counts as done, so an older release never moves it back
 ```

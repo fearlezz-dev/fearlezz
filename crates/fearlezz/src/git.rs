@@ -3,10 +3,37 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 
 use crate::lease::{Lease, Mode};
+
+/// How many days a remote's branch may go unheard of before a command says so: longer than a
+/// weekend or a few days off.
+const OLD_BASE: i64 = 7;
+
+/// A remote's `url` as `FETCH_HEAD` writes it, for comparing the two: without who signs in and
+/// a `.git` at its end, and here without its scheme.
+fn address(url: &str) -> &str {
+    let url = url.trim();
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split('/').next().unwrap_or(rest);
+    let rest = host
+        .rfind('@')
+        .and_then(|at| rest.get(at + 1..))
+        .unwrap_or(rest);
+    let rest = rest.trim_end_matches('/');
+    rest.strip_suffix(".git").unwrap_or(rest)
+}
+
+/// Where a change left its base branch: that branch's full ref, and the commit.
+struct Left {
+    full: String,
+    /// The remote whose copy it is; none for a local branch.
+    remote: Option<String>,
+    commit: String,
+}
 
 #[derive(Clone)]
 pub(crate) struct Git {
@@ -45,10 +72,42 @@ impl Git {
             .context("HEAD is detached; Fearlezz keeps a journal per branch, so switch to one")
     }
 
+    /// The default branch of `origin`, as its clone noted it. None once `origin` no longer has
+    /// that branch: a rename leaves the note as it was.
+    pub(crate) fn default_branch(&self) -> Option<String> {
+        let head = self
+            .git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
+            .ok()?;
+        let name = head.trim().strip_prefix("refs/remotes/origin/")?;
+        self.has(head.trim()).then(|| name.to_string())
+    }
+
+    /// The text of `path` in `commit`, None when it has no such file.
+    pub(crate) fn text_at(&self, commit: &str, path: &str) -> Result<Option<String>> {
+        let listed = self.git(&["ls-tree", "--name-only", "--full-tree", commit, "--", path])?;
+        if listed.trim().is_empty() {
+            return Ok(None);
+        }
+        self.git(&["show", &format!("{commit}:{path}")]).map(Some)
+    }
+
     /// `owner/name` of the repository on GitHub that `origin` points at, if it does.
     pub(crate) fn github_repository(&self) -> Option<String> {
         let url = self.git(&["remote", "get-url", "origin"]).ok()?;
         github_slug(url.trim())
+    }
+
+    /// The tags `origin` has now, asked over the network and never answered by a prompt.
+    pub(crate) fn origin_tags(&self) -> Result<Vec<String>> {
+        let mut cmd = Command::new("git");
+        cmd.args(["ls-remote", "--tags", "--refs", "origin"])
+            .current_dir(&self.root)
+            .env("GIT_TERMINAL_PROMPT", "0");
+        let out = crate::process::read(&mut cmd, Some(Duration::from_secs(30)))?;
+        Ok(String::from_utf8(out)?
+            .lines()
+            .filter_map(|l| Some(l.split_once("refs/tags/")?.1.to_string()))
+            .collect())
     }
 
     /// Every file in the worktree that git would track: committed, changed or new, not ignored.
@@ -71,7 +130,8 @@ impl Git {
     }
 
     /// Paths that differ from `from`, the base commit, including uncommitted, new and deleted
-    /// files. On the base branch itself, only uncommitted changes count.
+    /// files. On the base branch itself, those are the commits no remote has yet and
+    /// uncommitted changes.
     pub(crate) fn changed(&self, from: &str) -> Result<BTreeSet<String>> {
         let mut paths: BTreeSet<String> = BTreeSet::new();
         let diff = self.git(&["diff", "--name-only", "--no-renames", "-z", from])?;
@@ -114,9 +174,17 @@ impl Git {
     /// base branch is missing, since guessing would make every change look untouched.
     pub(crate) fn base_commit(&self, base: &str) -> Result<String> {
         self.merge_base(base).with_context(|| {
+            if self.has_branch(base) {
+                return format!(
+                    "this work shares no history with the base branch {base} here: a shallow \
+                     checkout needs git fetch --unshallow, and work that started apart from \
+                     {base} has nothing to be compared with"
+                );
+            }
             format!(
-                "the base branch {base} is not here (neither {base} nor origin/{base}); fetch \
-                 it, or set base = \"<branch>\" in fearlezz.toml"
+                "the base branch {base} is not here (not on any remote, nor as a local branch); fetch \
+                 it with its history (fetch-depth: 0 for actions/checkout), or, when this work \
+                 goes into another branch, set base = \"<branch>\" in fearlezz.toml"
             )
         })
     }
@@ -200,13 +268,171 @@ impl Git {
 }
 
 impl Git {
-    /// Where this branch left `base`, if `base` exists here, locally or as `origin/<base>`
-    /// (a CI checkout often has only the remote branch).
-    fn merge_base(&self, base: &str) -> Option<String> {
-        [base.to_string(), format!("origin/{base}")]
+    /// Where this branch left the branch `base`, if this machine has it: the newest such
+    /// commit among its remotes' copies (a fork has more than one), and the local branch only
+    /// when no remote has it. Nobody keeps a local copy up to date for Fearlezz, so one left
+    /// behind would count everybody's later work as this change's. One ahead holds commits no
+    /// remote has, which are part of the change, and moving it must not move the change's base.
+    /// Only branches count: `HEAD` or a commit would compare a change with itself.
+    pub(crate) fn merge_base(&self, base: &str) -> Option<String> {
+        Some(self.left(base)?.commit)
+    }
+
+    fn left(&self, base: &str) -> Option<Left> {
+        let from = |(remote, full): (Option<String>, String)| {
+            let commit = self.git(&["merge-base", "HEAD", &full]).ok()?;
+            Some(Left {
+                full,
+                remote,
+                commit: commit.trim().to_string(),
+            })
+        };
+        let copies = self.copies(base);
+        if copies.is_empty() {
+            return from((None, format!("refs/heads/{base}")));
+        }
+        // None when no copy shares history with HEAD: the local branch in its place could be
+        // the change itself.
+        copies.into_iter().filter_map(from).reduce(|best, other| {
+            let newer = best.commit != other.commit
+                && self
+                    .git(&["merge-base", "--is-ancestor", &best.commit, &other.commit])
+                    .is_ok();
+            if newer { other } else { best }
+        })
+    }
+
+    /// The remotes' copies of `base` this machine has, as full refs, each with its remote;
+    /// `base` may name the remote itself (`origin/main`).
+    fn copies(&self, base: &str) -> Vec<(Option<String>, String)> {
+        let remotes = self.remotes();
+        // A remote's name may hold a slash, so the longest that fits is the one named.
+        let named = remotes
             .iter()
-            .find_map(|b| self.git(&["merge-base", "HEAD", b]).ok())
-            .map(|s| s.trim().to_string())
+            .filter(|remote| {
+                base.strip_prefix(remote.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|remote| remote.len())
+            .cloned();
+        let mut copies: Vec<(Option<String>, String)> = remotes
+            .into_iter()
+            .map(|remote| {
+                let full = format!("refs/remotes/{remote}/{base}");
+                (Some(remote), full)
+            })
+            .chain([(named, format!("refs/remotes/{base}"))])
+            .collect();
+        let args: Vec<&str> = ["for-each-ref", "--format=%(refname)"]
+            .into_iter()
+            .chain(copies.iter().map(|(_, full)| full.as_str()))
+            .collect();
+        let here = self.git(&args).unwrap_or_default();
+        copies.retain(|(_, full)| here.lines().any(|line| line == full));
+        copies
+    }
+
+    /// Whether this machine has the branch `base`, of a remote or its own.
+    pub(crate) fn has_branch(&self, base: &str) -> bool {
+        !self.copies(base).is_empty() || self.has(&format!("refs/heads/{base}"))
+    }
+
+    fn has(&self, full: &str) -> bool {
+        self.git(&["rev-parse", "--verify", "-q", full]).is_ok()
+    }
+
+    /// `origin` first, configured or not (a CI checkout has its refs), then the others.
+    fn remotes(&self) -> Vec<String> {
+        let listed = self.git(&["remote"]).unwrap_or_default();
+        let others = listed.lines().filter(|r| *r != "origin");
+        std::iter::once("origin")
+            .chain(others)
+            .map(String::from)
+            .collect()
+    }
+
+    /// What a developer should know of the base commit: which one it is when their local `base`
+    /// would give another, and that this machine has not heard of the branch for long.
+    pub(crate) fn base_notes(&self, base: &str, now: jiff::Timestamp) -> Vec<String> {
+        let Some(left) = self.left(base) else {
+            return Vec::new();
+        };
+        let Some(name) = left.full.strip_prefix("refs/remotes/") else {
+            return Vec::new();
+        };
+        let local = self
+            .git(&["merge-base", "HEAD", &format!("refs/heads/{base}")])
+            .ok()
+            .filter(|local| local.trim() != left.commit);
+        let differs = local.and_then(|_| {
+            let commit = self.short(&left.commit).ok()?;
+            Some(format!(
+                "note: compared with {commit}, where this work left {name}; the local {base} is \
+                 not the same and is not used"
+            ))
+        });
+        differs
+            .into_iter()
+            .chain(self.old_base(&left, name, now))
+            .collect()
+    }
+
+    /// The note that the remote's copy `name` may be old, when this machine last heard
+    /// of that remote's branches at least [`OLD_BASE`] days before `now`: said, since asking the
+    /// remote on every command would make each wait for the network. None when the copy itself
+    /// is newer than that, or nothing here noted when it came.
+    fn old_base(&self, left: &Left, name: &str, now: jiff::Timestamp) -> Option<String> {
+        let remote = left.remote.as_deref()?;
+        let committed = self
+            .git(&["log", "-1", "--format=%ct", &left.full])
+            .ok()?
+            .trim()
+            .parse::<i64>()
+            .ok()?;
+        let modified = |file: PathBuf| {
+            let at = file.metadata().ok()?.modified().ok()?;
+            Some(jiff::Timestamp::try_from(at).ok()?.as_second())
+        };
+        // Each worktree notes its last fetch, which may have been of another branch only.
+        let branch = left.full.strip_prefix(&format!("refs/remotes/{remote}/"))?;
+        let named = format!("branch '{branch}' of ");
+        let url = self.git(&["remote", "get-url", remote]).ok();
+        let heard = |text: &str| {
+            text.lines()
+                .filter_map(|line| line.split_once(&named))
+                .any(|(_, from)| {
+                    url.as_deref()
+                        .is_some_and(|url| address(url) == address(from))
+                })
+        };
+        let fetches = std::fs::read_dir(self.common.join("worktrees"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|dir| dir.path())
+            .chain([self.common.clone()])
+            .map(|dir| dir.join("FETCH_HEAD"))
+            .filter(|file| std::fs::read_to_string(file).is_ok_and(|text| heard(&text)));
+        // The branch moved here (a fetch, a push), or the clone was made.
+        let logs = self.common.join("logs/refs/remotes").join(remote);
+        let known = fetches
+            .chain([logs.join(branch), logs.join("HEAD")])
+            .filter_map(modified)
+            .max()?
+            .max(committed);
+        let days = (now.as_second() - known) / (24 * 3600);
+        (days >= OLD_BASE).then(|| {
+            format!(
+                "note: {name} is as this machine knew it {days} days ago; git fetch {remote}, \
+                 so the change is compared with what the branch is now"
+            )
+        })
+    }
+
+    /// Where this branch left the branch `base` of a remote, if one has it.
+    pub(crate) fn merge_base_on_remote(&self, base: &str) -> Option<String> {
+        let left = self.left(base).filter(|left| left.remote.is_some())?;
+        Some(left.commit)
     }
 
     /// A checkout of `commit` shared by every journal, and a hold on it: while the returned

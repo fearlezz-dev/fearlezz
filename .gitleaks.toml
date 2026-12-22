@@ -1,0 +1,16 @@
+# gitleaks does not read .gitignore, so without this it scans every build folder: 143 MB instead
+# of 6. Name only folders .gitignore names, each also in the rule
+# `unscanned-folders` of fearlezz.toml, which keeps a change from putting a file there: a secret
+# below one of these is not seen.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Build output and packages, which git ignores"
+paths = [
+  '''^(ee/)?target/''',
+  '''^\.devenv/''',
+  '''^ee/host/(build|\.wrangler)/''',
+  '''(^|/)node_modules/''',
+  '''^ee/app/dist/''',
+]
