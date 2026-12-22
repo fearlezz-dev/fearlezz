@@ -21,7 +21,7 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 4. `fearlezz run` runs the checks due in the current stage. A check whose inputs did not change reuses its earlier result, so run it often.
 5. When a check fails, read the tail it prints (and the log path), fix the cause, run again.
 6. `fearlezz run --stage <next>` when the stage's proof is in. Going back is fine: `fearlezz run --stage working --no-run --reason "<why>"`.
-7. The last stage runs every check fresh once. `next: all proof is in: ready to merge` means done; it needs every check it ran fresh and green and everything committed. Changed pictures never hold it: the last stage says how many changed, and a person reviews them on the pull request. Until then the run exits non-zero.
+7. The last stage takes over what this work already passed on the same inputs, one `reused` line per check saying from when, and runs the rest (always the checks that need services or the preview, and all of them for a pull request from a fork or when `gh` was not signed in). `next: all proof is in: ready to merge` means done; it needs every check green and everything committed. Changed pictures never hold it: the last stage says how many changed, and a person reviews them on the pull request. Until then the run exits non-zero.
 
 ## What counts as proof
 
@@ -342,7 +342,7 @@ use = ["devenv"]           # checks run inside devenv shell; prepare, up, down a
 [env]
 clone = ["node_modules"]   # copied copy-on-write from the main checkout
 clone_when = ["bun.lock"]  # only while these match the main checkout
-reset = "rm -rf .devenv/state/postgres"   # wipes data before the fresh run at the final stage
+reset = "rm -rf .devenv/state/postgres"   # wipes data before the final stage runs the checks that need it
 
 [check.e2e]
 run = "bun run e2e"        # sees WEB_HTTP_PORT and the other ports
@@ -372,7 +372,9 @@ use = ["crates", "github"]     # built in: crates, npm, pub (dry run, publish, l
 
 [release.github]
 version = "Cargo.toml"         # the file the version comes from
-files = ["dist/*.tar.gz"]      # built before the release; landed when each is there with the same digest
+files = ["dist/*.tar.gz"]      # built before the release; landed when it is public and each is there with the same digest;
+                               # a draft ("draft" and "force-tag-creation" in release-please's config) is filled, then made
+                               # public, so a failed build never leaves an empty release
 # tag = "v{version}"           the default
 
 [release.homebrew]             # a Homebrew tap: publish, landed and keeps = "newest" are built in

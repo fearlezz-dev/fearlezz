@@ -11,10 +11,12 @@ publish = false
 test = false
 bench = false
 
-# No I/O and nothing but the proof model, so it builds for wasm32-unknown-unknown, where the
+# No I/O and nothing but the proof model and a hash, so it builds for wasm32-unknown-unknown, where the
 # proof host's page runs it.
 [dependencies]
 fearlezz-proof = { path = "../fearlezz-proof" }
+hex = "0.4.3"
+sha2 = "0.11.1"
 
 [lints]
 workspace = true

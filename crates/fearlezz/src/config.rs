@@ -77,7 +77,7 @@ pub(crate) struct Env {
     pub clone_when: Vec<String>,
     pub up: Option<String>,
     pub down: Option<String>,
-    /// Wipes service data, for the fresh run at the final stage.
+    /// Wipes service data before the final stage runs the checks that need it.
     pub reset: Option<String>,
     /// Read from `ports` once serde is done, so its error reads as Fearlezz words it.
     #[serde(skip)]
@@ -197,8 +197,8 @@ pub(crate) struct Needs {
     pub screen: crate::record::Target,
 }
 
-/// The ordered stages of a change. The last one is the merge gate, where every check runs
-/// fresh once.
+/// The ordered stages of a change. The last one is the merge gate, which counts only passes the
+/// work made itself.
 pub(crate) struct Stages(Vec<String>);
 
 /// A position in [`Stages`]. Only [`Stages`] creates one, so it is always valid.

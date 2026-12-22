@@ -4,12 +4,12 @@
 // table and the checks of the run picked. On a phone the two are one column in that order.
 // Everything updates live.
 
-import { type JSX, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { type JSX, Match, Show, Switch, batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { agoShort, span } from "./admin";
 import { Failures, failedOf } from "./Failures";
 import { hoped, seen } from "./hopes";
-import { Feed, type Status, connect } from "./live";
+import { GATHER_MS, Feed, type Status, connect } from "./live";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { Loader } from "./parts/Loader";
@@ -44,11 +44,14 @@ export function App(props: { shared?: string | undefined }) {
   const stop = connect(location.pathname, () => new Feed(), (next: Status) => {
     setStatus(next.kind);
     if (next.kind === "live") {
-      setWork("state", reconcile(next.state, { key: "id" }));
-      seen();
+      const { state } = next;
+      batch(() => {
+        setWork("state", reconcile(state, { key: "id" }));
+        seen();
+      });
     }
     if (next.kind === "gone") setGone(next.why);
-  });
+  }, GATHER_MS);
   onCleanup(() => {
     stop();
     clearInterval(tick);

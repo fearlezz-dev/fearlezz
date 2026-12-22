@@ -176,7 +176,7 @@ const say = async (run: string, what: "verdicts" | "accept", body: object) =>
  * notes made on it resolved and the others on it letting go of it. The error the host gave,
  * if it refused. */
 export function verdict(state: Snapshot, run: Run, p: Shown, by: string): Promise<string | undefined> {
-  const ask = () => post(`/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name });
+  const ask = () => inTurn(run, p, () => post(`/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name }));
   const key = keyOf(run, p);
   if (!key) return ask().then(refusal);
   const open = notesOn(state, p.check, p.picture.name, run).map((n) => n.note);
@@ -184,10 +184,24 @@ export function verdict(state: Snapshot, run: Run, p: Shown, by: string): Promis
   return hoping(verdictChange(given, open), ask);
 }
 
+/** What was last asked about each picture and has no answer yet. */
+const asked = new Map<string, Promise<unknown>>();
+
+/** Asks once what was asked before about the same picture is answered: a looks right taken back
+ * right away must not reach the host before the looks right itself. */
+function inTurn<T>(run: Run, p: Shown, ask: () => Promise<T>): Promise<T> {
+  const id = `${run.id} ${p.key}`;
+  const before = asked.get(id);
+  const turn = before ? before.then(ask) : ask();
+  asked.set(id, turn);
+  void turn.then(() => asked.get(id) === turn && asked.delete(id));
+  return turn;
+}
+
 /** Takes back every verdict on a picture, as the host does, shown at once; the error the host
  * gave, if it refused. */
 export function withdraw(run: Run, p: Shown): Promise<string | undefined> {
-  const ask = () => send("DELETE", `/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name });
+  const ask = () => inTurn(run, p, () => send("DELETE", `/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name }));
   if (!keyOf(run, p)) return ask().then(refusal);
   return hoping({ kind: "withdrawn", check: p.check, picture: p.picture.name }, ask);
 }

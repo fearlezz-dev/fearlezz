@@ -527,6 +527,18 @@ pub(crate) fn still_diff(a: &Image, b: &Image) -> Diff {
     }
 }
 
+/// Boxes around every pixel that is not exactly the same in two stills of one size, also those
+/// [`still_diff`] does not count.
+pub(crate) fn unequal(a: &Image, b: &Image) -> Vec<Box4> {
+    let on = a.px.chunks(3).zip(b.px.chunks(3)).map(|(a, b)| a != b);
+    Mask {
+        w: a.w,
+        h: a.h,
+        on: on.collect(),
+    }
+    .boxes(BOX_GROW)
+}
+
 /// Pixel `p` of `a` against pixel `q` of `b`: the squared YIQ distance, negative when `b`'s
 /// is darker, or with `y_only` only the brightness difference.
 fn delta(a: &Image, b: &Image, p: usize, q: usize, y_only: bool) -> f64 {

@@ -139,11 +139,12 @@ function changedStill(name: string, at: string): Picture {
   };
 }
 
-/** A changed still whose comparison keyed its change: the parts `keys`, at the still's boxes. */
+/** A changed still whose comparison says its change: the parts `keys`, at the still's boxes, and
+ * a whole change that is the same for the same keys. */
 function keyedStill(name: string, at: string, keys: string[]): Picture {
   const still = changedStill(name, at);
   const boxes = still.comparison!.moments.map((m) => m.box);
-  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })) } };
+  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })), change: keys.join(" ") } };
 }
 
 const same = (name: string, file: string): Picture => ({ name, kind: "still", change: "same", summary: "The same as before.", before: file, after: file, comparison: null });
@@ -335,6 +336,21 @@ export const STUCK_SETTLED: Live = live(
     review: review("approved", "The proof of 8f3c2a1 passed"),
   }),
 );
+
+/** One change that 60 pictures show, as a colour that moved on every screen, and nothing else. */
+export const ONE_CHANGE: World = (() => {
+  const items = Array.from({ length: 60 }, (_, n) => keyedStill(`screen-${String(n + 1).padStart(2, "0")}/desktop/light.png`, "profile/light", LIGHT));
+  const keys = Object.fromEntries(items.map((p, i) => [p.name, `one-key-${i}`]));
+  return {
+    viewer: WRITER,
+    files: FILES,
+    live: live(
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look: { ...LOOK, items }, keys } : c)))], {
+        review: review("waits", "60 pictures wait for your look at 8f3c2a1", { pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" })) }),
+      }),
+    ),
+  };
+})();
 
 /** The work page's states, by name: the still's screen is `work/<name>`. */
 /** The look whose changes are keyed, with `right` already said to look right. */

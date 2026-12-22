@@ -163,31 +163,53 @@ function step(state: Snapshot, message: Exclude<Live, { kind: "snapshot" }>): Sn
     : applyWork(state, message.seq, message.change);
 }
 
+/** How long a work page gathers events that follow each other before it is drawn again, in
+ * milliseconds: one press may answer with an event per picture, a hundred of them at once. */
+export const GATHER_MS = 50;
+
 /** Keeps a live connection to the page at `path` (the page's own path) open, taking its
  * messages with a fresh `feed` for each connection and handing on each state, and opens a
  * fresh one, with a fresh snapshot, when it drops. A close with 1008 says the page is gone
- * for good: a work that is not here, or a share link that was revoked. */
+ * for good: a work that is not here, or a share link that was revoked. With `gather`, states that
+ * follow each other within so many milliseconds are handed on as the last of them, so only for a
+ * feed nothing but its connection changes. */
 export function connect<M, S>(
   path: string,
   feed: () => { take(message: M): S | undefined },
   on: (status: Status<S>) => void,
+  gather = 0,
 ): () => void {
   let socket: WebSocket | undefined;
   let stopped = false;
   let wait = 500;
+  let gathering: ReturnType<typeof setTimeout> | undefined;
   const open = () => {
+    if (stopped) return;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     const taking = feed();
+    let latest: S | undefined;
+    const show = () => {
+      gathering = undefined;
+      if (latest !== undefined) on({ kind: "live", state: latest });
+    };
     socket = new WebSocket(`${scheme}//${location.host}/live${path}`);
     socket.onmessage = (event) => {
       const state = taking.take(JSON.parse(String(event.data)) as M);
-      if (state) {
-        wait = 500;
-        on({ kind: "live", state });
-      }
+      if (!state) return;
+      wait = 500;
+      const first = latest === undefined;
+      latest = state;
+      // The snapshot shows at once.
+      if (first || !gather) show();
+      else gathering ??= setTimeout(show, gather);
     };
     socket.onclose = (event) => {
       if (stopped) return;
+      // What came before it dropped still shows.
+      if (gathering !== undefined) {
+        clearTimeout(gathering);
+        show();
+      }
       if (event.code === 1008) {
         on({ kind: "gone", why: event.reason || "This work is not here." });
         return;
@@ -200,6 +222,7 @@ export function connect<M, S>(
   open();
   return () => {
     stopped = true;
+    clearTimeout(gathering);
     socket?.close();
   };
 }

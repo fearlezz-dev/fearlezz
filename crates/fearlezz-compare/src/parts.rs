@@ -1,7 +1,14 @@
-//! What a changed still's change is made of, so stills that show the same change can be told
-//! apart from those that do not: the slow change under its background (a theme's tint) split
-//! off and keyed on its own, and the rest boxed again and each box keyed by the colour change it
-//! makes.
+//! What a changed still's change is made of, and which stills show the same one.
+//!
+//! Whether two show the same change is said by [`change`] alone: a hash of the exact pixels of
+//! every box in which any pixel is not equal, before and after, and how the boxes lie to each
+//! other. Nothing looser is safe: keyed by its most common colours,
+//! 86 per cent of the changed spots of real stills stayed the same with one letter replaced, and
+//! allowing pixels to lie one apart still missed a letter in small text.
+//!
+//! The parts say where the change is and roughly what: the slow change under its background (a
+//! theme's tint) split off and keyed on its own, and the rest boxed again and each box keyed by
+//! the colour change it makes.
 //!
 //! The method (proven on 256 changed stills of two real changes, a recolour and a rename with
 //! text edits): the background is the still blurred at sigma about 24, done as three box blurs
@@ -9,7 +16,7 @@
 //! cent of the still. The rest is the still less its background, unclipped (clipping erases dark
 //! text on a light page), diffed again with the rules of a film's frames. Each box is keyed by
 //! the most common before and after colour of its pixels that changed, 16 levels a channel.
-//! Keying by position or by the crop failed there: the same change moves with the viewport.
+//! Without a tint the boxes are the still's own, so no change is too faint to have a part.
 #![expect(
     clippy::indexing_slicing,
     clippy::cast_possible_truncation,
@@ -19,7 +26,9 @@
 
 use std::collections::HashMap;
 
-use crate::diff::{PIX_THRESH, delta_boxes};
+use sha2::{Digest as _, Sha256};
+
+use crate::diff::{PIX_THRESH, delta_boxes, unequal};
 use crate::{Box4, Image};
 use fearlezz_proof::media::{Key, Part};
 
@@ -35,11 +44,43 @@ const TINT_LEVELS: i16 = 6;
 /// A tint covers more than this share of the still, in tenths.
 const TINT_SHARE: usize = 3;
 
-/// The tint of a changed still `before` to `after`, both of one size, and its parts: each box
-/// of the rest of its change with its key.
-pub(crate) fn parts(before: &Image, after: &Image) -> (Option<Key>, Vec<Part>) {
+/// The whole change of a still `before` to `after`, both of one size, as one word: a hash of
+/// the exact pixels of each box around pixels that are not equal, also those the comparison does
+/// not count (faint ones, smoothing), and of where each is from the first. Where the whole is on
+/// the page does not count.
+pub(crate) fn change(before: &Image, after: &Image) -> String {
+    let boxes = unequal(before, after);
+    let mut hash = Sha256::new();
+    for b in &boxes {
+        let [x, y, ..] = boxes[0];
+        for (side, from) in b.iter().zip([x, y, x, y]) {
+            hash.update((i64::from(*side) - i64::from(from)).to_le_bytes());
+        }
+        for img in [before, after] {
+            for y in b[1] as usize..b[3] as usize {
+                let row = y * img.w;
+                hash.update(&img.px[(row + b[0] as usize) * 3..(row + b[2] as usize) * 3]);
+            }
+        }
+    }
+    hex::encode(hash.finalize())
+}
+
+/// The tint of a changed still `before` to `after`, both of one size, and its parts, each with
+/// its key: under a tint each box of the rest of its change, without one each of `boxes`,
+/// everywhere its pixels differ.
+pub(crate) fn parts(before: &Image, after: &Image, boxes: &[Box4]) -> (Option<Key>, Vec<Part>) {
     let (lb, la) = (Background::of(before), Background::of(after));
     let tint = tint(&lb, &la);
+    let keyed = |area: Box4| {
+        Some(Part {
+            key: key(before, after, tint, area)?,
+            area,
+        })
+    };
+    if tint.is_none() {
+        return (None, boxes.iter().filter_map(|b| keyed(*b)).collect());
+    }
     let (w, h) = (before.w, before.h);
     let delta: Vec<[i16; 3]> = (0..w * h)
         .map(|p| {
@@ -55,12 +96,7 @@ pub(crate) fn parts(before: &Image, after: &Image) -> (Option<Key>, Vec<Part>) {
         .collect();
     let parts = delta_boxes(w, h, &delta)
         .into_iter()
-        .filter_map(|area| {
-            Some(Part {
-                key: key(before, after, tint, area)?,
-                area,
-            })
-        })
+        .filter_map(keyed)
         .collect();
     (tint, parts)
 }

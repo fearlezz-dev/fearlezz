@@ -76,9 +76,29 @@ jobs:
             gh workflow run proof.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
           fi
 
+  # A release from before Fearlezz released itself has a github piece that leaves it hidden, or
+  # names no place at all, so building it again by hand would never end.
+  allowed:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - run: |
+          if ! grep -qs 'draft=false' crates/fearlezz/presets/github.toml; then
+            echo "$TAG cannot be built again: it is from before Fearlezz released itself" >&2
+            exit 1
+          fi
+
   build:
-    needs: release-please
-    if: ${{ !cancelled() && (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch') }}
+    needs: [release-please, allowed]
+    if: ${{ !cancelled() && (needs.release-please.outputs.release_created == 'true' || needs.allowed.result == 'success') }}
     strategy:
       fail-fast: false
       # GitHub is often out of macOS machines, so one builds both macOS binaries.
@@ -117,106 +137,41 @@ jobs:
           name: ${{ matrix.name }}
           path: fearlezz-*.tar.gz*
 
+  # Fearlezz releases itself (`[release]` in fearlezz.toml): the files go on the hidden release,
+  # it becomes public, then the major version tag and the Homebrew tap follow. It goes on where a
+  # run before it stopped.
   publish:
     needs: [release-please, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     # One at a time, so of two releases that waited for a machine the older never has the last
     # word on which is the newest.
     concurrency:
       group: publish
       cancel-in-progress: false
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
     steps:
-      # The workflow's own commit, since an older release's tag may not have the script.
+      # The release's own version and places. The push of the major version tag uses the token
+      # this leaves in the checkout.
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      # The places' commands run in the devenv shell.
+      - uses: ./.github/actions/devenv
       - uses: actions/download-artifact@v4
         with:
+          path: dist
           merge-multiple: true
-      - name: Attach the binaries and make the release public
-        id: public
-        run: .github/scripts/release-publish.sh fearlezz-*.tar.gz*
-      # The action `fearlezz-dev/fearlezz@v0` follows the newest 0.x release.
-      - name: Move the major version tag
-        if: steps.public.outputs.newest == 'true'
-        run: |
-          major="${TAG%%.*}"
-          git fetch --depth 1 origin "refs/tags/$TAG"
-          git push -f origin "FETCH_HEAD^{commit}:refs/tags/$major"
-      # The tap's formula is written whole from the files just uploaded, so `brew upgrade`
-      # finds the release.
-      - name: Update the Homebrew tap
-        if: steps.public.outputs.newest == 'true'
+      - name: Release to every place
         env:
-          DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          version="${TAG#v}"
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          sum() {
-            s=$(cut -d' ' -f1 "$GITHUB_WORKSPACE/fearlezz-$1.tar.gz.sha256")
-            [[ $s =~ ^[0-9a-f]{64}$ ]] || { echo "no sha256 for $1" >&2; exit 1; }
-            echo "$s"
-          }
-          for t in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do sum "$t" > /dev/null; done
-
-          key="$RUNNER_TEMP/tap_key"
-          hosts="$RUNNER_TEMP/known_hosts"
-          install -m 600 /dev/null "$key"
-          printf '%s\n' "$DEPLOY_KEY" > "$key"
-          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts"
-          git clone --depth 1 git@github.com:fearlezz-dev/homebrew-tap.git "$RUNNER_TEMP/tap"
-          cd "$RUNNER_TEMP/tap"
-
-          cat > Formula/fearlezz.rb <<EOF
-          class Fearlezz < Formula
-            desc "Proof for work done by AI agents"
-            homepage "https://github.com/$GITHUB_REPOSITORY"
-            version "$version"
-            license any_of: ["MIT", "Apache-2.0"]
-
-            on_macos do
-              on_arm do
-                url "$base/fearlezz-aarch64-apple-darwin.tar.gz"
-                sha256 "$(sum aarch64-apple-darwin)"
-              end
-              on_intel do
-                url "$base/fearlezz-x86_64-apple-darwin.tar.gz"
-                sha256 "$(sum x86_64-apple-darwin)"
-              end
-            end
-
-            on_linux do
-              on_arm do
-                url "$base/fearlezz-aarch64-unknown-linux-musl.tar.gz"
-                sha256 "$(sum aarch64-unknown-linux-musl)"
-              end
-              on_intel do
-                url "$base/fearlezz-x86_64-unknown-linux-musl.tar.gz"
-                sha256 "$(sum x86_64-unknown-linux-musl)"
-              end
-            end
-
-            def install
-              bin.install "fearlezz"
-            end
-
-            test do
-              assert_match version.to_s, shell_output("#{bin}/fearlezz --version")
-            end
-          end
-          EOF
-
-          if git diff --quiet; then
-            echo "the tap already has $TAG"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qam "fearlezz $version"
-          git push origin HEAD
+          tar -xzf dist/fearlezz-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/fearlezz-x86_64-unknown-linux-musl/fearlezz" run --release
 
   # A failure nobody sees leaves a release hidden or half done, so it opens an issue for that release,
   # which closes when it is out whole. The release pull request has an issue of its own.
@@ -254,37 +209,3 @@ jobs:
         run: |
           SAYS="$RUN. To finish a half done release, rerun its failed jobs: they carry the same binaries on. If the release-please job failed too, run this workflow by hand from main with the tag instead." \
             .github/scripts/standing-issue.sh
-
-  # Fearlezz's own way to release (`[release]` in fearlezz.toml) looks at what the steps above
-  # published, with the binary just released, and changes nothing: its token only reads, and it
-  # gets no key of the tap. Once it finds a release whole, it can take those steps over.
-  look:
-    needs: [release-please, publish]
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
-          persist-credentials: false
-      # A release from before these places has nothing to look with.
-      - id: places
-        run: |
-          if [ -f packaging/fearlezz.rb ]; then echo "named=true" >> "$GITHUB_OUTPUT"; fi
-      # The places' commands run in the devenv shell.
-      - if: steps.places.outputs.named == 'true'
-        uses: ./.github/actions/devenv
-      - if: steps.places.outputs.named == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - if: steps.places.outputs.named == 'true'
-        name: Look whether every place has the release
-        run: |
-          tar -xzf dist/fearlezz-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/fearlezz-x86_64-unknown-linux-musl/fearlezz" run --release --plan

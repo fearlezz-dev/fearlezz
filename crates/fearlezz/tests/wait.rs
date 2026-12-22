@@ -62,7 +62,7 @@ impl Waiting {
 d="{dir}"
 echo "$*" >> "$d/asked"
 case "$*" in
-  "pr view --json title,state") echo '{{"title":"feat: x","state":"OPEN"}}'; exit 0 ;;
+  "pr view --json title,state,isCrossRepository") echo '{{"title":"feat: x","state":"OPEN"}}'; exit 0 ;;
   "pr view --json number") echo '{{"number":12}}'; exit 0 ;;
   "api graphql "*) ;;
   *) echo "gh asked: $*" >&2; exit 2 ;;

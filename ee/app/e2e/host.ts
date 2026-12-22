@@ -181,6 +181,17 @@ export async function settled(page: Page, pictures: boolean, connecting = false)
   if (!connecting) await page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
 }
 
+/** Waits until the picture on the review's stage is loaded and drawn, as a person sees it before
+ * they say it looks right. */
+export async function onScreen(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const stage = document.querySelector("[data-stage]");
+    const loaded = (e: HTMLImageElement | HTMLVideoElement) => (e instanceof HTMLImageElement ? e.complete : e.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+    return !!stage && [...stage.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video")].every(loaded);
+  });
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
+}
+
 /** Picks a picture of the review by its key, as a person would: on a phone the sheet index is
  * pulled up from the bottom first, and closes once a picture is picked. */
 export async function pick(page: Page, key: string): Promise<void> {

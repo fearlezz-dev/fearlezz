@@ -374,6 +374,8 @@ name = "fearlezz-compare"
 version = "0.1.0"
 dependencies = [
  "fearlezz-proof",
+ "hex",
+ "sha2",
 ]
 
 [[package]]

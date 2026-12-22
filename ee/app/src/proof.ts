@@ -789,7 +789,7 @@ link?: string | null,
 /**
  * The other pictures of its check it is on, when it was made on a change that they show
  * too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
- * page chooses them (the pictures whose `media::same_change` keys match); the host only checks
+ * page chooses them (the pictures that show the same change, `media::same_change`); the host only checks
  * the run has each.
  */
 also?: Array<string>, };
@@ -1228,11 +1228,19 @@ timeline?: Array<Section>,
 tint?: Key | null, 
 /**
  * What a changed still's change is made of once its tint is split off: each box of it with
- * its key. Stills whose tint and keys are all the same show the same change
- * ([`same_change`]). Empty for a film, a still of another size, and from a CLI that did not
- * write it.
+ * its key. They say where and roughly what, never that two stills show the same change:
+ * other words in the same colours have the same key. Empty for a film, a still of another
+ * size, and from a CLI that did not write it.
  */
-parts?: Array<ChangePart>, };
+parts?: Array<ChangePart>, 
+/**
+ * A changed still's whole change as one word: a hash of the exact pixels, before and after,
+ * of every box in which any pixel is not equal (also what `pairs` does not count, such as
+ * smoothing), and how those boxes lie to each other, wherever the whole is on the page.
+ * Stills with the same one show the same change ([`same_change`]). None for a film, a still
+ * of another size or whose marks changed, and from a CLI that did not write it.
+ */
+change?: string | null, };
 
 export type Likeness = "same" | "timing" | "changed";
 

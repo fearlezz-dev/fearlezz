@@ -804,7 +804,7 @@ fn github_token(secrets: &Secrets) -> String {
         .unwrap_or_default()
 }
 
-/// Whether the GitHub release of the tag carries every file with the same bytes, by the
+/// Whether the GitHub release of the tag is public and carries every file with the same bytes, by the
 /// SHA-256 digest GitHub keeps of each asset (by size where it keeps none).
 fn github_has(
     url: Option<&str>,
@@ -828,6 +828,13 @@ fn github_has(
         (404, _) => return Ok(Err(Some(format!("no release of {}", release.tag)))),
         (code, _) => bail!("GET {url} answered {code}"),
     };
+    // GitHub answers a tag only for a published release; a draft is never taken for one.
+    if answer.get("draft").and_then(Value::as_bool) == Some(true) {
+        return Ok(Err(Some(format!(
+            "the release of {} is still a draft",
+            release.tag
+        ))));
+    }
     let assets = answer
         .get("assets")
         .and_then(Value::as_array)

@@ -10,11 +10,22 @@
 # .xcconfig that sets MARKETING_VERSION.
 #
 # The tag is v{version}; set tag = "name-v{version}" when release-please puts the component in
-# it. The release has landed when every file is there with the same SHA-256 digest. gh needs
-# GH_TOKEN with contents: write.
+# it. The release has landed when it is public and every file is there with the same SHA-256
+# digest. gh needs GH_TOKEN with contents: write.
+#
+# With "draft": true and "force-tag-creation": true in release-please's config the release starts
+# hidden, so a build that fails leaves people on the last good one. It is made public here once
+# it has its files, and GitHub picks the latest release by date and version (make_latest=legacy),
+# so an older release finished late does not take its place. One that is public already only gets
+# its files.
 
 [release.github]
-publish = "gh release upload \"$FEARLEZZ_TAG\" \"$@\" --clobber"
+publish = """
+gh release upload "$FEARLEZZ_TAG" "$@" --clobber &&
+draft=$(gh release view "$FEARLEZZ_TAG" --json isDraft,apiUrl --jq 'select(.isDraft).apiUrl') &&
+if [ -n "$draft" ]; then
+  gh api --method PATCH "$draft" -F draft=false -f tag_name="$FEARLEZZ_TAG" -f make_latest=legacy --silent
+fi"""
 landed = { read = "github" }
 env = ["GH_REPO"]
 secrets = ["GH_TOKEN", "GITHUB_TOKEN"]
