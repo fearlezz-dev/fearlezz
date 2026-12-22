@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Keeps one open issue while something that runs by itself is broken: the first failure opens
+# it, a later one comments on it, and it closes when the thing works again.
+#
+# TITLE names the issue, OUTCOME is `failed` or `works`, SAYS is what to tell (with a link to the
+# run). Needs GH_TOKEN with issues: write.
+set -euo pipefail
+
+# Listed, not searched: the search index lags, which could open a second issue.
+export TITLE
+# shellcheck disable=SC2016 # jq reads $ENV, not the shell.
+number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 \
+  --json number,title --jq 'map(select(.title == $ENV.TITLE))[0].number // empty')
+
+case "$OUTCOME" in
+  failed)
+    if [ -n "$number" ]; then
+      gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$SAYS"
+    else
+      # GitHub tells an assignee, also one who does not watch the repository; a bot cannot be one.
+      assign=()
+      [[ $GITHUB_ACTOR == *"[bot]" ]] || assign=(--assignee "$GITHUB_ACTOR")
+      gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$SAYS" ${assign[@]+"${assign[@]}"}
+    fi
+    ;;
+  works)
+    if [ -n "$number" ]; then
+      gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "It works again. $SAYS"
+    fi
+    ;;
+  *)
+    echo "OUTCOME is failed or works, not '$OUTCOME'" >&2
+    exit 1
+    ;;
+esac

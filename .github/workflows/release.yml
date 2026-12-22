@@ -90,23 +90,31 @@ jobs:
           merge-multiple: true
       - name: Attach the binaries to the release
         run: gh release upload "$TAG" fearlezz-*.tar.gz* --clobber --repo "$GITHUB_REPOSITORY"
+      # Building an older tag again only replaces its files: what follows the newest release,
+      # the major version tag and the tap, never goes back.
+      - name: Whether this is the newest release
+        id: newest
+        run: |
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [ "$TAG" = "$latest" ]; then
+            echo "newest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$TAG is not the newest release ($latest); the major version tag and the tap stay as they are"
+          fi
       # The action `fearlezz-dev/fearlezz@v0` follows the newest 0.x release.
       - name: Move the major version tag
+        if: steps.newest.outputs.newest == 'true'
         run: |
           major="${TAG%%.*}"
           git tag -f "$major"
           git push -f origin "refs/tags/$major"
       # The tap's formula is written whole from the files just uploaded, so `brew upgrade`
-      # finds the release. Rebuilding an older tag leaves it alone, so it never goes back.
+      # finds the release.
       - name: Update the Homebrew tap
+        if: steps.newest.outputs.newest == 'true'
         env:
           DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          if [ "$TAG" != "$latest" ]; then
-            echo "$TAG is not the latest release ($latest); the tap stays as it is"
-            exit 0
-          fi
           version="${TAG#v}"
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           sum() {
@@ -172,3 +180,39 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -qam "fearlezz $version"
           git push origin HEAD
+
+  # A failure nobody sees leaves a release half done, so it opens an issue for that release,
+  # which closes when it is out whole. The release pull request has an issue of its own.
+  tell:
+    needs: [release-please, build, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: The release pull request
+        if: contains(fromJSON('["success", "failure"]'), needs.release-please.result)
+        env:
+          TITLE: Release pull request failed
+          OUTCOME: ${{ needs.release-please.result == 'success' && 'works' || 'failed' }}
+        run: |
+          SAYS="release-please on $GITHUB_SHA, $RUN. After a failure, look whether the newest release has its files; if not, run this workflow by hand from main with its tag." \
+            .github/scripts/standing-issue.sh
+      # Nothing is said of a push that released nothing, which has no tag.
+      - name: The release
+        if: >-
+          !cancelled() && (needs.release-please.outputs.tag_name || inputs.tag)
+          && needs.build.result != 'skipped'
+        env:
+          TITLE: Release ${{ needs.release-please.outputs.tag_name || inputs.tag }} failed
+          OUTCOME: ${{ needs.publish.result == 'success' && 'works' || 'failed' }}
+        run: |
+          SAYS="$RUN. To finish a half done release, rerun its failed jobs: they carry the same binaries on. If the release-please job failed too, run this workflow by hand from main with the tag instead." \
+            .github/scripts/standing-issue.sh

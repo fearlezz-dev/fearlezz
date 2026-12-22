@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     # The environment's secret is only given to main (its deployment branch policy).
     environment: production
+    outputs:
+      deploy: ${{ steps.newest.outputs.deploy }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -52,3 +54,24 @@ jobs:
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_DEPLOY_TOKEN }}
         run: devenv shell -- host-deploy
+
+  # A failed deploy leaves the host on older code, which nobody sees, so it opens an issue,
+  # which closes with the next deploy that works.
+  tell:
+    needs: deploy
+    if: ${{ always() && (needs.deploy.result == 'failure' || needs.deploy.outputs.deploy == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Proof host deploy failed
+          OUTCOME: ${{ needs.deploy.result == 'success' && 'works' || 'failed' }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: SAYS="Deploy of $SHA, $RUN" .github/scripts/standing-issue.sh
