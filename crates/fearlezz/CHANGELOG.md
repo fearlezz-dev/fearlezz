@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.8.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.7.0...v0.8.0) (2026-12-22)
+
+
+### Features
+
+* a question can show a picture to point at ([#179](https://github.com/fearlezz-dev/fearlezz/issues/179)) ([3b89022](https://github.com/fearlezz-dev/fearlezz/commit/3b890222f9f31ef2216dbba41d93e2ec087da1bf))
+* a release goes to a Homebrew tap ([#168](https://github.com/fearlezz-dev/fearlezz/issues/168)) ([0099a4a](https://github.com/fearlezz-dev/fearlezz/commit/0099a4a08ee109aee64df1e4c81559de6399b9e2))
+* a release goes to its places in order, never moves one back, and can be looked at first ([#162](https://github.com/fearlezz-dev/fearlezz/issues/162)) ([3e7a636](https://github.com/fearlezz-dev/fearlezz/commit/3e7a636de6a6330c83b37cf1036b0151bb29a651))
+* Fearlezz names the workarounds an update makes unneeded ([#181](https://github.com/fearlezz-dev/fearlezz/issues/181)) ([da20228](https://github.com/fearlezz-dev/fearlezz/commit/da2022856885b67607647d69f850201b5bb8db36))
+* name the Rust tests that passed, so they can show a change ([#175](https://github.com/fearlezz-dev/fearlezz/issues/175)) ([24f86aa](https://github.com/fearlezz-dev/fearlezz/commit/24f86aa9ef890b9a40e54884627158b6ac1f4888))
+* say what was asked, and see where each part stands ([#171](https://github.com/fearlezz-dev/fearlezz/issues/171)) ([4d169f1](https://github.com/fearlezz-dev/fearlezz/commit/4d169f12badf73b8e30dedfea8a30b03e2b5d495))
+
+
+### Bug Fixes
+
+* a base branch GitHub names always counts, and one that names a branch that is gone can be repaired ([d74f9c6](https://github.com/fearlezz-dev/fearlezz/commit/d74f9c6ea83fbb15e813972c3a394432e7e017c2))
+* a change is compared with the branch its base branch names, never one it names itself ([42f6180](https://github.com/fearlezz-dev/fearlezz/commit/42f6180e0b0a1d24805c61f681e44b243441ab0b))
+* a change is compared with the newest base a remote gave this machine, not a local copy left behind ([#167](https://github.com/fearlezz-dev/fearlezz/issues/167)) ([621191d](https://github.com/fearlezz-dev/fearlezz/commit/621191d2b23f7c26ea38580d5b3f04456175f4d7))
+* a linter that crashes fails its check, whatever it reported before ([#176](https://github.com/fearlezz-dev/fearlezz/issues/176)) ([f8f625f](https://github.com/fearlezz-dev/fearlezz/commit/f8f625fb910e0397a03f7e32db6405f1f824f985))
+* a maintenance branch is believed however it names itself, and a base GitHub names is never replaced by the change's own ([ae35dc8](https://github.com/fearlezz-dev/fearlezz/commit/ae35dc87219d0e320b96e4a1758e4f63c1ce9072))
+* a maintenance branch may name itself as base where something else vouches for it ([b9f0b53](https://github.com/fearlezz-dev/fearlezz/commit/b9f0b538f458015d76a5e4c96270610190d85ef7))
+* where nothing names a base yet, a change can name only the default branch ([bd668dc](https://github.com/fearlezz-dev/fearlezz/commit/bd668dcd07df82657fb12e20d8d79fda1fa6e1a4))
+
 ## [0.7.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.6.1...v0.7.0) (2026-12-14)
 
 
