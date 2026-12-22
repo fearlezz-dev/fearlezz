@@ -11,7 +11,7 @@ export async function signOutHere(): Promise<void> {
     const registration = await navigator.serviceWorker?.getRegistration("/");
     const subscription = await registration?.pushManager?.getSubscription();
     if (subscription) {
-      await post(`/api/track/v1/push/browsers/${await idOf(subscription.endpoint)}/off`, {});
+      await post(`/api/v2/push/browsers/${await idOf(subscription.endpoint)}/off`, {});
       await subscription.unsubscribe();
     }
   } catch {

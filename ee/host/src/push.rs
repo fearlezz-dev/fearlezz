@@ -1,15 +1,18 @@
-//! Browser push: the host tells a person what needs them in the browsers they turned push on
+//! Browser push: the host tells a person what waits for them in the browsers they turned push on
 //! in, a phone among them once the page is on its home screen. Each browser's subscription is
-//! kept in the person's own space (`space.rs`), with which kinds of ask push; this module holds
-//! the routes the settings page calls, what a subscription must be to be kept, and sending one
-//! push: its payload encrypted for the browser and signed with the host's VAPID key
-//! (`crypto.rs`), as plain fetches to the browser's push service.
+//! kept in D1 by the person's GitHub user id (`browsers`), with which kinds of ask do not push
+//! (`quiet`); this module holds the routes the settings page calls, what a subscription must be
+//! to be kept, and sending one push: its payload encrypted for the browser and signed with the
+//! host's VAPID key (`crypto.rs`), as plain fetches to the browser's push service. What is sent
+//! to whom is `notify.rs`.
 
+use fearlezz_proof::review::AskKind;
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
-use worker::{Env, Fetch, Headers, Method, Request, RequestInit, Response};
+use worker::{D1Database, Env, Fetch, Headers, Method, Request, RequestInit, Response};
 
 use crate::crypto::{self, Vapid};
-use crate::{Answer, Config, Refusal, access, space};
+use crate::{Answer, Config, Refusal, access, now, session};
 
 /// The most browsers one person may push to.
 pub(crate) const MOST_BROWSERS: usize = 20;
@@ -30,8 +33,8 @@ const PUSH_DOMAINS: [&str; 3] = [
     ".push.apple.com",
 ];
 
-/// A browser the person turned push on in, as the space keeps it: where its push service takes
-/// pushes for it, its keys, and its name and platform as its `User-Agent` said.
+/// A browser the person turned push on in: where its push service takes pushes
+/// for it, its keys, and its name and platform as its `User-Agent` said.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Subscription {
     pub endpoint: String,
@@ -59,7 +62,7 @@ pub(crate) struct Browser {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Preferences {
     #[serde(default)]
-    pub off: Vec<fearlezz_track::WaitKind>,
+    pub off: Vec<AskKind>,
 }
 
 /// What the settings page reads: the browsers and the preferences.
@@ -91,6 +94,8 @@ pub(crate) enum Message {
         url: String,
         /// Besides Open: Later, which only closes it.
         later: bool,
+        /// Sound again though one with its tag still shows: something new needs the person.
+        alert: bool,
     },
     /// The notification with `tag` no longer needs the person.
     Close { tag: String },
@@ -137,7 +142,7 @@ pub(crate) enum Sent {
     /// It took it.
     Taken,
     /// The subscription is gone (`404` or `410`): the browser turned push off, or the service
-    /// dropped it. The space forgets the browser.
+    /// dropped it. The host forgets the browser.
     Gone,
     /// It refused or could not be reached, for this reason; the browser stays.
     Failed(String),
@@ -294,7 +299,7 @@ pub(crate) fn named(agent: &str) -> (String, String) {
     (name.to_owned(), platform.to_owned())
 }
 
-/// `GET /api/track/v1/push/key`: the host's public VAPID key, `{"key"}` base64url, which a
+/// `GET /api/v2/push/key`: the host's public VAPID key, `{"key"}` base64url, which a
 /// browser subscribes with; anyone may read it. `404` when the host pushes nothing.
 pub(crate) async fn key(config: &Config) -> Answer {
     let Some(pusher) = Pusher::of(config).await? else {
@@ -305,13 +310,23 @@ pub(crate) async fn key(config: &Config) -> Answer {
     )?)
 }
 
-/// `GET /api/track/v1/push`: the person's browsers and which kinds push (`Push`).
+/// `GET /api/v2/push`: the person's browsers and which kinds do not push (`Push`).
 pub(crate) async fn list(req: &Request, env: &Env, config: &Config) -> Answer {
-    let person = space::signed_in(req, env).await?;
-    space::forward(env, config, &person, Method::Get, "/push", None).await
+    let person = session::read(req, env)
+        .await?
+        .ok_or_else(|| Refusal::new(401, "sign in first"))?;
+    let user = person.id(env, config).await?;
+    let db = env.d1("DB")?;
+    let browsers = browsers_of(&db, &[user]).await?;
+    Ok(Response::from_json(&Push {
+        browsers: browsers.into_iter().map(Kept::shown).collect(),
+        preferences: Preferences {
+            off: quiet(&db, user).await?,
+        },
+    })?)
 }
 
-/// `POST /api/track/v1/push/browsers`: turns push on in this browser, the body its
+/// `POST /api/v2/push/browsers`: turns push on in this browser, the body its
 /// subscription as `PushSubscription.toJSON()` gives it (`{"endpoint", "keys": {"p256dh",
 /// "auth"}}`), named from the request's `User-Agent`. Answers the browser (`Browser`); `400`
 /// for an endpoint that is no push service's or keys that are no keys, `409` past
@@ -363,32 +378,220 @@ pub(crate) async fn subscribe(mut req: Request, env: &Env, config: &Config) -> A
         name,
         platform,
     };
-    space::forward(
-        env,
-        config,
-        &person,
-        Method::Post,
-        "/push/browsers",
-        Some(serde_json::to_string(&subscription)?),
-    )
-    .await
+    let user = person.id(env, config).await?;
+    let kept = keep(&env.d1("DB")?, user, subscription)
+        .await?
+        .ok_or_else(|| {
+            Refusal::new(
+                409,
+                format!("push is on in {MOST_BROWSERS} browsers already; turn one off first"),
+            )
+        })?;
+    Ok(Response::from_json(&kept.shown())?)
 }
 
-/// `POST /api/track/v1/push/browsers/<id>/off`: turns push off in browser `id`; `404` for
-/// one the space does not have.
+/// `POST /api/v2/push/browsers/<id>/off`: turns push off in the person's browser `id`; `404` for
+/// one they do not have.
 pub(crate) async fn off(req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(crate::not_found());
     }
-    space::say(req, env, config, &format!("/push/off?id={id}")).await
+    let person = access::speaker(&req, env, config, "turn push off").await?;
+    let user = person.id(env, config).await?;
+    let gone: Option<String> = env
+        .d1("DB")?
+        .prepare("DELETE FROM browsers WHERE id = ?1 AND user_id = ?2 RETURNING id")
+        .bind(&[id.into(), (user as f64).into()])?
+        .first(Some("id"))
+        .await?;
+    if gone.is_none() {
+        return Err(Refusal::new(404, "no such browser"));
+    }
+    Ok(Response::from_json(&serde_json::json!({ "off": id }))?)
+}
+
+/// `POST /api/v2/push/preferences`: which kinds of ask do not push, `{"off": [kind]}`; answers
+/// them as kept, each once and in the order pages show them.
+pub(crate) async fn prefer(mut req: Request, env: &Env, config: &Config) -> Answer {
+    let person = access::speaker(&req, env, config, "choose what pushes").await?;
+    let Ok(mut preferences) = req.json::<Preferences>().await else {
+        return Err(Refusal::new(
+            400,
+            "send {\"off\": [kind]}, each kind one of merge, look, accept, stuck, conflict",
+        ));
+    };
+    preferences.off.sort();
+    preferences.off.dedup();
+    let user = person.id(env, config).await? as f64;
+    let db = env.d1("DB")?;
+    db.batch(vec![
+        db.prepare("DELETE FROM quiet WHERE user_id = ?1")
+            .bind(&[user.into()])?,
+        db.prepare("INSERT INTO quiet (user_id, kind) SELECT ?1, value FROM json_each(?2)")
+            .bind(&[user.into(), serde_json::to_string(&preferences.off)?.into()])?,
+    ])
+    .await?;
+    Ok(Response::from_json(&preferences)?)
+}
+
+/// `POST /api/v2/push/test`: pushes a test to every browser of the person, forgetting those
+/// whose push service says they are gone. Answers how many took it, were gone, and failed; `409`
+/// when the host pushes nothing.
+pub(crate) async fn test(req: Request, env: &Env, config: &Config) -> Answer {
+    let person = access::speaker(&req, env, config, "send a test").await?;
+    let Some(pusher) = Pusher::of(config).await? else {
+        return Err(Refusal::new(
+            409,
+            "notifications are not set up on this host: its VAPID key is not set",
+        ));
+    };
+    let user = person.id(env, config).await?;
+    let db = env.d1("DB")?;
+    let message = Message::Show {
+        title: "Push works".to_owned(),
+        body: "This is how Fearlezz tells you something needs you.".to_owned(),
+        tag: "test".to_owned(),
+        url: "/settings".to_owned(),
+        later: false,
+        alert: true,
+    };
+    let browsers = browsers_of(&db, &[user]).await?;
+    let at = now();
+    let answers = join_all(
+        browsers
+            .iter()
+            .map(|b| pusher.send(&b.subscription, &message, Urgency::Normal, 60, at)),
+    )
+    .await;
+    let (mut sent, mut gone, mut failed) = (0, 0, 0);
+    for (browser, answer) in browsers.iter().zip(answers) {
+        match answer {
+            Sent::Taken => sent += 1,
+            Sent::Gone => {
+                forget(&db, &browser.id).await?;
+                gone += 1;
+            }
+            Sent::Failed(why) => {
+                worker::console_log!("a test push to {} failed: {why}", browser.id);
+                failed += 1;
+            }
+        }
+    }
+    Ok(Response::from_json(
+        &serde_json::json!({"sent": sent, "gone": gone, "failed": failed}),
+    )?)
+}
+
+/// A browser as the host keeps it: whose it is and how it is pushed to.
+#[derive(Deserialize)]
+pub(crate) struct Kept {
+    pub id: String,
+    #[serde(rename = "user_id", deserialize_with = "whole")]
+    pub user: u64,
+    #[serde(deserialize_with = "whole")]
+    added: u64,
+    #[serde(flatten)]
+    pub subscription: Subscription,
+}
+
+/// A whole number as D1 hands it over, a float.
+fn whole<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u64, D::Error> {
+    f64::deserialize(from).map(|n| n as u64)
+}
+
+impl Kept {
+    /// As the settings page lists it, without its endpoint or keys.
+    fn shown(self) -> Browser {
+        Browser {
+            id: self.id,
+            name: self.subscription.name,
+            platform: self.subscription.platform,
+            added: self.added as i64,
+        }
+    }
+}
+
+const KEPT: &str = "id, user_id, endpoint, p256dh, auth, name, platform, added";
+
+/// The browsers of the people with GitHub user ids `users`, oldest first.
+pub(crate) async fn browsers_of(db: &D1Database, users: &[u64]) -> worker::Result<Vec<Kept>> {
+    db.prepare(format!(
+        "SELECT {KEPT} FROM browsers WHERE user_id IN (SELECT value FROM json_each(?1)) ORDER BY added, id"
+    ))
+    .bind(&[serde_json::to_string(users)?.into()])?
+    .all()
+    .await?
+    .results()
+}
+
+/// Keeps `subscription` as a browser of `user`, in place of what the host held of that browser:
+/// turned on again it keeps when it first was, and turned on by someone else it is theirs from
+/// now on, so it never shows the notifications of who used it before. None when `user` has
+/// `MOST_BROWSERS` others.
+async fn keep(
+    db: &D1Database,
+    user: u64,
+    subscription: Subscription,
+) -> worker::Result<Option<Kept>> {
+    let id = id_of(&subscription.endpoint).await?;
+    db.prepare(format!(
+        "INSERT INTO browsers ({KEPT}) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 \
+         WHERE (SELECT COUNT(*) FROM browsers WHERE user_id = ?2 AND id != ?1) < ?9 \
+         ON CONFLICT (id) DO UPDATE SET \
+           added = CASE WHEN user_id = excluded.user_id THEN added ELSE excluded.added END, \
+           user_id = excluded.user_id, endpoint = excluded.endpoint, p256dh = excluded.p256dh, \
+           auth = excluded.auth, name = excluded.name, platform = excluded.platform \
+         RETURNING {KEPT}"
+    ))
+    .bind(&[
+        id.into(),
+        (user as f64).into(),
+        subscription.endpoint.into(),
+        subscription.p256dh.into(),
+        subscription.auth.into(),
+        subscription.name.into(),
+        subscription.platform.into(),
+        (now() as f64 * 1000.0).into(),
+        (MOST_BROWSERS as f64).into(),
+    ])?
+    .first(None)
+    .await
+}
+
+/// Forgets browser `id`, which its push service no longer knows.
+pub(crate) async fn forget(db: &D1Database, id: &str) -> worker::Result<()> {
+    db.prepare("DELETE FROM browsers WHERE id = ?1")
+        .bind(&[id.into()])?
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// The kinds of ask `user` turned off, in the order pages show them.
+async fn quiet(db: &D1Database, user: u64) -> worker::Result<Vec<AskKind>> {
+    #[derive(Deserialize)]
+    struct Quiet {
+        kind: AskKind,
+    }
+    let mut off: Vec<AskKind> = db
+        .prepare("SELECT kind FROM quiet WHERE user_id = ?1")
+        .bind(&[(user as f64).into()])?
+        .all()
+        .await?
+        .results::<Quiet>()?
+        .into_iter()
+        .map(|q| q.kind)
+        .collect();
+    off.sort();
+    Ok(off)
 }
 
 /// The longest a push's title may be, in characters; its body may be twice as long. Both stay far
 /// inside the 4079 bytes one record holds.
-const LONGEST_TITLE: usize = 120;
+pub(crate) const LONGEST_TITLE: usize = 120;
 
 /// `text` on one line, cut to `most` characters with an ellipsis when it was longer.
-fn cut(text: &str, most: usize) -> String {
+pub(crate) fn cut(text: &str, most: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() <= most {
         return text;
@@ -398,80 +601,9 @@ fn cut(text: &str, most: usize) -> String {
     cut
 }
 
-/// What an agent is called in a push.
-fn agent_name(agent: fearlezz_track::Agent) -> &'static str {
-    match agent {
-        fearlezz_track::Agent::ClaudeCode => "Claude Code",
-        fearlezz_track::Agent::Codex => "Codex",
-        fearlezz_track::Agent::Antigravity => "Antigravity",
-        fearlezz_track::Agent::Cursor => "Cursor",
-        fearlezz_track::Agent::Other => "An agent",
-    }
-}
-
-/// The tag of wait `id`'s notification: a later push of the same wait replaces it.
-pub(crate) fn tag(id: u64) -> String {
-    format!("wait-{id}")
-}
-
-/// The push of an ask that needs the person: its title says what it asks (`Merge “Settings and
-/// admin”?`), its body where and who waits (`owner/repo · Claude Code waits.`, or for a work its
-/// pull request and why it asks or why GitHub refused), and Open leads to its focus on the needs
-/// page. A browser heads a notification with the host's own name, so the repository is in the
-/// body. `repository` is where the session asking works, when it said.
-pub(crate) fn asking(wait: &fearlezz_track::Wait, repository: Option<&str>) -> Message {
-    use fearlezz_track::WaitKind;
-    let words = cut(&wait.ask.words, LONGEST_TITLE);
-    let (title, body) = if let Some(work) = wait.work() {
-        let quoted = format!("“{}”", cut(&work.title, LONGEST_TITLE - 16));
-        let title = match wait.kind {
-            WaitKind::Merge => format!("Merge {quoted}?"),
-            WaitKind::Accept => format!("Accept {quoted}?"),
-            WaitKind::Look => format!("Look at {quoted}"),
-            WaitKind::ByHand => format!("{quoted} is stuck"),
-            WaitKind::Question | WaitKind::Permission | WaitKind::FullSend => quoted,
-        };
-        // A merge's own words repeat its title; what it waits on is that its proof passed.
-        let said = match (&wait.refused, wait.kind) {
-            (Some(refused), _) => refused.as_str(),
-            (None, WaitKind::Merge) => "Checks passed.",
-            (None, _) => &words,
-        };
-        let body = format!("{} #{} · {said}", work.repository, work.pull);
-        (title, body)
-    } else {
-        let agent = wait.session().map_or("An agent", |s| agent_name(s.agent));
-        let title = match wait.kind {
-            WaitKind::Permission if !words.is_empty() => format!("Allow {words}?"),
-            WaitKind::Permission => format!("{agent} asks to go on"),
-            WaitKind::FullSend => format!("Full send for {agent}?"),
-            WaitKind::Question
-            | WaitKind::Merge
-            | WaitKind::Accept
-            | WaitKind::Look
-            | WaitKind::ByHand => {
-                if words.is_empty() {
-                    format!("{agent} asks you")
-                } else {
-                    words
-                }
-            }
-        };
-        let place = repository.map(|r| format!("{r} · ")).unwrap_or_default();
-        (title, format!("{place}{agent} waits."))
-    };
-    Message::Show {
-        title: cut(&title, LONGEST_TITLE),
-        body: cut(&body, 2 * LONGEST_TITLE),
-        tag: tag(wait.id),
-        url: format!("/?ask={}", wait.id),
-        later: true,
-    }
-}
-
 /// Whether `subscription`'s push service is Apple's. Safari ends a subscription that is pushed
 /// to without a notification shown, so a close is never sent there: the notification stays
-/// until the person opens it, and the page then shows the ask answered.
+/// until the person opens it, and the page then shows what waits now.
 pub(crate) fn shows_every_push(subscription: &Subscription) -> bool {
     url::Url::parse(&subscription.endpoint)
         .ok()

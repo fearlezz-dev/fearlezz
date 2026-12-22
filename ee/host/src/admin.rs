@@ -236,36 +236,56 @@ async fn owed(db: &D1Database, repo: &str) -> worker::Result<serde_json::Value> 
     }))
 }
 
-/// Who may review `repository`, as GitHub lists its collaborators: logins by role, and when
-/// GitHub was asked. Kept for `ROLES_SECONDS`.
+/// Who has access to a repository, and when GitHub was asked; nobody, never asked, when the app
+/// is not installed on it.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct People {
+    read_at: Option<f64>,
+    pub(crate) people: Vec<github::Collaborator>,
+}
+
+/// Who has access to `repository`, as GitHub lists its collaborators to the app. Kept for
+/// `ROLES_SECONDS`.
+pub(crate) async fn people(
+    env: &Env,
+    config: &Config,
+    repository: &str,
+) -> Result<People, Refusal> {
+    let key = format!("people:{}", repository.to_lowercase());
+    if let Some(kept) = cache::get(env, &key).await? {
+        return Ok(serde_json::from_str(&kept)?);
+    }
+    let Some(token) = github::installation_token(config, repository).await? else {
+        return Ok(People::default());
+    };
+    let people = People {
+        read_at: Some(now() as f64),
+        people: github::collaborators(&token, config, repository).await?,
+    };
+    cache::put(env, &key, &serde_json::to_string(&people)?, ROLES_SECONDS).await?;
+    Ok(people)
+}
+
+/// Who may review `repository`: logins by role, and when GitHub was asked.
 pub(crate) async fn roles(
     env: &Env,
     config: &Config,
     repository: &str,
 ) -> Result<serde_json::Value, Refusal> {
-    let key = format!("roles:{}", repository.to_lowercase());
-    if let Some(kept) = cache::get(env, &key).await? {
-        return Ok(serde_json::from_str(&kept)?);
-    }
-    let Some(token) = github::installation_token(config, repository).await? else {
-        return Ok(json!({"read_at": null, "admin": [], "write": [], "read": []}));
-    };
-    let people = github::collaborators(&token, config, repository).await?;
+    let People { read_at, people } = people(env, config, repository).await?;
     let of = |role: Role| -> Vec<&str> {
         people
             .iter()
-            .filter(|(_, r)| *r == role)
-            .map(|(login, _)| login.as_str())
+            .filter(|p| p.role == role)
+            .map(|p| p.login.as_str())
             .collect()
     };
-    let roles = json!({
-        "read_at": now() as f64,
+    Ok(json!({
+        "read_at": read_at,
         "admin": of(Role::Admin),
         "write": of(Role::Write),
         "read": of(Role::Less),
-    });
-    cache::put(env, &key, &roles.to_string(), ROLES_SECONDS).await?;
-    Ok(roles)
+    }))
 }
 
 /// What Check again and Send now name: `{"repository": "owner/name", "branch"?}`.

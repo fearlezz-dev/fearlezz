@@ -398,6 +398,22 @@ impl FakeGitHub {
                         "owner/doubted".to_owned(),
                         repo(true, Some(43), &["doubter"]),
                     ),
+                    // The notification tests: people of its own, so no other test's work tells them.
+                    (
+                        "owner/pushes".to_owned(),
+                        Repo {
+                            private: false,
+                            installation: Some(42),
+                            readers: set(&[
+                                "push-reader",
+                                "push-author",
+                                "push-mate",
+                                "push-admin",
+                            ]),
+                            writers: set(&["push-author", "push-mate", "push-admin"]),
+                            admins: set(&["push-admin"]),
+                        },
+                    ),
                     // The settings tests: `sharer` writes it, makes a share, and loses it.
                     (
                         "owner/settled".to_owned(),
@@ -1459,7 +1475,7 @@ fn answer(
                 .into_iter()
                 .map(|login| {
                     let (admin, push) = (repo.admins.contains(login), repo.writers.contains(login));
-                    json!({"login": login, "permissions": {"admin": admin, "maintain": false, "push": push || admin, "pull": true}})
+                    json!({"id": user_id(state, login), "login": login, "permissions": {"admin": admin, "maintain": false, "push": push || admin, "pull": true}})
                 })
                 .collect();
             (200, Value::Array(listed))

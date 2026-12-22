@@ -6,7 +6,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use worker::{AbortSignal, Fetch, Headers, Method, Request, RequestInit, Result};
 
@@ -609,13 +609,22 @@ pub async fn permission(
     })
 }
 
+/// Someone with access to a repository: their user id, which never changes hands as a login may,
+/// and what they may do.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Collaborator {
+    pub(crate) id: u64,
+    pub(crate) login: String,
+    pub(crate) role: Role,
+}
+
 /// Who may do what on `repo`, as GitHub lists its collaborators to the app with installation
-/// `token` (Metadata read): each login with its role, the first hundred.
+/// `token` (Metadata read), the first hundred.
 pub(crate) async fn collaborators(
     token: &str,
     config: &Config,
     repo: &str,
-) -> Result<Vec<(String, Role)>> {
+) -> Result<Vec<Collaborator>> {
     let url = format!(
         "{}/repos/{repo}/collaborators?per_page=100",
         config.github_api
@@ -635,7 +644,8 @@ pub(crate) async fn collaborators(
             } else {
                 Role::Less
             };
-            Some((login, role))
+            let id = person.get("id")?.as_u64()?;
+            Some(Collaborator { id, login, role })
         })
         .collect())
 }

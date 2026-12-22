@@ -27,6 +27,7 @@ mod health;
 mod home;
 mod jobs;
 mod notes;
+mod notify;
 mod oidc;
 mod outbox;
 mod pages;
@@ -204,20 +205,14 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["api", "track", "v1", "full-send"]) => {
             space::say(req, env, config, "/full-send").await
         }
-        ("GET", ["api", "track", "v1", "push", "key"]) => push::key(config).await,
-        ("GET", ["api", "track", "v1", "push"]) => push::list(&req, env, config).await,
-        ("POST", ["api", "track", "v1", "push", "browsers"]) => {
-            push::subscribe(req, env, config).await
-        }
-        ("POST", ["api", "track", "v1", "push", "browsers", id, "off"]) => {
+        ("GET", ["api", "v2", "push", "key"]) => push::key(config).await,
+        ("GET", ["api", "v2", "push"]) => push::list(&req, env, config).await,
+        ("POST", ["api", "v2", "push", "browsers"]) => push::subscribe(req, env, config).await,
+        ("POST", ["api", "v2", "push", "browsers", id, "off"]) => {
             push::off(req, env, config, id).await
         }
-        ("POST", ["api", "track", "v1", "push", "preferences"]) => {
-            space::say(req, env, config, "/push/preferences").await
-        }
-        ("POST", ["api", "track", "v1", "push", "test"]) => {
-            space::say(req, env, config, "/push/test").await
-        }
+        ("POST", ["api", "v2", "push", "preferences"]) => push::prefer(req, env, config).await,
+        ("POST", ["api", "v2", "push", "test"]) => push::test(req, env, config).await,
         // The service worker's scope is the folder it is served from, so it is served at the
         // root; a phone needs the manifest to open the page from its home screen.
         ("GET", ["sw.js"]) => pages::asset(env, "sw.js", "text/javascript; charset=utf-8").await,
