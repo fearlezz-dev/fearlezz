@@ -1,7 +1,16 @@
 // What a person points with on the gate's page: a bar with the question, a click or a drag that
 // marks a spot, words for it, and a yes. It lives in a shadow root, apart from the page's styles.
+// What it points at is a picture, or the running app in a frame, whose pages it can read and draw
+// because the gate serves both.
 (() => {
-  let picture = document.getElementById("fearlezz-picture");
+  let shown = document.getElementById("shown"); // The picture, or the frame with the app.
+  // What each answer carries, given once behind the link. The app may clear the storage it shares.
+  let key = location.hash.slice(1);
+  try {
+    key ||= localStorage.getItem("fearlezz-key") ?? "";
+    localStorage.setItem("fearlezz-key", key);
+  } catch {} // Full or forbidden: the key then lasts as long as this page.
+  history.replaceState(null, "", location.pathname);
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
   const root = host.attachShadow({ mode: "open" });
@@ -50,27 +59,29 @@
   let sending = false; // Whether a note is on its way.
   let from; // Where the drag began, in fractions of the picture, as every place here is.
   let spot; // The marked spot.
+  let seen; // What the person saw when they began to point: a promise of its drawing, and the app's page.
 
   const send = async (method, path, body, type = "application/json") => {
-    const reply = await fetch(`/__fearlezz/${path}`, { method, body, headers: { "content-type": type } });
+    const reply = await fetch(`/__fearlezz/${path}`, { method, body, headers: { "content-type": type, "x-fearlezz-key": key } });
     if (!reply.ok) throw new Error(String(reply.status));
     return reply.status === 201 ? reply.json() : undefined;
   };
 
+  const why = (error) => (error.message === "403" ? "This browser needs a new link. Ask the agent for one." : undefined);
+
   // Shows `next` once its picture is there, so nobody points at one picture for another question.
   const show = async (next) => {
-    const src = `/__fearlezz/picture?${next.id}`;
-    const loading = new Image();
-    loading.src = src;
-    await loading.decode();
+    const loading = document.createElement(next.app ? "iframe" : "img");
+    loading.src = next.app ? location.origin + next.app : `/__fearlezz/picture?${next.id}`;
+    if (!next.app) await loading.decode();
     // Meanwhile the person may have begun to point at the picture that is there.
     if (!$("shade").hidden) return;
-    loading.id = picture.id;
-    loading.alt = picture.alt;
-    picture.replaceWith(loading);
-    picture = loading;
+    loading[next.app ? "title" : "alt"] = "What the agent asks about";
+    shown.replaceWith(loading);
+    shown = loading;
     $("question").textContent = next.text;
     $("said").textContent = question ? "The agent asked again." : "";
+    $("whole").textContent = next.app ? "The whole screen" : "The whole picture";
     question = next;
   };
 
@@ -104,9 +115,14 @@
     again();
   });
 
+  new ResizeObserver(() => {
+    const { offsetHeight: tall } = $("bar");
+    if (tall) document.documentElement.style.setProperty("--bar", `${tall + 32}px`);
+  }).observe($("bar"));
+
   const place = () => {
     if (!spot) return;
-    const on = picture.getBoundingClientRect();
+    const on = shown.getBoundingClientRect();
     const at = { x: on.left + spot.x * on.width, y: on.top + spot.y * on.height, w: spot.w * on.width, h: spot.h * on.height };
     Object.assign($("mark").style, { left: `${at.x}px`, top: `${at.y}px`, width: `${at.w}px`, height: `${at.h}px` });
     const box = $("box");
@@ -122,6 +138,7 @@
     $("mark").hidden = $("box").hidden = $("failed").hidden = true;
     from = spot = undefined;
     if (!on) words.value = "";
+    seen = on ? { still: still(), page: page() } : undefined;
   };
   const write = (at) => {
     spot = at;
@@ -132,14 +149,14 @@
   };
 
   const fraction = (event) => {
-    const on = picture.getBoundingClientRect();
+    const on = shown.getBoundingClientRect();
     const within = (v) => Math.min(Math.max(v, 0), 1);
     return { x: within((event.clientX - on.left) / on.width), y: within((event.clientY - on.top) / on.height) };
   };
   // The area between two points, each side at least `least` pixels on the screen, so a line
   // drawn under some text keeps its length and a click marks a spot around it.
   const area = (a, b, least) => {
-    const on = picture.getBoundingClientRect();
+    const on = shown.getBoundingClientRect();
     const side = (one, two, size) => {
       const wide = Math.min(1, Math.max(Math.abs(one - two), least / size));
       const start = Math.min(Math.max((one + two - wide) / 2, 0), 1 - wide);
@@ -169,41 +186,124 @@
   $("shade").onpointerup = (event) => {
     if (!from) return;
     const to = fraction(event);
-    const on = picture.getBoundingClientRect();
+    const on = shown.getBoundingClientRect();
     const click = Math.abs(from.x - to.x) * on.width < 8 && Math.abs(from.y - to.y) * on.height < 8;
     const at = area(from, to, click ? 48 : 16);
     from = undefined;
     write(at);
   };
-  $("shade").onpointercancel = () => pointing(true);
+  $("shade").onpointercancel = () => {
+    from = spot = undefined;
+    $("mark").hidden = true;
+  };
 
-  // The picture as the person saw it, with the spot drawn, so the agent sees where they pointed.
-  const drawn = ({ x, y, w, h }) =>
-    new Promise((ok, no) => {
+  // The app's page the person is on; none once they left the app.
+  const page = () => {
+    try {
+      const { pathname, search, hash } = shown.contentWindow.location;
+      return (pathname + search + hash).slice(0, 2000);
+    } catch {
+      return undefined;
+    }
+  };
+
+  // Writes on each fixed or sticky part of `doc` where it is now, since a drawing of the page has
+  // no scrolling that would hold it there. Gives what takes the marks off again.
+  const pin = (doc) => {
+    const view = doc.defaultView;
+    const pinned = [];
+    for (const part of doc.body.querySelectorAll("*")) {
+      const { position, top, left, width, height } = view.getComputedStyle(part);
+      if (position === "fixed" && !part.offsetParent) {
+        const at = [parseFloat(top) + view.scrollY, parseFloat(left) + view.scrollX];
+        pinned.push([part, ["fixed", ...at, width, height]]);
+      } else if (position === "sticky") {
+        const now = part.getBoundingClientRect();
+        const style = part.getAttribute("style");
+        part.style.setProperty("position", "static", "important");
+        const flow = part.getBoundingClientRect();
+        style === null ? part.removeAttribute("style") : part.setAttribute("style", style);
+        pinned.push([part, ["relative", now.top - flow.top, now.left - flow.left, width, height]]);
+      }
+    }
+    for (const [part, at] of pinned) part.setAttribute("data-fearlezz-at", at.join());
+    return () => pinned.forEach(([part]) => part.removeAttribute("data-fearlezz-at"));
+  };
+  // Finishes the copy of one part of the page that the drawing is made of.
+  const finish = (copy) => {
+    if (copy.nodeType !== 1) return;
+    const at = copy.getAttribute("data-fearlezz-at");
+    if (at) {
+      const [position, top, left, width, height] = at.split(",");
+      Object.assign(copy.style, { position, inset: "auto", top: `${top}px`, left: `${left}px`, width, height });
+      // A sticky part lies over what scrolls under it.
+      if (position === "relative" && ["", "auto"].includes(copy.style.zIndex)) copy.style.zIndex = 1;
+    }
+    // The drawing is made from markup, which does not hold what the person chose or typed; the
+    // library only notes it as the attribute `value`.
+    const value = copy.getAttribute("value");
+    if (copy.tagName === "INPUT") copy.toggleAttribute("checked", copy.checked);
+    if (copy.tagName === "TEXTAREA") copy.textContent = value;
+    if (copy.tagName === "SELECT") for (const option of copy.options) option.toggleAttribute("selected", option.value === value);
+  };
+
+  // What the person sees now, as something a canvas can draw: the picture, or a drawing of the
+  // part of the app's page that is in view.
+  const still = () => {
+    if (shown.tagName === "IMG") return Promise.resolve(shown);
+    const drawing = (async () => {
+      const doc = shown.contentDocument;
+      const unpin = pin(doc);
+      try {
+        return await modernScreenshot.domToCanvas(doc.documentElement, {
+          width: doc.defaultView.innerWidth,
+          height: doc.defaultView.innerHeight,
+          scale: Math.min(devicePixelRatio, 2),
+          backgroundColor: "#fff",
+          // It waits for every image, also a lazy one far below that never loads.
+          timeout: 2000,
+          features: { restoreScrollPosition: true },
+          onCloneEachNode: finish,
+        });
+      } finally {
+        unpin();
+      }
+    })();
+    const late = new Promise((_, no) => setTimeout(() => no(new Error("no drawing in time")), 20000));
+    const first = Promise.race([drawing, late]);
+    first.catch(() => {}); // Said when the note is sent.
+    return first;
+  };
+
+  // What the person saw, with the spot drawn, so the agent sees where they pointed.
+  const drawn = async ({ x, y, w, h }, still) => {
+    const saw = await still;
+    return new Promise((ok, no) => {
       const canvas = document.createElement("canvas");
-      canvas.width = picture.naturalWidth;
-      canvas.height = picture.naturalHeight;
+      canvas.width = saw.naturalWidth ?? saw.width;
+      canvas.height = saw.naturalHeight ?? saw.height;
       const pen = canvas.getContext("2d");
-      pen.drawImage(picture, 0, 0);
+      pen.drawImage(saw, 0, 0);
       pen.strokeStyle = "#e0582a";
       pen.lineWidth = Math.max(3, canvas.width / 300);
       pen.strokeRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height);
       canvas.toBlob((blob) => (blob ? ok(blob) : no(new Error("no picture"))), "image/png");
     });
+  };
 
   $("box").onsubmit = async (event) => {
     event.preventDefault();
     if (sending) return;
     if (!words.value.trim()) return words.focus();
-    const [at, on] = [spot, question.id];
+    const [at, on, saw] = [spot, question.id, seen];
     sending = words.readOnly = $("send").disabled = $("drop").disabled = true;
     // Drawn now: the page may show the next question's picture once this is sent.
-    const image = await drawn(at).catch(() => undefined);
+    const image = await drawn(at, saw.still).catch(() => undefined);
     let note;
     try {
-      note = await send("POST", "notes", JSON.stringify({ question: on, words: words.value, region: at }));
-    } catch {
-      $("failed").textContent = "Not sent: the agent's machine does not answer. Your words are kept here.";
+      note = await send("POST", "notes", JSON.stringify({ question: on, words: words.value, region: at, page: saw.page }));
+    } catch (error) {
+      $("failed").textContent = why(error) ?? "Not sent: the agent's machine does not answer. Your words are kept here.";
       $("failed").hidden = false;
       return;
     } finally {
@@ -223,7 +323,7 @@
       await send("POST", "yes", JSON.stringify({ question: question.id }));
     } catch (error) {
       if (error.message !== "409") {
-        $("said").textContent = "Not sent, try again.";
+        $("said").textContent = why(error) ?? "Not sent, try again.";
         return;
       }
     }

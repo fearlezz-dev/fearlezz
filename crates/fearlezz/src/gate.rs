@@ -2,7 +2,12 @@
 //! to look, point at what is wrong, or say yes. It listens on this machine only, and nothing
 //! but the page that asks for the link answers without it: the link holds a secret, lets one
 //! browser in, and is then replaced by a new one. Another origin cannot answer for the person,
-//! since each write must come from the gate's own pages.
+//! since each write must come from the gate's own page, with a key only that page holds.
+//!
+//! When the question shows the running app, every address but the gate's own `/__fearlezz/` is
+//! the app's (`gate/app.rs`), and the gate's page shows it in a frame. The app is of one origin
+//! with that page, so its scripts could answer for the person. It is the agent's own work, which
+//! runs as the same user and could as well write the journal.
 //!
 //! `fearlezz say ask --show` starts it apart, as `fearlezz setup gate <journal>`; one runs per
 //! journal, held by a lease. It reads the question from the journal on each request and appends
@@ -24,7 +29,11 @@ use serde_json::json;
 
 use crate::journal::{Event, Journal};
 use crate::lease::{Lease, Mode};
-use crate::question::{Picture, Pointed, Question, Questions, folder, note_picture};
+use crate::question::{Picture, Pointed, Question, Questions, Shows, folder, note_picture};
+
+mod app;
+
+pub(crate) use app::Address;
 
 /// The most a request's head may be.
 const HEAD: usize = 64 * 1024;
@@ -45,6 +54,11 @@ const START: Duration = Duration::from_secs(20);
 
 const PAGE: &str = include_str!("gate/page.html");
 const POINT: &str = include_str!("gate/point.js");
+const SCREENSHOT: &str = include_str!("gate/screenshot.js");
+/// Where the gate's page is: under a path no app uses, since the rest is the app's.
+const HOME: &str = "/__fearlezz/";
+/// How the name of every gate's cookie begins.
+const COOKIE: &str = "fearlezz_gate_";
 
 /// Where the gate is and what opens it, kept beside the journal for the person's own user only.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -237,8 +251,17 @@ fn listen(listener: &TcpListener, gate: &Arc<Gate>) -> ! {
 struct Doors {
     /// What the current link holds; replaced once a browser used it.
     secret: String,
-    /// The cookie of each browser let in.
-    browsers: Vec<String>,
+    browsers: Vec<Browser>,
+}
+
+/// A browser that was let in.
+#[derive(Clone)]
+struct Browser {
+    /// What lets it look. It sends this to every port of this machine, so a server on another
+    /// one may know it.
+    cookie: String,
+    /// What lets it answer: kept by the gate's page, which no other origin can read.
+    key: String,
 }
 
 struct Gate {
@@ -261,6 +284,15 @@ struct Noted {
     question: String,
     words: String,
     region: Region,
+    /// The app's page it is on.
+    page: Option<String>,
+}
+
+/// What a request gets.
+enum Answer {
+    Own(Reply),
+    /// What the app at this address says.
+    App(Address),
 }
 
 impl Gate {
@@ -304,39 +336,57 @@ impl Gate {
     /// The cookie's name holds the port, since a browser sends localhost's cookies to every
     /// port of it.
     fn cookie(&self) -> String {
-        format!("fearlezz_gate_{}", self.port)
+        format!("{COOKIE}{}", self.port)
     }
 
-    fn knows(&self, request: &Request) -> bool {
+    /// The browser that sent `request`, when it was let in.
+    fn knows(&self, request: &Request) -> Option<Browser> {
         let name = self.cookie();
         let doors = self.doors();
         request
             .headers("cookie")
             .flat_map(|cookies| cookies.split(';'))
             .filter_map(|cookie| cookie.trim().split_once('='))
-            .any(|(key, value)| key == name && doors.browsers.iter().any(|b| b == value))
+            .filter(|(key, _)| *key == name)
+            .find_map(|(_, value)| doors.browsers.iter().find(|b| b.cookie == value))
+            .cloned()
     }
 
-    /// Lets the browser that used the link in, and makes a new link for the next one.
-    fn let_in(&self, secret_used: &str) -> Result<Option<Reply>> {
-        let (next, browser) = (secret(32)?, secret(32)?);
+    /// Lets the browser that used the link in, and makes a new link for the next one. One that
+    /// was let in before, `known`, stays the same browser and gets its key again.
+    fn let_in(&self, secret_used: &str, known: Option<Browser>) -> Result<Option<Reply>> {
+        let next = secret(32)?;
+        let new = known.is_none();
+        let browser = match known {
+            Some(browser) => browser,
+            None => Browser {
+                cookie: secret(32)?,
+                key: secret(32)?,
+            },
+        };
         {
             let mut doors = self.doors();
             if doors.secret != secret_used {
                 return Ok(None);
             }
             doors.secret = next;
-            doors.browsers.push(browser.clone());
+            if new {
+                doors.browsers.push(browser.clone());
+            }
         }
         self.publish()?;
         Ok(Some(
-            Reply::empty(303).with("Location", "/".to_owned()).with(
-                "Set-Cookie",
-                format!(
-                    "{}={browser}; HttpOnly; SameSite=Lax; Path=/",
-                    self.cookie()
+            // A browser keeps what follows the # to itself.
+            Reply::empty(303)
+                .with("Location", format!("{HOME}#{}", browser.key))
+                .with(
+                    "Set-Cookie",
+                    format!(
+                        "{}={}; HttpOnly; SameSite=Lax; Path=/",
+                        self.cookie(),
+                        browser.cookie
+                    ),
                 ),
-            ),
         ))
     }
 
@@ -350,48 +400,92 @@ impl Gate {
             return Ok(());
         };
         stream.until = Instant::now() + BODY_TIME;
-        let reply = self.route(&mut request, &mut stream)?;
-        reply.write(&mut stream.stream)
+        let app = match self.route(&mut request, &mut stream)? {
+            Answer::Own(reply) => return reply.write(&mut stream.stream),
+            Answer::App(app) => app,
+        };
+        match app.connect() {
+            Ok(to) => app.pass(&request, &stream.stream, &to),
+            Err(e) => Reply::away(&e).write(&mut stream.stream),
+        }
     }
 
-    fn route(&self, request: &mut Request, stream: &mut Timed) -> Result<Reply> {
+    /// Who answers `request`: the gate itself, or the app when the person tries one.
+    fn route(&self, request: &mut Request, stream: &mut Timed) -> Result<Answer> {
+        if !request.path.starts_with(HOME) && self.knows(request).is_some() {
+            let questions = self.questions()?;
+            if let Some(Shows::App(app)) = questions.newest().map(|q| &q.shows) {
+                // It would answer for the gate's page too, which is of the same origin.
+                if request.headers("service-worker").next().is_some() {
+                    return Ok(Answer::Own(Reply::empty(404)));
+                }
+                let reads = matches!(request.method.as_str(), "GET" | "HEAD")
+                    && request.headers("upgrade").next().is_none();
+                return Ok(if reads || request.is_from_own_site() {
+                    Answer::App(app.clone())
+                } else {
+                    Answer::Own(Reply::closed())
+                });
+            }
+        }
+        self.own(request, stream).map(Answer::Own)
+    }
+
+    /// The gate's own answer to `request`.
+    fn own(&self, request: &mut Request, stream: &mut Timed) -> Result<Reply> {
         let whole = request.path.clone();
         let (path, query) = whole.split_once('?').unwrap_or((&whole, ""));
         let method = request.method.clone();
         if let Some(used) = path.strip_prefix("/__fearlezz/open/") {
-            // The person follows the link again in the browser it let in.
-            if self.knows(request) {
-                return Ok(Reply::empty(303).with("Location", "/".to_owned()));
-            }
-            return self.door(&method, used);
+            return self.door(&method, used, self.knows(request));
         }
-        if !self.knows(request) {
+        let Some(browser) = self.knows(request) else {
             return Ok(Reply::closed());
-        }
+        };
         let questions = self.questions()?;
         let Some(q) = questions.newest() else {
             return Ok(Reply::page(410, "This question is over", ""));
         };
         match (method.as_str(), path) {
-            ("GET", "/") => Ok(Reply::new(200, "text/html; charset=utf-8", PAGE)),
+            ("GET", "/") => Ok(Reply::empty(303).with("Location", HOME.to_owned())),
+            ("GET", HOME) => Ok(Reply::new(200, "text/html; charset=utf-8", PAGE)),
             ("GET", "/__fearlezz/point.js") => {
                 Ok(Reply::new(200, "text/javascript; charset=utf-8", POINT))
             }
+            ("GET", "/__fearlezz/screenshot.js") => Ok(Reply::new(
+                200,
+                "text/javascript; charset=utf-8",
+                SCREENSHOT,
+            )),
             ("GET", "/__fearlezz/question") => Ok(Reply::json(
                 200,
-                &json!({"id": q.id, "text": q.text, "notes": q.notes.len(), "yes": q.yes.is_some()}),
+                &json!({
+                    "id": q.id, "text": q.text, "notes": q.notes.len(), "yes": q.yes.is_some(),
+                    "app": match &q.shows {
+                        Shows::App(app) => Some(&app.path),
+                        Shows::Picture(_) => None,
+                    },
+                }),
             )),
             ("GET", "/__fearlezz/picture") => {
                 // The page names the question whose picture it wants, so a new one never shows
                 // under it.
                 let q = questions.find(query).unwrap_or(q);
-                let bytes = std::fs::read(&q.picture)
-                    .with_context(|| format!("reading {}", q.picture.display()))?;
+                let Shows::Picture(picture) = &q.shows else {
+                    return Ok(Reply::empty(404));
+                };
+                let bytes = std::fs::read(picture)
+                    .with_context(|| format!("reading {}", picture.display()))?;
                 let kind =
                     Picture::of(&bytes).map_or("application/octet-stream", Picture::media_type);
                 Ok(Reply::new(200, kind, bytes))
             }
-            ("POST" | "PUT", _) if !request.is_from_own_page() => Ok(Reply::closed()),
+            ("POST" | "PUT", _)
+                if !request.is_from_own_page()
+                    || request.headers("x-fearlezz-key").next() != Some(&browser.key) =>
+            {
+                Ok(Reply::closed())
+            }
             ("POST", "/__fearlezz/yes") => self.yes(q, &request.body(stream, WORDS)?),
             ("POST", "/__fearlezz/notes") => self.note(&questions, &request.body(stream, WORDS)?),
             ("PUT", path) => {
@@ -414,17 +508,21 @@ impl Gate {
     }
 
     /// The link itself: looking at it shows a button, so a chat's preview of the link never
-    /// uses it up, and pressing the button lets this browser in.
-    fn door(&self, method: &str, used: &str) -> Result<Reply> {
+    /// uses it up, and pressing the button lets this browser in. `known` is the browser when it
+    /// was let in before: it may follow the link it used again.
+    fn door(&self, method: &str, used: &str, known: Option<Browser>) -> Result<Reply> {
         if self.doors().secret != used {
-            return Ok(Reply::closed());
+            return Ok(match known {
+                Some(_) => Reply::empty(303).with("Location", HOME.to_owned()),
+                None => Reply::closed(),
+            });
         }
         match (method, self.questions()?.newest()) {
-            ("POST", Some(_)) => Ok(self.let_in(used)?.unwrap_or_else(Reply::closed)),
+            ("POST", Some(_)) => Ok(self.let_in(used, known)?.unwrap_or_else(Reply::closed)),
             ("GET" | "HEAD", Some(q)) => Ok(Reply::page(
                 200,
                 &q.text,
-                "<p>Look, and point at what is wrong.</p>\
+                "<p>Look around, and point at what is wrong.</p>\
                  <form method=\"post\"><button>Open</button></form>",
             )),
             _ => Ok(Reply::page(410, "This question is over", "")),
@@ -456,6 +554,7 @@ impl Gate {
             return Ok(Reply::empty(404));
         }
         let words = noted.words.trim();
+        let page = noted.page.filter(|p| !p.is_empty());
         if words.is_empty() || !noted.region.fits() {
             return Ok(Reply::empty(400));
         }
@@ -466,6 +565,7 @@ impl Gate {
                 id: id.clone(),
                 words: words.to_owned(),
                 region: noted.region,
+                page,
             },
         })?;
         Ok(Reply::json(201, &json!({ "id": id })))
@@ -559,6 +659,12 @@ impl Request {
         host.is_some() && host == origin
     }
 
+    /// Whether a page of the gate's origin sent this, the app's among them: a form of an app that
+    /// sends no referrer names no origin, but the browser itself says whose it is.
+    fn is_from_own_site(&self) -> bool {
+        self.is_from_own_page() || self.headers("sec-fetch-site").next() == Some("same-origin")
+    }
+
     /// The whole body, of at most `most` bytes.
     fn body(&mut self, stream: &mut Timed, most: usize) -> Result<Vec<u8>> {
         let length: usize = self
@@ -630,6 +736,17 @@ impl Reply {
         )
     }
 
+    /// What the person sees while the app does not answer: a page that asks again by itself.
+    fn away(why: &anyhow::Error) -> Reply {
+        eprintln!("{why:#}");
+        Reply::page(
+            502,
+            "The app does not answer",
+            "<meta http-equiv=\"refresh\" content=\"3\"><p>The agent may be restarting it. This \
+             page tries again by itself.</p>",
+        )
+    }
+
     /// What anyone without the link gets: that it is a gate, and nothing of what it serves.
     fn closed() -> Reply {
         Reply::page(
@@ -644,7 +761,7 @@ impl Reply {
         self
     }
 
-    fn write(self, stream: &mut TcpStream) -> Result<()> {
+    fn write(self, stream: &mut impl std::io::Write) -> Result<()> {
         let reason = match self.status {
             200 => "OK",
             201 => "Created",
@@ -655,6 +772,7 @@ impl Reply {
             404 => "Not Found",
             409 => "Conflict",
             410 => "Gone",
+            502 => "Bad Gateway",
             _ => "",
         };
         let mut head = format!("HTTP/1.1 {} {reason}\r\n", self.status);
@@ -673,8 +791,9 @@ impl Reply {
             "Connection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
              X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n\
              Cross-Origin-Opener-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; \
-             img-src 'self'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; \
-             form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\r\n",
+             img-src 'self' data: blob:; script-src 'self'; connect-src 'self' data: blob: https:; \
+             style-src 'unsafe-inline'; frame-src 'self'; form-action 'self'; base-uri 'none'; \
+             frame-ancestors 'self'\r\n\r\n",
         );
         stream.write_all(head.as_bytes())?;
         stream.write_all(&self.body)?;
