@@ -317,6 +317,16 @@ ran: number,
  */
 failed: number, };
 
+export type OnMain = { 
+/**
+ * When it started, as RFC 3339 writes it.
+ */
+at: string, 
+/**
+ * The machine its platform asked for: the runner's label, the OS and the matrix values.
+ */
+machine: string, };
+
 export type Listed = { 
 /**
  * The work.
@@ -1399,10 +1409,17 @@ platform?: string | null,
  */
 key?: string | null, 
 /**
- * Where its pass was seen, when it did not run here: the base commit's CI, which ran it
- * on the same inputs (that run's page, or the commit without one).
+ * Where its pass was seen, when it did not run here: the base branch's CI, or for a push to
+ * the default branch that of an earlier push, which ran it on the same inputs (that run's
+ * page, or the commit without one).
  */
 reused?: string | null, 
+/**
+ * When and on what it really ran, when a push to the default branch ran it and it passed;
+ * a pass that stands in for it later keeps this. Only such a pass can stand in for a run
+ * of a later push.
+ */
+on_main?: OnMain | null, 
 /**
  * The whole command.
  */

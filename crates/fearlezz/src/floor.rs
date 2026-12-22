@@ -163,6 +163,19 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
             }
             _ => {}
         }
+        // A push that proves a platform fresh is what catches a check whose inputs leave out a
+        // file it reads.
+        if !b.reuse_on_push
+            && head
+                .platforms
+                .iter()
+                .any(|h| h.name == b.name && h.reuse_on_push)
+        {
+            found.push((
+                Part::Setting(format!("platform.{}", b.name)),
+                "a push to the default branch no longer always proves it fresh".into(),
+            ));
+        }
     }
     // `head.base` is the branch the base branch says (see `Bases::branch`), so this change is
     // compared with it whatever it writes; once merged, later ones would follow what it wrote.

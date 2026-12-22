@@ -144,6 +144,10 @@ default = true
 [platform.macos]
 runs-on = "macos-latest"
 os = "macos"
+# GitHub often has no Mac free. A push to main that changes none of a Mac check's `inputs` keeps
+# that check's pass on main, for a day at most. The checks compile more files than their inputs
+# name, so one that breaks on a Mac through another file is caught within a day of pushes.
+reuse-on-push = true
 
 # Where a release of Fearlezz goes: the release workflow runs `fearlezz run --release` with the
 # binary it just built. The release starts hidden, and is public once it has its files. They are

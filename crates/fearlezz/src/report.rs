@@ -61,6 +61,9 @@ pub(crate) struct Report {
     ci: bool,
     /// The platform of the leg it runs, which names each of its checks.
     platform: Option<String>,
+    /// The machine of the leg it runs, when a push to the default branch started it: what
+    /// passes there may stand in for a run of a later push.
+    on_main: Option<String>,
     /// Whether its films get animated WebP copies: a CI run that a push to the default branch
     /// started, the only runs the host serves at a stable address, so a pull request pays
     /// nothing.
@@ -135,6 +138,10 @@ impl Report {
             bundle: out.proof,
             ci: true,
             platform: leg.and_then(legs::Leg::platform_name),
+            on_main: leg
+                .and_then(|l| l.platform)
+                .filter(|_| out.workflow.pushed_default().is_some())
+                .map(legs::Platform::machine),
             webp_copies: out.workflow.pushed_default().is_some(),
         })
     }
@@ -175,6 +182,7 @@ impl Report {
             bundle: None,
             ci: false,
             platform: None,
+            on_main: None,
             webp_copies: false,
         })
     }
@@ -203,6 +211,18 @@ impl Report {
             }
         };
         entry.platform.clone_from(&self.platform);
+        if let Came::Ran {
+            result,
+            reused: false,
+            ..
+        } = came
+            && result.outcome == Outcome::Passed
+        {
+            entry.on_main = self.on_main.clone().map(|machine| fearlezz_proof::OnMain {
+                at: result.started_at.to_string(),
+                machine,
+            });
+        }
         self.step(|s| s.finished(&entry, look));
         self.proof.checks.push(entry);
     }

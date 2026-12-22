@@ -26,7 +26,8 @@ inputs:
       For a proof split over several jobs: print the legs (one per platform and job in
       fearlezz.toml) as the `legs` output, for `matrix.include` of the leg job. A pull request
       leaves out the checks whose pass its base branch's proof shows for the same inputs, and an
-      edited one those an earlier run proved of the same commit, which needs `actions: read`.
+      edited one those an earlier run proved of the same commit; a push to the default branch
+      those of a platform with `reuse-on-push`. That needs `actions: read`.
     default: "false"
   leg:
     description: >-
@@ -120,47 +121,83 @@ runs:
           sh "$GITHUB_ACTION_PATH/install.sh"
           echo "$FEARLEZZ_INSTALL_DIR" >> "$GITHUB_PATH"
         fi
-    # A pull request reuses passes from the proof a push to its base branch kept: the gate's
+    # A pull request reuses passes from the proof a push to its base branch kept, and a push to
+    # the default branch those of its own on a platform with `reuse-on-push`: the gate's
     # bundle of the newest ended run of this workflow on a commit the base commit holds, since
     # the base commit itself may still be proving. A run that failed counts too, so a check that
     # fails there is not passed over for an older pass; one without a proof is passed over. None
     # is fine. A proof of an older commit goes into `older`: a Fearlezz that knows to compare it
     # with the base commit reads it there, and an earlier one finds nothing and runs every check.
     - name: The base's newest proof
-      if: inputs.plan == 'true' && github.event.pull_request.base.sha != ''
+      if: inputs.plan == 'true' && (github.event.pull_request.base.sha != '' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         WORKFLOW_REF: ${{ github.workflow_ref }}
+        PUSH: ${{ github.event_name == 'push' }}
       run: |
         # Kept with the proof, so a plan run again that finds none still replaces the artifact of
         # the plan before it.
         mkdir -p "$RUNNER_TEMP/fearlezz-base"
-        date -u > "$RUNNER_TEMP/fearlezz-base/looked"
+        # Fearlezz also reads it: how old a pass is counts from this moment, in the gate too.
+        date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/fearlezz-base/looked"
         workflow=${WORKFLOW_REF%@*}
         workflow=${workflow##*/}
+        # A push run again as a whole proves everything itself.
+        if [ "$PUSH" = true ] && [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then exit 0; fi
         pushes() {
           gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --branch "$1" --event push \
-            --status completed --limit 50 --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' || true
+            --status completed --limit 50 --json databaseId,headSha,conclusion \
+            --jq '.[] | "\(.databaseId) \(.headSha) \(.conclusion)"' || true
         }
         runs=$(pushes "$BASE_REF")
         # The base of a stacked pull request is a branch no push proved, off the default one.
         if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then runs+=$'\n'$(pushes "$DEFAULT_BRANCH"); fi
-        while read -r run sha; do
+        # Whether run $1 leaves a push nothing to keep, since a pass of it, or of an older run, is
+        # no longer sure: a leg (each is named `leg <id>`) failed in any attempt, or stopped halfway
+        # in a run that was started again, or the legs cannot be told. A leg that never got a
+        # machine (runner 0) failed nothing, and a run without jobs did nothing.
+        unsure() {
+          local jobs legs
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | "\(.run_attempt) \(.runner_id // 0) \(.conclusion) \(.name)"') || return 0
+          [ -n "$jobs" ] || return 1
+          legs=$(grep -E '^[0-9]+ [0-9]+ [a-z_]+ (.* / )?leg ' <<< "$jobs") || return 0
+          if grep -qE '^[0-9]+ [0-9]+ (failure|timed_out|startup_failure) ' <<< "$legs"; then return 0; fi
+          grep -qvE '^1 ' <<< "$jobs" && grep -qE '^[0-9]+ [1-9][0-9]* cancelled ' <<< "$legs"
+        }
+        while read -r run sha ended; do
           if [ -z "$run" ]; then continue; fi
           into=$RUNNER_TEMP/fearlezz-base
           if [ "$sha" != "$BASE_SHA" ]; then
             if ! git merge-base --is-ancestor "$sha" "$BASE_SHA" 2>/dev/null; then continue; fi
             into=$into/older
           fi
+          # A run cancelled before its gate leaves no proof, but one of its legs may have failed.
+          if [ "$PUSH" = true ] && unsure "$run"; then
+            echo "Run $run leaves nothing sure to keep, so every check runs."
+            break
+          fi
           if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name fearlezz-proof \
             --dir "$into" < /dev/null; then
+            # What that run kept itself is as sure as the run that really proved it.
+            if [ "$PUSH" = true ]; then
+              for from in $(jq -r '.checks[] | select(.on_main) | .reused // empty' "$into/proof.json" | grep -oE '[0-9]+$' | sort -u); do
+                if unsure "$from"; then
+                  echo "Run $from leaves nothing sure to keep, so every check runs."
+                  rm -f "$into/proof.json"
+                  break 2
+                fi
+              done
+            fi
             echo "Reusing what the proof of $sha passed, where the inputs are the same."
             break
           fi
+          # Only a cancelled run has a reason to be without one.
+          if [ "$PUSH" = true ] && [ "$ended" != cancelled ]; then break; fi
         done <<< "$runs"
     # An edited pull request proves the same commit again, since its title decides whether it is
     # a fix. The gate's bundle of its newest ended run holds what the checks showed, with their
