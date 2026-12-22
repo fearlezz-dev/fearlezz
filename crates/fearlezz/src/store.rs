@@ -81,11 +81,39 @@ impl RunResult {
     pub(crate) fn proves_nothing(&self) -> bool {
         self.why.as_ref().is_some_and(Why::proves_nothing)
     }
+}
 
-    /// Whether `journal` made this run at its final stage `final_stage`: the only kind of
-    /// pass the final stage counts, so the proof before a merge is fresh.
-    pub(crate) fn made_at_final(&self, journal: &str, final_stage: &str) -> bool {
-        self.journal == journal && self.stage == final_stage
+/// Which passes of a check the final stage of a piece of work counts: only ones the work made
+/// itself, so nothing another branch or a fork's code left in the store stands in for it.
+#[derive(Clone, Copy)]
+pub(crate) struct AtFinal<'a> {
+    journal: &'a str,
+    stage: &'a str,
+    /// Whether one made at an earlier stage counts too.
+    earlier: bool,
+}
+
+impl<'a> AtFinal<'a> {
+    /// For `check` at the final stage `stage` of `journal`, in `git`'s worktree. A check that
+    /// needs services or the preview runs there again, since an earlier pass may have used data
+    /// the work left behind; so does every check of a pull request from a fork, or one that may
+    /// be.
+    pub(crate) fn of(
+        journal: &'a str,
+        stage: &'a str,
+        check: &Check,
+        git: &crate::git::Git,
+    ) -> AtFinal<'a> {
+        let own_data = check.needs.services || check.needs.preview;
+        AtFinal {
+            journal,
+            stage,
+            earlier: !own_data && crate::title::from_fork(git) == Some(false),
+        }
+    }
+
+    pub(crate) fn counts(&self, run: &RunResult) -> bool {
+        run.journal == self.journal && (self.earlier || run.stage == self.stage)
     }
 }
 

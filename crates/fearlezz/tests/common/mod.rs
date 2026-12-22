@@ -105,8 +105,7 @@ impl Repo {
         let bin = self.path(".git/fake-bin");
         fs::create_dir_all(&bin).unwrap();
         let gh = bin.join("gh");
-        let asked =
-            r#"[ "$*" = "pr view --json title,state" ] || { echo "gh asked: $*" >&2; exit 2; }"#;
+        let asked = r#"[ "$*" = "pr view --json title,state,isCrossRepository" ] || { echo "gh asked: $*" >&2; exit 2; }"#;
         fs::write(&gh, format!("#!/bin/sh\n{asked}\n{script}\n")).unwrap();
         fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())

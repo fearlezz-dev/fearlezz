@@ -664,25 +664,81 @@ fn only_a_final_run_of_the_whole_work_answers_for_it() {
 
 // Stages
 
+/// Runs `args` in `repo` at the time `at` on 2026-11-10.
+fn at(repo: &Repo, at: &str, args: &[&str], env: &[(&str, &str)]) -> common::Output {
+    let now = format!("2026-11-10T{at}:00Z");
+    let mut env = env.to_vec();
+    env.push(("FEARLEZZ_NOW", &now));
+    repo.fz_env(args, &env)
+}
+
 #[test]
-fn the_final_stage_runs_every_check_fresh_once() {
-    let repo = repo();
-    repo.write("src/lib.rs", "fn b() {}\n");
-    repo.fz(&["run", "--stage", "look", "--no-run"]);
-    repo.fz(&["run"]);
-    assert_eq!(runs(&repo.path(".runs/tests")), 1);
-
-    repo.fz(&["run", "--stage", "merge", "--no-run"]);
-    repo.fz(&["run"]);
-    assert_eq!(runs(&repo.path(".runs/tests")), 2, "fresh at merge");
+fn the_final_stage_counts_what_this_work_already_passed_and_says_from_when() {
+    let repo = committed_change();
+    assert!(at(&repo, "10:00", &["run", "--stage", "working"], &[]).ok);
+    let out = at(&repo, "10:20", FINAL, &[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(out.last_line(), READY);
+    assert_eq!(runs(&repo.path(".runs/tests")), 1, "not run again");
     assert_eq!(runs(&repo.path(".runs/e2e")), 1);
+    let said = |id: &str| {
+        out.lines()
+            .iter()
+            .filter(|l| l.starts_with(&format!("reused {id}: ")))
+            .count()
+    };
+    assert_eq!((said("tests"), said("docs"), said("e2e")), (1, 1, 0));
 
-    repo.fz(&["run"]);
-    assert_eq!(
-        runs(&repo.path(".runs/tests")),
-        2,
-        "a fresh merge result is reused"
-    );
+    let out = at(&repo, "10:30", &["run", "--fresh"], &[]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(runs(&repo.path(".runs/tests")), 2, "--fresh runs all");
+    assert!(!out.stdout.contains("reused tests"), "{}", out.stdout);
+}
+
+#[test]
+fn the_final_stage_never_counts_a_pass_of_other_work() {
+    let repo = committed_change();
+    repo.fz(&["run", "tests"]);
+    let other = repo.worktree("feat/y");
+    std::fs::create_dir_all(other.root.join(".runs")).unwrap();
+    // While working it is taken over, as before; for the last stage the work passes itself.
+    assert!(other.fz(&["run", "tests"]).stdout.contains("1 reused"));
+    let out = other.fz(FINAL);
+    assert_eq!(out.last_line(), READY, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(runs(&other.root.join(".runs/tests")), 1, "{}", out.stdout);
+}
+
+/// Only people who can write to the repository are trusted with their own results.
+#[test]
+fn the_final_stage_counts_nothing_of_a_pull_request_from_a_fork() {
+    for (answer, fresh) in [
+        (r#""isCrossRepository":false"#, false),
+        (r#""isCrossRepository":true"#, true),
+        // Whether it is one is not known.
+        (r#""number":7"#, true),
+    ] {
+        let repo = committed_change();
+        let path = repo.fake_gh(&format!(
+            r#"printf '{{"title":"feat: a","state":"OPEN",{answer}}}'"#
+        ));
+        let env = [("PATH", path.as_str())];
+        assert!(repo.fz_env(&["run", "--stage", "working"], &env).ok);
+        repo.fz_env(&["run", "--stage", "merge", "--no-run"], &env);
+        let status = repo.fz_env(&[], &env);
+        assert_eq!(
+            status.stdout.contains("needs a fresh run"),
+            fresh,
+            "{answer}: {}",
+            status.stdout
+        );
+        let out = repo.fz_env(&["run"], &env);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        let ran = 1 + usize::from(fresh);
+        assert_eq!(runs(&repo.path(".runs/tests")), ran, "{answer}");
+        // What it passed at the last stage itself holds.
+        repo.fz_env(&["run"], &env);
+        assert_eq!(runs(&repo.path(".runs/tests")), ran, "{answer}");
+    }
 }
 
 #[test]

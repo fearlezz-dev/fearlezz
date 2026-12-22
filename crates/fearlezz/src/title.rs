@@ -2,7 +2,8 @@
 //! In CI it is the event file's; locally it is the title of the current branch's open pull
 //! request as `gh` tells it, so local runs and CI judge the same words. Red before green and
 //! the `commits` check both read it here, so they never disagree; [`crate::cannot_start`] reads
-//! only whether there is an open pull request to ask about.
+//! only whether there is an open pull request to ask about, and the final stage whether it comes
+//! from a fork.
 //!
 //! Asking `gh` takes most of a second over the network, and every `fearlezz` (each hook too)
 //! hashes the `commits` check's inputs, so an answer is kept a minute per branch in the user's
@@ -26,8 +27,8 @@ use crate::git::Git;
 /// How long `gh` may take to answer before the change has no title.
 const BUDGET: Duration = Duration::from_secs(5);
 
-/// The titles this command found, per worktree root, so it asks at most once.
-static ASKED: OnceLock<Mutex<HashMap<PathBuf, Found>>> = OnceLock::new();
+/// The pull requests this command found, per worktree root, so it asks at most once.
+static ASKED: OnceLock<Mutex<HashMap<PathBuf, Asked>>> = OnceLock::new();
 
 /// The change's title, or why it has none.
 pub(crate) type Found = Result<Title, NoTitle>;
@@ -35,6 +36,17 @@ pub(crate) type Found = Result<Title, NoTitle>;
 /// The title of the change's pull request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Title(pub String);
+
+/// The branch's open pull request as `gh` told it, or why there is none.
+type Asked = Result<Pull, NoTitle>;
+
+/// What is asked of an open pull request.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Pull {
+    title: String,
+    /// Whether its branch is in a fork; none when `gh` did not say.
+    fork: Option<bool>,
+}
 
 /// Why the change has no title.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,36 +93,59 @@ pub(crate) fn of(git: &Git) -> Found {
     if workflow.actions {
         return Err(NoTitle::NoPullRequestEvent);
     }
+    pull(git).map(|pull| Title(pull.title))
+}
+
+/// Whether the work here is a pull request from a fork; none when that is not known. A branch
+/// without an open pull request, and one whose `origin` is not on GitHub, is the developer's own.
+pub(crate) fn from_fork(git: &Git) -> Option<bool> {
+    match pull(git) {
+        Ok(pull) => pull.fork,
+        Err(NoTitle::NotOnGitHub | NoTitle::NoOpenPull) => Some(false),
+        Err(
+            NoTitle::NoPullRequestEvent
+            | NoTitle::NoBranch
+            | NoTitle::NoGh
+            | NoTitle::Late
+            | NoTitle::GhFailed(_),
+        ) => None,
+    }
+}
+
+/// The branch's open pull request, asked at most once per command.
+fn pull(git: &Git) -> Asked {
     let asked = ASKED.get_or_init(Mutex::default);
     if let Some(known) = asked.lock().ok().and_then(|a| a.get(&git.root).cloned()) {
         return known;
     }
-    let title = local(git);
+    let pull = local(git);
     if let Ok(mut asked) = asked.lock() {
-        asked.insert(git.root.clone(), title.clone());
+        asked.insert(git.root.clone(), pull.clone());
     }
-    title
+    pull
 }
 
-/// The branch's open pull request's title, from the kept answer while it is fresh, else from
-/// `gh`. Without a GitHub `origin` or a branch it has none, before `gh` is ever asked.
-fn local(git: &Git) -> Found {
+/// The branch's open pull request, from the kept answer while it is fresh, else from `gh`.
+/// Without a GitHub `origin` or a branch there is none, before `gh` is ever asked.
+fn local(git: &Git) -> Asked {
     git.github_repository().ok_or(NoTitle::NotOnGitHub)?;
     let branch = git.branch().ok().ok_or(NoTitle::NoBranch)?;
     let key = format!("{}\n{branch}", git.common.display());
-    kept("titles", &key, || ask(git))
+    kept("pulls", &key, || ask(git))
 }
 
 /// What `gh pr view` says about the checked out branch's pull request, when it is open.
-fn ask(git: &Git) -> Found {
+fn ask(git: &Git) -> Asked {
     use crate::process::Failed;
     #[derive(Deserialize)]
-    struct Pull {
+    #[serde(rename_all = "camelCase")]
+    struct Said {
         title: String,
         state: String,
+        is_cross_repository: Option<bool>,
     }
     let mut cmd = Command::new("gh");
-    cmd.args(["pr", "view", "--json", "title,state"])
+    cmd.args(["pr", "view", "--json", "title,state,isCrossRepository"])
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .current_dir(&git.root);
@@ -127,10 +162,13 @@ fn ask(git: &Git) -> Found {
             return Err(NoTitle::GhFailed(said.to_string()));
         }
     };
-    let pull: Pull = serde_json::from_slice(&out)
+    let said: Said = serde_json::from_slice(&out)
         .map_err(|e| NoTitle::GhFailed(format!("its answer is not the JSON asked for: {e}")))?;
-    if pull.state == "OPEN" {
-        Ok(Title(pull.title))
+    if said.state == "OPEN" {
+        Ok(Pull {
+            title: said.title,
+            fork: said.is_cross_repository,
+        })
     } else {
         Err(NoTitle::NoOpenPull)
     }

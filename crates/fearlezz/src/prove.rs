@@ -19,7 +19,7 @@ use crate::proof::{self, Away};
 use crate::queue::{self, Turn};
 use crate::report::{self, Came, CiOut, Report};
 use crate::state::{Next, View, Worktree};
-use crate::store::{self, Inputs, Outcome, RunResult, Store};
+use crate::store::{self, AtFinal, Inputs, Outcome, RunResult, Store};
 use crate::{Ctx, floor, legs, look, record, red, run};
 
 /// The journal name base runs are recorded under.
@@ -30,11 +30,8 @@ pub(crate) enum Reuse<'a> {
     /// None: `--fresh` runs every check.
     Never,
     /// The latest result, when it passed and its inputs are not unstable. At the final stage
-    /// (`at_final` names the journal and that stage) only a pass that journal made there, so
-    /// the proof before a merge is fresh.
-    Pass {
-        at_final: Option<(&'a str, &'a str)>,
-    },
+    /// only one `at_final` counts.
+    Pass { at_final: Option<AtFinal<'a>> },
     /// The latest result that got going, passed or failed: what the base commit gives is
     /// compared either way. One that could not find its command or get a secret may go
     /// another way the next time.
@@ -47,8 +44,7 @@ impl Reuse<'_> {
             Reuse::Never => None,
             Reuse::Pass { .. } if store.unstable(key) => None,
             Reuse::Pass { at_final } => store.for_key(key).pop().filter(|r| {
-                r.outcome == Outcome::Passed
-                    && at_final.is_none_or(|(journal, stage)| r.made_at_final(journal, stage))
+                r.outcome == Outcome::Passed && at_final.as_ref().is_none_or(|f| f.counts(r))
             }),
             Reuse::Ran => store
                 .for_key(key)
@@ -259,8 +255,9 @@ struct Mode {
     commit: bool,
     /// Every check due, not only the ones named.
     whole: bool,
-    /// At the final stage, where a pass must be made there, services restart fresh, red
-    /// before green runs and the floor of the base branch counts. Proving a commit always is.
+    /// At the final stage, where only passes the work made itself count, services restart
+    /// fresh, red before green runs and the floor of the base branch counts. Proving a commit
+    /// always is.
     last: bool,
 }
 
@@ -431,14 +428,14 @@ impl Run<'_> {
     fn one(&mut self, check: &Check) -> Result<Came> {
         let ctx = self.ctx;
         let inputs = self.wt.inputs(check)?;
-        let at_final = self
-            .mode
-            .last
-            .then_some((self.journal.name.as_str(), self.final_stage));
         let reuse = if self.fresh {
             Reuse::Never
         } else {
-            Reuse::Pass { at_final }
+            Reuse::Pass {
+                at_final: self.mode.last.then(|| {
+                    AtFinal::of(&self.journal.name, self.final_stage, check, &self.wt.git)
+                }),
+            }
         };
         // A screen this machine can never have, in a leg: its `on` names the wrong platform.
         if let Some(why) = check.needs.screen.never_here() {
@@ -489,6 +486,13 @@ impl Run<'_> {
             },
         };
         let (result, reused) = prove(&ctx.store, &self.env, check, &inputs, site, &reuse)?;
+        if reused && self.mode.last {
+            println!(
+                "reused {}: this work passed it {} on the same inputs",
+                check.id,
+                crate::ago(ctx.now, result.started_at)
+            );
+        }
         // A generator that rewrote files changed the worktree: later checks are keyed on the
         // files as they are now.
         if matches!(result.why, Some(Why::Generated(Generated::Stale(_)))) {

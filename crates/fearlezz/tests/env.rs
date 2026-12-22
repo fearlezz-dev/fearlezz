@@ -126,6 +126,9 @@ fn the_final_stage_starts_from_reset_data_once_and_stops_when_all_proof_is_in() 
     let out = s.fz(&["run"]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(out.stdout.contains("services fresh"), "{}", out.stdout);
+    // An earlier pass may have used data of the work, so only a check without services keeps it.
+    let count = |name: &str| s.events().iter().filter(|e| *e == name).count();
+    assert_eq!((count("e2e"), count("unit")), (2, 1), "{:?}", s.events());
     assert!(
         out.stdout.contains("services stopped: all proof is in"),
         "{}",

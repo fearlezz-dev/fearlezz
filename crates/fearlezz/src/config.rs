@@ -197,8 +197,8 @@ pub(crate) struct Needs {
     pub screen: crate::record::Target,
 }
 
-/// The ordered stages of a change. The last one is the merge gate, where every check runs
-/// fresh once.
+/// The ordered stages of a change. The last one is the merge gate, which counts only passes the
+/// work made itself.
 pub(crate) struct Stages(Vec<String>);
 
 /// A position in [`Stages`]. Only [`Stages`] creates one, so it is always valid.

@@ -10,7 +10,7 @@ use crate::config::{Config, Stage};
 use crate::git::Git;
 use crate::journal::{Event, Journal};
 use crate::question::Questions;
-use crate::store::{Hasher, Inputs, Outcome, Store};
+use crate::store::{AtFinal, Hasher, Inputs, Outcome, Store};
 
 /// The worktree a journal's branch is checked out in, as it is right now.
 pub(crate) struct Worktree {
@@ -83,7 +83,7 @@ pub enum CheckState {
     Unstable,
     /// Inputs changed since the last run; holds what changed.
     Stale(Vec<String>),
-    /// Passed, but the final stage wants a fresh run of its own.
+    /// Passed, but not by a run the final stage counts.
     NeedsFresh,
     /// Passed, but not yet compared with the base commit the work stands on now (its
     /// pictures, or red before green for a fix at the final stage).
@@ -444,10 +444,12 @@ fn live_check(
         Some(_) if store.unstable(&inputs.key) => CheckState::Unstable,
         Some(ran) if ran.outcome == Outcome::Failed => CheckState::Failed,
         Some(ran) => {
-            let fresh = store
-                .get(ran.key, ran.result)
-                .is_some_and(|r| r.made_at_final(&journal.name, stages.name(stages.last())));
-            if at_final && !fresh {
+            let last = stages.name(stages.last());
+            let counts = !at_final
+                || store
+                    .get(ran.key, ran.result)
+                    .is_some_and(|r| AtFinal::of(&journal.name, last, check, &wt.git).counts(&r));
+            if !counts {
                 CheckState::NeedsFresh
             } else if compared.missing {
                 CheckState::Uncompared
