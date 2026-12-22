@@ -422,7 +422,7 @@ pub(crate) fn run(
     } else {
         mode.next(&after, floor_holds)
     };
-    println!("next: {next}");
+    println!("next: {}", crate::next_said(ctx, &next));
     Ok(proven && mode.settled(&after, floor_holds))
 }
 

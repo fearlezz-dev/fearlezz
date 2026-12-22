@@ -51,6 +51,7 @@ mod tap;
 mod text;
 mod title;
 mod version;
+mod wait;
 mod workarounds;
 
 use std::collections::{BTreeSet, HashMap};
@@ -83,6 +84,10 @@ struct Cli {
     /// What was asked, where each part stands, and the block for the pull request.
     #[arg(long, conflicts_with = "See")]
     asked: bool,
+    /// What the wait before already said, as its `next:` line gives it; only something else
+    /// ends this one.
+    #[arg(long, value_name = "MARKS", requires = "wait", value_delimiter = ',')]
+    told: Vec<wait::Told>,
 }
 
 /// What `fearlezz` on its own shows: by default this journal and what to do next.
@@ -112,6 +117,10 @@ struct See {
     /// saved and its region drawn. Needs `fearlezz setup login`.
     #[arg(long)]
     notes: bool,
+    /// Wait quietly until one of these pull requests (by default this branch's) needs the
+    /// person or you, then say which and what for. Run it in the background.
+    #[arg(long, value_name = "PULL", num_args = 0..)]
+    wait: Option<Vec<u64>>,
 }
 
 #[derive(Subcommand)]
@@ -347,6 +356,9 @@ fn main() -> ExitCode {
             Some(window) => still(window),
             None if cli.see.notes => notes(),
             None if cli.asked => prepared().and_then(|ctx| asked::see(&ctx)).map(|()| true),
+            None if cli.see.wait.is_some() => {
+                wait(cli.see.wait.as_deref().unwrap_or_default(), &cli.told)
+            }
             None => see(&cli.see),
         },
     };
@@ -1043,6 +1055,28 @@ fn notes() -> Result<bool> {
     feedback::notes(&ctx.git, &url)
 }
 
+/// `fearlezz --wait`: until a pull request needs the person or the agent.
+fn wait(numbers: &[u64], told: &[wait::Told]) -> Result<bool> {
+    let ctx = ctx()?;
+    let url = host_url(Some(&ctx.config));
+    let host = (!ctx.config.host_off).then_some(url.as_str());
+    wait::wait(&ctx.git, host, numbers, told)?;
+    Ok(true)
+}
+
+/// What to do next as a `next:` line says it. Ready work that has a pull request goes on to
+/// wait for what it needs there.
+fn next_said(ctx: &Ctx, next: &Next) -> String {
+    if *next == Next::Ready && title::of(&ctx.git).is_ok() {
+        format!(
+            "{next}; once it is pushed, fearlezz --wait in the background says when the pull \
+             request needs the person or you"
+        )
+    } else {
+        next.to_string()
+    }
+}
+
 fn setup(what: Setup) -> Result<bool> {
     match what {
         Setup::Init { ci } => setup_init(ci)?,
@@ -1507,7 +1541,7 @@ fn print_status(ctx: &Ctx, v: &View, host: (Vec<String>, usize)) -> Result<()> {
         // The work is proven here, but a job that did not start can keep it from merging.
         "all proof is in here, but not every CI job started: do what the fix says (above)".into()
     } else {
-        v.next.to_string()
+        next_said(ctx, &v.next)
     };
     if open > 0 {
         let notes = if open == 1 {
