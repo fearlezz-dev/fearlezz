@@ -528,3 +528,38 @@ for (const how of ["the arrow", "Shift+Y"] as const)
     expect(placed.left).toBeGreaterThanOrEqual(0);
     expect(placed.right).toBeLessThanOrEqual(placed.width);
   });
+
+// A sheet slides in slightly turned, so what is measured on its way must not be read as where it
+// ends: the button would stay on revision A, and the pictures a little small.
+test.describe("with the pages' motion", () => {
+  test.use({ reducedMotion: "no-preference" });
+  test("the full screen button and the pictures' height are right once a sheet slid in", async ({ page }) => {
+    deskOnly();
+    await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+    // Slow enough that the first measures always fall inside the slide.
+    await page.addStyleTag({ content: ".rv .stage-hold .stage { animation-duration: 0.8s !important; }" });
+    await page.keyboard.press("f");
+    for (const key of ["j", "j", "k"]) {
+      await page.keyboard.press(key);
+      await onScreen(page);
+      await page.waitForTimeout(1200);
+      const at = () =>
+        page.evaluate(() => {
+          const button = document.querySelector<HTMLElement>("[data-full-screen]")!;
+          const sheets = [...document.querySelectorAll("figure.plate")].map((p) => p.getBoundingClientRect()).filter((r) => r.width > 0);
+          const box = button.offsetParent!.getBoundingClientRect();
+          return {
+            top: Math.abs(box.top + Number.parseFloat(button.style.top) - sheets[0]!.top) <= 1,
+            right: Math.abs(box.right - Number.parseFloat(button.style.right) - Math.max(...sheets.map((r) => r.right))) <= 1,
+            fit: button.closest<HTMLElement>("[style*='--fit']")!.style.getPropertyValue("--fit"),
+          };
+        });
+      const slid = await at();
+      expect(slid).toMatchObject({ top: true, right: true });
+      // Measured anew with nothing moving, the pictures take the same height.
+      await page.evaluate(() => document.querySelector("[data-full-screen]")!.closest("[style*='--fit']")!.append(document.createComment("")));
+      await page.waitForTimeout(200);
+      expect((await at()).fit).toBe(slid.fit);
+    }
+  });
+});

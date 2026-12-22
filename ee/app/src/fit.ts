@@ -9,11 +9,27 @@ const LEAST = 120;
 
 const px = (v: string) => Number.parseFloat(v) || 0;
 const shown = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).position !== "absolute";
-const tall = (e: Element) => e.getBoundingClientRect().height;
-/** Whether two boxes share no height, so one stacks above the other. */
+/** The height an element is laid out at. A sheet slides in slightly turned, and what the browser
+ * says of its place on the screen (`getBoundingClientRect`) is then of the turned one. */
+const tall = (e: Element) => {
+  const s = getComputedStyle(e);
+  const edges = s.boxSizing === "border-box" ? 0 : px(s.paddingTop) + px(s.paddingBottom) + px(s.borderTopWidth) + px(s.borderBottomWidth);
+  return px(s.height) + edges;
+};
+/** Where an element is laid out in `hold`, an offset parent around it, whatever slides. */
+function laid(e: HTMLElement, hold: Element | null): { top: number; bottom: number; right: number } {
+  let [top, left] = [e.offsetTop, e.offsetLeft];
+  for (let p = e.offsetParent as HTMLElement | null; p && p !== hold; p = p.offsetParent as HTMLElement | null) {
+    top += p.offsetTop + p.clientTop;
+    left += p.offsetLeft + p.clientLeft;
+  }
+  return { top, bottom: top + e.offsetHeight, right: left + e.offsetWidth };
+}
+/** Whether two boxes with one parent share no height, so one stacks above the other. */
 const stacked = (a: Element, b: Element) => {
-  const [x, y] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
-  return x.bottom <= y.top + 0.5 || y.bottom <= x.top + 0.5;
+  if (!(a instanceof HTMLElement && b instanceof HTMLElement)) return false;
+  const above = (x: HTMLElement, y: HTMLElement) => x.offsetTop + x.offsetHeight <= y.offsetTop + 1;
+  return above(a, b) || above(b, a);
 };
 
 /** What `box` spends of its height on itself and on what stacks beside `child`: its padding,
@@ -70,11 +86,10 @@ function hug(table: HTMLElement, fit: number) {
   const grow = table.querySelector<HTMLElement>("[data-full-screen]");
   const hold = grow?.offsetParent;
   if (!grow || !hold || !plates.length) return;
-  const first = plates[0]!.getBoundingClientRect();
-  const row = plates.map((p) => p.getBoundingClientRect()).filter((r) => Math.abs(r.top - first.top) < 2);
-  const box = hold.getBoundingClientRect();
-  const top = `${Math.round(first.top - box.top)}px`;
-  const right = `${Math.round(box.right - Math.max(...row.map((r) => r.right)))}px`;
+  const at = plates.map((p) => laid(p, hold));
+  const row = at.filter((r) => Math.abs(r.top - at[0]!.top) < 2);
+  const top = `${at[0]!.top}px`;
+  const right = `${hold.clientWidth - Math.max(...row.map((r) => r.right))}px`;
   if (grow.style.top !== top) grow.style.top = top;
   if (grow.style.right !== right) grow.style.right = right;
 }
