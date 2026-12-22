@@ -477,3 +477,20 @@ fn a_default_branch_github_names_is_not_replaced_by_another_that_is_here() {
         out.stderr
     );
 }
+
+#[test]
+fn where_the_default_branch_names_no_base_and_there_is_no_main_only_it_can_be_named() {
+    let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["branch", "-m", "main", "trunk"]);
+    repo.git(&["update-ref", "refs/remotes/origin/trunk", "trunk"]);
+    repo.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/trunk",
+    ]);
+    repo.branch("feat/x");
+    gut(&repo, "feat/x");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("(trunk, now feat/x)"), "{}", out.stdout);
+}

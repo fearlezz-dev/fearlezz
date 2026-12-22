@@ -58,12 +58,15 @@ impl Bases {
             return left;
         };
         match self.said_at(git, &commit) {
-            // It names none and there is no `main`: only a change can name the first one, which
-            // a pull request may do for its target alone.
-            Ok(Said::Nothing) if git.merge_base(DEFAULT_BASE).is_none() => match target {
-                Some(target) if written != DEFAULT_BASE => target.to_string(),
-                _ => written.to_string(),
-            },
+            // It names none and there is no `main`: a change can name the first one, that
+            // branch alone. One that names none either gets the error that asks for it.
+            Ok(Said::Nothing) if git.merge_base(DEFAULT_BASE).is_none() => {
+                if written == DEFAULT_BASE {
+                    written.to_string()
+                } else {
+                    left
+                }
+            }
             Ok(Said::Nothing) => DEFAULT_BASE.to_string(),
             // It names one that is gone, which this change repairs.
             Ok(Said::Base(said)) if said != written && !here(&said) => left,
