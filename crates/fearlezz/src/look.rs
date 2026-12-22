@@ -33,7 +33,12 @@ pub(crate) fn saved(dir: &Path) -> Option<Look> {
 /// and after files to open, one per line, and for a text the start of its diff.
 pub(crate) fn lines(look: &Look) -> Vec<String> {
     let mut lines = Vec::new();
-    let comparisons: Vec<_> = look.items.iter().map(|i| i.comparison.as_ref()).collect();
+    // A flaky still gets no verdict, so it answers for none.
+    let comparisons: Vec<_> = look
+        .items
+        .iter()
+        .map(|i| i.comparison.as_ref().filter(|_| !i.flaky))
+        .collect();
     let groups = fearlezz_proof::media::same_change(&comparisons);
     for (at, item) in look.items.iter().enumerate() {
         if item.change == Change::Same {

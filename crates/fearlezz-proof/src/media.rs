@@ -1,5 +1,7 @@
 //! How a still or film compares with the one on the base commit.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 /// A box in full resolution pixels: x0, y0, x1, y1 with x1 and y1 exclusive.
@@ -123,7 +125,7 @@ pub struct Spot {
     /// of how the boxes lie to each other. The same word is the same change, wherever it is on
     /// the page.
     pub change: String,
-    /// Where it is: one box, or several for what only came or went, since a thing that moved
+    /// Where it is: one box, or several that may be the ends of one move, since a thing that moved
     /// went in one place and came in another.
     pub boxes: Vec<Box4>,
 }
@@ -185,7 +187,7 @@ impl<'de> Deserialize<'de> for Key {
 
 /// Which changed stills one look answers for, so a person judges them once: each group is the
 /// still to look at and then the others, on which nothing changed that did not change the same
-/// on that one ([`Comparison::shows`]). So a yes on the first hides nothing on the others.
+/// on that one ([`Comparison::shows`]), so who looked at the first saw all that changed.
 ///
 /// The stills on which most changed come first, so the fewest are looked at. A still that does
 /// not say its spots (a film, a still of another size, one that is not changed or whose marks
@@ -194,10 +196,10 @@ impl<'de> Deserialize<'de> for Key {
 /// to look at.
 #[must_use]
 pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
-    let mut left: Vec<(usize, &Comparison)> = comparisons
+    let mut left: Vec<(usize, Laid<'_>)> = comparisons
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| Some((i, c.filter(|c| c.says_its_spots())?)))
+        .filter_map(|(i, c)| Some((i, Laid::of((*c)?)?)))
         .collect();
     // Stable, so of two on which as much changed the first is looked at.
     left.sort_by_key(|(_, c)| std::cmp::Reverse(c.spots.len()));
@@ -220,29 +222,67 @@ pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
     groups
 }
 
+/// The spots of a changed still by what they say, each with the corner of its first box.
+struct Laid<'a> {
+    spots: Vec<(&'a str, (i64, i64))>,
+    at: HashMap<&'a str, HashSet<(i64, i64)>>,
+}
+
+impl<'a> Laid<'a> {
+    /// None for a comparison that is no changed still or does not say its spots.
+    fn of(c: &'a Comparison) -> Option<Laid<'a>> {
+        if !c.still || c.verdict != Verdict::Changed || c.spots.is_empty() {
+            return None;
+        }
+        let corner = |s: &'a Spot| {
+            let [x, y, ..] = s.boxes.first()?;
+            Some((s.change.as_str(), (i64::from(*x), i64::from(*y))))
+        };
+        let spots: Vec<_> = c.spots.iter().map(corner).collect::<Option<_>>()?;
+        let mut at: HashMap<_, HashSet<_>> = HashMap::new();
+        for (change, corner) in &spots {
+            at.entry(*change).or_default().insert(*corner);
+        }
+        Some(Laid { spots, at })
+    }
+
+    /// Whether every spot of `other` is here, all moved by the same distance.
+    fn shows(&self, other: &Laid<'_>) -> bool {
+        if other.spots.len() > self.spots.len()
+            || other.at.keys().any(|change| !self.at.contains_key(change))
+        {
+            return false;
+        }
+        let Some((change, (x, y))) = other.spots.first() else {
+            return false;
+        };
+        self.at.get(change).is_some_and(|places| {
+            places.iter().any(|(to_x, to_y)| {
+                let (dx, dy) = (to_x - x, to_y - y);
+                other.spots.iter().all(|(change, (x, y))| {
+                    self.at
+                        .get(change)
+                        .is_some_and(|at| at.contains(&(x + dx, y + dy)))
+                })
+            })
+        })
+    }
+}
+
 /// How late a film with the same pictures may come, in seconds, before a person looks at it:
 /// within it, timing is noise from run to run (an animation or a load starting a little
 /// later); past it, the film is slower in a way a person may care about.
 pub const TIMING_BUDGET: f64 = 1.0;
 
 impl Comparison {
-    /// Whether it is a changed still that says everything that changed on it.
-    fn says_its_spots(&self) -> bool {
-        self.still && self.verdict == Verdict::Changed && !self.spots.is_empty()
-    }
-
-    /// Whether all that changed on `other` changed the same on this still, as often or more, so
-    /// who looked at this one has seen it. Never when either does not say its spots.
+    /// Whether all that changed on `other` changed the same on this still and lies the same to
+    /// each other there, so who looked at this one has seen it. Never when either does not say
+    /// its spots.
     #[must_use]
     pub fn shows(&self, other: &Comparison) -> bool {
-        let times =
-            |c: &Comparison, change: &str| c.spots.iter().filter(|s| s.change == change).count();
-        self.says_its_spots()
-            && other.says_its_spots()
-            && other
-                .spots
-                .iter()
-                .all(|s| times(self, &s.change) >= times(other, &s.change))
+        Laid::of(self)
+            .zip(Laid::of(other))
+            .is_some_and(|(seen, other)| seen.shows(&other))
     }
 
     /// Whether its timing differs by no more than [`TIMING_BUDGET`]: in each held state, in

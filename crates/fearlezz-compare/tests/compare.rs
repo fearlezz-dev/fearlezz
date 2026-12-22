@@ -491,6 +491,70 @@ fn how_far_a_thing_moved_keeps_a_still_apart() {
     ]));
 }
 
+/// A choice that moved on in a row of equal options leaves one end and comes in another, and
+/// neither end is plain ground: who saw the second chosen has not seen the third chosen, nor
+/// none chosen at all.
+#[test]
+fn a_choice_that_moved_elsewhere_is_never_answered_for() {
+    let (white, blue, grey) = ([255, 255, 255], [0, 90, 230], [150, 150, 150]);
+    let radio = |chosen: Option<usize>| {
+        still(300, 260, white, move |px, w| {
+            for i in 0..4 {
+                let (y, on) = (20 + i * 60, chosen == Some(i));
+                let ink = if on { blue } else { grey };
+                fill(px, w, (20, 38), (y, y + 18), ink);
+                fill(px, w, (22, 36), (y + 2, y + 16), white);
+                if on {
+                    fill(px, w, (25, 33), (y + 5, y + 13), ink);
+                }
+                fill(px, w, (60, 100 + i * 30), (y + 4, y + 14), [20, 20, 20]);
+            }
+        })
+    };
+    let dots = |chosen: Option<usize>| {
+        still(400, 100, white, move |px, w| {
+            for i in 0..4 {
+                let ink = if chosen == Some(i) { blue } else { grey };
+                fill(px, w, (40 + i * 60, 50 + i * 60), (40, 50), ink);
+            }
+        })
+    };
+    // A mark on one of four swatches so small that the page shows around each.
+    let swatches = |chosen: Option<usize>| {
+        still(500, 120, white, move |px, w| {
+            for i in 0..4 {
+                let x = 20 + i * 100;
+                fill(px, w, (x, x + 28), (40, 68), blue);
+                if chosen == Some(i) {
+                    fill(px, w, (x + 9, x + 19), (49, 59), [255, 220, 0]);
+                }
+            }
+        })
+    };
+    let rows: [&dyn Fn(Option<usize>) -> Frames; 3] = [&radio, &dots, &swatches];
+    for (n, row) in rows.iter().enumerate() {
+        let from = row(Some(0));
+        let second = row(Some(1));
+        assert!(shows((&from, &second), (&from, &second)), "{n}");
+        for other in [Some(2), None] {
+            assert!(
+                !shows((&from, &second), (&from, &row(other))),
+                "{n} {other:?}"
+            );
+        }
+    }
+}
+
+/// Two changes that lie otherwise to each other than on the still looked at are not what was
+/// seen: something is not where it was there.
+#[test]
+fn what_lies_otherwise_is_never_answered_for() {
+    let page = |second: usize, arm: usize| letters(PAPER, INK, &[(40, arm), (second, arm)]);
+    let seen = (&page(110, 0), &page(110, 8));
+    assert_eq!(compared(seen.0, seen.1).spots.len(), 2);
+    assert!(!shows(seen, (&page(190, 0), &page(190, 8))));
+}
+
 /// Marks that changed are a change no pixel shows, so such a still does not say its change.
 #[test]
 fn a_still_whose_marks_changed_never_joins() {

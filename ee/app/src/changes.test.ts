@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { alikeOf, answeredBy, changesOf, restOf, spotOf } from "./changes";
 import { type Shown, picturesOf } from "./pictures";
-import type { Comparison, Look, Picture, PictureChange, Run } from "./proof";
+import type { Comparison, Look, Picture, PictureChange, Run, Spot } from "./proof";
+
+/** A spot that says `change`, the `i`th in a row. */
+const spot = (change: string, i: number): Spot => ({ change, boxes: [[i * 100, 0, i * 100 + 50, 20]] });
 
 /** A still's comparison with a tint and parts keyed `keys`, each a box at `x`; what changed on it
  * is what those keys say, unless a test says it is another. */
@@ -20,7 +23,7 @@ const keyed = (tint: string | null, keys: [string, number][]): Comparison => ({
   pairs: [],
   ...(tint ? { tint } : {}),
   parts: keys.map(([key, x]) => ({ key, box: [x, 100, x + 40, 120] })),
-  spots: [...(tint ? [tint] : []), ...keys.map(([key]) => key)].map((change) => ({ change, boxes: [[0, 0, 1, 1]] })),
+  spots: [...(tint ? [tint] : []), ...keys.map(([key]) => key)].map(spot),
 });
 const picture = (name: string, change: PictureChange, comparison: Comparison | null = null, extra: Partial<Picture> = {}): Picture => ({
   name,
@@ -89,7 +92,7 @@ describe("changesOf", () => {
   });
 
   test("pictures that only together show a third do not hold it, nor one its change twice", () => {
-    const words = (...all: string[]): Comparison => ({ ...accent(1), spots: all.map((change) => ({ change, boxes: [] })) });
+    const words = (...all: string[]): Comparison => ({ ...accent(1), spots: all.map(spot) });
     const of = (...all: Comparison[]) => {
       const r = run([look("s", all.map((c, i) => picture(`${i}.png`, "changed", c)))]);
       return changesOf(r, picturesOf(r), new Set()).map((c) => names(c.members));
@@ -97,13 +100,25 @@ describe("changesOf", () => {
     expect(of(words("aa", "bb"), words("cc", "dd"), words("aa", "cc"))).toEqual([]);
     expect(of(words("aa", "bb"), words("aa", "aa"))).toEqual([]);
     expect(of(words("aa"), words("aa", "aa"))).toEqual([["1.png", "0.png"]]);
+    // Nor one on which the same lies otherwise: something is not where it was seen.
+    const apart: Comparison = { ...accent(1), spots: [spot("aa", 0), spot("bb", 2)] };
+    expect(of(words("aa", "bb", "cc"), apart)).toEqual([]);
+    expect(of(words("aa", "bb", "cc"), words("bb", "cc"))).toEqual([["0.png", "1.png"]]);
+  });
+
+  test("hundreds of pictures that share nearly everything are grouped in no time", () => {
+    const shared = Array.from({ length: 99 }, (_, i) => String(i).padStart(64, "0"));
+    const all = run([look("s", Array.from({ length: 300 }, (_, n) => picture(`${n}.png`, "changed", { ...accent(1), spots: [...shared, `own ${n}`].map(spot) })))]);
+    const started = performance.now();
+    expect(changesOf(all, picturesOf(all), new Set())).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 
   // The keys are only the most common colours: other words in the same colours have the same.
   test("the same colours showing something else stay apart", () => {
     const showing = (change?: string): Comparison => {
       const { spots: _, ...rest } = accent(1);
-      return change ? { ...rest, spots: [{ change, boxes: [] }] } : rest;
+      return change ? { ...rest, spots: [spot(change, 0)] } : rest;
     };
     const all = run([look("s", ["aa", "bb", "aa", undefined, undefined].map((change, i) => picture(`${i}.png`, "changed", showing(change))))]);
     expect(changesOf(all, picturesOf(all), new Set()).map((c) => names(c.members))).toEqual([["0.png", "2.png"]]);

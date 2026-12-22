@@ -789,8 +789,8 @@ link?: string | null,
 /**
  * The other pictures of its check it is on, when it was made on a change that they show
  * too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
- * page chooses them (the pictures that show the same change, `media::same_change`); the host only checks
- * the run has each.
+ * page chooses them (those of a `media::same_change` group on which exactly the same
+ * changed); the host only checks the run has each.
  */
 also?: Array<string>, };
 
@@ -1357,7 +1357,7 @@ export type Spot = {
  */
 change: string, 
 /**
- * Where it is: one box, or several for what only came or went, since a thing that moved
+ * Where it is: one box, or several that may be the ends of one move, since a thing that moved
  * went in one place and came in another.
  */
 boxes: Array<[number, number, number, number]>, };

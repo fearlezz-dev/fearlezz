@@ -9,7 +9,7 @@ fn key(hex: &str) -> Key {
     hex.parse().unwrap()
 }
 
-/// A changed still of 1280 by 800 on which each of `changes` changed, with one part keyed
+/// A changed still of 1280 by 800 on which each of `changes` changed, side by side, with one part keyed
 /// `c0000c`.
 fn still(changes: &[&str]) -> Comparison {
     Comparison {
@@ -35,9 +35,10 @@ fn still(changes: &[&str]) -> Comparison {
         }],
         spots: changes
             .iter()
-            .map(|c| Spot {
+            .zip(0..)
+            .map(|(c, i)| Spot {
                 change: (*c).to_owned(),
-                boxes: vec![[0, 0, 50, 20]],
+                boxes: vec![[i * 100, 0, i * 100 + 50, 20]],
             })
             .collect(),
     }
@@ -88,6 +89,34 @@ fn a_change_seen_once_is_not_seen_twice() {
     assert!(!once.shows(&twice));
     assert!(twice.shows(&still(&["aa"])));
     assert_eq!(grouped(&[once, twice]), Vec::<Vec<usize>>::new());
+}
+
+/// Spots that lie otherwise to each other than on the still looked at are not what was seen; the
+/// whole elsewhere on the page is.
+#[test]
+fn what_was_seen_lies_the_same_to_each_other() {
+    let seen = still(&["aa", "bb", "cc"]);
+    let mut moved = still(&["bb", "cc"]);
+    assert!(seen.shows(&moved));
+    moved.spots[1].boxes[0][1] += 1;
+    assert!(!seen.shows(&moved));
+}
+
+/// Hundreds of stills that share nearly everything are grouped in no time.
+#[test]
+fn hundreds_of_stills_with_many_spots_are_grouped_quickly() {
+    let all: Vec<Comparison> = (0..300)
+        .map(|n| {
+            let words: Vec<String> = (0..99).map(|i| format!("{i:064}")).collect();
+            let own = format!("own{n:061}");
+            let mut all: Vec<&str> = words.iter().map(String::as_str).collect();
+            all.push(&own);
+            still(&all)
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    assert_eq!(grouped(&all), Vec::<Vec<usize>>::new());
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }
 
 /// A comparison that does not say its spots (a film, a still of another size, one from an older

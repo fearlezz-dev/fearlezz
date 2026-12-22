@@ -202,6 +202,15 @@ const CHANGES_LOOK: Look = {
     ...LOOK.items.filter((p) => p.change === "gone" || p.change === "same"),
   ],
 };
+// One look for three: one shows all that changed on the two others, which each show some of it.
+const LESS_LOOK: Look = {
+  ...LOOK,
+  items: [
+    keyedStill("profile/desktop/light.png", "profile/light", ["4fe4fe"]),
+    keyedStill("team/desktop/light.png", "profile/light", LIGHT),
+    keyedStill("profile/desktop/dark.png", "profile/dark", ["46e4fe"]),
+  ],
+};
 const CHANGES_KEYS = Object.fromEntries(CHANGES_LOOK.items.map((p, i) => [p.name, `changes-key-${i}`]));
 
 // The same check when it failed on the base commit: no before, so every picture is new.
@@ -354,15 +363,15 @@ export const ONE_CHANGE: World = (() => {
 
 /** The work page's states, by name: the still's screen is `work/<name>`. */
 /** The look whose changes are keyed, with `right` already said to look right. */
-function changesWorld(right: string[] = []): World {
+function changesWorld(right: string[] = [], look = CHANGES_LOOK): World {
   const rightOn = (name: string): PictureVerdict => ({ check: "ee-page-look", picture: name, key: CHANGES_KEYS[name]!, by: "mara", at: NOW - 120, run: "r2", head: HEAD });
   return {
     viewer: WRITER,
     files: FILES,
     live: live(
-      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look: CHANGES_LOOK, keys: CHANGES_KEYS } : c)))], {
-        review: review("waits", `${7 - right.length} pictures wait for your look at 8f3c2a1`, {
-          pictures: CHANGES_LOOK.items
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look, keys: CHANGES_KEYS } : c)))], {
+        review: review("waits", `${look.items.filter((p) => p.change !== "same").length - right.length} pictures wait for your look at 8f3c2a1`, {
+          pictures: look.items
             .filter((p) => p.change !== "same")
             .map((p) => ({ check: "ee-page-look", name: p.name, key: CHANGES_KEYS[p.name]!, standing: right.includes(p.name) ? "looks_right" : "waits" })),
         }),
@@ -558,6 +567,8 @@ export const WORK: Record<string, { path?: string; world: World }> = {
   changes: { world: changesWorld() },
   // The same, with one picture of the first change said to look right in an earlier visit.
   "changes-begun": { world: changesWorld(["profile/desktop/light.png"]) },
+  // One look answers for two more pictures, on which only some of it changed.
+  "changes-less": { world: changesWorld([], LESS_LOOK) },
   // Pushed again after a review: the profile changed since mara said its dark theme looks right
   // and since the note on its light theme, so both say to look again.
   "look-again": {

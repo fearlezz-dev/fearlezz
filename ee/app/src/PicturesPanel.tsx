@@ -212,11 +212,15 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const currentKey = createMemo(() => current()?.key);
   const change = createMemo(() => (pass() === "changes" ? changeOf(currentKey()) : undefined));
   // The pictures of the change a yes on the one shown answers for: less than all of them where
-  // more changed on another than on this one.
+  // more changed on another than on this one, or where one has a note that is not on this one,
+  // since a yes resolves the notes of its picture.
   const answered = createMemo(() => {
     const p = current();
     const c = change();
-    return p && c ? answeredBy(p, c.members) : undefined;
+    if (!p || !c) return undefined;
+    const notesOf = (m: Shown) => notesOn(props.state, m.check, m.picture.name, props.run).map((n) => n.note.id);
+    const seen = new Set(notesOf(p));
+    return answeredBy(p, c.members).filter((m) => m.key === p.key || notesOf(m).every((id) => seen.has(id)));
   });
   // A phone: the index is a sheet pulled up from the bottom, one plate shows revision B or,
   // flipped by a tap, A, and a hold shows the redline until the pointer lifts.
@@ -415,10 +419,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const c = change();
     const p = current();
     if (!c || !p) return;
-    const members = c.members.filter((m) => m.key !== p.key);
+    const at = c.members.indexOf(p);
     setApart((was) => new Set([...was, p.key]));
-    // A change of two leaves one picture, which joins the rest too: the next change shows.
-    if (members.length > 1) pick(members[Math.min(members.length - 1, c.members.indexOf(p))]!.key);
+    // The next picture of it, else the one before. Those left may be no change any more, when only
+    // the one split off showed all that changed on them: they join the rest, and the next change shows.
+    const left = [...c.members.slice(at + 1), ...c.members.slice(0, at).reverse()].find((m) => changeOf(m.key));
+    if (left) pick(left.key);
     else if (!changes().length) setPass("rest");
   };
   // Whether it switched: with one pass only, Tab moves the focus as anywhere else.
@@ -492,9 +498,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const [menu, setMenu] = createSignal<Menu>(false);
   /** The items of `list` after the one at `at`, then those before it. */
   const after = <T,>(list: T[], at: number) => [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))];
+  // First what still waits of the change shown, which the one shown did not answer for.
   const nextChange = () => {
     const list = changes();
-    return after(list, list.findIndex((c) => c === change())).flatMap((c) => c.members).find(waits);
+    const here = change();
+    const own = here?.members.filter((m) => m.key !== currentKey()) ?? [];
+    return [...own, ...after(list, list.findIndex((c) => c === here)).flatMap((c) => c.members)].find(waits);
   };
   const nextRest = () => {
     const list = restToLook();
@@ -819,7 +828,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                       <span class="rv-item-words">
                         <b>{[...new Set(c.members.map((m) => m.parts.screen || m.check))].join(", ")}</b>
                         <span class="rv-item-detail">
-                          one look, {c.members.length} {c.members.length === 1 ? "sheet" : "sheets"}
+                          One look for {c.members.length} pictures
                         </span>
                         <span class="rv-cells" aria-hidden="true">
                           <For each={c.members}>{(m) => <i class={`rv-cell ${cellOf(props.state, props.run, m)}`} />}</For>
@@ -993,9 +1002,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
 const FOOT_CHANGES: [string, string][] = [
   ["J K", "change"],
   ["H L", "picture"],
-  ["Y", "looks right, all"],
+  ["Y", "looks right"],
   ["X", "split off"],
-  ["N", "note the change"],
+  ["N", "note"],
   ["F", "grow"],
   ["P", "proof"],
   ["Esc", "back"],
@@ -1020,7 +1029,7 @@ const KEYS: [string[], string][] = [
   [["Y"], "Looks right: on each picture of the change this one answers for, or as far as the last reach"],
   [["⇧", "Y"], "How far looks right reaches: 1 to 4 pick a shape, arrows or H J K L and Space a tile, Y says it"],
   [["U"], "Take back looks right, here or the last one you gave"],
-  [["N"], "Note the whole picture, on the whole change in the first pass; drag on it to mark a region"],
+  [["N"], "Note the whole picture, also on those on which exactly the same changed; drag on it to mark a region"],
   [["A"], "Add a note of another variant here, in its place"],
   [["T"], "The other theme of this screen"],
   [["V"], "The other viewport of this screen"],
@@ -1283,7 +1292,7 @@ function ReviewBar(props: {
   onMenu: (open: Menu) => void;
   /** A tile focused on the board: its picture is shown behind it. */
   onFocus: (key: string) => void;
-  /** The pictures of the change shown, in the first pass: looks right and a note are on all. */
+  /** The pictures of the change shown, in the first pass, that looks right answers for. */
   change: Shown[] | undefined;
   /** Splits the picture shown off its change. */
   onSplit: (() => void) | undefined;
@@ -1321,7 +1330,7 @@ function ReviewBar(props: {
     const list = props.change ? [props.shown, ...props.change.filter((q) => q.key !== props.shown.key)] : covered(props.shown, props.variants, lastReach());
     return list.filter((q, k) => k === 0 || standingOf(props.state, props.run, q) !== "looks_right");
   };
-  // Pressed once what it would say holds: on a change, once every picture of it looks right,
+  // Pressed once what it would say holds: on a change, once every picture it answers for looks right,
   // so one that looked right before never keeps the rest waiting.
   const pressed = () => (props.change ? props.change.every((q) => standingOf(props.state, props.run, q) === "looks_right") : !!verdict());
   // Looks right was pressed before the picture was on the screen, which may come a moment later:
@@ -1462,7 +1471,7 @@ function ReviewBar(props: {
               onKeyDown={(e: KeyboardEvent) => e.repeat && e.key === "Enter" && e.preventDefault()}
             >
               Looks right
-              <Show when={props.change}>{(c) => <span class="rv-long">, all {c().length}</span>}</Show>
+              <Show when={(props.change?.length ?? 0) > 1}><span class="rv-long">, all {props.change?.length}</span></Show>
             </Button>
             <span class="say-more">
               <Button
@@ -1508,12 +1517,12 @@ function ReviewBar(props: {
         </Switch>
         <Show when={props.canNote && !props.draft}>
           <Button kind="outline" keyHint="N" data-whole title={noteHint()} onClick={whole}>
-            Note<Show when={props.change}><span class="rv-long"> the change</span></Show>
+            Note<Show when={alikeOf(props.shown, props.change ?? []).length > 1}><span class="rv-long"> the change</span></Show>
           </Button>
         </Show>
         <Show when={props.onSplit}>
           {(split) => (
-            <Button kind="outline" keyHint="X" data-split title="This picture does not show the same change: it waits in the rest (x)" onClick={() => split()()}>
+            <Button kind="outline" keyHint="X" data-split title="Look at this picture on its own: it waits in the rest (x)" onClick={() => split()()}>
               Split off
             </Button>
           )}

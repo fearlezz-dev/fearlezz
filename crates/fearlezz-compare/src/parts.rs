@@ -26,7 +26,7 @@
               averages of samples stay within a sample's range"
 )]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sha2::{Digest as _, Sha256};
 
@@ -50,20 +50,46 @@ const TINT_SHARE: usize = 3;
 /// around pixels that are not equal, also those the comparison does not count (faint ones,
 /// smoothing), said by its exact pixels, wherever it is on the page.
 ///
-/// A box in which something only came or went, with nothing but the ground around it on the other
-/// side, may be one end of a move, which its own pixels do not show: those are one spot together,
-/// said by how they lie to each other too.
+/// Boxes that may be the ends of one move are one spot together, said by how they lie to each
+/// other too, so who saw a thing move has not seen it go: all those in which something only came
+/// or went, on plain ground, and those where what one showed before is what another shows now,
+/// as when the choice in a row of equal options moves on.
 pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
-    let (ends, own): (Vec<Box4>, Vec<Box4>) = unequal(before, after)
-        .into_iter()
-        .partition(|b| came_or_went(before, after, *b));
-    let spot = |boxes: Vec<Box4>| Spot {
-        change: said(before, after, &boxes),
-        boxes,
+    let boxes = unequal(before, after);
+    // Each box's spot, as the index of the first box in it.
+    let mut spot_of: Vec<usize> = (0..boxes.len()).collect();
+    let mut join = |a: usize, b: usize| {
+        let (one, other) = (spot_of[a].min(spot_of[b]), spot_of[a].max(spot_of[b]));
+        if one != other {
+            for of in spot_of.iter_mut().filter(|of| **of == other) {
+                *of = one;
+            }
+        }
     };
-    let ends = (!ends.is_empty()).then(|| spot(ends));
-    ends.into_iter()
-        .chain(own.into_iter().map(|b| spot(vec![b])))
+    let mut ends = (0..boxes.len()).filter(|i| came_or_went(before, after, boxes[*i]));
+    if let Some(first) = ends.next() {
+        ends.for_each(|i| join(first, i));
+    }
+    let shown: HashMap<String, usize> = boxes
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (said(&[after], &[*b]), i))
+        .collect();
+    for (i, b) in boxes.iter().enumerate() {
+        if let Some(now) = shown.get(&said(&[before], &[*b])) {
+            join(i, *now);
+        }
+    }
+    let mut spots: BTreeMap<usize, Vec<Box4>> = BTreeMap::new();
+    for (of, b) in spot_of.into_iter().zip(boxes) {
+        spots.entry(of).or_default().push(b);
+    }
+    spots
+        .into_values()
+        .map(|boxes| Spot {
+            change: said(&[before, after], &boxes),
+            boxes,
+        })
         .collect()
 }
 
@@ -74,7 +100,8 @@ fn pixels(w: usize, b: Box4) -> impl Iterator<Item = usize> {
 }
 
 /// Whether the pixels that are not equal in the box `b` are only ground on one side: every
-/// colour of them is also right around the box, or the box fills the still.
+/// colour of them is also right around the box, or they are one colour the box shows around them
+/// too, or the box fills the still.
 fn came_or_went(before: &Image, after: &Image, b: Box4) -> bool {
     let (w, h) = (before.w as u32, before.h as u32);
     let [x0, y0, x1, y1] = b;
@@ -93,24 +120,28 @@ fn came_or_went(before: &Image, after: &Image, b: Box4) -> bool {
             .flat_map(|side| pixels(before.w, *side))
             .map(|i| &img.px[i..i + 3])
             .collect();
+        let (changed, stayed): (Vec<usize>, Vec<usize>) =
+            pixels(before.w, b).partition(|&i| before.px[i..i + 3] != after.px[i..i + 3]);
+        let on = |i: usize| &img.px[i..i + 3];
+        let one = changed.first().map(|&i| on(i));
         outside.is_empty()
-            || pixels(before.w, b)
-                .filter(|&i| before.px[i..i + 3] != after.px[i..i + 3])
-                .all(|i| outside.contains(&img.px[i..i + 3]))
+            || changed.iter().all(|&i| outside.contains(on(i)))
+            || (changed.iter().all(|&i| Some(on(i)) == one)
+                && stayed.iter().any(|&i| Some(on(i)) == one))
     };
     ground(before) || ground(after)
 }
 
-/// The hash of the exact pixels of `boxes`, before and after, and of how far each is from the
-/// first, as hex.
-fn said(before: &Image, after: &Image, boxes: &[Box4]) -> String {
+/// The hash of the exact pixels of `boxes` in each of `stills`, and of how far each box is from
+/// the first, as hex.
+fn said(stills: &[&Image], boxes: &[Box4]) -> String {
     let mut hash = Sha256::new();
     for b in boxes {
         let [x, y, ..] = boxes[0];
         for (side, from) in b.iter().zip([x, y, x, y]) {
             hash.update((i64::from(*side) - i64::from(from)).to_le_bytes());
         }
-        for img in [before, after] {
+        for img in stills {
             for y in b[1] as usize..b[3] as usize {
                 let row = y * img.w;
                 hash.update(&img.px[(row + b[0] as usize) * 3..(row + b[2] as usize) * 3]);
