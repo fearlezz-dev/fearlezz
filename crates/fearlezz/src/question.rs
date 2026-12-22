@@ -256,14 +256,31 @@ pub(crate) fn ask(journal: &mut Journal, at: Timestamp, question: &str, show: &s
     Ok(())
 }
 
-/// A note's words as they are printed: its further lines indented, and nothing in it that moves
-/// the terminal or reads as a line of Fearlezz's own.
+/// What someone else wrote, such as a note's words, as it is printed: each further line behind a
+/// `|`, so none reads as a line of Fearlezz's own, and nothing in it that moves the terminal,
+/// turns the text around or is there without being seen.
 pub(crate) fn said(words: &str) -> String {
+    let hidden = |c: &char| {
+        c.is_control()
+            || matches!(*c,
+                // Marks and overrides of the writing direction.
+                '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                // Characters of no width, but for the joiners that scripts and emoji need.
+                | '\u{ad}' | '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{206a}'..='\u{206f}' | '\u{feff}'
+                // Tags and rare variation selectors: no screen shows them and a model still reads them.
+                | '\u{e0000}'..='\u{e01ef}')
+    };
     let lines: Vec<String> = words
-        .lines()
-        .map(|line| line.chars().filter(|c| !c.is_control()).collect())
+        .replace("\r\n", "\n")
+        .split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+        .map(|line| {
+            line.replace('\t', " ")
+                .chars()
+                .filter(|c| !hidden(c))
+                .collect()
+        })
         .collect();
-    lines.join("\n         ")
+    lines.join("\n         | ")
 }
 
 /// Prints the notes nobody read yet, and again those on the newest question, and notes that they
