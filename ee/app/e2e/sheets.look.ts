@@ -375,6 +375,26 @@ test("the work page says so when no picture changed", async ({ page }) => {
   await expect(page.locator("[data-pictures]")).toHaveText("No picture needs a look so far. 2 stayed the same.");
 });
 
+test("on a phone each way to compare fits its button, big enough for a finger", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await openIndex(page);
+  const modes = page.locator("[data-sidebar] [data-mode]");
+  await expect(modes).toHaveCount(5);
+  for (const width of [412, 360]) {
+    await page.setViewportSize({ width, height: 839 });
+    const sizes = await modes.evaluateAll((all) =>
+      all.map((b) => {
+        const words = document.createRange();
+        words.selectNodeContents(b);
+        const [text, button] = [words.getBoundingClientRect(), b.getBoundingClientRect()];
+        return { tall: button.height >= 44, fits: text.top >= button.top && text.bottom <= button.bottom, seen: button.left >= 0 && button.right <= innerWidth };
+      }),
+    );
+    expect(sizes).toEqual(sizes.map(() => ({ tall: true, fits: true, seen: true })));
+  }
+});
+
 test("the ways to compare sit in the band as plain words", async ({ page }) => {
   deskOnly();
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);

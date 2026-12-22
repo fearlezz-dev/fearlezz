@@ -451,7 +451,8 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
     box-shadow: 0 -1.5px 0 var(--soft), 0 -12px 40px rgb(0 0 0 / 0.3);
   }
   .rv-index-tools { display: grid; gap: 4px; padding: 6px 8px; background: var(--band); }
-  .rv-index-tools .rv-modes { margin: 0; overflow-x: auto; }
+  .rv-index-tools .rv-modes { margin: 0; }
+  .rv-index-tools .rv-modes button { height: auto; min-height: 44px; min-width: 0; padding: 4px 7px; line-height: 1.15; }
   .rv-index-handle {
     display: flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--handle); border: 0; background: var(--band);
     color: var(--band-soft); font: 700 12px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
