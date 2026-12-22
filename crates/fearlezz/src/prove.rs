@@ -43,9 +43,15 @@ impl Reuse<'_> {
         match self {
             Reuse::Never => None,
             Reuse::Pass { .. } if store.unstable(key) => None,
-            Reuse::Pass { at_final } => store.for_key(key).pop().filter(|r| {
-                r.outcome == Outcome::Passed && at_final.as_ref().is_none_or(|f| f.counts(r))
-            }),
+            Reuse::Pass { at_final } => {
+                let results = store.for_key(key);
+                // A failure is never hidden by an earlier pass, but other work's pass may be
+                // newer than the one that counts.
+                results.last().filter(|r| r.outcome == Outcome::Passed)?;
+                results.into_iter().rev().find(|r| {
+                    r.outcome == Outcome::Passed && at_final.as_ref().is_none_or(|f| f.counts(r))
+                })
+            }
             Reuse::Ran => store
                 .for_key(key)
                 .into_iter()
@@ -225,6 +231,8 @@ fn run_at(
         shell: site.wt.env.shell.as_deref(),
         tree: &site.wt.tree,
         journal,
+        own: matches!(site.of, Of::Change { .. })
+            && crate::title::from_fork(&site.wt.git) == Some(false),
         stage: site.stage,
         vars: &vars,
         changed: &site.wt.lines,

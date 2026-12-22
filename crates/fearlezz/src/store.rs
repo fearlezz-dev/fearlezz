@@ -39,6 +39,10 @@ pub(crate) struct RunResult {
     pub tree: String,
     /// The journal that ran it, so a result's origin is always visible.
     pub journal: String,
+    /// Whether it was known when it ran that the work was no pull request from a fork. Results
+    /// stored before this was kept do not say, so they are not.
+    #[serde(default)]
+    pub own: bool,
     pub stage: String,
     pub outcome: Outcome,
     pub exit_code: Option<i32>,
@@ -89,31 +93,38 @@ impl RunResult {
 pub(crate) struct AtFinal<'a> {
     journal: &'a str,
     stage: &'a str,
-    /// Whether one made at an earlier stage counts too.
-    earlier: bool,
+    check: &'a Check,
+    git: &'a crate::git::Git,
 }
 
 impl<'a> AtFinal<'a> {
-    /// For `check` at the final stage `stage` of `journal`, in `git`'s worktree. A check that
-    /// needs services or the preview runs there again, since an earlier pass may have used data
-    /// the work left behind; so does every check of a pull request from a fork, or one that may
-    /// be.
+    /// For `check` at the final stage `stage` of `journal`, in `git`'s worktree.
     pub(crate) fn of(
         journal: &'a str,
         stage: &'a str,
-        check: &Check,
-        git: &crate::git::Git,
+        check: &'a Check,
+        git: &'a crate::git::Git,
     ) -> AtFinal<'a> {
-        let own_data = check.needs.services || check.needs.preview;
         AtFinal {
             journal,
             stage,
-            earlier: !own_data && crate::title::from_fork(git) == Some(false),
+            check,
+            git,
         }
     }
 
+    /// One made at the final stage counts. One made earlier only when it was known then that the
+    /// work was no fork's pull request, and it has not turned out to be one since. A check that
+    /// needs services or the preview runs again there, since an earlier pass may have used data
+    /// the work left behind.
     pub(crate) fn counts(&self, run: &RunResult) -> bool {
-        run.journal == self.journal && (self.earlier || run.stage == self.stage)
+        let needs = &self.check.needs;
+        run.journal == self.journal
+            && (run.stage == self.stage
+                || run.own
+                    && !needs.services
+                    && !needs.preview
+                    && crate::title::from_fork(self.git) != Some(true))
     }
 }
 

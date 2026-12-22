@@ -577,7 +577,7 @@ fn committed_change() -> Repo {
 }
 
 #[test]
-fn ready_needs_only_fresh_proof_of_a_committed_change() {
+fn ready_needs_only_proof_of_a_committed_change() {
     let repo = committed_change();
     let out = repo.fz(FINAL);
     assert!(out.ok, "{}", out.stdout);
@@ -664,32 +664,24 @@ fn only_a_final_run_of_the_whole_work_answers_for_it() {
 
 // Stages
 
-/// Runs `args` in `repo` at the time `at` on 2026-11-10.
-fn at(repo: &Repo, at: &str, args: &[&str], env: &[(&str, &str)]) -> common::Output {
-    let now = format!("2026-11-10T{at}:00Z");
-    let mut env = env.to_vec();
-    env.push(("FEARLEZZ_NOW", &now));
-    repo.fz_env(args, &env)
-}
-
 #[test]
 fn the_final_stage_counts_what_this_work_already_passed_and_says_from_when() {
     let repo = committed_change();
-    assert!(at(&repo, "10:00", &["run", "--stage", "working"], &[]).ok);
-    let out = at(&repo, "10:20", FINAL, &[]);
+    assert!(repo.fz(&["run", "--stage", "working"]).ok);
+    let later = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(20 * 60 + 20);
+    let out = repo.fz_env(FINAL, &[("FEARLEZZ_NOW", &later.to_string())]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert_eq!(out.last_line(), READY);
     assert_eq!(runs(&repo.path(".runs/tests")), 1, "not run again");
     assert_eq!(runs(&repo.path(".runs/e2e")), 1);
     let said = |id: &str| {
-        out.lines()
-            .iter()
-            .filter(|l| l.starts_with(&format!("reused {id}: ")))
-            .count()
+        let line = format!("reused {id}: this work passed it 20 min ago on the same inputs");
+        out.lines().iter().filter(|l| **l == line).count()
     };
-    assert_eq!((said("tests"), said("docs"), said("e2e")), (1, 1, 0));
+    let said = (said("tests"), said("docs"), said("e2e"));
+    assert_eq!(said, (1, 1, 0), "{}", out.stdout);
 
-    let out = at(&repo, "10:30", &["run", "--fresh"], &[]);
+    let out = repo.fz(&["run", "--fresh"]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert_eq!(runs(&repo.path(".runs/tests")), 2, "--fresh runs all");
     assert!(!out.stdout.contains("reused tests"), "{}", out.stdout);
@@ -739,6 +731,52 @@ fn the_final_stage_counts_nothing_of_a_pull_request_from_a_fork() {
         repo.fz_env(&["run"], &env);
         assert_eq!(runs(&repo.path(".runs/tests")), ran, "{answer}");
     }
+}
+
+/// `gh` doing `first` while working and `then` at the last stage; whether `tests` ran again.
+fn runs_again(first: &str, then: &str) -> bool {
+    let repo = committed_change();
+    let path = repo.fake_gh(". .runs/gh-says");
+    let cache = repo.path(".runs/cache");
+    repo.write(".runs/gh-says", first);
+    let working = repo.fz_env(&["run", "--stage", "working"], &[("PATH", &path)]);
+    assert!(working.ok, "{}\n{}", working.stdout, working.stderr);
+    repo.write(".runs/gh-says", then);
+    // Another cache folder, as if the kept answer were a minute old.
+    let env = [
+        ("PATH", path.as_str()),
+        ("XDG_CACHE_HOME", cache.to_str().unwrap()),
+    ];
+    let out = repo.fz_env(FINAL, &env);
+    // With an open pull request it also says how to wait for it.
+    let ready = out.last_line().starts_with(READY);
+    assert!(ready, "{}\n{}", out.stdout, out.stderr);
+    runs(&repo.path(".runs/tests")) == 2
+}
+
+#[test]
+fn a_pass_keeps_whether_it_was_made_on_a_fork() {
+    let pull = |state: &str, fork: bool| {
+        format!(r#"echo '{{"title":"feat: a","state":"{state}","isCrossRepository":{fork}}}'"#)
+    };
+    let down = "echo 'no network' >&2; exit 1";
+    // Closed since, so the branch has no open pull request any more.
+    assert!(runs_again(&pull("OPEN", true), &pull("CLOSED", true)));
+    assert!(runs_again(down, &pull("OPEN", false)));
+    assert!(runs_again(&pull("CLOSED", false), &pull("OPEN", true)));
+    // What was known stays known when GitHub does not answer.
+    assert!(!runs_again(&pull("OPEN", false), down));
+}
+
+#[test]
+fn a_newer_pass_of_other_work_does_not_hide_the_works_own() {
+    let repo = committed_change();
+    repo.fz(&["run", "tests"]);
+    let other = repo.worktree("feat/y");
+    std::fs::create_dir_all(other.root.join(".runs")).unwrap();
+    assert_eq!(other.fz(FINAL).last_line(), READY);
+    assert_eq!(repo.fz(FINAL).last_line(), READY);
+    assert_eq!(runs(&repo.path(".runs/tests")), 1);
 }
 
 #[test]

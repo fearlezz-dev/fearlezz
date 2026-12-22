@@ -77,7 +77,7 @@ pub(crate) struct Env {
     pub clone_when: Vec<String>,
     pub up: Option<String>,
     pub down: Option<String>,
-    /// Wipes service data, for the fresh run at the final stage.
+    /// Wipes service data before the final stage runs the checks that need it.
     pub reset: Option<String>,
     /// Read from `ports` once serde is done, so its error reads as Fearlezz words it.
     #[serde(skip)]

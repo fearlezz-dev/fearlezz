@@ -99,6 +99,10 @@ pub(crate) fn of(git: &Git) -> Found {
 /// Whether the work here is a pull request from a fork; none when that is not known. A branch
 /// without an open pull request, and one whose `origin` is not on GitHub, is the developer's own.
 pub(crate) fn from_fork(git: &Git) -> Option<bool> {
+    // A runner's results stay on it, so there it is never asked.
+    if crate::action::Workflow::read().actions {
+        return None;
+    }
     match pull(git) {
         Ok(pull) => pull.fork,
         Err(NoTitle::NotOnGitHub | NoTitle::NoOpenPull) => Some(false),
