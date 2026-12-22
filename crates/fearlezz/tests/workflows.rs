@@ -359,18 +359,20 @@ fn a_release_from_before_fearlezz_released_itself_is_refused() {
     assert!(tells.contains("needs.build.result != 'skipped'"), "{tells}");
 }
 
-/// GitHub is often out of macOS machines, so a release asks for one, not two, and every target
-/// `install.sh` may ask for comes out of the build.
+/// GitHub is often out of macOS machines, most of all of Apple Silicon ones, so a release asks for
+/// one Intel Mac, and every target `install.sh` may ask for comes out of the build.
 #[test]
 fn one_mac_builds_both_mac_binaries() {
     let workflow = release_workflow();
     let legs = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
         .as_array()
         .unwrap();
-    let macs = legs
+    let macs: Vec<_> = legs
         .iter()
-        .filter(|leg| leg["os"].as_str().unwrap().starts_with("macos"));
-    assert_eq!(macs.count(), 1);
+        .filter_map(|leg| leg["os"].as_str())
+        .filter(|os| os.starts_with("macos"))
+        .collect();
+    assert_eq!(macs, ["macos-26-intel"]);
 
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
