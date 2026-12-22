@@ -273,3 +273,124 @@ fn a_change_can_name_the_first_base_where_there_is_no_main() {
     let out = repo.fz(&["run", "--ci"]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
 }
+
+/// The branch `release/1.x` of `origin`, named as base by `config` on it, and work on it.
+fn maintained(config: &str, files: &[(&str, &str)]) -> Repo {
+    let repo = Repo::with_skill(&self::config("", CHECK), &[("a.txt", "a\n")]);
+    repo.branch("release/1.x");
+    for (path, text) in files {
+        repo.write(path, text);
+    }
+    repo.write("fearlezz.toml", config);
+    repo.commit("chore: the base is release/1.x");
+    for branch in ["main", "release/1.x"] {
+        repo.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{branch}"),
+            branch,
+        ]);
+    }
+    repo
+}
+
+#[test]
+fn a_maintenance_branch_may_name_itself_as_the_branch_of_origin_or_through_a_piece() {
+    let piece = [("proof/base.toml", "base = \"release/1.x\"\n")];
+    let through = format!("use = [\"./proof/base.toml\"]\n{}", config("", CHECK));
+    for repo in [
+        maintained(&config("origin/release/1.x", CHECK), &[]),
+        maintained(&through, &piece),
+    ] {
+        let pushed = ci_for(&repo, "release/1.x", "true");
+        assert!(pushed.ok, "{}\n{}", pushed.stdout, pushed.stderr);
+        repo.branch("fix/y");
+        repo.write("a.txt", "b\n");
+        repo.commit("feat: a change");
+        for out in [repo.fz(&["run", "--ci"]), ci_into(&repo, "release/1.x")] {
+            assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+            assert!(out.stdout.contains(" 1 changed files"), "{}", out.stdout);
+        }
+    }
+}
+
+#[test]
+fn dropping_the_base_is_not_vouched_for_by_a_main_that_names_none() {
+    let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n")]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    repo.branch("develop");
+    repo.write("fearlezz.toml", &config("develop", CHECK));
+    repo.commit("chore: the base is develop");
+    repo.git(&["update-ref", "refs/remotes/origin/develop", "develop"]);
+    repo.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/develop",
+    ]);
+    repo.branch("feat/x");
+    gut(&repo, "");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("(develop, now main)"), "{}", out.stdout);
+}
+
+#[test]
+fn a_pull_request_is_compared_with_its_target_where_no_main_and_no_config_names_a_base() {
+    // The target has a config that names none, and no config at all.
+    for with_config in [true, false] {
+        let repo = Repo::with_skill(&config("", CHECK), &[("a.txt", "a\n")]);
+        if !with_config {
+            repo.git(&["rm", "-q", "fearlezz.toml"]);
+            repo.git(&["commit", "-q", "-m", "chore: no config"]);
+        }
+        repo.git(&["branch", "-m", "main", "trunk"]);
+        repo.branch("feat/x");
+        gut(&repo, "feat/x");
+        let out = ci_into(&repo, "trunk");
+        assert!(!out.stdout.contains(" 0 changed files"), "{}", out.stdout);
+        if with_config {
+            assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+            assert!(
+                out.stdout
+                    .contains("weakens tests: it runs another command"),
+                "{}",
+                out.stdout
+            );
+        }
+    }
+}
+
+#[test]
+fn a_default_branch_the_checkout_lacks_is_an_error_not_leave_to_name_another() {
+    let repo = gutted("", "feat/x");
+    repo.git(&["branch", "-D", "main"]);
+    let file = repo.path(".git/event.json");
+    let event = serde_json::json!({"repository": {"default_branch": "main"}});
+    std::fs::write(&file, event.to_string()).unwrap();
+    let env = [
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+        ("GITHUB_REF", "refs/heads/feat/x"),
+        ("GITHUB_EVENT_PATH", file.to_str().unwrap()),
+    ];
+    let out = repo.fz_env(&["run", "--ci"], &env);
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stderr.contains("the base branch main is not here"),
+        "{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+}
+
+#[test]
+fn a_maintenance_branch_github_does_not_protect_is_told_what_it_needs() {
+    let repo = maintained(&config("release/1.x", CHECK), &[]);
+    let out = ci_for(&repo, "release/1.x", "false");
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("note: a maintenance branch may name itself as base: in a pull request into it, where GitHub protects it"),
+        "{}",
+        out.stdout
+    );
+}

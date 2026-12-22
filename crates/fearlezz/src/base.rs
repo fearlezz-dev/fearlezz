@@ -40,13 +40,18 @@ impl Bases {
     /// `main`. `written` counts where something else vouches for it ([`Bases::vouched`]), and
     /// where there is nothing to ask: no such branch here, or none of its config.
     pub(crate) fn branch(&self, git: &Git, written: &str, workflow: &Workflow) -> Result<String> {
-        if self.vouched(git, written, workflow)? {
+        if self.vouched(git, written, workflow) {
             return Ok(written.to_string());
         }
         let target = workflow.target();
         if let Some(target) = target {
             // Another branch in its place would judge the change by the wrong config.
-            git.base_commit(target)?;
+            git.merge_base(target).with_context(|| {
+                format!(
+                    "the base branch {target} is not here, and the pull request goes into it: \
+                     fetch it with its history (fetch-depth: 0 for actions/checkout)"
+                )
+            })?;
         }
         let default = git.default_branch();
         let left = [
@@ -59,15 +64,20 @@ impl Bases {
         .flatten()
         .find_map(|branch| Some((branch, git.merge_base(branch)?)));
         let Some((branch, commit)) = left else {
-            return Ok(written.to_string());
+            // Comparing with one GitHub names that is not here is an error, not leave to name
+            // another.
+            return Ok(workflow.default_branch().unwrap_or(written).to_string());
         };
         Ok(match self.said_at(git, &commit) {
-            // It names none and there is no `main`: only a change can name the first one.
-            Ok(Some(said)) if said == DEFAULT_BASE && git.merge_base(&said).is_none() => {
-                written.to_string()
-            }
-            Ok(Some(said)) => said,
-            Ok(None) => written.to_string(),
+            // It names none and there is no `main`: only a change can name the first one, which
+            // a pull request may do for its target alone.
+            Ok(Said::Nothing) if git.merge_base(DEFAULT_BASE).is_none() => match target {
+                Some(target) if written != DEFAULT_BASE => target.to_string(),
+                _ => written.to_string(),
+            },
+            Ok(Said::Nothing) => DEFAULT_BASE.to_string(),
+            Ok(Said::Base(said)) => said,
+            Ok(Said::NoConfig) => target.unwrap_or(written).to_string(),
             // A change that repairs a config that does not load must still be able to work.
             // Compared with that very branch, its floor reports the error, so nothing passes.
             Err(_) => branch.to_string(),
@@ -77,42 +87,58 @@ impl Bases {
     /// Whether something besides the change says that `written` is its base: its pull request
     /// goes into it; a push proves it and GitHub protects it; or, away from GitHub, the branch
     /// `origin` has by that name says so too, as a maintenance branch does. A run on GitHub
-    /// for no pull request takes no branch's own word: a run started by hand on a change's
-    /// branch would prove the commit its pull request shows.
-    fn vouched(&self, git: &Git, written: &str, workflow: &Workflow) -> Result<bool> {
+    /// for no pull request takes no unprotected branch's own word: a run started by hand on a
+    /// change's branch would prove the commit its pull request shows. `origin/x` names `x`.
+    fn vouched(&self, git: &Git, written: &str, workflow: &Workflow) -> bool {
+        let named = |base: &str| base.strip_prefix("origin/").unwrap_or(base).to_string();
+        let branch = named(written);
         if let Some(target) = workflow.target() {
-            return Ok(target == written);
+            return target == branch;
         }
         if workflow.actions {
-            return Ok(workflow.protected_branch() == Some(written));
+            return workflow.protected_branch() == Some(&branch);
         }
-        let Some(commit) = git.merge_base_on_origin(written) else {
-            return Ok(false);
-        };
-        let Some(text) = git.text_at(&commit, FILE)? else {
-            return Ok(false);
-        };
-        let said = toml::from_str::<toml::Table>(&text)
-            .is_ok_and(|t| t.get("base").and_then(toml::Value::as_str) == Some(written));
-        Ok(said)
+        // A config that does not load says nothing. Nor does one that names none, or a `main`
+        // like that would vouch for a change that drops the base its own branch names.
+        git.merge_base_on_origin(&branch).is_some_and(|commit| {
+            matches!(self.said_at(git, &commit), Ok(Said::Base(said)) if named(&said) == branch)
+        })
     }
 
-    /// The base branch the config of `commit` says, None when it has no config. Read from its
-    /// text alone, without a checkout, unless a piece of the project's could say it.
-    fn said_at(&self, git: &Git, commit: &str) -> Result<Option<String>> {
+    /// What the config of `commit` says the base branch is. Read from its text alone, without
+    /// a checkout, unless a piece of the project's could name it.
+    fn said_at(&self, git: &Git, commit: &str) -> Result<Said> {
         let Some(text) = git.text_at(commit, FILE)? else {
-            return Ok(None);
+            return Ok(Said::NoConfig);
         };
         let table: toml::Table =
             toml::from_str(&text).with_context(|| format!("in {FILE} at {commit}"))?;
-        if let Some(base) = table.get("base").and_then(toml::Value::as_str) {
-            return Ok(Some(base.to_string()));
-        }
-        if crate::presets::only_built_in(&table) {
-            return Ok(Some(DEFAULT_BASE.to_string()));
+        let said = Said::by(&table);
+        if matches!(said, Said::Base(_)) || crate::presets::only_built_in(&table) {
+            return Ok(said);
         }
         let base = self.at(git, commit)?;
-        Ok(base.config.as_ref().map(|c| c.base_written.clone()))
+        Ok(base
+            .config
+            .as_ref()
+            .map_or(Said::NoConfig, |c| Said::by(c.table())))
+    }
+}
+
+/// What a commit's config says the base branch is.
+enum Said {
+    Base(String),
+    /// It names none, which means `main`.
+    Nothing,
+    NoConfig,
+}
+
+impl Said {
+    fn by(config: &toml::Table) -> Said {
+        match config.get("base").and_then(toml::Value::as_str) {
+            Some(base) => Said::Base(base.to_string()),
+            None => Said::Nothing,
+        }
     }
 }
 
