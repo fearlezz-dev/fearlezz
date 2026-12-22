@@ -1352,7 +1352,7 @@ while [ $# -gt 1 ]; do
   case "$1" in
     -i) key=$2; shift 2 ;;
     -F) shift 2 ;;
-    -o) case "$2" in UserKnownHostsFile=*) hosts=${2#*=} ;; esac; shift 2 ;;
+    -o) case "$2" in UserKnownHostsFile=*) hosts=${2#*=} ;; Global*) echo "$2" > "$SSH_SEEN.global" ;; esac; shift 2 ;;
     *) host=$1; shift ;;
   esac
 done
@@ -1435,6 +1435,12 @@ fn a_homebrew_tap_gets_the_formula_of_the_release() {
             .contains("README.md")
     );
     let seen = std::fs::read_to_string(world.dir.path().join("seen")).unwrap();
+    let machine = std::fs::read_to_string(world.dir.path().join("seen.global"));
+    assert_eq!(
+        machine.unwrap_or_default().trim_end(),
+        "GlobalKnownHostsFile=/dev/null",
+        "the machine's own host keys count too"
+    );
     assert_eq!(
         seen,
         "to git@github.com\nkey mode 600\n-----KEY-----\nc2VjcmV0\n-----END-----\ngithub.com ssh-ed25519 AAAAhost\n"

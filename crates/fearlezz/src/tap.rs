@@ -270,7 +270,7 @@ fn ssh(dir: &Path, key: &str, api: &str, token: &str) -> Result<String> {
     writeln!(file, "{}", key.trim_end())?;
     let quoted = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
     Ok(format!(
-        "ssh -F /dev/null -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={}",
+        "ssh -F /dev/null -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile={}",
         quoted(&key_file),
         quoted(&hosts_file)
     ))
