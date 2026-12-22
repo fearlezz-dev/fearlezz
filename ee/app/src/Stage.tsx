@@ -21,7 +21,7 @@ import { ready } from "./preload";
 import { short } from "./short";
 import { FIT, type View, panned, stepped, transform, zoomedAt } from "./zoom";
 
-/** The ways to compare: key, name, and the short name a phone shows. */
+/** The ways to compare: key and name. */
 export const MODES = [
   ["side", "Side by side"],
   ["slider", "Slider"],

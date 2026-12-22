@@ -1,6 +1,6 @@
 // A run's pictures on the work page. The first changed one is large, before beside after, as the
 // first thing a person sees (`First`); what the work is for stands under it with its parts
-// (`For`); then the other pictures that changed on their own, and each change many pictures share
+// (`WhatFor`); then the other pictures that changed on their own, and each change many pictures share
 // as one row (`Rest`). A picture opens the review on itself. Before there are any, a quiet sheet
 // says what to expect; when none changed, one line says so.
 
@@ -9,6 +9,7 @@ import { type Asked, type AskedPart, type PartStanding, STANDS, askedOf, firstPi
 import { changesOf, restOf } from "./changes";
 import { failedOf } from "./Failures";
 import { fileUrl, grantOf } from "./grant";
+import { largeStyle } from "./large";
 import { BreakLine } from "./parts/BreakLine";
 import { Mark } from "./parts/Mark";
 import { type Shown, WORDS, isFilm, isText, picturesOf } from "./pictures";
@@ -33,8 +34,9 @@ function split(run: Run) {
 
 /** The picture the page opens with, one a person can see at a glance: never a text. */
 export function firstOf(run: Run, state: Snapshot): Shown | undefined {
-  const { alone, groups } = split(run);
-  return firstPicture([...alone, ...groups.map((g) => g.members[0]!)].filter((p) => !isText(p.picture)), askedOf(state));
+  const { look, alone, groups } = split(run);
+  const seen = (list: Shown[]) => list.filter((p) => !isText(p.picture));
+  return firstPicture(seen(look), seen([...alone, ...groups.map((g) => g.members[0]!)]), askedOf(state));
 }
 
 /** The first changed picture, large: before beside after, or the one there is. */
@@ -46,23 +48,28 @@ export function First(props: { shown: Shown; run: Run; onOpen: (key: string) => 
     const span = p().comparison?.moments[0]?.[side];
     return span && (span[0] + span[1]) / 2;
   };
-  const side = (path: string, word: string, at?: number) => (
-    <span class="wk-first-side">
-      <span class="wk-first-word">{word}</span>
-      <Show when={files()} fallback={<span class="blank" />}>
-        {(files) => (
-          <Show when={isFilm(p())} fallback={<img src={fileUrl(files(), path)} alt={`${word}: ${nameOf(props.shown)}`} loading="lazy" />}>
-            <Thumb shown={{ ...props.shown, picture: { ...p(), after: path } }} files={files()} at={at} />
+  const side = (which: "before" | "after", path: () => string, word: () => string) => {
+    const style = createMemo(() => largeStyle(p().comparison?.[`size_${which}`], p().comparison?.moments[0]?.box));
+    return (
+      <span class="wk-first-side" data-sized={style() ? "" : undefined}>
+        <span class="wk-first-word">{word()}</span>
+        <span class="wk-first-shot" style={style()}>
+          <Show when={files()} fallback={<span class="blank" />}>
+            {(files) => (
+              <Show when={isFilm(p())} fallback={<img src={fileUrl(files(), path())} alt={`${word()}: ${nameOf(props.shown)}`} loading="lazy" />}>
+                <Thumb shown={{ ...props.shown, picture: { ...p(), after: path() } }} files={files()} at={moment(which)} />
+              </Show>
+            )}
           </Show>
-        )}
-      </Show>
-    </span>
-  );
+        </span>
+      </span>
+    );
+  };
   return (
     <button type="button" class="wk-first" data-first data-glance={props.shown.key} title="Open the review on this picture" onClick={() => props.onOpen(props.shown.key)}>
       <span class="wk-first-sides" data-sides={p().before && p().after ? 2 : 1}>
-        <Show when={p().before}>{(path) => side(path(), p().after ? "Before" : "Gone", moment("before"))}</Show>
-        <Show when={p().after}>{(path) => side(path(), p().before ? "After" : "New", moment("after"))}</Show>
+        <Show when={p().before}>{(path) => side("before", path, () => (p().after ? "Before" : "Gone"))}</Show>
+        <Show when={p().after}>{(path) => side("after", path, () => (p().before ? "After" : "New"))}</Show>
       </span>
       <span class="wk-first-name">
         <b>{nameOf(props.shown)}</b> <span>{whereOf(props.shown)}</span>
@@ -74,10 +81,11 @@ export function First(props: { shown: Shown; run: Run; onOpen: (key: string) => 
 /** What the work is for, and where each part of it stands. */
 export function WhatFor(props: { asked: Asked; run: Run; state: Snapshot; onOpen: (key: string) => void }) {
   const pictures = createMemo(() => new Map(picturesOf(props.run).map((p) => [p.key, p])));
-  // A person's looks right shows here at once, as on the pictures.
+  // A person's looks right shows here at once, as on the pictures. One with nothing to look at
+  // gets none, so it holds nothing.
   const stands = (part: AskedPart): PartStanding => {
     if (part.standing !== "waits") return part.standing;
-    const shown = (part.pictures ?? []).flatMap((key) => pictures().get(key) ?? []);
+    const shown = (part.pictures ?? []).flatMap((key) => pictures().get(key) ?? []).filter(toLookAt);
     return shown.length && shown.every((p) => standingOf(props.state, props.run, p) === "looks_right") ? "shown" : "waits";
   };
   return (
@@ -134,13 +142,20 @@ export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefine
     const first = props.first?.key;
     return parts().alone.filter((p) => p.key !== first);
   });
-  const same = () => parts().all.length - parts().look.length;
+  // Those that did not change at all. A flaky one that did, or a film a moment late, is neither
+  // the same nor a person's to look at.
+  const same = () => parts().all.filter((p) => p.picture.change === "same").length;
+  const calm = () => {
+    const some = parts().all.length > same();
+    const said = `No picture ${some ? "needs a look" : "changed"}${props.run.state === "running" ? " so far" : ""}.`;
+    return same() ? `${said} ${same()} stayed the same.` : said;
+  };
   const waits = (p: Shown) => standingOf(props.state, props.run, p) === "none";
   return (
     <Show
       when={any() && parts().look.length}
       fallback={
-        <Show when={any() ? `No picture changed. ${same()} stayed the same.` : empty()}>
+        <Show when={any() ? calm() : empty()}>
           {(words) => (
             <div class="bp-hatched wk-quiet" data-pictures data-empty>
               <section class="wk-sheet wk-in">

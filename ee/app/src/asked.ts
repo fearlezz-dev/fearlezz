@@ -29,9 +29,9 @@ export const STANDS: Record<PartStanding, string> = {
 /** What was asked, when the host says. */
 export const askedOf = (state: Snapshot): Asked | undefined => (state as Snapshot & { asked?: Asked }).asked;
 
-/** The picture the work page opens with: the first changed one that a part of what was asked
- * names, else the first changed one. */
-export function firstPicture(changed: Shown[], asked: Asked | undefined): Shown | undefined {
+/** The picture the work page opens with: the first a part of what was asked names among all the
+ * `changed` ones, also one that shares its change with others, else the first of `offered`. */
+export function firstPicture(changed: Shown[], offered: Shown[], asked: Asked | undefined): Shown | undefined {
   const named = (asked?.parts ?? []).flatMap((part) => part.pictures ?? []);
-  return named.map((key) => changed.find((p) => p.key === key)).find((p) => p) ?? changed[0];
+  return named.map((key) => changed.find((p) => p.key === key)).find((p) => p) ?? offered[0];
 }

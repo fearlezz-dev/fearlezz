@@ -134,7 +134,7 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .rp-row { gap: 10px; grid-template-columns: minmax(0, 1fr) auto; }
   .rp-detail { display: none; }
   /* A title is what a person knows a work by, so it takes a second line before it is cut. */
-  .rp-work .rp-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; }
+  .rp-work .rp-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; overflow-wrap: anywhere; }
   .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }
   .rp-job { display: none; }
   .rp-jobless .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }

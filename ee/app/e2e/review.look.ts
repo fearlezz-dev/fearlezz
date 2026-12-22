@@ -970,7 +970,16 @@ test("a picture on the work page opens the review on it, in its change when many
 test("Review opens on the large picture while it waits", async ({ page }) => {
   await show(page, WORK_PATH, WORK.changes!.world);
   await page.locator("[data-open-review]").click();
-  await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", "ee-page-look/settings/desktop/light.png");
+  const stage = page.locator("[data-stage]");
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/settings/desktop/light.png");
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(stage).not.toHaveAttribute("data-key", "ee-page-look/settings/desktop/light.png");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  // It looks right now, so Review goes on to what still waits.
+  await page.locator("[data-open-review]").click();
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/profile/desktop/light.png");
 });
 
 test("a new run opens the review again on what waits, not on the picture it was opened from", async ({ page }) => {
@@ -998,7 +1007,10 @@ test("after the last picture the review goes back to the work, once its stamp wa
   await onScreen(page);
   await page.keyboard.press("y");
   await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  const from = Date.now();
   await expect(page.locator("[data-review]")).toHaveCount(0);
+  // Long enough to see the stamp: a second, less what the page took to say it showed.
+  expect(Date.now() - from).toBeGreaterThan(500);
   await expect(page).toHaveURL(url);
 });
 
@@ -1012,6 +1024,53 @@ test("after the last picture a person who does something more stays in the revie
   // Longer than the review waits before it closes.
   await page.waitForTimeout(1500);
   await expect(page.locator("textarea[data-words]")).toBeVisible();
+});
+
+test("after the last picture words not sent yet keep the review open", async ({ page }) => {
+  await show(page, REVIEW_PATH, ONE_CHANGE);
+  await onScreen(page);
+  await page.keyboard.press("n");
+  await page.locator("textarea[data-words]").fill("the banner is too loud");
+  await page.locator('[data-say="looks_right"]').click();
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  // Longer than the review waits before it closes.
+  await page.waitForTimeout(1500);
+  await expect(page.locator("textarea[data-words]")).toHaveValue("the banner is too loud");
+});
+
+for (const [what, act] of [
+  ["opens the proof", (page: Page) => page.keyboard.press("p")],
+  ["compares another way", (page: Page) => page.keyboard.press("2")],
+  ["presses the picture", (page: Page) => page.locator("[data-stage]").click()],
+  ["takes it back", (page: Page) => page.keyboard.press("u")],
+] as const)
+  test(`after the last picture a person who ${what} stays in the review`, async ({ page }) => {
+    await show(page, REVIEW_PATH, ONE_CHANGE);
+    await onScreen(page);
+    await page.keyboard.press("y");
+    await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+    await act(page);
+    await page.waitForTimeout(1500);
+    await expect(page.locator("[data-review]")).toBeVisible();
+  });
+
+test("after the last picture one that came to wait meanwhile keeps the review open", async ({ page }) => {
+  const live = structuredClone(ONE_CHANGE.live) as Snapshot;
+  const [run] = live.runs;
+  const checks = run!.checks;
+  const look = checks.find((c) => c.look)!;
+  const later = look.look!.items.pop()!;
+  const socket = await serve(page, { ...ONE_CHANGE, live: { ...live, kind: "snapshot" } });
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  const more = { ...look, look: { ...look.look!, items: [...look.look!.items, { ...later, comparison: { ...later.comparison!, change: "another" } }] } };
+  const verdicts = look.look!.items.map((p) => ({ check: look.id, picture: p.name, key: look.keys![p.name]!, by: "mara", at: live.runs[0]!.opened, run: run!.id, head: run!.head }));
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, verdicts, runs: [{ ...run!, checks: checks.map((c) => (c === look ? more : c)) }, ...live.runs.slice(1)] });
+  await page.waitForTimeout(1500);
+  await expect(page.locator("[data-review]")).toBeVisible();
 });
 
 test("after the last picture the review waits for the host: a late refusal is said in it, a late yes closes it", async ({ page }) => {

@@ -165,9 +165,9 @@ export function Now(props: {
             </Match>
           </Switch>
         </div>
-        <Show when={props.first && !(kind() === "look" && canSay(props.viewer))}>
-          <Sheet title="First picture">{props.first?.()}</Sheet>
-        </Show>
+      </Show>
+      <Show when={props.first && (stuck() || !(kind() === "look" && canSay(props.viewer)))}>
+        <Sheet title="First picture">{props.first?.()}</Sheet>
       </Show>
     </div>
   );

@@ -202,9 +202,6 @@ export function reviewDoor(): Door {
   };
 }
 
-/** How many changes many pictures show the review's first pass judges at once. */
-export const changesCount = (run: Run) => changesOf(run, picturesOf(run), new Set()).length;
-
 /** The review of a run's pictures over the work page, and the ways into it besides its button
  * (`data-open-review`, which the focus returns to): R, the palette, and a link ending `#review`. */
 export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker | undefined; door: Door }) {
@@ -236,7 +233,8 @@ export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker
 
 /** The review: the passes, the sidebar of the pass shown, the stage with its strip of runs and
  * the bar under it, and the rest of the proof on P. It opens on the picture it was opened
- * from, in its change when it is one of many that show it, else on the first that waits. */
+ * from, in its change when it is one of many that show it (its button gives the page's large
+ * one while that waits), else on the first to look at again, else the first that waits. */
 function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; door: Door }) {
   const close = () => props.door.show(false);
   const first = props.door.first();
@@ -522,7 +520,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   };
   // After the last picture the review goes back to the work, once its stamp was seen and the host
   // took every looks right: a refusal is said here, so it keeps the review open. So does anything
-  // a person does meanwhile.
+  // a person does meanwhile, words not sent yet, and a picture that came to wait.
   const asking = new Set<Promise<boolean>>();
   let turn = 0;
   const stay = () => {
@@ -532,10 +530,22 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     stay();
     const mine = turn;
     const taken = await Promise.all([...asking, new Promise<true>((done) => setTimeout(() => done(true), SEEN_MS))]);
-    if (mine === turn && taken.every(Boolean)) close();
+    if (mine === turn && taken.every(Boolean) && !unsent() && !upNext()) close();
   };
-  onCleanup(stay);
-  createEffect(on([currentKey, draft, gave], stay, { defer: true }));
+  onMount(() => {
+    // Seen before the control or key does its work, so the looks right that ends the review is
+    // not what keeps it open. Y again says nothing new.
+    const acts = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key === "y") return;
+      stay();
+    };
+    const ACTS = ["pointerdown", "click", "keydown", "input", "wheel"];
+    for (const kind of ACTS) document.addEventListener(kind, acts, { capture: true, passive: true });
+    onCleanup(() => {
+      stay();
+      for (const kind of ACTS) document.removeEventListener(kind, acts, { capture: true });
+    });
+  });
   const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right" && !!verdictOf(props.state, props.run, p);
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
@@ -634,6 +644,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   });
 
   let root!: HTMLDivElement;
+  const unsent = () => [...root.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
   onMount(() => {
     // A dialog over the work page: the page under it takes no focus nor clicks while it is
     // open, it has the focus, and closing it gives the focus back to the way in: what had the focus,
@@ -668,7 +679,6 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   onMount(() => {
     // Keys press what a person could press, so they do only what the page offers them.
     const press = (selector: string) => document.querySelector<HTMLButtonElement>(selector)?.click();
-    const unsent = () => [...root.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
     props.door.hold(unsent);
     onCleanup(() => props.door.hold(() => false));
     const keys = (e: KeyboardEvent) => {
@@ -1079,7 +1089,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   );
 }
 
-/** The keys along the foot in each pass. */
+/** The keys along the foot. */
 const FOOT: [string, string][] = [
   ["Y", "looks right"],
   ["J", "next"],

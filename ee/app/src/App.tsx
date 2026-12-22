@@ -104,6 +104,8 @@ export function App(props: { shared?: string | undefined }) {
     const run = shown();
     return run && work.state ? firstOf(run, work.state) : undefined;
   });
+  // Each event makes the pictures anew; the large one stays on the page and only takes what changed.
+  const hasFirst = createMemo(() => !!first());
   const opensOn = (run: Run) => {
     const large = first();
     return large && standingOf(said() ?? work.state!, run, large) === "none" ? large.key : undefined;
@@ -157,7 +159,11 @@ export function App(props: { shared?: string | undefined }) {
                             shared={props.shared}
                             now={now()}
                             onReview={() => door.show(true, opensOn(run))}
-                            first={first() && (() => <First shown={first()!} run={run} onOpen={(key) => door.show(true, key)} />)}
+                            first={
+                              hasFirst()
+                                ? () => <Show when={first()}>{(shown) => <First shown={shown()} run={run} onOpen={(key) => door.show(true, key)} />}</Show>
+                                : undefined
+                            }
                           />
                           <Show when={failedOf(run).length}>
                             <Failures checks={failedOf(run)} />

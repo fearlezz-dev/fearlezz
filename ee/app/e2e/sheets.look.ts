@@ -294,6 +294,69 @@ test("a film large on the work page shows the moment that changed", async ({ pag
   await expect.poll(at).toEqual([1.5, 1.5]);
 });
 
+test("the large picture keeps its focus and its place when a live event redraws the run", async ({ page }) => {
+  const world = WORK.changes!.world;
+  const live = world.live as Snapshot;
+  const socket = await serve(page, world);
+  await page.goto(WORK_PATH);
+  await settled(page, true);
+  const large = page.locator("[data-first]");
+  await large.focus();
+  const [run] = live.runs;
+  const work = { ...live.work, pull: { ...live.work.pull!, title: "feat: a title said later" } };
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, work, runs: [{ ...run!, checks: run!.checks.map((c) => (c.look ? { ...c, look: { ...c.look, items: [...c.look.items, { ...c.look.items[0]!, name: "late/desktop/light.png" }] } } : c)) }, ...live.runs.slice(1)] });
+  await expect(page.getByText("feat: a title said later").first()).toBeVisible();
+  await expect(page.locator("[data-shared-change]").first()).toContainText("4 pictures");
+  await expect(large).toBeFocused();
+});
+
+test("a stuck work still shows its first changed picture", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  (world.live as Snapshot).review = (WORK.stuck!.world.live as Snapshot).review!;
+  await show(page, WORK_PATH, world);
+  await expect(page.locator("[data-stuck-sheet]")).toBeVisible();
+  await expect(page.locator("[data-first]")).toHaveAttribute("data-glance", "ee-page-look/settings/desktop/light.png");
+});
+
+test("what was asked stands under the large picture, which is the first one a part names, also in a shared change", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  const key = "ee-page-look/profile/mobile/light.png";
+  const asked = {
+    purpose: "A profile saves on its own",
+    parts: [
+      { text: "The form saves", standing: "shown" },
+      { text: "It says so", standing: "waits", pictures: [key, "ee-page-look/security/desktop/light.png"] },
+    ],
+  };
+  Object.assign(world.live as Snapshot, { asked });
+  await show(page, WORK_PATH, world);
+  await expect(page.locator("[data-first]")).toHaveAttribute("data-glance", key);
+  const parts = page.locator("[data-asked] [data-part]");
+  await expect(parts).toHaveText([/shown$/, /waits for your look$/]);
+  // One looks right on its change shows the part, though its other picture stayed the same.
+  await parts.nth(1).getByRole("button").click();
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await page.keyboard.press("Escape");
+  await expect(parts).toHaveText([/shown$/, /shown$/]);
+});
+
+test("a very tall picture is cut large to where it changed, and keeps its room while it loads", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  const tall = (world.live as Snapshot).runs.flatMap((r) => r.checks).flatMap((c) => c.look?.items ?? []).find((p) => p.name === "settings/desktop/light.png")!;
+  tall.name = "a_very_long_name_without_any_space_in_it_that_a_golden_test_might_well_have_on_a_phone.png";
+  tall.comparison = { ...tall.comparison!, size_before: [1280, 6000], size_after: [1280, 6000] };
+  await serve(page, world);
+  await page.goto(WORK_PATH);
+  const shot = page.locator(".wk-first-shot").first();
+  const box = (await shot.boundingBox())!;
+  expect(box.width / box.height).toBeCloseTo(1.2, 1);
+  await settled(page, true);
+  expect(await shot.boundingBox()).toMatchObject({ width: box.width, height: box.height });
+  const [inside, outside] = await page.locator("[data-first]").evaluate((e) => [e.scrollWidth, e.clientWidth]);
+  expect(inside).toBeLessThanOrEqual(outside!);
+});
+
 test("the work page says so when no picture changed", async ({ page }) => {
   const world = structuredClone(WORK.changes!.world);
   for (const check of (world.live as Snapshot).runs.flatMap((r) => r.checks)) if (check.look) check.look.items = check.look.items.filter((p) => p.change === "same");
@@ -301,6 +364,15 @@ test("the work page says so when no picture changed", async ({ page }) => {
   await page.goto(WORK_PATH);
   await expect(page.locator("[data-pictures]")).toHaveText("No picture changed. 2 stayed the same.");
   await expect(page.locator("[data-first]")).toHaveCount(0);
+  // A flaky picture that changed is not the same, and a run that goes on may still change one.
+  const live = world.live as Snapshot;
+  const flaky = structuredClone(live);
+  flaky.runs.flatMap((r) => r.checks).find((c) => c.look)!.look!.items.push({ ...(WORK.changes!.world.live as Snapshot).runs[0]!.checks.find((c) => c.look)!.look!.items[0]!, flaky: true });
+  flaky.runs[0]!.state = "running";
+  await page.unrouteAll();
+  await serve(page, { ...world, live: { ...flaky, kind: "snapshot" } });
+  await page.goto(WORK_PATH);
+  await expect(page.locator("[data-pictures]")).toHaveText("No picture needs a look so far. 2 stayed the same.");
 });
 
 test("the ways to compare sit in the band as plain words", async ({ page }) => {
