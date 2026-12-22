@@ -344,7 +344,11 @@ impl Place {
                 landed: Landed::Read { reader, .. },
                 ..
             } => Some(reader),
-            _ => None,
+            Goes::Command {
+                landed: Landed::Command(_),
+                ..
+            }
+            | Goes::Tap(_) => None,
         }
     }
 

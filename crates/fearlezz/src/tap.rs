@@ -247,14 +247,15 @@ fn ssh(dir: &Path, key: &str, api: &str, token: &str) -> Result<String> {
         crate::host::Body::None,
         Some(crate::host::Limit::within(10)),
     )?;
-    let hosts: String = meta
+    let hosts = meta
         .get("ssh_keys")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|k| format!("github.com {k}\n"))
-        .collect();
+        .fold(String::new(), |hosts, key| {
+            hosts + "github.com " + key + "\n"
+        });
     if code != 200 || hosts.is_empty() {
         bail!("GET {url} answered {code} without GitHub's ssh host keys");
     }
