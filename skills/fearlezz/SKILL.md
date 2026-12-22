@@ -356,6 +356,13 @@ version = "Cargo.toml"         # the file the version comes from
 files = ["dist/*.tar.gz"]      # built before the release; landed when each is there with the same digest
 # tag = "v{version}"           the default
 
+[release.homebrew]             # a Homebrew tap: publish, landed and keeps = "newest" are built in
+version = "Cargo.toml"
+tap = "acme/homebrew-tap"      # landed when it holds exactly this formula, as Formula/widget.rb
+formula = "packaging/widget.rb"   # kept here; each release fills in {{version}}, {{tag}} and {{sha256 <file>}}
+files = ["dist/*.tar.gz"]      # the files whose digests the formula names
+after = ["github"]             # pushed with the secret HOMEBREW_TAP_DEPLOY_KEY, a deploy key of the tap that may write
+
 [release.shop]                 # a place of your own
 dry = "shop check"
 publish = "shop push"          # sees FEARLEZZ_VERSION, FEARLEZZ_TAG, env and secrets; the files are its arguments ("$@")
