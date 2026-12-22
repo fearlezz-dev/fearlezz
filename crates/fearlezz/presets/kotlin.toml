@@ -11,7 +11,9 @@ findings = { read = "sarif", lints = ["ktlint"] }
 [check.detekt]
 run = "detekt --config config/detekt/detekt.yml --report sarif:$FEARLEZZ_OUT/findings.sarif"
 stage = "working"
-findings = { read = "sarif", lints = ["detekt"] }
+# detekt ends with 2 when it found problems, and with 1 when it broke. Run through Gradle
+# (`./gradlew detekt`), which ends with 1 for both, the check needs `exits = [1]`.
+findings = { read = "sarif", lints = ["detekt"], exits = [2] }
 
 # --rerun runs the tests even when Gradle thinks they are up to date, so this run writes the
 # reports it is judged on. To flag each changed line no test ran, apply the Kover plugin and

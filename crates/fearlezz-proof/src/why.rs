@@ -23,8 +23,11 @@ pub enum Why {
     Generated(Generated),
     /// It ran no tests; what its readers said about it.
     NoTests(Vec<String>),
-    /// Its command passed, but what the check reads (a coverage report) is missing or wrong.
+    /// What the check reads (a coverage report, its tool's findings) is missing or wrong.
     Unread(String),
+    /// Its tool reported findings, then ended in a way that does not mean it found problems, so
+    /// it may not have looked at everything: its exit code, none when a signal stopped it.
+    Crashed(Option<i32>),
     /// Its command failed with this exit code, or a signal.
     Exit(Option<i32>),
 }
@@ -68,6 +71,9 @@ pub enum Generated {
 /// The shell's exit code for a command it could not find or start.
 pub const NOT_FOUND: i32 = 127;
 
+/// The exit codes a shell gives for a command a signal ended: 128 and the signal's number.
+const SIGNALED: std::ops::RangeInclusive<i32> = 129..=159;
+
 /// How to make a missing tool reachable, which only the CLI knows: where it looks for tools.
 pub type Install = fn(&str) -> String;
 
@@ -93,6 +99,7 @@ impl Why {
             | Why::Preview(_)
             | Why::MissingTool(_)
             | Why::Generated(_)
+            | Why::Crashed(_)
             | Why::Unread(_) => format!(": {}", self.why()),
         }
     }
@@ -107,6 +114,7 @@ impl Why {
             | Why::Preview(_)
             | Why::MissingTool(_)
             | Why::NoTests(_)
+            | Why::Crashed(_)
             | Why::Unread(_) => Some(self.fix(check, install)),
         }
     }
@@ -132,10 +140,12 @@ impl Why {
                 format!("it ran no tests, so it proves nothing{detail}")
             }
             Why::Unread(why) => why.clone(),
-            Why::Exit(code) => format!(
-                "its command ended with {}",
-                code.map_or_else(|| "a signal".to_string(), |c| format!("exit code {c}"))
+            Why::Crashed(code) => format!(
+                "its tool ended with {}, which does not mean it found problems, so it may not \
+                 have looked at everything",
+                ending(*code)
             ),
+            Why::Exit(code) => format!("its command ended with {}", ending(*code)),
         }
     }
 
@@ -150,11 +160,27 @@ impl Why {
                 "make it run its tests, or give it the tests reader its runner needs".into()
             }
             Why::Unread(_) => "make its command leave what the check reads".into(),
+            Why::Crashed(code) => {
+                let crash = "fix what stopped it, at the end of its log";
+                match code {
+                    Some(code) if !SIGNALED.contains(code) => format!(
+                        "{crash}; when the tool ends so for problems it found, the check's \
+                         findings can say it (exits = [{code}], with every other code it ends with \
+                         for problems), which weakens the proof, so ask the developer"
+                    ),
+                    _ => crash.into(),
+                }
+            }
             Why::Exit(_) => {
                 "fix what it reports; the check page shows the end of its output".into()
             }
         }
     }
+}
+
+/// How a command ended: its exit code, or a signal.
+fn ending(code: Option<i32>) -> String {
+    code.map_or_else(|| "a signal".to_string(), |c| format!("exit code {c}"))
 }
 
 impl NoPreview {

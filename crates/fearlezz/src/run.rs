@@ -60,7 +60,7 @@ pub(crate) fn execute(
         files: std::cell::OnceCell::new(),
     };
     let (ended, mut builtin_found) = start(check, at, &dir, &listed, out)?;
-    let (exit_ok, exit_code) = ended.exit();
+    let (exit_ok, exit_code, reported) = ended.exit();
     let never = ended.never(&log);
     let duration_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
     let run = crate::read::Run {
@@ -72,26 +72,15 @@ pub(crate) fn execute(
 
     let (mut proofs, mut errors) = read_proofs(&dir.join("proof.jsonl"));
     proofs.extend(check.pictures.proofs(&dir));
-    let mut passed = exit_ok;
+    let mut passed = true;
     if let Some(name) = crate::look::shared_name(&proofs) {
         errors.push(format!(
             "two pictures are both named {name}: give each its own file name"
         ));
         passed = false;
     }
-    let mut generated_failed = None;
-    if let (true, Some(snapshot)) = (exit_ok, &generated) {
-        let diff;
-        let files = listed.get().map_err(anyhow::Error::msg)?;
-        (generated_failed, diff) = snapshot.compare(files, at.root, check)?;
-        if generated_failed.is_some() {
-            passed = false;
-        }
-        if !diff.is_empty() {
-            fs::write(dir.join(crate::generated::DIFF), diff)?;
-        }
-    }
     let (mut findings, mut findings_elsewhere) = (Vec::new(), 0);
+    let mut end = if exit_ok { End::Well } else { End::Failed };
     if let Some(spec) = &check.findings {
         // A built in check gives its findings in process, named from the root, deleted files
         // too; a tool's are read from what it wrote.
@@ -99,12 +88,27 @@ pub(crate) fn execute(
             Some(found) => (found, Vec::new()),
             None => spec.read.read(&run, &spec.in_tests),
         };
-        errors.extend(unread);
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
-        let verdict = crate::findings::judge(found, spec.on, at.changed, passed);
-        passed = verdict.passed;
+        if !exit_ok && !found.is_empty() {
+            end = explained(spec, exit_code, reported, &unread, &run)?;
+        }
+        errors.extend(unread);
+        let verdict = crate::findings::judge(found, spec.on, at.changed);
+        passed &= verdict.passed;
         findings = verdict.counted;
         findings_elsewhere = verdict.elsewhere;
+    }
+    let ended_well = matches!(end, End::Well);
+    passed &= ended_well;
+    let mut generated_failed = None;
+    if let (true, Some(snapshot)) = (ended_well, &generated) {
+        let diff;
+        let files = listed.get().map_err(anyhow::Error::msg)?;
+        (generated_failed, diff) = snapshot.compare(files, at.root, check)?;
+        passed &= generated_failed.is_none();
+        if !diff.is_empty() {
+            fs::write(dir.join(crate::generated::DIFF), diff)?;
+        }
     }
     // Only this run knows its pictures' names, so it finds those that do not fit its pattern.
     if let Some(names) = &check.pictures.names {
@@ -132,7 +136,17 @@ pub(crate) fn execute(
         passed = false;
     }
     let why = (!passed).then(|| {
-        never.unwrap_or_else(|| shown(&findings, generated_failed, tests, exit_code, errors))
+        never.unwrap_or_else(|| {
+            // An exit its findings explain is not what failed it, but for a test that failed too.
+            let exit = if ended_well { Some(0) } else { exit_code };
+            let why = shown(&findings, generated_failed, tests, exit, errors);
+            let test_failed = cases.iter().any(|c| c.failed);
+            match end {
+                _ if !matches!(why, Why::Exit(_)) => why,
+                End::Badly(badly) if !test_failed => badly,
+                End::Badly(_) | End::Well | End::Failed => Why::Exit(exit_code),
+            }
+        })
     });
     let result = RunResult {
         id,
@@ -165,6 +179,50 @@ pub(crate) fn execute(
     Ok(result)
 }
 
+/// How a check's command ended.
+enum End {
+    /// It passed, or failed as its tool does when it reports problems.
+    Well,
+    Failed,
+    /// It failed though its tool reported findings, and this is why they do not explain it.
+    Badly(Why),
+}
+
+/// Whether the findings a tool reported explain that it failed with `exit`: they do when it
+/// ends so for problems it found, its report is whole, and the last step `reported` them. Else
+/// it, or another tool, may not have looked at everything, and the findings must not hide that.
+fn explained(
+    spec: &crate::config::FindingsSpec,
+    exit: Option<i32>,
+    reported: bool,
+    unread: &[String],
+    run: &crate::read::Run<'_>,
+) -> Result<End> {
+    if !reported {
+        append(
+            &run.out.join(crate::read::LOG),
+            &[
+                "fearlezz: its findings do not explain this failure, since the last step did \
+               not report them; give the tool that reports findings a check of its own"
+                    .to_string(),
+            ],
+        )?;
+        return Ok(End::Failed);
+    }
+    if let Some(broken) = unread.first() {
+        return Ok(End::Badly(Why::Unread(broken.clone())));
+    }
+    Ok(if exit == Some(NOT_FOUND) {
+        End::Failed
+    } else if !spec.explains(exit) {
+        End::Badly(Why::Crashed(exit))
+    } else if spec.read.bears_out(run) {
+        End::Well
+    } else {
+        End::Failed
+    })
+}
+
 /// Runs the check to its end: a built in check in process (with its findings), the command,
 /// or nothing when the preview it needs could not deploy.
 fn start(
@@ -176,7 +234,7 @@ fn start(
 ) -> Result<(Ended, Option<Vec<crate::findings::Finding>>)> {
     if let Some(builtin) = &check.builtin {
         let found = run_builtin(builtin, at, listed, out)?;
-        let ended = Ended::Ran(Exit::Ended {
+        let ended = Ended::ran(Exit::Ended {
             passed: true,
             code: Some(0),
         });
@@ -196,7 +254,7 @@ fn start(
                 vars.insert("KUBEBUILDER_ASSETS".into(), assets);
                 run_command(check, &Where { vars: &vars, ..*at }, dir, out)?
             }
-            Err(code) => Ended::Ran(Exit::Ended {
+            Err(code) => Ended::ran(Exit::Ended {
                 passed: false,
                 code,
             }),
@@ -272,17 +330,30 @@ fn count_tests(
 /// How a check's command ended.
 enum Ended {
     /// It ran, and ended so; without an exit code when its screen failed.
-    Ran(Exit),
+    Ran {
+        exit: Exit,
+        /// Whether the last step gave that exit, and wrote the findings if a file holds them.
+        reported: bool,
+    },
     /// It never ran, for this reason.
     Never(Why),
 }
 
 impl Ended {
-    /// Whether it passed, and its exit code.
-    fn exit(&self) -> (bool, Option<i32>) {
+    /// It ran, no step of it one that reports findings.
+    fn ran(exit: Exit) -> Ended {
+        Ended::Ran {
+            exit,
+            reported: false,
+        }
+    }
+
+    /// Whether it passed, its exit code, and whether the step that gave it reported
+    /// the findings.
+    fn exit(&self) -> (bool, Option<i32>, bool) {
         match self {
-            Ended::Ran(exit) => (exit.success(), exit.code()),
-            Ended::Never(_) => (false, None),
+            Ended::Ran { exit, reported } => (exit.success(), exit.code(), *reported),
+            Ended::Never(_) => (false, None, false),
         }
     }
 
@@ -290,10 +361,10 @@ impl Ended {
     fn never(self, log: &Path) -> Option<Why> {
         match self {
             Ended::Never(why) => Some(why),
-            Ended::Ran(exit) if exit.code() == Some(NOT_FOUND) => {
+            Ended::Ran { exit, .. } if exit.code() == Some(NOT_FOUND) => {
                 missing_command(log).map(Why::MissingTool)
             }
-            Ended::Ran(_) => None,
+            Ended::Ran { .. } => None,
         }
     }
 }
@@ -330,7 +401,7 @@ fn run_command(check: &Check, at: &Where<'_>, dir: &Path, mut out: File) -> Resu
         Target::Linux { size } => {
             let display = match crate::record::display::Display::start(*size) {
                 Ok(d) => d,
-                Err(e) => return failed(&mut out, "a Linux display", &e).map(Ended::Ran),
+                Err(e) => return failed(&mut out, "a Linux display", &e).map(Ended::ran),
             };
             // GTK and others take Wayland when they find it; this display is X.
             let call = call
@@ -350,7 +421,7 @@ fn run_command(check: &Check, at: &Where<'_>, dir: &Path, mut out: File) -> Resu
                 &mut out,
             ) {
                 Ok(s) => s,
-                Err(e) => return failed(&mut out, "the iOS simulator", &e).map(Ended::Ran),
+                Err(e) => return failed(&mut out, "the iOS simulator", &e).map(Ended::ran),
             };
             let call = call.var("FEARLEZZ_DEVICE", simulator.udid());
             Steps::new(check, at, dir, &out, Some(simulator))?.run(&call, &secrets)
@@ -378,6 +449,8 @@ struct Steps<'a, S> {
     stdout: File,
     log: File,
     screen: Option<S>,
+    /// Whether the last step ran and wrote the findings, if a file holds them.
+    reported: bool,
 }
 
 impl<'a, S: crate::record::Screen> Steps<'a, S> {
@@ -401,7 +474,12 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
             stdout,
             log: log.try_clone()?,
             screen,
+            reported: false,
         })
+    }
+
+    fn report(&self) -> Option<(SystemTime, u64)> {
+        self.check.findings.as_ref()?.read.report(self.dir)
     }
 
     /// Runs the check's steps with `call` and `secrets`, within its budget, started when the
@@ -422,24 +500,32 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
                 check.id
             )?;
         }
-        Ok(Ended::Ran(ran.exit))
+        Ok(Ended::Ran {
+            exit: ran.exit,
+            reported: self.reported,
+        })
     }
 }
 
 impl<S: crate::record::Screen> crate::process::Start for Steps<'_, S> {
     fn start(&mut self, mut cmd: Command, last: bool, until: Option<Instant>) -> Result<Exit> {
+        let before = self.report();
         let stdout = if last { &self.stdout } else { &self.log };
         cmd.stdout(stdout.try_clone()?)
             .stderr(self.log.try_clone()?)
             .env("FEARLEZZ_PORT", free_port()?.to_string());
-        match &self.check.pictures.record {
+        let exit = match &self.check.pictures.record {
             Some(record) if last => match self.screen.take() {
                 Some(screen) => self.recording(cmd, record, screen, until),
                 None => self.recording(cmd, record, crate::record::System::default(), until),
             },
             _ => crate::process::wait(&mut cmd, until)
                 .with_context(|| format!("starting check {}", self.check.id)),
-        }
+        }?;
+        // Read here, since masking the secrets in it after the steps changes the file too.
+        let report = self.report();
+        self.reported = last && (report.is_none() || report != before);
+        Ok(exit)
     }
 }
 

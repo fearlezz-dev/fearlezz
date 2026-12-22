@@ -1303,22 +1303,31 @@ const FORMULA: &str = r##"class Widget < Formula
 end
 "##;
 
-/// Homebrew's place for widget 1.2.0, and GitHub's tap `acme/homebrew-tap` in a folder.
+/// A project that releases to a Homebrew tap, and GitHub with that tap in a folder.
 struct TapWorld {
     repo: Repo,
     _origin: tempfile::TempDir,
     dir: tempfile::TempDir,
     api: FakeRegistry,
+    /// The tap's repository, `owner/name`.
+    name: String,
 }
 
 impl TapWorld {
+    /// Homebrew's place for widget 1.2.0, in the tap `acme/homebrew-tap`.
     fn new(formula: &str, tags: &[&str]) -> TapWorld {
         let config = "[release.homebrew]\nversion = \"Cargo.toml\"\ntap = \"acme/homebrew-tap\"\nformula = \"packaging/widget.rb\"\nfiles = [\"dist/*.tar.gz\"]\nwait = 0\n";
+        let world = TapWorld::of(config, "acme/homebrew-tap", tags);
+        world.repo.write("packaging/widget.rb", formula);
+        world.repo.write("dist/widget.tar.gz", "the binary");
+        world
+    }
+
+    /// A project with `config`, and GitHub's tap `name` in a folder.
+    fn of(config: &str, name: &str, tags: &[&str]) -> TapWorld {
         let (repo, origin) = tagged(config, tags);
-        repo.write("packaging/widget.rb", formula);
-        repo.write("dist/widget.tar.gz", "the binary");
         let dir = tempfile::tempdir().unwrap();
-        let tap = dir.path().join("taps/acme/homebrew-tap.git");
+        let tap = dir.path().join(format!("taps/{name}.git"));
         std::fs::create_dir_all(&tap).unwrap();
         repo.git(&["init", "-q", "--bare", "-b", "main", tap.to_str().unwrap()]);
         // A tap has a README before its first formula.
@@ -1370,6 +1379,7 @@ cd "$TAPS" && exec sh -c "$1"
             _origin: origin,
             dir,
             api,
+            name: name.to_string(),
         }
     }
 
@@ -1397,7 +1407,7 @@ cd "$TAPS" && exec sh -c "$1"
     }
 
     fn tap(&self, args: &[&str]) -> String {
-        let tap = self.dir.path().join("taps/acme/homebrew-tap.git");
+        let tap = self.dir.path().join(format!("taps/{}.git", self.name));
         self.repo
             .git(&[&["-C", tap.to_str().unwrap()], args].concat())
     }
@@ -1588,4 +1598,112 @@ fn a_tap_is_not_reached_without_the_host_keys_github_says() {
         out.stdout
     );
     assert_eq!(world.commits(), 1);
+}
+
+/// Fearlezz's own release, with the places and the formula this repository holds: once its
+/// files are on GitHub, the major version tag and the tap follow, and a plan sees it all there.
+#[test]
+fn fearlezz_releases_itself_to_every_place() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let own: toml::Table = toml::from_str(&read("fearlezz.toml")).unwrap();
+    let mut config = toml::Table::new();
+    config.insert("use".into(), vec!["github"].into());
+    config.insert("release".into(), own["release"].clone());
+    let world = TapWorld::of(
+        &toml::to_string(&config).unwrap(),
+        "fearlezz-dev/homebrew-tap",
+        &["v1.1.0", "v1.2.0"],
+    );
+    let repo = &world.repo;
+    repo.write(
+        "crates/fearlezz/Cargo.toml",
+        &CARGO.replace("widget", "fearlezz"),
+    );
+    repo.write("packaging/fearlezz.rb", &read("packaging/fearlezz.rb"));
+    let targets = [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "aarch64-unknown-linux-musl",
+        "x86_64-unknown-linux-musl",
+    ];
+    let mut assets = Vec::new();
+    for target in targets {
+        for end in ["tar.gz", "tar.gz.sha256"] {
+            let (name, bytes) = (
+                format!("fearlezz-{target}.{end}"),
+                format!("{target} {end}"),
+            );
+            repo.write(&format!("dist/{name}"), &bytes);
+            assets.push((name, sha256(bytes.as_bytes())));
+        }
+    }
+    let there: Vec<(&str, &str)> = assets.iter().map(|(n, d)| (&**n, &**d)).collect();
+    world.api.put(
+        "repos/fearlezz-dev/fearlezz/releases/tags/v1.2.0",
+        &github_release(&there),
+    );
+    // The newest release has a commit of its own, so the major version tag has to move.
+    repo.git(&["push", "-q", "origin", "HEAD:refs/tags/v1"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "release 1.2.0"]);
+    repo.git(&["tag", "v1.2.0"]);
+    repo.git(&["push", "-q", "-f", "origin", "refs/tags/v1.2.0"]);
+    let at = |tag: &str| {
+        let line = repo.git(&["ls-remote", "origin", &format!("refs/tags/{tag}")]);
+        line.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let env = [("GITHUB_REPOSITORY", "fearlezz-dev/fearlezz")];
+
+    let old = at("v1");
+    let plan = world.release_env(&["--plan"], &env);
+    assert!(!plan.ok, "{}", plan.stdout);
+    assert!(
+        plan.stdout
+            .contains("not released yet: homebrew, major-tag;"),
+        "{}\n{}",
+        plan.stdout,
+        plan.stderr
+    );
+    assert_eq!((at("v1"), world.commits()), (old, 1));
+
+    let out = world.release_env(&[], &env);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(at("v1"), at("v1.2.0"));
+    let formula = world.tap(&["show", "main:Formula/fearlezz.rb"]);
+    assert!(!formula.contains("{{"), "{formula}");
+    for (name, digest) in there.iter().filter(|(n, _)| n.ends_with(".tar.gz")) {
+        let url = format!("/releases/download/v1.2.0/{name}\"\n      sha256 \"{digest}\"");
+        assert!(formula.contains(&url), "{url} is not in {formula}");
+    }
+    let plan = world.release_env(&["--plan"], &env);
+    assert!(plan.ok, "{}\n{}", plan.stdout, plan.stderr);
+}
+
+/// An origin that does not answer says nothing of where the major version tag is.
+#[test]
+fn the_major_version_tag_is_not_there_when_origin_does_not_answer() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let own: toml::Table =
+        toml::from_str(&std::fs::read_to_string(root.join("fearlezz.toml")).unwrap()).unwrap();
+    let (repo, origin) = tagged("", &["v1.2.0", "v1"]);
+    let landed = || {
+        std::process::Command::new("sh")
+            .args([
+                "-c",
+                own["release"]["major-tag"]["landed"].as_str().unwrap(),
+            ])
+            .current_dir(repo.path("."))
+            .env("FEARLEZZ_TAG", "v1.2.0")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(landed());
+    drop(origin);
+    assert!(!landed());
 }

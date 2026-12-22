@@ -17,7 +17,7 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 
 ## The loop
 
-1. Work on a branch; its journal starts by itself.
+1. Work on a branch; its journal starts by itself. Before you build, say what was asked with `fearlezz say asked` and show that list to the developer (What was asked, below); no answer is needed to go on.
 2. When the change fixes a bug or adds behavior, add a test that shows it, so a check proves it.
 3. Change code. `fearlezz --plan` shows the checks per stage and where each stands; any change needs every check not on a schedule.
 4. `fearlezz run` runs the checks due in the current stage. A check whose inputs did not change reuses its earlier result, so run it often.
@@ -30,7 +30,7 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 - Only `fearlezz run` on your journal is proof. Raw commands (`cargo test`, `bun test`, a project's `check` script) are quick feedback; running them proves nothing.
 - `fearlezz run --ci` proves a commit for CI. They say nothing about the work and keep no journal. On the base branch itself it runs every check not on a schedule (`--scheduled` runs only those). On GitHub Actions it writes the job summary: proven or not, each blocker with why and what to do, each weakening as a diff of the config, every check, and the changed pictures for a person to review on the pull request, with a link to the proof page when the repository sends the proof to the proof host. It writes nothing to the pull request; a person reviews it there as usual. Only CI writes these; the developer reads them, not your output.
 - A check whose `on` names only platforms with another `os` than this machine's is `left to CI`: its leg in CI proves it, and it never holds the work here. Dropping a platform from a check's `on` weakens the proof.
-- The base branch's `fearlezz.toml` is the floor. At the final stage and in CI, a change that names another `base` (it is still compared with the branch the base branch names), turns a check off, changes its command or env list, moves it to a later stage, stops counting its tests or findings or reads them another way, lowers or unsets the one `level` its findings get, takes or records fewer pictures or texts or calls more of them flaky, calls more tests flaky, checks fewer generated files, lowers or unsets a lint, turns off, lowers, narrows or changes a rule, changes the `[settings]` of a tool that judges code or anything in `[env]` but its inputs, or widens `no_proof`, `flaky` or `flaky_tests` (a new glob, a `!` glob dropped, or a new order that lets a glob win over a `!` glob) fails with `weakens ...`, on a pull request too; only a person with admin rights can merge past it, after reading why. With the proof host, it fails the CI job just the same until an admin accepts exactly that weakening of the head on the proof page, which runs the job again, and then it passes. Proof is about behaviour (checks pass, red before green, test counts, pictures), so no file is ever judged unproven. Never weaken proof to get green; when it must change, ask the developer.
+- The base branch's `fearlezz.toml` is the floor. At the final stage and in CI, a change that names another `base` (it is still compared with the branch the base branch names), turns a check off, changes its command or env list, moves it to a later stage, stops counting its tests or findings or reads them another way, takes more exit codes of its tool for problems it found, lowers or unsets the one `level` its findings get, takes or records fewer pictures or texts or calls more of them flaky, calls more tests flaky, checks fewer generated files, lowers or unsets a lint, turns off, lowers, narrows or changes a rule, changes the `[settings]` of a tool that judges code or anything in `[env]` but its inputs, or widens `no_proof`, `flaky` or `flaky_tests` (a new glob, a `!` glob dropped, or a new order that lets a glob win over a `!` glob) fails with `weakens ...`, on a pull request too; only a person with admin rights can merge past it, after reading why. With the proof host, it fails the CI job just the same until an admin accepts exactly that weakening of the head on the proof page, which runs the job again, and then it passes. Proof is about behaviour (checks pass, red before green, test counts, pictures), so no file is ever judged unproven. Never weaken proof to get green; when it must change, ask the developer.
 - Do not open a pull request before `fearlezz` says ready to merge. When you report proof, report that line from the journal.
 - Hooks hold you to this. A pull request needs ready, unless it is a draft (`--draft`); merging past the required checks (`gh pr merge --admin`) is for the developer; stopping with unproven work is blocked once, unless you asked the developer with `fearlezz say ask`. When a hook refuses, do what its message says; never work around it.
 
@@ -44,6 +44,16 @@ A change is compared with the commit where it left its base branch, as the newes
 - `unstable` means the same inputs gave both outcomes: the check is flaky or reads something it does not declare. Fix that; do not rerun until green.
 - When only the developer can decide, `fearlezz say ask "<question>"` and stop. Their journal moves to the top of `fearlezz --all`.
 - Leave `fearlezz say note "<one line>"` at turning points so whoever catches up later knows why.
+
+## What was asked
+
+A person who opens the work first reads what was asked and, for each part, whether anything shows it. You write that list; Fearlezz decides where each part stands. It is no proof and never holds the work.
+
+- `fearlezz say asked "<what it is for>" "<part>" "<part>"` before you build: what the work is for in one line, then at most five parts, each one thing that should change, in words the developer would use. Leave out what stays as it was; the other checks guard that. Then show the list in your own reply.
+- `fearlezz say part 2 --by "<check>: <test or picture>"` once you know what shows a part: a test by its name (with its class when another test has the same name), or a picture or text by the name `fearlezz run` prints, where `*` stands for any text (`"ee-page-look: */shared/*"`). `--by` again for each more; a later call replaces the links. Link only what would fail or look different without that part.
+- `fearlezz say part 2 --text "<new words>"` when the developer changes what they ask, `--drop "<why>"` when it leaves this work, `fearlezz say part "<words>"` for one more. Old words and dropped parts stay visible; tell the developer what changed.
+- `fearlezz --asked` shows where each part stands and prints the block to put in the pull request's description, as it is, when you open it and when the list changes.
+- **shown**: a linked test fails without the change and passes with it, or a person said the changed picture looks right. **waits for your look**: a linked picture changed and nobody judged it. **weak**: what is linked passes but does not tell the change apart (it passes without it too, did not run or build there, or the check does not name its tests); write a test that fails without the change. **nothing shows this**: no link, one that finds nothing, or its check failed or has not run on this code. Tests run without the change only at the final stage, so until then a tested part reads weak. When nothing can show a part, leave it so and say why to the developer; never link something that does not show it.
 
 ## Stills and films
 
@@ -113,6 +123,7 @@ On a developer's machine that sets `FEARLEZZ_QUEUE=<slots>` (the developer's cho
 ## Seeing the work
 
 - `fearlezz`: this journal in 12 lines or fewer.
+- `fearlezz --asked`: what was asked, where each part stands, and the block for the pull request.
 - `fearlezz --all`: every journal, most urgent first.
 - `fearlezz --since 2h`: what happened since a moment.
 - `fearlezz --check <check>`: the latest result, with its proof folder.
@@ -252,7 +263,10 @@ stage = "working"
 findings = "cargo"     # or "dart" (dart analyze --format=machine), "eslint" (eslint --format json), "terraform" (terraform or tofu validate -json), "yamllint" (yamllint -f parsable), "sarif" (stdout or $FEARLEZZ_OUT/findings.sarif), or "jsonl"
 # findings = { read = "sarif", on = "everywhere" }   to count old findings too
 # findings = { read = "sarif", level = "gate", fix = "..." }   for a tool whose results carry no level or fix
+# findings = { read = "sarif", exits = [2] }   for a tool that ends with 2 when it found problems, not 1
 ```
+
+A tool that fails with an exit code that does not mean it found problems has crashed, and the check fails, whatever it reported before: it may not have looked at everything. Each reader knows its tools' codes (1 for most, 1 to 3 for `dart`, 101 for `cargo` while its build failed); `exits` replaces them, so list every code the tool ends with for problems. Findings explain only the exit of the last step, when that step reported them, so give the tool that reports findings a check of its own: joined to another command with `&&`, its exit for an old finding keeps the other from running, and the check still passes. Never add an exit code to get past a crash: naming more exit codes weakens the proof.
 
 `jsonl` reads `$FEARLEZZ_OUT/findings.jsonl`, one object per line: `file`, `line`, `level` (gate, flag, hint), `message`, and optionally `end_line`, `rule`, `fix`, `why`, `anywhere`.
 
