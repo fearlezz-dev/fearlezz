@@ -359,6 +359,15 @@ function createClock(
   };
 }
 
+/** What a picture shows so far: still loading, on the screen, or not to be loaded. */
+export type Shows = "loading" | "shown" | "failed";
+
+/** Tells the stage how far one piece of its picture is, for as long as that piece is there. */
+const Piece = createContext<(piece: () => Shows) => void>(() => {});
+
+/** What an image or video that loaded (or could not) from `got` shows, when it should show `src`. */
+const showsOf = (got: { src: string; ok: boolean } | undefined, src: string): Shows => (!src || got?.src !== src ? "loading" : got.ok ? "shown" : "failed");
+
 /** A still that keeps showing the picture before it until its own is fetched and decoded, so a
  * step never blanks the stage or changes its height twice; one fetched ahead swaps in at once. */
 function Still(props: { src: string; side: Side; label: string }) {
@@ -370,12 +379,27 @@ function Still(props: { src: string; side: Side; label: string }) {
       if (props.src === src) setShown(src);
     });
   });
-  return <img src={shown()} alt={props.label} data-side={props.side} draggable={false} decoding="async" />;
+  const [got, setGot] = createSignal<{ src: string; ok: boolean }>();
+  useContext(Piece)(() => showsOf(got(), props.src));
+  return (
+    <img
+      src={shown()}
+      alt={props.label}
+      data-side={props.side}
+      draggable={false}
+      decoding="async"
+      onLoad={() => setGot({ src: shown(), ok: true })}
+      onError={() => setGot({ src: shown(), ok: false })}
+    />
+  );
 }
 
 /** One side of a picture: an image, or a video its clock moves, dimmed and named while it has
  * no footage on the timeline. */
 function Media(props: { src: string; side: Side; clock: Clock | undefined; label: string }) {
+  const [got, setGot] = createSignal<{ src: string; ok: boolean }>();
+  const piece = useContext(Piece);
+  if (props.clock) piece(() => showsOf(got(), props.src));
   return (
     <Show when={props.clock} fallback={<Still src={props.src} side={props.side} label={props.label} />}>
       {(clock) => (
@@ -389,6 +413,8 @@ function Media(props: { src: string; side: Side; clock: Clock | undefined; label
             muted
             playsinline
             preload="auto"
+            onLoadedData={() => setGot({ src: props.src, ok: true })}
+            onError={() => setGot({ src: props.src, ok: false })}
           />
           <Show when={clock().held(props.side)}>
             <span class="no-footage" data-no-footage={props.side}>
@@ -1011,6 +1037,7 @@ function TextDiff(props: { before: string; after: string }) {
     () => [props.before, props.after] as const,
     ([before, after]) => Promise.all([read(before), read(after)]),
   );
+  useContext(Piece)(() => (texts.loading || !(props.before || props.after) ? "loading" : texts.error ? "failed" : "shown"));
   return (
     <Show when={!texts.error} fallback={<p class="missing">The text could not be read.</p>}>
       <Show when={texts()} fallback={<p class="missing">Reading the text.</p>}>
@@ -1031,6 +1058,8 @@ export function Stage(props: {
   noting: Noting;
   /** Where a film's clock is, as it moves: the moment a note on the film marks. */
   onTime: (t: number | undefined) => void;
+  /** How far the picture is: `shown` once every piece of it was drawn on the screen. */
+  onShows: (shows: Shows) => void;
   /** How far the pictures are zoomed and where, shared by both sides and kept across pictures. */
   view: View;
   onView: (view: View) => void;
@@ -1069,6 +1098,27 @@ export function Stage(props: {
   const beforeWord = () => props.against?.word ?? "Before";
   const afterWord = () => (props.against ? "Now" : "After");
   const beforeUrl = () => (props.against ? props.against.url : url(picture().before));
+  const [pieces, setPieces] = createSignal<(() => Shows)[]>([]);
+  const piece = (p: () => Shows) => {
+    setPieces((was) => [...was, p]);
+    onCleanup(() => setPieces((was) => was.filter((q) => q !== p)));
+  };
+  // A film or image names its picture once its first frame is in; a frame later it is drawn. A
+  // text whose diff came with the proof has nothing to load.
+  const loaded = createMemo((): Shows => {
+    if (text() && picture().diff) return "shown";
+    if (!picture().before && !picture().after) return "failed";
+    const all = pieces().map((p) => p());
+    return !all.length || all.includes("loading") ? "loading" : all.includes("failed") ? "failed" : "shown";
+  });
+  createEffect(() => {
+    const now = loaded();
+    let frame = 0;
+    if (now === "shown") frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => props.onShows(now))));
+    else props.onShows(now);
+    onCleanup(() => cancelAnimationFrame(frame));
+  });
+  onCleanup(() => props.onShows("loading"));
   return (
     <article
       class="stage"
@@ -1082,6 +1132,7 @@ export function Stage(props: {
       data-against={props.against ? (props.against.look ? "look" : "run") : undefined}
       data-flipped={props.flipped ? "" : undefined}
     >
+      <Piece.Provider value={piece}>
       <Zoom.Provider value={{ view: () => props.view, onView: (v) => props.onView(v), panning: () => props.panning }}>
       {/* What it is compared with and what that came to share a line where both fit, the words
           beside the strip; where not, the words go below it. */}
@@ -1269,6 +1320,7 @@ export function Stage(props: {
       </div>
       <TitleBlock shown={props.shown} checks={props.checks} sheet={props.sheet} text={text()} view={props.view} onView={props.onView} />
       </Zoom.Provider>
+      </Piece.Provider>
     </article>
   );
 }

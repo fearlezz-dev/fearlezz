@@ -365,8 +365,12 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 .rv-spot-cut > img:only-child:not([style]) { position: static; width: 100%; height: 100%; object-fit: cover; }
 .rv-spot-name { max-width: 148px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 
-/* Motion fits the drawing: a new sheet slides in, its pencil boxes draw in line by line, and a
-   fresh stamp thumps down. Reduced motion shows each at once. */
+/* Motion fits the drawing: a new sheet slides in, its pencil boxes draw in line by line, a stamped
+   sheet slides off over the next, and the last one's stamp thumps down. Reduced motion shows each
+   at once. */
+.rv .rv-leaving.table[data-full] { position: fixed; inset: auto; z-index: 7; margin: 0; padding: 0; background: none; overflow: visible; pointer-events: none; animation: none; }
+/* The copy is the sheet as it was: only the copy as a whole moves. */
+.rv .rv-leaving * { animation: none !important; }
 @media (prefers-reduced-motion: no-preference) {
   .rv .stage-hold .stage { animation: rv-sheet 0.32s var(--out) both; }
   .rv .bp-change path.in { animation: rv-draw 0.38s ease-out both; animation-delay: calc(140ms + var(--i) * 90ms); }

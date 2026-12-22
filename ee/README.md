@@ -370,6 +370,9 @@ review no longer passes when it is due is withdrawn, never sent.
   on to know). The verdict and the notes stay as they were: a person says looks right again,
   or resolves the notes. The page marks it Look again (a film as well as a still), opens on the
   first such picture (else the first that waits for a look), and moves on to it after a verdict.
+- **One press is one picture.** Looks right moves on at once, so ten presses are ten pictures:
+  a held key counts once, and a picture not on the screen yet gets no verdict (the page says the
+  press came too early). Undo takes back all the last press said, however many pictures it reached.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
@@ -382,9 +385,11 @@ review no longer passes when it is due is withdrawn, never sent.
   resolves every open note of the group in the same write (the `resolved` event carries them).
 - **The page shows what a person says at once**: a verdict, its undo, a note, an edit or a
   resolve shows as the event the host will send (`ee/app/src/hopes.ts`), until the host's own
-  event comes; a refusal takes it back and says why. The Worker runs beside D1 (`placement` in
-  `wrangler.toml`) and rooms are made there, since one write queries D1 some twenty times in
-  turn.
+  event comes; a refusal takes it back and says why. The events and refusals of one press on many
+  pictures are gathered for a moment and drawn once, and a hope the host confirms draws nothing
+  new, so a press on a large change does not redraw the page once per picture. The Worker runs
+  beside D1 (`placement` in `wrangler.toml`) and rooms are made there, since one write queries D1
+  some twenty times in turn.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
   of it weakens, which failed its proof job. The host keeps it and runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/

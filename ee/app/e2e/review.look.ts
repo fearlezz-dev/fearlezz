@@ -1,9 +1,9 @@
 // How a person moves through the pictures while reviewing: a verdict moves on to the next
 // picture that waits, and stepping keeps the picture where it was on the screen.
 
-import { expect, test } from "@playwright/test";
-import { pick, show } from "./host";
-import { MANY, WORK, REVIEW_PATH, WORK_PATH } from "./states";
+import { type Page, expect, test } from "@playwright/test";
+import { onScreen, pick, show } from "./host";
+import { MANY, ONE_CHANGE, WORK, REVIEW_PATH, WORK_PATH } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -29,6 +29,189 @@ test("looks right shows at once, and a refusal takes it back", async ({ page }) 
   await expect.poll(() => answer(true).then(() => true)).toBe(true);
   await expect(tile).toHaveAttribute("data-verdict", "none");
   await expect(page.getByRole("alert")).toContainText("no write access");
+});
+
+// Each looks right is a press of its own, on a picture that was on the screen. With motion on, as
+// a person has it, going on never costs a press.
+test.describe("going through the pictures by Y", () => {
+  test.use({ reducedMotion: "no-preference" });
+  const right = "[data-item][data-verdict=looks_right]";
+  // A press as soon as the picture is on the screen, as quick as a person could ever be.
+  const press = async (page: Page) => {
+    await onScreen(page);
+    await page.keyboard.press("y");
+  };
+
+  test("ten presses of y say looks right on ten pictures", async ({ page }) => {
+    await show(page, REVIEW_PATH, MANY);
+    for (const _ of Array.from({ length: 10 })) await press(page);
+    await expect(page.locator(right)).toHaveCount(10);
+  });
+
+  test("ten clicks on Looks right say it on ten pictures", async ({ page }) => {
+    await show(page, REVIEW_PATH, MANY);
+    const said = page.locator("[data-say=looks_right]");
+    for (const _ of Array.from({ length: 10 })) {
+      await onScreen(page);
+      await said.click();
+    }
+    await expect(page.locator(right)).toHaveCount(10);
+  });
+
+  test("y or Enter held down says it once", async ({ page }) => {
+    await show(page, REVIEW_PATH, MANY);
+    await onScreen(page);
+    for (const _ of Array.from({ length: 20 })) {
+      await page.keyboard.down("y");
+      await page.waitForTimeout(30);
+    }
+    await page.keyboard.up("y");
+    await expect(page.locator(right)).toHaveCount(1);
+    await page.locator("[data-say=looks_right]").focus();
+    await onScreen(page);
+    for (const _ of Array.from({ length: 20 })) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(30);
+    }
+    await page.keyboard.up("Enter");
+    await expect(page.locator(right)).toHaveCount(2);
+  });
+
+  test("the stamped sheet leaves as it was, and then it is gone", async ({ page }) => {
+    await show(page, REVIEW_PATH, MANY);
+    await press(page);
+    // Only the copy as a whole moves: a part that faded in again would flash.
+    const moving = await page.evaluate(() => {
+      const sheet = document.querySelector(".rv-leaving");
+      return sheet && { sheet: sheet.getAnimations().length, parts: sheet.getAnimations({ subtree: true }).length - sheet.getAnimations().length };
+    });
+    expect(moving).toEqual({ sheet: 1, parts: 0 });
+    await expect(page.locator(".rv-leaving")).toHaveCount(0);
+  });
+
+  test("the last picture that waits keeps its stamp", async ({ page }) => {
+    await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+    const waiting = page.locator("[data-item][data-verdict=none]");
+    for (let left = await waiting.count(); left > 0; left -= 1) await press(page);
+    await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  });
+});
+
+test("a picture still loading gets no looks right, and says so", async ({ page }) => {
+  await show(page, REVIEW_PATH, MANY);
+  let load = () => {};
+  const held = new Promise<void>((done) => (load = done));
+  await page.route((url) => url.pathname.startsWith("/files/"), async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.reload();
+  const here = (await page.locator(current).getAttribute("data-picture"))!;
+  const picture = page.locator(`[data-picture="${here}"]`).first();
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-early]")).toContainText("still loading");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", here);
+  await expect(picture).toHaveAttribute("data-verdict", "none");
+  // Once it shows, the words go, and nothing was said for the person meanwhile.
+  load();
+  await expect(page.locator("[data-early]")).toHaveCount(0);
+  await expect(picture).toHaveAttribute("data-verdict", "none");
+  await page.keyboard.press("y");
+  await expect(picture).toHaveAttribute("data-verdict", "looks_right");
+});
+
+test("u goes back to the last looks right and takes it back, on the whole change", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  const first = await page.locator(current).getAttribute("data-picture");
+  const taken: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) taken.push(r.postDataJSON().picture);
+  });
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator(current)).not.toHaveAttribute("data-picture", first!);
+  await page.keyboard.press("u");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first!);
+  await expect(page.locator("[data-change-key][aria-current=true]")).toHaveAttribute("data-waits", "3");
+  await expect.poll(() => taken.length).toBe(3);
+});
+
+test("u takes back all of the last looks right on its own picture too, a film's still with it", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  const film = page.locator('[data-picture="ee-page-look/profile/desktop/light.webm"]');
+  const still = page.locator('[data-picture="ee-page-look/profile/desktop/light.png"]');
+  await pick(page, "ee-page-look/profile/desktop/light.webm");
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(still).toHaveAttribute("data-verdict", "looks_right");
+  await pick(page, "ee-page-look/profile/desktop/light.webm");
+  await page.keyboard.press("u");
+  await expect(film).toHaveAttribute("data-verdict", "none");
+  await expect(still).toHaveAttribute("data-verdict", "none");
+});
+
+test("a looks right taken back at once reaches the host after the looks right", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const asked: string[] = [];
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/verdicts", async (route) => {
+    asked.push(route.request().method());
+    if (route.request().method() === "POST") await held;
+    await route.fulfill({ json: {} });
+  });
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await page.keyboard.press("u");
+  await expect.poll(() => asked).toEqual(["POST"]);
+  // Long enough for one sent beside it to have come too.
+  await page.waitForTimeout(200);
+  expect(asked).toEqual(["POST"]);
+  answer();
+  await expect.poll(() => asked).toEqual(["POST", "DELETE"]);
+});
+
+// Drawn again after each picture, a change of a hundred froze the page for half a minute.
+test.describe("a change of 60 pictures", () => {
+  const steps = (page: Page) => page.evaluate(() => (window as unknown as { steps: string[] }).steps);
+  const watched = async (page: Page) => {
+    await show(page, REVIEW_PATH, ONE_CHANGE);
+    const change = page.locator("[data-change-key]").first();
+    await expect(change).toHaveAttribute("data-waits", "60");
+    await change.evaluate((el) => {
+      const steps: string[] = [];
+      Object.assign(window, { steps });
+      new MutationObserver((all) => all.forEach(() => steps.push(el.getAttribute("data-waits")!))).observe(el, { attributeFilter: ["data-waits"] });
+    });
+    await onScreen(page);
+    return change;
+  };
+
+  test("looks right is drawn once, however many it is on", async ({ page }) => {
+    const change = await watched(page);
+    await page.keyboard.press("y");
+    await expect(change).toHaveAttribute("data-waits", "0");
+    expect(await steps(page)).toEqual(["0"]);
+  });
+
+  test("a refusal of each is taken back in a few steps, not one by one", async ({ page }) => {
+    const change = await watched(page);
+    await page.route("**/verdicts", (route) => route.fulfill({ status: 403, json: { error: "no write access" } }));
+    await page.keyboard.press("y");
+    await expect(page.getByRole("alert")).toContainText("no write access");
+    await expect(change).toHaveAttribute("data-waits", "60");
+    expect((await steps(page)).length).toBeLessThan(20);
+  });
+});
+
+test("after the last change, looks right goes on to the rest", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  for (const _ of [1, 2]) {
+    await onScreen(page);
+    await page.keyboard.press("y");
+  }
+  await expect(page.locator("[data-review]")).toHaveAttribute("data-pass", "rest");
+  await expect(page.locator("[data-say=looks_right]")).toHaveAttribute("aria-pressed", "false");
 });
 
 // Most often a person goes through the pictures in order: the next ones are fetched and

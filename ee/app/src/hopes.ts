@@ -12,7 +12,8 @@ import type { Note, PictureVerdict, Snapshot, WorkChange } from "./proof";
  * before it answers, but over the live connection, which may come first or after. */
 const SETTLING_MS = 3000;
 
-type Hope = { change: WorkChange; settled: boolean };
+/** `until`: when a settled hope stops showing, in milliseconds since the epoch. */
+type Hope = { change: WorkChange; settled: boolean; until: number };
 const [all, setAll] = createSignal<Hope[]>([]);
 
 /** The work as the page shows it: as the host has it, with what a person said since. A note
@@ -38,25 +39,51 @@ const same = (a: Note, b: Note) =>
  * it settled: those are done. */
 export const seen = () => setAll((h) => (h.some((o) => o.settled) ? h.filter((o) => !o.settled) : h));
 
-/** Shows `change` until `ask` settles it: dropped at once when the host refuses (the error it
- * gave is the answer), or, once it took it, as the host's own event (`settled`, from what the
+/** Drops every hope whose moment passed at once, those about to with them. */
+const sweep = () => {
+  const by = Date.now() + 100;
+  setAll((h) => (h.some((o) => o.until <= by) ? h.filter((o) => o.until > by) : h));
+};
+
+/** How long refusals are gathered before the page takes them back: a press on a hundred pictures
+ * may be refused a hundred times, and each would draw the page again. */
+const REFUSED_MS = 50;
+let refusing: Promise<void> | undefined;
+const refused = () =>
+  (refusing ??= new Promise((done) =>
+    setTimeout(() => {
+      refusing = undefined;
+      sweep();
+      done();
+    }, REFUSED_MS),
+  ));
+
+/** Shows `change` until `ask` settles it: dropped when the host refuses (the error it gave is
+ * the answer), or, once it took it, as the host's own event (`settled`, from what the
  * host answered, when it says) until the next live event or a moment passes. */
 export async function hoping<T>(
   change: WorkChange,
   ask: () => Promise<Said<T>>,
   settled: (answer: T) => WorkChange | undefined = () => undefined,
 ): Promise<string | undefined> {
-  const hope: Hope = { change, settled: false };
+  const hope: Hope = { change, settled: false, until: Infinity };
   setAll((h) => [...h, hope]);
-  const drop = () => setAll((h) => h.filter((o) => o !== hope));
   const said = await ask();
   if (!said.ok) {
-    drop();
+    hope.until = 0;
+    await refused();
     return said.error;
   }
-  const taken: Hope = { change: settled(said.answer) ?? change, settled: true };
-  setAll((h) => h.map((o) => (o === hope ? taken : o)));
-  setTimeout(() => setAll((h) => h.filter((o) => o !== taken)), SETTLING_MS);
+  // The page is drawn again only when the host's answer changes what it shows: one press may
+  // settle a hundred hopes, each with an answer of its own.
+  const now = settled(said.answer);
+  hope.settled = true;
+  hope.until = Date.now() + SETTLING_MS;
+  if (now) {
+    hope.change = now;
+    setAll((h) => [...h]);
+  }
+  setTimeout(sweep, SETTLING_MS);
   return undefined;
 }
 

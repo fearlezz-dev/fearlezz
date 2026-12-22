@@ -11,7 +11,7 @@
 // between sheets, and the index pulls up from the bottom.
 
 import { checksAgainOnR } from "./StuckSheet";
-import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import { For, Match, Show, Switch, batch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { fitting } from "./fit";
 import { type Menu, Reach } from "./Reach";
@@ -39,7 +39,7 @@ import {
   verdictOf,
   withdraw,
 } from "./review";
-import { type Against, type Gestures, MODES, type Mode, type Noting, Stage, comparable, stepSpeed } from "./Stage";
+import { type Shows, type Against, type Gestures, MODES, type Mode, type Noting, Stage, comparable, stepSpeed } from "./Stage";
 import { opensOn, stripOf, worthShowing } from "./runs";
 import { Strip, dotName } from "./Strip";
 import { compared } from "./compare";
@@ -78,11 +78,39 @@ function grows(el: HTMLTextAreaElement) {
   queueMicrotask(fit);
 }
 
-/** Whether the page may move: a stamp then thumps down before the next sheet slides in. */
+/** Whether the page may move: a stamped sheet then leaves over the next one. */
 const moves = () => matchMedia("(prefers-reduced-motion: no-preference)").matches;
 
-/** How long a fresh stamp shows before the next sheet comes, in milliseconds. */
-const STAMPED = 700;
+/** Lets the sheet in `hold`, stamped, slide off over the one that takes its place. It is a copy
+ * laid over the review, which takes no press, so the next sheet is there at once. */
+function leave(hold: HTMLElement, table: HTMLElement) {
+  const root = table.closest<HTMLElement>("[data-review]");
+  if (!root || !moves()) return;
+  for (const old of root.querySelectorAll(".rv-leaving")) old.remove();
+  const at = hold.getBoundingClientRect();
+  const sheet = hold.cloneNode(true) as HTMLElement;
+  // A copied film starts empty: it leaves on the frame it showed.
+  const films = hold.querySelectorAll("video");
+  sheet.querySelectorAll("video").forEach((film, k) => {
+    const still = document.createElement("canvas");
+    [still.width, still.height] = [films[k]!.videoWidth, films[k]!.videoHeight];
+    still.getContext("2d")?.drawImage(films[k]!, 0, 0);
+    still.style.cssText = `display: block; width: ${films[k]!.clientWidth}px; height: ${films[k]!.clientHeight}px; object-fit: ${getComputedStyle(films[k]!).objectFit}`;
+    film.replaceWith(still);
+  });
+  // Nothing on the page may take the copy for the picture shown.
+  for (const e of sheet.querySelectorAll<HTMLElement>("[data-stage], [data-stamp], [data-full-screen]")) for (const name of ["data-stage", "data-stamp", "data-full-screen"]) e.removeAttribute(name);
+  const over = document.createElement("div");
+  over.className = "table rv-leaving";
+  over.dataset.full = "";
+  over.inert = true;
+  over.setAttribute("aria-hidden", "true");
+  over.style.cssText = `${table.style.cssText}; left: ${at.left}px; top: ${at.top}px; width: ${at.width}px; height: ${at.height}px`;
+  over.append(sheet);
+  root.append(over);
+  const slide = over.animate([{}, { opacity: 0.9, offset: 0.45 }, { opacity: 0, transform: "translateX(-36%) rotate(-2deg)" }], { duration: 340, easing: "cubic-bezier(0.4, 0, 0.7, 0.4)" });
+  slide.onfinish = () => over.remove();
+}
 
 /** How many pictures after the one shown are fetched ahead. */
 const AHEAD = 3;
@@ -403,24 +431,76 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const next = others.find((p) => p.parts[other] === now.parts[other]) ?? others[0];
     if (next) pick(next.key);
   };
+  // Looks right moves on at once, so the next one a person says is always on the picture they see.
+  // Its stamped sheet slides off over the next; with none after it, the stamp thumps down here.
+  const [fresh, setFresh] = createSignal<string>();
+  // What the stage shows of its picture, which gets no looks right before it is on the screen.
+  const [shows, setShows] = createSignal<Shows>("loading");
+  let hold: HTMLElement | undefined;
+  // The last looks right given in this visit: what it was said on, and where, to take it back.
+  const [gave, setGave] = createSignal<{ list: Shown[]; pass: Pass; key: string }>();
+  const said = (list: Shown[]) => {
+    const key = currentKey();
+    if (!key) return;
+    setGave({ list, pass: pass(), key });
+    const next = upNext();
+    setFresh(next ? undefined : key);
+    if (!next) return;
+    if (hold && table) leave(hold, table);
+    show(...next);
+  };
+  const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right" && !!verdictOf(props.state, props.run, p);
+  /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
+  const gaveElsewhere = () => {
+    const g = gave();
+    const p = current();
+    return g && p && !right(p) && g.list.some(right) ? g : undefined;
+  };
+  /** Takes back the last looks right, all of it, on the picture it was said on; elsewhere the one
+   * on the picture shown (on its whole change once all of it looks right), else the last one,
+   * back on its picture. What the host said if it refused. */
+  const undo = async () => {
+    const p = current();
+    const g = gave();
+    if (!p) return undefined;
+    const members = change()?.members ?? [p];
+    const here = members.every(right) ? members : [p].filter(right);
+    const last = g?.list.filter(right) ?? [];
+    const list = g && last.length && (!here.length || (g.key === p.key && g.pass === pass())) ? last : here;
+    if (g && list === last) {
+      show(g.pass, g.key);
+      setGave(undefined);
+    }
+    const refused = await Promise.all(batch(() => list.map((q) => withdraw(props.run, q))));
+    return refused.find((r) => r);
+  };
   const [keysShown, setKeysShown] = createSignal(false);
   // The choice of how far a looks right reaches (Shift+Y), floating over the stage.
   const [menu, setMenu] = createSignal<Menu>(false);
-  // After a verdict, on to the next that waits: the next change with a picture that waits, or
-  // the next picture of the rest.
-  const onward = () => {
-    if (pass() === "changes") {
-      const list = changes();
-      const at = list.findIndex((c) => c === change());
-      const next = [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))].find((c) => c.members.some(waits));
-      if (next) pick((next.members.find(waits) ?? next.members[0]!).key);
-      return;
-    }
-    const list = order();
-    const at = list.findIndex((p) => p.key === currentKey());
-    const next = [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))].find((p) => p.key !== currentKey() && waits(p));
-    if (next) pick(next.key);
+  /** The items of `list` after the one at `at`, then those before it. */
+  const after = <T,>(list: T[], at: number) => [...list.slice(at + 1), ...list.slice(0, Math.max(0, at))];
+  const nextChange = () => {
+    const list = changes();
+    return after(list, list.findIndex((c) => c === change())).flatMap((c) => c.members).find(waits);
   };
+  const nextRest = () => {
+    const list = restToLook();
+    return after(list, list.findIndex((p) => p.key === currentKey())).find((p) => p.key !== currentKey() && waits(p));
+  };
+  // After a verdict, on to the next that waits: the next change or picture of this pass, then the
+  // other pass, so saying it again and again gets through everything.
+  const upNext = (): [Pass, string] | undefined => {
+    const here = pass();
+    const other: Pass = here === "changes" ? "rest" : "changes";
+    const nextOf = (p: Pass) => (p === "changes" ? nextChange() : nextRest());
+    const [to, next] = nextOf(here) ? [here, nextOf(here)] : [other, nextOf(other)];
+    return to && next ? [to, next.key] : undefined;
+  };
+  const show = (to: Pass, key: string) =>
+    batch(() => {
+      setPass(to);
+      pick(key);
+    });
   // The pictures a person most likely shows next, fetched ahead, films too.
   createEffect(() => {
     const list = order();
@@ -467,7 +547,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     // its last, on from its last to its first. Tab on the review itself switches pass (keys).
     const round = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || e.metaKey || e.ctrlKey || e.altKey) return;
-      const stops = [...root.querySelectorAll<HTMLElement>(STOPS)].filter((s) => s.checkVisibility());
+      const stops = [...root.querySelectorAll<HTMLElement>(STOPS)].filter((s) => s.checkVisibility() && !s.closest("[inert]"));
       const [first, last] = [stops[0], stops.at(-1)];
       const at = document.activeElement;
       const to = e.shiftKey ? (at === root || at === first ? last : undefined) : at === last ? first : undefined;
@@ -499,7 +579,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       } else if (e.key === "Y") {
         if (!e.repeat) setMenu(menu() ? false : "float");
       } else if (e.key === "y") {
-        if (!e.repeat) press('[data-say="looks_right"][aria-pressed="false"]:not(:disabled)');
+        // Held down it says it once: each looks right is a press of its own. On a picture that
+        // looks right already it goes on to the next that waits.
+        const button = e.repeat ? null : document.querySelector<HTMLButtonElement>('[data-say="looks_right"]:not(:disabled)');
+        const next = upNext();
+        if (button?.getAttribute("aria-pressed") === "false") button.click();
+        else if (button && next) show(...next);
       } else if (e.key === "j") step(1);
       else if (e.key === "k") step(-1);
       else if (e.key === "l" && change()) stepMember(1);
@@ -570,7 +655,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   );
 
   // The approval stamp on the picture shown once it looks right, on every sheet of its change in
-  // the first pass. Fresh from a y, it thumps down before the next sheet slides in.
+  // the first pass. Fresh from the last y, it thumps down.
   const stamp = createMemo(() => {
     const p = current();
     if (!p) return undefined;
@@ -578,16 +663,6 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     if (!list.every((q) => standingOf(props.state, props.run, q) === "looks_right")) return undefined;
     return { n: list.length, by: verdictOf(props.state, props.run, p)?.by };
   });
-  const [fresh, setFresh] = createSignal<string>();
-  const said = () => {
-    const key = currentKey();
-    if (!moves() || !key) return onward();
-    setFresh(key);
-    setTimeout(() => {
-      setFresh(undefined);
-      if (currentKey() === key) onward();
-    }, STAMPED);
-  };
   const changeWaits = (c: Change) => c.members.filter(waits).length;
   const position = () => (pass() === "changes" ? changes().findIndex((c) => c === change()) + 1 : order().findIndex((o) => o.key === currentKey()) + 1);
   const of = () => (pass() === "changes" ? changes().length : order().length);
@@ -746,7 +821,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
           </Show>
         </aside>
         <div class="rv-main table" data-table data-full="" ref={(el) => (table = el)}>
-          <div class="stage-hold">
+          <div class="stage-hold" ref={(el) => (hold = el)}>
             <Show when={currentKey()} keyed>
               {(_key) => (
                 <Stage
@@ -758,6 +833,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                   checks={checks()}
                   noting={noting}
                   onTime={setTime}
+                  onShows={setShows}
                   view={view()}
                   onView={setView}
                   panning={panning()}
@@ -836,6 +912,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 unit={pass() === "changes" ? "change" : "picture"}
                 onStep={step}
                 onSaid={said}
+                shows={shows()}
+                onUndo={undo}
+                undoes={gaveElsewhere()?.list}
                 onKeys={() => setKeysShown((v) => !v)}
                 elsewhere={fromVariants()}
                 onYourLook={!!against()?.said}
@@ -926,7 +1005,7 @@ const KEYS: [string[], string][] = [
   [["X"], "Split the picture off its change: it waits in the rest"],
   [["Y"], "Looks right: on every picture of the change, or as far as the last reach"],
   [["⇧", "Y"], "How far looks right reaches: 1 to 4 pick a shape, arrows or H J K L and Space a tile, Y says it"],
-  [["U"], "Take back looks right"],
+  [["U"], "Take back looks right, here or the last one you gave"],
   [["N"], "Note the whole picture, on the whole change in the first pass; drag on it to mark a region"],
   [["A"], "Add a note of another variant here, in its place"],
   [["T"], "The other theme of this screen"],
@@ -1159,8 +1238,14 @@ function ReviewBar(props: {
   /** What `position` counts: changes in the first pass, pictures in the second. */
   unit: "change" | "picture";
   onStep: (by: number) => void;
-  /** Its verdict was taken: on to the next picture that waits. */
-  onSaid: () => void;
+  /** Looks right was said on these: on to the next picture that waits. */
+  onSaid: (list: Shown[]) => void;
+  /** Whether the picture is on the screen: before that it gets no looks right. */
+  shows: Shows;
+  /** Takes back looks right here, or the last one given; what the host said if it refused. */
+  onUndo: () => Promise<string | undefined>;
+  /** What the last looks right was said on, when Undo would go back to it. */
+  undoes: Shown[] | undefined;
   onKeys: () => void;
   /** Open notes on the screen's other variants. */
   elsewhere: Elsewhere[];
@@ -1223,13 +1308,22 @@ function ReviewBar(props: {
   // Pressed once what it would say holds: on a change, once every picture of it looks right,
   // so one that looked right before never keeps the rest waiting.
   const pressed = () => (props.change ? props.change.every((q) => standingOf(props.state, props.run, q) === "looks_right") : !!verdict());
+  // Looks right was pressed before the picture was on the screen: said until it is.
+  const [early, setEarly] = createSignal<string>();
+  createEffect(() => props.shows === "shown" && setEarly(undefined));
   // On to the next picture at once; a refusal is said on whichever picture shows then.
   const send = async (list: Shown[] = reach()) => {
+    if (props.shows !== "shown") {
+      setEarly(props.shown.key);
+      return;
+    }
+    setEarly(undefined);
     setError("");
     props.onMenu(false);
     const named = title(props.shown.parts);
-    const said = list.map((q) => say(props.state, props.run, q, by()));
-    props.onSaid();
+    // Shown as one step, however many pictures it is on.
+    const said = batch(() => list.map((q) => say(props.state, props.run, q, by())));
+    props.onSaid(list);
     const refused = (await Promise.all(said)).filter((r): r is string => !!r);
     if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]}` : `Looks right on ${named}: ${refused[0]}`);
   };
@@ -1296,8 +1390,9 @@ function ReviewBar(props: {
   };
   const undo = async () => {
     setError("");
-    setError((await withdraw(props.run, props.shown)) ?? "");
+    setError((await props.onUndo()) ?? "");
   };
+  const press = () => void (pressed() ? undo() : send());
   // A note of another variant, made here in its place and words.
   const copy = async (from: Elsewhere) => {
     setError("");
@@ -1342,7 +1437,9 @@ function ReviewBar(props: {
                     : "Looks right holds as long as it stays the same"
               }
               // Pressed again, it takes the verdict back, as Undo does.
-              onClick={() => void (pressed() ? undo() : send())}
+              onClick={press}
+              // Enter held down presses it again and again; only a press of its own counts.
+              onKeyDown={(e: KeyboardEvent) => e.repeat && e.key === "Enter" && e.preventDefault()}
             >
               Looks right
               <Show when={props.change}>{(c) => <span class="rv-long">, all {c().length}</span>}</Show>
@@ -1401,6 +1498,11 @@ function ReviewBar(props: {
             </Button>
           )}
         </Show>
+        <Show when={early() === props.shown.key && props.shows !== "shown"}>
+          <p class="said" data-early role="status">
+            {props.shows === "failed" ? `This picture did not load, so it cannot look right yet. Reload the page${props.onlyNow && props.shown.picture.before ? ", or compare with the base (B)" : ""}.` : "Not said yet: this picture is still loading. Press again once you see it."}
+          </p>
+        </Show>
         <Show when={standing() === "needs_change"}>
           <p class="said bad" title={`${props.notes.length} open ${props.notes.length === 1 ? "note" : "notes"}`}>
             <Mark level="strong">Needs change</Mark>
@@ -1418,6 +1520,19 @@ function ReviewBar(props: {
                 </Button>
               </Show>
             </p>
+          )}
+        </Show>
+        <Show when={canSay(props.viewer) && props.undoes}>
+          {(list) => (
+            <Button
+              kind="text"
+              keyHint="U"
+              data-withdraw
+              title={`Take back looks right on ${title(list()[0]!.parts)}${list().length > 1 ? ` and ${list().length - 1} more` : ""} (u)`}
+              onClick={() => void undo()}
+            >
+              Undo
+            </Button>
           )}
         </Show>
         <Show when={standing() === "looks_right" && unstable()}>
