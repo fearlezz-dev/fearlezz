@@ -13,6 +13,13 @@ use crate::findings::Scope;
 use crate::names::Named as _;
 use crate::state::Worktree;
 
+/// How a branch that rightly names itself as `base`, such as a maintenance branch, is believed:
+/// what `Bases::vouched` asks for.
+const BASE_NOTE: &str = "  note: a maintenance branch may name itself as base: in a pull request \
+                         into it, where GitHub protects it (a push, a run by hand), and in local \
+                         work once the branch on origin names itself; the pull request that first \
+                         names it starts as a draft";
+
 /// Where what a change weakens gets past the job that judges it.
 pub(crate) enum Gate {
     /// Nowhere but the job: an admin merges past the required check.
@@ -96,6 +103,13 @@ impl Floor {
                      keep the proof the base branch requires; {PAST}"
                 ),
             });
+        }
+        if self
+            .weakened
+            .iter()
+            .any(|w| matches!(&w.part, Part::Setting(name) if name == "base"))
+        {
+            lines.push(BASE_NOTE.into());
         }
         lines
     }
