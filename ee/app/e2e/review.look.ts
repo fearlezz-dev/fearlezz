@@ -3,8 +3,8 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
-import { onScreen, pick, serve, settled, show } from "./host";
-import { MANY, ONE_CHANGE, WORK, REVIEW_PATH, WORK_PATH } from "./states";
+import { NOW, onScreen, pick, serve, settled, show } from "./host";
+import { MANY, ONE_CHANGE, SHARED, WORK, REVIEW_PATH, WORK_PATH } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -997,4 +997,70 @@ test("words written outside the review never keep it open", async ({ page }) => 
   });
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-review]")).toHaveCount(0);
+});
+
+test("a change of 155 pictures: stepping, looks right, the host's answers and Undo stay in place and fetch only what is near", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { decodes: number };
+    w.decodes = 0;
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      w.decodes += 1;
+      return decode.call(this);
+    };
+  });
+  const decodes = () => page.evaluate(() => (window as unknown as { decodes: number }).decodes);
+  const socket = await serve(page, SHARED);
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await onScreen(page);
+  const change = page.locator("[data-change-key]");
+  if (test.info().project.name === "desktop") await expect(change).toHaveAttribute("data-size", "155");
+  const opened = await decodes();
+  expect(opened, "a before and an after of the few near ones, not all 310").toBeLessThan(24);
+  for (const _ of Array.from({ length: 5 })) {
+    await page.keyboard.press("l");
+    await onScreen(page);
+  }
+  expect((await decodes()) - opened, "each step fetches only the one that came near").toBeLessThan(24);
+
+  await page.keyboard.press("y");
+  const waits = page.locator("[data-spots] [data-verdict=none]");
+  const stage = page.locator("[data-stage]");
+  await onScreen(page);
+  // The review went on to the rest; the change it left looks right.
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/screen-039/mobile/dark.png");
+  const at = await stage.boundingBox();
+  const live = SHARED.live as Snapshot;
+  const run = live.runs[0]!;
+  const check = run.checks.find((c) => c.id === "ee-page-look")!;
+  check.look!.items.slice(0, 155).forEach((p, k) => {
+    const verdict = { check: check.id, picture: p.name, key: check.keys![p.name]!, by: "mara", at: NOW, run: run.id, head: run.head };
+    socket.send({ kind: "work", seq: live.seq + 1 + k, change: { kind: "verdict", verdict } });
+  });
+  await page.waitForTimeout(500);
+  await expect(stage, "the answers leave the picture shown").toHaveAttribute("data-key", "ee-page-look/screen-039/mobile/dark.png");
+  expect(await stage.boundingBox(), "and nothing moves").toEqual(at);
+  await page.keyboard.press("u");
+  await expect(stage, "Undo goes back to the change").toHaveAttribute("data-key", /screen-0(01|02)/);
+  await expect(waits).toHaveCount(155);
+});
+
+test("a looks right the host takes back, from among many, waits again at once", async ({ page }) => {
+  const socket = await serve(page, SHARED);
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  const live = SHARED.live as Snapshot;
+  const run = live.runs[0]!;
+  const check = run.checks.find((c) => c.id === "ee-page-look")!;
+  const three = check.look!.items.slice(0, 3);
+  const tile = (name: string) => page.locator(`[data-spots] [data-picture="${check.id}/${name}"]`);
+  three.forEach((p, k) =>
+    socket.send({ kind: "work", seq: live.seq + 1 + k, change: { kind: "verdict", verdict: { check: check.id, picture: p.name, key: check.keys![p.name]!, by: "mara", at: NOW, run: run.id, head: run.head } } }),
+  );
+  for (const p of three) await expect(tile(p.name)).toHaveAttribute("data-verdict", "looks_right");
+  socket.send({ kind: "work", seq: live.seq + 4, change: { kind: "withdrawn", check: check.id, picture: three[0]!.name } });
+  await expect(tile(three[0]!.name)).toHaveAttribute("data-verdict", "none");
+  await expect(tile(three[1]!.name)).toHaveAttribute("data-verdict", "looks_right");
+  await expect(tile(three[2]!.name)).toHaveAttribute("data-verdict", "looks_right");
 });

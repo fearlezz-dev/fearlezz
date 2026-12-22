@@ -458,7 +458,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
    * the one on the picture shown (on its whole change once all of it looks right), else the last. */
-  const toUndo = (): { list: Shown[]; last: boolean } => {
+  const toUndo = createMemo((): { list: Shown[]; last: boolean } => {
     const p = current();
     const g = gave();
     if (!p) return { list: [], last: false };
@@ -466,7 +466,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const here = members.every(right) ? members : [p].filter(right);
     const last = g?.list.filter(right) ?? [];
     return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
-  };
+  });
   /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
   const undo = async () => {
     const g = gave();
@@ -511,7 +511,11 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   createEffect(() => {
     const list = order();
     const at = list.findIndex((p) => p.key === currentKey());
-    const next = [...(change()?.members ?? []), ...list.slice(at + 1, at + 1 + AHEAD)].filter((p) => p.key !== currentKey() && !isText(p.picture));
+    // The next few, the one before, and where a looks right goes on to. Never all of a change: it
+    // may be of hundreds, far more than are kept decoded, so each step would decode them again.
+    const up = upNext()?.[1];
+    const near = new Set([...list.slice(at + 1, at + 1 + AHEAD), list[at - 1], pictures().find((p) => p.key === up)]);
+    const next = [...near].filter((p): p is Shown => !!p && p.key !== currentKey() && !isText(p.picture));
     const grant = files();
     if (!grant) return;
     const urls = (p: Shown) => [p.picture.before, p.picture.after].filter((path): path is string => !!path).map((path) => fileUrl(grant, path));

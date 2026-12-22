@@ -394,6 +394,23 @@ export const MANY: World = (() => {
   };
 })();
 
+/** `MANY` with its first 155 pictures all showing one and the same change, each with files of its
+ * own, as a run's are. */
+export const SHARED: World = (() => {
+  const world = structuredClone(MANY);
+  const files = { ...world.files };
+  const items = (world.live as Snapshot).runs[0]!.checks.find((c) => c.id === "ee-page-look")!.look!.items;
+  items.slice(0, 155).forEach((p, k) => {
+    p.comparison = { ...p.comparison!, change: "one" };
+    for (const side of ["before", "after"] as const) {
+      const from = p[side]!;
+      p[side] = `shared/${k}/${side}.${from.split(".").at(-1)}`;
+      files[p[side]!] = files[from]!;
+    }
+  });
+  return { ...world, files };
+})();
+
 export const WORK: Record<string, { path?: string; world: World }> = {
   connecting: { world: {} },
   gone: { world: { gone: "This work is not here." } },
