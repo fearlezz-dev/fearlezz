@@ -534,13 +534,14 @@ for (const how of ["the arrow", "Shift+Y"] as const)
 test.describe("with the pages' motion", () => {
   test.use({ reducedMotion: "no-preference" });
   test("the full screen button and the pictures' height are right once a sheet slid in", async ({ page }) => {
-    deskOnly();
     await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
     // Slow enough that the first measures always fall inside the slide.
     await page.addStyleTag({ content: ".rv .stage-hold .stage { animation-duration: 0.8s !important; }" });
     await page.keyboard.press("f");
     for (const key of ["j", "j", "k"]) {
+      const was = await stage(page).getAttribute("data-key");
       await page.keyboard.press(key);
+      await expect(stage(page)).not.toHaveAttribute("data-key", was!);
       await onScreen(page);
       await page.waitForTimeout(1200);
       const at = () =>

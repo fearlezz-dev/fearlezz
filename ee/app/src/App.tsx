@@ -10,6 +10,7 @@ import { agoShort, span } from "./admin";
 import { Failures, failedOf } from "./Failures";
 import { hoped, seen } from "./hopes";
 import { GATHER_MS, Feed, type Status, connect } from "./live";
+import { same } from "./notes";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { Loader } from "./parts/Loader";
@@ -37,8 +38,9 @@ export function App(props: { shared?: string | undefined }) {
   const [gone, setGone] = createSignal("");
   const [work, setWork] = createStore<{ state?: Snapshot }>({});
   // The verdicts stay as they came, out of the store: every picture asks for its own, and a list
-  // the store changes in place could not be sorted by picture once (see `review.ts`).
-  const [verdicts, setVerdicts] = createSignal<PictureVerdict[]>([]);
+  // the store changes in place could not be sorted by picture once (see `review.ts`). A list that
+  // says the same, as each event of a work nobody judged brings, draws nothing again.
+  const [verdicts, setVerdicts] = createSignal<PictureVerdict[]>([], { equals: same });
   // The run a person picked; until then the one `opening` names, so a new run shows as it opens.
   const [picked, setPicked] = createSignal<string | null>(null);
   // Running checks show their time as it passes.
