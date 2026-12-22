@@ -335,7 +335,10 @@ fn parse_failed(e: &clap::Error) -> ExitCode {
 
 fn ctx() -> Result<Ctx> {
     let git = Git::discover(&std::env::current_dir()?)?;
-    let config = Config::load(&git.root, &git.common)?;
+    let mut config = Config::load(&git.root, &git.common)?;
+    let bases = base::Bases::default();
+    let base = bases.branch(&git, &config.base_written, &action::Workflow::read())?;
+    config.compare_with(base);
     ffmpeg::within(&git.root, config.env.shell.as_deref());
     let store = Store::open(&git.common);
     let now = match std::env::var("FEARLEZZ_NOW") {
@@ -346,7 +349,7 @@ fn ctx() -> Result<Ctx> {
         git,
         config,
         store,
-        bases: base::Bases::default(),
+        bases,
         now,
     })
 }

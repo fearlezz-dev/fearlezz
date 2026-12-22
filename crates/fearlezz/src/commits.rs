@@ -35,7 +35,7 @@ pub(crate) struct RawCommits {
 pub(crate) struct Commits {
     types: Vec<String>,
     /// The base branch, whose merge base starts the commits judged locally.
-    base: String,
+    pub base: String,
 }
 
 /// One message judged: the pull request title, or a commit by its short id.

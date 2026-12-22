@@ -150,6 +150,18 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
             _ => {}
         }
     }
+    // `head.base` is the branch the base branch says (see `Bases::branch`), so this change is
+    // compared with it whatever it writes; once merged, later ones would follow what it wrote.
+    if head.base_written != head.base {
+        found.push((
+            Part::Setting("base".into()),
+            Change::replaced(
+                "it compares the change with another branch",
+                &head.base,
+                &head.base_written,
+            ),
+        ));
+    }
     for name in head.no_proof.widenings(&base.no_proof) {
         found.push((Part::Setting("no_proof".into()), Change::Exempts(name)));
     }

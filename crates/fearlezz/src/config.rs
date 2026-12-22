@@ -18,6 +18,8 @@ use crate::rules::{self, Rules};
 use crate::settings::Settings;
 
 pub(crate) const FILE: &str = "fearlezz.toml";
+/// The base branch of a config that names none.
+pub(crate) const DEFAULT_BASE: &str = "main";
 const DEFAULT_STAGES: [&str; 4] = ["exploring", "working", "look", "merge"];
 
 pub(crate) struct Config {
@@ -26,8 +28,11 @@ pub(crate) struct Config {
     pub checks: Vec<Check>,
     /// Whether this run proves the scheduled checks instead of those of each change.
     pub scheduled: bool,
-    /// The branch a change is compared against.
+    /// The branch a change is compared against. For the change's own config that is the one
+    /// its base branch says, see [`Config::compare_with`]; `base_written` is what it says.
     pub base: String,
+    /// `base` as the config writes it, `main` when it does not.
+    pub base_written: String,
     pub env: Env,
     /// Tool settings Fearlezz writes into each tool's own file, lint tables included.
     pub settings: Settings,
@@ -746,6 +751,17 @@ impl Config {
         Ok(Config { origins, ..config })
     }
 
+    /// Compares the change with `base` instead of the branch its own config names, which the
+    /// change could point at itself.
+    pub(crate) fn compare_with(&mut self, base: String) {
+        for check in &mut self.checks {
+            if let Some(Builtin::Commits(commits)) = &mut check.builtin {
+                commits.base.clone_from(&base);
+            }
+        }
+        self.base = base;
+    }
+
     /// The merged table: pieces merged in, `each` fanned out, what is off left out.
     pub(crate) fn table(&self) -> &toml::Table {
         &self.table
@@ -843,7 +859,7 @@ impl Config {
             .trim_end_matches('/')
             .clone_into(&mut settings.host);
         let rules = Rules::parse(raw.rule.unwrap_or_default())?;
-        let base = raw.base.unwrap_or_else(|| "main".into());
+        let base = raw.base.unwrap_or_else(|| DEFAULT_BASE.into());
         let built_in = built_in(&settings, rules, raw.commits, &base, &stages, &platforms)?;
         for check in built_in.into_iter().filter(|c| !off.contains(&c.id)) {
             match &check.builtin {
@@ -869,6 +885,7 @@ impl Config {
             stages,
             checks,
             scheduled: false,
+            base_written: base.clone(),
             base,
             env,
             host_off: raw.host.as_ref().is_some_and(|h| h.off),

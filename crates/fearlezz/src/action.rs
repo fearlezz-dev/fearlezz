@@ -115,6 +115,16 @@ impl Workflow {
         self.text("/pull_request/title")
     }
 
+    /// The branch the pull request goes into, when the event is one.
+    pub(crate) fn target(&self) -> Option<&str> {
+        self.text("/pull_request/base/ref")
+    }
+
+    /// The repository's default branch, as the event names it.
+    pub(crate) fn default_branch(&self) -> Option<&str> {
+        self.text("/repository/default_branch")
+    }
+
     /// Whether the event is a pull request from a fork, whose jobs GitHub never gives an OIDC
     /// token, whatever the workflow asks.
     pub(crate) fn fork(&self) -> bool {
@@ -141,7 +151,7 @@ impl Workflow {
         if self.event_name.as_deref() != Some("push") {
             return None;
         }
-        let default = self.text("/repository/default_branch")?;
+        let default = self.default_branch()?;
         let pushed = self.git_ref.as_deref()?.strip_prefix("refs/heads/")?;
         (pushed == default).then_some(default)
     }

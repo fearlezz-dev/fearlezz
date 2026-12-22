@@ -6,9 +6,10 @@ use std::cell::{RefCell, RefMut};
 use std::fs;
 use std::rc::Rc;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 
-use crate::config::{Config, Env};
+use crate::action::Workflow;
+use crate::config::{Config, DEFAULT_BASE, Env, FILE};
 use crate::git::Git;
 use crate::lease::Lease;
 use crate::state::Worktree;
@@ -31,6 +32,52 @@ impl Bases {
         self.open.borrow_mut().push(Rc::clone(&base));
         Ok(base)
     }
+
+    /// The branch the change in `git` is compared with. Its own `written` base is only a
+    /// claim: a change that named itself there would be compared with itself, and nothing it
+    /// weakens would show. So the base branch's config says it, read where the change left
+    /// that branch: the pull request's target, which GitHub names, else the default branch of
+    /// `origin` or of the event, else `main`. `written` counts when it is that target, and
+    /// where none of them is here or has a config, so no floor either.
+    pub(crate) fn branch(&self, git: &Git, written: &str, workflow: &Workflow) -> Result<String> {
+        let target = workflow.target();
+        if target == Some(written) {
+            return Ok(written.to_string());
+        }
+        let default = git.default_branch();
+        let left = [
+            target,
+            default.as_deref(),
+            workflow.default_branch(),
+            Some(DEFAULT_BASE),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|branch| git.merge_base(branch));
+        let said = match left {
+            Some(commit) => self.said_at(git, &commit)?,
+            None => None,
+        };
+        Ok(said.unwrap_or_else(|| written.to_string()))
+    }
+
+    /// The base branch the config of `commit` says, None when it has no config. Read from its
+    /// text alone, without a checkout, unless a piece of the project's could say it.
+    fn said_at(&self, git: &Git, commit: &str) -> Result<Option<String>> {
+        let Some(text) = git.text_at(commit, FILE)? else {
+            return Ok(None);
+        };
+        let table: toml::Table =
+            toml::from_str(&text).with_context(|| format!("in {FILE} at {commit}"))?;
+        if let Some(base) = table.get("base").and_then(toml::Value::as_str) {
+            return Ok(Some(base.to_string()));
+        }
+        if crate::presets::only_built_in(&table) {
+            return Ok(Some(DEFAULT_BASE.to_string()));
+        }
+        let base = self.at(git, commit)?;
+        Ok(base.config.as_ref().map(|c| c.base_written.clone()))
+    }
 }
 
 /// The base commit in its plain checkout.
@@ -48,7 +95,7 @@ pub(crate) struct Base {
 impl Base {
     fn open(git: &Git, commit: &str) -> Result<Base> {
         let (base, hold) = git.base_worktree(commit, "")?;
-        let config = if base.root.join(crate::config::FILE).exists() {
+        let config = if base.root.join(FILE).exists() {
             Some(Config::load(&base.root, &git.common)?)
         } else {
             None
