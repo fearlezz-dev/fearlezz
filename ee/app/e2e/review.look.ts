@@ -947,6 +947,39 @@ test("the review holds the focus while open and gives it back to its button", as
   expect(await button.evaluate((b) => b.closest("[inert]") === null)).toBe(true);
 });
 
+test("a picture on the work page opens the review on it, in its change when it shows one", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.changes!.world);
+  const review = page.locator("[data-review]");
+  // The profile's dark phone picture shows the second change; settings changed alone.
+  for (const [key, pass] of [
+    ["ee-page-look/profile/mobile/dark.png", "changes"],
+    ["ee-page-look/settings/desktop/light.png", "rest"],
+  ]) {
+    const plate = page.locator(`[data-glance="${key}"]`);
+    await plate.click();
+    await expect(review).toHaveAttribute("data-pass", pass!);
+    await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", key!);
+    await page.keyboard.press("Escape");
+    await expect(review).toHaveCount(0);
+    await expect(plate).toBeFocused();
+  }
+});
+
+test("the browser's Back closes the review and stays on the work", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const url = page.url();
+  await page.locator("[data-open-review]").click();
+  await expect(page.locator("[data-review]")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  expect(page.url()).toBe(url);
+  // Closed by Esc, it leaves no step behind that Back would open again.
+  await page.locator("[data-open-review]").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect.poll(() => page.url()).toBe(url);
+});
+
 test("Tab switches pass from the review, and moves the focus on from a control a person tabbed to", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK.changes!.world);
   const review = page.locator("[data-review]");

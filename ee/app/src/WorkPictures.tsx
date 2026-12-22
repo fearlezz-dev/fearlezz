@@ -1,7 +1,8 @@
 // A run's pictures on the work page: a sheet with how many changed, are new, are gone and stayed
 // the same on its strip, and a glance at the first ones on plates, each with its name, viewport
-// and theme and a mark for its kind of change. A plate opens the review, as the Review button in
-// what needs the person now does. Before there are any, a quiet sheet says what to expect.
+// and theme and a mark for its kind of change. A plate opens the review on its picture; the
+// Review button in what needs the person now opens it on what waits. Before there are any, a
+// quiet sheet says what to expect.
 
 import { For, Show } from "solid-js";
 import { failedOf } from "./Failures";
@@ -19,7 +20,7 @@ const GLANCE = 6;
 /** The kinds of change a person looks at get the pen; the rest a quiet mark. */
 const QUIET: PictureChange[] = ["same", "timing"];
 
-export function Pictures(props: { run: Run; state: Snapshot; onReview: () => void }) {
+export function Pictures(props: { run: Run; state: Snapshot; onReview: (picture?: string) => void }) {
   const pictures = () => picturesOf(props.run);
   const any = () => props.run.checks.some((c) => c.look);
   // A run that failed says why above; that it took no pictures is no news then.
@@ -63,7 +64,7 @@ export function Pictures(props: { run: Run; state: Snapshot; onReview: () => voi
         }
       >
         <ul class="wk-plates" aria-label="Some of the pictures">
-          <For each={glance()}>{(p) => <Plate shown={p} files={files() ?? ""} onOpen={() => props.onReview()} />}</For>
+          <For each={glance()}>{(p) => <Plate shown={p} files={files() ?? ""} onOpen={() => props.onReview(p.key)} />}</For>
         </ul>
         <Show when={more() > 0}>
           <button type="button" class="wk-fold" onClick={() => props.onReview()}>

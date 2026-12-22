@@ -141,9 +141,9 @@ export function App(props: { shared?: string | undefined }) {
                             <Failures checks={failedOf(run)} />
                           </Show>
                           <Show when={review()?.weakened.length ? review() : undefined}>{(r) => <Weakenings review={r()} />}</Show>
-                          <Pictures run={run} state={said() ?? state()} onReview={() => door.show(true)} />
+                          <Pictures run={run} state={said() ?? state()} onReview={(picture) => door.show(true, picture)} />
                           <Show when={pictured()}>
-                            <PictureReview run={run} state={said() ?? state()} viewer={viewer()} open={door.open()} show={door.show} />
+                            <PictureReview run={run} state={said() ?? state()} viewer={viewer()} open={door.open()} at={door.at()} show={door.show} />
                           </Show>
                         </>
                       )}

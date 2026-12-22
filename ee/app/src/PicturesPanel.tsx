@@ -121,21 +121,29 @@ const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(
 /** The address of a work page with its review open. */
 const REVIEW = "#review";
 
-/** Whether the review is open over the work page, kept in its address as `#review` so a link
- * opens it. */
+/** Whether the review is open over the work page, and on which picture (`at`, its key) when a
+ * person opened it from one. It is a step of the browser's history, kept in the address as
+ * `#review`: a link opens it, and Back closes it as Esc does. */
 export function reviewDoor() {
   const [open, setOpen] = createSignal(location.hash === REVIEW);
-  const show = (on: boolean) => {
+  const [at, setAt] = createSignal<string>();
+  // The state of a step made here, so closing goes back over it rather than leaving it behind.
+  const opened = () => (history.state as { review?: boolean } | null)?.review === true;
+  const show = (on: boolean, picture?: string) => {
+    if (on === open()) return;
+    setAt(picture);
     setOpen(on);
-    const url = `${location.pathname}${location.search}${on ? REVIEW : ""}`;
-    history.replaceState(history.state, "", url);
+    const page = `${location.pathname}${location.search}`;
+    if (on) history.pushState({ review: true }, "", `${page}${REVIEW}`);
+    else if (opened()) history.back();
+    else history.replaceState(history.state, "", page);
   };
   onMount(() => {
     const hash = () => setOpen(location.hash === REVIEW);
     window.addEventListener("hashchange", hash);
     onCleanup(() => window.removeEventListener("hashchange", hash));
   });
-  return { open, show };
+  return { open, at, show };
 }
 
 /** How many changes many pictures show the review's first pass judges at once. */
@@ -143,7 +151,7 @@ export const changesCount = (run: Run) => changesOf(run, picturesOf(run), new Se
 
 /** The review of a run's pictures over the work page, and the ways into it besides its button
  * (`data-open-review`, which the focus returns to): R, the palette, and a link ending `#review`. */
-export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker | undefined; open: boolean; show: (on: boolean) => void }) {
+export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker | undefined; open: boolean; at: string | undefined; show: (on: boolean) => void }) {
   onMount(() => {
     const away = commands.add({ id: "review", kind: "command", title: "Review pictures", detail: `${picturesOf(props.run).length} pictures`, run: () => props.show(true) });
     // R opens the review over the work page, as its button does.
@@ -164,15 +172,16 @@ export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker
   return (
     <Show when={props.open}>
       <Portal>
-        <Review run={props.run} state={props.state} viewer={props.viewer} onClose={() => props.show(false)} />
+        <Review run={props.run} state={props.state} viewer={props.viewer} at={props.at} onClose={() => props.show(false)} />
       </Portal>
     </Show>
   );
 }
 
 /** The review: the passes, the sidebar of the pass shown, the stage with its strip of runs and
- * the bar under it, and the rest of the proof on P. */
-function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; onClose: () => void }) {
+ * the bar under it, and the rest of the proof on P. It opens on the picture `at`, in its change
+ * when it is one of many that show it, else on the first that waits. */
+function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; at: string | undefined; onClose: () => void }) {
   // A wide reach picked in an earlier review never says looks right unseen in this one.
   setLastReach("this");
   const files = grantOf(() => props.run.id);
@@ -184,10 +193,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   // The rest's pictures to look at first, those with nothing to look at after them, folded.
   const restToLook = createMemo(() => rest().filter(toLookAt));
   const restQuiet = createMemo(() => rest().filter((p) => !toLookAt(p)));
-  const [quietOpen, setQuietOpen] = createSignal(false);
-  const [pass, setPass] = createSignal<Pass>(changes().length ? "changes" : "rest");
+  const at = untrack(() => pictures().find((p) => p.key === props.at)?.key);
+  const atRest = untrack(() => rest().some((p) => p.key === at));
+  const [quietOpen, setQuietOpen] = createSignal(untrack(() => restQuiet().some((p) => p.key === at)));
+  const [pass, setPass] = createSignal<Pass>(changes().length && !atRest ? "changes" : "rest");
   // The picture picked in each pass, so Tab comes back to where a person was.
-  const [picked, setPicked] = createSignal<Record<Pass, string | undefined>>({ changes: undefined, rest: undefined });
+  const [picked, setPicked] = createSignal<Record<Pass, string | undefined>>({ changes: atRest ? undefined : at, rest: atRest ? at : undefined });
   // The order j and k step through: the changes' pictures change by change, or the rest.
   const order = createMemo(() =>
     pass() === "changes" ? changes().flatMap((c) => c.members) : [...restToLook(), ...(quietOpen() || !restToLook().length ? restQuiet() : [])],
@@ -545,7 +556,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   let root!: HTMLDivElement;
   onMount(() => {
     // A dialog over the work page: the page under it takes no focus nor clicks while it is
-    // open, it has the focus, and closing it gives the focus back to the way in.
+    // open, it has the focus, and closing it gives the focus back to the way in: what had it, or
+    // the Review button when nothing did (R, a link).
+    const from = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     const under = [...(document.getElementById("app")?.children ?? [])].filter((e) => !e.contains(root) && !e.hasAttribute("inert"));
     for (const e of under) e.setAttribute("inert", "");
     root.focus({ preventScroll: true });
@@ -565,7 +578,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     onCleanup(() => {
       root.removeEventListener("keydown", round);
       for (const e of under) e.removeAttribute("inert");
-      document.querySelector<HTMLElement>("[data-open-review]")?.focus({ preventScroll: true });
+      (from?.isConnected ? from : document.querySelector<HTMLElement>("[data-open-review]"))?.focus({ preventScroll: true });
     });
   });
 
