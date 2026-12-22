@@ -2,7 +2,8 @@
 // picture that waits, and stepping keeps the picture where it was on the screen.
 
 import { type Page, expect, test } from "@playwright/test";
-import { onScreen, pick, show } from "./host";
+import type { Note, Snapshot } from "../src/proof";
+import { onScreen, pick, serve, settled, show } from "./host";
 import { MANY, ONE_CHANGE, WORK, REVIEW_PATH, WORK_PATH } from "./states";
 
 const current = "[data-picture][aria-current=true]";
@@ -556,6 +557,91 @@ test("a note of another variant is made here in its place and words, or lends it
   await expect(page.locator("[data-elsewhere] .who")).toHaveText("desktop / light, desktop / dark");
   await page.locator("[data-use-words]").first().click();
   await expect(page.locator("textarea[data-words]")).toHaveValue(/The banner pushes the card down/);
+});
+
+// The page redraws what it shows at every live event, and when a note a person made settles. A
+// row that says the same keeps its buttons, so a press under way when that happens still takes.
+/** Presses `button` on `picture` and holds it while a live event arrives, for the test to release:
+ * someone else's note on a picture of another screen, which changes the work's notes but moves
+ * nothing near the button. */
+async function pressedThroughLiveEvent(page: Page, picture: string, button: string) {
+  const world = WORK["needs-change"]!.world;
+  const live = world.live as Snapshot & { kind: "snapshot" };
+  const socket = await serve(page, world);
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await pick(page, `ee-page-look/${picture}`);
+  await page.locator(button).scrollIntoViewIfNeeded();
+  const box = (await page.locator(button).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const other = live.review!.pictures.find((p) => p.standing === "waits" && !p.name.startsWith("profile/"))!.name;
+  const note: Note = { ...live.notes![0]!, id: "n9", picture: other, by: "ana", words: "The total is cut off." };
+  socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "note", note } });
+  await expect(page.locator(`[data-picture="ee-page-look/${other}"]`).first()).toHaveAttribute("data-verdict", "needs_change");
+}
+
+test("Add here takes when a live event comes while it is pressed", async ({ page }) => {
+  await pressedThroughLiveEvent(page, "profile/desktop/dark.png", "[data-copy-note]");
+  const made = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
+  await page.mouse.up();
+  expect((await made).postDataJSON()).toMatchObject({ picture: "profile/desktop/dark.png", link: "n1" });
+});
+
+// A note just made shows at once, waits for the host's own id, and then shows as the host's event
+// has it, as its answer has it, and as the event has it again: the same note each time.
+test("Add here waits for the host to know a note just made, and takes when it settles while it is pressed", async ({ page }) => {
+  const world = WORK["needs-change"]!.world;
+  const live = world.live as Snapshot & { kind: "snapshot" };
+  const socket = await serve(page, world);
+  let taken = (_: Note) => {};
+  const asked = new Promise<Note>((done) => (taken = done));
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/v2/runs/*/notes", async (route) => {
+    const ask = route.request().postDataJSON() as Omit<Note, "id" | "run" | "head" | "by" | "at" | "state">;
+    const run = live.runs[0]!;
+    const note: Note = { ...ask, id: "n50", run: run.id, head: run.head, by: "mara", at: live.seq, state: "open" };
+    taken(note);
+    await answered;
+    await route.fulfill({ status: 201, json: { note } });
+  });
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", "ee-page-look/profile/desktop/light.png");
+  await page.keyboard.press("n");
+  const words = "The save button sits too low.";
+  await page.locator("textarea[data-words]").fill(words);
+  await page.keyboard.press("Control+Enter");
+  const note = await asked;
+  await page.keyboard.press("t");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", "ee-page-look/profile/desktop/dark.png");
+  const add = page.locator("[data-elsewhere] li", { hasText: words }).locator("[data-copy-note]");
+  // The host does not know it yet, so nothing can be linked with it.
+  await expect(add).toBeDisabled();
+  socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "note", note } });
+  await expect(add).toBeEnabled();
+  await add.scrollIntoViewIfNeeded();
+  const box = (await add.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const said = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/notes"));
+  answer();
+  await said;
+  // The next live event settles it.
+  const other = live.review!.pictures.find((p) => p.standing === "waits" && !p.name.startsWith("profile/"))!.name;
+  socket.send({ kind: "work", seq: live.seq + 2, change: { kind: "note", note: { ...live.notes![0]!, id: "n99", picture: other, by: "ana", words: "The total is cut off." } } });
+  await expect(page.locator(`[data-picture="ee-page-look/${other}"]`).first()).toHaveAttribute("data-verdict", "needs_change");
+  const copied = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
+  await page.mouse.up();
+  expect((await copied).postDataJSON()).toMatchObject({ picture: "profile/desktop/dark.png", link: "n50" });
+});
+
+test("a note's Edit takes when a live event comes while it is pressed", async ({ page }) => {
+  await pressedThroughLiveEvent(page, "profile/desktop/light.png", '[data-notes] [data-note="n1"] [data-edit]');
+  await page.mouse.up();
+  await expect(page.locator("textarea[data-edit-words]")).toBeVisible();
 });
 
 const zoomOf = (page: import("@playwright/test").Page) =>
