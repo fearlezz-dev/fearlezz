@@ -1198,6 +1198,71 @@ test("words not sent yet stay with their picture, and Esc goes back to them befo
   await expect(page.locator("[data-review]")).toHaveCount(0);
 });
 
+/** Holds back the host's answer to a new note until the returned function refuses it. */
+async function refusesLate(page: import("@playwright/test").Page): Promise<() => void> {
+  let refuse = () => {};
+  const late = new Promise<void>((done) => (refuse = done));
+  await page.route("**/api/v2/runs/*/notes", async (route) => {
+    await late;
+    await route.fulfill({ status: 403, json: { error: "no write access" } });
+  });
+  return refuse;
+}
+
+test("a note refused late goes back to its picture, above the words written there since", async ({ page }) => {
+  const refuse = await refusesLate(page);
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const words = page.locator("textarea[data-words]");
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press("n");
+  await words.fill("Too dark");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("j");
+  await expect(page.locator(current)).not.toHaveAttribute("data-picture", first);
+  refuse();
+  await expect(page.locator("[data-review] [role=alert]")).toContainText("no write access");
+  await expect(words, "not on the picture shown").toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+  await expect(words).toHaveValue("Too tight\n\nToo dark");
+});
+
+test("a note refused after the review was opened again is there to write again", async ({ page }) => {
+  const refuse = await refusesLate(page);
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const review = page.locator("[data-review]");
+  const words = page.locator("textarea[data-words]");
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  await expect(words).toHaveCount(0);
+  refuse();
+  await expect(words).toHaveValue("Too tight");
+});
+
+test("the line that an edit is not saved goes once the edit is cancelled", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  await page.locator('[data-notes] [data-note="n1"] [data-edit]').click();
+  await expect(page.locator("textarea[data-edit-words]")).toBeFocused();
+  await page.locator("[data-review]").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-held]")).toHaveText("Not saved yet. Save it or cancel it first.");
+  await page.locator("[data-edit-note]").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("textarea[data-edit-words]")).toHaveCount(0);
+  await expect(page.locator("[data-held]")).toHaveCount(0);
+});
+
 test("a tap on the picture keeps the words of the note being written", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await onScreen(page);

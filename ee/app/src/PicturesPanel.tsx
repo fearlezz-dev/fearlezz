@@ -70,14 +70,14 @@ const [unsaid, setUnsaid] = createSignal<Readonly<Record<string, Unsaid>>>({});
 
 /** Grows a textarea with its words from three lines to six, then it scrolls inside; CSS does
  * it where the browser knows `field-sizing`, this elsewhere. */
-function grows(el: HTMLTextAreaElement) {
+function grows(el: HTMLTextAreaElement, words: () => string) {
   if (CSS.supports("field-sizing", "content")) return;
-  const fit = () => {
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
-  };
-  el.addEventListener("input", fit);
-  queueMicrotask(fit);
+  createEffect(
+    on(words, () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    }),
+  );
 }
 
 /** Whether the page may move: a stamped sheet then leaves over the next one. */
@@ -401,6 +401,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       setHeld(false);
     });
   createEffect(on(currentKey, restore));
+  // A note refused after the review was drawn anew comes back to this one through its words alone.
+  createEffect(() => {
+    if (unsaidOn(currentKey()) && !untrack(composing)) restore();
+  });
   /** Keeps the words of the note on picture `key`; without any it is only open. */
   const write = (key: string, note: Unsaid) =>
     batch(() => {
@@ -410,6 +414,11 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       setDraft(note.draft);
       setComposing(true);
     });
+  /** Gives a refused note back to its picture, above any words written there since. */
+  const giveBack = (key: string, note: Unsaid) => {
+    const since = unsaidOn(key);
+    write(key, since ? { ...since, words: `${note.words}\n\n${since.words}`, from: since.from ?? note.from } : note);
+  };
   /** Marks where the note being written is, its words as they are. */
   const place = (next: Draft) => {
     const key = currentKey();
@@ -1118,6 +1127,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 held={held()}
                 onPlace={place}
                 onWrite={write}
+                onRefused={giveBack}
+                onEdit={() => setHeld(false)}
                 onDrop={drop}
               />
             )}
@@ -1430,8 +1441,12 @@ function ReviewBar(props: {
   held: boolean;
   /** Marks where the note being written is. */
   onPlace: (draft: Draft) => void;
-  /** Writes the note on a picture, by its key: the one shown, or one a refused note goes back to. */
+  /** Writes the note on the picture of this key. */
   onWrite: (key: string, note: Unsaid) => void;
+  /** Gives a refused note back to the picture of this key. */
+  onRefused: (key: string, note: Unsaid) => void;
+  /** The edit of a note moved on: it began, has other words, or ended. */
+  onEdit: () => void;
   /** Drops the note being written, its words too. */
   onDrop: () => void;
   /** Every variant of the screen, for a looks right that reaches more than this picture. */
@@ -1462,6 +1477,7 @@ function ReviewBar(props: {
   const words = () => props.words?.words ?? "";
   // The note being edited, and its words so far.
   const [editing, setEditing] = createSignal<{ id: string; words: string }>();
+  createEffect(on(editing, () => props.onEdit(), { defer: true }));
   // Whether an edit takes the linked notes along: almost always, so it starts checked.
   const [alsoLinked, setAlsoLinked] = createSignal(true);
   const verdict = createMemo(() => verdictOf(props.state, props.run, props.shown));
@@ -1557,7 +1573,7 @@ function ReviewBar(props: {
     // Refused, the note comes back to write again, as it was, on the picture it was on.
     if (refused) {
       setError(on.key === props.shown.key ? refused : `Your note on ${title(on.parts)}: ${refused}`);
-      props.onWrite(on.key, { draft: d, words: text, from: link });
+      props.onRefused(on.key, { draft: d, words: text, from: link });
     }
   };
   // Saves the words being edited, on that note alone or with `linked` on its linked notes too.
@@ -1811,7 +1827,7 @@ function ReviewBar(props: {
                     <textarea
                       data-edit-words
                       rows="3"
-                      ref={grows}
+                      ref={(el) => grows(el, () => editing()?.words ?? "")}
                       value={editing()?.words ?? ""}
                       aria-label="The note's words"
                       onInput={(e) => setEditing({ id: n.note.id, words: e.currentTarget.value })}
@@ -1912,7 +1928,7 @@ function ReviewBar(props: {
               <textarea
                 data-words
                 rows="3"
-                ref={grows}
+                ref={(el) => grows(el, words)}
                 maxLength={2000}
                 placeholder="What should change? Drag on the picture to point at it."
                 value={words()}
