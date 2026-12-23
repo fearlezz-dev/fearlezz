@@ -1,13 +1,13 @@
 // A run's pictures under review, as a draftsman checks revisions of a drawing. The work page
 // shows how many wait and opens the review over it (its button, R, or a link ending `#review`);
 // Esc goes back. The review fills the window and never scrolls, only its sheet index does. It
-// goes in two passes: first the changes many pictures show, each judged and noted once (the
+// goes in two passes: first the changes many pictures share, where one look answers for all (the
 // biggest first, every picture's changed spot side by side under the stage, so an odd one stands
 // out and x splits it off), then the rest alone in the tool's order, a screen per row of the
 // index and a cell per theme and viewport. Tab switches pass, j and k step, y stamps looks right
-// (on a whole change, or as far as the last reach), Shift+Y picks the reach, 1 to 5 pick the way
-// to compare, F grows the drawing and drops the bands, P opens the rest of the proof. A phone
-// has its own layout: one plate, a tap flips A and B, a hold shows the redline, a swipe moves
+// (on all of a change the one shown answers for, or as far as the last reach), Shift+Y picks the
+// reach, 1 to 5 pick the way to compare, F grows the drawing and drops the bands, P opens the
+// rest of the proof. A phone has its own layout: one plate, a tap flips A and B, a hold shows the redline, a swipe moves
 // between sheets, and the index pulls up from the bottom.
 
 import { checksAgainOnR } from "./StuckSheet";

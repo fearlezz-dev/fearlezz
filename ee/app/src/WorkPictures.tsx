@@ -153,7 +153,8 @@ export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefine
   };
   /** How many pictures of a change the one its row opens answers for. */
   const one = (g: Change) => yesFor(props.state, props.run, g.members[0]!, g).length;
-  const waits = (p: Shown) => standingOf(props.state, props.run, p) === "none";
+  // Said of it: one with an open note does not wait for a look, and does not look right either.
+  const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right";
   return (
     <Show
       when={any() && parts().look.length}
@@ -173,7 +174,7 @@ export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefine
         <Sheet class="wk-pictures" data={{ "data-pictures": "" }} title="More pictures" end={same() ? `${same()} stayed the same` : undefined}>
           <Show when={alone().length}>
             <ul class="wk-plates" aria-label="Changed on their own">
-              <For each={alone().slice(0, GLANCE)}>{(p) => <Plate shown={p} files={files() ?? ""} right={!waits(p)} onOpen={() => props.onReview(p.key)} />}</For>
+              <For each={alone().slice(0, GLANCE)}>{(p) => <Plate shown={p} files={files() ?? ""} right={right(p)} onOpen={() => props.onReview(p.key)} />}</For>
             </ul>
             <Show when={alone().length > GLANCE}>
               <button type="button" class="wk-fold" onClick={() => props.onReview()}>
@@ -194,7 +195,7 @@ export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefine
                         <b>One look for {one(g) === 1 ? "1 picture" : `${one(g)} pictures`}</b>
                         <Show when={g.members.length - one(g)}>{(more) => <span>{more()} more with a note of {more() === 1 ? "its" : "their"} own.</span>}</Show>
                       </span>
-                      <Show when={!g.members.some(waits)}>
+                      <Show when={g.members.every(right)}>
                         <Mark level="quiet" tone="ok" seed={g.key}>
                           looks right
                         </Mark>

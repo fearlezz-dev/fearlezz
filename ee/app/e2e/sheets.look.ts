@@ -303,6 +303,33 @@ test("a picture with a note of its own is not among those one look answers for",
   await expect(page.locator("[data-shared-change]").first()).toHaveText(/^One look for 2 pictures\s*1 more with a note of its own\./);
 });
 
+test("a picture with an open note is never said to look right", async ({ page }) => {
+  const { world } = WORK.changes!;
+  const live = world.live as Snapshot;
+  const run = live.runs[0]!;
+  const look = run.checks.find((c) => c.id === "ee-page-look")!;
+  const [note] = (WORK["needs-change"]!.world.live as Snapshot).notes!;
+  const noted = "team/desktop/light.png";
+  const verdicts = look.look!.items
+    .filter((p) => p.name !== noted)
+    .map((p) => ({ check: look.id, picture: p.name, key: look.keys![p.name]!, by: "mara", at: run.opened, run: run.id, head: run.head }));
+  const notes = [{ ...note!, run: run.id, check: look.id, picture: noted }];
+  await show(page, WORK_PATH, { ...world, live: { ...live, kind: "snapshot", verdicts, notes } });
+  const rows = page.locator("[data-shared-change]");
+  await expect(rows.nth(1)).toContainText("looks right");
+  await expect(rows.first()).toContainText("1 more with a note of its own.");
+  await expect(rows.first()).not.toContainText("looks right");
+
+  // Nor the plate of one that changed on its own.
+  const alone = WORK["waits-for-you"]!.world;
+  const waiting = alone.live as Snapshot;
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await show(page, WORK_PATH, { ...alone, live: { ...waiting, kind: "snapshot", notes: [{ ...note!, run: waiting.runs[0]!.id, check: look.id, picture: "profile/desktop/dark.png" }] } });
+  const plate = page.locator('[data-glance="ee-page-look/profile/desktop/dark.png"]');
+  await expect(plate).toContainText("changed");
+  await expect(plate).not.toContainText("looks right");
+});
+
 test("a film large on the work page shows the moment that changed", async ({ page }) => {
   await show(page, WORK_PATH, WORK["look-again"]!.world);
   const large = page.locator("[data-first]");
