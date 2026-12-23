@@ -20,7 +20,7 @@ Every command ends with a `next:` line (JSON output and errors aside); follow it
 1. Work on a branch; its journal starts by itself. Before you build, say what was asked with `fearlezz say asked` and show that list to the developer (What was asked, below); no answer is needed to go on.
 2. When the change fixes a bug or adds behavior, add a test that shows it, so a check proves it.
 3. Change code. `fearlezz --plan` shows the checks per stage and where each stands; any change needs every check not on a schedule.
-4. `fearlezz run` runs the checks due in the current stage. A check whose inputs did not change reuses its earlier result, so run it often.
+4. `fearlezz run` runs the checks due in the current stage. A check whose inputs did not change reuses its earlier result, so run it often. When the project gives exploring no checks, the first run goes on to the first stage that has some.
 5. When a check fails, read the tail it prints (and the log path), fix the cause, run again.
 6. `fearlezz run --stage <next>` when the stage's proof is in. Going back is fine: `fearlezz run --stage working --no-run --reason "<why>"`.
 7. The last stage takes over what this work already passed on the same inputs, one `reused` line per check saying from when, and runs the rest (always the checks that need services or the preview, and all of them for a pull request from a fork or when `gh` was not signed in or `origin` is not plainly on GitHub). `next: all proof is in: ready to merge` means done; it needs every check green and everything committed. Changed pictures never hold it: the last stage says how many changed, and a person reviews them on the pull request. Until then the run exits non-zero.

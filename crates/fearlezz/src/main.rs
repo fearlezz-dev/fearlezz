@@ -925,6 +925,10 @@ fn dispatch(cmd: Cmd) -> Result<bool> {
                     println!("next: {}", ctx.view(&ctx.journal()?)?.next);
                     return Ok(true);
                 }
+            } else if checks.is_empty()
+                && let Some(first) = ctx.view(&ctx.journal()?)?.starts_at
+            {
+                move_stage(&ctx, ctx.config.stages.name(first).to_string(), None)?;
             }
             prove::run(&ctx, ctx.journal()?, &checks, fresh, None)
         }
