@@ -225,11 +225,10 @@ describe("connect", () => {
     stop();
   });
 
-  // The board adds the tree of efforts to its feed beside the connection, so a state kept back
-  // here would put the board before it back on the page.
+  // The repository page connects so: it follows every state, and gathers none.
   test("without a time to gather, each state is handed on as it comes", () => {
     const shown: unknown[] = [];
-    const stop = connect<number, number>("/board", feed, (s) => shown.push(s.kind === "live" ? s.state : s.kind));
+    const stop = connect<number, number>("/repository", feed, (s) => shown.push(s.kind === "live" ? s.state : s.kind));
     for (let n = 1; n <= 3; n++) Socket.last.send(n);
     expect(shown).toEqual([1, 2, 3]);
     stop();
