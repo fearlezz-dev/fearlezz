@@ -1,0 +1,589 @@
+//! Comments and attributes that silence a linter: a proof that passes says which new ones
+//! silence a rule that blocks, or every rule, lists the others, and never blocks on any.
+
+// Clippy applies its test allowances (unwrap, expect, panic) only to cfg(test) code.
+#![cfg(test)]
+
+mod common;
+
+use common::Repo;
+use serde_json::{Value, json};
+
+/// A linter for every language that finds nothing, with a rule of each kind.
+const CONFIG: &str = r#"
+[check.lint]
+run = 'true > "$FEARLEZZ_OUT/findings.jsonl"'
+stage = "working"
+findings = { read = "jsonl", lints = ["clippy", "rustc", "biome", "eslint", "oxlint", "ruff", "detekt", "golangci", "dart"] }
+
+[settings.clippy]
+allow-expect-in-tests = true
+
+[lints.clippy]
+unwrap_used = "gate"
+expect_used = "gate"
+too_many_lines = "hint"
+
+[lints.rustc]
+dead_code = "flag"
+
+[lints.biome]
+"suspicious/noExplicitAny" = "gate"
+"style/useConst" = "hint"
+
+[lints.eslint]
+no-debugger = "gate"
+no-console = "hint"
+
+[lints.oxlint]
+"typescript/no-floating-promises" = "gate"
+
+[lints.ruff]
+F401 = "gate"
+E501 = "hint"
+
+[lints.detekt]
+"style/MagicNumber" = "gate"
+
+[lints.golangci]
+errcheck = "gate"
+lll = "hint"
+
+[lints.dart]
+avoid_print = "gate"
+prefer_const = "hint"
+"#;
+
+const SAYS: &str = "silences a lint rule that blocks, or every rule";
+
+/// What the proof of a change from the files `before` to the files `after` (None takes one
+/// away) says of its suppressions, as `rule@file:line` with `*` for every rule: those it warns
+/// of, and the others.
+fn change(before: &[(&str, &str)], after: &[(&str, Option<&str>)]) -> (Vec<String>, Vec<String>) {
+    let (out, proof) = prove(CONFIG, before, after);
+    let mut warned = Vec::new();
+    let mut listed = Vec::new();
+    for s in proof["suppressions"].as_array().into_iter().flatten() {
+        let said = format!(
+            "{}@{}:{}",
+            s["rule"].as_str().unwrap_or("*"),
+            s["file"].as_str().unwrap(),
+            s["line"]
+        );
+        if s["silences"] == "other" {
+            listed.push(said);
+        } else {
+            warned.push(said);
+        }
+    }
+    assert_eq!(
+        out.stdout.contains(SAYS),
+        !warned.is_empty(),
+        "{}",
+        out.stdout
+    );
+    (warned, listed)
+}
+
+/// A repository of `files` whose tools have their rules, on a branch of its own.
+fn synced(config: &str, files: &[(&str, &str)]) -> Repo {
+    let repo = Repo::new(config, files);
+    repo.write(".gitignore", "out/\n");
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    );
+    let sync = repo.fz(&["setup", "sync"]);
+    assert!(sync.ok, "{}\n{}", sync.stdout, sync.stderr);
+    repo.commit("chore: sync");
+    repo.branch("change");
+    repo
+}
+
+fn prove(
+    config: &str,
+    before: &[(&str, &str)],
+    after: &[(&str, Option<&str>)],
+) -> (common::Output, Value) {
+    let repo = synced(config, before);
+    for (path, text) in after {
+        match text {
+            Some(text) => repo.write(path, text),
+            None => std::fs::remove_file(repo.path(path)).unwrap(),
+        }
+    }
+    repo.commit("refactor: a");
+    let bundle = repo.path("out");
+    let out = repo.fz(&["run", "--ci", "--proof", bundle.to_str().unwrap()]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let proof = serde_json::from_slice(&std::fs::read(bundle.join("proof.json")).unwrap()).unwrap();
+    (out, proof)
+}
+
+/// The suppressions of new files alone.
+fn new(files: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {
+    let files: Vec<_> = files.iter().map(|(p, t)| (*p, Some(*t))).collect();
+    change(&[("README", "a\n")], &files)
+}
+
+fn none() -> (Vec<String>, Vec<String>) {
+    (Vec::new(), Vec::new())
+}
+
+#[test]
+fn a_new_suppression_of_a_rule_that_blocks_is_told_whatever_its_reason() {
+    let (out, proof) = prove(
+        CONFIG,
+        &[("src/lib.rs", "pub fn a() {}\n")],
+        &[(
+            "src/lib.rs",
+            Some(
+                "#[expect(\n    clippy::unwrap_used,\n    reason = \"it (never) fails\"\n)]\n\
+                 pub fn a() {}\n\n#[allow(dead_code)]\nfn b() {}\n",
+            ),
+        )],
+    );
+    for line in [
+        "What this proof does not show:",
+        "  the change silences a lint rule that blocks, or every rule, in 1 place: \
+         `clippy::unwrap_used` at src/lib.rs:2",
+        "new lint suppression, no rule that blocks: `dead_code` at src/lib.rs:7",
+    ] {
+        assert!(out.stdout.contains(line), "{line}\n{}", out.stdout);
+    }
+    assert_eq!(
+        proof["suppressions"],
+        json!([
+            {"file": "src/lib.rs", "line": 2, "rule": "clippy::unwrap_used", "silences": "blocking"},
+            {"file": "src/lib.rs", "line": 7, "rule": "dead_code", "silences": "other"},
+        ])
+    );
+}
+
+#[test]
+fn the_final_stage_tells_it_too_and_is_ready() {
+    let repo = synced(CONFIG, &[("a.go", "package a\n")]);
+    repo.write("a.go", "package a\n\nvar b = c() //nolint\n");
+    repo.commit("refactor: a");
+    let out = repo.fz(&["run", "--stage", "merge", "--reason", "done"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("in 1 place: every rule at a.go:3"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(out.last_line(), "next: all proof is in: ready to merge");
+}
+
+#[test]
+fn each_tool_says_it_in_its_own_words() {
+    let (warned, listed) = new(&[
+        (
+            "a.rs",
+            "#![allow(warnings)]\n#[cfg_attr(unix, allow(clippy::too_many_lines, clippy::unwrap_used))]\nfn a() {}\n#[allow(clippy::pedantic)]\nfn b() {}\n",
+        ),
+        (
+            "b.ts",
+            "// biome-ignore lint/suspicious/noExplicitAny: it is any\nlet a: any;\n// biome-ignore lint: all\nlet b;\n// biome-ignore lint/style/useConst: later\nlet c;\n// biome-ignore format: a table\nlet d;\n",
+        ),
+        (
+            "c.ts",
+            "debugger; // eslint-disable-line no-debugger, no-console -- why, not\n/* eslint-disable */\n// eslint-disable-next-line @typescript-eslint/no-floating-promises\nf();\n// @ts-expect-error it is wrong\ng(1);\n",
+        ),
+        (
+            "d.py",
+            "import a  # noqa: F401\nb = 1  # noqa\nc = 1  # noqa: E501\nd = 1  # type: ignore[arg-type]\ne = 1  # type: ignore\n",
+        ),
+        (
+            "e.kt",
+            "@Suppress(\"MagicNumber\", \"UNCHECKED_CAST\")\nval a = 7\n@file:Suppress(\"all\")\n",
+        ),
+        (
+            "f.go",
+            "package f\n\nvar a = b() //nolint:errcheck,lll // no error\n",
+        ),
+        (
+            "g.dart",
+            "// ignore: avoid_print, prefer_const\nvoid a() {}\n// ignore_for_file: type=lint\n",
+        ),
+        ("h.sh", "# shellcheck disable=SC2086\necho $a\n"),
+        (
+            "i.svelte",
+            "<script>\n  let a;\n</script>\n<!-- svelte-ignore a11y_autofocus -->\n<input />\n",
+        ),
+        (
+            "j.yaml",
+            "key: abc # gitleaks:allow\nuses: a # zizmor: ignore[unpinned-uses]\n",
+        ),
+    ]);
+    assert_eq!(
+        warned,
+        [
+            "warnings@a.rs:1",
+            "clippy::unwrap_used@a.rs:2",
+            "clippy::pedantic@a.rs:4",
+            "lint/suspicious/noExplicitAny@b.ts:1",
+            "*@b.ts:3",
+            "no-debugger@c.ts:1",
+            "*@c.ts:2",
+            "@typescript-eslint/no-floating-promises@c.ts:3",
+            "*@c.ts:5",
+            "F401@d.py:1",
+            "*@d.py:2",
+            "*@d.py:5",
+            "MagicNumber@e.kt:1",
+            "*@e.kt:3",
+            "errcheck@f.go:3",
+            "avoid_print@g.dart:1",
+            "*@g.dart:3",
+            "*@j.yaml:1",
+        ]
+    );
+    assert_eq!(
+        listed,
+        [
+            "clippy::too_many_lines@a.rs:2",
+            "lint/style/useConst@b.ts:5",
+            "no-console@c.ts:1",
+            "E501@d.py:3",
+            "arg-type@d.py:4",
+            "UNCHECKED_CAST@e.kt:1",
+            "lll@f.go:3",
+            "prefer_const@g.dart:1",
+            "SC2086@h.sh:1",
+            "a11y_autofocus@i.svelte:4",
+            "unpinned-uses@j.yaml:2",
+        ]
+    );
+}
+
+#[test]
+fn words_in_a_string_or_in_prose_silence_nothing() {
+    let found = new(&[
+        (
+            "a.rs",
+            "const A: &str = r#\"\n#[allow(clippy::unwrap_used)]\n\"quoted\" // nolint\n\"#;\n/// Never write `#[allow(clippy::unwrap_used)]`.\n// #[allow(warnings)]\nconst B: char = '\"';\nfn c<'a>(d: &'a str) {}\nconst E: &str = \"\n#[allow(warnings)]\";\n",
+        ),
+        (
+            "b.ts",
+            "const a = \"// eslint-disable-line\";\nconst b = `\n// @ts-ignore\n${c(`// @ts-ignore`)}\n/* eslint-disable */`;\n// We took the eslint-disable away.\nconst d = /[`\"/*]/;\nconst e = `// @ts-nocheck`;\n",
+        ),
+        (
+            "c.py",
+            "\"\"\"\n# noqa\n\"\"\"\na = '# type: ignore'\n# There is no noqa here.\n",
+        ),
+        ("d.sh", "echo '\n# shellcheck disable=SC2086\n' \"${#a}\"\n"),
+        (
+            "f.ts",
+            "// a(); // eslint-disable-line no-debugger\n// Write // @ts-ignore above it.\n",
+        ),
+        (
+            "g.go",
+            "package g\n\n// Never write //nolint:errcheck here.\n",
+        ),
+        ("h.py", "# Use `# noqa: F401` for it.\n"),
+        ("i.html", "<p>// @ts-ignore</p>\n"),
+        ("docs.md", "<!-- eslint-disable -->\n# noqa\n"),
+        ("tests/fixtures/e.ts", "// @ts-ignore\na();\n"),
+        ("vendor/f.go", "package f //nolint\n"),
+    ]);
+    assert_eq!(found, none());
+}
+
+/// Whether changing one file from `before` to `after` silences anything new.
+fn edit(path: &str, before: &str, after: &str) -> bool {
+    let (warned, listed) = change(&[(path, before)], &[(path, Some(after))]);
+    !warned.is_empty() || !listed.is_empty()
+}
+
+#[test]
+fn one_that_was_there_already_is_not_new() {
+    let old = "#[allow(clippy::unwrap_used)]\nfn a() {\n    b();\n}\n\nfn c() {}\n";
+    // In its place, over a function with another name, with a reason it did not have.
+    let renamed = old
+        .replace("fn a", "fn a2")
+        .replace("used)", "used, reason = \"r\")");
+    assert!(!edit("a.rs", old, &renamed));
+    // Moved within its file.
+    let moved =
+        "fn c() {}\n\n#[allow(clippy::unwrap_used, reason = \"r\")]\nfn a() {\n    b();\n}\n";
+    assert!(!edit("a.rs", old, moved));
+    // Moved into another file, whose own indent it takes.
+    let found = change(
+        &[("a.rs", old), ("b.rs", "fn d() {}\n")],
+        &[
+            ("a.rs", Some("fn c() {}\n")),
+            (
+                "b.rs",
+                Some(
+                    "fn d() {}\nmod e {\n    #[allow(clippy::unwrap_used)]\n    fn a() {\n        b();\n    }\n}\n",
+                ),
+            ),
+        ],
+    );
+    assert_eq!(found, none());
+    // Its file renamed, and changed right where it is.
+    let script = |from: &str| {
+        format!(
+            "/* eslint-disable no-debugger */\nimport a from '{from}';\na();\nb();\nc();\nd();\n"
+        )
+    };
+    let found = change(
+        &[("a.ts", &script("./a"))],
+        &[("a.ts", None), ("x/a.ts", Some(&script("../a")))],
+    );
+    assert_eq!(found, none());
+}
+
+#[test]
+fn a_narrower_one_is_not_new_and_a_wider_one_is() {
+    for (path, wide, narrow) in [
+        (
+            "a.ts",
+            "// eslint-disable-next-line\na();\n",
+            "// eslint-disable-next-line no-debugger\na();\n",
+        ),
+        (
+            "a.ts",
+            "/* eslint-disable */\na();\n\nb();\n",
+            "a();\n\nb(); // eslint-disable-line no-debugger\n",
+        ),
+        ("a.py", "a = 1  # noqa\n", "a = 1  # noqa: F401, E501\n"),
+        (
+            "a.rs",
+            "#![allow(clippy::unwrap_used)]\n\nfn a() {}\n",
+            "#[allow(clippy::unwrap_used)]\nfn a() {}\n",
+        ),
+        (
+            "a.rs",
+            "#![allow(clippy::unwrap_used)]\nfn a() {}\n",
+            "#![cfg_attr(test, allow(clippy::unwrap_used))]\nfn a() {}\n",
+        ),
+    ] {
+        assert!(!edit(path, wide, narrow), "{narrow}");
+        assert!(edit(path, narrow, wide), "{wide}");
+    }
+    // What holds for a part of a file says nothing of the rest.
+    let part = "/* eslint-disable no-debugger */\na();\n/* eslint-enable */\nb();\n";
+    assert!(edit(
+        "a.ts",
+        part,
+        &format!("{part}\nc(); // eslint-disable-line no-debugger\n")
+    ));
+}
+
+#[test]
+fn a_copy_and_one_taken_from_elsewhere_are_new() {
+    let old = "#[allow(clippy::unwrap_used)]\nfn a() {}\n";
+    // The old one is still there, so the same words elsewhere are one more.
+    let (warned, _) = change(
+        &[("a.rs", old)],
+        &[
+            ("a.rs", Some(&format!("{old}fn b() {{}}\n"))),
+            ("b.rs", Some(old)),
+        ],
+    );
+    assert_eq!(warned, ["clippy::unwrap_used@b.rs:1"]);
+    // One that went from other code buys none here.
+    let (warned, _) = change(
+        &[("a.rs", old), ("b.rs", "fn c() {}\n")],
+        &[
+            ("a.rs", Some("fn a() {}\n")),
+            ("b.rs", Some("#[allow(clippy::unwrap_used)]\nfn c() {}\n")),
+        ],
+    );
+    assert_eq!(warned, ["clippy::unwrap_used@b.rs:1"]);
+    // Nor in the same file.
+    let filler = "fn b() {}\n\nfn b2() {}\n\n";
+    assert!(edit(
+        "a.rs",
+        &format!("{old}{filler}"),
+        &format!("{filler}#[allow(clippy::unwrap_used)]\nfn c() {{}}\n")
+    ));
+    // A file moved whole pays for no copy of its code.
+    let (warned, _) = change(
+        &[("a.rs", old)],
+        &[
+            ("a.rs", None),
+            ("b.rs", Some(old)),
+            ("c.rs", Some(&format!("fn d() {{}}\n{old}"))),
+        ],
+    );
+    assert_eq!(warned, ["clippy::unwrap_used@c.rs:2"]);
+    // A second one in a file names the new one, not the first.
+    let (warned, _) = change(
+        &[("a.rs", old)],
+        &[(
+            "a.rs",
+            Some(
+                "#[allow(clippy::unwrap_used)]\nfn z() {}\n#[allow(clippy::unwrap_used)]\nfn a() {}\n",
+            ),
+        )],
+    );
+    assert_eq!(warned, ["clippy::unwrap_used@a.rs:1"]);
+}
+
+#[test]
+fn a_rule_tests_may_break_does_not_block_there() {
+    let helper = "#[allow(clippy::expect_used, clippy::unwrap_used)]\nfn a() {}\n";
+    let inside = "#![cfg_attr(test, allow(clippy::expect_used))]\nfn b() {}\n\n#[cfg(test)]\nmod tests {\n    #[allow(clippy::expect_used)]\n    fn c() {}\n}\n";
+    let (warned, listed) = new(&[
+        ("tests/a.rs", helper),
+        ("src/a.rs", helper),
+        ("src/b.rs", inside),
+    ]);
+    assert_eq!(
+        warned,
+        [
+            "clippy::expect_used@src/a.rs:1",
+            "clippy::unwrap_used@src/a.rs:1",
+            "clippy::unwrap_used@tests/a.rs:1"
+        ]
+    );
+    assert_eq!(
+        listed,
+        [
+            "clippy::expect_used@src/b.rs:1",
+            "clippy::expect_used@src/b.rs:6",
+            "clippy::expect_used@tests/a.rs:1"
+        ]
+    );
+}
+
+#[test]
+fn generated_files_and_files_that_need_no_proof_are_left_out() {
+    let config = format!(
+        "no_proof = [\"notes/**\"]\n{CONFIG}\n[check.gen]\nrun = \"true\"\nstage = \"working\"\ngenerates = [\"gen/**\"]\n"
+    );
+    let ignore = Some("// @ts-nocheck\n");
+    let (_, proof) = prove(
+        &config,
+        &[("README", "a\n")],
+        &[
+            ("gen/a.ts", ignore),
+            ("notes/b.ts", ignore),
+            ("c.ts", ignore),
+        ],
+    );
+    let files: Vec<_> = proof["suppressions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(files, ["c.ts"]);
+}
+
+#[test]
+fn a_split_run_says_it_once_in_the_gate_and_its_summary() {
+    let platform = format!(
+        "[platform.here]\nos = \"{}\"\nruns-on = \"here\"\ndefault = true\n{CONFIG}",
+        std::env::consts::OS
+    );
+    let repo = synced(&platform, &[("a.ts", "a();\n")]);
+    repo.write(".gitignore", "out/\nlegs/\n");
+    repo.write(
+        "a.ts",
+        "// @ts-ignore\na();\nb(); // eslint-disable-line no-console\n",
+    );
+    repo.commit("refactor: a");
+    let leg = repo.path("legs/here");
+    let out = repo.fz(&[
+        "run",
+        "--ci",
+        "--leg",
+        "here",
+        "--proof",
+        leg.to_str().unwrap(),
+    ]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(!out.stdout.contains("silence"), "{}", out.stdout);
+    let (legs, bundle, summary) = (repo.path("legs"), repo.path("out"), repo.path("out.md"));
+    let out = repo.fz_env(
+        &[
+            "run",
+            "--ci",
+            "--gate",
+            legs.to_str().unwrap(),
+            "--proof",
+            bundle.to_str().unwrap(),
+        ],
+        &[("GITHUB_STEP_SUMMARY", summary.to_str().unwrap())],
+    );
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let summary = std::fs::read_to_string(summary).unwrap();
+    for said in [&out.stdout, &summary] {
+        assert_eq!(said.matches(SAYS).count(), 1, "{said}");
+        assert!(said.contains("every rule at a.ts:1"), "{said}");
+        assert!(said.contains("`no-console` at a.ts:3"), "{said}");
+    }
+}
+
+#[test]
+fn every_way_a_linter_takes_it_counts() {
+    for (path, line, rule) in [
+        (
+            "a.go",
+            "var a = b() //nolint:lll, errcheck // why",
+            "errcheck",
+        ),
+        ("a.ts", "/* eslint no-debugger: \"off\" */", "no-debugger"),
+        ("a.ts", "/* Why.\n * @ts-ignore */\na();", "*"),
+        ("resources/js/a.ts", "// @ts-nocheck", "*"),
+        ("a.py", "import a# NoQA: F401", "F401"),
+        ("a.py", "# ruff: disable[F401]", "F401"),
+        ("a.py", "a = 1  # why # noqa", "*"),
+        ("a.kt", "@Suppress(\"detekt:all\")", "*"),
+        (
+            "a.kt",
+            "@Suppress(\"detekt.MagicNumber\")",
+            "detekt.MagicNumber",
+        ),
+        ("a.kt", "@Suppress(\"style\")", "style"),
+        ("a.kt", "@kotlin.Suppress(\"MagicNumber\")", "MagicNumber"),
+        ("a.rs", "#[allow(rust_2018_idioms)]", "rust_2018_idioms"),
+        // After what could pass for a string or a regular expression.
+        (
+            "a.tsx",
+            "const a = <F b={c} />; // eslint-disable-line no-debugger",
+            "no-debugger",
+        ),
+        (
+            "a.tsx",
+            "<p>Don't</p>; // eslint-disable-line no-debugger",
+            "no-debugger",
+        ),
+        ("a.yaml", "name: don't # gitleaks:allow", "*"),
+        (
+            "a.svelte",
+            "<p>src/* `files</p>\n<script>\n  // eslint-disable-next-line no-debugger\n</script>",
+            "no-debugger",
+        ),
+    ] {
+        let (warned, _) = new(&[(path, &format!("{line}\n"))]);
+        let said = warned
+            .iter()
+            .any(|w| w.starts_with(&format!("{rule}@{path}:")));
+        assert!(said, "{path} {line}: {warned:?}");
+    }
+}
+
+#[test]
+fn a_file_that_is_not_all_text_is_read_as_far_as_it_is() {
+    let repo = synced(CONFIG, &[("b.ts", "b();\n")]);
+    repo.git(&["switch", "-q", "main"]);
+    std::fs::write(repo.path("a.py"), b"a = 1\nb = '\xe9'\nc = 1\n").unwrap();
+    repo.commit("chore: a");
+    repo.git(&["switch", "-q", "-C", "change"]);
+    std::fs::write(repo.path("a.py"), b"b = '\xe9'\nc = 1  # noqa\n").unwrap();
+    repo.write("b.ts", "// @ts-ignore\nb();\n");
+    repo.commit("refactor: a");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("in 2 places: every rule at a.py:2, every rule at b.ts:1"),
+        "{}",
+        out.stdout
+    );
+}

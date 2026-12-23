@@ -1,6 +1,6 @@
 //! The few facts Fearlezz needs from git, read through the git CLI.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -91,6 +91,39 @@ impl Git {
         self.git(&["show", &format!("{commit}:{path}")]).map(Some)
     }
 
+    /// The text of `path` in `commit` as far as it is text, None when it has no such file.
+    pub(crate) fn lossy_at(&self, commit: &str, path: &str) -> Result<Option<String>> {
+        let listed = self.git(&["ls-tree", "--name-only", "--full-tree", commit, "--", path])?;
+        if listed.trim().is_empty() {
+            return Ok(None);
+        }
+        let mut show = Command::new("git");
+        show.args(["show", &format!("{commit}:{path}")])
+            .current_dir(&self.root);
+        let text = crate::process::read(&mut show, None)?;
+        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+    }
+
+    /// Each file that git sees as renamed since `from`, the base commit, changed or not, with
+    /// the path it had there.
+    pub(crate) fn renamed(&self, from: &str) -> Result<BTreeMap<String, String>> {
+        let diff = self.git(&[
+            "diff",
+            "--name-status",
+            "-M",
+            "--diff-filter=R",
+            "--no-ext-diff",
+            "-z",
+            from,
+        ])?;
+        let mut fields = diff.split('\0');
+        let mut renamed = BTreeMap::new();
+        while let (Some(_), Some(old), Some(new)) = (fields.next(), fields.next(), fields.next()) {
+            renamed.insert(new.to_owned(), old.to_owned());
+        }
+        Ok(renamed)
+    }
+
     /// `owner/name` of the repository on GitHub that `origin` points at, if it does.
     pub(crate) fn github_repository(&self) -> Option<String> {
         let url = self.git(&["remote", "get-url", "origin"]).ok()?;
@@ -175,6 +208,24 @@ impl Git {
             }
         }
         Ok(same)
+    }
+
+    /// The files that lost lines since `from`, the base commit, one that moved or went too.
+    pub(crate) fn lost_lines(&self, from: &str) -> Result<Vec<String>> {
+        let diff = self.git(&[
+            "diff",
+            "--numstat",
+            "--no-renames",
+            "--no-ext-diff",
+            "-z",
+            from,
+        ])?;
+        let lost = |entry: &str| {
+            let (_, rest) = entry.split_once('\t')?;
+            let (deleted, path) = rest.split_once('\t')?;
+            (deleted != "0" && deleted != "-").then(|| path.to_owned())
+        };
+        Ok(diff.split('\0').filter_map(lost).collect())
     }
 
     /// The lines that differ from `from`, the base commit, for judging findings.
