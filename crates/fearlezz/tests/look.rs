@@ -1248,10 +1248,10 @@ button two 130 "$c" ""
 button three 20 "$c" ",drawbox=x=20:y=80:w=40:h=20:color=$below:t=fill"
 "#;
 
-/// Stills that show exactly the same change are named together, so a person judges it once;
-/// a still with a change more stays apart.
+/// The still on which most changed says which others a look at it answers for, and they name it,
+/// so a person judges them once.
 #[test]
-fn stills_with_the_same_change_are_named_together() {
+fn stills_one_look_answers_for_are_named_together() {
     let repo = Repo::new(
         "[check.screens]\nrun = \"sh buttons.sh\"\nstage = \"look\"\n",
         &[
@@ -1278,14 +1278,15 @@ fn stills_with_the_same_change_are_named_together() {
             .unwrap_or_else(|| panic!("no line for {name}: {}", out.stdout))
     };
     assert!(
-        line("one.png").ends_with("; the same change as two.png"),
+        line("three.png").ends_with("; also shows all that changed on one.png and two.png"),
         "{}",
         out.stdout
     );
-    assert!(
-        line("two.png").ends_with("; the same change as one.png"),
-        "{}",
-        out.stdout
-    );
-    assert!(!line("three.png").contains("same change"), "{}", out.stdout);
+    for less in ["one.png", "two.png"] {
+        assert!(
+            line(less).ends_with("; all that changed on it shows on three.png"),
+            "{}",
+            out.stdout
+        );
+    }
 }

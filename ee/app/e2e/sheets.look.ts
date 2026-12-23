@@ -283,7 +283,16 @@ test("the work page opens with the first picture that changed on its own, large,
   await expect(large).toHaveAttribute("data-glance", "ee-page-look/settings/desktop/light.png");
   await expect(large).toBeInViewport({ ratio: 1 });
   await expect(large.locator("img")).toHaveCount(2);
-  await expect(page.locator("[data-shared-change]")).toHaveText([/^3 pictures show the same change/, /^2 pictures show the same change/]);
+  await expect(page.locator("[data-shared-change]")).toHaveText([/^One look for 3 pictures/, /^One look for 2 pictures/]);
+});
+
+test("a picture with a note of its own is not among those one look answers for", async ({ page }) => {
+  const { world } = WORK.changes!;
+  const live = world.live as Snapshot;
+  const [note] = (WORK["needs-change"]!.world.live as Snapshot).notes!;
+  const notes = [{ ...note!, run: live.runs[0]!.id, check: "ee-page-look", picture: "team/desktop/light.png" }];
+  await show(page, WORK_PATH, { ...world, live: { ...live, kind: "snapshot", notes } });
+  await expect(page.locator("[data-shared-change]").first()).toHaveText(/^One look for 2 pictures\s*1 more with a note of its own\./);
 });
 
 test("a film large on the work page shows the moment that changed", async ({ page }) => {

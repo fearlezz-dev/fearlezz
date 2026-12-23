@@ -4,7 +4,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
 import { NOW, onScreen, pick, serve, settled, show } from "./host";
-import { MANY, ONE_CHANGE, SHARED, WORK, REVIEW_PATH, WORK_PATH } from "./states";
+import { MANY, SHARED, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -225,7 +225,7 @@ test("a looks right taken back at once reaches the host after the looks right", 
 test.describe("a change of 60 pictures", () => {
   const steps = (page: Page) => page.evaluate(() => (window as unknown as { steps: string[] }).steps);
   const watched = async (page: Page) => {
-    await show(page, REVIEW_PATH, ONE_CHANGE);
+    await show(page, REVIEW_PATH, oneChange(60));
     const change = page.locator("[data-change-key]").first();
     await expect(change).toHaveAttribute("data-waits", "60");
     await change.evaluate((el) => {
@@ -1001,7 +1001,7 @@ test("a new run opens the review again on what waits, not on the picture it was 
 });
 
 test("after the last picture the review goes back to the work, once its stamp was seen", async ({ page }) => {
-  await show(page, WORK_PATH, ONE_CHANGE);
+  await show(page, WORK_PATH, oneChange(60));
   const url = page.url();
   await page.locator("[data-open-review]").click();
   await onScreen(page);
@@ -1015,7 +1015,7 @@ test("after the last picture the review goes back to the work, once its stamp wa
 });
 
 test("after the last picture a person who does something more stays in the review", async ({ page }) => {
-  await show(page, REVIEW_PATH, ONE_CHANGE);
+  await show(page, REVIEW_PATH, oneChange(60));
   await onScreen(page);
   await page.keyboard.press("y");
   await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
@@ -1027,7 +1027,7 @@ test("after the last picture a person who does something more stays in the revie
 });
 
 test("after the last picture words not sent yet keep the review open", async ({ page }) => {
-  await show(page, REVIEW_PATH, ONE_CHANGE);
+  await show(page, REVIEW_PATH, oneChange(60));
   await onScreen(page);
   await page.keyboard.press("n");
   await page.locator("textarea[data-words]").fill("the banner is too loud");
@@ -1045,7 +1045,7 @@ for (const [what, act] of [
   ["takes it back", (page: Page) => page.keyboard.press("u")],
 ] as const)
   test(`after the last picture a person who ${what} stays in the review`, async ({ page }) => {
-    await show(page, REVIEW_PATH, ONE_CHANGE);
+    await show(page, REVIEW_PATH, oneChange(60));
     await onScreen(page);
     await page.keyboard.press("y");
     await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
@@ -1055,18 +1055,19 @@ for (const [what, act] of [
   });
 
 test("after the last picture one that came to wait meanwhile keeps the review open", async ({ page }) => {
-  const live = structuredClone(ONE_CHANGE.live) as Snapshot;
+  const world = oneChange(60);
+  const live = structuredClone(world.live) as Snapshot;
   const [run] = live.runs;
   const checks = run!.checks;
   const look = checks.find((c) => c.look)!;
   const later = look.look!.items.pop()!;
-  const socket = await serve(page, { ...ONE_CHANGE, live: { ...live, kind: "snapshot" } });
+  const socket = await serve(page, { ...world, live: { ...live, kind: "snapshot" } });
   await page.goto(REVIEW_PATH);
   await settled(page, true);
   await onScreen(page);
   await page.keyboard.press("y");
   await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
-  const more = { ...look, look: { ...look.look!, items: [...look.look!.items, { ...later, comparison: { ...later.comparison!, change: "another" } }] } };
+  const more = { ...look, look: { ...look.look!, items: [...look.look!.items, { ...later, comparison: { ...later.comparison!, spots: [{ ...later.comparison!.spots![0]!, change: "another" }] } }] } };
   const verdicts = look.look!.items.map((p) => ({ check: look.id, picture: p.name, key: look.keys![p.name]!, by: "mara", at: live.runs[0]!.opened, run: run!.id, head: run!.head }));
   socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, verdicts, runs: [{ ...run!, checks: checks.map((c) => (c === look ? more : c)) }, ...live.runs.slice(1)] });
   await page.waitForTimeout(1500);
@@ -1074,7 +1075,7 @@ test("after the last picture one that came to wait meanwhile keeps the review op
 });
 
 test("after the last picture the review waits for the host: a late refusal is said in it, a late yes closes it", async ({ page }) => {
-  await show(page, REVIEW_PATH, ONE_CHANGE);
+  await show(page, REVIEW_PATH, oneChange(60));
   let refuse = true;
   await page.route("**/verdicts", async (route) => {
     // Longer than the stamp shows.

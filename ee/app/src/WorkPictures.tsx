@@ -6,10 +6,11 @@
 
 import { For, Show, createMemo } from "solid-js";
 import { type Asked, type AskedPart, type PartStanding, STANDS, askedOf, firstPicture } from "./asked";
-import { changesOf, restOf } from "./changes";
+import { type Change, changesOf, restOf } from "./changes";
 import { failedOf } from "./Failures";
 import { fileUrl, grantOf } from "./grant";
 import { largeStyle } from "./large";
+import { yesFor } from "./notes";
 import { BreakLine } from "./parts/BreakLine";
 import { Mark } from "./parts/Mark";
 import { type Shown, WORDS, isFilm, isText, picturesOf } from "./pictures";
@@ -150,6 +151,8 @@ export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefine
     const said = `No picture ${some ? "needs a look" : "changed"}${props.run.state === "running" ? " so far" : ""}.`;
     return same() ? `${said} ${same()} stayed the same.` : said;
   };
+  /** How many pictures of a change the one its row opens answers for. */
+  const one = (g: Change) => yesFor(props.state, props.run, g.members[0]!, g).length;
   const waits = (p: Shown) => standingOf(props.state, props.run, p) === "none";
   return (
     <Show
@@ -188,8 +191,8 @@ export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefine
                         <For each={g.members.slice(0, 3)}>{(m) => <Thumb shown={m} files={files() ?? ""} />}</For>
                       </span>
                       <span class="wk-part-text">
-                        <b>{g.members.length} pictures show the same change</b>
-                        <span>One "looks right" is enough for all of them.</span>
+                        <b>One look for {one(g) === 1 ? "1 picture" : `${one(g)} pictures`}</b>
+                        <Show when={g.members.length - one(g)}>{(more) => <span>{more()} more with a note of {more() === 1 ? "its" : "their"} own.</span>}</Show>
                       </span>
                       <Show when={!g.members.some(waits)}>
                         <Mark level="quiet" tone="ok" seed={g.key}>

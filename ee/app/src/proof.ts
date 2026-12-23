@@ -789,8 +789,8 @@ link?: string | null,
 /**
  * The other pictures of its check it is on, when it was made on a change that they show
  * too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
- * page chooses them (the pictures that show the same change, `media::same_change`); the host only checks
- * the run has each.
+ * page chooses them (those of a `media::same_change` group on which exactly the same
+ * changed); the host only checks the run has each.
  */
 also?: Array<string>, };
 
@@ -1234,13 +1234,12 @@ tint?: Key | null,
  */
 parts?: Array<ChangePart>, 
 /**
- * A changed still's whole change as one word: a hash of the exact pixels, before and after,
- * of every box in which any pixel is not equal (also what `pairs` does not count, such as
- * smoothing), and how those boxes lie to each other, wherever the whole is on the page.
- * Stills with the same one show the same change ([`same_change`]). None for a film, a still
- * of another size or whose marks changed, and from a CLI that did not write it.
+ * Everything that changed on a changed still, one spot after another: every pixel that is
+ * not equal is in one of them, also what `pairs` does not count, such as smoothing. Which
+ * stills one look answers for is read from them ([`same_change`]). Empty for a film, a
+ * still of another size or whose marks changed, and from a CLI that did not write it.
  */
-change?: string | null, };
+spots?: Array<Spot>, };
 
 export type Likeness = "same" | "timing" | "changed";
 
@@ -1349,6 +1348,19 @@ box: [number, number, number, number],
  * What it changes.
  */
 key: Key, };
+
+export type Spot = { 
+/**
+ * What changed, as one word: a hash of the exact pixels of its boxes before and after, and
+ * of how the boxes lie to each other. The same word is the same change, wherever it is on
+ * the page.
+ */
+change: string, 
+/**
+ * Where it is: one box, or several that may be the ends of one move, since a thing that moved
+ * went in one place and came in another.
+ */
+boxes: Array<[number, number, number, number]>, };
 
 export type Key = string;
 

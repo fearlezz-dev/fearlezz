@@ -67,7 +67,7 @@ fn film(changed: &[usize]) -> Item {
             timeline: Vec::new(),
             tint: None,
             parts: Vec::new(),
-            change: None,
+            spots: Vec::new(),
             states_before: 3,
             states_after: 3,
             moments: Vec::new(),
