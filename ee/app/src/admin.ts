@@ -86,7 +86,10 @@ export function cannot(role: Admin["role"] | undefined, needs: "write" | "admin"
 }
 
 /** What the sweep says it does for a person who may not Check again themselves. */
-export const SWEEP_SENTENCE = "The sweep will look again within 10 minutes.";
+export const SWEEP_SENTENCE = "Fearlezz looks again by itself within 10 minutes.";
+
+/** A way a part weakened, without the "it" it starts with: it stands beside the part's name. */
+export const bare = (how: string) => how.replace(/^it /, "");
 
 /** How a result is marked: good news filled in ok, a problem filled in pen, what still runs in
  * quiet ticks. */
@@ -98,11 +101,11 @@ export function checkedLine(state: ReviewState, stuck: Stuck | undefined): { mar
   if (stuck) return { mark: "still stuck", tone: "pen", says: `${stuck.said}. Run the proof job again on GitHub.` };
   switch (state) {
     case "approved":
-      return { mark: "proof passed", tone: "ok", says: "Everything looks right: review waits for nothing." };
+      return { mark: "proof passed", tone: "ok", says: "Nothing waits any more." };
     case "waits":
-      return { mark: "proof passed", tone: "ok", says: "Review now waits for a look at its pictures." };
+      return { mark: "proof passed", tone: "ok", says: "Its pictures wait for a look." };
     case "needs_change":
-      return { mark: "proof passed", tone: "ok", says: "Review now waits for the notes on its pictures to be acted on." };
+      return { mark: "proof passed", tone: "ok", says: "The notes on its pictures wait for the agent." };
     case "failed":
       return { mark: "proof failed", tone: "pen", says: "The proof failed: the work page says why." };
     case "cancelled":

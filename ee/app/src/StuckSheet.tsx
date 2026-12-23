@@ -1,6 +1,6 @@
 // A work's review that has not settled though GitHub says its CI ended: once past its grace, a
 // needs you sheet says so with the cause in one sentence, Check again (R) for a person with
-// write access, and the run on GitHub; without write access the button is dashed and the sweep
+// write access, and the run on GitHub; without write access the button is dashed and one
 // sentence says what happens by itself. What Check again found stays in a sheet after it, as the
 // review it settled arrives live.
 //
@@ -139,7 +139,6 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
           >
             <div class="ad-result" data-checked role="status">
               <p>{r().says}</p>
-              <Show when={props.review?.title}>{(title) => <p class="ad-soft">Review now: {title()[roleOf(props.viewer)]}.</p>}</Show>
             </div>
           </Card>
         )}
@@ -151,9 +150,3 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
 /** How long after GitHub said its CI ended a review counts as stuck, in seconds: the proof
  * model's `STUCK_GRACE`. */
 const STUCK_GRACE = 120;
-
-/** Which title of the review a person reads: the one their role can act on. */
-function roleOf(viewer: Looker | undefined): "read" | "write" | "admin" {
-  const role = signedIn(viewer)?.role;
-  return role === "admin" ? "admin" : role === "write" ? "write" : "read";
-}

@@ -45,7 +45,7 @@ test("checked again, the page says what review waits for now", async ({ page }) 
   await sheet(page).locator("[data-check-again]").click();
   // The settled review arrives live, as the host sends it once it settled.
   socket.send(STUCK_SETTLED);
-  await expect(sheet(page).locator("[data-checked]")).toContainText("Everything looks right");
+  await expect(sheet(page).locator("[data-checked]")).toHaveText("Nothing waits any more.");
   await expect(sheet(page)).toContainText("Checked again, just now");
   await expect(sheet(page)).toContainText("proof passed");
   await expect(sheet(page)).not.toContainText("Review is stuck");
@@ -55,7 +55,7 @@ test("checked again, the page says what review waits for now", async ({ page }) 
 test("without write access Check again is dashed and the sweep sentence says what happens", async ({ page }) => {
   await show(page, WORK_PATH, WORK["stuck-read-only"]!.world);
   await expect(sheet(page).locator("[data-check-again]")).toBeDisabled();
-  await expect(sheet(page).locator("[data-cannot-check]")).toHaveText("Needs write access on GitHub. The sweep will look again within 10 minutes.");
+  await expect(sheet(page).locator("[data-cannot-check]")).toHaveText("Needs write access on GitHub. Fearlezz looks again by itself within 10 minutes.");
 });
 
 test("a review that settled shows no stuck sheet, and R opens the picture review", async ({ page }) => {
