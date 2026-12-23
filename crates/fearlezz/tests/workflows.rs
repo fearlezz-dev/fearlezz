@@ -778,7 +778,7 @@ fn the_mac_checks_name_the_files_that_differ_on_a_mac() {
         .parse()
         .unwrap();
     let missing = |check: &str, files: Vec<String>| -> Vec<String> {
-        assert!(!files.is_empty());
+        assert_ne!(files, Vec::<String>::new());
         let inputs = config["check"][check]["inputs"].as_array().unwrap();
         let named = |file: &str| {
             inputs.iter().map(|i| i.as_str().unwrap()).any(|input| {
