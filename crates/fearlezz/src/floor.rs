@@ -2,6 +2,13 @@
 //! branch. A change may add proof but never take it away, so a full run at the final stage
 //! compares the change's config with that one. Proof is about behaviour, so the floor judges
 //! the checks, never which files they read.
+//!
+//! Each part of the base's config is taken apart field by field, so a field someone adds does not
+//! compile until they decide here whether it can weaken the proof.
+#![expect(
+    clippy::unneeded_field_pattern,
+    reason = "with `..` a new field would be forgotten without a word"
+)]
 
 use anyhow::Result;
 use fearlezz_proof::floor::{Change, Name, PAST, Part, Weakening, names_diff};
@@ -9,7 +16,10 @@ use fearlezz_proof::review::Accept;
 
 use crate::base::{Bases, plain};
 use crate::config::{self, Builtin, Config, Env, Ports};
+use crate::coverage::Coverage;
 use crate::findings::Scope;
+use crate::legs::Platform;
+use crate::lints::Tool;
 use crate::names::Named as _;
 use crate::state::Worktree;
 
@@ -142,39 +152,62 @@ fn gone_with_its_folder(base: &Config, head: &Config, check: &config::Check) -> 
 /// or dropped negations, each as the part and how, in the order found. Which files a check
 /// reads is only a speed hint, so it never weakens.
 fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Change)> {
+    let Config {
+        checks,
+        env,
+        settings: tools,
+        no_proof,
+        platforms,
+        // The order of the stages, which each check's own stage is compared by.
+        stages: _,
+        // What this run proves, not what the config says.
+        scheduled: _,
+        // The branch itself: `head` says both below.
+        base: _,
+        base_written: _,
+        // Open (ROADMAP): the host shows the pictures to a person and passes on an admin's
+        // accept.
+        host: _,
+        host_off: _,
+        // Each place's dry run is a check of its own.
+        releases: _,
+        // How the config was read.
+        table: _,
+        origins: _,
+        fanned: _,
+    } = base;
     // A scheduled check has a floor too: its run proves the default branch on a schedule.
-    let mut found: Vec<(Part, Change)> = base
-        .checks
+    let mut found: Vec<(Part, Change)> = checks
         .iter()
         .flat_map(|b| check_weakenings(base, head, b, files))
         .collect();
     // Checks that share a lints table would name its weakenings once each.
     let mut seen = std::collections::BTreeSet::new();
     found.retain(|w: &(Part, Change)| seen.insert(w.clone()));
-    found.extend(settings(base.settings.weakenings(&head.settings)));
-    found.extend(settings(env_weakenings(&base.env, &head.env)));
-    for b in &base.platforms {
-        match head.platforms.iter().find(|h| h.name == b.name) {
-            Some(h) if h.runs_on != b.runs_on || h.os != b.os || h.matrix != b.matrix => {
-                found.push((
-                    Part::Setting(format!("platform.{}", b.name)),
-                    "it runs on another machine".into(),
-                ));
-            }
-            _ => {}
+    found.extend(settings(tools.weakenings(&head.settings)));
+    found.extend(settings(env_weakenings(env, &head.env)));
+    for b in platforms {
+        let Platform {
+            name,
+            runs_on,
+            os,
+            matrix,
+            // Which checks it runs, which each check's `on` says.
+            default: _,
+            reuse_on_push,
+        } = b;
+        // One that is gone is gone from each check's `on` too.
+        let Some(h) = head.platforms.iter().find(|h| h.name == *name) else {
+            continue;
+        };
+        let mut say = |how: Change| found.push((Part::Setting(format!("platform.{name}")), how));
+        if h.runs_on != *runs_on || h.os != *os || h.matrix != *matrix {
+            say("it runs on another machine".into());
         }
         // A push that proves a platform fresh is what catches a check whose inputs leave out a
         // file it reads.
-        if !b.reuse_on_push
-            && head
-                .platforms
-                .iter()
-                .any(|h| h.name == b.name && h.reuse_on_push)
-        {
-            found.push((
-                Part::Setting(format!("platform.{}", b.name)),
-                "a push to the default branch no longer always proves it fresh".into(),
-            ));
+        if h.reuse_on_push && !reuse_on_push {
+            say("a push to the default branch no longer always proves it fresh".into());
         }
     }
     // `head.base` is the branch the base branch says (see `Bases::branch`), so this change is
@@ -189,7 +222,7 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
             ),
         ));
     }
-    for name in head.no_proof.widenings(&base.no_proof) {
+    for name in head.no_proof.widenings(no_proof) {
         found.push((Part::Setting("no_proof".into()), Change::Exempts(name)));
     }
     found
@@ -202,32 +235,57 @@ fn check_weakenings(
     b: &config::Check,
     files: &[String],
 ) -> Vec<(Part, Change)> {
+    let config::Check {
+        id,
+        // In `command` below.
+        command: _,
+        stage,
+        schedule,
+        needs:
+            config::Needs {
+                screen,
+                // Without what it needs its tests fail. Open (ROADMAP): unless they skip
+                // themselves.
+                services: _,
+                envtest: _,
+                preview: _,
+            },
+        // How it judges what it finds, in `findings` below.
+        findings: _,
+        tests,
+        coverage: measures,
+        test_files,
+        pictures,
+        flaky_tests,
+        generates,
+        // Its rules; the settings are a part of their own. Open (ROADMAP): `[commits]`.
+        builtin,
+        on,
+        // A speed hint. Open (ROADMAP): coverage counts only the files it names.
+        inputs: _,
+        // Where and when it runs, never what.
+        job: _,
+        light: _,
+        alone: _,
+    } = b;
     let mut found = Vec::new();
-    let mut say = |how: Change| found.push((Part::Check(b.id.clone()), how));
-    let Some(h) = head.checks.iter().find(|h| h.id == b.id) else {
+    let mut say = |how: Change| found.push((Part::Check(id.clone()), how));
+    let Some(h) = head.checks.iter().find(|h| h.id == *id) else {
         if !gone_with_its_folder(base, head, b) {
             say("it is gone".into());
         }
         return found;
     };
-    if h.command.steps != b.command.steps {
-        say("it runs another command".into());
-    }
-    for platform in b.on.iter().filter(|p| !h.on.contains(p)) {
+    command(&b.command, &h.command)
+        .into_iter()
+        .for_each(&mut say);
+    for platform in on.iter().filter(|p| !h.on.contains(p)) {
         say(format!("it no longer runs on {platform}").into());
     }
-    if h.schedule && !b.schedule {
+    if h.schedule && !schedule {
         say("it runs on a schedule instead of for each change".into());
     }
-    if h.command.dir != b.command.dir {
-        let at = |dir: &Option<String>| dir.clone().unwrap_or_else(|| "the root".into());
-        say(Change::replaced(
-            "it runs in another folder",
-            at(&b.command.dir),
-            at(&h.command.dir),
-        ));
-    }
-    let base_stage = base.stages.name(b.stage);
+    let base_stage = base.stages.name(*stage);
     if head.stages.find(base_stage).is_none_or(|s| h.stage > s) {
         say(format!("it moves to a later stage than {base_stage}").into());
     }
@@ -236,23 +294,21 @@ fn check_weakenings(
     }
     // Leaving the simulator or a Linux display moves the check to a screen CI cannot
     // record (this machine's window) or another system's runner.
-    if b.needs.screen.owned()
-        && std::mem::discriminant(&b.needs.screen) != std::mem::discriminant(&h.needs.screen)
-    {
+    if screen.owned() && std::mem::discriminant(screen) != std::mem::discriminant(&h.needs.screen) {
         say(Change::replaced(
             "it runs on another screen",
-            b.needs.screen.describe(),
+            screen.describe(),
             h.needs.screen.describe(),
         ));
     }
-    for how in b.pictures.weakenings(&h.pictures) {
+    for how in pictures.weakenings(&h.pictures) {
         say(how);
     }
-    if let Some(how) = h.flaky_tests.widened(&b.flaky_tests, "tests") {
+    if let Some(how) = h.flaky_tests.widened(flaky_tests, "tests") {
         say(how);
     }
-    let (bg, hg) = (b.generates.patterns(), h.generates.patterns());
-    if !bg.is_empty() && !b.generates.widenings(&h.generates).is_empty() {
+    let (bg, hg) = (generates.patterns(), h.generates.patterns());
+    if !bg.is_empty() && !generates.widenings(&h.generates).is_empty() {
         say(if hg.is_empty() {
             format!("it no longer checks generated files ({})", bg.join(", ")).into()
         } else {
@@ -263,35 +319,19 @@ fn check_weakenings(
             )
         });
     }
-    if b.tests.is_some() && h.tests.is_none() {
-        say("it no longer counts its tests".into());
+    match (tests, &h.tests) {
+        (Some(_), None) => say("it no longer counts its tests".into()),
+        (Some(was), Some(now)) => was.weakenings(now).into_iter().for_each(&mut say),
+        (None, _) => {}
     }
     // Which files are tests decides what runs on the base commit, so any change to it
     // could hide a fix whose tests do not fail there. Naming them the first time is fine,
     // unless the check measures coverage, which never counts a test file.
-    let measured = b.coverage.is_some() && h.coverage.is_some();
-    if (measured || !b.test_files.patterns().is_empty())
-        && h.test_files.patterns() != b.test_files.patterns()
+    let measured = measures.is_some() && h.coverage.is_some();
+    if (measured || !test_files.patterns().is_empty())
+        && h.test_files.patterns() != test_files.patterns()
     {
         say("it names other test files".into());
-    }
-    // What a check sees can change what it proves (a variable that skips the slow tests,
-    // a key without which they skip themselves), so either list changing weakens it.
-    for (how, was, now) in [
-        (
-            "it sees other environment variables",
-            &b.command.env,
-            &h.command.env,
-        ),
-        (
-            "it gets other secrets",
-            &b.command.secrets,
-            &h.command.secrets,
-        ),
-    ] {
-        if let Some(how) = Change::names(how, names_diff(was, now)) {
-            say(how);
-        }
     }
     if let (Some(bf), Some(hf)) = (&b.findings, &h.findings) {
         for tool in bf.tools.iter().filter(|t| hf.tools.contains(t)) {
@@ -299,36 +339,83 @@ fn check_weakenings(
         }
     }
     found.extend(coverage(b, h));
-    if let (Some(Builtin::Rules(br)), Some(Builtin::Rules(hr))) = (&b.builtin, &h.builtin) {
+    if let (Some(Builtin::Rules(br)), Some(Builtin::Rules(hr))) = (builtin, &h.builtin) {
         found.extend(settings(br.weakenings(hr, files)));
+    }
+    found
+}
+
+/// How the head's check runs its command `h` otherwise than the base's, `b`.
+fn command(b: &config::Command, h: &config::Command) -> Vec<Change> {
+    let config::Command {
+        steps,
+        dir,
+        env,
+        secrets,
+        // Running out of time fails the check.
+        timeout: _,
+    } = b;
+    let mut found = Vec::new();
+    if h.steps != *steps {
+        found.push("it runs another command".into());
+    }
+    if h.dir != *dir {
+        let at = |dir: &Option<String>| dir.clone().unwrap_or_else(|| "the root".into());
+        found.push(Change::replaced(
+            "it runs in another folder",
+            at(dir),
+            at(&h.dir),
+        ));
+    }
+    // What a check sees can change what it proves (a variable that skips the slow tests,
+    // a key without which they skip themselves), so either list changing weakens it.
+    for (how, was, now) in [
+        ("it sees other environment variables", env, &h.env),
+        ("it gets other secrets", secrets, &h.secrets),
+    ] {
+        found.extend(Change::names(how, names_diff(was, now)));
     }
     found
 }
 
 /// How the head's check reports findings less than the base's: not at all, read another way,
 /// without a lints table's levels, only on changed lines, or at a lower level (or none) where
-/// the check gives every finding one, as a secret scan's `level = "gate"` does.
+/// the check gives every finding one, as a secret scan's `level = "gate"` does. For the first
+/// time counts too when a failing exit, which failed the check, may then pass.
 fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
     let mut found = Vec::new();
     match (&b.findings, &h.findings) {
         (Some(_), None) => found.push("it no longer reports findings".into()),
         (Some(bf), Some(hf)) => {
-            if bf.read != hf.read {
+            let config::FindingsSpec {
+                read,
+                on,
+                tools,
+                level,
+                exits,
+                // Compared per table, with the checks that share it.
+                levels: _,
+                // What a finding says.
+                fix: _,
+                // From the settings of clippy, compared as those.
+                in_tests: _,
+            } = bf;
+            if *read != hf.read {
                 found.push(Change::replaced(
                     "its findings are read another way",
-                    bf.read.name(),
+                    read.name(),
                     hf.read.name(),
                 ));
             }
             // Another reader brings its own exit codes, and is named already.
-            if bf.read == hf.read {
-                let more = hf.exits.difference(&bf.exits);
+            if *read == hf.read {
+                let more = hf.exits.difference(exits);
                 found.extend(Change::names(
                     "its tool may end with more exit codes when it reports problems",
                     more.map(|code| Name::Added(code.to_string())).collect(),
                 ));
             }
-            for tool in bf.tools.iter().filter(|t| !hf.tools.contains(t)) {
+            for tool in tools.iter().filter(|t| !hf.tools.contains(t)) {
                 found.push(
                     format!(
                         "its findings no longer get the levels of [lints.{}]",
@@ -337,10 +424,10 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                     .into(),
                 );
             }
-            if bf.on == Scope::Everywhere && hf.on == Scope::Changed {
+            if *on == Scope::Everywhere && hf.on == Scope::Changed {
                 found.push("its findings count only on changed lines".into());
             }
-            match (bf.level, hf.level) {
+            match (*level, hf.level) {
                 (Some(was), Some(now)) if now < was => found.push(Change::Lowered {
                     how: "its findings level goes".into(),
                     from: was.name().into(),
@@ -356,6 +443,15 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                 _ => {}
             }
         }
+        (None, Some(hf)) if !hf.blocks() => {
+            found.extend(Change::names(
+                "its command may end with a failing exit when it reports problems",
+                hf.exits
+                    .iter()
+                    .map(|code| Name::Added(code.to_string()))
+                    .collect(),
+            ));
+        }
         (None, _) => {}
     }
     found
@@ -365,34 +461,32 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
 /// report format, a lower target, or a lower level for `[lints.coverage]`.
 fn coverage(b: &config::Check, h: &config::Check) -> Vec<(Part, Change)> {
     let part = || Part::Check(b.id.clone());
-    match (&b.coverage, &h.coverage) {
-        (Some(_), None) => vec![(part(), "it no longer measures coverage".into())],
-        (Some(bc), Some(hc)) if bc.read.name() != hc.read.name() => vec![(
-            part(),
-            format!(
-                "it reads its coverage as {} instead of {}",
-                hc.read.name(),
-                bc.read.name()
-            )
-            .into(),
-        )],
-        (Some(bc), Some(hc)) => (hc.target < bc.target)
-            .then(|| {
-                let how = Change::replaced(
-                    "its coverage target is lower",
-                    format!("{}%", bc.target),
-                    format!("{}%", hc.target),
-                );
-                (part(), how)
-            })
-            .into_iter()
-            .chain(settings(
-                bc.levels
-                    .weakenings(&hc.levels, crate::lints::Tool::Coverage),
-            ))
-            .collect(),
-        (None, _) => Vec::new(),
+    let Some(Coverage {
+        read,
+        target,
+        levels,
+        // From every check's `generates`. Open (ROADMAP): naming more takes them out of here.
+        generated: _,
+    }) = &b.coverage
+    else {
+        return Vec::new();
+    };
+    let Some(now) = &h.coverage else {
+        return vec![(part(), "it no longer measures coverage".into())];
+    };
+    if read.name() != now.read.name() {
+        let (is, was) = (now.read.name(), read.name());
+        let how = format!("it reads its coverage as {is} instead of {was}");
+        return vec![(part(), how.into())];
     }
+    let mut found = Vec::new();
+    if now.target < *target {
+        let (was, is) = (format!("{target}%"), format!("{}%", now.target));
+        let how = Change::replaced("its coverage target is lower", was, is);
+        found.push((part(), how));
+    }
+    found.extend(settings(levels.weakenings(&now.levels, Tool::Coverage)));
+    found
 }
 
 /// Weakenings of parts of the config other than a check, each as its path and how.
@@ -406,6 +500,23 @@ fn settings(found: Vec<(String, Change)>) -> impl Iterator<Item = (Part, Change)
 /// or port source changed, since Fearlezz cannot tell which way that weakens them. Each as
 /// `env.<field>` and how.
 fn env_weakenings(base: &Env, head: &Env) -> Vec<(String, Change)> {
+    let Env {
+        prepare,
+        shell,
+        clone,
+        clone_when,
+        up,
+        down,
+        reset,
+        ports: from,
+        vars,
+        preview,
+        secrets,
+        // What the checks read, a speed hint.
+        inputs: _,
+        // `ports` as written.
+        written_ports: _,
+    } = base;
     let ports = |p: &Option<Ports>| {
         p.as_ref().map(|p| match p {
             Ports::Command(cmd) => cmd.clone(),
@@ -413,13 +524,13 @@ fn env_weakenings(base: &Env, head: &Env) -> Vec<(String, Change)> {
         })
     };
     let commands = [
-        ("prepare", base.prepare.clone(), head.prepare.clone()),
-        ("shell", base.shell.clone(), head.shell.clone()),
-        ("up", base.up.clone(), head.up.clone()),
-        ("down", base.down.clone(), head.down.clone()),
-        ("reset", base.reset.clone(), head.reset.clone()),
-        ("ports", ports(&base.ports), ports(&head.ports)),
-        ("preview", base.preview.clone(), head.preview.clone()),
+        ("prepare", prepare.clone(), head.prepare.clone()),
+        ("shell", shell.clone(), head.shell.clone()),
+        ("up", up.clone(), head.up.clone()),
+        ("down", down.clone(), head.down.clone()),
+        ("reset", reset.clone(), head.reset.clone()),
+        ("ports", ports(from), ports(&head.ports)),
+        ("preview", preview.clone(), head.preview.clone()),
     ];
     let mut found = Vec::new();
     for (field, was, now) in commands {
@@ -428,10 +539,10 @@ fn env_weakenings(base: &Env, head: &Env) -> Vec<(String, Change)> {
         }
     }
     let lists = [
-        ("clone", &base.clone, &head.clone),
-        ("clone_when", &base.clone_when, &head.clone_when),
-        ("env", &base.vars, &head.vars),
-        ("secrets", &base.secrets, &head.secrets),
+        ("clone", clone, &head.clone),
+        ("clone_when", clone_when, &head.clone_when),
+        ("env", vars, &head.vars),
+        ("secrets", secrets, &head.secrets),
     ];
     for (field, was, now) in lists {
         if let Some(how) = Change::names("it changes", names_diff(was, now)) {
