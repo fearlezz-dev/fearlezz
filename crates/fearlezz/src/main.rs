@@ -761,8 +761,8 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                 })
             };
             println!("{} {}", entry.word(), entry.name());
-            if let Some(reuse) = &reuse {
-                gone::in_gate(&ctx, &wt, reuse, check, &mut entry)?;
+            if let Some(base) = &kept.base {
+                gone::in_gate(&ctx, &wt, base, check, &mut entry)?;
             }
             proof.checks.push(entry);
         }

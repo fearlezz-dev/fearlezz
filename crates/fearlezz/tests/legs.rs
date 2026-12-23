@@ -1565,6 +1565,21 @@ fn an_edit_runs_nothing_the_same_commit_already_proved() {
     );
 }
 
+/// The passes an edit keeps are this change's own, so what they lost is still lost.
+#[test]
+fn an_edit_still_says_which_tests_no_longer_run() {
+    let repo = lost_a_test("ok parses\n", |_| {});
+    Edit::new(&repo, "feat: x", OWN).proved();
+    let edit = Edit::new(&repo, "feat: x, said better", OWN);
+    assert!(edit.plan().is_empty(), "{:?}", edit.plan());
+    let (out, text, _) = edit.gate();
+    assert_ok(&out);
+    for on in ["linux", "mac"] {
+        let line = format!("1 test of `tests on {on}` no longer runs");
+        assert_eq!(text.matches(&line).count(), 1, "{text}");
+    }
+}
+
 #[test]
 fn only_a_pull_request_of_this_repository_keeps_its_earlier_proof() {
     let repo = branch();
