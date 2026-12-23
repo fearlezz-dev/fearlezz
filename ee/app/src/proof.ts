@@ -127,6 +127,10 @@ history: Array<RunHealth>,
  */
 checks: Array<CheckHealth>, 
 /**
+ * Each check that passed and failed on the same inputs, most often first.
+ */
+flips: Array<Flip>, 
+/**
  * Each test that passed only when run again, most often first.
  */
 flaky: Array<FlakyTest>, 
@@ -221,6 +225,24 @@ seconds: number, } | { "kind": "failed",
  * Its time, in seconds.
  */
 seconds: number, } | { "kind": "reused" } | { "kind": "absent" };
+
+export type Flip = { 
+/**
+ * Its name, with its platform when it names one.
+ */
+check: string, 
+/**
+ * On how many different inputs it gave both answers.
+ */
+times: number, 
+/**
+ * When it last failed on any of those, in seconds since the epoch.
+ */
+last: number, 
+/**
+ * The path of the work's page where it did.
+ */
+path: string, };
 
 export type FlakyTest = { 
 /**
@@ -1484,6 +1506,14 @@ not_run?: string | null,
  * The same inputs gave both outcomes.
  */
 unstable?: boolean, 
+/**
+ * It failed before it could say anything about its inputs, such as without its secret.
+ */
+no_answer?: boolean, 
+/**
+ * It runs on a schedule and not for each change, as it relies on real infrastructure.
+ */
+scheduled?: boolean, 
 /**
  * What red before green showed.
  */

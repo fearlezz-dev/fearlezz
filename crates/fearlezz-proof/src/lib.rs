@@ -186,6 +186,12 @@ pub struct Check {
     /// The same inputs gave both outcomes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unstable: bool,
+    /// It failed before it could say anything about its inputs, such as without its secret.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_answer: bool,
+    /// It runs on a schedule and not for each change, as it relies on real infrastructure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scheduled: bool,
     /// What red before green showed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub red: Option<Red>,

@@ -1,7 +1,7 @@
 //! How a repository's proof holds up over its recent CI runs: each run and what came of it,
-//! each check's failures and time, the tests that failed or passed only when run again, the
-//! time reused passes saved, and how a run spends its time over its CI jobs. The host reads the
-//! runs; this only counts.
+//! each check's failures and time, the checks that passed and failed on the same inputs, the
+//! tests that failed or passed only when run again, the time reused passes saved, and how a run
+//! spends its time over its CI jobs. The host reads the runs; this only counts.
 
 use std::collections::BTreeMap;
 
@@ -22,6 +22,8 @@ pub struct Health {
     pub history: Vec<RunHealth>,
     /// Each check that ran in them, slowest typical time first.
     pub checks: Vec<CheckHealth>,
+    /// Each check that passed and failed on the same inputs, most often first.
+    pub flips: Vec<Flip>,
     /// Each test that passed only when run again, most often first.
     pub flaky: Vec<FlakyTest>,
     /// Each test that failed, most often first and then most recent, at most ten.
@@ -184,6 +186,78 @@ impl Mark {
             Ran::NotRun => Mark::Absent,
         }
     }
+}
+
+/// A check that passed in one run and failed in another though it read the same inputs on the
+/// same platform: it is flaky, or reads something nobody declared. A scheduled check is left out,
+/// since the real infrastructure it relies on changes by itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Flip {
+    /// Its name, with its platform when it names one.
+    pub check: String,
+    /// On how many different inputs it gave both answers.
+    pub times: u32,
+    /// When it last failed on any of those, in seconds since the epoch.
+    pub last: f64,
+    /// The path of the work's page where it did.
+    pub path: String,
+}
+
+/// What a check answered about the same inputs over the runs.
+#[derive(Default)]
+struct Answers<'a> {
+    passed: bool,
+    /// The newest run it failed in.
+    failed: Option<&'a Counted>,
+}
+
+/// The checks that flip in `runs`, given newest first.
+fn flips(runs: &[&Counted]) -> Vec<Flip> {
+    let mut answers: BTreeMap<(String, &str), Answers<'_>> = BTreeMap::new();
+    for run in runs {
+        for check in &run.checks {
+            let Some(key) = check.key.as_deref() else {
+                continue;
+            };
+            if check.reused.is_some()
+                || check.scheduled
+                || check.no_answer
+                || check.outcome == Ran::NotRun
+            {
+                continue;
+            }
+            let answer = answers.entry((check.name(), key)).or_default();
+            if check.outcome == Ran::Passed {
+                answer.passed = true;
+            } else {
+                answer.failed.get_or_insert(run);
+            }
+        }
+    }
+    let mut both: Vec<(String, &Counted)> = answers
+        .into_iter()
+        .filter(|(_, a)| a.passed)
+        .filter_map(|((check, _), a)| Some((check, a.failed?)))
+        .collect();
+    // Each check's newest failure first: the one to open.
+    both.sort_by(|(_, a), (_, b)| b.at.total_cmp(&a.at));
+    let mut flips: Vec<Flip> = Vec::new();
+    for (check, failed) in both {
+        if let Some(flip) = flips.iter_mut().find(|f| f.check == check) {
+            flip.times += 1;
+        } else {
+            flips.push(Flip {
+                check,
+                times: 1,
+                last: failed.at,
+                path: failed.path.clone(),
+            });
+        }
+    }
+    // Stable, so the newest stays first among equals.
+    flips.sort_by_key(|f| std::cmp::Reverse(f.times));
+    flips
 }
 
 /// A test that failed and then passed when its runner ran it again.
@@ -456,6 +530,7 @@ impl Health {
             })
             .sum();
         Health {
+            flips: flips(&runs),
             runs: small(runs.len()),
             history: runs.iter().copied().map(RunHealth::of).collect(),
             checks,
