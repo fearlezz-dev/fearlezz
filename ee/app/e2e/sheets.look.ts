@@ -286,6 +286,14 @@ test("the work page opens with the first picture that changed on its own, large,
   await expect(page.locator("[data-shared-change]")).toHaveText([/^One look for 3 pictures/, /^One look for 2 pictures/]);
 });
 
+test("the runs end with their last row when there is nothing to unfold", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["merge-conflict"]!.world);
+  await expect(page.locator("[data-run]")).toHaveCount(1);
+  await expect(page.locator("[data-earlier]")).toHaveCount(0);
+  const end = (selector: string) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().bottom);
+  expect((await end("[data-runs]")) - (await end("[data-run]"))).toBeLessThan(2);
+});
+
 test("a picture with a note of its own is not among those one look answers for", async ({ page }) => {
   const { world } = WORK.changes!;
   const live = world.live as Snapshot;

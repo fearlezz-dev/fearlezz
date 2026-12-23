@@ -161,8 +161,8 @@ button.wk-part:hover b, .wk-shared-changes button:hover b { text-decoration: und
 .wk-plate-mark .bp-mark { font-size: 12px; padding: 1px 5px; margin-left: 2px; }
 
 /* Runs: a revision table, the run picked on sheet2. */
-.wk-runs .wk-in { padding: 0 0 8px; }
-.wk-runs .wk-fold { padding: 4px 12px 0; box-sizing: border-box; }
+.wk-runs .wk-in { padding: 0; }
+.wk-runs .wk-fold { padding: 4px 12px 8px; box-sizing: border-box; }
 .wk-rev { width: 34px; }
 .wk-n { width: 54px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wk-result { width: 76px; text-align: right; }
