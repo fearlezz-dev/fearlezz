@@ -205,6 +205,16 @@ fn counting_tests_another_way_weakens_the_floor() {
             "its tests are counted another way",
         ),
         (
+            r#"tests = { junit = "**/a.xml" }"#.into(),
+            r#"tests = { junit = "**/b.xml" }"#.into(),
+            "its tests are counted another way (**/a.xml, now **/b.xml)",
+        ),
+        (
+            r#"tests = { junit = "a.xml" }"#.into(),
+            r#"tests = { count = "a.xml" }"#.into(),
+            "its tests are counted another way (junit, now count)",
+        ),
+        (
             format!("tests = {{ {count}, {failed} }}"),
             format!("tests = {{ {count} }}"),
             "it no longer reads which tests failed",

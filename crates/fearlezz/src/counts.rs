@@ -87,21 +87,25 @@ impl Reader {
     /// whatever the runner's exit says. Naming the tests that passed only adds names.
     pub(crate) fn weakenings(&self, head: &Reader) -> Vec<Change> {
         let parts = |reader: &Reader| match reader {
-            Reader::Junit(glob) => (glob.written().to_string(), None),
+            Reader::Junit(glob) => ("junit", glob.written().to_string(), None),
             Reader::Count { count, failed, .. } => (
+                "count",
                 count.as_str().to_string(),
                 failed.as_ref().map(|f| f.as_str().to_string()),
             ),
         };
-        let ((was, was_failed), (now, now_failed)) = (parts(self), parts(head));
+        let (kind, was, was_failed) = parts(self);
+        let (now_kind, now, now_failed) = parts(head);
+        let how = "its tests are counted another way";
         let mut found = Vec::new();
-        if was != now {
-            let how = "its tests are counted another way";
+        if kind != now_kind {
+            found.push(Change::replaced(how, kind, now_kind));
+        } else if was != now {
             found.push(Change::replaced(how, was, now));
         }
         match (was_failed, now_failed) {
-            // A JUnit report names the failed tests itself.
-            (Some(was), None) if matches!(head, Reader::Count { .. }) => {
+            // Another reader is named already.
+            (Some(was), None) if kind == now_kind => {
                 found.push(format!("it no longer reads which tests failed (by {was})").into());
             }
             (Some(was), Some(now)) if was != now => {

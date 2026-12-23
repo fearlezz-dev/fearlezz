@@ -609,6 +609,17 @@ impl FindingsSpec {
             .is_some_and(|code| self.exits.contains(&code))
     }
 
+    /// Whether every problem it reads fails the check, so no failing exit passes for it.
+    pub(crate) fn blocks(&self) -> bool {
+        let lowered = |tool: &lints::Tool| {
+            let mut rules = self.levels.of(*tool).into_iter().flatten();
+            rules.any(|(_, level)| matches!(level.finding(), Some(Level::Flag | Level::Hint)))
+        };
+        self.on == Scope::Everywhere
+            && self.level.map_or(self.read.blocks(), |l| l == Level::Gate)
+            && !self.tools.iter().any(lowered)
+    }
+
     /// Part of the inputs of the check: another reader, scope or default is another proof.
     /// The lint tables are a part of their own.
     pub(crate) fn judged(&self) -> impl fmt::Debug + '_ {

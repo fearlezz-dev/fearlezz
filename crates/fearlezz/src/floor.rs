@@ -17,7 +17,7 @@ use fearlezz_proof::review::Accept;
 use crate::base::{Bases, plain};
 use crate::config::{self, Builtin, Config, Env, Ports};
 use crate::coverage::Coverage;
-use crate::findings::{Level, Scope};
+use crate::findings::Scope;
 use crate::legs::Platform;
 use crate::lints::Tool;
 use crate::names::Named as _;
@@ -165,7 +165,8 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
         // The branch itself: `head` says both below.
         base: _,
         base_written: _,
-        // Where the proof goes, not what it proves.
+        // Open (ROADMAP): the host shows the pictures to a person and passes on an admin's
+        // accept.
         host: _,
         host_off: _,
         // Each place's dry run is a check of its own.
@@ -252,7 +253,8 @@ fn check_weakenings(
         needs:
             config::Needs {
                 screen,
-                // Without what it needs its tests fail, unless they skip themselves.
+                // Without what it needs its tests fail. Open (ROADMAP): unless they skip
+                // themselves.
                 services: _,
                 envtest: _,
                 preview: _,
@@ -265,9 +267,10 @@ fn check_weakenings(
         pictures,
         flaky_tests,
         generates,
+        // Its rules; the settings are a part of their own. Open (ROADMAP): `[commits]`.
         builtin,
         on,
-        // A speed hint, never what it proves.
+        // A speed hint. Open (ROADMAP): coverage counts only the files it names.
         inputs: _,
         // Where and when it runs, never what.
         job: _,
@@ -384,9 +387,10 @@ fn command(b: &config::Command, h: &config::Command) -> Vec<Change> {
     found
 }
 
-/// How the head's check reports findings less than the base's: for the first time, when a failing
-/// exit that failed the check then only means problems; not at all, read another way, without a lints table's levels, only on changed lines, or at a lower level (or none) where
-/// the check gives every finding one, as a secret scan's `level = "gate"` does.
+/// How the head's check reports findings less than the base's: not at all, read another way,
+/// without a lints table's levels, only on changed lines, or at a lower level (or none) where
+/// the check gives every finding one, as a secret scan's `level = "gate"` does. For the first
+/// time counts too when a failing exit, which failed the check, may then pass.
 fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
     let mut found = Vec::new();
     match (&b.findings, &h.findings) {
@@ -448,13 +452,7 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                 _ => {}
             }
         }
-        // Unless each finding it can report blocks.
-        (None, Some(hf))
-            if b.builtin.is_none()
-                && !(hf.level == Some(Level::Gate)
-                    && hf.on == Scope::Everywhere
-                    && hf.tools.is_empty()) =>
-        {
+        (None, Some(hf)) if !hf.blocks() => {
             found.extend(Change::names(
                 "its command may end with a failing exit when it reports problems",
                 hf.exits
@@ -476,7 +474,7 @@ fn coverage(b: &config::Check, h: &config::Check) -> Vec<(Part, Change)> {
         read,
         target,
         levels,
-        // From every check's `generates`, compared there.
+        // From every check's `generates`. Open (ROADMAP): naming more takes them out of here.
         generated: _,
     }) = &b.coverage
     else {

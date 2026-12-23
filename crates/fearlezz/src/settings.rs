@@ -425,7 +425,7 @@ impl Settings {
         let Settings {
             tools: had,
             read,
-            // What Fearlezz ships for the agents, which judges no code.
+            // The files Fearlezz ships whole, which judge no code.
             shipped: _,
             // Compared for the checks that read them.
             lints: _,

@@ -447,6 +447,14 @@ fn reporting_findings_so_a_failing_exit_passes_weakens_the_proof() {
     );
     repo.commit("no findings yet");
     repo.branch("feat/findings");
+    let lowered = "{ read = \"jsonl\", on = \"everywhere\", level = \"gate\", lints = [\"ruff\"] }\n\
+                   [lints.ruff]\nE501 = \"hint\"";
+    let out = with(lowered);
+    assert!(
+        out.stdout.contains("weakens lint: its command"),
+        "{}",
+        out.stdout
+    );
     let out = with("\"jsonl\"");
     assert!(!out.ok, "{}", out.stdout);
     let line =
@@ -455,6 +463,11 @@ fn reporting_findings_so_a_failing_exit_passes_weakens_the_proof() {
     for findings in [
         "{ read = \"jsonl\", exits = [] }",
         "{ read = \"jsonl\", on = \"everywhere\", level = \"gate\" }",
+        "{ read = \"jsonl\", on = \"everywhere\", level = \"gate\", lints = [\"ruff\"] }\n\
+         [lints.ruff]\nE501 = \"gate\"",
+        // Each issue of the analyzer blocks, and so does a build of cargo that failed.
+        "{ read = \"dart\", on = \"everywhere\" }",
+        "{ read = \"cargo\", on = \"everywhere\" }",
     ] {
         let out = with(findings);
         assert!(
