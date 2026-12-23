@@ -667,8 +667,8 @@ fn main() {
             early::giving_an_early_yes_asks_github_and_not_the_cache,
         ),
         (
-            "a_run_ends_once_whoever_says_so",
-            early::a_run_ends_once_whoever_says_so,
+            "a_run_ends_once_so_an_early_yes_is_settled_once",
+            early::a_run_ends_once_so_an_early_yes_is_settled_once,
         ),
         (
             "an_early_yes_counts_only_when_each_leg_took_the_picture_seen",

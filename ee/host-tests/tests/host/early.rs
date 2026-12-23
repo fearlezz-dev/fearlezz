@@ -447,6 +447,18 @@ pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
     assert_eq!(standing(218, "card/light.png"), "looks_right");
     assert_eq!(standing(218, "list/light.png"), "waits", "another person's");
 
+    // The same when the other person's was there first.
+    let run = proven(&job("early/their-card"), &look, &files, &json!({}));
+    yes(&run, &session("early-counted"));
+    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    proven(&ci(222, "early/their-card"), &look, &files, &json!({}));
+    assert_eq!(standing(222, "card/light.png"), "looks_right");
+    assert_eq!(
+        standing(222, "list/light.png"),
+        "waits",
+        "they never looked"
+    );
+
     // Both count, and then the one on the card is taken back: the list was never looked at.
     let run = proven(&job("early/late-undo"), &look, &files, &json!({}));
     yes(&run, &writer);
@@ -684,7 +696,7 @@ pub fn giving_an_early_yes_asks_github_and_not_the_cache() {
     assert_eq!(answer.status, 403, "{}", answer.text());
 }
 
-pub fn a_run_ends_once_whoever_says_so() {
+pub fn a_run_ends_once_so_an_early_yes_is_settled_once() {
     // Two ends of one run at once, as a retry and its first try: one ends it, and only what that
     // one shows is settled.
     let branch = "early/once";
