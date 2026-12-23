@@ -85,7 +85,7 @@ export function cannot(role: Admin["role"] | undefined, needs: "write" | "admin"
   return undefined;
 }
 
-/** What the sweep says it does for a person who may not Check again themselves. */
+/** What happens by itself to a stuck review, also when nobody presses Check again. */
 export const SWEEP_SENTENCE = "Fearlezz looks again by itself within 10 minutes.";
 
 /** A way a part weakened, without the "it" it starts with: it stands beside the part's name. */
@@ -101,7 +101,7 @@ export function checkedLine(state: ReviewState, stuck: Stuck | undefined): { mar
   if (stuck) return { mark: "still stuck", tone: "pen", says: `${stuck.said}. Run the proof job again on GitHub.` };
   switch (state) {
     case "approved":
-      return { mark: "proof passed", tone: "ok", says: "Nothing waits any more." };
+      return { mark: "proof passed", tone: "ok", says: "Review is done." };
     case "waits":
       return { mark: "proof passed", tone: "ok", says: "Its pictures wait for a look." };
     case "needs_change":

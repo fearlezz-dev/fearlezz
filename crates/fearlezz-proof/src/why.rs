@@ -154,7 +154,7 @@ impl Why {
             Why::Secret(name) => secret_fix(name),
             Why::Preview(why) => why.fix(install),
             Why::MissingTool(tool) => install(tool),
-            Why::Gate(_) => "fix the findings it lists".into(),
+            Why::Gate(_) => "fix every finding".into(),
             Why::Generated(failed) => failed.fix(check, false),
             Why::NoTests(_) => {
                 "make it run its tests, or give it the tests reader its runner needs".into()

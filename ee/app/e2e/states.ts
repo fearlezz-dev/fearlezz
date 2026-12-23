@@ -509,7 +509,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
                     failure: {
                       what: "check `clippy` failed",
                       why: "blocking findings, such as crates/fearlezz/src/prove.rs:212 clippy::redundant_clone",
-                      fix: "fix the findings it lists",
+                      fix: "fix every finding",
                     },
                   }),
                 },

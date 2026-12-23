@@ -6,7 +6,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { show } from "./host";
-import { ADMIN_STATES, REPOSITORY_PATH } from "./states";
+import { ADMIN_FULL, ADMIN_STATES, REPOSITORY_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -43,6 +43,14 @@ test("a weaker proof shows its TOML before and after, and only an admin may acce
   await expect(admin.locator("[data-admin-accept]")).toBeEnabled();
   await expect(admin.getByText('run = "cargo test --workspace"')).toBeVisible();
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
+});
+
+test("a record GitHub refused is not said to be tried again", async ({ page }) => {
+  const owed = { check_runs: 0, comments: 0, tried_at: null, error: null, next_at: null, blocked: [{ kind: "comment", pull: 137, why: "GitHub answered 403" }] };
+  await show(page, REPOSITORY_PATH, { ...ADMIN_STATES.full!, admin: { ...ADMIN_FULL, owed } });
+  await page.keyboard.press("6");
+  await expect(section(page).locator("[data-owed]")).toContainText("GitHub answered 403");
+  await expect(section(page).locator("[data-owed]")).not.toContainText("Fearlezz tries");
 });
 
 test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc takes it back", async ({ page }) => {

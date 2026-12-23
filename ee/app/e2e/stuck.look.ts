@@ -5,6 +5,7 @@
 // Stills are `work/<state>/<theme>`; the project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
+import type { Snapshot } from "../src/proof";
 import { serve, settled, show } from "./host";
 import { STUCK_SETTLED, WORK, WORK_PATH } from "./states";
 
@@ -45,11 +46,27 @@ test("checked again, the page says what review waits for now", async ({ page }) 
   await sheet(page).locator("[data-check-again]").click();
   // The settled review arrives live, as the host sends it once it settled.
   socket.send(STUCK_SETTLED);
-  await expect(sheet(page).locator("[data-checked]")).toHaveText("Nothing waits any more.");
+  await expect(sheet(page).locator("[data-checked]")).toHaveText("Review is done.");
   await expect(sheet(page)).toContainText("Checked again, just now");
   await expect(sheet(page)).toContainText("proof passed");
   await expect(sheet(page)).not.toContainText("Review is stuck");
   await stills(page, "work/stuck-checked");
+});
+
+test("an answer GitHub had not given yet becomes what review says once it settles, and goes with the next push", async ({ page }) => {
+  const socket = await serve(page, WORK.stuck!.world);
+  await page.goto(WORK_PATH);
+  await settled(page, false);
+  await sheet(page).locator("[data-check-again]").click();
+  const checked = sheet(page).locator("[data-checked]");
+  await expect(checked).toContainText("GitHub has not answered yet");
+  const live = STUCK_SETTLED as Snapshot;
+  const review = { ...live.review!, state: "cancelled" as const, title: { ...live.review!.title, write: 'leg macos never reached the host: re-run job "leg macos"' } };
+  socket.send({ ...live, kind: "snapshot", review });
+  await expect(checked).toContainText("A job ended without its proof");
+  await expect(checked).toContainText('re-run job "leg macos"');
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, review: { ...review, state: "running", head: "1".repeat(40) } });
+  await expect(checked).toHaveCount(0);
 });
 
 test("without write access Check again is dashed and the sweep sentence says what happens", async ({ page }) => {

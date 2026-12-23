@@ -14,7 +14,7 @@ import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
 import type { Review, Run, Stuck, Work } from "./proof";
-import { type Looker, canSay, signedIn } from "./review";
+import { type Looker, canSay, roleOf, signedIn } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./admin.css";
@@ -30,7 +30,8 @@ export function stuckShown(review: Review | null | undefined, now: number): Stuc
 }
 
 export function StuckSheet(props: { work: Work; review: Review | null | undefined; runs: Run[]; viewer: Looker | undefined; now: number }) {
-  const [checked, setChecked] = createSignal<Checked>();
+  // What Check again answered, and the head it was asked of.
+  const [checked, setChecked] = createSignal<{ said: Checked; head: string | undefined }>();
   const [asking, setAsking] = createSignal(false);
   const [error, setError] = createSignal("");
   const stuck = () => stuckShown(props.review, props.now);
@@ -45,9 +46,10 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
     if (asking()) return;
     setAsking(true);
     setError("");
+    const head = props.review?.head;
     const said = await post<Checked>("/api/v2/check", { repository: props.work.repository, branch: props.work.branch });
     setAsking(false);
-    if (said.ok) setChecked(said.answer);
+    if (said.ok) setChecked({ said: said.answer, head });
     else setError(said.error);
   };
   onMount(() => {
@@ -77,11 +79,16 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
       }),
     );
   });
-  const result = () => {
+  const result = (): (ReturnType<typeof checkedLine> & { more?: string | undefined }) | undefined => {
     const c = checked();
-    if (!c) return undefined;
-    if (!c.checked || !c.review) return { mark: "asked", tone: "quiet" as const, says: "GitHub has not answered yet; this page updates when it does." };
-    return checkedLine(c.review.state, c.review.stuck);
+    const live = props.review;
+    // A push after it: what was checked is no longer the work.
+    if (!c || live?.head !== c.head) return undefined;
+    // The review as it stands says more than the answer did, once it settled.
+    if (live && !live.stuck && live.state !== "ci" && live.state !== "running") return { ...checkedLine(live.state, undefined), more: live.state === "cancelled" ? live.title[roleOf(props.viewer)] : undefined };
+    const { said } = c;
+    if (!said.checked || !said.review) return { mark: "asked", tone: "quiet" as const, says: "GitHub has not answered yet; this page updates when it does." };
+    return checkedLine(said.review.state, said.review.stuck);
   };
   return (
     <div class="ad-stuck" data-stuck-sheet data-offers-r={stuck() && may() ? "" : undefined}>
@@ -139,6 +146,8 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
           >
             <div class="ad-result" data-checked role="status">
               <p>{r().says}</p>
+              {/* Which job to run again. */}
+              <Show when={r().more}>{(more) => <p class="ad-soft">{more()}.</p>}</Show>
             </div>
           </Card>
         )}

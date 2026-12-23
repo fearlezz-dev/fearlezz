@@ -362,7 +362,7 @@ function Clear(props: {
     const { at, open } = props.admin.swept;
     const works = `${open} open ${open === 1 ? "work" : "works"}`;
     return at == null
-      ? `Fearlezz looks at ${works} every 10 minutes.`
+      ? "Fearlezz has not looked yet."
       : `Last looked ${agoShort(props.now - at)}, at ${works}.`;
   };
   return (
@@ -573,7 +573,8 @@ function Weaker(props: {
                     )}
                   </For>
                   <p class="ad-means">
-                    Fearlezz can't tell if it still proves as much.
+                    Fearlezz can't tell if it still proves as much. Accept only if
+                    it does.
                   </p>
                 </div>
                 <Show
@@ -687,9 +688,12 @@ function Owed(props: {
               </p>
             )}
           </For>
-          <p class="ad-note">
-            Nothing is lost. Fearlezz tries until GitHub confirms it.
-          </p>
+          {/* Not of a refused one: it is not tried again by itself. */}
+          <Show when={owedCount(owed())}>
+            <p class="ad-note">
+              Nothing is lost. Fearlezz tries until GitHub confirms it.
+            </p>
+          </Show>
           <span class="ad-act">
             <Button
               kind="outline"
