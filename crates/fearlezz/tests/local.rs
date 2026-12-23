@@ -257,3 +257,41 @@ fn a_host_that_hangs_costs_the_run_one_short_wait() {
     );
     assert!(out.stdout.contains("proof page not sent"), "{}", out.stdout);
 }
+
+#[test]
+fn a_run_on_a_change_of_proof_host_goes_to_the_host_of_the_base_branch() {
+    let host = FakeHost::start();
+    let proposed = FakeHost::start();
+    let on = |url: &str| format!("[host]\nurl = \"{url}\"\n");
+    let off = "[host]\noff = true\n".to_owned();
+    for (base, change, sent) in [
+        (on(&host.url), on(&proposed.url), true),
+        (on(&host.url), off.clone(), false),
+        (off, on(&proposed.url), false),
+    ] {
+        let repo = repo(&host.url);
+        let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+        repo.git(&["checkout", "-q", "main"]);
+        repo.write("fearlezz.toml", &config.replace(&on(&host.url), &base));
+        repo.git(&["commit", "-q", "--allow-empty", "-am", "the base's host"]);
+        repo.git(&["checkout", "-q", "-b", "feat/host"]);
+        repo.write("fearlezz.toml", &config.replace(&on(&host.url), &change));
+        repo.commit("another proof host");
+        let dir = signed_in(&host.url);
+        let logins = json!({
+            &host.url: {"login": "writer", "token": HOST_TOKEN},
+            &proposed.url: {"login": "writer", "token": HOST_TOKEN},
+        });
+        std::fs::write(dir.path().join("fearlezz/logins.json"), logins.to_string()).unwrap();
+        let before = host.api().len();
+        let out = run(&repo, dir.path());
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert_eq!(
+            host.api().len() > before,
+            sent,
+            "{base}{change}{}",
+            out.stdout
+        );
+    }
+    assert!(proposed.api().is_empty(), "{:?}", proposed.calls());
+}

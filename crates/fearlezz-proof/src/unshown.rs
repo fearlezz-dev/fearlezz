@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::look::Change;
 use crate::{DID_NOT_RUN_FIX, Item, Proof, Ran, Verdict, test_names};
 
 /// What a change says it does, by its title or commits, when a test should show it.
@@ -18,6 +19,18 @@ pub enum Claim {
     Feature,
 }
 
+impl Claim {
+    /// What is missing when no test shows it.
+    fn untold(self) -> &'static str {
+        match self {
+            Claim::Fix => "no test shows the fix",
+            Claim::Feature => "no test shows the new behavior",
+        }
+    }
+}
+
+const ADD_A_TEST: &str = "add a test that runs on the base commit and fails there";
+
 /// One thing a proof does not show.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +42,13 @@ pub enum Unshown {
         claim: Claim,
         /// Each check whose tests it changed, and why they show nothing.
         weak: Vec<Weak>,
+    },
+    /// The change touches no test, so nothing shows what it claims.
+    Untested {
+        /// What it claims.
+        claim: Claim,
+        /// The code it touches that a test would be expected for.
+        files: Vec<String>,
     },
     /// A check did not run, so nothing says whether it holds.
     NotRun {
@@ -77,23 +97,48 @@ impl Proof {
             })
         });
         let weak = self.weak();
-        let claim = self
-            .claim
-            .filter(|_| !weak.is_empty())
-            .map(|claim| Unshown::Claim { claim, weak });
+        let claim = self.claim.and_then(|claim| {
+            if !weak.is_empty() {
+                Some(Unshown::Claim { claim, weak })
+            } else if !self.untested.is_empty()
+                && self.may_say_claim()
+                // What did not run records a window, whose pictures may show it.
+                && self.checks.iter().all(|c| c.not_run.is_none())
+            {
+                Some(Unshown::Untested {
+                    claim,
+                    files: self.untested.clone(),
+                })
+            } else {
+                None
+            }
+        });
         claim.into_iter().chain(not_run).collect()
+    }
+
+    /// Whether nothing but a test could show the claim: no check failed that may hold one, and
+    /// no picture or text of the change is new or other than before, which a person judges.
+    fn may_say_claim(&self) -> bool {
+        let failed = self.checks.iter().any(|c| c.outcome == Ran::Failed);
+        let seen = self
+            .looks
+            .iter()
+            .flat_map(|l| &l.items)
+            .any(|i| !i.flaky && matches!(i.change, Change::Changed | Change::New));
+        !failed && !seen
     }
 
     /// The checks whose changed tests should show what the change claims and do not. None when
     /// red before green blocks already, and none whenever something may still show it, since a
     /// warning that is wrong teaches people to skip the right ones: a test that fails on the
     /// base commit, a check that failed here, one with no base to compare with (new, or
-    /// failing there already), or a feature's test that does not build without it.
+    /// failing there already), a feature's test that does not build without it, or a picture
+    /// that changed.
     pub(crate) fn weak(&self) -> Vec<Weak> {
         let Some(claim) = self.claim else {
             return Vec::new();
         };
-        if self.checks.iter().any(|c| c.outcome == Ran::Failed) {
+        if !self.may_say_claim() {
             return Vec::new();
         }
         let mut weak = Vec::new();
@@ -146,11 +191,7 @@ impl Unshown {
     pub fn item(&self) -> Item {
         match self {
             Unshown::Claim { claim, weak } => Item {
-                what: match claim {
-                    Claim::Fix => "no test shows the fix",
-                    Claim::Feature => "no test shows the new behavior",
-                }
-                .into(),
+                what: claim.untold().into(),
                 why: weak.iter().map(Weak::said).collect::<Vec<_>>().join("; "),
                 fix: if weak
                     .iter()
@@ -158,9 +199,17 @@ impl Unshown {
                 {
                     DID_NOT_RUN_FIX
                 } else {
-                    "add a test that runs on the base commit and fails there"
+                    ADD_A_TEST
                 }
                 .into(),
+            },
+            Unshown::Untested { claim, files } => Item {
+                what: claim.untold().into(),
+                why: format!(
+                    "the change touches no test, and changes {}",
+                    test_names(files, "`")
+                ),
+                fix: "add a test that fails without this change".into(),
             },
             Unshown::NotRun { check, why } => Item {
                 what: format!("`{check}` did not run"),

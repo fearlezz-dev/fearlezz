@@ -35,6 +35,29 @@ fn repo() -> Repo {
     repo
 }
 
+/// The window it could not record here may show the change.
+#[test]
+fn a_missing_test_is_not_told_while_a_recording_did_not_run() {
+    let tests =
+        "\n[check.tests]\nrun = \"true\"\nstage = \"working\"\ntest_files = [\"tests/**\"]\n";
+    let repo = Repo::new(
+        &format!("{CONFIG}{tests}"),
+        &[(".gitignore", ".runs/\n"), ("tests/old.sh", "true\n")],
+    );
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("feat/change");
+    repo.write("app/more.sh", "true\n");
+    repo.commit("feat: more");
+    let out = repo.fz_env(&["run", "--ci"], &[OFF]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("`app-look` did not run"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("no test shows"), "{}", out.stdout);
+}
+
 #[test]
 fn ci_does_not_run_a_check_that_cannot_record_there_and_says_so() {
     let repo = repo();

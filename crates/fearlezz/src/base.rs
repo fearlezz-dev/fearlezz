@@ -99,6 +99,33 @@ impl Bases {
         })
     }
 
+    /// The proof host a change compared with `commit` trusts: the one the config of that commit
+    /// names, None when it turned the host off. In CI that host takes the run, gets a token
+    /// made for it alone and is asked whether an admin accepted what the change weakens. The
+    /// one the change itself names gets nothing before it is merged, or a change could bring a
+    /// host that accepts it. Only where `commit` has no config, so no floor and nothing to
+    /// accept, does the change's `own` config count.
+    ///
+    /// Read from the config's text alone, without a checkout, unless a piece of the project's
+    /// could name it.
+    pub(crate) fn proof_host(
+        &self,
+        git: &Git,
+        commit: &str,
+        own: &Config,
+    ) -> Result<Option<String>> {
+        let Some(text) = git.text_at(commit, FILE)? else {
+            return Ok(own.proof_host());
+        };
+        let table: toml::Table =
+            toml::from_str(&text).with_context(|| format!("in {FILE} at {commit}"))?;
+        if crate::presets::only_built_in(&table) {
+            return crate::config::proof_host_of(&table);
+        }
+        let base = self.at(git, commit)?;
+        Ok(base.config.as_ref().unwrap_or(own).proof_host())
+    }
+
     /// What the config of `commit` says the base branch is. Read from its text alone, without
     /// a checkout, unless a piece of the project's could name it.
     fn said_at(&self, git: &Git, commit: &str) -> Result<Said> {

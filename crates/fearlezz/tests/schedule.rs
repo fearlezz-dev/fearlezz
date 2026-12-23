@@ -58,6 +58,23 @@ fn a_scheduled_run_proves_only_the_scheduled_checks() {
 }
 
 #[test]
+fn the_proof_says_which_check_is_scheduled() {
+    let repo = repo(CONFIG);
+    let dir = repo.path(".git/proof");
+    let scheduled = |more: &[&str]| {
+        let mut args = vec!["run", "--ci", "--proof", dir.to_str().unwrap()];
+        args.extend(more);
+        let out = repo.fz(&args);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        let proof = std::fs::read_to_string(dir.join("proof.json")).unwrap();
+        let proof: serde_json::Value = serde_json::from_str(&proof).unwrap();
+        proof["checks"][0]["scheduled"] == true
+    };
+    assert!(scheduled(&["--scheduled"]));
+    assert!(!scheduled(&[]));
+}
+
+#[test]
 fn a_scheduled_run_fails_when_a_scheduled_check_fails() {
     let repo = repo(&CONFIG.replace("echo full >> ran", "exit 1"));
     let out = repo.fz(&["run", "--ci", "--scheduled"]);

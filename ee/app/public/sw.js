@@ -1,7 +1,8 @@
 // The proof host's service worker, served at /sw.js so its scope is the whole app: it shows
 // what the host pushes (ee/host/src/push.rs). A push is JSON: `show` a notification (its title,
 // body, tag and where Open leads), or `close` the one with a tag, since what it said no longer
-// waits for the person. A later notification with the same tag replaces the earlier one.
+// waits for the person. A later notification with the same tag replaces the earlier one, and
+// sounds again only when it says `alert`: something new waits.
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -28,7 +29,7 @@ async function handle(message) {
   await self.registration.showNotification(message.title, {
     body: message.body,
     tag: message.tag,
-    renotify: true,
+    renotify: message.alert,
     data: { url: message.url },
     actions,
   });
@@ -64,13 +65,13 @@ self.addEventListener("pushsubscriptionchange", (event) => {
 async function resubscribe(had) {
   let key = had;
   if (!key) {
-    const answer = await fetch("/api/track/v1/push/key");
+    const answer = await fetch("/api/v2/push/key");
     if (!answer.ok) return;
     const text = (await answer.json()).key.replace(/-/g, "+").replace(/_/g, "/");
     key = Uint8Array.from(atob(text + "=".repeat((4 - (text.length % 4)) % 4)), (c) => c.charCodeAt(0));
   }
   const subscription = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  await fetch("/api/track/v1/push/browsers", {
+  await fetch("/api/v2/push/browsers", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },

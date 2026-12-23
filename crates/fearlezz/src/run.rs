@@ -1,6 +1,7 @@
 //! Running one check: a command that writes its proof into a folder. Fearlezz records the
 //! facts the command cannot fake (inputs, tree, exit code, time) itself.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::Path;
@@ -12,8 +13,8 @@ use jiff::Timestamp;
 
 use fearlezz_proof::why::{Generated, Why};
 
-use crate::config::Check;
-use crate::process::{Call, Exit, Output};
+use crate::config::{Check, Config};
+use crate::process::{Call, Exit, Output, Project};
 use crate::record::Target;
 use crate::store::{Inputs, Outcome, RunResult, Store};
 
@@ -28,7 +29,7 @@ pub(crate) struct Where<'a> {
     pub stage: &'a str,
     /// Extra variables for this run, such as the ports of running services. Not inputs:
     /// a port says where a service listens, not what the check proves.
-    pub vars: &'a std::collections::BTreeMap<String, String>,
+    pub vars: &'a BTreeMap<String, String>,
     /// The lines the change touched, for judging findings.
     pub changed: &'a crate::findings::Changed,
     /// Why the preview the check needs could not be deployed: then its command never runs.
@@ -375,7 +376,7 @@ impl Ended {
 /// its files before anything reads those, since they are kept, shown and uploaded.
 fn run_command(check: &Check, at: &Where<'_>, dir: &Path, mut out: File) -> Result<Ended> {
     let reason = format!("the Fearlezz check {}", check.id);
-    let project = crate::process::Project::new(at.root, at.shell);
+    let project = Project::new(at.root, at.shell);
     let secrets = match project.secrets(&check.command, &reason, Some(&out))? {
         Ok(secrets) => secrets,
         Err(unfetched) => return Ok(Ended::Never(unfetched.why())),
@@ -486,7 +487,7 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
     /// first step starts; how they ended.
     fn run(mut self, call: &Call<'_>, secrets: &crate::process::Secrets) -> Result<Ended> {
         let (check, dir, at) = (self.check, self.dir, self.at);
-        let ran = crate::process::Project::new(at.root, at.shell).run(
+        let ran = Project::new(at.root, at.shell).run(
             &check.command,
             call,
             secrets,
@@ -680,7 +681,7 @@ fn envtest_assets(
     let call = Call::default()
         .var("FEARLEZZ_K8S", &version)
         .var("FEARLEZZ_ENVTEST", &bin);
-    let ran = crate::process::Project::new(at.root, at.shell)
+    let ran = Project::new(at.root, at.shell)
         .run(
             &command,
             &call,
@@ -727,6 +728,114 @@ pub(crate) fn install(tool: &str) -> String {
          or PATH",
         crate::process::TOOL_DIRS.join(", ")
     )
+}
+
+/// The tools the checks this machine runs start with and it does not have, each with the
+/// checks that need it, so a first setup says them before a run fails on each. Only a check's
+/// first step is asked about, since that one may install what the next ones run, and only when
+/// it starts with a plain program name. One script asks for every check, in the folder and the
+/// `[env]` shell each runs in. When the shell does not answer nothing is known, and the run
+/// says why; nor is it when `prepare` or `clone` may still bring the tools.
+pub(crate) fn absent_tools(
+    config: &Config,
+    git: &crate::git::Git,
+) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    if config.env.prepare.is_some() || !config.env.clone.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut asked: BTreeMap<&str, BTreeMap<&str, BTreeSet<String>>> = BTreeMap::new();
+    for check in &config.checks {
+        if crate::legs::left_to_ci(config, check).is_some() {
+            continue;
+        }
+        let first = check.command.steps.first();
+        let Some(tool) = first
+            .and_then(|step| step.split_whitespace().next())
+            .filter(|t| {
+                t.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))
+            })
+        else {
+            continue;
+        };
+        asked
+            .entry(check.command.dir.as_deref().unwrap_or("."))
+            .or_default()
+            .entry(tool)
+            .or_default()
+            .insert(check.id.clone());
+    }
+    // An empty line first, since the shell may have left one of its own unfinished.
+    let mut script = vec!["echo\n".to_owned()];
+    let mut dirs = Vec::new();
+    for (dir, tools) in &asked {
+        dirs.push((*dir).to_owned());
+        let at = dirs.len();
+        let bins: Vec<String> = crate::process::TOOL_DIRS
+            .iter()
+            .map(|bin| format!("$PWD/{bin}"))
+            .collect();
+        let names: Vec<&str> = tools.keys().copied().collect();
+        script.push(format!(
+            "(cd \"${{{at}}}\" && PATH=\"{}:$PATH\" && for tool in {}; do command -v \"$tool\" \
+             > /dev/null || echo \"missing {at} $tool\"; done)\n",
+            bins.join(":"),
+            names.join(" ")
+        ));
+    }
+    let mut absent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    if dirs.is_empty() {
+        return Ok(absent);
+    }
+    if config.env.shell.is_some() {
+        eprintln!("asking the project's shell for the tools its checks need");
+    }
+    // Into a file, since a shell may leave a program running that would hold a pipe open.
+    let log = git
+        .common
+        .join("fearlezz")
+        .join("tmp")
+        .join(format!("tools-{}.log", std::process::id()));
+    if let Some(folder) = log.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let command = crate::config::Command {
+        steps: vec![script.concat()],
+        timeout: Some(crate::legs::Budget::parse("5m")?),
+        ..crate::config::Command::default()
+    };
+    let call = Call {
+        args: &dirs,
+        ..Call::default()
+    };
+    let ran = Project::new(&git.root, config.env.shell.as_deref()).run(
+        &command,
+        &call,
+        &crate::process::Secrets::default(),
+        Output::Log(&log),
+    );
+    crate::files::remove_if_exists(&log)?;
+    for line in String::from_utf8_lossy(&ran?.printed).lines() {
+        // The shell prints lines of its own beside these.
+        let Some((at, tool)) = line
+            .strip_prefix("missing ")
+            .and_then(|rest| rest.split_once(' '))
+        else {
+            continue;
+        };
+        let checks = at
+            .parse::<usize>()
+            .ok()
+            .and_then(|at| dirs.get(at.checked_sub(1)?))
+            .and_then(|dir| asked.get(dir.as_str())?.get(tool));
+        if let Some(checks) = checks {
+            absent
+                .entry(tool.to_owned())
+                .or_default()
+                .extend(checks.iter().cloned());
+        }
+    }
+    Ok(absent)
 }
 
 /// Why a run whose command ran failed, from what it showed, the first that applies: a
@@ -790,7 +899,7 @@ impl Listed<'_> {
     }
 
     /// The project's code: the files git keeps that `check` reads, tests aside.
-    fn code(&self, check: &Check) -> Result<std::collections::BTreeSet<String>, String> {
+    fn code(&self, check: &Check) -> Result<BTreeSet<String>, String> {
         let files = self.get().map_err(|e| {
             format!("could not list the repository's files to measure coverage: {e}")
         })?;
@@ -879,10 +988,11 @@ fn read_proofs(path: &Path) -> (Vec<serde_json::Value>, Vec<String>) {
     (proofs, errors)
 }
 
-/// The last lines of a run's output, for a failure message.
+/// The last lines of a run's output that say something, for a failure message: a tool that
+/// spaces its report out still gets to name the file it is about.
 pub(crate) fn tail(log: &Path, lines: usize) -> Vec<String> {
     let text = fs::read_to_string(log).unwrap_or_default();
-    let all: Vec<&str> = text.lines().collect();
+    let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     all.iter()
         .skip(all.len().saturating_sub(lines))
         .map(ToString::to_string)

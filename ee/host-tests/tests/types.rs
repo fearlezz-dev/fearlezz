@@ -13,15 +13,15 @@ use fearlezz_proof::events::{
 use fearlezz_proof::findings::{Finding, Level};
 use fearlezz_proof::floor::Weakening;
 use fearlezz_proof::health::{
-    CheckHealth, FailingTest, FlakyTest, Health, Lane, LaneCheck, Mark as HealthMark, RunHealth,
-    Spend,
+    CheckHealth, FailingTest, FlakyTest, Flip, Health, Lane, LaneCheck, Mark as HealthMark,
+    RunHealth, Spend,
 };
 use fearlezz_proof::look::{
     Change as PictureChange, DiffLine, Item as Picture, Look, Parts as PictureParts,
 };
 use fearlezz_proof::media::{
     Comparison, Footage, Key as ChangeKey, Mark, Marks, Moment, Pair, Part as ChangePart, Section,
-    Span, Timing, Verdict as Likeness,
+    Span, Spot, Timing, Verdict as Likeness,
 };
 use fearlezz_proof::notes::{Edit as NoteEdit, Note, NoteState, Region, Side as NoteSide};
 use fearlezz_proof::review::{
@@ -48,11 +48,13 @@ fn declarations() -> String {
         CheckHealth::decl(&cfg),
         RunHealth::decl(&cfg),
         HealthMark::decl(&cfg),
+        Flip::decl(&cfg),
         FlakyTest::decl(&cfg),
         FailingTest::decl(&cfg),
         Spend::decl(&cfg),
         Lane::decl(&cfg),
         LaneCheck::decl(&cfg),
+        fearlezz_proof::OnMain::decl(&cfg),
         Listed::decl(&cfg),
         ListedStanding::decl(&cfg),
         Latest::decl(&cfg),
@@ -101,6 +103,7 @@ fn declarations() -> String {
         Moment::decl(&cfg),
         Pair::decl(&cfg),
         ChangePart::decl(&cfg),
+        Spot::decl(&cfg),
         ChangeKey::decl(&cfg),
         Section::decl(&cfg),
         Footage::decl(&cfg),

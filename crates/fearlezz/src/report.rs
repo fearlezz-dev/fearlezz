@@ -61,6 +61,9 @@ pub(crate) struct Report {
     ci: bool,
     /// The platform of the leg it runs, which names each of its checks.
     platform: Option<String>,
+    /// The machine of the leg it runs, when a push to the default branch started it: what
+    /// passes there may stand in for a run of a later push.
+    on_main: Option<String>,
     /// Whether its films get animated WebP copies: a CI run that a push to the default branch
     /// started, the only runs the host serves at a stable address, so a pull request pays
     /// nothing.
@@ -125,7 +128,7 @@ impl Report {
             legs: out.leg.map(|a| a.planned).unwrap_or_default(),
             gate: false,
         };
-        let (stream, unsent) = ci_stream(ctx, &out.workflow, &proof, checks, planned);
+        let (stream, unsent) = ci_stream(ctx, wt, &out.workflow, &proof, checks, planned);
         Ok(Report {
             page: stream.as_ref().map(|s| s.url.clone()),
             unsent,
@@ -135,6 +138,10 @@ impl Report {
             bundle: out.proof,
             ci: true,
             platform: leg.and_then(legs::Leg::platform_name),
+            on_main: leg
+                .and_then(|l| l.platform)
+                .filter(|_| out.workflow.pushed_default().is_some())
+                .map(legs::Platform::machine),
             webp_copies: out.workflow.pushed_default().is_some(),
         })
     }
@@ -146,10 +153,12 @@ impl Report {
     pub(crate) fn local(ctx: &Ctx, targets: &[&Check]) -> Result<Report> {
         let head = ctx.git.head()?;
         let mut proof = Proof::new(ctx.git.head_short()?, head.clone(), ctx.config.base.clone());
-        let url = crate::host_url(Some(&ctx.config));
-        let login =
-            feedback::login_of(&url).filter(|_| !targets.is_empty() && !ctx.config.host_off);
-        let stream = login.and_then(|login| {
+        // One the change turns on gets nothing before it is merged, and one it turns off nothing
+        // more from here.
+        let sends = feedback::signed_in() && !targets.is_empty() && !ctx.config.host_off;
+        let url = sends.then(|| ctx.proof_host()).flatten();
+        let login = url.and_then(|url| Some((feedback::login_of(&url)?, url)));
+        let stream = login.and_then(|(login, url)| {
             let (Some(repository), Ok(branch)) = (ctx.git.github_repository(), ctx.git.branch())
             else {
                 return None;
@@ -175,6 +184,7 @@ impl Report {
             bundle: None,
             ci: false,
             platform: None,
+            on_main: None,
             webp_copies: false,
         })
     }
@@ -203,6 +213,18 @@ impl Report {
             }
         };
         entry.platform.clone_from(&self.platform);
+        if let Came::Ran {
+            result,
+            reused: false,
+            ..
+        } = came
+            && result.outcome == Outcome::Passed
+        {
+            entry.on_main = self.on_main.clone().map(|machine| fearlezz_proof::OnMain {
+                at: result.started_at.to_string(),
+                machine,
+            });
+        }
         self.step(|s| s.finished(&entry, look));
         self.proof.checks.push(entry);
     }
@@ -302,6 +324,7 @@ pub(crate) struct Planned {
 /// commit anyway.
 pub(crate) fn ci_stream(
     ctx: &Ctx,
+    wt: &Worktree,
     workflow: &action::Workflow,
     proof: &Proof,
     checks: Vec<String>,
@@ -332,12 +355,19 @@ pub(crate) fn ci_stream(
             checks,
         }),
     };
-    let host =
-        host::Host::from_actions(ctx.config.host.as_deref()).filter(|_| !ctx.config.host_off);
+    let url = match ctx.bases.proof_host(&wt.git, &wt.base, &ctx.config) {
+        Ok(url) => url,
+        Err(e) => {
+            println!("proof page not sent: the base branch does not say its proof host: {e:#}");
+            return (None, None);
+        }
+    };
+    let host = url.as_deref().and_then(host::Host::from_actions);
     // A job on GitHub Actions that may not request an OIDC token could have had the page,
-    // unless the repository sends nothing to the host or the job is a fork's, which never
-    // gets a token.
-    let unsent = (host.is_none() && workflow.actions && !ctx.config.host_off && !workflow.fork())
+    // unless the repository sends nothing to the host, or will not once this change is merged,
+    // or the job is a fork's, which never gets a token.
+    let wanted = url.is_some() && !ctx.config.host_off;
+    let unsent = (host.is_none() && workflow.actions && wanted && !workflow.fork())
         .then_some(host::NO_ID_TOKEN);
     if let Some(why) = unsent {
         println!("proof page not sent: {why}");

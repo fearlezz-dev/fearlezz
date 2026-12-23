@@ -115,6 +115,9 @@ pub(crate) enum Group {
 pub(crate) struct View {
     pub name: String,
     pub stage: Stage,
+    /// Where a plain first run goes by itself: the first stage with checks of work that never
+    /// moved, when the project gives the stage it starts in none.
+    pub starts_at: Option<Stage>,
     /// False when something in the worktree is not committed; true when it is unknown.
     pub committed: bool,
     /// Why the work last went back a stage.
@@ -213,6 +216,8 @@ pub(crate) enum Next {
     Red(String),
     /// The stage is done; the next one is called this.
     WhenReady(String),
+    /// The stage work starts in has no checks: a plain run goes on to the first that has.
+    Start,
     /// Ready but for work that is not committed.
     Commit,
     /// All proof is in at the final stage.
@@ -269,6 +274,7 @@ impl std::fmt::Display for Next {
             }
             Next::Red(line) => f.write_str(line),
             Next::WhenReady(stage) => write!(f, "when ready: fearlezz run --stage {stage}"),
+            Next::Start => f.write_str("when ready: fearlezz run"),
             // Proof counts only for what is committed.
             Next::Commit => f.write_str("commit the work: ready means everything is committed"),
             Next::Ready => f.write_str("all proof is in: ready to merge"),
@@ -294,11 +300,13 @@ pub(crate) fn view(
 ) -> Result<View> {
     let stages = &config.stages;
     let mut stage = stages.first();
+    let mut moved = false;
     let mut went_back = None;
     let mut last_note = None;
     for entry in &journal.entries {
         match &entry.event {
             Event::Stage { to, reason } => {
+                moved = true;
                 if let Some(next) = stages.find(to) {
                     went_back = (next < stage).then(|| reason.clone()).flatten();
                     stage = next;
@@ -370,7 +378,17 @@ pub(crate) fn view(
         }
     }
 
+    // The first stage with checks this machine runs, once the change needs them. A check left to
+    // CI still says the project uses the stage work starts in, so that one is not passed.
+    let starts_at = config
+        .due()
+        .filter(|c| crate::legs::left_to_ci(config, c).is_none())
+        .map(|c| c.stage)
+        .min()
+        .filter(|first| !moved && checks.iter().any(|c| c.stage == *first))
+        .filter(|_| config.due().all(|c| c.stage > stage));
     let mut view = View {
+        starts_at,
         name: journal.name.clone(),
         stage,
         committed,
@@ -644,6 +662,9 @@ fn next(
     }
     if let Some(line) = red {
         return Next::Red(line);
+    }
+    if v.starts_at.is_some() {
+        return Next::Start;
     }
     match stages.after(v.stage) {
         Some(s) => Next::WhenReady(stages.name(s).to_string()),

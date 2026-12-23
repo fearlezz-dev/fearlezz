@@ -369,11 +369,12 @@ fn the_same_change_elsewhere_has_the_same_key_and_another_change_another() {
     assert_eq!(keys(&both), ["c0000c", "0000a0"], "{both:?}");
 }
 
-/// Whether the stills of `all`, each before and after, are named as one change.
+/// Whether one look at one of the stills of `all`, each before and after, answers for all.
 fn one_change(all: &[(&Frames, &Frames)]) -> bool {
     let all: Vec<Comparison> = all.iter().map(|(b, a)| compared(b, a)).collect();
     assert!(all.iter().all(|c| c.verdict == Verdict::Changed), "{all:?}");
-    same_change(&all.iter().map(Some).collect::<Vec<_>>()) == [(0..all.len()).collect::<Vec<_>>()]
+    let groups = same_change(&all.iter().map(Some).collect::<Vec<_>>());
+    groups.len() == 1 && groups[0].len() == all.len()
 }
 
 /// A page of colour `paper` with letters in `ink`, each at its place across and with its arm at
@@ -409,24 +410,51 @@ fn another_letter_in_the_same_colours_is_another_change() {
     }
 }
 
-/// A still that shows the same change once more, or a faint one beside it, stays apart.
+/// Whether who looked at the still `seen` has seen all that changed on `other`.
+fn shows(seen: (&Frames, &Frames), other: (&Frames, &Frames)) -> bool {
+    compared(seen.0, seen.1).shows(&compared(other.0, other.1))
+}
+
+/// A look at a still answers for one on which less changed, never for one on which the same
+/// changed once more, or something faint beside it.
 #[test]
-fn a_still_with_anything_more_stays_apart() {
+fn a_look_answers_for_a_still_with_less_and_never_for_one_with_more() {
     let before = letters(PAPER, INK, &[(40, 0), (150, 0)]);
     let one = letters(PAPER, INK, &[(40, 8), (150, 0)]);
     let both = letters(PAPER, INK, &[(40, 8), (150, 8)]);
     let other = letters(PAPER, INK, &[(40, 0), (150, 8)]);
     assert!(one_change(&[(&before, &one), (&before, &other)]));
-    assert!(!one_change(&[(&before, &one), (&before, &both)]));
+    assert!(shows((&before, &both), (&before, &one)));
+    assert!(!shows((&before, &one), (&before, &both)));
     let mut faint = letters(PAPER, INK, &[(40, 8), (150, 0)]);
     fill(&mut faint.each[0], 240, (100, 130), (110, 130), FAINT);
-    assert!(!one_change(&[(&before, &one), (&before, &faint)]));
+    assert!(shows((&before, &faint), (&before, &one)));
+    assert!(!shows((&before, &one), (&before, &faint)));
+}
+
+/// What came in one place and went in another may be one thing that moved, also across grounds
+/// of other colours, so a still on which it landed elsewhere is never answered for by one that
+/// shows both ends apart.
+#[test]
+fn what_came_and_what_went_are_one_change() {
+    let at = |x: usize| {
+        still(400, 200, [255, 255, 255], move |px, w| {
+            fill(px, w, (0, 400), (20, 21), [90, 90, 90]);
+            fill(px, w, (200, 400), (21, 200), [230, 230, 235]);
+            fill(px, w, (x, x + 30), (14, 30), [0, 0, 230]);
+        })
+    };
+    let from = at(40);
+    let c = compared(&from, &at(240));
+    assert_eq!(c.spots.len(), 1, "{:?}", c.spots);
+    assert_eq!(c.spots[0].boxes.len(), 2, "{:?}", c.spots);
+    assert!(!shows((&from, &at(240)), (&from, &at(340))));
 }
 
 /// A line whose brightness lies between what is above and below it reads as smoothing, which a
-/// still's comparison does not count; its new colour keeps the still apart all the same.
+/// still's comparison does not count; who has not seen its new colour has not seen that still.
 #[test]
-fn a_change_the_comparison_does_not_count_keeps_a_still_apart() {
+fn a_change_the_comparison_does_not_count_is_seen_too() {
     let page = |button: [u8; 3], line: [u8; 3]| {
         still(160, 100, [255, 255, 255], move |px, w| {
             fill(px, w, (0, 160), (0, 30), [20, 20, 20]);
@@ -441,7 +469,8 @@ fn a_change_the_comparison_does_not_count_keeps_a_still_apart() {
         compared(&before, &button).pairs[0].boxes,
         compared(&before, &line).pairs[0].boxes
     );
-    assert!(!one_change(&[(&before, &button), (&before, &line)]));
+    assert!(!shows((&before, &button), (&before, &line)));
+    assert!(shows((&before, &line), (&before, &button)));
 }
 
 /// A button that landed somewhere else is another change, though what left and what came look
@@ -462,6 +491,102 @@ fn how_far_a_thing_moved_keeps_a_still_apart() {
     ]));
 }
 
+/// A choice that moved on in a row of equal options leaves one end and comes in another, and
+/// neither end is plain ground: who saw the second chosen has not seen the third chosen, nor
+/// none chosen at all.
+#[test]
+fn a_choice_that_moved_elsewhere_is_never_answered_for() {
+    let (white, blue, grey) = ([255, 255, 255], [0, 90, 230], [150, 150, 150]);
+    let radio = |chosen: Option<usize>| {
+        still(300, 260, white, move |px, w| {
+            for i in 0..4 {
+                let (y, on) = (20 + i * 60, chosen == Some(i));
+                let ink = if on { blue } else { grey };
+                fill(px, w, (20, 38), (y, y + 18), ink);
+                fill(px, w, (22, 36), (y + 2, y + 16), white);
+                if on {
+                    fill(px, w, (25, 33), (y + 5, y + 13), ink);
+                }
+                fill(px, w, (60, 100 + i * 30), (y + 4, y + 14), [20, 20, 20]);
+            }
+        })
+    };
+    let dots = |chosen: Option<usize>| {
+        still(400, 100, white, move |px, w| {
+            for i in 0..4 {
+                let ink = if chosen == Some(i) { blue } else { grey };
+                fill(px, w, (40 + i * 60, 50 + i * 60), (40, 50), ink);
+            }
+        })
+    };
+    // A mark on one of four swatches so small that the page shows around each.
+    let swatches = |chosen: Option<usize>| {
+        still(500, 120, white, move |px, w| {
+            for i in 0..4 {
+                let x = 20 + i * 100;
+                fill(px, w, (x, x + 28), (40, 68), blue);
+                if chosen == Some(i) {
+                    fill(px, w, (x + 9, x + 19), (49, 59), [255, 220, 0]);
+                }
+            }
+        })
+    };
+    // Tabs, each with a label of its own, so no end looks like the other.
+    let tabs = |chosen: Option<usize>| {
+        still(500, 100, white, move |px, w| {
+            for i in 0..4 {
+                let (x, on) = (20 + i * 110, chosen == Some(i));
+                let (paper, ink) = if on {
+                    (blue, white)
+                } else {
+                    (grey, [20, 20, 20])
+                };
+                fill(px, w, (x, x + 70), (40, 64), paper);
+                fill(px, w, (x + 8, x + 20 + i * 12), (48, 56), ink);
+            }
+        })
+    };
+    let rows: [&dyn Fn(Option<usize>) -> Frames; 4] = [&radio, &dots, &swatches, &tabs];
+    for (n, row) in rows.iter().enumerate() {
+        let from = row(Some(0));
+        let second = row(Some(1));
+        assert!(shows((&from, &second), (&from, &second)), "{n}");
+        for other in [Some(2), None] {
+            assert!(
+                !shows((&from, &second), (&from, &row(other))),
+                "{n} {other:?}"
+            );
+        }
+    }
+}
+
+/// What one place showed may show in two others now: all three are one change, so none of them
+/// is answered for alone.
+#[test]
+fn what_shows_in_two_places_now_is_one_change() {
+    let squares = |colours: [[u8; 3]; 3]| {
+        still(400, 100, [255, 255, 255], move |px, w| {
+            for (i, c) in colours.into_iter().enumerate() {
+                fill(px, w, (40 + i * 60, 50 + i * 60), (40, 50), c);
+            }
+        })
+    };
+    let (blue, red, grey, dark) = ([0, 90, 230], [230, 0, 0], [150, 150, 150], [20, 20, 20]);
+    let c = compared(&squares([blue, grey, dark]), &squares([red, blue, blue]));
+    assert_eq!(c.spots.len(), 1, "{:?}", c.spots);
+    assert_eq!(c.spots[0].boxes.len(), 3, "{:?}", c.spots);
+}
+
+/// Two changes that lie otherwise to each other than on the still looked at are not what was
+/// seen: something is not where it was there.
+#[test]
+fn what_lies_otherwise_is_never_answered_for() {
+    let page = |second: usize, arm: usize| letters(PAPER, INK, &[(40, arm), (second, arm)]);
+    let seen = (&page(110, 0), &page(110, 8));
+    assert_eq!(compared(seen.0, seen.1).spots.len(), 2);
+    assert!(!shows(seen, (&page(190, 0), &page(190, 8))));
+}
+
 /// Marks that changed are a change no pixel shows, so such a still does not say its change.
 #[test]
 fn a_still_whose_marks_changed_never_joins() {
@@ -472,7 +597,7 @@ fn a_still_whose_marks_changed_never_joins() {
             (&page, marks(&[(name, 0.0)])),
         );
         assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
-        assert_eq!(c.change, None, "{c:?}");
+        assert_eq!(c.spots, [], "{c:?}");
     }
 }
 

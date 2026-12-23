@@ -1,52 +1,107 @@
-// Review in two passes. First the changes: pictures of one check that show exactly the same
-// change, judged and noted as one, the biggest first. Then the rest, alone, in the order the
-// tool took them (screen, state, then its variants). A person may split a picture off a change
-// when it does not belong, and it joins the rest.
+// Review in two passes. First the changes: pictures of one check that one look answers for,
+// since all that changed on the others changed the same on the first, judged as one, the biggest
+// first. Then the rest, alone, in the order the tool took them (screen, state, then its
+// variants). A person may split a picture off a change when it does not belong, and it joins
+// the rest.
 
 import { type Shown, isFilm, screensOf } from "./pictures";
 import type { Box } from "./pictures";
 import type { Run } from "./proof";
 import { toLookAt } from "./review";
 
-/** One change many pictures show: what a person judges and notes once. */
+/** Pictures a person judges at once. */
 export type Change = {
-  /** The check and the change's word: the same change across runs. */
+  /** The check and all that changed on the first picture: the same change across runs. */
   key: string;
   check: string;
-  /** Its pictures, in the order the tool took them. */
+  /** The picture to look at first, on which most changed, then those on which only some of that
+   * changed, in the order the tool took them. */
   members: Shown[];
+  /** What changed on each of them, by its key, read once when the changes are: a step through a
+   * large one asks for that of all its pictures. */
+  laid: ReadonlyMap<string, Laid>;
 };
 
 /** The two passes: the changes, then the rest. */
 export type Pass = "changes" | "rest";
 
-/** A changed still's whole change as one word, as the proof model's `same_change` compares it:
- * the hash of every changed spot's exact pixels and how the spots lie to each other. None for a
- * picture that joins no change: a film, a still that is not changed or whose marks changed, a
- * flaky one, and one from a CLI that did not say it, whose colour keys alone could hide a
- * change. */
-export function changeOf(p: Shown): string | undefined {
+/** The spots of a changed still: each by its word (the same for exactly the same change) and the
+ * places it is at. */
+type Laid = { spots: { change: string; x: number; y: number }[]; at: Map<string, Set<number>> };
+
+/** A place as one number, for the sets of places. */
+const place = (x: number, y: number) => x * 1_000_000 + y;
+
+/** All that changed on a changed still. None for a picture that joins no change: a film, a still
+ * that is not changed or whose marks changed, a flaky one, and one from a CLI that did not say
+ * it, whose colour keys alone could hide a change. */
+function laid(p: Shown): Laid | undefined {
   const c = p.picture.comparison;
-  if (!c || !c.still || c.verdict !== "changed" || isFilm(p.picture) || !toLookAt(p)) return undefined;
-  return c.change ?? undefined;
+  if (!c || !c.still || c.verdict !== "changed" || isFilm(p.picture) || !toLookAt(p) || !c.spots?.length) return undefined;
+  const spots: Laid["spots"] = [];
+  const at: Laid["at"] = new Map();
+  for (const { change, boxes } of c.spots) {
+    const [first] = boxes;
+    if (!first) return undefined;
+    const [x, y] = first;
+    spots.push({ change, x, y });
+    at.set(change, (at.get(change) ?? new Set()).add(place(x, y)));
+  }
+  return { spots, at };
 }
 
-/** The changes among `pictures`, `apart` (keys of pictures split off) left out: pictures of one
- * check whose change is exactly the same, two or more, the biggest first and otherwise in the
- * order the tool took their first picture. A missed change only costs time; a wrong one would
- * hide a picture, so nothing looser joins. */
+/** Whether all that changed on `other` changed the same on `seen` and lies the same to each other
+ * there, so who looked at `seen` has seen it (the proof model's `Comparison::shows`). */
+function holds(seen: Laid, other: Laid): boolean {
+  const [first] = other.spots;
+  if (!first || other.spots.length > seen.spots.length) return false;
+  for (const change of other.at.keys()) if (!seen.at.has(change)) return false;
+  // Every spot moved by the same distance, tried at each place the first one is.
+  return seen.spots.some((to) => {
+    if (to.change !== first.change) return false;
+    const [dx, dy] = [to.x - first.x, to.y - first.y];
+    return other.spots.every((s) => seen.at.get(s.change)!.has(place(s.x + dx, s.y + dy)));
+  });
+}
+
+/** Of the pictures of `change`, those a yes on `seen`, one of them, answers for: itself first, then
+ * each on which nothing changed that `seen` does not show. On the first one, all of them. */
+export function answeredBy(seen: Shown, change: Change): Shown[] {
+  const has = change.laid.get(seen.key);
+  return [seen, ...change.members.filter((m) => m.key !== seen.key && !!has && holds(has, change.laid.get(m.key)!))];
+}
+
+/** Of the pictures of `change`, those on which exactly the same changed as on `seen`, one of them,
+ * itself first: a note about it is about each of them. */
+export function alikeOf(seen: Shown, change: Change): Shown[] {
+  const has = change.laid.get(seen.key);
+  return answeredBy(seen, change).filter((m) => m.key === seen.key || (!!has && holds(change.laid.get(m.key)!, has)));
+}
+
+/** The changes among `pictures`, `apart` (keys of pictures split off) left out, two pictures or
+ * more, the biggest first and otherwise in the order the tool took their first picture. A missed
+ * change only costs time; a wrong one would hide a picture, so nothing looser joins. */
 export function changesOf(run: Run, pictures: Shown[], apart: ReadonlySet<string>): Change[] {
-  const byKey = new Map<string, Change>();
-  for (const p of tookOrder(run, pictures)) {
-    const change = apart.has(p.key) ? undefined : changeOf(p);
-    if (!change) continue;
-    const key = `${p.check}\0${change}`;
-    const known = byKey.get(key);
-    if (known) known.members.push(p);
-    else byKey.set(key, { key, check: p.check, members: [p] });
+  const took = tookOrder(run, pictures).flatMap((p, at) => {
+    const spots = apart.has(p.key) ? undefined : laid(p);
+    return spots ? [{ p, at, spots }] : [];
+  });
+  // Sort is stable, so of two on which as much changed the first is looked at.
+  let left = [...took].sort((a, b) => b.spots.spots.length - a.spots.spots.length);
+  const changes: { at: number; change: Change }[] = [];
+  for (let first = left[0]; first; first = left[0]) {
+    const seen = first;
+    const others = left.filter((o) => o !== seen && o.p.check === seen.p.check && holds(seen.spots, o.spots));
+    const held = new Set([seen, ...others]);
+    left = left.filter((o) => !held.has(o));
+    if (!others.length) continue;
+    others.sort((a, b) => a.at - b.at);
+    const words = seen.spots.spots.map((s) => s.change).sort().join(" ");
+    const all = [seen, ...others];
+    const laid = new Map(all.map((o) => [o.p.key, o.spots]));
+    changes.push({ at: seen.at, change: { key: `${seen.p.check}\0${words}`, check: seen.p.check, members: all.map((o) => o.p), laid } });
   }
-  // Sort is stable, so changes of one size keep the tool's order.
-  return [...byKey.values()].filter((c) => c.members.length > 1).sort((a, b) => b.members.length - a.members.length);
+  return changes.sort((a, b) => b.change.members.length - a.change.members.length || a.at - b.at).map((c) => c.change);
 }
 
 /** The pictures no change holds, in the tool's order: screen by screen as it took them, a

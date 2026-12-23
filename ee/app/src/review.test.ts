@@ -257,3 +257,29 @@ describe("toLookAt", () => {
     expect(toLookAt(late(0.9, 0.9, 7.5))).toBe(true);
   });
 });
+
+describe("a change of hundreds of pictures", () => {
+  test("asking where each stands goes through the verdicts once, not once per picture", () => {
+    const many = 300;
+    const items = Array.from({ length: many }, (_, k): Picture => ({ ...picture, name: `card-${k}.png` }));
+    const r = run("r1", "aaa1111", "");
+    r.checks[0]!.look = { ...r.checks[0]!.look!, items };
+    r.checks[0]!.keys = Object.fromEntries(items.map((p) => [p.name, `k-${p.name}`]));
+    let read = 0;
+    const verdicts = items.map((p) => ({
+      check: "screens",
+      get picture() {
+        read += 1;
+        return p.name;
+      },
+      key: `k-${p.name}`,
+      by: "writer",
+      at: 1,
+      run: "r1",
+      head: "aaa1111",
+    }));
+    const s: Snapshot = { ...state([r]), verdicts };
+    for (const p of picturesOf(r)) expect(standingOf(s, r, p)).toBe("looks_right");
+    expect(read).toBeLessThanOrEqual(many);
+  });
+});

@@ -207,7 +207,11 @@ palette jump to (a sixth, admin, comes later).
   `GET /api/v2/health/<owner>/<repo>`, `fearlezz_proof::health::Health` over the repository's
   newest 50 CI runs that ended with their proof, any branch: each check's runs, failures,
   typical (median), longest and newest time, a pass reused from an earlier run not counted, and
-  each test that passed only when run again, with how often and when last. It also carries every
+  each test that passed only when run again, with how often and when last. It names each check
+  that passed in one run and failed in another on the same inputs and platform (`flips`: on how
+  many inputs, and when and on which work's page it last failed). A reused pass, a scheduled
+  check, and a failure before the check could say anything (`no_answer`, such as without its
+  secret) do not count; a proof of 0.10.0 or older does not say the last two. It also carries every
   run (`history`: when, how long, its branch and work page, passed or the checks that failed, how
   many it reused), each check's `trail` (passed, failed, reused or absent in each run, newest
   first), the tests that failed most (`failing`), how many checks reuse spared and the seconds
@@ -219,7 +223,7 @@ palette jump to (a sixth, admin, comes later).
   workflow runs of those runs; an attempt missing a leg its plan made (a rerun of only the failed
   legs, or one the window cut) is left out. What happens before a job opens its run (its queue
   and setup) the host never hears of. Section 2 draws the lanes on one scale and names the job
-  that sets the pace; section 3 how often a run passed, the flaky tests, the check that fails
+  that sets the pace; section 3 how often a run passed, the checks and tests that are flaky, the check that fails
   most and every run's failed checks; section 4 each check's time trend over the runs, the quick
   steady ones folded.
 - **5 Releases**: the host keeps no releases yet, so it says so.
@@ -280,15 +284,21 @@ is never shown as nothing waiting. The band of the overview, a repository's page
 and the settings names how many asks wait. Signed out, `/` is
 the landing; the list of works and repositories is at `/repositories`.
 
-**Pictures.** The page shows every look of the run it shows as it arrives, so a person can
+**Pictures.** A work's page opens with its first changed picture, large, before beside after: the
+first one a part of what was asked names, when the snapshot says what was asked, else the first
+that changed on its own, else one of the biggest shared change. Under it stand the others that
+changed on their own and one row per change many pictures share. When none changed, one line says
+so. The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a
 picture's name (screen, viewport, theme), changed pictures first, then new and gone, then
 timing, and the same ones folded. The picture on the stage compares its before and after in
-five ways (side by side, slider, onion skin, difference, blink) with outlines of where they
+five ways (side by side, slider, see through, only changes, switch) with outlines of where they
 differ; films play on one clock, the comparison's timeline aligned at their marks (a film with no
 footage in a stretch holds its frame, under a veil when the stretch is long enough to see), with a lane per film and a jump to each change. A text shows as
 its diff, line by line with the words that differ marked, read from the files origin. Flaky
 pictures show, marked. `j` and `k` step between pictures, `1` to `5` pick the way to compare.
+After the last looks right the review goes back to the work, once its stamp was seen and the host
+took every answer; a refusal, or anything a person does meanwhile, keeps it open.
 
 **Comparing with any run.** Above a picture with earlier runs, a strip of runs: the base, each
 earlier run that showed the picture (CI and local runs; runs whose content key is the same are
@@ -788,7 +798,7 @@ The page's types of the track model are generated into `ee/app/src/track.ts`
 ### Browser push
 
 The host tells a person what needs them by browser push (desktop, and a phone with the page on
-its home screen); email and ntfy come later. Its crypto is Web Crypto, as the rest of the host's
+its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of the host's
 (`ee/host/src/crypto.rs`):
 
 - **Signed.** Every push carries a VAPID header (RFC 8292), `vapid t=<JWT>, k=<public key>`:
@@ -799,48 +809,61 @@ its home screen); email and ntfy come later. Its crypto is Web Crypto, as the re
   4079 bytes. `tests/ee` holds it to the RFC's own example (section 5 and Appendix A) through a
   route only the tests build in.
 
-- **Browsers.** Each browser push is on in is kept in the person's space (`push_browsers`, by
+- **Browsers.** Each browser push is on in is kept in D1 by the person's GitHub user id (`browsers`, by
   the first 16 bytes of the SHA-256 of its endpoint, at most 20), named and placed from the
   `User-Agent` it subscribed with (`Firefox`, `Linux`; a page on an iPhone's home screen is the
   `Home screen app`). Only an HTTPS endpoint of a known push service is taken (FCM, Mozilla,
   Apple, Windows), and keys that are a point on P-256 (Web Crypto must take it) and 16 bytes. A push its service answers
   `404` or `410` forgets the browser. The page never reads an endpoint back. Signing a browser
-  out turns push off in it first, so whoever signs in next never sees the asks of who left; a
+  out turns push off in it first, so whoever signs in next never sees the asks of who left, and a browser someone else turns push on in is theirs from
+  then on; a
   subscription made with a key the host no longer has is made again when push is turned on, and
   the service worker subscribes again by itself when the browser ends or renews one
   (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
-  (`push_settings`), so a kind added later pushes from the start.
-- **Asks.** Every change of the space's waits passes `notify` (`ee/host/src/space.rs`), board
-  open or not. A wait that needs the person now (open, no answer taken) and was not pushed is
-  pushed to each browser, unless its kind is off: `Urgency: high`, kept a day, tagged
-  `wait-<id>` (its `Topic` too, so a later push of it replaces one not yet delivered), and Open
-  goes to `/?ask=<id>`, which the needs page opens on that ask's focus. Its title says what it
-  asks (`Merge “Settings and admin”?`, `Look at “…”`, `Allow …?`, or a question's own words)
-  and its body where and who waits (`owner/repo #137 · Checks passed.`, `owner/repo · Claude
-  Code waits.`, or why GitHub refused). A wait pushed that no longer needs the person (answered
-  anywhere, its yes taken, moved on) is closed: a `close` push, `Urgency: low`, kept an hour.
-  The space keeps which waits it pushed (`push_shown`), so a merge GitHub refused, open again,
-  pushes again, and an ask answered before its push (full send, or moved on in the same batch)
-  pushes nothing. Each browser is pushed at once, every push given up after 10 seconds, and only
-  after the boards and any companion waiting on the change were told; a browser whose push
-  cannot be made or sent fails alone. Apple's push service gets no `close`, since Safari ends a subscription that
-  is pushed to without a notification shown; there the notification stays until it is opened. Chrome and Firefox take a close that shows nothing, but only so often: Chrome then shows a
-  notification of its own that the site updated in the background, and Firefox counts it against
-  a quota that ends the subscription once spent.
+  (`quiet`), so a kind added later pushes from the start.
+- **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
+  help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
+  every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
+  Each ask goes to the pull request's author when they may do it and have notifications on in a
+  browser, else to everyone who may and has. An author who turned its kind off hands it to nobody:
+  they can act, and the overview still shows it. Who may is what GitHub lists of the repository's
+  collaborators to the app (its first hundred), kept five minutes: browsers are matched to them by
+  user id, the author by the login GitHub last gave for the pull request.
+- **One per work.** A person has one notification per work, tagged `work-<id>` (its `Topic` too,
+  so a later one replaces one not yet delivered), however many pictures wait or pushes follow:
+  `Urgency: high`, kept a day, its title what to do (`Merge “Settings and admin”?`,
+  `Look at “…”`), its body where and why (`owner/repo #137 · Checks passed.`), and Open leading to
+  the pull request's page, a look straight into the review. When what waits changes on the way
+  (a look became a merge) it is replaced without a sound. Once nothing of the work waits for the
+  person it is closed: a `close` push, `Urgency: low`, kept a day too. Waiting again after that is
+  a new one, with a sound. The host keeps whom it told what (`notified`), noted before it sends,
+  so a send that never ends tells one person too little, never everyone again.
+- **Not taken.** When no browser of a person took the push, they count as not told: it is sent
+  again after as long as the ask has waited, half a minute at least and an hour at most. When
+  their browsers are gone, whom to tell is settled anew at once, so an author without a browser
+  hands it to the others then. A `close` that fails is not sent again.
+- **Since when.** The room keeps since when a work asks each kind (`asks`), which the overview
+  sorts by and shows; until it noted one, the work's last activity stands in.
+- **A close and the browsers.** Every push is given up after 10 seconds, and one that fails keeps
+  no other from its browser. Apple's push service gets no `close`, since Safari ends a
+  subscription that is pushed to without a notification shown; there the notification stays until
+  it is opened. Chrome and Firefox take a close that shows nothing, but only so often: Chrome then
+  shows a notification of its own that the site updated in the background, and Firefox counts it
+  against a quota that ends the subscription once spent.
 - **Served from the root.** The service worker (`ee/app/public/sw.js`) is `/sw.js`, so its scope
   is the whole app, and `/manifest.webmanifest` lets a phone open the page from its home screen
   (iOS pushes only there). Each push is JSON: `show` (title, body, tag, where Open leads, and
-  whether it offers Later) or `close` (a tag).
+  whether it offers Later and sounds again) or `close` (a tag).
 
 | Call | Does |
 | --- | --- |
-| `GET /api/track/v1/push/key` | Anyone: `{"key"}`, the host's VAPID public key, base64url. `404` when the host has no `VAPID_KEY`. |
-| `GET /api/track/v1/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
-| `POST /api/track/v1/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
-| `POST /api/track/v1/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the space lacks. |
-| `POST /api/track/v1/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the inbox's order; `400` for a kind there is not. |
-| `POST /api/track/v1/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
+| `GET /api/v2/push/key` | Anyone: `{"key"}`, the host's VAPID public key, base64url. `404` when the host has no `VAPID_KEY`. |
+| `GET /api/v2/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
+| `POST /api/v2/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
+| `POST /api/v2/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the person lacks. |
+| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the order pages show them; `400` for a kind there is not. |
+| `POST /api/v2/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
 with Turn off and this one marked, the note for phones, Send a test (T), What pushes, and how a
@@ -849,7 +872,7 @@ browser's keys.
 
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
 ec_paramgen_curve:P-256`, put the PEM in 1Password as `VAPID_KEY` (declared in
-`secretspec.toml`), and run `host-push-secrets`. Without it the host pushes nothing. A new key
+`secretspec.toml`), and run `host-push-secrets`. Without it the host pushes nothing and the settings page says notifications are not set up. A new key
 ends every subscription made with the old one, so keep it.
 
 ### Two origins

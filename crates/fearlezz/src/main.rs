@@ -50,11 +50,12 @@ mod store;
 mod tap;
 mod text;
 mod title;
+mod untested;
 mod version;
 mod wait;
 mod workarounds;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -445,6 +446,24 @@ impl Ctx {
         Worktree::read(self.git.clone(), &self.config)
     }
 
+    /// The proof host that reviews the work here, None when it is off: the one CI sends it to
+    /// ([`base::Bases::proof_host`]), so what a person says there is read there. Where the
+    /// base commit does not say, the change's own; a sign in only goes to the host it was
+    /// made for. CI compares with the newest base branch, so once another host is merged there,
+    /// a branch from before it reads the old one here until it is updated.
+    fn proof_host(&self) -> Option<String> {
+        self.git
+            .base_commit(&self.config.base)
+            .and_then(|base| self.bases.proof_host(&self.git, &base, &self.config))
+            .unwrap_or_else(|_| self.config.proof_host())
+    }
+
+    /// [`Ctx::proof_host`], or the one the config names while it is off.
+    fn host_url(&self) -> String {
+        self.proof_host()
+            .unwrap_or_else(|| host_url(Some(&self.config)))
+    }
+
     fn view(&self, journal: &Journal) -> Result<View> {
         self.view_in(journal, Some(&mut self.worktree()?))
     }
@@ -554,7 +573,8 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
 
 /// Prints the legs a matrix runs, as JSON for GitHub's `matrix.include`. A pull request leaves
 /// out each check whose pass the base branch's CI proof shows for the same inputs on the same
-/// platform, or an earlier run of its own shows of this very commit, and every leg left with
+/// platform, or an earlier run of its own shows of this very commit, a push to the default
+/// branch each its own proof shows on a platform with `reuse-on-push`, and every leg left with
 /// nothing to run.
 fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let workflow = action::Workflow::read();
@@ -569,19 +589,21 @@ fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     Ok(true)
 }
 
-/// The CI proofs a pull request keeps passes of: the base branch's, and the one an earlier run
-/// of its own made of this very commit.
+/// The CI proofs a run keeps passes of. A pull request: the base branch's, and the one an
+/// earlier run of its own made of this very commit. A push to the default branch: its own.
 struct Kept {
     base: Option<legs::Reuse>,
     earlier: Option<legs::Earlier>,
+    own: Option<legs::Own>,
 }
 
 impl Kept {
-    /// Both, from the folder `--reuse` names, for the commit `now` proves.
+    /// Each that applies, from the folder `--reuse` names, for the commit `now` proves.
     fn read(dir: Option<&Path>, workflow: &action::Workflow, now: &proof::Proof) -> Kept {
         Kept {
             base: legs::Reuse::read(dir, workflow.pull().is_some()),
             earlier: legs::Earlier::read(dir, now, workflow.own_branch()),
+            own: legs::Own::read(dir, now, workflow.pushed_default().is_some()),
         }
     }
 }
@@ -606,9 +628,8 @@ fn reused(
     Ok((on_base == key).then_some(pass))
 }
 
-/// The legs of the plan: each leg with the checks whose pass neither the base's proof nor the
-/// commit's earlier one shows, and none left with nothing to run. A check with pictures in the
-/// earlier proof runs again when its leg does, since the proof host keeps a leg's pictures on the
+/// The legs of the plan: each leg with the checks whose pass no proof in `kept` shows, and none
+/// left with nothing to run. A check with pictures in the earlier proof runs again when its leg does, since the proof host keeps a leg's pictures on the
 /// leg's newest run and would lose them, and when it runs again on another platform, since a
 /// look names no platform to keep it by.
 fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<legs::Leg<'c>>> {
@@ -623,6 +644,12 @@ fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<
                 && reused(ctx, wt, base, check, platform.as_deref())?.is_some()
             {
                 continue;
+            }
+            if let Some(own) = &kept.own {
+                let key = wt.inputs(check)?.key;
+                if own.pass(check, leg.platform, &key).is_some() {
+                    continue;
+                }
             }
             if let Some(earlier) = &kept.earlier {
                 let key = wt.inputs(check)?.key;
@@ -678,11 +705,13 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
         legs: to_run.iter().map(|l| l.id.clone()).collect(),
         gate: true,
     };
-    let (mut stream, unsent) = report::ci_stream(&ctx, &workflow, &proof, Vec::new(), planned);
+    let (mut stream, unsent) = report::ci_stream(&ctx, &wt, &workflow, &proof, Vec::new(), planned);
     let page = stream.as_ref().map(|s| s.url.clone());
     // The checks whose result the commit's earlier proof gives.
     let mut from_earlier: Vec<String> = Vec::new();
     let mut kept_names: Vec<String> = Vec::new();
+    // What of the gate's proof stands for a check of this push without a run of its own.
+    let mut own_lines: Vec<String> = Vec::new();
     for leg in legs::legs(&ctx.config) {
         let platform = leg.platform_name();
         for check in &leg.checks {
@@ -703,6 +732,13 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                     .any(|l| l.id == leg.id && l.checks.iter().any(|c| c.id == check.id));
                 if let Some(base) = kept.base.as_ref().filter(|_| left_out) {
                     pass = reused(&ctx, &mut wt, base, check, platform.as_deref())?;
+                }
+                if let Some(own) = kept.own.as_ref().filter(|_| left_out) {
+                    let key = wt.inputs(check)?.key;
+                    pass = own.pass(check, leg.platform, &key);
+                    if let Some(pass) = &pass {
+                        own_lines.push(kept_on_main(pass));
+                    }
                 }
                 if let Some(earlier) = kept.earlier.as_ref().filter(|_| left_out && pass.is_none())
                 {
@@ -734,13 +770,18 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
         println!("{}", decided.line());
         proof.judge_red(decided.is());
         proof.claim = decided.claim;
+    } else {
+        untested::note(&ctx.config, &wt, &mut proof)?;
     }
     for leg in &found {
         proof.looks.extend(legs::looks_of(leg));
     }
     // Each leg that needs the preview deploys the same tree; the first one found names it.
     proof.preview = found.iter().find_map(|l| l.proof.preview.clone());
-    let mut kept_line = None;
+    for line in &own_lines {
+        println!("{line}");
+    }
+    let mut kept_line = (!own_lines.is_empty()).then(|| own_lines.join("\n\n"));
     if let Some(earlier) = kept.earlier.as_ref().filter(|_| !from_earlier.is_empty()) {
         proof.looks.extend(earlier.looks(&from_earlier));
         proof.preview = proof.preview.or_else(|| earlier.preview());
@@ -783,6 +824,17 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     report::print_unshown(&proof);
     println!("next: {}", Next::CommitProven);
     Ok(blockers.is_empty())
+}
+
+/// The line that says a check of a push to the default branch did not run again: when it ran,
+/// and where.
+fn kept_on_main(pass: &proof::Check) -> String {
+    let at = pass.on_main.as_ref().map_or("", |ran| ran.at.as_str());
+    let run = pass.reused.as_deref().unwrap_or_default();
+    format!(
+        "{} did not run again: it passed on the same inputs at {at} ({run})",
+        pass.name()
+    )
 }
 
 /// Where what a split proof weakens gets past: an admin's accept of exactly it at the head, as
@@ -894,6 +946,10 @@ fn dispatch(cmd: Cmd) -> Result<bool> {
                     println!("next: {}", ctx.view(&ctx.journal()?)?.next);
                     return Ok(true);
                 }
+            } else if checks.is_empty()
+                && let Some(first) = ctx.view(&ctx.journal()?)?.starts_at
+            {
+                move_stage(&ctx, ctx.config.stages.name(first).to_string(), None)?;
             }
             prove::run(&ctx, ctx.journal()?, &checks, fresh, None)
         }
@@ -938,8 +994,9 @@ fn hook_answer(event: hooks::Event, input: &hooks::Input) -> Result<hooks::Answe
             .then(|| workarounds::done(&ctx.git.root))
             .flatten(),
         // Asked of the host only where it can hold the agent: a stop it has not held yet.
-        open_notes: if matches!(event, hooks::Event::Stop) && !input.again {
-            feedback::open_notes(&ctx.git, &host_url(Some(&ctx.config)))
+        open_notes: if matches!(event, hooks::Event::Stop) && !input.again && feedback::signed_in()
+        {
+            feedback::open_notes(&ctx.git, &ctx.host_url())
         } else {
             0
         },
@@ -1100,16 +1157,13 @@ pub(crate) fn host_url(config: Option<&Config>) -> String {
 
 /// The proof host of the repository here, if any.
 fn here_host_url() -> String {
-    let config = Git::discover(&std::env::current_dir().unwrap_or_default())
-        .ok()
-        .and_then(|git| Config::load(&git.root, &git.common).ok());
-    host_url(config.as_ref())
+    ctx().map_or_else(|_| host_url(None), |ctx| ctx.host_url())
 }
 
 /// `fearlezz --notes`: the open notes on the proof host, with their pictures.
 fn notes() -> Result<bool> {
     let ctx = ctx()?;
-    let url = host_url(Some(&ctx.config));
+    let url = ctx.host_url();
     // A detached HEAD has no journal, so no question either.
     let next = match ctx.journal() {
         Ok(mut journal) => question::print_notes(&mut journal, ctx.now)?,
@@ -1128,9 +1182,8 @@ fn notes() -> Result<bool> {
 /// `fearlezz --wait`: until a pull request needs the person or the agent.
 fn wait(numbers: &[u64], told: &[wait::Told]) -> Result<bool> {
     let ctx = ctx()?;
-    let url = host_url(Some(&ctx.config));
-    let host = (!ctx.config.host_off).then_some(url.as_str());
-    wait::wait(&ctx.git, host, numbers, told)?;
+    let host = ctx.proof_host();
+    wait::wait(&ctx.git, host.as_deref(), numbers, told)?;
     Ok(true)
 }
 
@@ -1316,7 +1369,23 @@ fn setup_sync() -> Result<()> {
             version::OURS
         );
     }
-    if wrote {
+    // Only when it wrote something, as a first setup does: asking starts the project's shell.
+    let absent = if wrote {
+        run::absent_tools(&ctx.config, &ctx.git)?
+    } else {
+        BTreeMap::new()
+    };
+    for (tool, checks) in &absent {
+        let checks: Vec<&str> = checks.iter().map(String::as_str).collect();
+        println!(
+            "missing {tool}: {} cannot run without it",
+            checks.join(", ")
+        );
+        println!("  fix: {}", run::install(tool));
+    }
+    if !absent.is_empty() {
+        println!("next: install what is missing, then commit the written files with the change");
+    } else if wrote {
         println!("next: commit the written files with the change");
     } else {
         println!("next: {}", ctx.view(&ctx.journal()?)?.next);
@@ -1431,7 +1500,11 @@ fn see(see: &See) -> Result<bool> {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
         let j = ctx.journal()?;
-        let host = feedback::status(&ctx.git, &host_url(Some(&ctx.config)));
+        let host = if feedback::signed_in() {
+            feedback::status(&ctx.git, &ctx.host_url())
+        } else {
+            Default::default()
+        };
         print_status(&ctx, &ctx.view(&j)?, host)?;
     }
     Ok(true)

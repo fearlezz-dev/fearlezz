@@ -1060,16 +1060,24 @@ fn main() {
             push::the_service_worker_and_manifest_are_served_from_the_root,
         ),
         (
-            "an_ask_pushes_the_persons_browser_and_its_answer_closes_the_push",
-            push::an_ask_pushes_the_persons_browser_and_its_answer_closes_the_push,
+            "a_work_that_waits_tells_its_author_once_until_it_is_handled",
+            push::a_work_that_waits_tells_its_author_once_until_it_is_handled,
         ),
         (
-            "only_an_ask_that_still_needs_the_person_pushes_a_kind_they_left_on",
-            push::only_an_ask_that_still_needs_the_person_pushes_a_kind_they_left_on,
+            "a_work_nobody_can_be_told_as_author_tells_everyone_who_may_act",
+            push::a_work_nobody_can_be_told_as_author_tells_everyone_who_may_act,
         ),
         (
-            "a_merge_github_refused_pushes_again",
-            asks::a_merge_github_refused_pushes_again,
+            "an_author_who_turned_a_kind_off_hands_it_to_nobody",
+            push::an_author_who_turned_a_kind_off_hands_it_to_nobody,
+        ),
+        (
+            "a_push_no_browser_took_is_sent_again",
+            push::a_push_no_browser_took_is_sent_again,
+        ),
+        (
+            "an_author_whose_last_browser_is_gone_hands_it_to_the_others_at_once",
+            push::an_author_whose_last_browser_is_gone_hands_it_to_the_others_at_once,
         ),
         (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",
@@ -2439,11 +2447,15 @@ fn the_page_shows_a_changed_picture_with_its_before_and_after() {
         browser.eval(r#"document.querySelectorAll('[data-stage] [data-side="before"]').length"#),
         json!(0)
     );
-    // The work page counts what there is.
+    // The work page under the review opens with the first of them, large, both sides loaded.
     assert_eq!(
-        browser.eval(r#"document.querySelector('[data-count="changed"] b').textContent"#),
-        json!("4"),
-        "changed pictures counted"
+        browser.eval("document.querySelector('[data-first]').dataset.glance"),
+        json!("screens/card/light.png"),
+        "the first changed picture, large"
+    );
+    browser.wait_for(
+        "(() => { const all = [...document.querySelectorAll('[data-first] img')]; \
+         return all.length === 2 && all.every((e) => e.naturalWidth > 0); })()",
     );
     // What has nothing to look at is in the review too, folded.
     assert_eq!(

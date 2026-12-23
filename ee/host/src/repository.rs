@@ -9,10 +9,10 @@
 //! in it waits for GitHub: the default branch, whose work the page shows apart, is what the
 //! schedule last stored of the app's installations (`refresh`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use fearlezz_proof::events::{Latest, Listed, Listing, Source, Standing};
-use fearlezz_proof::review::{Ask, Merges, Review, State};
+use fearlezz_proof::review::{Ask, AskKind, Merges, Review, State};
 use serde::Deserialize;
 use worker::{D1Database, Env, Headers, Request, Response};
 
@@ -32,7 +32,8 @@ fn listed() -> String {
      w.head, w.mergeable, w.base, \
      COALESCE(w.active, 0) AS active, r.head AS run_head, r.source AS run_source, r.state AS run_state, \
      (SELECT COUNT(*) FROM checks c WHERE c.run = r.id AND json_extract(c.entry, '$.outcome') = 'failed') AS failed, \
-     (SELECT COUNT(*) FROM notes n WHERE n.work = w.id AND n.state = 'open') AS notes \
+     (SELECT COUNT(*) FROM notes n WHERE n.work = w.id AND n.state = 'open') AS notes, \
+     (SELECT json_group_object(kind, since) FROM asks a WHERE a.work = w.id) AS asked \
      FROM works w \
      LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE work = w.id ORDER BY opened DESC, rowid DESC LIMIT 1)",
         work::closed_column("w")
@@ -56,6 +57,8 @@ struct Row {
     head: Option<String>,
     mergeable: Option<f64>,
     base: Option<String>,
+    /// Since when it asks each thing, by kind, as its room noted it.
+    asked: Option<String>,
 }
 
 /// A listed work with who it is of: its pull request's author, or for a local run newest, the
@@ -64,11 +67,18 @@ pub(crate) struct Owned {
     pub(crate) listed: Listed,
     pub(crate) author: Option<String>,
     pub(crate) asks: Vec<Ask>,
+    /// Since when it asks each kind, in seconds since the epoch, as its room noted it
+    /// (`notify::tell`); one its room did not note yet is not in it.
+    pub(crate) asked: BTreeMap<AskKind, f64>,
 }
 
 impl Row {
     fn owned(self) -> worker::Result<Owned> {
         let author = self.author.clone();
+        let asked = match &self.asked {
+            Some(asked) => serde_json::from_str(asked)?,
+            None => BTreeMap::new(),
+        };
         let review = self.review()?;
         let asks = self.asks(review.as_ref());
         let listed = self.listed(review.as_ref())?;
@@ -83,6 +93,7 @@ impl Row {
             author: author.or(local),
             listed,
             asks,
+            asked,
         })
     }
 
@@ -299,17 +310,23 @@ pub(crate) async fn store(env: &Env, config: &Config) -> worker::Result<()> {
     Ok(())
 }
 
+/// Work `work` with who it is of and what it asks, if the host holds it.
+pub(crate) async fn one(db: &D1Database, work: &str) -> worker::Result<Option<Owned>> {
+    row(db, work).await?.map(Row::owned).transpose()
+}
+
+async fn row(db: &D1Database, work: &str) -> worker::Result<Option<Row>> {
+    db.prepare(format!("{} WHERE w.id = ?1", listed()))
+        .bind(&[work.into()])?
+        .first(None)
+        .await
+}
+
 /// Sends the work `work` as it now stands to the open pages of its repository. Like every
 /// event, a failure is logged: a page that reconnects reads it from D1.
 pub async fn changed(env: &Env, work: &str) {
     let sent = async {
-        let row: Option<Row> = env
-            .d1("DB")?
-            .prepare(format!("{} WHERE w.id = ?1", listed()))
-            .bind(&[work.into()])?
-            .first(None)
-            .await?;
-        let Some(row) = row else {
+        let Some(row) = row(&env.d1("DB")?, work).await? else {
             return Ok(());
         };
         let repo = row.repo.clone();

@@ -50,7 +50,7 @@ pub(crate) struct Config {
     pub platforms: Vec<crate::legs::Platform>,
     /// The table it was read from, pieces merged in and checks turned off left out, so a part
     /// of it can be shown as written.
-    table: toml::Table,
+    pub table: toml::Table,
     /// Where each value of `table` came from, before `each` fanned checks out.
     pub origins: presets::Origins,
     /// The project folders of each check with `each`, by its id (`.` the root): a check of a
@@ -83,7 +83,7 @@ pub(crate) struct Env {
     #[serde(skip)]
     pub ports: Option<Ports>,
     #[serde(rename = "ports")]
-    written_ports: Option<RawPorts>,
+    pub written_ports: Option<RawPorts>,
     /// Environment variables the commands above may see, shown as they are.
     #[serde(rename = "env")]
     pub vars: Vec<String>,
@@ -152,7 +152,7 @@ pub(crate) enum Ports {
 /// `ports = "<command>"`, or `ports = { read = "devenv" }` for a reader Fearlezz knows.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum RawPorts {
+pub(crate) enum RawPorts {
     Command(String),
     Read { read: String },
 }
@@ -347,11 +347,20 @@ impl Pictures {
     /// (Fearlezz cannot tell a narrower glob from a wider one), a recording gone or recording
     /// less, and more pictures called flaky.
     pub(crate) fn weakenings(&self, head: &Pictures) -> Vec<Change> {
+        // Each field by name, so a new one does not compile until it is compared here.
+        let Pictures {
+            stills,
+            films,
+            texts,
+            record,
+            flaky,
+            names,
+        } = self;
         let mut found = Vec::new();
         for (kind, b, h) in [
-            ("stills", &self.stills, &head.stills),
-            ("films", &self.films, &head.films),
-            ("texts", &self.texts, &head.texts),
+            ("stills", stills, &head.stills),
+            ("films", films, &head.films),
+            ("texts", texts, &head.texts),
         ] {
             match (
                 b.as_ref().map(MediaGlob::glob),
@@ -368,29 +377,31 @@ impl Pictures {
                 _ => {}
             }
         }
-        if let Some(b) = &self.record {
+        if let Some(b) = record {
             match &head.record {
                 None => found.push("it no longer records its app's window".into()),
                 Some(h) => found.extend(record_weakenings(b, h)),
             }
         }
-        found.extend(head.flaky.widened(&self.flaky, "pictures"));
-        let level = |p: &Pictures| p.names.as_ref().and_then(crate::look::Names::level);
-        if let Some(was) = level(self)
-            && level(head) < Some(was)
+        found.extend(head.flaky.widened(flaky, "pictures"));
+        let level =
+            |names: &Option<crate::look::Names>| names.as_ref().and_then(crate::look::Names::level);
+        let (was_level, now_level) = (level(names), level(&head.names));
+        if let Some(was) = was_level
+            && now_level < Some(was)
         {
             found.push(Change::Lowered {
                 how: "a picture name that does not fit names goes".into(),
                 from: was.name().into(),
-                to: level(head).map_or("off", Level::name).into(),
+                to: now_level.map_or("off", Level::name).into(),
             });
         }
         // While a name that does not fit fails the check, another pattern can let any name
         // through; a flag or hint never held anything, so changing it weakens nothing.
-        if level(self) == Some(Level::Gate)
-            && let Some(was) = written(self)
+        if was_level == Some(Level::Gate)
+            && let Some(was) = written(names.as_ref())
         {
-            match written(head) {
+            match written(head.names.as_ref()) {
                 None => found.push(format!("it no longer names its pictures by {was}").into()),
                 Some(now) if now != was => found.push(Change::replaced(
                     "it names its pictures by another pattern",
@@ -404,33 +415,42 @@ impl Pictures {
     }
 }
 
-/// The `names` pattern of `p`, as written.
-fn written(p: &Pictures) -> Option<&str> {
-    p.names.as_ref().map(crate::look::Names::written)
+/// The pattern of `names`, as written.
+fn written(names: Option<&crate::look::Names>) -> Option<&str> {
+    names.map(crate::look::Names::written)
 }
 
 /// How the recording `h` records less than `b`: a still or film gone or renamed, another
 /// window, less time, longer to wait for its window, or more cut from the top.
 fn record_weakenings(b: &crate::record::Spec, h: &crate::record::Spec) -> Vec<Change> {
+    // Each field by name, so a new one does not compile until it is compared here.
+    let crate::record::Spec {
+        window,
+        still,
+        film,
+        seconds,
+        wait,
+        crop_top,
+    } = b;
     let mut found = Vec::new();
-    for (kind, was, now) in [("still", &b.still, &h.still), ("film", &b.film, &h.film)] {
+    for (kind, was, now) in [("still", still, &h.still), ("film", film, &h.film)] {
         if let Some(was) = was.as_ref().filter(|w| now.as_ref() != Some(*w)) {
             found.push(format!("it no longer records the {kind} {was}").into());
         }
     }
-    if b.window != h.window {
+    if *window != h.window {
         let name = |w: &Option<String>| {
             w.clone()
                 .unwrap_or_else(|| "the app its command starts".into())
         };
         found.push(Change::replaced(
             "it records another window",
-            name(&b.window),
+            name(window),
             name(&h.window),
         ));
     }
     let less = "it records for less time";
-    match (b.seconds, h.seconds) {
+    match (*seconds, h.seconds) {
         (Some(was), Some(now)) if now < was => {
             found.push(Change::replaced(
                 less,
@@ -447,19 +467,19 @@ fn record_weakenings(b: &crate::record::Spec, h: &crate::record::Spec) -> Vec<Ch
         }
         _ => {}
     }
-    let wait =
-        |s: &crate::record::Spec| s.wait.unwrap_or(crate::record::DEFAULT_WAIT.as_secs_f64());
-    if wait(h) > wait(b) {
+    let default = crate::record::DEFAULT_WAIT.as_secs_f64();
+    let (was, now) = (wait.unwrap_or(default), h.wait.unwrap_or(default));
+    if now > was {
         found.push(Change::replaced(
             "it waits longer for its window",
-            format!("{} s", wait(b)),
-            format!("{} s", wait(h)),
+            format!("{was} s"),
+            format!("{now} s"),
         ));
     }
-    if h.crop_top > b.crop_top {
+    if h.crop_top > *crop_top {
         found.push(Change::replaced(
             "it cuts more from the top",
-            format!("{} points", b.crop_top),
+            format!("{crop_top} points"),
             h.crop_top,
         ));
     }
@@ -589,6 +609,17 @@ impl FindingsSpec {
             .is_some_and(|code| self.exits.contains(&code))
     }
 
+    /// Whether every problem it reads fails the check, so no failing exit passes for it.
+    pub(crate) fn blocks(&self) -> bool {
+        let lowered = |tool: &lints::Tool| {
+            let mut rules = self.levels.of(*tool).into_iter().flatten();
+            rules.any(|(_, level)| matches!(level.finding(), Some(Level::Flag | Level::Hint)))
+        };
+        self.on == Scope::Everywhere
+            && self.level.map_or(self.read.blocks(), |l| l == Level::Gate)
+            && !self.tools.iter().any(lowered)
+    }
+
     /// Part of the inputs of the check: another reader, scope or default is another proof.
     /// The lint tables are a part of their own.
     pub(crate) fn judged(&self) -> impl fmt::Debug + '_ {
@@ -682,6 +713,25 @@ struct RawHost {
     url: Option<String>,
     #[serde(default)]
     off: bool,
+}
+
+/// The proof host a `[host]` table says, without a trailing slash: the one it names or the
+/// default one, None when it turns the host off.
+fn proof_host(url: Option<&str>, off: bool) -> Option<String> {
+    (!off).then(|| {
+        url.unwrap_or(crate::host::DEFAULT)
+            .trim_end_matches('/')
+            .to_owned()
+    })
+}
+
+/// [`Config::proof_host`] of the config `table` holds, read from its `[host]` alone.
+pub(crate) fn proof_host_of(table: &toml::Table) -> Result<Option<String>> {
+    let Some(host) = table.get("host") else {
+        return Ok(proof_host(None, false));
+    };
+    let host: RawHost = host.clone().try_into().context("[host]")?;
+    Ok(proof_host(host.url.as_deref(), host.off))
 }
 
 #[derive(Deserialize)]
@@ -865,11 +915,23 @@ impl Config {
         }
         settings.cargo = found("Cargo.toml");
         settings.flutter_look = flutter_look;
-        settings.biome_runs = checks.iter().any(|c| {
-            c.command.steps.iter().any(|step| {
-                step.split_whitespace()
-                    .any(|word| word == "biome" || word.ends_with("/biome"))
-            })
+        let running = |tool: &str| -> Vec<&str> {
+            checks
+                .iter()
+                .flat_map(|c| &c.command.steps)
+                .map(String::as_str)
+                .filter(|step| {
+                    step.split_whitespace()
+                        .any(|word| word.rsplit('/').next() == Some(tool))
+                })
+                .collect()
+        };
+        let biome = running("biome");
+        settings.biome_runs = !biome.is_empty();
+        settings.prettier_runs = !running("prettier").is_empty();
+        settings.biome_formats = biome.iter().any(|step| {
+            step.split_whitespace()
+                .any(|word| ["format", "check", "ci"].contains(&word))
         });
         settings.grow = crate::grow::Have::of(&checks);
         raw.host
@@ -916,6 +978,11 @@ impl Config {
             origins: presets::Origins::new(),
             fanned,
         })
+    }
+
+    /// The proof host it sends the proof to: see [`proof_host`].
+    pub(crate) fn proof_host(&self) -> Option<String> {
+        proof_host(self.host.as_deref(), self.host_off)
     }
 
     /// The part at `path` (`check.tests`, `no_proof`, `lints.ruff.E501`) as TOML, nested

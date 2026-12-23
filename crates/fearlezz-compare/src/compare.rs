@@ -111,7 +111,7 @@ where
         timeline: Vec::new(),
         tint: None,
         parts: Vec::new(),
-        change: None,
+        spots: Vec::new(),
     };
     let clock = Clock::of(before, after);
     out.marks_changed = clock.is_none();
@@ -185,7 +185,9 @@ where
         let (before, after) = (windows.0.image(0)?, windows.1.image(0)?);
         let boxes: Vec<Box4> = out.pairs.iter().flat_map(|p| p.boxes.clone()).collect();
         (out.tint, out.parts) = crate::parts::parts(before, after, &boxes);
-        out.change = (!out.marks_changed).then(|| crate::parts::change(before, after));
+        if !out.marks_changed {
+            out.spots = crate::parts::spots(before, after);
+        }
     }
     Ok(out)
 }

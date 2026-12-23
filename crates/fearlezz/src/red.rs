@@ -34,20 +34,25 @@ use fearlezz_proof::unshown::Claim;
 /// own (the root's copy, every other project): a test elsewhere passes on the base commit
 /// too, whatever the change does.
 pub(crate) fn test_files(config: &Config, check: &Check, wt: &Worktree) -> Vec<String> {
+    wt.changed
+        .iter()
+        .filter(|p| check.is_test(p) && runs_in(config, check, p))
+        .cloned()
+        .collect()
+}
+
+/// Whether `path` is in the folder `check` runs in, and in none of the folders of its copies
+/// nested in its own.
+pub(crate) fn runs_in(config: &Config, check: &Check, path: &str) -> bool {
     let within = |p: &str, dir: &str| {
         let dir = dir.trim_end_matches('/');
         dir == "."
             || p.strip_prefix(dir)
                 .is_some_and(|rest| rest.starts_with('/'))
     };
-    let nested = config.nested_copies(check);
     let own = check.command.dir.as_deref().unwrap_or(".");
-    let inside = |p: &str| within(p, own) && !nested.iter().any(|dir| within(p, dir));
-    wt.changed
-        .iter()
-        .filter(|p| inside(p) && check.is_test(p))
-        .cloned()
-        .collect()
+    let nested = config.nested_copies(check);
+    within(path, own) && !nested.iter().any(|dir| within(path, dir))
 }
 
 /// Runs `check` on the base commit with the change's test files laid over it, in a hidden

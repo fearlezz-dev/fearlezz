@@ -26,6 +26,7 @@ pub(crate) fn ran(
         platform: None,
         key: Some(result.key.clone()),
         reused: None,
+        on_main: None,
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome: match result.outcome {
@@ -42,6 +43,8 @@ pub(crate) fn ran(
         failure,
         not_run: None,
         unstable: false,
+        no_answer: result.outcome == Outcome::Failed && result.proves_nothing(),
+        scheduled: check.schedule,
         red: None,
         log: Some(result.log.clone()),
     }
@@ -102,6 +105,7 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         platform: None,
         key: None,
         reused: None,
+        on_main: None,
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome,
@@ -115,6 +119,8 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         failure,
         not_run,
         unstable: false,
+        no_answer: false,
+        scheduled: check.schedule,
         red: None,
         log: None,
     }

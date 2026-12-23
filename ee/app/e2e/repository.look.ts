@@ -38,6 +38,8 @@ test("the six sections render from what the host stores", async ({ page }) => {
   // 1: every open work but the default branch's, those that wait for a person first.
   const work = page.locator('[data-section="work"]');
   await expect(work.locator("[data-work]").first()).toHaveAttribute("data-work", "feat/profile-save");
+  // A person knows a work by its title, not its branch.
+  await expect(work.locator("[data-work] b").first()).toHaveText("feat: save the profile in one step");
   await expect(work.locator('[data-work="main"]')).toHaveCount(0);
   await expect(work.locator('[data-work="feat/dark-mode"]')).toHaveCount(0);
   await expect(page.locator("[data-main]")).toHaveAttribute("data-state", "passed");
@@ -46,9 +48,11 @@ test("the six sections render from what the host stores", async ({ page }) => {
   expect(await lanes.evaluateAll((l) => l.map((e) => (e as HTMLElement).dataset.lane))).toEqual(["linux", "looks", "macos", "gate"]);
   await expect(page.locator('[data-lane="linux"] [data-check]')).toHaveCount(4);
   await expect(page.locator('[data-section="time"] .bp-measure')).toHaveText("7m 50s, macos sets the pace");
-  // 3: health with the flaky tests.
+  // 3: health with the checks and tests that change their answer.
   const health = page.locator('[data-section="health"]');
   await expect(health.getByText("fails most")).toBeVisible();
+  await expect(health.locator("[data-flip]")).toHaveCount(1);
+  await expect(health.locator('[data-flip="tests/ee on linux"] a')).toHaveAttribute("href", `${REPOSITORY_PATH}/work/feat%2Fdark-mode`);
   await expect(health.locator("[data-test]")).toHaveCount(2);
   await expect(health.locator(".rp-bars a")).toHaveCount(30);
   // 4: checks with their time trends, the quick ones folded until asked for.
@@ -73,7 +77,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
   // Nothing open, no job timed: the shapes they will take, each saying what fills it.
   await expect(page.locator('[data-section="work"] [data-empty]')).toBeVisible();
   await expect(page.locator('[data-section="time"] [data-empty]')).toBeVisible();
-  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No test passed only when run again.", "The host keeps no releases yet.", SIGN_IN]);
+  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No check or test changed its answer by itself.", "The host keeps no releases yet.", SIGN_IN]);
   // No check names its job, so the job column goes.
   await expect(page.locator(".rp-jobless")).toHaveCount(1);
   await expect(page.locator(".rp-jobless .rp-job").first()).toBeHidden();

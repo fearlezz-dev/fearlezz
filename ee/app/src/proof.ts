@@ -127,6 +127,10 @@ history: Array<RunHealth>,
  */
 checks: Array<CheckHealth>, 
 /**
+ * Each check that passed and failed on the same inputs, most often first.
+ */
+flips: Array<Flip>, 
+/**
  * Each test that passed only when run again, most often first.
  */
 flaky: Array<FlakyTest>, 
@@ -222,6 +226,24 @@ seconds: number, } | { "kind": "failed",
  */
 seconds: number, } | { "kind": "reused" } | { "kind": "absent" };
 
+export type Flip = { 
+/**
+ * Its name, with its platform when it names one.
+ */
+check: string, 
+/**
+ * On how many different inputs it gave both answers.
+ */
+times: number, 
+/**
+ * When it last failed on any of those, in seconds since the epoch.
+ */
+last: number, 
+/**
+ * The path of the work's page where it did.
+ */
+path: string, };
+
 export type FlakyTest = { 
 /**
  * The check that ran it.
@@ -316,6 +338,16 @@ ran: number,
  * In how many of those it failed.
  */
 failed: number, };
+
+export type OnMain = { 
+/**
+ * When it started, as RFC 3339 writes it.
+ */
+at: string, 
+/**
+ * The machine its platform asked for: the runner's label, the OS and the matrix values.
+ */
+machine: string, };
 
 export type Listed = { 
 /**
@@ -789,8 +821,8 @@ link?: string | null,
 /**
  * The other pictures of its check it is on, when it was made on a change that they show
  * too: it shows on each and resolves for all at once. Its region is drawn on `picture`. The
- * page chooses them (the pictures that show the same change, `media::same_change`); the host only checks
- * the run has each.
+ * page chooses them (those of a `media::same_change` group on which exactly the same
+ * changed); the host only checks the run has each.
  */
 also?: Array<string>, };
 
@@ -1234,13 +1266,12 @@ tint?: Key | null,
  */
 parts?: Array<ChangePart>, 
 /**
- * A changed still's whole change as one word: a hash of the exact pixels, before and after,
- * of every box in which any pixel is not equal (also what `pairs` does not count, such as
- * smoothing), and how those boxes lie to each other, wherever the whole is on the page.
- * Stills with the same one show the same change ([`same_change`]). None for a film, a still
- * of another size or whose marks changed, and from a CLI that did not write it.
+ * Everything that changed on a changed still, one spot after another: every pixel that is
+ * not equal is in one of them, also what `pairs` does not count, such as smoothing. Which
+ * stills one look answers for is read from them ([`same_change`]). Empty for a film, a
+ * still of another size or whose marks changed, and from a CLI that did not write it.
  */
-change?: string | null, };
+spots?: Array<Spot>, };
 
 export type Likeness = "same" | "timing" | "changed";
 
@@ -1350,6 +1381,19 @@ box: [number, number, number, number],
  */
 key: Key, };
 
+export type Spot = { 
+/**
+ * What changed, as one word: a hash of the exact pixels of its boxes before and after, and
+ * of how the boxes lie to each other. The same word is the same change, wherever it is on
+ * the page.
+ */
+change: string, 
+/**
+ * Where it is: one box, or several that may be the ends of one move, since a thing that moved
+ * went in one place and came in another.
+ */
+boxes: Array<[number, number, number, number]>, };
+
 export type Key = string;
 
 export type Section = { 
@@ -1399,10 +1443,17 @@ platform?: string | null,
  */
 key?: string | null, 
 /**
- * Where its pass was seen, when it did not run here: the base commit's CI, which ran it
- * on the same inputs (that run's page, or the commit without one).
+ * Where its pass was seen, when it did not run here: the base branch's CI, or for a push to
+ * the default branch that of an earlier push, which ran it on the same inputs (that run's
+ * page, or the commit without one).
  */
 reused?: string | null, 
+/**
+ * When and on what it really ran, when a push to the default branch ran it and it passed;
+ * a pass that stands in for it later keeps this. Only such a pass can stand in for a run
+ * of a later push.
+ */
+on_main?: OnMain | null, 
 /**
  * The whole command.
  */
@@ -1455,6 +1506,14 @@ not_run?: string | null,
  * The same inputs gave both outcomes.
  */
 unstable?: boolean, 
+/**
+ * It failed before it could say anything about its inputs, such as without its secret.
+ */
+no_answer?: boolean, 
+/**
+ * It runs on a schedule and not for each change, as it relies on real infrastructure.
+ */
+scheduled?: boolean, 
 /**
  * What red before green showed.
  */

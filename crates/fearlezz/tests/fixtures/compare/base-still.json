@@ -94,5 +94,39 @@
       "key": "fff44e"
     }
   ],
-  "change": "0641d23c76328432a21fe60e45492ade414c4bb35757d582cb8bfc6673c61451"
+  "spots": [
+    {
+      "change": "25972f4ec1ae07612277ae0a87ec9c29513c9233d645413eb1efe621ee40495d",
+      "boxes": [
+        [
+          18,
+          6,
+          70,
+          58
+        ]
+      ]
+    },
+    {
+      "change": "5796b865f77429c84d2e3d4aef97289f3d034fc371e9704d0b52a2d3e2fe8fc7",
+      "boxes": [
+        [
+          308,
+          92,
+          972,
+          249
+        ]
+      ]
+    },
+    {
+      "change": "9df1bad1a52cd909204e135ded9a05318de290f9cc734fabe7423e84d8c771fb",
+      "boxes": [
+        [
+          308,
+          434,
+          972,
+          626
+        ]
+      ]
+    }
+  ]
 }

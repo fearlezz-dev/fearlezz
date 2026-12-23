@@ -40,7 +40,6 @@ use fearlezz_track::{
     QUIET_MS, Refused, Session, SessionKey, Signal, Standing, StatusAnswer, TURN_MS, Tree, Wait,
     Where,
 };
-use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast as _, JsValue};
 use worker::worker_sys::DurableObjectState;
@@ -50,7 +49,7 @@ use worker::{
 };
 
 use crate::access::{self, Action, Person, Via, Viewer};
-use crate::{Answer, Config, Refusal, asks, cli, pages, push, session, work};
+use crate::{Answer, Config, Refusal, asks, cli, pages, session, work};
 pub(crate) use recent::recent;
 pub(crate) use store::{Ask, Asks, Settled};
 use store::{NewEffort, NotLinked, NotTaken, Store};
@@ -871,16 +870,9 @@ impl SpaceRoom {
     }
 
     /// Tells the open boards the waits that changed, and the efforts' tree when `efforts`
-    /// changed (an effort, a link, an attachment, or an attached session or its wait). A board that missed it reads it again when it opens.
-    /// Every change of waits passes here, so it pushes the person's browsers too, board or none,
-    /// once the boards were told. Where a companion waits on the change, it is told first.
+    /// changed (an effort, a link, an attachment, or an attached session or its wait). A board
+    /// that missed it reads it again when it opens.
     async fn tell_waits(&self, store: &Store, now: i64, waits: &[Wait], efforts: bool) {
-        self.tell_boards(store, now, waits, efforts).await;
-        self.notify(store, now, waits).await;
-    }
-
-    /// Tells the open boards the waits that changed, and the efforts' tree when it changed.
-    async fn tell_boards(&self, store: &Store, now: i64, waits: &[Wait], efforts: bool) {
         if !self.watched() {
             return;
         }
@@ -901,92 +893,6 @@ impl SpaceRoom {
         if let Err(error) = told.await {
             worker::console_error!("the boards were not told of waits or efforts: {error}");
         }
-    }
-
-    /// Pushes what of `waits` changed for the person's browsers: an ask that needs them now and
-    /// was not pushed (new, or open again after GitHub refused the answer taken) is shown, if its
-    /// kind pushes; one pushed that no longer needs them (answered anywhere, taken, moved on) is
-    /// closed. What full send answered as it arrived was never shown, so nothing is sent for it.
-    /// Every browser is pushed at once, each push given up after 10 seconds; one that fails never
-    /// keeps the others from theirs, and a push never fails what changed the waits.
-    async fn notify(&self, store: &Store, now: i64, waits: &[Wait]) {
-        if waits.is_empty() {
-            return;
-        }
-        let pushed = async {
-            let browsers = store.browsers()?;
-            if browsers.is_empty() {
-                return Ok(());
-            }
-            let preferences = store.preferences()?;
-            let mut changes = Vec::new();
-            for wait in waits {
-                let needs = wait.is_open() && wait.taken.is_none();
-                let shown = store.shown(wait.id)?;
-                if needs && !shown && !preferences.off.contains(&wait.kind) {
-                    let repository = Self::repository_of(store, wait, now)?;
-                    let message = push::asking(wait, repository.as_deref());
-                    changes.push((wait.id, true, message));
-                } else if !needs && shown {
-                    let close = push::Message::Close {
-                        tag: push::tag(wait.id),
-                    };
-                    changes.push((wait.id, false, close));
-                }
-            }
-            if changes.is_empty() {
-                return Ok(());
-            }
-            let config = Config::from(&self.env)?;
-            let Some(pusher) = push::Pusher::of(&config).await? else {
-                return Ok(());
-            };
-            for (id, shown, _) in &changes {
-                store.show(*id, *shown)?;
-            }
-            let at = crate::now();
-            let mut sends = Vec::new();
-            for (_, shown, message) in &changes {
-                let (urgency, ttl) = if *shown {
-                    (push::Urgency::High, push::ASK_TTL)
-                } else {
-                    (push::Urgency::Low, push::CLOSE_TTL)
-                };
-                for (browser, to) in &browsers {
-                    if *shown || !push::shows_every_push(to) {
-                        let sent = pusher.send(to, message, urgency, ttl, at);
-                        sends.push(async move { (browser, sent.await) });
-                    }
-                }
-            }
-            for (browser, sent) in join_all(sends).await {
-                match sent {
-                    push::Sent::Taken => {}
-                    push::Sent::Gone => {
-                        store.drop_browser(&browser.id)?;
-                    }
-                    push::Sent::Failed(why) => {
-                        worker::console_log!("a push to {} failed: {why}", browser.id);
-                    }
-                }
-            }
-            Ok::<(), worker::Error>(())
-        };
-        if let Err(error) = pushed.await {
-            worker::console_error!("the person's browsers were not pushed to: {error}");
-        }
-    }
-
-    /// The repository the session that asks `wait` works in, when a session asks and says.
-    fn repository_of(store: &Store, wait: &Wait, now: i64) -> Result<Option<String>> {
-        let Some(key) = wait.session() else {
-            return Ok(None);
-        };
-        Ok(store
-            .sessions(std::slice::from_ref(key))?
-            .iter()
-            .filter_map(|signals| Session::derive(signals, now))
-            .find_map(|session| session.place.repository))
     }
 
     /// Tells the open boards every session marked full send, after a mark was set or ended.
@@ -1366,93 +1272,6 @@ impl SpaceRoom {
         Response::from_json(&serde_json::json!({"full_send": mark, "closed": changed}))
     }
 
-    /// `/push`: the browsers push is on in and which kinds push (`push::Push`).
-    fn push_list(store: &Store) -> Result<Response> {
-        Response::from_json(&push::Push {
-            browsers: store.browsers()?.into_iter().map(|(b, _)| b).collect(),
-            preferences: store.preferences()?,
-        })
-    }
-
-    /// `/push/browsers`: keeps the subscription the worker checked (`push::Subscription`).
-    async fn push_subscribe(store: &Store, mut req: Request) -> Result<Response> {
-        let subscription: push::Subscription = req.json().await?;
-        let id = push::id_of(&subscription.endpoint).await?;
-        match store.add_browser(id, subscription, now_ms())? {
-            Some(browser) => Response::from_json(&browser),
-            None => refuse(
-                409,
-                format!(
-                    "push is on in {} browsers already; turn one off first",
-                    push::MOST_BROWSERS
-                ),
-            ),
-        }
-    }
-
-    /// `/push/off?id=<id>`: forgets a browser.
-    fn push_off(store: &Store, req: &Request) -> Result<Response> {
-        let url = req.url()?;
-        let Some(id) = url.query_pairs().find(|(n, _)| n == "id").map(|(_, v)| v) else {
-            return refuse(400, "name the browser by its id");
-        };
-        if store.drop_browser(&id)? {
-            Response::from_json(&serde_json::json!({ "off": id }))
-        } else {
-            refuse(404, "no such browser")
-        }
-    }
-
-    /// `/push/preferences`: which kinds of ask push, `{"off": [kind]}`.
-    async fn push_preferences(store: &Store, mut req: Request) -> Result<Response> {
-        let Ok(preferences) = req.json::<push::Preferences>().await else {
-            return refuse(
-                400,
-                "send {\"off\": [kind]}, each kind one of question, permission, merge, accept, look, by_hand, full_send",
-            );
-        };
-        let mut preferences = preferences;
-        preferences.off.sort();
-        preferences.off.dedup();
-        store.set_preferences(&preferences)?;
-        Response::from_json(&preferences)
-    }
-
-    /// `/push/test`: pushes a test to every browser, forgetting those whose push service says
-    /// they are gone. Answers how many took it, were gone, and failed.
-    async fn push_test(&self, store: &Store) -> Result<Response> {
-        let config = Config::from(&self.env)?;
-        let Some(pusher) = push::Pusher::of(&config).await? else {
-            return refuse(409, "this host does not push: its VAPID key is not set");
-        };
-        let message = push::Message::Show {
-            title: "Push works".to_owned(),
-            body: "This is how Fearlezz tells you something needs you.".to_owned(),
-            tag: "test".to_owned(),
-            url: "/settings".to_owned(),
-            later: false,
-        };
-        let (mut sent, mut gone, mut failed) = (0, 0, 0);
-        let now = crate::now();
-        for (browser, subscription) in store.browsers()? {
-            match pusher
-                .send(&subscription, &message, push::Urgency::Normal, 60, now)
-                .await
-            {
-                push::Sent::Taken => sent += 1,
-                push::Sent::Gone => {
-                    store.drop_browser(&browser.id)?;
-                    gone += 1;
-                }
-                push::Sent::Failed(why) => {
-                    worker::console_log!("a test push to {} failed: {why}", browser.id);
-                    failed += 1;
-                }
-            }
-        }
-        Response::from_json(&serde_json::json!({"sent": sent, "gone": gone, "failed": failed}))
-    }
-
     /// The open boards, each with the browser session it is held for.
     fn boards(&self) -> Vec<(WebSocket, String)> {
         self.state
@@ -1662,11 +1481,6 @@ impl DurableObject for SpaceRoom {
             "/attach" => self.attach(&store, req).await,
             "/full-send" => self.full_send(&store, req).await,
             "/status" => self.status(&store, req).await,
-            "/push" => Self::push_list(&store),
-            "/push/browsers" => Self::push_subscribe(&store, req).await,
-            "/push/off" => Self::push_off(&store, &req),
-            "/push/preferences" => Self::push_preferences(&store, req).await,
-            "/push/test" => self.push_test(&store).await,
             "/companion" => {
                 let Some(hash) = req.headers().get(TOKEN)? else {
                     return Response::error("the worker named no token", 400);

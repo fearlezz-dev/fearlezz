@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use fearlezz_proof::health::{
-    CheckHealth, CiJob, Counted, FailingTest, FlakyTest, Health, Lane, LaneCheck, Mark, RunHealth,
+    CheckHealth, CiJob, Counted, FailingTest, FlakyTest, Flip, Health, Lane, LaneCheck, Mark,
+    RunHealth,
 };
 use fearlezz_proof::{Case, Check, Ran};
 use serde_json::json;
@@ -163,6 +164,94 @@ fn checks_count_their_failures_and_times_and_flaky_tests_how_often() {
             },
         ]
     );
+}
+
+/// `check` having read the inputs `key`.
+fn read(key: &str, mut check: Check) -> Check {
+    check.key = Some(key.to_owned());
+    check
+}
+
+#[test]
+fn a_check_that_passed_and_failed_on_the_same_inputs_flips() {
+    let ran = |id: &str, outcome: Ran| check(id, outcome, 1.0, &[], false);
+    let mut broken = counted(300.0, vec![read("a", ran("tests", Ran::Failed))]);
+    broken.path = "/owner/repo/work/feat%2Fx".into();
+    let runs = vec![
+        counted(
+            400.0,
+            vec![
+                read("a", ran("tests", Ran::Passed)),
+                read("c", ran("lint", Ran::Passed)),
+            ],
+        ),
+        broken,
+        counted(
+            200.0,
+            vec![
+                read("b", ran("tests", Ran::Failed)),
+                read("d", ran("lint", Ran::Failed)),
+            ],
+        ),
+        counted(100.0, vec![read("b", ran("tests", Ran::Passed))]),
+    ];
+    assert_eq!(
+        Health::of(&runs).flips,
+        vec![Flip {
+            check: "tests".into(),
+            times: 2,
+            last: 300.0,
+            path: "/owner/repo/work/feat%2Fx".into(),
+        }],
+        "lint failed on other inputs than it passed on; last and path say where tests last failed"
+    );
+}
+
+#[test]
+fn only_two_answers_about_the_same_inputs_are_a_flip() {
+    let ran = |outcome: Ran| read("a", check("tests", outcome, 1.0, &[], false));
+    let flips = |other: Check| {
+        let runs = [
+            counted(2.0, vec![ran(Ran::Failed)]),
+            counted(1.0, vec![other]),
+        ];
+        !Health::of(&runs).flips.is_empty()
+    };
+    assert!(flips(ran(Ran::Passed)));
+    assert!(!flips(ran(Ran::Failed)));
+    assert!(!flips(ran(Ran::NotRun)));
+    // A reused pass is another run's answer, on inputs that run counts for itself.
+    assert!(!flips(read(
+        "a",
+        check("tests", Ran::Passed, 0.0, &[], true)
+    )));
+    // Without the hash of what it read nobody can say the inputs were the same.
+    assert!(!flips(check("tests", Ran::Passed, 1.0, &[], false)));
+    // The same files on another platform are another question.
+    let mut macos = ran(Ran::Passed);
+    macos.platform = Some("macos".into());
+    assert!(!flips(macos));
+
+    // A check that never got going, such as without its secret, gave no answer.
+    let mut unasked = ran(Ran::Failed);
+    unasked.no_answer = true;
+    let runs = [
+        counted(2.0, vec![unasked]),
+        counted(1.0, vec![ran(Ran::Passed)]),
+    ];
+    assert_eq!(Health::of(&runs).flips, []);
+
+    // A scheduled check asks real servers too, which change with nothing here changed.
+    let nightly = |outcome: Ran| {
+        let mut check = ran(outcome);
+        check.scheduled = true;
+        check
+    };
+    let runs = [
+        counted(2.0, vec![nightly(Ran::Failed)]),
+        counted(1.0, vec![nightly(Ran::Passed)]),
+    ];
+    assert_eq!(Health::of(&runs).flips, []);
 }
 
 #[test]

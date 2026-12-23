@@ -175,6 +175,74 @@ fn dropping_the_reader_weakens_the_floor() {
     );
 }
 
+/// What CI says once the reader of `CARGO` goes from `was` to `now`.
+fn reader_goes(was: &str, now: &str) -> common::Output {
+    let reader = CARGO.lines().find(|l| l.starts_with("tests = ")).unwrap();
+    let repo = Repo::new(&CARGO.replace(reader, was), &[("src/a.txt", "1\n")]);
+    repo.branch("feat/x");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let config = if was.is_empty() {
+        config.replace(
+            "inputs = [\"src/**\"]",
+            &format!("inputs = [\"src/**\"]\n{now}"),
+        )
+    } else {
+        config.replace(was, now)
+    };
+    repo.write("fearlezz.toml", &config);
+    repo.commit("another reader");
+    repo.fz(&["run", "--ci"])
+}
+
+#[test]
+fn counting_tests_another_way_weakens_the_floor() {
+    let count = r"count = '(\d+) passed'";
+    let failed = "failed = '(?m)^FAILED (.+)$'";
+    for (was, now, how) in [
+        (
+            format!("tests = {{ {count} }}"),
+            r"tests = { count = '(\d+) (?:passed|failed)' }".into(),
+            "its tests are counted another way",
+        ),
+        (
+            r#"tests = { junit = "**/a.xml" }"#.into(),
+            r#"tests = { junit = "**/b.xml" }"#.into(),
+            "its tests are counted another way (**/a.xml, now **/b.xml)",
+        ),
+        (
+            r#"tests = { junit = "a.xml" }"#.into(),
+            r#"tests = { count = "a.xml" }"#.into(),
+            "its tests are counted another way (junit, now count)",
+        ),
+        (
+            format!("tests = {{ {count}, {failed} }}"),
+            format!("tests = {{ {count} }}"),
+            "it no longer reads which tests failed",
+        ),
+        (
+            format!("tests = {{ {count}, {failed} }}"),
+            format!("tests = {{ {count}, failed = '(?m)^NEVER (.+)$' }}"),
+            "it reads which tests failed another way",
+        ),
+    ] {
+        let out = reader_goes(&was, &now);
+        assert!(!out.ok, "{}", out.stdout);
+        let line = format!("weakens tests: {how}");
+        assert!(out.stdout.contains(&line), "{line}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn counting_tests_for_the_first_time_or_naming_more_weakens_nothing() {
+    let count = r"tests = { count = '(\d+) passed' }";
+    let named = r"tests = { count = '(\d+) passed', failed = '(?m)^FAILED (.+)$', passed = '(?m)^ok (.+)$' }";
+    for (was, now) in [("", count), (count, named)] {
+        let out = reader_goes(was, now);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
+    }
+}
+
 /// A JUnit report with `n` test cases.
 fn report(n: usize) -> String {
     let cases = "<testcase name=\"t\"/>".repeat(n);

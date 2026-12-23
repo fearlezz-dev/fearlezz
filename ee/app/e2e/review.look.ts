@@ -3,8 +3,8 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
-import { onScreen, pick, serve, settled, show } from "./host";
-import { MANY, ONE_CHANGE, WORK, REVIEW_PATH, WORK_PATH } from "./states";
+import { NOW, onScreen, pick, serve, settled, show } from "./host";
+import { MANY, SHARED, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -225,7 +225,7 @@ test("a looks right taken back at once reaches the host after the looks right", 
 test.describe("a change of 60 pictures", () => {
   const steps = (page: Page) => page.evaluate(() => (window as unknown as { steps: string[] }).steps);
   const watched = async (page: Page) => {
-    await show(page, REVIEW_PATH, ONE_CHANGE);
+    await show(page, REVIEW_PATH, oneChange(60));
     const change = page.locator("[data-change-key]").first();
     await expect(change).toHaveAttribute("data-waits", "60");
     await change.evaluate((el) => {
@@ -947,6 +947,225 @@ test("the review holds the focus while open and gives it back to its button", as
   expect(await button.evaluate((b) => b.closest("[inert]") === null)).toBe(true);
 });
 
+test("a picture on the work page opens the review on it, in its change when many show it", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.changes!.world);
+  const review = page.locator("[data-review]");
+  // Settings changed alone, so it is the large one; the second change is the dark pictures'.
+  for (const [way, key, pass] of [
+    ["[data-first]", "ee-page-look/settings/desktop/light.png", "rest"],
+    ["[data-shared-change] >> nth=1", "ee-page-look/profile/desktop/dark.png", "changes"],
+  ] as const) {
+    const from = page.locator(way);
+    await from.click();
+    await expect(review).toHaveAttribute("data-pass", pass);
+    await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", key);
+    await page.keyboard.press("Escape");
+    await expect(review).toHaveCount(0);
+    await expect(from).toBeFocused();
+    // The way back is a step of the browser's, made a moment later.
+    await expect(page).not.toHaveURL(/#review$/);
+  }
+});
+
+test("Review opens on the large picture while it waits", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.changes!.world);
+  await page.locator("[data-open-review]").click();
+  const stage = page.locator("[data-stage]");
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/settings/desktop/light.png");
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(stage).not.toHaveAttribute("data-key", "ee-page-look/settings/desktop/light.png");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  // It looks right now, so Review goes on to what still waits.
+  await page.locator("[data-open-review]").click();
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/profile/desktop/light.png");
+});
+
+test("a new run opens the review again on what waits, not on the picture it was opened from", async ({ page }) => {
+  const world = WORK.changes!.world;
+  const live = world.live as Snapshot;
+  const socket = await serve(page, world);
+  await page.goto(WORK_PATH);
+  await settled(page, true);
+  const from = page.locator("[data-shared-change]").nth(1);
+  await from.click();
+  const stage = page.locator("[data-stage]");
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/profile/desktop/dark.png");
+  const run = live.runs[0]!;
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, runs: [{ ...run, id: "r9" }, ...live.runs] });
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/profile/desktop/light.png");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect(from).toBeFocused();
+});
+
+test("after the last picture the review goes back to the work, once its stamp was seen", async ({ page }) => {
+  await show(page, WORK_PATH, oneChange(60));
+  const url = page.url();
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  const from = Date.now();
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  // Long enough to see the stamp: a second, less what the page took to say it showed.
+  expect(Date.now() - from).toBeGreaterThan(500);
+  await expect(page).toHaveURL(url);
+});
+
+test("after the last picture a person who does something more stays in the review", async ({ page }) => {
+  await show(page, REVIEW_PATH, oneChange(60));
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  await page.keyboard.press("n");
+  await expect(page.locator("textarea[data-words]")).toBeVisible();
+  // Longer than the review waits before it closes.
+  await page.waitForTimeout(1500);
+  await expect(page.locator("textarea[data-words]")).toBeVisible();
+});
+
+test("after the last picture words not sent yet keep the review open", async ({ page }) => {
+  await show(page, REVIEW_PATH, oneChange(60));
+  await onScreen(page);
+  await page.keyboard.press("n");
+  await page.locator("textarea[data-words]").fill("the banner is too loud");
+  await page.locator('[data-say="looks_right"]').click();
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  // Longer than the review waits before it closes.
+  await page.waitForTimeout(1500);
+  await expect(page.locator("textarea[data-words]")).toHaveValue("the banner is too loud");
+});
+
+for (const [what, act] of [
+  ["opens the proof", (page: Page) => page.keyboard.press("p")],
+  ["compares another way", (page: Page) => page.keyboard.press("2")],
+  ["presses the picture", (page: Page) => page.locator("[data-stage]").click()],
+  ["takes it back", (page: Page) => page.keyboard.press("u")],
+] as const)
+  test(`after the last picture a person who ${what} stays in the review`, async ({ page }) => {
+    await show(page, REVIEW_PATH, oneChange(60));
+    await onScreen(page);
+    await page.keyboard.press("y");
+    await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+    await act(page);
+    await page.waitForTimeout(1500);
+    await expect(page.locator("[data-review]")).toBeVisible();
+  });
+
+test("after the last picture one that came to wait meanwhile keeps the review open", async ({ page }) => {
+  const world = oneChange(60);
+  const live = structuredClone(world.live) as Snapshot;
+  const [run] = live.runs;
+  const checks = run!.checks;
+  const look = checks.find((c) => c.look)!;
+  const later = look.look!.items.pop()!;
+  const socket = await serve(page, { ...world, live: { ...live, kind: "snapshot" } });
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-stamp][data-fresh]")).toBeVisible();
+  const more = { ...look, look: { ...look.look!, items: [...look.look!.items, { ...later, comparison: { ...later.comparison!, spots: [{ ...later.comparison!.spots![0]!, change: "another" }] } }] } };
+  const verdicts = look.look!.items.map((p) => ({ check: look.id, picture: p.name, key: look.keys![p.name]!, by: "mara", at: live.runs[0]!.opened, run: run!.id, head: run!.head }));
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, verdicts, runs: [{ ...run!, checks: checks.map((c) => (c === look ? more : c)) }, ...live.runs.slice(1)] });
+  await page.waitForTimeout(1500);
+  await expect(page.locator("[data-review]")).toBeVisible();
+});
+
+test("after the last picture the review waits for the host: a late refusal is said in it, a late yes closes it", async ({ page }) => {
+  await show(page, REVIEW_PATH, oneChange(60));
+  let refuse = true;
+  await page.route("**/verdicts", async (route) => {
+    // Longer than the stamp shows.
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.fulfill(refuse ? { status: 403, json: { error: "no write access" } } : { json: {} });
+  });
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.getByRole("alert")).toContainText("no write access");
+  await page.waitForTimeout(1200);
+  await expect(page.locator("[data-review]")).toBeVisible();
+  refuse = false;
+  await page.keyboard.press("y");
+  await page.waitForTimeout(1200);
+  await expect(page.locator("[data-review]"), "no answer yet").toBeVisible();
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+});
+
+test("the browser's Back closes the review and stays on the work, and Forward opens it", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const review = page.locator("[data-review]");
+  const url = page.url();
+  await page.locator("[data-open-review]").click();
+  await expect(review).toBeVisible();
+  await page.goBack();
+  await expect(review).toHaveCount(0);
+  expect(page.url()).toBe(url);
+  await page.goForward();
+  await expect(review).toBeVisible();
+  // Closed by Esc, it leaves no step behind: Back leaves the work.
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+  await expect(page).toHaveURL(url);
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("a review a link opened closes on the work by Esc", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${WORK_PATH}$`));
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("a review opened again right after it closed stays open, one step from the work", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const review = page.locator("[data-review]");
+  const url = page.url();
+  await page.locator("[data-open-review]").click();
+  await expect(review).toBeVisible();
+  // Both in one go, before the browser has gone back over the step.
+  const closed = await page.evaluate(() => {
+    document.querySelector("[data-review]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const gone = !document.querySelector("[data-review]");
+    document.querySelector<HTMLElement>("[data-open-review]")!.click();
+    return gone;
+  });
+  expect(closed).toBe(true);
+  await expect(review).toBeVisible();
+  await expect(page).toHaveURL(`${url}#review`);
+  await page.goBack();
+  await expect(review).toHaveCount(0);
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("Back keeps the review open over words not sent yet, as Esc does", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  await page.keyboard.press("n");
+  const words = page.locator("textarea[data-words]");
+  await words.fill("Too tight");
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        addEventListener("popstate", () => done(), { once: true });
+        history.back();
+      }),
+  );
+  await expect(page).toHaveURL(/#review$/);
+  await expect(words).toHaveValue("Too tight");
+  await words.fill("");
+  await page.goBack();
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${WORK_PATH}$`));
+});
+
 test("Tab switches pass from the review, and moves the focus on from a control a person tabbed to", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK.changes!.world);
   const review = page.locator("[data-review]");
@@ -997,4 +1216,70 @@ test("words written outside the review never keep it open", async ({ page }) => 
   });
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-review]")).toHaveCount(0);
+});
+
+test("a change of 155 pictures: stepping, looks right, the host's answers and Undo stay in place and fetch only what is near", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { decodes: number };
+    w.decodes = 0;
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      w.decodes += 1;
+      return decode.call(this);
+    };
+  });
+  const decodes = () => page.evaluate(() => (window as unknown as { decodes: number }).decodes);
+  const socket = await serve(page, SHARED);
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await onScreen(page);
+  const change = page.locator("[data-change-key]");
+  if (test.info().project.name === "desktop") await expect(change).toHaveAttribute("data-size", "155");
+  const opened = await decodes();
+  expect(opened, "a before and an after of the few near ones, not all 310").toBeLessThan(24);
+  for (const _ of Array.from({ length: 5 })) {
+    await page.keyboard.press("l");
+    await onScreen(page);
+  }
+  expect((await decodes()) - opened, "each step fetches only the one that came near").toBeLessThan(24);
+
+  await page.keyboard.press("y");
+  const waits = page.locator("[data-spots] [data-verdict=none]");
+  const stage = page.locator("[data-stage]");
+  await onScreen(page);
+  // The review went on to the rest; the change it left looks right.
+  await expect(stage).toHaveAttribute("data-key", "ee-page-look/screen-039/mobile/dark.png");
+  const at = await stage.boundingBox();
+  const live = SHARED.live as Snapshot;
+  const run = live.runs[0]!;
+  const check = run.checks.find((c) => c.id === "ee-page-look")!;
+  check.look!.items.slice(0, 155).forEach((p, k) => {
+    const verdict = { check: check.id, picture: p.name, key: check.keys![p.name]!, by: "mara", at: NOW, run: run.id, head: run.head };
+    socket.send({ kind: "work", seq: live.seq + 1 + k, change: { kind: "verdict", verdict } });
+  });
+  await page.waitForTimeout(500);
+  await expect(stage, "the answers leave the picture shown").toHaveAttribute("data-key", "ee-page-look/screen-039/mobile/dark.png");
+  expect(await stage.boundingBox(), "and nothing moves").toEqual(at);
+  await page.keyboard.press("u");
+  await expect(stage, "Undo goes back to the change").toHaveAttribute("data-key", /screen-0(01|02)/);
+  await expect(waits).toHaveCount(155);
+});
+
+test("a looks right the host takes back, from among many, waits again at once", async ({ page }) => {
+  const socket = await serve(page, SHARED);
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  const live = SHARED.live as Snapshot;
+  const run = live.runs[0]!;
+  const check = run.checks.find((c) => c.id === "ee-page-look")!;
+  const three = check.look!.items.slice(0, 3);
+  const tile = (name: string) => page.locator(`[data-spots] [data-picture="${check.id}/${name}"]`);
+  three.forEach((p, k) =>
+    socket.send({ kind: "work", seq: live.seq + 1 + k, change: { kind: "verdict", verdict: { check: check.id, picture: p.name, key: check.keys![p.name]!, by: "mara", at: NOW, run: run.id, head: run.head } } }),
+  );
+  for (const p of three) await expect(tile(p.name)).toHaveAttribute("data-verdict", "looks_right");
+  socket.send({ kind: "work", seq: live.seq + 4, change: { kind: "withdrawn", check: check.id, picture: three[0]!.name } });
+  await expect(tile(three[0]!.name)).toHaveAttribute("data-verdict", "none");
+  await expect(tile(three[1]!.name)).toHaveAttribute("data-verdict", "looks_right");
+  await expect(tile(three[2]!.name)).toHaveAttribute("data-verdict", "looks_right");
 });

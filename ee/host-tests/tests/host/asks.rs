@@ -6,9 +6,7 @@
 //! answers its work's asks by itself. Each test has a pull request and branch of its own.
 
 use super::admin::{check_again, stuck_on_ci};
-use super::fake_push::Subscriber;
 use super::notes::cli_token;
-use super::push::{FIREFOX, pushes_of, subscribe};
 use super::space::{MINUTE, now_ms, sent, signal};
 use super::*;
 
@@ -352,49 +350,6 @@ pub(crate) fn github_refusing_a_merge_is_said_in_plain_words_and_the_wait_stays(
         world().github.merges("owner/review", 706),
         Vec::<Value>::new(),
         "nothing merged"
-    );
-}
-
-/// A yes taken closes the merge's push; GitHub refusing it opens the ask again, which pushes
-/// again with why.
-pub(crate) fn a_merge_github_refused_pushes_again() {
-    works_on("writer", "asks-repush", "asks/repush");
-    let writer = sign_in("writer-code", "/");
-    let browser = Subscriber::at("/push/writer-repush");
-    assert_eq!(
-        subscribe(&writer, FIREFOX, &browser.json()).status,
-        200,
-        "the writer's browser turns push on"
-    );
-    passed(712, "asks/repush");
-    let merge = ask(&writer, 712, "merge");
-    let tag = format!("wait-{}", merge["id"]);
-    let pushes = pushes_of(&browser, &tag, 1);
-    let (_, shown) = &pushes[0];
-    assert_eq!(
-        shown["title"], "Merge “Pull request 712”?",
-        "a merge asks by the pull request's title: {shown:#}"
-    );
-    assert_eq!(
-        shown["body"], "owner/review #712 · Checks passed.",
-        "where and why it asks: {shown:#}"
-    );
-    world()
-        .github
-        .refuse_merge("owner/review", 712, 405, "Base branch was modified.");
-    let said = answer(&writer, &merge, "yes", "asks-repush-yes");
-    assert_eq!(said.status, 200, "{}", said.text());
-    let pushes = pushes_of(&browser, &tag, 3);
-    let kinds: Vec<&Value> = pushes.iter().map(|(_, m)| &m["kind"]).collect();
-    assert_eq!(
-        kinds,
-        [&json!("show"), &json!("close"), &json!("show")],
-        "shown, closed once the yes was taken, shown again once refused: {pushes:#?}"
-    );
-    assert_eq!(
-        pushes[2].1["body"],
-        "owner/review #712 · GitHub would not merge it: Base branch was modified.",
-        "the push again says why"
     );
 }
 

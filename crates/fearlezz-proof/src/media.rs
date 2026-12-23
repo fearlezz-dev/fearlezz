@@ -1,5 +1,7 @@
 //! How a still or film compares with the one on the base commit.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 /// A box in full resolution pixels: x0, y0, x1, y1 with x1 and y1 exclusive.
@@ -107,13 +109,25 @@ pub struct Comparison {
     /// size, and from a CLI that did not write it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
-    /// A changed still's whole change as one word: a hash of the exact pixels, before and after,
-    /// of every box in which any pixel is not equal (also what `pairs` does not count, such as
-    /// smoothing), and how those boxes lie to each other, wherever the whole is on the page.
-    /// Stills with the same one show the same change ([`same_change`]). None for a film, a still
-    /// of another size or whose marks changed, and from a CLI that did not write it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub change: Option<String>,
+    /// Everything that changed on a changed still, one spot after another: every pixel that is
+    /// not equal is in one of them, also what `pairs` does not count, such as smoothing. Which
+    /// stills one look answers for is read from them ([`same_change`]). Empty for a film, a
+    /// still of another size or whose marks changed, and from a CLI that did not write it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<Spot>,
+}
+
+/// One thing that changed on a still.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Spot {
+    /// What changed, as one word: a hash of the exact pixels of its boxes before and after, and
+    /// of how the boxes lie to each other. The same word is the same change, wherever it is on
+    /// the page.
+    pub change: String,
+    /// Where it is: one box, or several that may be the ends of one move, since a thing that moved
+    /// went in one place and came in another.
+    pub boxes: Vec<Box4>,
 }
 
 /// One box of a still's change and its key.
@@ -171,35 +185,88 @@ impl<'de> Deserialize<'de> for Key {
     }
 }
 
-/// Which pictures show the same change, so a person judges it once: changed stills whose
-/// changed boxes hold exactly the same pixels before and after and lie the same to each other
-/// ([`Comparison::change`]); only where the whole is on the page does not count. A still with
-/// anything more, less or else stays apart, since a wrong merge would hide a change where a
-/// missed one only costs time; one that does not say its change (a film, a still of another
-/// size, one that is not changed or whose marks changed, or one from an older CLI) joins
-/// nothing.
-/// Each group has two members or more, as indexes into `comparisons` in order, groups in the
-/// order of their first member.
+/// Which changed stills one look answers for, so a person judges them once: each group is the
+/// still to look at and then the others, on which nothing changed that did not change the same
+/// on that one ([`Comparison::shows`]), so who looked at the first saw all that changed.
+///
+/// The stills on which most changed come first, so the fewest are looked at. A still that does
+/// not say its spots (a film, a still of another size, one that is not changed or whose marks
+/// changed, or one from an older CLI) joins nothing.
+/// Each group has two members or more, as indexes into `comparisons`, in the order of the still
+/// to look at.
 #[must_use]
 pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
-    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
-    for (i, c) in comparisons.iter().enumerate() {
-        let Some(change) = c
-            .filter(|c| c.still && c.verdict == Verdict::Changed)
-            .and_then(|c| c.change.as_deref())
-        else {
-            continue;
-        };
-        match groups.iter_mut().find(|(known, _)| *known == change) {
-            Some((_, members)) => members.push(i),
-            None => groups.push((change, vec![i])),
+    let mut left: Vec<(usize, Laid<'_>)> = comparisons
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| Some((i, Laid::of((*c)?)?)))
+        .collect();
+    // Stable, so of two on which as much changed the first is looked at.
+    left.sort_by_key(|(_, c)| std::cmp::Reverse(c.spots.len()));
+    let mut groups = Vec::new();
+    while !left.is_empty() {
+        let (first, shown) = left.remove(0);
+        let (mut others, rest): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|(_, c)| shown.shows(c));
+        left = rest;
+        others.sort_by_key(|(i, _)| *i);
+        if !others.is_empty() {
+            groups.push(
+                std::iter::once(first)
+                    .chain(others.into_iter().map(|(i, _)| i))
+                    .collect::<Vec<_>>(),
+            );
         }
     }
+    groups.sort();
     groups
-        .into_iter()
-        .map(|(_, members)| members)
-        .filter(|members| members.len() > 1)
-        .collect()
+}
+
+/// The spots of a changed still by what they say, each with the corner of its first box.
+struct Laid<'a> {
+    spots: Vec<(&'a str, (i64, i64))>,
+    at: HashMap<&'a str, HashSet<(i64, i64)>>,
+}
+
+impl<'a> Laid<'a> {
+    /// None for a comparison that is no changed still or does not say its spots.
+    fn of(c: &'a Comparison) -> Option<Laid<'a>> {
+        if !c.still || c.verdict != Verdict::Changed || c.spots.is_empty() {
+            return None;
+        }
+        let corner = |s: &'a Spot| {
+            let [x, y, ..] = s.boxes.first()?;
+            Some((s.change.as_str(), (i64::from(*x), i64::from(*y))))
+        };
+        let spots: Vec<_> = c.spots.iter().map(corner).collect::<Option<_>>()?;
+        let mut at: HashMap<_, HashSet<_>> = HashMap::new();
+        for (change, corner) in &spots {
+            at.entry(*change).or_default().insert(*corner);
+        }
+        Some(Laid { spots, at })
+    }
+
+    /// Whether every spot of `other` is here, all moved by the same distance.
+    fn shows(&self, other: &Laid<'_>) -> bool {
+        if other.spots.len() > self.spots.len()
+            || other.at.keys().any(|change| !self.at.contains_key(change))
+        {
+            return false;
+        }
+        let Some((change, (x, y))) = other.spots.first() else {
+            return false;
+        };
+        self.at.get(change).is_some_and(|places| {
+            places.iter().any(|(to_x, to_y)| {
+                let (dx, dy) = (to_x - x, to_y - y);
+                other.spots.iter().all(|(change, (x, y))| {
+                    self.at
+                        .get(change)
+                        .is_some_and(|at| at.contains(&(x + dx, y + dy)))
+                })
+            })
+        })
+    }
 }
 
 /// How late a film with the same pictures may come, in seconds, before a person looks at it:
@@ -208,6 +275,16 @@ pub fn same_change(comparisons: &[Option<&Comparison>]) -> Vec<Vec<usize>> {
 pub const TIMING_BUDGET: f64 = 1.0;
 
 impl Comparison {
+    /// Whether all that changed on `other` changed the same on this still and lies the same to
+    /// each other there, so who looked at this one has seen it. Never when either does not say
+    /// its spots.
+    #[must_use]
+    pub fn shows(&self, other: &Comparison) -> bool {
+        Laid::of(self)
+            .zip(Laid::of(other))
+            .is_some_and(|(seen, other)| seen.shows(&other))
+    }
+
     /// Whether its timing differs by no more than [`TIMING_BUDGET`]: in each held state, in
     /// how long it runs past its last anchor, and in how long it runs in all, since each
     /// section between marks may come a little late and add up. Unknown, so never within it,

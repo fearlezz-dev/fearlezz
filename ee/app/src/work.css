@@ -110,9 +110,41 @@ a.wk-crumb:hover { color: var(--ink); text-decoration: underline; text-underline
 .wk-change { display: grid; gap: 8px; padding: 0 0 10px; }
 .wk-change .diff-lines { margin: 0; }
 
-/* Pictures: the counts on the strip, the first ones on plates. */
-.wk-counts { text-align: right; }
-.wk-counts b { font-weight: inherit; }
+/* The first changed picture, large, under what the page asks. */
+.wk-ask { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; margin-bottom: 12px; }
+.wk-ask .wk-big { font-size: 18px; }
+.wk-ask .wk-act { margin-top: 0; }
+.wk-first { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; padding: 8px; border: 0; background: var(--sheet2); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wk-first:hover .wk-first-name b { text-decoration: underline; text-underline-offset: 3px; }
+.wk-first:focus-visible, .wk-part:focus-visible, .wk-shared-changes button:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.wk-first-sides { display: grid; gap: 10px; min-width: 0; }
+.wk-first-sides[data-sides="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wk-first-side { display: grid; gap: 4px; justify-items: start; align-content: start; min-width: 0; }
+.wk-first-word { color: var(--soft); font-size: 13px; font-weight: 700; }
+.wk-first-shot { display: block; max-width: 100%; }
+.wk-first-side img, .wk-first-side video { display: block; max-width: 100%; max-height: 36vh; }
+.wk-first-side[data-sized] :is(img, video, .blank) { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; object-fit: cover; object-position: inherit; }
+.wk-first-side .blank { display: block; width: 100%; aspect-ratio: 16 / 10; background: var(--sheet); }
+.wk-first-name { font-size: 14px; overflow-wrap: anywhere; }
+.wk-first-name > span { color: var(--soft); font-weight: 600; }
+
+/* What the work is for, and its parts. */
+.wk-purpose { margin: 0; max-width: 60ch; font-size: 18px; font-weight: 700; line-height: 1.4; }
+.wk-parts, .wk-shared-changes { list-style: none; margin: 10px 0 0; padding: 0; display: grid; }
+.wk-parts li + li, .wk-shared-changes li + li { border-top: 1px solid var(--hatch); }
+.wk-part, .wk-shared-changes button {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px 14px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 0; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left;
+}
+button.wk-part, .wk-shared-changes button { cursor: pointer; }
+button.wk-part:hover b, .wk-shared-changes button:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.wk-part-text { display: grid; flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.wk-part-text > span { color: var(--soft); font-size: 13.5px; }
+.wk-part .bp-mark, .wk-shared-changes .bp-mark { flex: none; font-size: 13px; }
+.wk-few { display: flex; flex: none; gap: 4px; }
+.wk-few img, .wk-few video { width: 56px; height: 40px; object-fit: cover; object-position: left top; background: var(--sheet2); }
+
+/* The other pictures, on plates. */
 .wk-plates { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .wk-plate { min-width: 0; }
 .wk-plate button {
@@ -129,8 +161,8 @@ a.wk-crumb:hover { color: var(--ink); text-decoration: underline; text-underline
 .wk-plate-mark .bp-mark { font-size: 12px; padding: 1px 5px; margin-left: 2px; }
 
 /* Runs: a revision table, the run picked on sheet2. */
-.wk-runs .wk-in { padding: 0 0 8px; }
-.wk-runs .wk-fold { padding: 4px 12px 0; box-sizing: border-box; }
+.wk-runs .wk-in { padding: 0; }
+.wk-runs .wk-fold { padding: 4px 12px 8px; box-sizing: border-box; }
 .wk-rev { width: 34px; }
 .wk-n { width: 54px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wk-result { width: 76px; text-align: right; }
@@ -171,6 +203,7 @@ a.wk-crumb:hover { color: var(--ink); text-decoration: underline; text-underline
   .wk-cell { padding: 4px 9px; }
   .wk-plates { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .wk-page > .bp-footer { grid-template-columns: 1fr 1fr; }
+  .wk-few > :nth-child(n + 2) { display: none; }
   /* The findings table stacks: where on its own line, then what it says and its rule. */
   .wk-failure .wk-table thead { display: none; }
   .wk-failure .wk-table tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 6px 0; border-top: 1px solid var(--hatch); }
