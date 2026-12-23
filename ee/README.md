@@ -131,7 +131,9 @@ with earlier runs on the strip), compared the same way. `ee/app/e2e/compare.look
 strip, and that the page's comparison answers what the CLI answers for the same files
 (`crates/fearlezz/tests/fixtures/compare`, whose answers the CLI's own tests check). Run it alone with
 `fearlezz run ee-page-look`, or with `bunx playwright test --update-snapshots=all` in
-`ee/app`; the stills land in `e2e/stills` and the films in `e2e/films`.
+`ee/app`; the stills land in `e2e/stills` and the films in `e2e/films`. The
+tests start one browser for every two processors the run may use, so a CPU quota lowers it too;
+`--workers` sets another number.
 
 **Records.** D1 bills every row written, each index row of it too, so a run's records grow with
 its checks, never with its files: a check's files are one JSON object on its `checks` row,
