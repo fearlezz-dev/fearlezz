@@ -779,6 +779,11 @@ picture: string,
  */
 key: string, 
 /**
+ * The picture of the same check they looked at in this one's place, when one look answered
+ * for both: it counts only with their yes on that one, and is taken back with it.
+ */
+looked?: string | null, 
+/**
  * Their GitHub login.
  */
 by: string, 

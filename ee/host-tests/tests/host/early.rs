@@ -15,6 +15,66 @@ fn session(login: &str) -> String {
     sign_in(&code, "/")
 }
 
+/// What comparing a changed still found: a spot per word of `changes`, one below another.
+fn compared(changes: &[&str]) -> Value {
+    let spots: Vec<Value> = changes
+        .iter()
+        .enumerate()
+        .map(|(i, change)| json!({"change": change, "boxes": [[10, 10 + 40 * i, 30, 20]]}))
+        .collect();
+    json!({
+        "verdict": "changed",
+        "still": true,
+        "size_before": [640, 400],
+        "size_after": [640, 400],
+        "total_before": 0.0,
+        "total_after": 0.0,
+        "max_shift": 0.0,
+        "max_shift_at": null,
+        "states_before": 1,
+        "states_after": 1,
+        "moments": [],
+        "pairs": [],
+        "spots": spots,
+    })
+}
+
+/// The look of check `screens` with one changed still that says what changed on it, and its files.
+fn one_still(before: &[u8], after: &[u8]) -> (Value, Vec<(&'static str, Vec<u8>)>) {
+    let (mut look, files) = super::one_still(before, after);
+    look["items"][0]["comparison"] = compared(&["button"]);
+    (look, files)
+}
+
+/// The look of check `screens` with two stills, on each of which `changes` say what changed.
+fn two_stills(
+    first: (&[u8], &[&str]),
+    second: (&[u8], &[&str]),
+) -> (Value, Vec<(&'static str, Vec<u8>)>) {
+    const PATHS: [[&str; 3]; 2] = [
+        [
+            "card/light.png",
+            "looks/screens/before/card/light.png",
+            "looks/screens/after/card/light.png",
+        ],
+        [
+            "list/light.png",
+            "looks/screens/before/list/light.png",
+            "looks/screens/after/list/light.png",
+        ],
+    ];
+    let mut items = Vec::new();
+    let mut files = Vec::new();
+    for ([name, before, after], (bytes, changes)) in PATHS.into_iter().zip([first, second]) {
+        let mut item = still(name, "changed", Some(before), Some(after));
+        item["comparison"] = compared(changes);
+        items.push(item);
+        files.push((before, [bytes, b" before"].concat()));
+        files.push((after, [bytes, b" after"].concat()));
+    }
+    (look_of("screens", &items), files)
+}
+
 /// A finished local run of `branch` whose check `screens` took one changed still.
 fn local(branch: &str, before: &[u8], after: &[u8]) -> String {
     let job = Job::local(REPO, branch, &cli_token("writer"));
@@ -314,6 +374,7 @@ pub fn an_early_yes_is_only_a_persons_on_a_finished_still() {
     }
     let answer = say(&going.id, "verdicts", Some(&writer), &[], &body);
     assert_eq!(answer.status, 409, "still running: {}", answer.text());
+    assert!(answer.text().contains("finished"), "{}", answer.text());
 
     // A film is not compared exactly, so it waits for CI.
     let (look, files) = film_look(b"early film", &[1]);
@@ -328,4 +389,377 @@ pub fn an_early_yes_is_only_a_persons_on_a_finished_still() {
     );
     assert_eq!(answer.status, 409, "a film: {}", answer.text());
     assert!(answer.text().contains("still"), "{}", answer.text());
+}
+
+/// Says `list/light.png` of local run `run` looks right after looking at `card/light.png`.
+fn yes_by_looking_at_the_card(run: &str, cookie: &str) -> Answer {
+    let mut body = looks_right("list/light.png");
+    body["looked"] = json!("card/light.png");
+    say(run, "verdicts", Some(cookie), &[], &body)
+}
+
+pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
+    let writer = session("writer");
+    let job = |branch: &str| Job::local(REPO, branch, &cli_token("writer"));
+    let ci = |pull: u64, branch: &str| {
+        Job::pull(REPO, pull, branch).at(&commit(&format!("e{pull}")), pull)
+    };
+    let standing = |pull: u64, picture: &str| {
+        let review = page(pull)["review"].clone();
+        let pictures = review["pictures"].as_array().unwrap().clone();
+        let found = pictures.iter().find(|p| p["name"] == picture);
+        found.unwrap_or_else(|| panic!("no {picture}: {review:#}"))["standing"].clone()
+    };
+    let (card, list): (&[&str], &[&str]) = (&["button", "title"], &["button"]);
+
+    let (look, files) = two_stills((b"both card", card), (b"both list", list));
+    let run = proven(&job("early/both"), &look, &files, &json!({}));
+    yes(&run, &writer);
+    let answer = yes_by_looking_at_the_card(&run, &writer);
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    proven(&ci(216, "early/both"), &look, &files, &json!({}));
+    assert_eq!(page(216)["review"]["state"], "approved");
+
+    // CI took the list as it was, but not the card the person looked at in its place.
+    let run = proven(&job("early/other-card"), &look, &files, &json!({}));
+    yes(&run, &writer);
+    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    let (other, other_files) = two_stills((b"other card", card), (b"both list", list));
+    proven(
+        &ci(217, "early/other-card"),
+        &other,
+        &other_files,
+        &json!({}),
+    );
+    assert_eq!(standing(217, "list/light.png"), "waits");
+
+    // The yes on the card was taken back, or someone else gave it: the list has none to lean on.
+    let run = proven(&job("early/no-card"), &look, &files, &json!({}));
+    yes(&run, &writer);
+    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    let answer = withdraw(&run, Some(&writer), &looks_right("card/light.png"));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    proven(&ci(218, "early/no-card"), &look, &files, &json!({}));
+    assert_eq!(standing(218, "list/light.png"), "waits", "no yes on it");
+    yes(&run, &session("early-counted"));
+    let later = ci(218, "early/no-card").at(&commit("f218"), 9218);
+    proven(&later, &look, &files, &json!({}));
+    assert_eq!(standing(218, "card/light.png"), "looks_right");
+    assert_eq!(standing(218, "list/light.png"), "waits", "another person's");
+
+    // Both count, and then the one on the card is taken back: the list was never looked at.
+    let run = proven(&job("early/late-undo"), &look, &files, &json!({}));
+    yes(&run, &writer);
+    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    let later = proven(&ci(221, "early/late-undo"), &look, &files, &json!({}));
+    assert_eq!(standing(221, "list/light.png"), "looks_right");
+    let answer = withdraw(&later, Some(&writer), &looks_right("card/light.png"));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(standing(221, "card/light.png"), "waits");
+    assert_eq!(
+        standing(221, "list/light.png"),
+        "waits",
+        "nothing to lean on"
+    );
+
+    // The card does not show all that changed on the list.
+    let (look, files) = two_stills((b"less card", list), (b"more list", card));
+    let run = proven(&job("early/less"), &look, &files, &json!({}));
+    yes(&run, &writer);
+    let answer = yes_by_looking_at_the_card(&run, &writer);
+    assert_eq!(answer.status, 409, "{}", answer.text());
+    assert!(answer.text().contains("changed"), "{}", answer.text());
+}
+
+pub fn an_early_yes_is_refused_on_a_run_that_swapped_a_picture() {
+    let writer = session("writer");
+    let screens = entry("screens", "passed");
+    let (look, shown) = one_still(b"swap before", b"swap after");
+    let (_, other) = one_still(b"swap before", b"swap after, another");
+    let (_, another_before) = one_still(b"swap before, another", b"swap after");
+    let mut elsewhere = look.clone();
+    elsewhere["items"][0]["comparison"] = compared(&["title"]);
+    let refs = |files: &[(&'static str, Vec<u8>)]| files.to_vec();
+    // What the run says after it showed the picture, as the check's end again or as another's.
+    let cases: [(&str, Value, Vec<_>, &str); 5] = [
+        ("after", look.clone(), refs(&other), "screens"),
+        ("before", look.clone(), refs(&another_before), "screens"),
+        ("comparison", elsewhere.clone(), refs(&shown), "screens"),
+        ("gone and back", look.clone(), Vec::new(), "screens"),
+        ("another check", Value::Null, refs(&other), "pages"),
+    ];
+    for (why, then, files, check) in cases {
+        let job = Job::local(
+            REPO,
+            &format!("early/swap-{}", why.replace(' ', "-")),
+            &cli_token("writer"),
+        );
+        let run = job.open(&["screens"]).id;
+        let shown: Vec<(&str, &[u8])> = shown.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+        assert_eq!(
+            job.finished_with_look(&run, &screens, &shown, &look).status,
+            200
+        );
+        for (_, bytes) in &shown {
+            job.send(bytes);
+        }
+        let swapped = if then.is_null() {
+            job.finished(&run, &entry(check, "passed"), &files)
+        } else {
+            job.finished_with_look(&run, &screens, &files, &then)
+        };
+        assert_eq!(swapped.status, 200, "{why}: {}", swapped.text());
+        for (_, bytes) in &files {
+            job.send(bytes);
+        }
+        let last = if then.is_null() { &look } else { &then };
+        let closing = if files.is_empty() { &shown } else { &files };
+        let answer = job.close_with(
+            &run,
+            std::slice::from_ref(&screens),
+            std::slice::from_ref(last),
+            closing,
+            &json!({}),
+        );
+        assert_eq!(answer.status, 200, "{why}: {}", answer.text());
+        let answer = say(
+            &run,
+            "verdicts",
+            Some(&writer),
+            &[],
+            &looks_right("card/light.png"),
+        );
+        assert_eq!(answer.status, 409, "{why}: {}", answer.text());
+        assert!(answer.text().contains("again"), "{why}: {}", answer.text());
+    }
+
+    // Swapped only as the run ends.
+    let shown: Vec<(&str, &[u8])> = shown.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+    let other: Vec<(&str, &[u8])> = other.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+    for (branch, last, files) in [
+        ("early/swap-done-file", &look, &other),
+        ("early/swap-done-look", &elsewhere, &shown),
+    ] {
+        let job = Job::local(REPO, branch, &cli_token("writer"));
+        let run = job.open(&["screens"]).id;
+        assert_eq!(
+            job.finished_with_look(&run, &screens, &shown, &look).status,
+            200
+        );
+        for (_, bytes) in &shown {
+            job.send(bytes);
+        }
+        let close = || {
+            job.close_with(
+                &run,
+                std::slice::from_ref(&screens),
+                std::slice::from_ref(last),
+                files,
+                &json!({}),
+            )
+        };
+        // The host first says which bytes it lacks.
+        let mut answer = close();
+        if answer.status == 409 {
+            for (_, bytes) in files {
+                job.send(bytes);
+            }
+            answer = close();
+        }
+        assert_eq!(answer.status, 200, "{branch}: {}", answer.text());
+        let answer = say(
+            &run,
+            "verdicts",
+            Some(&writer),
+            &[],
+            &looks_right("card/light.png"),
+        );
+        assert_eq!(answer.status, 409, "{branch}: {}", answer.text());
+        assert!(
+            answer.text().contains("again"),
+            "{branch}: {}",
+            answer.text()
+        );
+    }
+
+    // A film beside the still, whose times lose their last digit on the way to done: no swap.
+    let (film, film_files) = film_look(b"swap film", &[1]);
+    let with_film = |at: f64| {
+        let mut both = look.clone();
+        let mut film = film["items"][0].clone();
+        film["comparison"]["pairs"][1]["before_at"] = json!(at);
+        both["items"].as_array_mut().unwrap().push(film);
+        both
+    };
+    let job = Job::local(REPO, "early/swap-film", &cli_token("writer"));
+    let run = job.open(&["screens"]).id;
+    let mut all = shown.clone();
+    all.extend(film_files.iter().map(|(p, b)| (*p, b.as_slice())));
+    let ended = job.finished_with_look(&run, &screens, &all, &with_film(0.233_333_333_333_333_34));
+    assert_eq!(ended.status, 200, "{}", ended.text());
+    for (_, bytes) in &all {
+        job.send(bytes);
+    }
+    let answer = job.close_with(
+        &run,
+        std::slice::from_ref(&screens),
+        &[with_film(0.233_333_333_333_333_36)],
+        &all,
+        &json!({}),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    yes(&run, &writer);
+
+    // The same check's end sent twice, as a retry does, swaps nothing.
+    let job = Job::local(REPO, "early/swap-none", &cli_token("writer"));
+    let run = job.open(&["screens"]).id;
+    for _ in 0..2 {
+        assert_eq!(
+            job.finished_with_look(&run, &screens, &shown, &look).status,
+            200
+        );
+    }
+    let answer = job.close_with(
+        &run,
+        std::slice::from_ref(&screens),
+        std::slice::from_ref(&look),
+        &shown,
+        &json!({}),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    yes(&run, &writer);
+}
+
+pub fn an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another() {
+    let writer = session("writer");
+    let screens = entry("screens", "passed");
+    // A browser asks for `x/../y` at `y`, so the page would show that file and not the one named.
+    let (look, files) = one_still(b"path before", b"path after");
+    let job = Job::local(REPO, "early/paths", &cli_token("writer"));
+    let run = job.open(&["screens"]).id;
+    for path in [
+        "looks/screens/after/x/../card/light.png",
+        "looks/screens/after/./card/light.png",
+        "looks/screens/after//card/light.png",
+    ] {
+        let mut bad = look.clone();
+        bad["items"][0]["after"] = json!(path);
+        let named = [(files[0].0, files[0].1.as_slice()), (path, &files[1].1)];
+        let good: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+        for (look, files) in [(&bad, &good[..]), (&look, &named[..])] {
+            let answer = job.finished_with_look(&run, &screens, files, look);
+            assert_eq!(
+                answer.status,
+                400,
+                "a check's end, {path}: {}",
+                answer.text()
+            );
+            let answer = job.close_with(
+                &run,
+                std::slice::from_ref(&screens),
+                std::slice::from_ref(look),
+                files,
+                &json!({}),
+            );
+            assert_eq!(answer.status, 400, "done, {path}: {}", answer.text());
+        }
+    }
+
+    // Two pictures of one name: which one the person means is not known.
+    let (mut look, files) = two_stills((b"twin one", &["button"]), (b"twin two", &["title"]));
+    look["items"][1]["name"] = json!("card/light.png");
+    let job = Job::local(REPO, "early/twins", &cli_token("writer"));
+    let run = proven(&job, &look, &files, &json!({}));
+    let answer = say(
+        &run,
+        "verdicts",
+        Some(&writer),
+        &[],
+        &looks_right("card/light.png"),
+    );
+    assert_eq!(answer.status, 409, "{}", answer.text());
+    assert!(answer.text().contains("more than one"), "{}", answer.text());
+}
+
+pub fn giving_an_early_yes_asks_github_and_not_the_cache() {
+    let fresh = session("early-fresh");
+    let first = local("early/fresh", b"fresh before", b"fresh after");
+    // GitHub's word that they may write is kept for minutes from here on.
+    yes(&first, &fresh);
+    world().github.stop_reading(REPO, "early-fresh");
+    let answer = say(
+        &first,
+        "verdicts",
+        Some(&fresh),
+        &[],
+        &looks_right("card/light.png"),
+    );
+    assert_eq!(answer.status, 403, "{}", answer.text());
+}
+
+pub fn a_run_ends_once_whoever_says_so() {
+    // Two ends of one run at once, as a retry and its first try: one ends it, and only what that
+    // one shows is settled.
+    let branch = "early/once";
+    yes(
+        &local(branch, b"once before", b"once after"),
+        &session("writer"),
+    );
+    let job = Job::pull(REPO, 219, branch).at(&commit("e219"), 219);
+    let run = job.open(&["screens"]).id;
+    let screens = entry("screens", "passed");
+    let ends = [b"once after".as_slice(), b"once after, moved"]
+        .map(|after| one_still(b"once before", after));
+    for (_, bytes) in ends.iter().flat_map(|(_, files)| files) {
+        job.send(bytes);
+    }
+    let end = |(look, files): &(Value, Vec<(&'static str, Vec<u8>)>)| {
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+        job.finished_with_look(&run, &screens, &files, look);
+        for (_, bytes) in &files {
+            job.send(bytes);
+        }
+        let close = || {
+            job.close_with(
+                &run,
+                std::slice::from_ref(&screens),
+                std::slice::from_ref(look),
+                &files,
+                &json!({}),
+            )
+        };
+        close().status
+    };
+    let mut said = std::thread::scope(|s| {
+        let both: Vec<_> = ends.iter().map(|e| s.spawn(|| end(e))).collect();
+        both.into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    said.sort_unstable();
+    assert_eq!(said, [200, 409], "one ends it");
+    let snapshot = page(219);
+    let shows = snapshot["runs"][0]["checks"][0]["keys"]["card/light.png"].clone();
+    let counts = snapshot["review"]["state"] == "approved";
+    assert_eq!(counts, shows == sha256(b"once after"), "{snapshot:#}");
+}
+
+pub fn an_early_yes_counts_only_when_each_leg_took_the_picture_seen() {
+    let branch = "early/legs";
+    yes(
+        &local(branch, b"legs before", b"legs after"),
+        &session("writer"),
+    );
+    let linux = Job::pull(REPO, 220, branch)
+        .at(&commit("e220"), 220)
+        .on("runner-linux");
+    let (look, files) = one_still(b"legs before", b"legs after");
+    let took = proven(&linux, &look, &files, &json!({}));
+    assert_eq!(page(220)["review"]["state"], "approved");
+    // The other leg ends with the same picture, from another before.
+    let (look, files) = one_still(b"legs before, moved", b"legs after");
+    proven(&linux.on("runner-macos"), &look, &files, &json!({}));
+    assert_eq!(page(220)["early"][0]["counted"], json!([took]));
+    waits(220, "one leg took another before");
 }

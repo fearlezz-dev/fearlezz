@@ -63,12 +63,13 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
       return { ...next, ...notes, verdicts: [...(state.verdicts ?? []).filter((o) => !same(o)), v] };
     }
     case "early": {
+      // One given by looking at this picture leans on the yes this one replaces, as at the host.
       const e = change.early;
-      return { ...next, early: [...(state.early ?? []).filter((o) => o.check !== e.check || o.picture !== e.picture), e] };
+      return { ...next, early: [...(state.early ?? []).filter((o) => o.check !== e.check || (o.picture !== e.picture && o.looked !== e.picture)), e] };
     }
     case "withdrawn": {
       const gone = (o: { check: string; picture: string }) => o.check === change.check && o.picture === change.picture;
-      return { ...next, verdicts: (state.verdicts ?? []).filter((o) => !gone(o)), early: (state.early ?? []).filter((o) => !gone(o)) };
+      return { ...next, verdicts: (state.verdicts ?? []).filter((o) => !gone(o)), early: (state.early ?? []).filter((o) => !gone(o) && !(o.check === change.check && o.looked === change.picture)) };
     }
     case "note": {
       const n = change.note;
@@ -76,7 +77,7 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
       if (n.state !== "open") return { ...next, notes: others };
       // A note takes back the looks right on each picture it is on, an early one too, as the host did.
       const stays = (o: { check: string; picture: string }) => o.check !== n.check || (o.picture !== n.picture && !(n.also ?? []).includes(o.picture));
-      return { ...next, notes: [...others, n], verdicts: (state.verdicts ?? []).filter(stays), early: (state.early ?? []).filter(stays) };
+      return { ...next, notes: [...others, n], verdicts: (state.verdicts ?? []).filter(stays), early: (state.early ?? []).filter((o) => stays(o) && (!o.looked || stays({ check: o.check, picture: o.looked }))) };
     }
     case "resolved": {
       const gone = new Set(change.notes.map((n) => n.id));

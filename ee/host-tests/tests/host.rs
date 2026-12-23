@@ -651,6 +651,30 @@ fn main() {
             early::an_early_yes_is_only_a_persons_on_a_finished_still,
         ),
         (
+            "an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too",
+            early::an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too,
+        ),
+        (
+            "an_early_yes_is_refused_on_a_run_that_swapped_a_picture",
+            early::an_early_yes_is_refused_on_a_run_that_swapped_a_picture,
+        ),
+        (
+            "an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another",
+            early::an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another,
+        ),
+        (
+            "giving_an_early_yes_asks_github_and_not_the_cache",
+            early::giving_an_early_yes_asks_github_and_not_the_cache,
+        ),
+        (
+            "a_run_ends_once_whoever_says_so",
+            early::a_run_ends_once_whoever_says_so,
+        ),
+        (
+            "an_early_yes_counts_only_when_each_leg_took_the_picture_seen",
+            early::an_early_yes_counts_only_when_each_leg_took_the_picture_seen,
+        ),
+        (
             "a_cli_token_opens_a_local_run_only_with_write_access",
             local::a_cli_token_opens_a_local_run_only_with_write_access,
         ),

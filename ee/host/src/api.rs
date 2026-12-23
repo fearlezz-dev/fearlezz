@@ -302,9 +302,27 @@ async fn writable(
 ) -> Result<RunRow, Refusal> {
     let row = owned(env, config, db, writer, id).await?;
     if work::state(&row.state) != RunState::Running {
-        return Err(Refusal::new(409, "the run is closed; open another"));
+        return Err(closed());
     }
     Ok(row)
+}
+
+fn closed() -> Refusal {
+    Refusal::new(409, "the run is closed; open another")
+}
+
+/// Runs `write` while run `id` still runs, asked in the work's room: a run may end between what
+/// `writable` read and the write, and what it ended with is never changed after.
+async fn write_open(env: &Env, work: &str, id: &str, write: &Write) -> Result<(), Refusal> {
+    let running = Statement::new(
+        "SELECT 1 FROM runs WHERE id = ?1 AND state = 'running'",
+        [id.into()],
+    );
+    if room::write_if(env, work, running, write).await? {
+        Ok(())
+    } else {
+        Err(closed())
+    }
 }
 
 /// The run `id`, when the writer may write it, open or closed: what `writable` finds before it
@@ -418,6 +436,7 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         } => {
             refuse_empty(&check.id)?;
             refuse_bad_files(&files)?;
+            refuse_bad_paths(look.as_deref())?;
             if let Some(look) = &look
                 && look.check != check.id
             {
@@ -426,7 +445,16 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                     format!("the look is of {}, not of {}", look.check, check.id),
                 ));
             }
-            let mut statements = vec![finished(id, &check, &files)?];
+            let mut statements = Vec::new();
+            if run.local()? {
+                statements.push(early::redrawn_by_check(
+                    id,
+                    &check.id,
+                    look.as_deref(),
+                    &files,
+                )?);
+            }
+            statements.push(finished(id, &check, &files)?);
             statements.extend(want(&run.repo, &files)?);
             if let Some(look) = &look {
                 statements.push(record_look(id, look)?);
@@ -463,7 +491,7 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
             Derive::No
         },
     };
-    room::write(env, &run.work, &write).await?;
+    write_open(env, &run.work, id, &write).await?;
     let missing = lacks(&db, &run.repo, &files).await?;
     Ok(Response::from_json(&Missing { missing })?)
 }
@@ -645,6 +673,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     let done: Done = serde_json::from_value(body)
         .map_err(|e| Refusal::new(400, format!("proof is not a proof.json: {e}")))?;
     refuse_bad_files(&done.files)?;
+    refuse_bad_paths(&done.proof.looks)?;
     let db = env.d1("DB")?;
     let run = writable(env, config, &db, &writer, id).await?;
     if let Some(repository) = &done.proof.repository
@@ -663,14 +692,18 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         });
         return Ok(Response::from_json(&answer)?.with_status(409));
     }
-    let mut statements = vec![Statement::new(
+    let mut statements = Vec::new();
+    if run.local()? {
+        statements.push(early::redrawn_by_done(id, &done.proof.looks, &done.files)?);
+    }
+    statements.push(Statement::new(
         "UPDATE runs SET state = 'done', proof = ?2, files = ?3 WHERE id = ?1",
         [
             id.into(),
             serde_json::to_string(&done.proof)?.into(),
             serde_json::to_string(&done.files)?.into(),
         ],
-    )];
+    ));
     // The proof's entries are the final word: red before green and instability come last.
     for check in &done.proof.checks {
         statements.push(entry(id, check)?);
@@ -695,7 +728,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
             Derive::Review
         },
     };
-    room::write(env, &run.work, &write).await?;
+    write_open(env, &run.work, id, &write).await?;
     let url = work::page_url(
         config,
         &run.repository,
@@ -936,6 +969,7 @@ fn refuse_empty(check: &str) -> Result<(), Refusal> {
 }
 
 fn refuse_bad_files(files: &Files) -> Result<(), Refusal> {
+    files.keys().try_for_each(|path| refuse_bad_path(path))?;
     match files.iter().find(|(_, file)| !is_sha256(&file.sha256)) {
         Some((path, _)) => Err(Refusal::new(
             400,
@@ -943,6 +977,27 @@ fn refuse_bad_files(files: &Files) -> Result<(), Refusal> {
         )),
         None => Ok(()),
     }
+}
+
+fn refuse_bad_paths<'a>(looks: impl IntoIterator<Item = &'a Look>) -> Result<(), Refusal> {
+    looks
+        .into_iter()
+        .flat_map(|look| &look.items)
+        .flat_map(|item| [&item.before, &item.after, &item.webp])
+        .flatten()
+        .try_for_each(|path| refuse_bad_path(path))
+}
+
+/// A path with a `.`, `..` or empty segment: a browser asks for another file than the one it
+/// names, so a page would show other content than the host reads at it.
+fn refuse_bad_path(path: &str) -> Result<(), Refusal> {
+    if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err(Refusal::new(
+            400,
+            format!("{path:?} is no plain path: it has an empty, . or .. segment"),
+        ));
+    }
+    Ok(())
 }
 
 fn is_sha256(text: &str) -> bool {

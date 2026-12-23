@@ -306,6 +306,7 @@ impl FakeGitHub {
                             writers: set(&[
                                 "writer",
                                 "early-counted",
+                                "early-fresh",
                                 "early-leaver",
                                 "early-mover",
                                 "early-silent",

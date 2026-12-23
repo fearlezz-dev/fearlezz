@@ -620,20 +620,10 @@ fn looked_at(
                 let Some(key) = check.keys.get(&item.name) else {
                     continue;
                 };
-                let yes = early
+                if pictures
                     .iter()
-                    .find(|e| e.counts(&run.id, (&check.id, &item.name, key)));
-                let seen = pictures
-                    .iter_mut()
-                    .find(|p| p.check == check.id && p.name == item.name && &p.key == key);
-                if let Some(seen) = seen {
-                    // Another run shows the same after, but not what the early yes was about:
-                    // its before may be another.
-                    if seen.early && yes.is_none() {
-                        seen.early = false;
-                        seen.verdict = None;
-                        seen.standing = Standing::Waits;
-                    }
+                    .any(|p| p.check == check.id && p.name == item.name && &p.key == key)
+                {
                     continue;
                 }
                 // The newest looks right on a picture that looks alike; unstable when each
@@ -652,7 +642,16 @@ fn looked_at(
                     .max_by(|a, b| a.at.total_cmp(&b.at))
                     .cloned();
                 let noted = open.iter().any(|n| n.on(&check.id, &item.name));
-                let yes = yes.filter(|_| verdict.is_none() && !noted);
+                // Another run may show the same after and not what the early yes was about: its
+                // before may be another. It counts only where it counts for each of them.
+                let yes = early
+                    .iter()
+                    .filter(|_| verdict.is_none() && !noted)
+                    .find(|yes| {
+                        live.iter()
+                            .filter(|(run, _)| shows(run, now))
+                            .all(|(run, _)| yes.counts(&run.id, (&check.id, &item.name, key)))
+                    });
                 let early = yes.is_some();
                 let verdict = verdict.or_else(|| yes.map(Early::verdict));
                 let standing = match (noted, &verdict) {
@@ -681,6 +680,16 @@ fn looked_at(
         }
     }
     pictures
+}
+
+/// Whether `run` shows the picture `name` of `check` with the content `key`, to be looked at.
+fn shows(run: &Run, (check, name, key): (&RunCheck, &str, &str)) -> bool {
+    run.checks.iter().filter(|c| c.id == check.id).any(|c| {
+        c.keys.get(name).is_some_and(|k| k == key)
+            && c.look
+                .as_ref()
+                .is_some_and(|l| l.items.iter().any(|i| i.name == name && i.to_look_at()))
+    })
 }
 
 /// What GitHub told the host of a head's CI: GitHub Actions through its webhooks, and whether

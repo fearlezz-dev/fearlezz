@@ -151,6 +151,12 @@ impl Statement {
             .collect();
         db.prepare(&self.sql).bind(&binds)
     }
+
+    /// Whether this query answers a row.
+    pub(crate) async fn answers(&self, db: &D1Database) -> worker::Result<bool> {
+        let rows = self.prepare(db)?.raw::<Value>().await?;
+        Ok(!rows.is_empty())
+    }
 }
 
 /// A write to one work, which the work's room runs while no other write to it runs.

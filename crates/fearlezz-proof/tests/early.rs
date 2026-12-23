@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use fearlezz_proof::Proof;
 use fearlezz_proof::early::{Early, Seen};
 use fearlezz_proof::events::{Run, RunCheck, RunState, Source};
-use fearlezz_proof::look::{Change, Item, Look};
+use fearlezz_proof::look::{Change, Item, Look, Parts};
 use fearlezz_proof::media::{Comparison, Pair, Verdict as Likeness};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{self, Actions, Review, Standing, State, Verdict};
@@ -21,7 +21,7 @@ fn still(change: Change) -> Item {
         summary: String::new(),
         before: (change != Change::New).then(|| "before".into()),
         after: (change != Change::Gone).then(|| "after".into()),
-        comparison: None,
+        comparison: (change == Change::Changed).then(|| comparison(&[[10, 10, 50, 30]])),
         flaky: false,
         diff: None,
         webp: None,
@@ -116,6 +116,7 @@ fn early(key: &str, counted: &[&str]) -> Early {
         check: "screens".into(),
         picture: "card.png".into(),
         key: key.into(),
+        looked: None,
         by: "writer".into(),
         at: 5.0,
         run: "local".into(),
@@ -222,6 +223,23 @@ fn a_yes_counts_only_when_each_run_showing_the_picture_took_what_was_seen() {
         assert_eq!(review.state, State::Waits, "{counted:?}");
         assert_eq!(review.pictures[0].verdict, None, "{counted:?}");
     }
+
+    // One that does not count for every run leaves the picture as it stands without it, also
+    // that it changed since a person said another content looks right.
+    let given = [Verdict {
+        check: "screens".into(),
+        picture: "card.png".into(),
+        key: "k0".into(),
+        by: "admin".into(),
+        at: 4.0,
+        run: "r1".into(),
+        head: HEAD.into(),
+    }];
+    let with = |early: &[Early]| {
+        review::review(HEAD, &runs, &Actions::default(), &given, early, &[], None).pictures
+    };
+    assert!(with(&[])[0].changed_since.is_some());
+    assert_eq!(with(&[early("k1", &["r1"])]), with(&[]));
 }
 
 #[test]
@@ -253,10 +271,7 @@ fn what_was_seen_is_the_same_only_when_all_of_it_is() {
     let files = |before: &'static str, after: &'static str| {
         move |path: &str| Some(if path == "before" { before } else { after }.to_owned())
     };
-    let item = Item {
-        comparison: Some(comparison(&[[10, 10, 50, 30]])),
-        ..still(Change::Changed)
-    };
+    let item = still(Change::Changed);
     let seen = Seen::of(&item, files("b1", "a1")).unwrap();
     assert_eq!(seen.key(), "a1");
     assert_eq!(Seen::of(&item, files("b1", "a1")), Some(seen.clone()));
@@ -277,6 +292,16 @@ fn what_was_seen_is_the_same_only_when_all_of_it_is() {
         ..still(Change::Changed)
     };
     assert_ne!(Seen::of(&unmarked, files("b1", "a1")), Some(seen.clone()));
+
+    // The page called it another screen.
+    let renamed = Item {
+        parts: Some(Parts {
+            screen: "checkout".into(),
+            ..Parts::default()
+        }),
+        ..still(Change::Changed)
+    };
+    assert_ne!(Seen::of(&renamed, files("b1", "a1")), Some(seen.clone()));
 
     // A local run whose base failed calls every picture new: not what CI shows.
     let new = Seen::of(&still(Change::New), files("b1", "a1"));
@@ -312,6 +337,15 @@ fn an_early_yes_is_never_about_what_is_uncertain() {
         ..still(Change::Changed)
     };
     assert_eq!(Seen::of(&flaky, known), None, "flaky");
+    let uncompared = Item {
+        comparison: None,
+        ..still(Change::Changed)
+    };
+    assert_eq!(
+        Seen::of(&uncompared, known),
+        None,
+        "changed, but not by how much"
+    );
     let half = Item {
         before: None,
         ..still(Change::Changed)

@@ -226,21 +226,54 @@ async fn sees(
     }
 }
 
+/// A write a work's room runs only when `only`, a query, answers a row there, asked once every
+/// write before it is in. It has a path of its own, so a room of a version that does not know the
+/// condition refuses it rather than write without it.
+#[derive(Serialize, Deserialize)]
+struct Conditional<W> {
+    write: W,
+    only: work::Statement,
+}
+
+/// The room's answer to a write whose `only` did not hold: nothing was written.
+const NOT_HELD: u16 = 412;
+
 /// Runs `write` on work `work` in its room, after every write to it sent before.
 pub async fn write(env: &Env, work: &str, write: &work::Write) -> Result<()> {
-    let mut url = url::Url::parse("https://room/write").map_err(worker::Error::from)?;
+    ask(env, work, "write", serde_json::to_string(write)?).await?;
+    Ok(())
+}
+
+/// Runs `write` on work `work` in its room as [`write`] does, but only when `only` answers a row
+/// there: what was read before the write was sent may no longer hold once the writes before it are
+/// in. Whether it did; nothing is written, and no page hears of it, when it did not.
+pub(crate) async fn write_if(
+    env: &Env,
+    work: &str,
+    only: work::Statement,
+    write: &work::Write,
+) -> Result<bool> {
+    let body = serde_json::to_string(&Conditional { write, only })?;
+    ask(env, work, "write-if", body).await
+}
+
+/// Whether the room of work `work` ran the write `body` sent to `path`.
+async fn ask(env: &Env, work: &str, path: &str, body: String) -> Result<bool> {
+    let mut url = url::Url::parse(&format!("https://room/{path}")).map_err(worker::Error::from)?;
     url.query_pairs_mut().append_pair("work", work);
     let mut init = RequestInit::new();
-    init.with_method(Method::Post)
-        .with_body(Some(serde_json::to_string(write)?.into()));
+    init.with_method(Method::Post).with_body(Some(body.into()));
     let mut answer = fetch(env, work, url.as_str(), &init).await?;
+    if answer.status_code() == NOT_HELD {
+        return Ok(false);
+    }
     if !(200..300).contains(&answer.status_code()) {
         return Err(worker::Error::RustError(format!(
             "the room of work {work} did not write: {}",
             answer.text().await?
         )));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Wakes the room of work `work`, whose alarm then observes it if it is due and sends what it
@@ -427,7 +460,7 @@ impl DurableObject for WorkRoom {
 
     /// `/connect?work=<id>` or `/connect?repo=<owner/name>` takes a page's socket and sends it
     /// the snapshot; `/event` sends an event to every page (a repository's); `/write?work=<id>`
-    /// runs a write to the work; `/wake?work=<id>` runs the alarm now; `/close?tag=` ends the
+    /// runs a write to the work, `/write-if?work=<id>` only while a condition holds; `/wake?work=<id>` runs the alarm now; `/close?tag=` ends the
     /// pages with that tag. Only the worker reaches these, never a page directly.
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let url = req.url()?;
@@ -475,11 +508,16 @@ impl DurableObject for WorkRoom {
                     .await;
                 Response::empty()
             }
-            "/write" => {
+            path @ ("/write" | "/write-if") => {
                 let Some(work) = param("work") else {
                     return Response::error("write names no work", 400);
                 };
-                let mut write: work::Write = req.json().await?;
+                let (mut write, only) = if path == "/write-if" {
+                    let asked: Conditional<work::Write> = req.json().await?;
+                    (asked.write, Some(asked.only))
+                } else {
+                    (req.json().await?, None)
+                };
                 of_work(&self.state, &work).await?;
                 if let Some(at) = write.wake {
                     write.statements.push(reconcile::wake_by(&work, at));
@@ -494,6 +532,11 @@ impl DurableObject for WorkRoom {
                     .block_concurrency_while(async move {
                         let (derive, wake) = (write.derive, write.wake);
                         let applied = async {
+                            if let Some(only) = only
+                                && !only.answers(&env.d1("DB")?).await?
+                            {
+                                return Ok(false);
+                            }
                             work::apply(&env, &pages, &work, write).await?;
                             // What the review now asks of GitHub is sent right after.
                             if derive != Derive::No {
@@ -502,13 +545,14 @@ impl DurableObject for WorkRoom {
                             if let Some(at) = wake {
                                 alarm_by(&state, at).await?;
                             }
-                            Ok::<_, worker::Error>(())
+                            Ok::<_, worker::Error>(true)
                         };
                         Ok(applied.await.map_err(|e| e.to_string()))
                     })
                     .await?;
                 match done {
-                    Ok(()) => Response::empty(),
+                    Ok(true) => Response::empty(),
+                    Ok(false) => Response::error("what it needs no longer holds", NOT_HELD),
                     Err(error) => Response::error(error, 500),
                 }
             }

@@ -9,21 +9,29 @@
 //! repository. Each CI run is settled by itself. What the host cannot tell, because GitHub fails
 //! or a file is missing, does not count, and the picture waits for a look as without it.
 //!
+//! One look may answer for several stills that show the same change. A yes given so names the still
+//! looked at and leans on the same person's yes on that one: it counts only for a run that took
+//! that still exactly as seen too, since only then did CI find that it shows all of the change.
+//!
+//! A local run may show one picture and then send another in its place while a person looks at the
+//! first. One that ever changed or took away what it had shown of a check is marked
+//! (`runs.redrawn`), and no early yes is taken on it.
+//!
 //! Taking it back deletes it, and so does a note on its picture: neither leaves anything that
 //! counts.
 
 use std::collections::BTreeMap;
 
 use fearlezz_proof::Proof;
-use fearlezz_proof::early::{Early, Seen};
+use fearlezz_proof::early::{Early, STILL, Seen};
 use fearlezz_proof::events::{Files, RunState, WorkChange};
-use fearlezz_proof::look::Item;
+use fearlezz_proof::look::{Item, Look};
 use serde::Deserialize;
 use worker::{D1Database, D1PreparedStatement, D1Result, Env};
 
 use crate::access::Person;
 use crate::work::{self, Derive, Event, RunRow, Statement, Write, read};
-use crate::{Config, Refusal, crypto, github, now};
+use crate::{Config, Refusal, crypto, github, now, room};
 
 /// The events whose CI runs this repository's own code: a push of the branch, and its pull
 /// request once GitHub says it is from no fork. Any other may check out other code while its token
@@ -38,6 +46,7 @@ struct Row {
     check_id: String,
     picture: String,
     seen: String,
+    looked: Option<String>,
     user_id: f64,
     login: String,
     at: f64,
@@ -50,7 +59,7 @@ struct Row {
 /// The work's early yeses, oldest first, each with the runs it counts for.
 pub(crate) fn statement(db: &D1Database, work: &str) -> worker::Result<D1PreparedStatement> {
     db.prepare(
-        "SELECT id, check_id, picture, seen, user_id, login, at, run, head, \
+        "SELECT id, check_id, picture, seen, looked, user_id, login, at, run, head, \
          (SELECT json_group_array(run) FROM early_counted WHERE early = early_yes.id) AS counted \
          FROM early_yes WHERE work = ?1 ORDER BY at, rowid",
     )
@@ -68,6 +77,7 @@ pub(crate) fn yeses(result: &D1Result) -> worker::Result<Vec<Early>> {
                 counted: read(&row.counted)?,
                 check: row.check_id,
                 picture: row.picture,
+                looked: row.looked,
                 by: row.login,
                 at: row.at,
                 run: row.run,
@@ -77,39 +87,116 @@ pub(crate) fn yeses(result: &D1Result) -> worker::Result<Vec<Early>> {
         .collect()
 }
 
-/// The statement that takes back the early yes on a picture of a work, if it has one.
+/// The statement that takes back the early yes on a picture of a work, if it has one, and each one
+/// that leans on it.
 pub(crate) fn take_back(work: &str, check: &str, picture: &str) -> Statement {
     Statement::new(
-        "DELETE FROM early_yes WHERE work = ?1 AND check_id = ?2 AND picture = ?3",
+        "DELETE FROM early_yes WHERE work = ?1 AND check_id = ?2 AND (picture = ?3 OR looked = ?3)",
         [work.into(), check.into(), picture.into()],
     )
 }
 
+/// The run marked as one that swapped what it showed, when check `check` of local run `run`, ending
+/// with `look` and `files`, says other than it said before or names a file another check's end
+/// named with other content. The same end sent again, as a retry does, is no swap. It reads what
+/// is stored, so it goes before the statements that store the new.
+pub(crate) fn redrawn_by_check(
+    run: &str,
+    check: &str,
+    look: Option<&Look>,
+    files: &Files,
+) -> worker::Result<Statement> {
+    Ok(Statement::new(
+        format!(
+            "UPDATE runs SET redrawn = 1 WHERE id = ?1 AND (EXISTS (SELECT 1 FROM checks \
+             WHERE run = ?1 AND id = ?2 AND entry IS NOT NULL AND (look IS NOT ?3 OR files IS NOT ?4)) \
+             OR EXISTS (SELECT 1 FROM ({}) f JOIN json_each(?4) n ON n.key = f.path \
+             WHERE f.sha256 IS NOT json_extract(n.value, '$.sha256')))",
+            work::files_of("r.id = ?1")
+        ),
+        [
+            run.into(),
+            check.into(),
+            look.map(serde_json::to_string).transpose()?.into(),
+            serde_json::to_string(files)?.into(),
+        ],
+    ))
+}
+
+/// The same for what local run `run` ends with: other stills than those it showed of a check, or
+/// other content of a file a look it showed names. Only the stills are compared, since only they
+/// take an early yes: a film's many times are read and written again on the way to done, which may
+/// move their last digit.
+pub(crate) fn redrawn_by_done(
+    run: &str,
+    looks: &[Look],
+    files: &Files,
+) -> worker::Result<Statement> {
+    let looks = looks
+        .iter()
+        .map(|look| {
+            let stills: Vec<&Item> = look.items.iter().filter(|i| i.kind == STILL).collect();
+            (look.check.as_str(), stills)
+        })
+        .collect::<BTreeMap<_, _>>();
+    Ok(Statement::new(
+        format!(
+            "UPDATE runs SET redrawn = 1 WHERE id = ?1 AND (EXISTS (SELECT 1 FROM checks c \
+             JOIN json_each(?2) n ON n.key = c.id \
+             WHERE c.run = ?1 AND c.look IS NOT NULL AND json(n.value) IS NOT \
+             (SELECT json_group_array(json(value)) FROM json_each(c.look, '$.items') \
+             WHERE json_extract(value, '$.kind') = '{STILL}')) \
+             OR EXISTS (SELECT 1 FROM ({}) f JOIN json_each(?3) n ON n.key = f.path \
+             WHERE f.sha256 IS NOT json_extract(n.value, '$.sha256') AND EXISTS (SELECT 1 \
+             FROM checks c, json_each(c.look, '$.items') i WHERE c.run = ?1 AND f.path IN \
+             (json_extract(i.value, '$.before'), json_extract(i.value, '$.after')))))",
+            work::files_of("r.id = ?1")
+        ),
+        [
+            run.into(),
+            serde_json::to_string(&looks)?.into(),
+            serde_json::to_string(files)?.into(),
+        ],
+    ))
+}
+
 /// `person`, who gives verdicts on the repository, says picture `item` of check `check` in local
-/// run `run` looks right. `409` while the run goes (it may still send other pictures at the same
-/// name), for anything but a still that was compared, and while an open note is on the picture;
-/// `403` unless GitHub says now that they may write.
+/// run `run` looks right, having looked at `looked` in its place when that is given. `409` while
+/// the run goes (it may still send other pictures at the same name) and when it swapped one it
+/// had shown, for anything but a still that says how it changed, when `looked` does not show all
+/// that changed on it, and while an open note is on the picture; `403` unless GitHub says now that
+/// they may write.
 pub(crate) async fn give(
     env: &Env,
     config: &Config,
     db: &D1Database,
     person: &Person,
     run: &RunRow,
-    (check, item): (&str, &Item),
-) -> Result<(Early, Write), Refusal> {
+    (check, item, looked): (&str, &Item, Option<&Item>),
+) -> Result<Early, Refusal> {
     if work::state(&run.state) != RunState::Done {
         return Err(Refusal::new(
             409,
             "this local run has not finished, so its pictures may still change; say it once it has",
         ));
     }
-    let held = work::held(db, &run.id, [item]).await?;
-    let seen = Seen::of(item, |path| held.get(path).cloned()).ok_or_else(|| {
-        Refusal::new(
+    let held = work::held(db, &run.id, [item].into_iter().chain(looked)).await?;
+    let seen = |item: &Item| {
+        Seen::of(item, |path| held.get(path).cloned()).ok_or_else(|| {
+            Refusal::new(
+                409,
+                "on a local run only a still that says how it changed can be said to look right; anything else waits for CI",
+            )
+        })
+    };
+    let shown = looked.map(seen).transpose()?;
+    let seen = seen(item)?;
+    if shown.is_some_and(|shown| !shown.shows(&seen)) {
+        return Err(Refusal::new(
             409,
-            "on a local run only a still that was compared can be said to look right; anything else waits for CI",
-        )
-    })?;
+            "the picture looked at does not show all that changed on this one; look at it by itself",
+        ));
+    }
     let id = person.id(env, config).await?;
     let writes = match github::installation_token(config, &run.repo).await? {
         Some(token) => github::writes(&token, config, &run.repo, &person.login, id).await?,
@@ -124,35 +211,27 @@ pub(crate) async fn give(
             ),
         ));
     }
-    if noted(db, &run.work, check, &item.name).await? {
-        return Err(Refusal::new(
-            409,
-            "an open note is on this picture; resolve it first",
-        ));
-    }
     let early = Early {
         check: check.to_owned(),
         picture: item.name.clone(),
         key: seen.key(),
+        looked: looked.map(|looked| looked.name.clone()),
         by: person.login.clone(),
         at: now() as f64,
         run: run.id.clone(),
         head: run.head.clone(),
         counted: Vec::new(),
     };
-    // The note is asked for again in the write itself: one made meanwhile keeps the yes out.
     let insert = Statement::new(
-        format!(
-            "INSERT INTO early_yes (id, work, check_id, picture, seen, user_id, login, at, run, head) \
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE NOT EXISTS ({})",
-            open_note("?2", "?3", "?4")
-        ),
+        "INSERT INTO early_yes (id, work, check_id, picture, seen, looked, user_id, login, at, run, head) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         [
             crypto::random_id()?.into(),
             run.work.as_str().into(),
             early.check.as_str().into(),
             early.picture.as_str().into(),
             serde_json::to_string(&seen)?.into(),
+            early.looked.as_deref().into(),
             (id as f64).into(),
             early.by.as_str().into(),
             early.at.into(),
@@ -169,27 +248,36 @@ pub(crate) async fn give(
         // One given again no longer counts where the one before it did.
         derive: Derive::Review,
     };
-    Ok((early, write))
-}
-
-/// An open note on the picture the three parameters name (work, check, picture).
-fn open_note(work: &str, check: &str, picture: &str) -> String {
-    format!(
-        "SELECT 1 FROM notes n WHERE n.work = {work} AND n.check_id = {check} AND n.state = 'open' \
-         AND (n.picture = {picture} OR EXISTS (SELECT 1 FROM json_each(n.also) WHERE value = {picture}))"
-    )
-}
-
-async fn noted(db: &D1Database, work: &str, check: &str, picture: &str) -> worker::Result<bool> {
-    let open: Option<f64> = db
-        .prepare(format!(
-            "SELECT EXISTS ({}) AS open",
-            open_note("?1", "?2", "?3")
-        ))
-        .bind(&[work.into(), check.into(), picture.into()])?
-        .first(Some("open"))
-        .await?;
-    Ok(open.is_some_and(|o| o != 0.0))
+    // Asked after its pictures were read: a run that ended changes nothing more, and what it
+    // changed before it ended marked it.
+    let untouched = Statement::new(
+        "SELECT 1 FROM runs WHERE id = ?1 AND state = 'done' AND NOT redrawn",
+        [run.id.as_str().into()],
+    );
+    if !untouched.answers(db).await? {
+        return Err(Refusal::new(
+            409,
+            "this local run sent a picture again after it had shown it, so what you saw may be another; run it again and look at that run, or wait for CI",
+        ));
+    }
+    // Asked in the room, so no note comes between.
+    let unnoted = Statement::new(
+        "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM notes n WHERE n.work = ?1 AND n.check_id = ?2 \
+         AND n.state = 'open' AND (n.picture = ?3 \
+         OR EXISTS (SELECT 1 FROM json_each(n.also) WHERE value = ?3)))",
+        [
+            run.work.as_str().into(),
+            early.check.as_str().into(),
+            early.picture.as_str().into(),
+        ],
+    );
+    if !room::write_if(env, &run.work, unnoted, &write).await? {
+        return Err(Refusal::new(
+            409,
+            "an open note is on this picture; resolve it first",
+        ));
+    }
+    Ok(early)
 }
 
 /// The statements that name CI run `run`, ending with `proof` and `files`, on each early yes of
@@ -241,7 +329,7 @@ async fn settle(
     // Each person is asked about once, however many pictures they said it of.
     let mut may: BTreeMap<(u64, String), bool> = BTreeMap::new();
     let mut statements = Vec::new();
-    for row in same {
+    for (row, leans_on) in leaning(same)? {
         let who = (row.user_id as u64, row.login);
         let writes = match may.get(&who) {
             Some(writes) => *writes,
@@ -259,15 +347,49 @@ async fn settle(
             }
         };
         if writes {
-            // Only while the yes is still there: one taken back meanwhile counts for nothing.
+            // Only while the yes, and the one it leans on, is still there: one taken back
+            // meanwhile counts for nothing.
             statements.push(Statement::new(
                 "INSERT INTO early_counted (early, run) SELECT id, ?2 FROM early_yes WHERE id = ?1 \
-                 ON CONFLICT DO NOTHING",
-                [row.id.into(), run.id.as_str().into()],
+                 AND EXISTS (SELECT 1 FROM early_yes WHERE id = ?3) ON CONFLICT DO NOTHING",
+                [row.id.into(), run.id.as_str().into(), leans_on.into()],
             ));
         }
     }
     Ok(statements)
+}
+
+/// The early yeses of `same`, which a run took exactly as they were seen, that stand: each with the
+/// id of the one it leans on, its own when the person looked at the picture itself. One given by
+/// looking at another picture leans on the same person's yes on that picture, which must be among
+/// them, itself be given by looking at it, and show all that changed on this one.
+fn leaning(same: Vec<Row>) -> worker::Result<Vec<(Row, String)>> {
+    let mut stand = Vec::new();
+    for row in &same {
+        let on = match &row.looked {
+            None => Some(row.id.clone()),
+            Some(looked) => {
+                let on = same.iter().find(|on| {
+                    on.check_id == row.check_id
+                        && &on.picture == looked
+                        && on.looked.is_none()
+                        && on.user_id == row.user_id
+                });
+                match on {
+                    Some(on) if read::<Seen>(&on.seen)?.shows(&read(&row.seen)?) => {
+                        Some(on.id.clone())
+                    }
+                    _ => None,
+                }
+            }
+        };
+        stand.push(on);
+    }
+    Ok(same
+        .into_iter()
+        .zip(stand)
+        .filter_map(|(row, on)| Some((row, on?)))
+        .collect())
 }
 
 /// The early yeses among `rows` whose picture `run` took exactly as the person saw it, from the

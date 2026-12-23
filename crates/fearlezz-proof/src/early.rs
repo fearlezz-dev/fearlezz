@@ -7,12 +7,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::look::{Change, Item};
+use crate::look::{Change, Item, Parts};
 use crate::media::Comparison;
 use crate::review::Verdict;
 
-/// Exactly what a person saw when they said a still looks right: both files by content, and what
-/// comparing them found, which is where the page pointed them. Two are the same only when nothing
+/// The kind of picture ([`Item::kind`]) an early yes may be on.
+pub const STILL: &str = "still";
+
+/// Exactly what a person saw when they said a still looks right: both files by content, what
+/// comparing them found, which is where the page pointed them, and what it was called. Two are the same only when nothing
 /// of it differs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Seen {
@@ -22,16 +25,18 @@ pub struct Seen {
     pub before: Option<String>,
     /// The SHA-256 of its after; none for one that is gone.
     pub after: Option<String>,
-    /// What comparing them found.
+    /// What comparing them found; none for a new one and one that is gone.
     pub comparison: Option<Comparison>,
+    /// Its name in parts, by which the page titles it.
+    pub parts: Option<Parts>,
 }
 
 impl Seen {
     /// What `item` shows, its files hashed by `sha`. None for anything an early yes is never
-    /// about: a film or text, one nobody is asked to look at, one that could not be compared, and
-    /// one whose files are not all known or do not fit how it changed.
+    /// about: a film or text, one nobody is asked to look at, a changed one that does not say what
+    /// comparing it found, and one whose files are not all known or do not fit how it changed.
     pub fn of(item: &Item, sha: impl Fn(&str) -> Option<String>) -> Option<Seen> {
-        if item.kind != "still" || !item.to_look_at() {
+        if item.kind != STILL || !item.to_look_at() {
             return None;
         }
         let (before, after) = match (item.change, &item.before, &item.after) {
@@ -40,12 +45,25 @@ impl Seen {
             (Change::Gone, Some(before), None) => (Some(sha(before)?), None),
             _ => return None,
         };
+        if item.change == Change::Changed && item.comparison.is_none() {
+            return None;
+        }
         Some(Seen {
             change: item.change,
             before,
             after,
             comparison: item.comparison.clone(),
+            parts: item.parts.clone(),
         })
+    }
+
+    /// Whether who looked at this one saw all that changed on `other` too
+    /// ([`Comparison::shows`]), so a yes on it may answer for the other.
+    pub fn shows(&self, other: &Seen) -> bool {
+        self.comparison
+            .as_ref()
+            .zip(other.comparison.as_ref())
+            .is_some_and(|(seen, other)| seen.shows(other))
     }
 
     /// Its content key, as [`crate::review::key`] names the picture.
@@ -67,6 +85,10 @@ pub struct Early {
     pub picture: String,
     /// What the picture showed, as [`crate::review::key`] names it.
     pub key: String,
+    /// The picture of the same check they looked at in this one's place, when one look answered
+    /// for both: it counts only with their yes on that one, and is taken back with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked: Option<String>,
     /// Their GitHub login.
     pub by: String,
     /// When, in seconds since the epoch.

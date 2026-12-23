@@ -26,6 +26,9 @@ use crate::{Answer, Config, Refusal, early, github, jobs, not_found, notes, now,
 struct Ask {
     check: String,
     picture: String,
+    /// The picture of the same check the person looked at in this one's place, when one look
+    /// answers for both. Only an early yes reads it.
+    looked: Option<String>,
 }
 
 /// The run `id`, CI's or local, when `viewer` may see it; a run they may not see is not
@@ -75,11 +78,14 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
-    let (item, key) = content(&db, id, &ask).await?;
+    let (item, key) = content(&db, id, &ask.check, &ask.picture).await?;
     if run.local()? {
-        let of = (ask.check.as_str(), &item);
-        let (early, write) = early::give(env, config, &db, &person, &run, of).await?;
-        room::write(env, &run.work, &write).await?;
+        let looked = match ask.looked.as_ref().filter(|l| **l != ask.picture) {
+            Some(looked) => Some(content(&db, id, &ask.check, looked).await?.0),
+            None => None,
+        };
+        let of = (ask.check.as_str(), &item, looked.as_ref());
+        let early = early::give(env, config, &db, &person, &run, of).await?;
         return Ok(Response::from_json(&json!({ "early": early }))?.with_status(201));
     }
     let verdict = Verdict {
@@ -155,27 +161,39 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
     .with_status(201))
 }
 
-/// The picture `ask` names in run `id` and its content key, which a verdict is on: refused when
+/// The picture `picture` of check `check` in run `id` and its content key, which a verdict is on: refused when
 /// the run has no such picture to look at, or not all its files yet.
-async fn content(db: &D1Database, id: &str, ask: &Ask) -> Result<(Item, String), Refusal> {
+async fn content(
+    db: &D1Database,
+    id: &str,
+    check: &str,
+    picture: &str,
+) -> Result<(Item, String), Refusal> {
     let look: Option<String> = db
         .prepare("SELECT look FROM checks WHERE run = ?1 AND id = ?2")
-        .bind(&[id.into(), ask.check.as_str().into()])?
+        .bind(&[id.into(), check.into()])?
         .first(Some("look"))
         .await?;
     let look = look.map(|l| read::<Look>(&l)).transpose()?;
-    let item = look
-        .and_then(|l| l.items.into_iter().find(|i| i.name == ask.picture))
-        .filter(Item::to_look_at)
-        .ok_or_else(|| {
-            Refusal::new(
-                409,
-                format!(
-                    "no picture {} of `{}` waits for a look in this run",
-                    ask.picture, ask.check
-                ),
-            )
-        })?;
+    let mut named = look
+        .into_iter()
+        .flat_map(|l| l.items)
+        .filter(|i| i.name == picture);
+    let (item, another) = (named.next(), named.next());
+    if another.is_some() {
+        return Err(Refusal::new(
+            409,
+            format!(
+                "`{check}` has more than one picture named {picture} in this run, so which one you saw is not known"
+            ),
+        ));
+    }
+    let item = item.filter(Item::to_look_at).ok_or_else(|| {
+        Refusal::new(
+            409,
+            format!("no picture {picture} of `{check}` waits for a look in this run"),
+        )
+    })?;
     let held = work::held(db, id, [&item]).await?;
     let key = review::key(&item, |path| held.get(path).cloned())
         .ok_or_else(|| Refusal::new(409, "its pictures are not all in yet; wait for them"))?;
@@ -184,9 +202,8 @@ async fn content(db: &D1Database, id: &str, ask: &Ask) -> Result<(Item, String),
 
 /// `DELETE /api/v2/runs/<run>/verdicts`: a person with write access takes back every verdict
 /// on a picture, as a note does, so it waits for a look again wherever it shows, also where a
-/// verdict on other content held by the same inputs, and the early yes on it with them, from a CI
-/// or a local run. Taking back a verdict that is not there
-/// changes nothing.
+/// verdict on other content held by the same inputs stood, and the early yes on it. The run may be
+/// CI's or a local one. Taking back a verdict that is not there changes nothing.
 pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "take back a verdict").await?;
     let ask: Ask = req
@@ -198,7 +215,7 @@ pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
     // Only a picture of this run that waits for a look, with all its files in, is taken back.
-    content(&db, id, &ask).await?;
+    content(&db, id, &ask.check, &ask.picture).await?;
     let write = Write {
         statements: vec![
             Statement::new(
