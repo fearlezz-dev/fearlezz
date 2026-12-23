@@ -194,29 +194,20 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
             matrix,
             // Which checks it runs, which each check's `on` says.
             default: _,
+            reuse_on_push,
         } = b;
         // One that is gone is gone from each check's `on` too.
-        match head.platforms.iter().find(|h| h.name == *name) {
-            Some(h) if h.runs_on != *runs_on || h.os != *os || h.matrix != *matrix => {
-                found.push((
-                    Part::Setting(format!("platform.{name}")),
-                    "it runs on another machine".into(),
-                ));
-            }
-            _ => {}
+        let Some(h) = head.platforms.iter().find(|h| h.name == *name) else {
+            continue;
+        };
+        let mut say = |how: Change| found.push((Part::Setting(format!("platform.{name}")), how));
+        if h.runs_on != *runs_on || h.os != *os || h.matrix != *matrix {
+            say("it runs on another machine".into());
         }
         // A push that proves a platform fresh is what catches a check whose inputs leave out a
         // file it reads.
-        if !b.reuse_on_push
-            && head
-                .platforms
-                .iter()
-                .any(|h| h.name == b.name && h.reuse_on_push)
-        {
-            found.push((
-                Part::Setting(format!("platform.{}", b.name)),
-                "a push to the default branch no longer always proves it fresh".into(),
-            ));
+        if h.reuse_on_push && !reuse_on_push {
+            say("a push to the default branch no longer always proves it fresh".into());
         }
     }
     // `head.base` is the branch the base branch says (see `Bases::branch`), so this change is
