@@ -50,7 +50,7 @@ with their login, no pull request, no job), of repositories GitHub gives them wr
 (cached 5 minutes like every role), and uploads their blobs. `installed` then names the
 repository: `GET /api/v2/installed?repository=<owner/name>`. A local run is the agent's word: it
 never moves the work's head or review, the check run or the comment, and takes no verdict or
-accept (notes, yes). The CLI waits at most 2 seconds to connect and 5 without a byte moving, and
+accept (notes, yes, and an early yes on a still, which only CI makes count; see Review). The CLI waits at most 2 seconds to connect and 5 without a byte moving, and
 after one failure sends nothing more for that run.
 
 The bodies are the serde types of `crates/fearlezz-proof/src/events.rs`.
@@ -159,10 +159,11 @@ seconds. The live connection's messages are `events::Live`:
   (a new run), `started`, `finished` (with the check's look, its pictures' content keys and its
   `since`, if any), `done` (with every look and key) or `cancelled` (its job ended without done);
 - and `{"kind": "work", "seq", "change"}` for what belongs to the work, not one run: a
-  `verdict`, a verdict `withdrawn` (its `check`, `picture` and content `key`), the head's `review`
+  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), the head's `review`
   as it now stands, or the CI jobs `waiting` for a runner.
 
-The snapshot also carries the work's `review`, its `verdicts` and its `waiting` jobs.
+The snapshot also carries the work's `review`, its `verdicts`, its `early` yeses and its `waiting`
+jobs.
 
 A look reaches pages, in a snapshot or an event, only once every picture it names is held: CI
 sends a check's end before the pictures the host lacks, so until then a page could only show
@@ -396,6 +397,26 @@ gets the permission. Its person is asked again.
   screen's viewport, theme or every variant, or any of its variants picked one by one on its board.
   Saying a picture looks right resolves its open notes in the same write, by the same
   person (the `verdict` event carries them as `resolved`).
+- **An early yes is a looks right on a still of a finished local run**, before CI took it. The
+  local run stays the agent's word: the yes is no verdict, is kept apart (`early_yes`) and moves
+  nothing by itself. It counts for a CI run only when, as that run says done, all of this holds:
+  - the run is of the same work (one branch of one repository), and its proof shows the same
+    picture of the same check;
+  - the run took it itself with exactly the same before, the same after (by the SHA-256 of the
+    files the host holds, never the tolerant comparison `since` uses) and the same result of
+    comparing them, which is where the page pointed the person;
+  - the run is of this repository's own code: a push of the branch, or a pull request GitHub says
+    then is from no fork;
+  - GitHub says then, to the app and never from the cache, that the same person (by user id, not
+    login) may still write the repository. It says so when they give it too;
+  - no open note is on the picture. An early yes is refused while one is, and a note made later
+    takes it back for good.
+
+  Each CI run is settled by itself (`early_counted`), so a later push asks all of it again, and
+  neither the same inputs nor a rerecording carries an early yes over. When GitHub or the host
+  cannot say, it does not count and the picture waits for a look. A person takes it back as they
+  do a verdict, on the local run or on the CI run it counts for. The review's picture says
+  `early`, with the person and the local run in its `verdict`.
 - **A picture needs change while an open note is on it**; that is derived, never stored.
   Making a note takes back the looks right on its picture in the same write, so resolving its
   last note brings it back to not looked at yet. Each picture of
@@ -437,8 +458,8 @@ gets the permission. Its person is asked again.
 
 | Call | Does |
 | --- | --- |
-| `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`. `403` without write access; `409` for a local run, a picture with nothing to look at, or one whose files are not all in yet. |
-| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back the verdict on that picture's content, which waits for a look again. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
+| `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, for anything but a compared still, and while an open note is on it), or one whose files are not all in yet. |
+| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |

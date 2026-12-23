@@ -62,17 +62,21 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
           : {};
       return { ...next, ...notes, verdicts: [...(state.verdicts ?? []).filter((o) => !same(o)), v] };
     }
+    case "early": {
+      const e = change.early;
+      return { ...next, early: [...(state.early ?? []).filter((o) => o.check !== e.check || o.picture !== e.picture), e] };
+    }
     case "withdrawn": {
       const gone = (o: { check: string; picture: string }) => o.check === change.check && o.picture === change.picture;
-      return { ...next, verdicts: (state.verdicts ?? []).filter((o) => !gone(o)) };
+      return { ...next, verdicts: (state.verdicts ?? []).filter((o) => !gone(o)), early: (state.early ?? []).filter((o) => !gone(o)) };
     }
     case "note": {
       const n = change.note;
       const others = (state.notes ?? []).filter((o) => o.id !== n.id);
       if (n.state !== "open") return { ...next, notes: others };
-      // A note takes back the looks right on each picture it is on, as the host did.
-      const verdicts = (state.verdicts ?? []).filter((v) => v.check !== n.check || (v.picture !== n.picture && !(n.also ?? []).includes(v.picture)));
-      return { ...next, notes: [...others, n], verdicts };
+      // A note takes back the looks right on each picture it is on, an early one too, as the host did.
+      const stays = (o: { check: string; picture: string }) => o.check !== n.check || (o.picture !== n.picture && !(n.also ?? []).includes(o.picture));
+      return { ...next, notes: [...others, n], verdicts: (state.verdicts ?? []).filter(stays), early: (state.early ?? []).filter(stays) };
     }
     case "resolved": {
       const gone = new Set(change.notes.map((n) => n.id));

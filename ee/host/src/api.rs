@@ -23,7 +23,9 @@ use worker::{D1Database, Data, Env, Request, Response};
 use crate::access::{self, Action, Person, Viewer};
 use crate::oidc::{self, Token};
 use crate::work::{self, Derive, Event, RUNS, RunRow, Statement, WorkRow, Write};
-use crate::{Answer, Config, Refusal, cli, crypto, files, github, now, reconcile, review, room};
+use crate::{
+    Answer, Config, Refusal, cli, crypto, early, files, github, now, reconcile, review, room,
+};
 
 /// Who writes a run.
 enum Writer {
@@ -677,6 +679,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         statements.push(record_look(id, look)?);
     }
     statements.push(touch(id));
+    statements.extend(early::counted(config, &db, &run, &done.proof, &done.files).await);
     let change = Change::Done {
         checks: done.proof.checks.clone(),
         looks: done.proof.looks.clone(),

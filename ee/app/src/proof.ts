@@ -442,6 +442,10 @@ review?: Review | null,
  */
 verdicts?: Array<PictureVerdict>, 
 /**
+ * Every early yes given on the stills of its local runs.
+ */
+early?: Array<EarlyYes>, 
+/**
  * Its CI jobs that wait for a runner.
  */
 waiting?: Array<Job>, 
@@ -509,7 +513,11 @@ resolved?: Array<Note>,
 /**
  * The notes that let go of the picture and stay open on the others, as they are now.
  */
-narrowed?: Array<Note>, } | { "kind": "withdrawn", 
+narrowed?: Array<Note>, } | { "kind": "early", 
+/**
+ * The early yes.
+ */
+early: EarlyYes, } | { "kind": "withdrawn", 
 /**
  * The check that took the picture.
  */
@@ -671,7 +679,12 @@ changed_since?: ChangedSince | null,
  * given, while the picture itself differs: the check gives other pictures for the same
  * code. Shown, never waited on.
  */
-unstable?: boolean, };
+unstable?: boolean, 
+/**
+ * Its verdict is an early yes ([`Early`]): given on a local run that showed exactly this,
+ * which CI then took itself.
+ */
+early?: boolean, };
 
 export type ReviewMissing = { "cause": "ended", 
 /**
@@ -751,6 +764,41 @@ run: string,
  * The commit that run proved.
  */
 head: string, };
+
+export type EarlyYes = { 
+/**
+ * The check that took the picture.
+ */
+check: string, 
+/**
+ * The picture's name in its look.
+ */
+picture: string, 
+/**
+ * What the picture showed, as [`crate::review::key`] names it.
+ */
+key: string, 
+/**
+ * Their GitHub login.
+ */
+by: string, 
+/**
+ * When, in seconds since the epoch.
+ */
+at: number, 
+/**
+ * The local run they gave it on.
+ */
+run: string, 
+/**
+ * The commit that run was of.
+ */
+head: string, 
+/**
+ * The CI runs it counts for: each took exactly the same pictures itself, and as it ended
+ * GitHub said the person may still write the repository.
+ */
+counted?: Array<string>, };
 
 export type Accept = { 
 /**

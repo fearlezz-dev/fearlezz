@@ -21,7 +21,7 @@ pub enum Verdict {
 }
 
 /// A stretch of the films where the pictures differ.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Moment {
     /// Start and end in the before film, in seconds.
@@ -36,7 +36,7 @@ pub struct Moment {
 }
 
 /// One matched pair of states.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Pair {
     /// The state's index in the before film.
@@ -58,7 +58,7 @@ pub struct Pair {
 }
 
 /// Everything comparing a still or film with its before found.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Comparison {
     /// What it comes to.

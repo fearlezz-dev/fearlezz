@@ -59,6 +59,7 @@ fn picture(check: &str, name: &str, standing: PictureStanding) -> Picture {
         verdict: None,
         changed_since: None,
         unstable: false,
+        early: false,
     }
 }
 

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::early::Early;
 use crate::floor::Weakening;
 use crate::look::Look;
 use crate::notes::Note;
@@ -264,6 +265,9 @@ pub struct Snapshot {
     /// Every verdict given on its pictures.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdicts: Vec<Verdict>,
+    /// Every early yes given on the stills of its local runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early: Vec<Early>,
     /// Its CI jobs that wait for a runner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Job>,
@@ -340,7 +344,13 @@ pub enum WorkChange {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         narrowed: Vec<Note>,
     },
-    /// Someone took back every verdict on a picture.
+    /// Someone gave an early yes on a still of a local run; it replaces theirs or another's on
+    /// the same picture.
+    Early {
+        /// The early yes.
+        early: Early,
+    },
+    /// Someone took back every verdict on a picture, and the early yes on it.
     Withdrawn {
         /// The check that took the picture.
         check: String,

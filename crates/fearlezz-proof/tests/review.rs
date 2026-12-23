@@ -125,6 +125,18 @@ fn entry(id: &str, outcome: Ran) -> Check {
     }
 }
 
+/// The review of `head` with no early yes on its work; `early.rs` tests those.
+fn judged(
+    head: &str,
+    runs: &[(Run, Option<Proof>)],
+    actions: &Actions,
+    verdicts: &[Verdict],
+    notes: &[Note],
+    accept: Option<&Accept>,
+) -> review::Review {
+    review::review(head, runs, actions, verdicts, &[], notes, accept)
+}
+
 /// A CI run of `head` whose check `screens` showed `items`, and its proof when done.
 fn run(id: &str, head: &str, state: RunState, items: &[Item]) -> (Run, Option<Proof>) {
     let look = Look {
@@ -185,7 +197,7 @@ fn verdict(picture: &str, key: &str, head: &str) -> Verdict {
 
 #[test]
 fn a_head_without_a_run_waits_for_ci() {
-    let review = review::review("aaa", &[], &Actions::default(), &[], &[], None);
+    let review = judged("aaa", &[], &Actions::default(), &[], &[], None);
     assert_eq!(review.state, State::Ci);
 }
 
@@ -195,7 +207,7 @@ fn a_head_without_ci_that_conflicts_with_its_base_says_so_until_ci_comes() {
         conflict: Some("main".into()),
         ..Actions::default()
     };
-    let review = review::review("aaaaaaaaa", &[], &conflicting, &[], &[], None);
+    let review = judged("aaaaaaaaa", &[], &conflicting, &[], &[], None);
     assert_eq!(review.state, State::Conflict);
     assert_eq!(review.conflict.as_deref(), Some("main"));
     assert_eq!(
@@ -206,7 +218,7 @@ fn a_head_without_ci_that_conflicts_with_its_base_says_so_until_ci_comes() {
 
     // CI that runs anyway (a push workflow, or an attempt GitHub started) wins.
     let runs = [run("r1", "aaaaaaaaa", RunState::Running, &[])];
-    let review = review::review("aaaaaaaaa", &runs, &conflicting, &[], &[], None);
+    let review = judged("aaaaaaaaa", &runs, &conflicting, &[], &[], None);
     assert_eq!(review.state, State::Running);
     assert_eq!(review.conflict, None);
     let attempted = Actions {
@@ -218,7 +230,7 @@ fn a_head_without_ci_that_conflicts_with_its_base_says_so_until_ci_comes() {
         }],
         ..conflicting
     };
-    let review = review::review("aaaaaaaaa", &[], &attempted, &[], &[], None);
+    let review = judged("aaaaaaaaa", &[], &attempted, &[], &[], None);
     assert_eq!(review.state, State::Ci);
 }
 
@@ -229,11 +241,11 @@ fn a_running_run_of_the_head_is_running_and_another_heads_runs_do_not_count() {
         run("r1", "aaa", RunState::Done, &[]),
     ];
     assert_eq!(
-        review::review("bbb", &runs, &Actions::default(), &[], &[], None).state,
+        judged("bbb", &runs, &Actions::default(), &[], &[], None).state,
         State::Running
     );
     assert_eq!(
-        review::review("aaa", &runs, &Actions::default(), &[], &[], None).state,
+        judged("aaa", &runs, &Actions::default(), &[], &[], None).state,
         State::Approved
     );
 }
@@ -243,7 +255,7 @@ fn a_failed_proof_fails_the_review() {
     let (r, proof) = run("r1", "aaa", RunState::Done, &[]);
     let mut proof = proof.unwrap();
     proof.checks.push(entry("tests", Ran::Failed));
-    let review = review::review(
+    let review = judged(
         "aaa",
         &[(r, Some(proof))],
         &Actions::default(),
@@ -266,7 +278,7 @@ fn changed_new_and_gone_pictures_wait_and_flaky_and_unchanged_ones_do_not() {
         flaky,
     ];
     let runs = [run("r1", "aaa", RunState::Done, &items)];
-    let review = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    let review = judged("aaa", &runs, &Actions::default(), &[], &[], None);
     assert_eq!(review.state, State::Waits);
     let waiting: Vec<&str> = review.waiting().map(|p| p.name.as_str()).collect();
     assert_eq!(waiting, ["card.png", "new.png", "gone.png"]);
@@ -281,7 +293,7 @@ fn every_picture_looking_right_approves_the_head() {
         &[still("card.png", Change::Changed)],
     )];
     let key = runs[0].0.checks[0].keys["card.png"].clone();
-    let review = review::review(
+    let review = judged(
         "aaa",
         &runs,
         &Actions::default(),
@@ -297,7 +309,7 @@ fn every_picture_looking_right_approves_the_head() {
 #[test]
 fn an_approved_head_with_nothing_to_review_says_so_and_a_stored_review_gets_its_title() {
     let runs = [run("r1", "aaa", RunState::Done, &[])];
-    let review = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    let review = judged("aaa", &runs, &Actions::default(), &[], &[], None);
     assert_eq!(review.state, State::Approved);
     assert_eq!(review.title.read, "Proven at aaa, with nothing to review");
     assert_eq!(review.title.admin, review.title.read);
@@ -337,7 +349,7 @@ fn a_verdict_follows_the_pictures_content_across_heads() {
         &[still("card.png", Change::Changed)],
     );
     let given = verdict("card.png", &same.0.checks[0].keys["card.png"], "aaa");
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[same],
         &Actions::default(),
@@ -354,7 +366,7 @@ fn a_verdict_follows_the_pictures_content_across_heads() {
         RunState::Done,
         &[still("card.png", Change::Changed)],
     );
-    let review = review::review("ccc", &[other], &Actions::default(), &[given], &[], None);
+    let review = judged("ccc", &[other], &Actions::default(), &[given], &[], None);
     assert_eq!(review.state, State::Waits);
 }
 
@@ -413,7 +425,7 @@ fn a_weakening_fails_the_review_until_the_hosts_accept_covers_it() {
     let mut proof = proof.unwrap();
     proof.weakened = vec![gone("tests")];
     let runs = [(r.clone(), Some(proof.clone()))];
-    let review = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    let review = judged("aaa", &runs, &Actions::default(), &[], &[], None);
     assert_eq!(review.state, State::Failed);
     assert_eq!(
         review.title(),
@@ -435,14 +447,14 @@ fn a_weakening_fails_the_review_until_the_hosts_accept_covers_it() {
     // The rerun's proof names the accept; the host holds it to its own.
     proof.accepted = Some(accept("aaa", &proof.weakened));
     let rerun = [(r, Some(proof))];
-    let review = review::review("aaa", &rerun, &Actions::default(), &[], &[], None);
+    let review = judged("aaa", &rerun, &Actions::default(), &[], &[], None);
     assert_eq!(
         review.state,
         State::Failed,
         "a proof's own word is not enough"
     );
     let given = accept("aaa", &[gone("tests")]);
-    let review = review::review("aaa", &rerun, &Actions::default(), &[], &[], Some(&given));
+    let review = judged("aaa", &rerun, &Actions::default(), &[], &[], Some(&given));
     assert_eq!(review.state, State::Approved);
     assert!(
         review.summary().contains("accepted by admin"),
@@ -451,12 +463,12 @@ fn a_weakening_fails_the_review_until_the_hosts_accept_covers_it() {
     );
     // An accept of other weakenings, or of another head, covers nothing here.
     let other = accept("aaa", &[gone("lint")]);
-    let review = review::review("aaa", &rerun, &Actions::default(), &[], &[], Some(&other));
+    let review = judged("aaa", &rerun, &Actions::default(), &[], &[], Some(&other));
     assert_eq!(review.state, State::Failed);
     assert!(review.accept.is_none());
     let elsewhere = accept("bbb", &[gone("tests")]);
     assert_eq!(
-        review::review(
+        judged(
             "aaa",
             &rerun,
             &Actions::default(),
@@ -489,7 +501,7 @@ fn a_failed_check_fails_the_review_even_without_its_reason() {
     let mut failed = entry("tests", Ran::Passed);
     failed.outcome = Ran::Failed;
     proof.checks.push(failed);
-    let review = review::review(
+    let review = judged(
         "aaa",
         &[(r, Some(proof))],
         &Actions::default(),
@@ -503,7 +515,7 @@ fn a_failed_check_fails_the_review_even_without_its_reason() {
 #[test]
 fn a_cancelled_run_ends_the_review_without_a_proof_and_a_newer_run_counts() {
     let cancelled = run("r1", "aaa", RunState::Cancelled, &[]);
-    let review = review::review(
+    let review = judged(
         "aaa",
         std::slice::from_ref(&cancelled),
         &Actions::default(),
@@ -513,7 +525,7 @@ fn a_cancelled_run_ends_the_review_without_a_proof_and_a_newer_run_counts() {
     );
     assert_eq!(review.state, State::Cancelled);
     let again = run("r2", "aaa", RunState::Running, &[]);
-    let review = review::review(
+    let review = judged(
         "aaa",
         &[again, cancelled],
         &Actions::default(),
@@ -532,7 +544,7 @@ fn the_summary_lists_what_waits() {
         RunState::Done,
         &[still("card.png", Change::Changed)],
     )];
-    let review = review::review("aaa1234", &runs, &Actions::default(), &[], &[], None);
+    let review = judged("aaa1234", &runs, &Actions::default(), &[], &[], None);
     assert_eq!(review.title(), "1 picture waits for a look at aaa1234");
     assert_eq!(review.title.read, "1 picture waits for a look at aaa1234");
     assert_eq!(
@@ -589,7 +601,7 @@ fn a_note_on_a_change_makes_every_picture_of_it_need_change_and_is_listed_once()
     )];
     let mut on_change = note("card.png", "the accent is too loud", NoteState::Open);
     on_change.also = vec!["card-dark.png".into()];
-    let review = review::review(
+    let review = judged(
         "aaa1234",
         &runs,
         &Actions::default(),
@@ -633,7 +645,7 @@ fn an_open_note_makes_its_picture_need_change_and_the_summary_lists_the_notes() 
         ),
         note("card.png", "an old one", NoteState::Resolved),
     ];
-    let review = review::review("aaa1234", &runs, &Actions::default(), &[], &notes, None);
+    let review = judged("aaa1234", &runs, &Actions::default(), &[], &notes, None);
     assert_eq!(review.state, State::NeedsChange);
     assert_eq!(review.title(), "1 picture needs change at aaa1234");
     assert_eq!(review.notes.len(), 1, "only open notes wait");
@@ -662,7 +674,7 @@ fn an_open_note_outweighs_looks_right_until_it_is_resolved() {
     )];
     let right = verdict("card.png", &runs[0].0.checks[0].keys["card.png"], "aaa");
     let open = [note("card.png", "too tight", NoteState::Open)];
-    let review = review::review(
+    let review = judged(
         "aaa",
         &runs,
         &Actions::default(),
@@ -674,10 +686,10 @@ fn an_open_note_outweighs_looks_right_until_it_is_resolved() {
 
     // Resolving the last note: the looks right verdict on its content holds again.
     let resolved = [note("card.png", "too tight", NoteState::Resolved)];
-    let review = review::review("aaa", &runs, &Actions::default(), &[right], &resolved, None);
+    let review = judged("aaa", &runs, &Actions::default(), &[right], &resolved, None);
     assert_eq!(review.state, State::Approved);
     // Without one, the picture is back to not looked at yet.
-    let review = review::review("aaa", &runs, &Actions::default(), &[], &resolved, None);
+    let review = judged("aaa", &runs, &Actions::default(), &[], &resolved, None);
     assert_eq!(review.state, State::Waits);
     assert_eq!(review.waiting().count(), 1);
 }
@@ -711,7 +723,7 @@ fn a_cancelled_rerun_of_a_leg_leaves_its_older_run_in_review() {
             &[still("card.png", Change::Changed)],
         ),
     ];
-    let review = review::review("aaa", &runs, &two_legs(), &[], &[], None);
+    let review = judged("aaa", &runs, &two_legs(), &[], &[], None);
     assert_eq!(review.state, State::Waits, "{review:#?}");
     let waiting: Vec<&str> = review.waiting().map(|p| p.name.as_str()).collect();
     assert_eq!(waiting, ["card.png"]);
@@ -724,7 +736,7 @@ fn a_cancelled_rerun_of_a_leg_leaves_its_older_run_in_review() {
         run("b1", "aaa", RunState::Done, &[]),
         (a1, Some(proof)),
     ];
-    let review = review::review("aaa", &runs, &two_legs(), &[], &[], None);
+    let review = judged("aaa", &runs, &two_legs(), &[], &[], None);
     assert_eq!(review.state, State::Failed, "{review:#?}");
 }
 
@@ -734,7 +746,7 @@ fn a_leg_whose_every_run_ended_without_its_proof_keeps_the_review_from_approving
         run("a1", "aaa", RunState::Cancelled, &[]),
         run("b1", "aaa", RunState::Done, &[]),
     ];
-    let review = review::review("aaa", &runs, &two_legs(), &[], &[], None);
+    let review = judged("aaa", &runs, &two_legs(), &[], &[], None);
     assert_eq!(review.state, State::Cancelled, "{review:#?}");
     assert_eq!(
         review.title(),
@@ -760,7 +772,7 @@ fn a_split_proof_waits_for_every_planned_leg() {
     let plan = ["linux", "mac"];
     let one = [leg_run("r1", RunState::Done, "linux", &plan)];
     assert_eq!(
-        review::review("aaa", &one, &Actions::default(), &[], &[], None).state,
+        judged("aaa", &one, &Actions::default(), &[], &[], None).state,
         State::Running
     );
     let both = [
@@ -768,7 +780,7 @@ fn a_split_proof_waits_for_every_planned_leg() {
         leg_run("r1", RunState::Done, "linux", &plan),
     ];
     assert_eq!(
-        review::review("aaa", &both, &Actions::default(), &[], &[], None).state,
+        judged("aaa", &both, &Actions::default(), &[], &[], None).state,
         State::Approved
     );
 }
@@ -853,7 +865,7 @@ fn a_planned_leg_that_never_opened_ends_with_its_attempt() {
             (13, 1, 1, "proof"),
         ],
     );
-    let review = review::review("aaa", &one, &ended, &[], &[], None);
+    let review = judged("aaa", &one, &ended, &[], &[], None);
     assert_eq!(review.state, State::Cancelled);
     assert_eq!(review.missing, [unopened("mac", Some((12, "leg mac")))]);
     assert_eq!(
@@ -870,11 +882,11 @@ fn a_planned_leg_that_never_opened_ends_with_its_attempt() {
     // Another workflow run's attempt ending leaves this one's legs to come.
     let other = attempts(&[(2, 1)], &[]);
     assert_eq!(
-        review::review("aaa", &one, &other, &[], &[], None).state,
+        judged("aaa", &one, &other, &[], &[], None).state,
         State::Running
     );
     // Without one job of the attempt that names it, the leg is still named.
-    let review = review::review("aaa", &one, &attempts(&[(1, 1)], &[]), &[], &[], None);
+    let review = judged("aaa", &one, &attempts(&[(1, 1)], &[]), &[], &[], None);
     assert_eq!(
         review.title(),
         "leg mac of aaa never reached the host: re-run its job"
@@ -886,11 +898,11 @@ fn a_planned_leg_that_never_opened_ends_with_its_attempt() {
 #[test]
 fn nothing_is_lost_while_another_attempt_of_the_head_runs() {
     let one = [leg_run("r1", RunState::Done, "linux", &["linux", "mac"])];
-    let review = review::review("aaa", &one, &attempts(&[(1, 1)], &[(2, 1)]), &[], &[], None);
+    let review = judged("aaa", &one, &attempts(&[(1, 1)], &[(2, 1)]), &[], &[], None);
     assert_eq!(review.state, State::Running);
     assert!(review.missing.is_empty(), "{review:#?}");
     // With no run of the head at all, the head still waits for CI.
-    let review = review::review("aaa", &[], &attempts(&[(1, 1)], &[(2, 1)]), &[], &[], None);
+    let review = judged("aaa", &[], &attempts(&[(1, 1)], &[(2, 1)]), &[], &[], None);
     assert_eq!(review.state, State::Ci);
 }
 
@@ -900,14 +912,14 @@ fn nothing_is_lost_while_another_attempt_of_the_head_runs() {
 /// attempt. While it is the newest, the head waits for CI.
 #[test]
 fn an_attempt_a_newer_one_of_its_workflow_run_replaced_has_ended() {
-    let review = review::review("aaa", &[], &attempts(&[], &[(1, 1)]), &[], &[], None);
+    let review = judged("aaa", &[], &attempts(&[], &[(1, 1)]), &[], &[], None);
     assert_eq!(review.state, State::Ci, "{review:#?}");
 
     let both = [
         leg_run_of("r1", "linux", &["linux", "mac"], 1, 2),
         leg_run_of("r2", "mac", &["linux", "mac"], 1, 2),
     ];
-    let review = review::review(
+    let review = judged(
         "aaa",
         &both,
         &attempts(&[(1, 2)], &[(1, 1)]),
@@ -931,7 +943,7 @@ fn several_missing_legs_are_each_named() {
         attempts(&[(1, 1)], &[]),
         &[(12, 1, 1, "leg mac"), (13, 1, 1, "leg win")],
     );
-    let review = review::review("aaa", &one, &actions, &[], &[], None);
+    let review = judged("aaa", &one, &actions, &[], &[], None);
     assert_eq!(
         review.missing,
         [
@@ -956,7 +968,7 @@ fn a_cancelled_leg_and_a_leg_that_never_opened_are_both_missing() {
         attempts(&[(1, 1)], &[]),
         &[(11, 1, 1, "leg linux"), (12, 1, 1, "leg mac")],
     );
-    let review = review::review("aaa", &runs, &actions, &[], &[], None);
+    let review = judged("aaa", &runs, &actions, &[], &[], None);
     assert_eq!(review.state, State::Cancelled);
     assert_eq!(
         review.missing,
@@ -988,10 +1000,10 @@ fn a_cancelled_leg_and_a_leg_that_never_opened_are_both_missing() {
 #[test]
 fn a_proof_workflow_that_ended_without_a_run_cancels_the_review() {
     assert_eq!(
-        review::review("aaa", &[], &Actions::default(), &[], &[], None).state,
+        judged("aaa", &[], &Actions::default(), &[], &[], None).state,
         State::Ci
     );
-    let review = review::review(
+    let review = judged(
         "aaa",
         &[],
         &attempts(&[(8, 1), (8, 2)], &[]),
@@ -1013,7 +1025,7 @@ fn a_proof_workflow_that_ended_without_a_run_cancels_the_review() {
     );
     // A run of the head that reached the host, in any attempt, is judged instead.
     let runs = [run("r1", "aaa", RunState::Done, &[])];
-    let review = review::review("aaa", &runs, &attempts(&[(8, 1)], &[]), &[], &[], None);
+    let review = judged("aaa", &runs, &attempts(&[(8, 1)], &[]), &[], &[], None);
     assert_eq!(review.state, State::Approved);
     assert!(review.missing.is_empty(), "{review:#?}");
 }
@@ -1046,7 +1058,7 @@ fn gate_run(id: &str, planned: &[&str], attempt: u32, passed: bool) -> (Run, Opt
 /// pictures: it proves the head.
 #[test]
 fn a_gate_with_nothing_to_run_proves_the_head() {
-    let review = review::review(
+    let review = judged(
         "aaa",
         &[gate_run("g1", &[], 1, true)],
         &attempts(&[(1, 1)], &[]),
@@ -1067,7 +1079,7 @@ fn a_gate_failing_for_a_missing_leg_leaves_the_leg_named() {
         gate_run("g1", &["linux", "mac"], 1, false),
         leg_run("r1", RunState::Done, "linux", &["linux", "mac"]),
     ];
-    let review = review::review("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None);
+    let review = judged("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None);
     assert_eq!(review.state, State::Cancelled, "{review:#?}");
     assert_eq!(
         review.title(),
@@ -1077,7 +1089,7 @@ fn a_gate_failing_for_a_missing_leg_leaves_the_leg_named() {
         gate_run("g1", &["linux"], 1, false),
         leg_run("r1", RunState::Done, "linux", &["linux"]),
     ];
-    let review = review::review("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None);
+    let review = judged("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None);
     assert_eq!(review.state, State::Failed);
 }
 
@@ -1090,7 +1102,7 @@ fn a_rerun_whose_gate_plans_nothing_proves_the_head() {
         gate_run("g1", &["linux", "mac"], 1, false),
         leg_run("r1", RunState::Done, "linux", &["linux", "mac"]),
     ];
-    let review = review::review(
+    let review = judged(
         "aaa",
         &runs,
         &attempts(&[(1, 1), (1, 2)], &[]),
@@ -1115,7 +1127,7 @@ fn the_leg_proof_is_matched_to_its_leg_job_not_the_gate() {
             (12, 1, 1, "proof"),
         ],
     );
-    let review = review::review("aaa", &runs, &actions, &[], &[], None);
+    let review = judged("aaa", &runs, &actions, &[], &[], None);
     assert_eq!(review.missing, [unopened("proof", Some((11, "leg proof")))]);
     assert_eq!(
         review.title(),
@@ -1133,7 +1145,7 @@ fn a_newer_attempt_plans_the_legs_of_its_workflow_run() {
         leg_run_of("r1", "linux", &["linux", "mac"], 1, 1),
     ];
     assert_eq!(
-        review::review("aaa", &runs, &first_ended, &[], &[], None).state,
+        judged("aaa", &runs, &first_ended, &[], &[], None).state,
         State::Approved
     );
     // Attempt 2 planned both again: its linux run opened, its mac run is still to come.
@@ -1142,7 +1154,7 @@ fn a_newer_attempt_plans_the_legs_of_its_workflow_run() {
         leg_run_of("r1", "linux", &["linux", "mac"], 1, 1),
     ];
     assert_eq!(
-        review::review("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None).state,
+        judged("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None).state,
         State::Running
     );
 }
@@ -1156,11 +1168,11 @@ fn a_leg_waits_while_any_workflow_run_that_planned_it_runs() {
         leg_run_of("r1", "linux", &["linux", "mac"], 1, 1),
     ];
     assert_eq!(
-        review::review("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None).state,
+        judged("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None).state,
         State::Running
     );
     assert_eq!(
-        review::review(
+        judged(
             "aaa",
             &runs,
             &attempts(&[(1, 1), (2, 1)], &[]),
@@ -1184,7 +1196,7 @@ fn a_leg_the_run_names_replaces_its_older_run_without_a_job_name() {
         leg_run("r1", RunState::Done, "linux", &["linux"]),
     ];
     assert_eq!(
-        review::review("aaa", &runs, &Actions::default(), &[], &[], None).state,
+        judged("aaa", &runs, &Actions::default(), &[], &[], None).state,
         State::Failed
     );
     let (newer, proof) = leg_run("r3", RunState::Done, "linux", &["linux"]);
@@ -1196,7 +1208,7 @@ fn a_leg_the_run_names_replaces_its_older_run_without_a_job_name() {
         .push(entry("tests", Ran::Failed));
     let runs = [(newer, proof), (older, failed)];
     assert_eq!(
-        review::review("aaa", &runs, &Actions::default(), &[], &[], None).state,
+        judged("aaa", &runs, &Actions::default(), &[], &[], None).state,
         State::Approved
     );
 }
@@ -1206,7 +1218,7 @@ fn the_review_names_the_preview_its_proof_deployed() {
     let (r, proof) = run("r1", "aaa", RunState::Done, &[]);
     let mut proof = proof.unwrap();
     proof.preview = Some("https://feat-site.example.dev/".into());
-    let review = review::review(
+    let review = judged(
         "aaa",
         &[(r, Some(proof))],
         &Actions::default(),
@@ -1218,7 +1230,7 @@ fn the_review_names_the_preview_its_proof_deployed() {
         review.preview.as_deref(),
         Some("https://feat-site.example.dev/")
     );
-    let none = review::review(
+    let none = judged(
         "aaa",
         &[run("r1", "aaa", RunState::Done, &[])],
         &Actions::default(),
@@ -1241,7 +1253,7 @@ fn a_preview_that_is_no_plain_web_address_is_left_out() {
         let (r, proof) = run("r1", "aaa", RunState::Done, &[]);
         let mut proof = proof.unwrap();
         proof.preview = Some(bad.into());
-        let review = review::review(
+        let review = judged(
             "aaa",
             &[(r, Some(proof))],
             &Actions::default(),
@@ -1268,7 +1280,7 @@ fn a_picture_that_changed_since_it_looked_right_waits_and_says_so() {
         RunState::Done,
         &[still("card.png", Change::Changed)],
     );
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now, before],
         &Actions::default(),
@@ -1310,7 +1322,7 @@ fn a_picture_that_looks_right_now_has_not_changed_since() {
     );
     let old = verdict("card.png", "still:old:old", "aaa");
     let given = verdict("card.png", &now.0.checks[0].keys["card.png"], "bbb");
-    let review = review::review("bbb", &[now], &Actions::default(), &[old, given], &[], None);
+    let review = judged("bbb", &[now], &Actions::default(), &[old, given], &[], None);
     assert_eq!(review.state, State::Approved);
     assert_eq!(
         review.pictures[0].changed_since, None,
@@ -1338,7 +1350,7 @@ fn an_open_note_on_older_content_says_the_picture_changed_since() {
         head: "bbb".into(),
         ..note("card.png", "made on r1", NoteState::Open)
     };
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now, before],
         &Actions::default(),
@@ -1377,7 +1389,7 @@ fn a_note_whose_run_is_not_known_says_nothing_about_change() {
         RunState::Done,
         &[still("card.png", Change::Changed)],
     );
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now],
         &Actions::default(),
@@ -1442,7 +1454,7 @@ fn a_picture_its_run_found_the_same_as_the_one_that_looked_right_keeps_its_verdi
         &then,
         true,
     );
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now, before],
         &Actions::default(),
@@ -1476,7 +1488,7 @@ fn a_picture_its_run_found_changed_since_it_looked_right_waits() {
         &then,
         false,
     );
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now, before],
         &Actions::default(),
@@ -1514,7 +1526,7 @@ fn an_open_note_on_a_picture_its_run_found_the_same_is_no_change_since() {
         &then,
         true,
     );
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now, before],
         &Actions::default(),
@@ -1608,7 +1620,7 @@ fn an_open_note_on_a_picture_the_head_does_not_show_lapses() {
     let notes = [note("card.png", "the old name", NoteState::Open)];
     let key = runs[0].0.checks[0].keys["card/light.png"].clone();
     let verdicts = [verdict("card/light.png", &key, "aaa1234")];
-    let review = review::review(
+    let review = judged(
         "aaa1234",
         &runs,
         &Actions::default(),
@@ -1636,7 +1648,7 @@ fn a_verdict_holds_on_the_same_inputs_and_marks_a_picture_that_differs_unstable(
     let before = run_on("r0", "aaa", "inputs", &[still("card.png", Change::Changed)]);
     let given = verdict("card.png", &before.0.checks[0].keys["card.png"], "aaa");
     let now = run_on("r1", "bbb", "inputs", &[still("card.png", Change::Changed)]);
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now, before],
         &Actions::default(),
@@ -1655,7 +1667,7 @@ fn a_verdict_holds_on_the_same_inputs_and_marks_a_picture_that_differs_unstable(
 fn a_verdict_on_the_same_picture_is_not_unstable() {
     let before = run_on("r0", "aaa", "inputs", &[still("card.png", Change::Changed)]);
     let given = verdict("card.png", &before.0.checks[0].keys["card.png"], "aaa");
-    let review = review::review("aaa", &[before], &Actions::default(), &[given], &[], None);
+    let review = judged("aaa", &[before], &Actions::default(), &[given], &[], None);
     assert_eq!(review.state, State::Approved);
     assert!(!review.pictures[0].unstable, "{:?}", review.pictures[0]);
 }
@@ -1666,7 +1678,7 @@ fn other_inputs_or_an_unknown_run_keep_a_picture_that_differs_waiting() {
     let before = run_on("r0", "aaa", "inputs", &[still("card.png", Change::Changed)]);
     let given = verdict("card.png", &before.0.checks[0].keys["card.png"], "aaa");
     let styled = run_on("r1", "bbb", "styled", &[still("card.png", Change::Changed)]);
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[styled, before.clone()],
         &Actions::default(),
@@ -1679,7 +1691,7 @@ fn other_inputs_or_an_unknown_run_keep_a_picture_that_differs_waiting() {
 
     // Without the run the verdict was given on, its inputs are not known.
     let now = run_on("r1", "bbb", "inputs", &[still("card.png", Change::Changed)]);
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now],
         &Actions::default(),
@@ -1703,7 +1715,7 @@ fn other_inputs_or_an_unknown_run_keep_a_picture_that_differs_waiting() {
         &[still("card.png", Change::Changed)],
     );
     let given = verdict("card.png", &unkeyed.0.checks[0].keys["card.png"], "aaa");
-    let review = review::review(
+    let review = judged(
         "bbb",
         &[now, unkeyed],
         &Actions::default(),
@@ -1743,7 +1755,7 @@ fn a_film_only_a_little_late_waits_for_nobody_and_a_much_later_one_waits() {
         },
     ];
     let runs = [run("r1", "aaa", RunState::Done, &items)];
-    let review = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    let review = judged("aaa", &runs, &Actions::default(), &[], &[], None);
     let waiting: Vec<&str> = review.waiting().map(|p| p.name.as_str()).collect();
     assert_eq!(
         waiting,
@@ -1757,11 +1769,11 @@ fn a_film_only_a_little_late_waits_for_nobody_and_a_much_later_one_waits() {
 #[test]
 fn a_run_that_never_said_done_after_its_attempt_ended_is_stuck() {
     let runs = [run("r1", "aaa", RunState::Running, &[])];
-    let going = review::review("aaa", &runs, &attempts(&[], &[(7, 1)]), &[], &[], None);
+    let going = judged("aaa", &runs, &attempts(&[], &[(7, 1)]), &[], &[], None);
     assert_eq!(going.state, State::Running);
     assert_eq!(going.stuck, None, "an attempt still goes");
 
-    let ended = review::review("aaa", &runs, &attempts(&[(7, 1)], &[]), &[], &[], None);
+    let ended = judged("aaa", &runs, &attempts(&[(7, 1)], &[]), &[], &[], None);
     assert_eq!(ended.state, State::Running);
     let stuck = ended.stuck.expect("stuck");
     assert_eq!(stuck.cause, StuckCause::Proving);
@@ -1790,16 +1802,16 @@ fn cancelled_while_every_job_passed_is_stuck() {
         actions.jobs[0].conclusion = Some(conclusion.to_owned());
         actions
     };
-    let passed = review::review("aaa", &runs, &jobs("success"), &[], &[], None);
+    let passed = judged("aaa", &runs, &jobs("success"), &[], &[], None);
     assert_eq!(passed.state, State::Cancelled);
     assert_eq!(passed.stuck.map(|s| s.cause), Some(StuckCause::Cancelled));
-    let cancelled = review::review("aaa", &runs, &jobs("cancelled"), &[], &[], None);
+    let cancelled = judged("aaa", &runs, &jobs("cancelled"), &[], &[], None);
     assert_eq!(cancelled.state, State::Cancelled);
     assert_eq!(
         cancelled.stuck, None,
         "a cancelled job is cancelled, not stuck"
     );
-    let settled = review::review("aaa", &[], &Actions::default(), &[], &[], None);
+    let settled = judged("aaa", &[], &Actions::default(), &[], &[], None);
     assert_eq!(settled.stuck, None);
 }
 
@@ -1812,7 +1824,7 @@ fn asked(review: &review::Review) -> Vec<AskKind> {
 #[test]
 fn a_head_asks_a_person_only_for_what_a_person_can_do() {
     let of = |runs: &[(Run, Option<Proof>)], notes: &[Note]| {
-        review::review("aaa", runs, &Actions::default(), &[], notes, None)
+        judged("aaa", runs, &Actions::default(), &[], notes, None)
     };
     let done = |items: &[Item]| [run("r1", "aaa", RunState::Done, items)];
     let changed = [still("home", Change::Changed)];
@@ -1836,7 +1848,7 @@ fn a_weaker_proof_asks_an_admin_unless_a_check_failed_too() {
         if failing {
             proof.checks.push(entry("lint", Ran::Failed));
         }
-        review::review(
+        judged(
             "aaa",
             &[(r, Some(proof))],
             &Actions::default(),
@@ -1855,7 +1867,7 @@ fn a_weaker_proof_asks_an_admin_unless_a_check_failed_too() {
 #[test]
 fn an_approved_head_asks_for_a_merge_only_once_github_says_it_merges() {
     let runs = [run("r1", "aaa", RunState::Done, &[])];
-    let approved = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    let approved = judged("aaa", &runs, &Actions::default(), &[], &[], None);
     assert_eq!(approved.asks(Merges::Unknown, 0.0), []);
     let conflicts = approved.asks(Merges::Conflicts("main"), 0.0);
     assert_eq!(conflicts.len(), 1);
@@ -1866,7 +1878,7 @@ fn an_approved_head_asks_for_a_merge_only_once_github_says_it_merges() {
         conflict: Some("main".into()),
         ..Actions::default()
     };
-    let unproven = review::review("aaa", &[], &actions, &[], &[], None);
+    let unproven = judged("aaa", &[], &actions, &[], &[], None);
     assert_eq!(asked(&unproven), [AskKind::Conflict]);
 }
 
@@ -1897,7 +1909,7 @@ fn a_merge_under_way_asks_nobody_and_one_github_refused_asks_again_with_why() {
 #[test]
 fn a_stuck_review_asks_a_person_only_after_the_sweep_looked_again() {
     let runs = [run("r1", "aaa", RunState::Running, &[])];
-    let stuck = review::review("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None);
+    let stuck = judged("aaa", &runs, &attempts(&[(1, 1)], &[]), &[], &[], None);
     let since = stuck.stuck.as_ref().expect("a stuck review").since;
     let late = since + review::STUCK_GRACE + review::SWEEP;
     assert_eq!(stuck.asks(Merges::Unknown, late - 1.0), []);
