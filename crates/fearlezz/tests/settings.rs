@@ -615,6 +615,21 @@ fn json_arrays_wrap_where_the_projects_formatter_wraps_them() {
         written.contains(&format!("\t\t\"b\": {longer}\n")),
         "{written}"
     );
+    // What Biome's own file says of JSON wins over what fearlezz.toml says of every language,
+    // and a tab counts as wide as Biome counts it.
+    let general =
+        format!("use = [\"biome\"]\n{config}[settings.biome.formatter]\nlineWidth = 60\n");
+    for (json, one_line) in [
+        ("\"lineWidth\": 100", true),
+        ("\"lineWidth\": 81", true),
+        ("\"lineWidth\": 81, \"indentWidth\": 4", false),
+    ] {
+        let biome = format!("{{ \"json\": {{ \"formatter\": {{ {json} }} }} }}\n");
+        let repo = Repo::new(&general, &[("biome.json", &biome)]);
+        assert!(repo.fz(&["setup", "sync"]).ok);
+        let written = std::fs::read_to_string(repo.path("tsconfig.json")).unwrap();
+        assert_eq!(written.contains(&longer), one_line, "{json}: {written}");
+    }
 }
 
 #[test]
@@ -1240,6 +1255,10 @@ fn a_new_json_file_is_indented_as_the_projects_formatter_indents() {
     let four =
         format!("{both}[settings.biome.formatter]\nindentStyle = \"space\"\nindentWidth = 4\n");
     let off = format!("{both}[settings.biome.formatter]\nenabled = false\n");
+    let framework = "use = [\"oxlint\", \"prettier\", \"react\", \"typescript\"]\n";
+    let lints_only = "use = [\"biome\", \"prettier\", \"typescript\"]\n\n\
+                      [check.biome-format]\noff = true\n";
+    let json_wins = "{ \"json\": { \"formatter\": { \"indentWidth\": 3 } } }";
     let own = "{ \"formatter\": { \"indentStyle\": \"space\", \"indentWidth\": 3 } }";
     for (config, files, file, expected) in [
         (both, &[][..], "biome.json", "\t"),
@@ -1256,6 +1275,21 @@ fn a_new_json_file_is_indented_as_the_projects_formatter_indents() {
         (typescript, &[("biome.json", own)], "tsconfig.json", "   "),
         // Biome only lints here, so it has no say.
         (off.as_str(), &[], "tsconfig.json", "  "),
+        (lints_only, &[], "tsconfig.json", "  "),
+        (
+            lints_only,
+            &[("biome.json", "{}\n"), (".prettierrc", "{}\n")],
+            "tsconfig.json",
+            "  ",
+        ),
+        // A framework piece has rules for Biome, which nothing here runs.
+        (framework, &[(".prettierrc", "{}\n")], "tsconfig.json", "  "),
+        (
+            four.as_str(),
+            &[("biome.json", json_wins)],
+            "tsconfig.json",
+            "   ",
+        ),
         (
             typescript,
             &[(".prettierrc", "{ \"useTabs\": true }")],
@@ -1280,9 +1314,10 @@ fn a_new_json_file_is_indented_as_the_projects_formatter_indents() {
 
 #[test]
 fn setup_sync_names_the_tools_its_checks_miss() {
-    let config = "[check.lint]\nrun = [\"true\", \"absent-tool lint .\"]\nstage = \"working\"\n\n\
+    let config = "[check.lint]\nrun = [\"absent-tool lint .\", \"true\"]\nstage = \"working\"\n\n\
                   [check.format]\nrun = \"absent-tool format .\"\nstage = \"working\"\n\n\
                   [check.own]\nrun = \"own-tool\"\nstage = \"working\"\n\n\
+                  [check.installs]\nrun = [\"true\", \"absent-later\"]\nstage = \"working\"\n\n\
                   [check.glue]\nrun = \"MODE=x absent-too; $TOOL\"\nstage = \"working\"\n\n\
                   [check.tsc]\neach = \"package.json\"\nrun = \"folder-tool\"\nstage = \"working\"\n\n\
                   [settings.tsconfig]\ninclude = [\"src\"]\n";
@@ -1307,4 +1342,27 @@ fn setup_sync_names_the_tools_its_checks_miss() {
         out.last_line(),
         "next: install what is missing, then commit the written files with the change"
     );
+}
+
+#[test]
+fn setup_sync_does_not_wait_for_what_the_shell_leaves_running() {
+    let repo = Repo::new(
+        "[env]\nshell = \"./shell\"\n\n[check.a]\nrun = \"absent-tool\"\nstage = \"working\"\n\n\
+         [settings.tsconfig]\ninclude = [\"src\"]\n",
+        &[],
+    );
+    executable(
+        &repo.path("shell"),
+        "#!/bin/sh\necho a line of its own\nsleep 30 &\nexec \"$@\"\n",
+    );
+    let started = std::time::Instant::now();
+    let out = repo.fz(&["setup", "sync"]);
+    assert!(out.ok, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("missing absent-tool: a "),
+        "{}",
+        out.stdout
+    );
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
 }

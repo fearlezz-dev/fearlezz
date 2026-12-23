@@ -731,63 +731,105 @@ pub(crate) fn install(tool: &str) -> String {
 }
 
 /// The tools the checks this machine runs start with and it does not have, each with the
-/// checks that need it, so a first setup says them before a run fails on each. Only a step
-/// that starts with a plain program name is asked about, in the folder and `[env]` shell its
-/// check runs in. When the shell itself does not answer nothing is known, and the run says why.
-pub(crate) fn absent_tools(config: &Config, root: &Path) -> BTreeMap<String, BTreeSet<String>> {
-    let mut asked: BTreeMap<Option<&str>, BTreeMap<&str, BTreeSet<String>>> = BTreeMap::new();
+/// checks that need it, so a first setup says them before a run fails on each. Only a check's
+/// first step is asked about, since that one may install what the next ones run, and only when
+/// it starts with a plain program name. One script asks for every check, in the folder and the
+/// `[env]` shell each runs in. When the shell does not answer nothing is known, and the run
+/// says why.
+pub(crate) fn absent_tools(
+    config: &Config,
+    git: &crate::git::Git,
+) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let mut asked: BTreeMap<&str, BTreeMap<&str, BTreeSet<String>>> = BTreeMap::new();
     for check in &config.checks {
         if crate::legs::left_to_ci(config, check).is_some() {
             continue;
         }
-        for step in &check.command.steps {
-            let Some(tool) = step.split_whitespace().next().filter(|t| {
+        let first = check.command.steps.first();
+        let Some(tool) = first
+            .and_then(|step| step.split_whitespace().next())
+            .filter(|t| {
                 t.chars()
                     .all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))
-            }) else {
-                continue;
-            };
-            asked
-                .entry(check.command.dir.as_deref())
-                .or_default()
-                .entry(tool)
-                .or_default()
-                .insert(check.id.clone());
-        }
-    }
-    let project = Project::new(root, config.env.shell.as_deref());
-    let mut absent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (dir, tools) in asked {
-        let names: Vec<&str> = tools.keys().copied().collect();
-        let script = format!(
-            "for tool in {}; do command -v \"$tool\" > /dev/null || echo \"missing $tool\"; done",
-            names.join(" ")
-        );
-        let Ok(said) =
-            crate::process::read(&mut project.script_in(dir, &script), Some(TOOLS_BUDGET))
+            })
         else {
             continue;
         };
-        for line in String::from_utf8_lossy(&said).lines() {
-            // A shell may print lines of its own.
-            let Some((tool, checks)) = line
-                .strip_prefix("missing ")
-                .and_then(|tool| tools.get_key_value(tool))
-            else {
-                continue;
-            };
+        asked
+            .entry(check.command.dir.as_deref().unwrap_or("."))
+            .or_default()
+            .entry(tool)
+            .or_default()
+            .insert(check.id.clone());
+    }
+    let mut script = Vec::new();
+    let mut dirs = Vec::new();
+    for (dir, tools) in &asked {
+        dirs.push((*dir).to_owned());
+        let at = dirs.len();
+        let bins: Vec<String> = crate::process::TOOL_DIRS
+            .iter()
+            .map(|bin| format!("$PWD/{bin}"))
+            .collect();
+        let names: Vec<&str> = tools.keys().copied().collect();
+        script.push(format!(
+            "(cd \"${{{at}}}\" && PATH=\"{}:$PATH\" && for tool in {}; do command -v \"$tool\" \
+             > /dev/null || echo \"missing {at} $tool\"; done)\n",
+            bins.join(":"),
+            names.join(" ")
+        ));
+    }
+    let mut absent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    if dirs.is_empty() {
+        return Ok(absent);
+    }
+    // Into a file, since a shell may leave a program running that would hold a pipe open.
+    let log = git
+        .common
+        .join("fearlezz")
+        .join("tmp")
+        .join(format!("tools-{}.log", std::process::id()));
+    if let Some(folder) = log.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let command = crate::config::Command {
+        steps: vec![script.concat()],
+        timeout: Some(crate::legs::Budget::parse("5m")?),
+        ..crate::config::Command::default()
+    };
+    let call = Call {
+        args: &dirs,
+        ..Call::default()
+    };
+    let ran = Project::new(&git.root, config.env.shell.as_deref()).run(
+        &command,
+        &call,
+        &crate::process::Secrets::default(),
+        Output::Log(&log),
+    );
+    crate::files::remove_if_exists(&log)?;
+    for line in String::from_utf8_lossy(&ran?.printed).lines() {
+        // The shell prints lines of its own beside these.
+        let Some((at, tool)) = line
+            .strip_prefix("missing ")
+            .and_then(|rest| rest.split_once(' '))
+        else {
+            continue;
+        };
+        let checks = at
+            .parse::<usize>()
+            .ok()
+            .and_then(|at| dirs.get(at.checked_sub(1)?))
+            .and_then(|dir| asked.get(dir.as_str())?.get(tool));
+        if let Some(checks) = checks {
             absent
-                .entry((*tool).to_owned())
+                .entry(tool.to_owned())
                 .or_default()
                 .extend(checks.iter().cloned());
         }
     }
-    absent
+    Ok(absent)
 }
-
-/// How long the project's shell may take to say which tools it has: a first devenv shell
-/// builds itself.
-const TOOLS_BUDGET: std::time::Duration = std::time::Duration::from_mins(5);
 
 /// Why a run whose command ran failed, from what it showed, the first that applies: a
 /// blocking finding, its generated files, no tests, what its readers could not read

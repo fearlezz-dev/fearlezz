@@ -236,6 +236,8 @@ pub(crate) struct Settings {
     pub flutter_look: Vec<String>,
     /// A check runs Biome, through a piece or a command of the project's own.
     pub biome_runs: bool,
+    /// A check has Biome judge the format.
+    pub biome_formats: bool,
     /// What the config proves already, against which the check names what the project could
     /// prove but does not yet.
     pub grow: crate::grow::Have,
@@ -314,6 +316,7 @@ impl Settings {
             cargo: Vec::new(),
             flutter_look: Vec::new(),
             biome_runs: false,
+            biome_formats: false,
             grow: crate::grow::Have::default(),
             host: String::new(),
         })
@@ -550,7 +553,10 @@ impl Settings {
                     "toml" => format!("# {MANAGED}\n{}", toml::to_string(&table)?),
                     "json" => {
                         let mut body = String::new();
-                        let layout = self.layout(root)?;
+                        let mut layout = self.layout(root)?;
+                        if let Some(own) = read(root, &path)?.as_deref().and_then(json_indent) {
+                            own.clone_into(&mut layout.indent);
+                        }
                         pretty_json(&serde_json::to_value(&table)?, &layout, 0, 0, &mut body);
                         body + "\n"
                     }
@@ -563,51 +569,59 @@ impl Settings {
         })
     }
 
-    /// How the project's formatter lays out JSON: the first of Biome's settings (these ones,
-    /// which its file may not hold yet, then its file) and Prettier's that says, else two
-    /// spaces and 80 columns, as Prettier does without settings.
+    /// How the project's formatter lays out JSON: Biome when a check formats with it, or when
+    /// no check runs it and its file is here all the same; else Prettier; else as Prettier does
+    /// without settings.
     fn layout(&self, root: &Path) -> Result<Layout> {
-        let mut said = Vec::new();
-        let ours = self.table(Tool::Biome);
-        if !ours.is_empty() {
-            said.push((true, serde_json::to_value(&ours)?));
+        // A broken or YAML file is the formatter's to report; the defaults stand.
+        let doc = |path: &str| -> Result<Option<serde_json::Value>> {
+            Ok(read(root, path)?.and_then(|text| serde_json::from_str(&strip_jsonc(&text)).ok()))
+        };
+        // Biome's file as `sync` leaves it, which may not be written yet.
+        let own = doc(&Tool::Biome.resolve(root)?)?;
+        let biome_formats = self.biome_formats || (!self.biome_runs && own.is_some());
+        let mut biome = own.unwrap_or_default();
+        if self.tools.contains_key(&Tool::Biome) {
+            merge_json(&mut biome, serde_json::to_value(self.table(Tool::Biome))?);
         }
-        let biome = Tool::Biome.resolve(root)?;
-        for (is_biome, path) in [
-            (true, biome.as_str()),
-            (false, ".prettierrc"),
-            (false, ".prettierrc.json"),
-        ] {
-            // A broken or YAML file is the formatter's to report; the defaults stand.
-            if let Some(doc) =
-                read(root, path)?.and_then(|text| serde_json::from_str(&strip_jsonc(&text)).ok())
-            {
-                said.push((is_biome, doc));
-            }
+        let prettier = match doc(".prettierrc")? {
+            Some(doc) => Some(doc),
+            None => doc(".prettierrc.json")?,
         }
+        .unwrap_or_default();
+        // What it says of JSON alone wins over what it says of every language.
+        let said = |key: &str| {
+            [
+                format!("/json/formatter/{key}"),
+                format!("/formatter/{key}"),
+            ]
+            .iter()
+            .find_map(|at| biome.pointer(at))
+        };
+        let number = |value: Option<&serde_json::Value>| {
+            value
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+        };
+        let biome_formats =
+            biome_formats && said("enabled").and_then(serde_json::Value::as_bool) != Some(false);
+        let (tabs, step) = if biome_formats {
+            let spaces = said("indentStyle").and_then(serde_json::Value::as_str) == Some("space");
+            (!spaces, number(said("indentWidth")))
+        } else {
+            let tabs = prettier.get("useTabs").and_then(serde_json::Value::as_bool) == Some(true);
+            (tabs, number(prettier.get("tabWidth")))
+        };
+        let step = step.unwrap_or(2);
         Ok(Layout {
-            indent: said
-                .iter()
-                .find_map(|(is_biome, doc)| {
-                    if *is_biome {
-                        biome_indent(&said)
-                    } else {
-                        Some(prettier_indent(doc))
-                    }
-                })
-                .unwrap_or_else(|| "  ".to_owned()),
-            width: said
-                .iter()
-                .find_map(|(_, doc)| {
-                    [
-                        &doc["json"]["formatter"]["lineWidth"],
-                        &doc["formatter"]["lineWidth"],
-                        &doc["printWidth"],
-                    ]
-                    .into_iter()
-                    .find_map(serde_json::Value::as_u64)
-                })
-                .and_then(|w| usize::try_from(w).ok())
+            indent: if tabs {
+                "\t".to_owned()
+            } else {
+                " ".repeat(step)
+            },
+            tab: step,
+            width: number(said("lineWidth"))
+                .or_else(|| number(prettier.get("printWidth")))
                 .unwrap_or(80),
         })
     }
@@ -1153,7 +1167,7 @@ fn json_file(
     }
     merge_json(&mut doc, serde_json::to_value(table)?);
     if let Some(own) = text.as_deref().and_then(json_indent) {
-        layout.indent = own.to_owned();
+        own.clone_into(&mut layout.indent);
     }
     let mut out = String::new();
     pretty_json(&doc, &layout, 0, 0, &mut out);
@@ -1165,46 +1179,10 @@ fn json_file(
 #[derive(Clone)]
 struct Layout {
     indent: String,
-    /// The longest line, in columns, a tab counting as two.
+    /// How many columns a tab counts as.
+    tab: usize,
+    /// The longest line, in columns.
     width: usize,
-}
-
-/// What Biome indents JSON with, from every one of its settings in `said`: a tab unless they
-/// say otherwise, and nothing when its formatter is off, since another one then formats.
-fn biome_indent(said: &[(bool, serde_json::Value)]) -> Option<String> {
-    let find = |key: &str| {
-        said.iter()
-            .filter(|(biome, _)| *biome)
-            .find_map(|(_, doc)| {
-                [&doc["json"]["formatter"][key], &doc["formatter"][key]]
-                    .into_iter()
-                    .find(|v| !v.is_null())
-            })
-    };
-    if find("enabled").and_then(serde_json::Value::as_bool) == Some(false) {
-        return None;
-    }
-    Some(
-        match find("indentStyle").and_then(serde_json::Value::as_str) {
-            Some("space") => spaces(find("indentWidth")),
-            _ => "\t".to_owned(),
-        },
-    )
-}
-
-/// What a Prettier config indents with.
-fn prettier_indent(doc: &serde_json::Value) -> String {
-    if doc["useTabs"].as_bool() == Some(true) {
-        "\t".to_owned()
-    } else {
-        spaces(Some(&doc["tabWidth"]))
-    }
-}
-
-/// `width` spaces, two without a width, as both formatters have it.
-fn spaces(width: Option<&serde_json::Value>) -> String {
-    let width = width.and_then(serde_json::Value::as_u64).unwrap_or(2);
-    " ".repeat(usize::try_from(width).unwrap_or(2))
 }
 
 /// JSON laid out the way Biome and Prettier do: objects one key per line, and an array of
@@ -1236,7 +1214,7 @@ fn pretty_json(
         }
         J::Array(items) if !items.is_empty() => {
             let line = out.rsplit('\n').next().unwrap_or_default();
-            let used = line.replace('\t', "  ").chars().count();
+            let used = line.replace('\t', &" ".repeat(layout.tab)).chars().count();
             let flat = format!(
                 "[{}]",
                 items

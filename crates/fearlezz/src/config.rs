@@ -896,11 +896,19 @@ impl Config {
         }
         settings.cargo = found("Cargo.toml");
         settings.flutter_look = flutter_look;
-        settings.biome_runs = checks.iter().any(|c| {
-            c.command.steps.iter().any(|step| {
+        let biome: Vec<&str> = checks
+            .iter()
+            .flat_map(|c| &c.command.steps)
+            .map(String::as_str)
+            .filter(|step| {
                 step.split_whitespace()
                     .any(|word| word == "biome" || word.ends_with("/biome"))
             })
+            .collect();
+        settings.biome_runs = !biome.is_empty();
+        settings.biome_formats = biome.iter().any(|step| {
+            step.split_whitespace()
+                .any(|word| ["format", "check", "ci"].contains(&word))
         });
         settings.grow = crate::grow::Have::of(&checks);
         raw.host

@@ -1349,7 +1349,7 @@ fn setup_sync() -> Result<()> {
     }
     // Only when it wrote something, as a first setup does: asking starts the project's shell.
     let absent = if wrote {
-        run::absent_tools(&ctx.config, &ctx.git.root)
+        run::absent_tools(&ctx.config, &ctx.git)?
     } else {
         BTreeMap::new()
     };
