@@ -1085,3 +1085,27 @@ fn the_envtest_piece_gives_go_test_the_binaries_of_the_kubernetes_version_in_go_
     assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(out.stdout.contains("setup-envtest"), "{}", out.stdout);
 }
+
+#[test]
+fn an_unformatted_file_is_named_where_the_check_fails() {
+    // What Biome 2.6.10 prints, blank lines and all: by default a diff per file, with
+    // `--reporter=summary` the files.
+    let repo = Repo::new("use = [\"biome\"]\n", &[("a.ts", "x\n")]);
+    executable(
+        &repo.path("node_modules/.bin/biome"),
+        "#!/bin/sh\n[ \"$1\" = format ] || exit 0\ncase \"$*\" in\n\
+         *--reporter=summary*) printf 'reporter/format ---\\n\\n  i The following files need to be \
+         formatted:\\n  \\n  - src/a.ts\\n  - src/b.ts\\n  - src/c.ts\\n  \\n\\nChecked 4 files in \
+         3ms. No fixes applied.\\nFound 3 errors.\\nformat ---\\n\\n  x Some errors were emitted \
+         while running checks.\\n  \\n\\n' ;;\n\
+         *) printf 'src/a.ts format ---\\n\\n'; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do echo \
+         \"  $i | - x\"; done ;;\nesac\nexit 1\n",
+    );
+    repo.branch("feat/a");
+    repo.write("a.ts", "y\n");
+    let out = repo.fz(&["run", "biome-format"]);
+    assert!(!out.ok, "{}", out.stdout);
+    for file in ["src/a.ts", "src/b.ts", "src/c.ts"] {
+        assert!(out.stdout.contains(file), "{file}: {}", out.stdout);
+    }
+}

@@ -176,8 +176,8 @@ impl Shipped {
         }
     }
 
-    /// The files as they should be.
-    fn render(self, root: &Path, table: &Table) -> Result<Vec<(String, String)>> {
+    /// The files as they should be, JSON laid out as `layout` says.
+    fn render(self, root: &Path, table: &Table, layout: &Layout) -> Result<Vec<(String, String)>> {
         Ok(match self {
             Shipped::FlutterLook => {
                 if let Some(key) = table.keys().next() {
@@ -199,7 +199,7 @@ impl Shipped {
                     .filter_map(|agent| hooks_file(agent).map(|file| (agent, file)))
                     .map(|(agent, file)| {
                         let hooks: Table = serde_json::from_value(agent.settings())?;
-                        json_file(root, file, &hooks, false, &[])
+                        json_file(root, file, &hooks, false, &[], layout.clone())
                     })
                     .collect::<Result<_>>()?
             }
@@ -492,8 +492,9 @@ impl Settings {
             }
             out.extend(self.write(root, *tool)?);
         }
+        let layout = self.layout(root)?;
         for (file, table) in &self.shipped {
-            let files = file.render(root, table)?;
+            let files = file.render(root, table, &layout)?;
             for (path, content) in files {
                 out.extend(
                     self.placed(*file, &path)
@@ -537,7 +538,8 @@ impl Settings {
                     .copied()
                     .filter(|keys| given(&table, keys))
                     .collect();
-                vec![json_file(root, &path, &table, comments, &owned)?]
+                let layout = self.layout(root)?;
+                vec![json_file(root, &path, &table, comments, &owned, layout)?]
             }
             Write::Whole => {
                 let ext = Path::new(&path)
@@ -548,10 +550,7 @@ impl Settings {
                     "toml" => format!("# {MANAGED}\n{}", toml::to_string(&table)?),
                     "json" => {
                         let mut body = String::new();
-                        let layout = Layout {
-                            indent: "  ",
-                            width: line_width(root)?,
-                        };
+                        let layout = self.layout(root)?;
                         pretty_json(&serde_json::to_value(&table)?, &layout, 0, 0, &mut body);
                         body + "\n"
                     }
@@ -561,6 +560,55 @@ impl Settings {
             }
             Write::Eslint => vec![(path, eslint_file(&table)?)],
             Write::Editorconfig => vec![editorconfig(root, &path, &table)?],
+        })
+    }
+
+    /// How the project's formatter lays out JSON: the first of Biome's settings (these ones,
+    /// which its file may not hold yet, then its file) and Prettier's that says, else two
+    /// spaces and 80 columns, as Prettier does without settings.
+    fn layout(&self, root: &Path) -> Result<Layout> {
+        let mut said = Vec::new();
+        let ours = self.table(Tool::Biome);
+        if !ours.is_empty() {
+            said.push((true, serde_json::to_value(&ours)?));
+        }
+        let biome = Tool::Biome.resolve(root)?;
+        for (is_biome, path) in [
+            (true, biome.as_str()),
+            (false, ".prettierrc"),
+            (false, ".prettierrc.json"),
+        ] {
+            // A broken or YAML file is the formatter's to report; the defaults stand.
+            if let Some(doc) =
+                read(root, path)?.and_then(|text| serde_json::from_str(&strip_jsonc(&text)).ok())
+            {
+                said.push((is_biome, doc));
+            }
+        }
+        Ok(Layout {
+            indent: said
+                .iter()
+                .find_map(|(is_biome, doc)| {
+                    if *is_biome {
+                        biome_indent(&said)
+                    } else {
+                        Some(prettier_indent(doc))
+                    }
+                })
+                .unwrap_or_else(|| "  ".to_owned()),
+            width: said
+                .iter()
+                .find_map(|(_, doc)| {
+                    [
+                        &doc["json"]["formatter"]["lineWidth"],
+                        &doc["formatter"]["lineWidth"],
+                        &doc["printWidth"],
+                    ]
+                    .into_iter()
+                    .find_map(serde_json::Value::as_u64)
+                })
+                .and_then(|w| usize::try_from(w).ok())
+                .unwrap_or(80),
         })
     }
 
@@ -1076,13 +1124,15 @@ fn merge_toml(into: &mut toml_edit::Table, from: &toml_edit::Table) {
 /// A JSON file with the settings merged in; other keys stay. With `comments`, the file may
 /// hold comments and trailing commas (tsconfig.json does); they do not survive the rewrite.
 /// Each of `owned`, a path of keys, is written whole from the settings, so a key there that
-/// they no longer name goes.
+/// they no longer name goes. A file that indents already keeps its indentation, so the
+/// project's formatter agrees with the rewrite.
 fn json_file(
     root: &Path,
     path: &str,
     table: &Table,
     comments: bool,
     owned: &[&[&str]],
+    mut layout: Layout,
 ) -> Result<(String, String)> {
     let text = read(root, path)?;
     let mut doc: serde_json::Value = match &text {
@@ -1102,50 +1152,59 @@ fn json_file(
         }
     }
     merge_json(&mut doc, serde_json::to_value(table)?);
-    // Keep the file's indentation, so the project's formatter agrees with the rewrite.
-    let indent = text.as_deref().map_or("  ", json_indent);
+    if let Some(own) = text.as_deref().and_then(json_indent) {
+        layout.indent = own.to_owned();
+    }
     let mut out = String::new();
-    let layout = Layout {
-        indent,
-        width: line_width(root)?,
-    };
     pretty_json(&doc, &layout, 0, 0, &mut out);
     out.push('\n');
     Ok((path.to_string(), out))
 }
 
 /// How the project's formatter lays out JSON.
-struct Layout<'a> {
-    indent: &'a str,
+#[derive(Clone)]
+struct Layout {
+    indent: String,
     /// The longest line, in columns, a tab counting as two.
     width: usize,
 }
 
-/// The line width the project's JSON formatter uses: Biome's `json.formatter.lineWidth` or
-/// `formatter.lineWidth`, else Prettier's `printWidth`, else their shared default of 80.
-fn line_width(root: &Path) -> Result<usize> {
-    let biome = Tool::Biome.resolve(root)?;
-    let prettier = [".prettierrc", ".prettierrc.json"];
-    for path in std::iter::once(biome.as_str()).chain(prettier) {
-        let Some(text) = read(root, path)? else {
-            continue;
-        };
-        // A broken or YAML file is the formatter's to report; the default stands.
-        let Ok(doc) = serde_json::from_str::<serde_json::Value>(&strip_jsonc(&text)) else {
-            continue;
-        };
-        let width = [
-            &doc["json"]["formatter"]["lineWidth"],
-            &doc["formatter"]["lineWidth"],
-            &doc["printWidth"],
-        ]
-        .into_iter()
-        .find_map(serde_json::Value::as_u64);
-        if let Some(width) = width.and_then(|w| usize::try_from(w).ok()) {
-            return Ok(width);
-        }
+/// What Biome indents JSON with, from every one of its settings in `said`: a tab unless they
+/// say otherwise, and nothing when its formatter is off, since another one then formats.
+fn biome_indent(said: &[(bool, serde_json::Value)]) -> Option<String> {
+    let find = |key: &str| {
+        said.iter()
+            .filter(|(biome, _)| *biome)
+            .find_map(|(_, doc)| {
+                [&doc["json"]["formatter"][key], &doc["formatter"][key]]
+                    .into_iter()
+                    .find(|v| !v.is_null())
+            })
+    };
+    if find("enabled").and_then(serde_json::Value::as_bool) == Some(false) {
+        return None;
     }
-    Ok(80)
+    Some(
+        match find("indentStyle").and_then(serde_json::Value::as_str) {
+            Some("space") => spaces(find("indentWidth")),
+            _ => "\t".to_owned(),
+        },
+    )
+}
+
+/// What a Prettier config indents with.
+fn prettier_indent(doc: &serde_json::Value) -> String {
+    if doc["useTabs"].as_bool() == Some(true) {
+        "\t".to_owned()
+    } else {
+        spaces(Some(&doc["tabWidth"]))
+    }
+}
+
+/// `width` spaces, two without a width, as both formatters have it.
+fn spaces(width: Option<&serde_json::Value>) -> String {
+    let width = width.and_then(serde_json::Value::as_u64).unwrap_or(2);
+    " ".repeat(usize::try_from(width).unwrap_or(2))
 }
 
 /// JSON laid out the way Biome and Prettier do: objects one key per line, and an array of
@@ -1153,13 +1212,13 @@ fn line_width(root: &Path) -> Result<usize> {
 /// 2.6.5). `tail` is how many characters follow the value on its line (1 for a comma).
 fn pretty_json(
     value: &serde_json::Value,
-    layout: &Layout<'_>,
+    layout: &Layout,
     depth: usize,
     tail: usize,
     out: &mut String,
 ) {
     use serde_json::Value as J;
-    let indent = layout.indent;
+    let indent = &layout.indent;
     let pad = |d: usize| indent.repeat(d);
     match value {
         J::Object(map) if !map.is_empty() => {
@@ -1206,11 +1265,11 @@ fn pretty_json(
 }
 
 /// The indentation of the first indented line: a tab or some spaces.
-fn json_indent(text: &str) -> &str {
+fn json_indent(text: &str) -> Option<&str> {
     text.lines()
         .filter_map(|l| l.strip_suffix(l.trim_start_matches([' ', '\t'])))
         .find(|i| !i.is_empty())
-        .map_or("  ", |i| if i.starts_with('\t') { "\t" } else { i })
+        .map(|i| if i.starts_with('\t') { "\t" } else { i })
 }
 
 /// JSON with comments and trailing commas made plain JSON.

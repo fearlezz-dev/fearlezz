@@ -66,7 +66,7 @@ Remove the systems the developer agreed to replace in step 4, in the same change
 
 ## 6. Sync (do)
 
-Run `fearlezz setup sync`. It writes the agent hooks, this project's copy of the Fearlezz skill and the tool settings files. Commit what it wrote.
+Run `fearlezz setup sync`. It writes the agent hooks, this project's copy of the Fearlezz skill and the tool settings files, and names the tools the checks need that are missing. Install those, then commit what it wrote.
 
 ## 7. Host (do, then click; only with the proof host)
 

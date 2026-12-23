@@ -59,7 +59,12 @@ impl<'a> Project<'a> {
     /// `script` at the root, as [`Project::clean`] runs it with no variables of its own: a
     /// question Fearlezz asks the project's environment, such as where its ffmpeg is.
     pub(crate) fn script(&self, script: &str) -> Command {
-        self.clean(None, script, &[], &[])
+        self.script_in(None, script)
+    }
+
+    /// [`Project::script`] in the folder `dir` of the root, with that folder's tools too.
+    pub(crate) fn script_in(&self, dir: Option<&str>, script: &str) -> Command {
+        self.clean(dir, script, &[], &[])
     }
 
     /// `script` as [`Project::clean`] runs it, but with all of Fearlezz's own variables: only

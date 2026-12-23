@@ -54,7 +54,7 @@ mod version;
 mod wait;
 mod workarounds;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -1347,7 +1347,23 @@ fn setup_sync() -> Result<()> {
             version::OURS
         );
     }
-    if wrote {
+    // Only when it wrote something, as a first setup does: asking starts the project's shell.
+    let absent = if wrote {
+        run::absent_tools(&ctx.config, &ctx.git.root)
+    } else {
+        BTreeMap::new()
+    };
+    for (tool, checks) in &absent {
+        let checks: Vec<&str> = checks.iter().map(String::as_str).collect();
+        println!(
+            "missing {tool}: {} cannot run without it",
+            checks.join(", ")
+        );
+        println!("  fix: {}", run::install(tool));
+    }
+    if !absent.is_empty() {
+        println!("next: install what is missing, then commit the written files with the change");
+    } else if wrote {
         println!("next: commit the written files with the change");
     } else {
         println!("next: {}", ctx.view(&ctx.journal()?)?.next);

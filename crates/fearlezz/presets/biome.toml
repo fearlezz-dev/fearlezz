@@ -7,8 +7,9 @@ run = "biome lint --reporter=sarif ."
 stage = "working"
 findings = { read = "sarif", lints = ["biome"] }
 
+# The summary names the files; the default report ends in the last file's diff.
 [check.biome-format]
-run = "biome format ."
+run = "biome format --reporter=summary ."
 stage = "working"
 
 # Biome checks the files Fearlezz writes (agent settings, hooks, skill copies) in the layout Fearlezz

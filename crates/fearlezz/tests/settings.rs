@@ -8,7 +8,7 @@ mod common;
 #[path = "../src/shipped.rs"]
 mod shipped;
 
-use common::{Repo, reading};
+use common::{Repo, executable, reading};
 
 const WORKSPACE: &str = "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"\n";
 const MEMBER: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
@@ -612,7 +612,7 @@ fn json_arrays_wrap_where_the_projects_formatter_wraps_them() {
     assert!(repo.fz(&["setup", "sync"]).ok);
     let written = std::fs::read_to_string(repo.path("tsconfig.json")).unwrap();
     assert!(
-        written.contains(&format!("    \"b\": {longer}\n")),
+        written.contains(&format!("\t\t\"b\": {longer}\n")),
         "{written}"
     );
 }
@@ -1220,4 +1220,91 @@ fn workflows_and_other_yaml_outside_the_rendered_folders_hint_nothing() {
         assert!(out.ok, "{path}: {}", out.stdout);
         assert!(!out.stdout.contains("texts"), "{path}: {}", out.stdout);
     }
+}
+
+#[test]
+fn a_new_json_file_is_indented_as_the_projects_formatter_indents() {
+    // Biome indents with a tab unless its settings say otherwise, so a file laid out with
+    // spaces would fail the format check of the very project it was just written for.
+    let indent = |config: &str, files: &[(&str, &str)], file: &str| {
+        let repo = Repo::new(config, files);
+        let out = repo.fz(&["setup", "sync"]);
+        assert!(out.ok, "{}", out.stderr);
+        let text = std::fs::read_to_string(repo.path(file)).unwrap();
+        let line = text.lines().nth(1).unwrap().to_owned();
+        let key = line.trim_start().to_owned();
+        line.strip_suffix(&key).unwrap().to_owned()
+    };
+    let both = "use = [\"biome\", \"typescript\"]\n";
+    let typescript = "use = [\"typescript\"]\n";
+    let four =
+        format!("{both}[settings.biome.formatter]\nindentStyle = \"space\"\nindentWidth = 4\n");
+    let off = format!("{both}[settings.biome.formatter]\nenabled = false\n");
+    let own = "{ \"formatter\": { \"indentStyle\": \"space\", \"indentWidth\": 3 } }";
+    for (config, files, file, expected) in [
+        (both, &[][..], "biome.json", "\t"),
+        (both, &[], "tsconfig.json", "\t"),
+        // An existing file with nothing indented yet says nothing of its own.
+        (both, &[("tsconfig.json", "{}\n")], "tsconfig.json", "\t"),
+        (
+            both,
+            &[("tsconfig.json", "{\n  \"a\": 1\n}\n")],
+            "tsconfig.json",
+            "  ",
+        ),
+        (four.as_str(), &[], "tsconfig.json", "    "),
+        (typescript, &[("biome.json", own)], "tsconfig.json", "   "),
+        // Biome only lints here, so it has no say.
+        (off.as_str(), &[], "tsconfig.json", "  "),
+        (
+            typescript,
+            &[(".prettierrc", "{ \"useTabs\": true }")],
+            "tsconfig.json",
+            "\t",
+        ),
+        (
+            typescript,
+            &[(".prettierrc", "{ \"tabWidth\": 4 }")],
+            "tsconfig.json",
+            "    ",
+        ),
+        (typescript, &[], "tsconfig.json", "  "),
+    ] {
+        assert_eq!(
+            indent(config, files, file),
+            expected,
+            "{config}{files:?} {file}"
+        );
+    }
+}
+
+#[test]
+fn setup_sync_names_the_tools_its_checks_miss() {
+    let config = "[check.lint]\nrun = [\"true\", \"absent-tool lint .\"]\nstage = \"working\"\n\n\
+                  [check.format]\nrun = \"absent-tool format .\"\nstage = \"working\"\n\n\
+                  [check.own]\nrun = \"own-tool\"\nstage = \"working\"\n\n\
+                  [check.glue]\nrun = \"MODE=x absent-too; $TOOL\"\nstage = \"working\"\n\n\
+                  [check.tsc]\neach = \"package.json\"\nrun = \"folder-tool\"\nstage = \"working\"\n\n\
+                  [settings.tsconfig]\ninclude = [\"src\"]\n";
+    let repo = Repo::new(config, &[("web/package.json", "{}\n")]);
+    executable(&repo.path("node_modules/.bin/own-tool"), "#!/bin/sh\n");
+    executable(
+        &repo.path("web/node_modules/.bin/folder-tool"),
+        "#!/bin/sh\n",
+    );
+    let out = repo.fz(&["setup", "sync"]);
+    assert!(out.ok, "{}", out.stderr);
+    assert!(
+        out.stdout.contains(
+            "missing absent-tool: format, lint cannot run without it\n  fix: install absent-tool \
+             where checks find it"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(out.stdout.matches("missing ").count(), 1, "{}", out.stdout);
+    assert_eq!(
+        out.last_line(),
+        "next: install what is missing, then commit the written files with the change"
+    );
 }
