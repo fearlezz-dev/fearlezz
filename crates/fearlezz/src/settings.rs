@@ -416,18 +416,36 @@ impl Settings {
     /// check reading the findings of counts: a tool the base neither has settings for nor
     /// reads the findings of is new to the floor, whose files it never held, so its settings
     /// are not held either. Agent settings, the skill and hooks are left out.
+    #[expect(
+        clippy::unneeded_field_pattern,
+        reason = "with `..` a new field would be forgotten without a word"
+    )]
     pub(crate) fn weakenings(&self, head: &Settings) -> Vec<(String, Change)> {
+        // Each field by name, so a new one does not compile until it is compared here.
+        let Settings {
+            tools: had,
+            read,
+            // What Fearlezz ships for the agents, which judges no code.
+            shipped: _,
+            // Compared for the checks that read them.
+            lints: _,
+            // Found in the repository or the rest of the config, never written.
+            cargo: _,
+            flutter_look: _,
+            biome_runs: _,
+            grow: _,
+            host: _,
+        } = self;
         let empty = Table::new();
         let mut found = Vec::new();
-        let tools: BTreeSet<Tool> = self
-            .tools
+        let tools: BTreeSet<Tool> = had
             .keys()
-            .chain(&self.read)
+            .chain(read)
             .copied()
             .filter(|t| *t != Tool::Claude)
             .collect();
         for tool in tools {
-            let base = leaves(self.tools.get(&tool).unwrap_or(&empty));
+            let base = leaves(had.get(&tool).unwrap_or(&empty));
             let now = leaves(head.tools.get(&tool).unwrap_or(&empty));
             let keys: BTreeSet<&String> = base.keys().chain(now.keys()).collect();
             for key in keys {

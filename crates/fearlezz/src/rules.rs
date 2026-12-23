@@ -168,18 +168,37 @@ impl Rules {
 
     /// How `head` enforces less than these rules: a rule gone or off, at a lower level,
     /// covering fewer of `files`, or checking something else. Each as `rule.<id>` and how.
+    #[expect(
+        clippy::unneeded_field_pattern,
+        reason = "with `..` a new field would be forgotten without a word"
+    )]
     pub(crate) fn weakenings(&self, head: &Rules, files: &[String]) -> Vec<(String, Change)> {
         let mut found = Vec::new();
         for b in &self.0 {
-            let mut say = |how: Change| found.push((format!("rule.{}", b.id), how));
-            let Some(h) = head.0.iter().find(|h| h.id == b.id) else {
+            // Each field by name, so a new one does not compile until it is compared here.
+            let Rule {
+                id,
+                level,
+                kind,
+                // Which files it covers, by `covers`.
+                files: _,
+                skip: _,
+                // What a finding says.
+                message: _,
+                fix: _,
+                why: _,
+                // They prove the rule itself, which `kind` compares.
+                tests: _,
+            } = b;
+            let mut say = |how: Change| found.push((format!("rule.{id}"), how));
+            let Some(h) = head.0.iter().find(|h| h.id == *id) else {
                 say("it is gone".into());
                 continue;
             };
-            if h.level < b.level {
+            if h.level < *level {
                 say(Change::Lowered {
                     how: "its level goes".into(),
-                    from: b.level.name().into(),
+                    from: level.name().into(),
                     to: h.level.name().into(),
                 });
             }
@@ -194,7 +213,7 @@ impl Rules {
                 }
                 .into());
             }
-            if !b.kind.same(&h.kind) {
+            if !kind.same(&h.kind) {
                 say("it checks something else".into());
             }
         }
