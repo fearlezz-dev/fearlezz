@@ -43,6 +43,7 @@ mod session;
 mod settings;
 mod share;
 mod showcase;
+mod shown;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod webhook;

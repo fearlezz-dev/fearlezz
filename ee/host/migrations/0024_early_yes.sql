@@ -27,9 +27,3 @@ CREATE TABLE early_counted (
   run TEXT NOT NULL,
   PRIMARY KEY (early, run)
 );
-
--- Whether a local run changed or took away something of a check it had already shown: a person may
--- have looked at what it showed first, so no early yes is taken on it.
--- The local runs from before this was kept may have done so unseen.
-ALTER TABLE runs ADD COLUMN redrawn INTEGER NOT NULL DEFAULT 0;
-UPDATE runs SET redrawn = 1 WHERE json_extract(source, '$.kind') = 'local';

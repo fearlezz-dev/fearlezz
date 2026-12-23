@@ -655,8 +655,8 @@ fn main() {
             early::an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too,
         ),
         (
-            "an_early_yes_is_refused_on_a_run_that_swapped_a_picture",
-            early::an_early_yes_is_refused_on_a_run_that_swapped_a_picture,
+            "a_local_run_never_changes_what_it_showed_before_an_early_yes",
+            early::a_local_run_never_changes_what_it_showed_before_an_early_yes,
         ),
         (
             "an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another",

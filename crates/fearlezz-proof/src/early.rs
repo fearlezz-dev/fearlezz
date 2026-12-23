@@ -15,7 +15,7 @@ use crate::review::Verdict;
 pub const STILL: &str = "still";
 
 /// Exactly what a person saw when they said a still looks right: both files by content, what
-/// comparing them found, which is where the page pointed them, and what it was called. Two are the same only when nothing
+/// comparing them found, which is where the page pointed them, and what the page said of it. Two are the same only when nothing
 /// of it differs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Seen {
@@ -27,6 +27,8 @@ pub struct Seen {
     pub after: Option<String>,
     /// What comparing them found; none for a new one and one that is gone.
     pub comparison: Option<Comparison>,
+    /// The comparison in one line, as the page says it.
+    pub summary: String,
     /// Its name in parts, by which the page titles it.
     pub parts: Option<Parts>,
 }
@@ -53,6 +55,7 @@ impl Seen {
             before,
             after,
             comparison: item.comparison.clone(),
+            summary: item.summary.clone(),
             parts: item.parts.clone(),
         })
     }

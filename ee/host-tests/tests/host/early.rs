@@ -471,7 +471,7 @@ pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
     assert!(answer.text().contains("changed"), "{}", answer.text());
 }
 
-pub fn an_early_yes_is_refused_on_a_run_that_swapped_a_picture() {
+pub fn a_local_run_never_changes_what_it_showed_before_an_early_yes() {
     let writer = session("writer");
     let screens = entry("screens", "passed");
     let (look, shown) = one_still(b"swap before", b"swap after");
@@ -509,29 +509,22 @@ pub fn an_early_yes_is_refused_on_a_run_that_swapped_a_picture() {
         } else {
             job.finished_with_look(&run, &screens, &files, &then)
         };
-        assert_eq!(swapped.status, 200, "{why}: {}", swapped.text());
-        for (_, bytes) in &files {
-            job.send(bytes);
-        }
-        let last = if then.is_null() { &look } else { &then };
-        let closing = if files.is_empty() { &shown } else { &files };
+        assert_eq!(swapped.status, 409, "{why}: {}", swapped.text());
+        assert!(
+            swapped.text().contains("already showed"),
+            "{why}: {}",
+            swapped.text()
+        );
+        // What it showed first is what it ends with, and what the yes is on.
         let answer = job.close_with(
             &run,
             std::slice::from_ref(&screens),
-            std::slice::from_ref(last),
-            closing,
+            std::slice::from_ref(&look),
+            &shown,
             &json!({}),
         );
         assert_eq!(answer.status, 200, "{why}: {}", answer.text());
-        let answer = say(
-            &run,
-            "verdicts",
-            Some(&writer),
-            &[],
-            &looks_right("card/light.png"),
-        );
-        assert_eq!(answer.status, 409, "{why}: {}", answer.text());
-        assert!(answer.text().contains("again"), "{why}: {}", answer.text());
+        yes(&run, &writer);
     }
 
     // Swapped only as the run ends.
@@ -567,17 +560,9 @@ pub fn an_early_yes_is_refused_on_a_run_that_swapped_a_picture() {
             }
             answer = close();
         }
-        assert_eq!(answer.status, 200, "{branch}: {}", answer.text());
-        let answer = say(
-            &run,
-            "verdicts",
-            Some(&writer),
-            &[],
-            &looks_right("card/light.png"),
-        );
         assert_eq!(answer.status, 409, "{branch}: {}", answer.text());
         assert!(
-            answer.text().contains("again"),
+            answer.text().contains("already showed"),
             "{branch}: {}",
             answer.text()
         );
@@ -642,6 +627,7 @@ pub fn an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another() {
         "looks/screens/after/x/../card/light.png",
         "looks/screens/after/./card/light.png",
         "looks/screens/after//card/light.png",
+        "looks/screens/after/card/light.png\0",
     ] {
         let mut bad = look.clone();
         bad["items"][0]["after"] = json!(path);
@@ -652,7 +638,7 @@ pub fn an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another() {
             assert_eq!(
                 answer.status,
                 400,
-                "a check's end, {path}: {}",
+                "a check's end, {path:?}: {}",
                 answer.text()
             );
             let answer = job.close_with(
@@ -662,7 +648,7 @@ pub fn an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another() {
                 files,
                 &json!({}),
             );
-            assert_eq!(answer.status, 400, "done, {path}: {}", answer.text());
+            assert_eq!(answer.status, 400, "done, {path:?}: {}", answer.text());
         }
     }
 

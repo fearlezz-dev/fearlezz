@@ -293,7 +293,12 @@ fn what_was_seen_is_the_same_only_when_all_of_it_is() {
     };
     assert_ne!(Seen::of(&unmarked, files("b1", "a1")), Some(seen.clone()));
 
-    // The page called it another screen.
+    // The page said another thing of it, or called it another screen.
+    let said = Item {
+        summary: "only smoothing".into(),
+        ..still(Change::Changed)
+    };
+    assert_ne!(Seen::of(&said, files("b1", "a1")), Some(seen.clone()));
     let renamed = Item {
         parts: Some(Parts {
             screen: "checkout".into(),

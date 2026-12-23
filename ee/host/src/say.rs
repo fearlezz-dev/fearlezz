@@ -78,10 +78,10 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
-    let (item, key) = content(&db, id, &ask.check, &ask.picture).await?;
+    let (item, key) = content(&db, &run, &ask.check, &ask.picture).await?;
     if run.local()? {
         let looked = match ask.looked.as_ref().filter(|l| **l != ask.picture) {
-            Some(looked) => Some(content(&db, id, &ask.check, looked).await?.0),
+            Some(looked) => Some(content(&db, &run, &ask.check, looked).await?.0),
             None => None,
         };
         let of = (ask.check.as_str(), &item, looked.as_ref());
@@ -161,17 +161,17 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
     .with_status(201))
 }
 
-/// The picture `picture` of check `check` in run `id` and its content key, which a verdict is on: refused when
+/// The picture `picture` of check `check` in `run` and its content key, which a verdict is on: refused when
 /// the run has no such picture to look at, or not all its files yet.
 async fn content(
     db: &D1Database,
-    id: &str,
+    run: &RunRow,
     check: &str,
     picture: &str,
 ) -> Result<(Item, String), Refusal> {
     let look: Option<String> = db
         .prepare("SELECT look FROM checks WHERE run = ?1 AND id = ?2")
-        .bind(&[id.into(), check.into()])?
+        .bind(&[run.id.as_str().into(), check.into()])?
         .first(Some("look"))
         .await?;
     let look = look.map(|l| read::<Look>(&l)).transpose()?;
@@ -180,7 +180,7 @@ async fn content(
         .flat_map(|l| l.items)
         .filter(|i| i.name == picture);
     let (item, another) = (named.next(), named.next());
-    if another.is_some() {
+    if another.is_some() && run.local()? {
         return Err(Refusal::new(
             409,
             format!(
@@ -194,7 +194,7 @@ async fn content(
             format!("no picture {picture} of `{check}` waits for a look in this run"),
         )
     })?;
-    let held = work::held(db, id, [&item]).await?;
+    let held = work::held(db, &run.id, [&item]).await?;
     let key = review::key(&item, |path| held.get(path).cloned())
         .ok_or_else(|| Refusal::new(409, "its pictures are not all in yet; wait for them"))?;
     Ok((item, key))
@@ -215,7 +215,7 @@ pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
     // Only a picture of this run that waits for a look, with all its files in, is taken back.
-    content(&db, id, &ask.check, &ask.picture).await?;
+    content(&db, &run, &ask.check, &ask.picture).await?;
     let write = Write {
         statements: vec![
             Statement::new(

@@ -404,7 +404,7 @@ gets the permission. Its person is asked again.
     picture of the same check;
   - the run took it itself with exactly the same before, the same after (by the SHA-256 of the
     files the host holds, never the tolerant comparison `since` uses) and the same result of
-    comparing them, which is where the page pointed the person, under the same name in parts;
+    comparing them, which is where the page pointed the person, with the same summary and under the same name in parts;
   - the run is of this repository's own code: a push of the branch, or a pull request GitHub says
     then is from no fork;
   - GitHub says then, to the app and never from the cache, that the same person (by user id, not
@@ -414,13 +414,13 @@ gets the permission. Its person is asked again.
   - when the person looked at another still in its place (`looked`, one look answering for several
     that show the same change), their yes on that one still stands, and the run took that one
     exactly as seen too, showing all that changed on this one. Taking back the yes on that one
-    takes this one back with it.
+    takes this one back with it, and so does giving that one again: say it of that one first.
 
-  It is refused on a local run that changed or took away anything of a check it had already sent
-  (`runs.redrawn`), since the person may have looked at what it showed first, and on a name two
-  pictures of the check have. No path a run names has a `.`, `..` or empty segment (`400`): a
-  browser would ask for another file. A run changes
-  nothing once it is done, a CI run neither: a late step or a second done is refused in the room.
+  What the page shows of a local run is what the host holds. A local run never changes or takes
+  away what it already said of a check: such a check's end or done is refused (`409`), since a
+  person may be looking at it, there or beside another run. No path a run names has a `.`, `..` or
+  empty segment or a control character (`400`): a browser would ask for another file. A name two
+  pictures of a check have takes no early yes. No run, CI's neither, changes once it is done.
 
   Each CI run is settled by itself (`early_counted`), so a later push asks all of it again, and
   neither the same inputs nor a rerecording carries an early yes over. When GitHub or the host
@@ -468,7 +468,7 @@ gets the permission. Its person is asked again.
 
 | Call | Does |
 | --- | --- |
-| `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when it swapped something it had shown, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
+| `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when two pictures of the check have the name, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
 | `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
