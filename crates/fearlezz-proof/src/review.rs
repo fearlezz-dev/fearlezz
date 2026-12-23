@@ -245,6 +245,9 @@ pub struct Review {
     /// Why it has not settled though GitHub says nothing more of its CI will come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stuck: Option<Stuck>,
+    /// Where merging it stands, once it is approved and GitHub says it merges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merging: Option<Merging>,
     /// Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
     /// review stored before the host sent it, until [`Review::titled`].
     #[serde(default)]
@@ -286,6 +289,24 @@ pub struct Ask {
     pub kind: AskKind,
     /// What it asks, in a few plain words.
     pub words: String,
+}
+
+/// Where merging an approved head stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Merging {
+    /// A person may merge it.
+    Ready {},
+    /// A person asked for the merge, and GitHub did not say yet that it merged.
+    Asked {},
+    /// GitHub merged it.
+    Merged {},
+    /// GitHub would not merge it. A person may ask again.
+    Refused {
+        /// Why, in plain words.
+        why: String,
+    },
 }
 
 /// What GitHub last said of whether a pull request merges into its base.
@@ -1002,6 +1023,7 @@ pub fn review(
         notes: open.into_iter().cloned().collect(),
         preview,
         stuck: stuck(state, actions, running, unopened_going),
+        merging: None,
         missing,
         conflict,
         title: Title::default(),
@@ -1118,14 +1140,18 @@ impl Review {
         let mut asks = Vec::new();
         let mut ask = |kind, words| asks.push(Ask { kind, words });
         match (self.state, merges) {
-            (State::Approved, Merges::Cleanly) => {
-                let words = if self.pictures.is_empty() {
-                    "Proven, and nothing to look at."
-                } else {
-                    "Proven, and every picture looks right."
-                };
-                ask(AskKind::Merge, words.to_owned());
-            }
+            (State::Approved, Merges::Cleanly) => match &self.merging {
+                Some(Merging::Asked {} | Merging::Merged {}) => {}
+                Some(Merging::Refused { why }) => ask(AskKind::Merge, why.clone()),
+                Some(Merging::Ready {}) | None => {
+                    let words = if self.pictures.is_empty() {
+                        "Proven, and nothing to look at."
+                    } else {
+                        "Proven, and every picture looks right."
+                    };
+                    ask(AskKind::Merge, words.to_owned());
+                }
+            },
             (State::Approved, Merges::Conflicts(base)) => ask(
                 AskKind::Conflict,
                 format!("Approved, but it conflicts with {base}."),

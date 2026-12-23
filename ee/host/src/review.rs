@@ -1,6 +1,6 @@
 //! A work's review, where the host is the authority: derived again on every event that can
 //! change it (a run opening, a look arriving, done, a cancelled job, a verdict, an accept, a new
-//! head, what GitHub said when the work was observed), sent to the work's open pages when it
+//! head, what GitHub said when the work was observed or a merge was asked of it), sent to the work's open pages when it
 //! changed, and stored as what GitHub should show (`outbox.rs`), which the work room's alarm
 //! sends right after: one check run per pull request head, `Fearlezz review`, and one comment on
 //! the pull request.
@@ -18,7 +18,7 @@
 //! page, which is where they act.
 
 use fearlezz_proof::events::WorkChange;
-use fearlezz_proof::review::{self, State};
+use fearlezz_proof::review::{self, Merging, Review, State};
 use serde::Deserialize;
 use worker::{D1Database, Env};
 
@@ -37,6 +37,7 @@ struct Row {
     pull: Option<u64>,
     head: Option<String>,
     review: Option<String>,
+    mergeable: Option<f64>,
 }
 
 /// Derives the review of work `work` again, stores it and sends it to the work's pages when it
@@ -51,7 +52,7 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
     let Some(head) = &row.head else { return Ok(()) };
     let of = work::of_head(&db, work, head).await?;
     let accept = accept(&db, work, head).await?;
-    let review = review::review(
+    let mut review = review::review(
         head,
         &of.runs,
         &of.actions,
@@ -59,6 +60,7 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         &of.notes,
         accept.as_ref(),
     );
+    review.merging = merging(&db, &row, &review).await?;
     let text = serde_json::to_string(&review)?;
     // What the review asks GitHub to show, owed until GitHub confirms it.
     let mut statements = match row.pull {
@@ -89,11 +91,33 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
     work::commit(env, &db, pages, work, statements, event).await
 }
 
+/// Where merging the head `review` is of stands: nothing to say until it is approved and GitHub
+/// says it merges, unless a merge was asked for that GitHub made or is still owed.
+async fn merging(db: &D1Database, row: &Row, review: &Review) -> worker::Result<Option<Merging>> {
+    let (State::Approved, Some(pull)) = (review.state, row.pull) else {
+        return Ok(None);
+    };
+    let merge = outbox::merge_of(db, &row.repo, pull)
+        .await?
+        .filter(|m| m.head == review.head);
+    let merges = row.mergeable == Some(1.0);
+    Ok(match merge {
+        Some(outbox::Merge { merged: true, .. }) => Some(Merging::Merged {}),
+        Some(outbox::Merge {
+            refused: Some(why), ..
+        }) => merges.then_some(Merging::Refused { why }),
+        Some(_) => Some(Merging::Asked {}),
+        None => merges.then_some(Merging::Ready {}),
+    })
+}
+
 async fn row(db: &D1Database, work: &str) -> worker::Result<Option<Row>> {
-    db.prepare("SELECT repo, repository, branch, pull, head, review FROM works WHERE id = ?1")
-        .bind(&[work.into()])?
-        .first(None)
-        .await
+    db.prepare(
+        "SELECT repo, repository, branch, pull, head, review, mergeable FROM works WHERE id = ?1",
+    )
+    .bind(&[work.into()])?
+    .first(None)
+    .await
 }
 
 /// The accept of a head's weakenings, if an admin gave one.

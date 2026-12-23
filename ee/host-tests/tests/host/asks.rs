@@ -6,6 +6,7 @@
 //! answers its work's asks by itself. Each test has a pull request and branch of its own.
 
 use super::admin::{check_again, stuck_on_ci};
+use super::merge::passed;
 use super::notes::cli_token;
 use super::space::{MINUTE, now_ms, sent, signal};
 use super::*;
@@ -65,22 +66,6 @@ fn answer(cookie: &str, wait: &Value, answer: &str, key: &str) -> Answer {
         ],
         Some(body.to_string().into_bytes()),
     )
-}
-
-/// A pull request `pull` of branch `branch` whose proof passed with nothing to look at: ready
-/// to merge, as GitHub says it merges. Answers its head.
-pub(crate) fn passed(pull: u64, branch: &str) -> String {
-    let head = commit(&format!("a{pull}"));
-    let job = Job::pull("owner/review", pull, branch).at(&head, pull);
-    let (mut look, files) = one_still(b"same before", b"same before");
-    look["items"][0]["change"] = json!("same");
-    proven(&job, &look, &files, &json!({}));
-    assert_eq!(
-        review_of(pull)["state"],
-        "approved",
-        "its proof passed and every picture looks right"
-    );
-    head
 }
 
 pub(crate) fn a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch() {

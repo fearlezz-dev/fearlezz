@@ -278,8 +278,8 @@ and when a person comes back to it; it and `/repositories` read it every 3 secon
 repositories are still being found.
 
 `/` is that overview for a signed in person (`ee/app/src/NeedsPage.tsx`), where every page's Esc
-leads: one column per kind of ask, each card leading to where the person does it, a merge to
-GitHub. With nothing to do it says so, and what CI proves meanwhile; a host or GitHub that cannot say
+leads: one column per kind of ask, each card leading to where the person does it, with its pull
+request on GitHub one click away. With nothing to do it says so, and what CI proves meanwhile; a host or GitHub that cannot say
 is never shown as nothing waiting. The band of the overview, a repository's page, a work's page
 and the settings names how many asks wait. Signed out, `/` is
 the landing; the list of works and repositories is at `/repositories`.
@@ -365,9 +365,19 @@ confirms one: the alarm tries it again after 5 seconds, doubling each time up to
 after GitHub's `Retry-After` or rate limit reset. One GitHub refuses for good (the app no
 longer installed, or GitHub answering `400`, `404` when it creates, `410` or `422`) is
 `blocked` with its reason, until the review asks for another body. The outbox also holds the
-merge a person asked for (see Asks from works): owed until GitHub says it merged, and one GitHub
-refuses is blocked with its reason in plain words, which the person's wait says. A merge whose
-review no longer passes when it is due is withdrawn, never sent.
+merge a person asked for: owed until GitHub says it merged, and one GitHub refuses is blocked
+with its reason in plain words, until a person asks again (the app gaining access never sends an
+old one). A merge whose review no longer passes when it is due is withdrawn, never sent.
+
+**Merging.** A head that is proven, looked at and, as GitHub says, merges shows a Merge button on
+its work's page to who may write (`Review::merging`: ready, asked, merged, or refused with why). Pressing
+it owes GitHub a squash merge of exactly that head, so the branch's own rules on GitHub have the
+last word: a missing check or approval comes back as the reason. While it is asked nobody is
+asked to merge it, and a refusal shows on the page and on the overview's card. It needs the app's
+**Contents** write; without it the page says which permissions the app lacks, and the pull
+request on GitHub stays one click away. A merge never lands long after it was asked: one GitHub
+cannot take within a few minutes is given up, and one the app may not make is not sent when it
+gets the permission. Its person is asked again.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is
@@ -431,6 +441,7 @@ review no longer passes when it is due is withdrawn, never sent.
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
+| `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or it is not ready. |
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |

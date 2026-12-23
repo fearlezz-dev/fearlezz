@@ -9,8 +9,8 @@ use fearlezz_proof::look::{Change, Item, Look};
 use fearlezz_proof::media::{Comparison, Mark, Marks, Pair, Verdict as Likeness};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{
-    self, Accept, Actions, ActionsJob, AskKind, Attempt, LegJob, Merges, Missing, Role, Standing,
-    State, StuckCause, Verdict,
+    self, Accept, Actions, ActionsJob, AskKind, Attempt, LegJob, Merges, Merging, Missing, Review,
+    Role, Standing, State, StuckCause, Verdict,
 };
 use fearlezz_proof::{Check, Proof, Ran};
 
@@ -1866,6 +1866,30 @@ fn an_approved_head_asks_for_a_merge_only_once_github_says_it_merges() {
     };
     let unproven = review::review("aaa", &[], &actions, &[], &[], None);
     assert_eq!(asked(&unproven), [AskKind::Conflict]);
+}
+
+#[test]
+fn a_merge_under_way_asks_nobody_and_one_github_refused_asks_again_with_why() {
+    let runs = [run("r1", "aaa", RunState::Done, &[])];
+    let approved = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    let merging = |merging| Review {
+        merging: Some(merging),
+        ..approved.clone()
+    };
+    let words = |review: Review| -> Vec<String> {
+        let asks = review.asks(Merges::Cleanly, 0.0);
+        assert!(asks.iter().all(|a| a.kind == AskKind::Merge), "{asks:?}");
+        asks.into_iter().map(|a| a.words).collect()
+    };
+    assert_eq!(
+        words(merging(Merging::Ready {})),
+        ["Proven, and nothing to look at."]
+    );
+    assert_eq!(words(merging(Merging::Asked {})), Vec::<String>::new());
+    assert_eq!(words(merging(Merging::Merged {})), Vec::<String>::new());
+    let why = "GitHub would not merge it: a check is missing.";
+    let refused = Merging::Refused { why: why.into() };
+    assert_eq!(words(merging(refused)), [why]);
 }
 
 #[test]

@@ -159,6 +159,8 @@ pub struct State {
     /// How GitHub answers a merge of a pull request instead of merging it, by repository and
     /// number: a status and its message.
     pub(crate) merge_answers: BTreeMap<(String, u64), (u16, String)>,
+    /// The pull requests whose next merge GitHub makes but answers `502`.
+    pub(crate) lost_merges: BTreeSet<(String, u64)>,
 }
 
 /// A pull request as GitHub holds it.
@@ -512,6 +514,7 @@ impl FakeGitHub {
             attempts: BTreeMap::new(),
             merges: Vec::new(),
             merge_answers: BTreeMap::new(),
+            lost_merges: BTreeSet::new(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -799,6 +802,12 @@ impl FakeGitHub {
         state
             .merge_answers
             .insert((repo.to_owned(), number), (status, message.to_owned()));
+    }
+
+    /// GitHub makes the next merge of pull request `number` of `repo`, but its answer is lost.
+    pub(crate) fn lose_merge(&self, repo: &str, number: u64) {
+        let mut state = self.state.lock().unwrap();
+        state.lost_merges.insert((repo.to_owned(), number));
     }
 
     /// GitHub merges pull request `number` of `repo` again when asked.
@@ -1442,6 +1451,10 @@ fn answer(
                 .get(&(repo.clone(), number))
                 .cloned()
                 .unwrap_or_default();
+            let merged = state
+                .merges
+                .iter()
+                .any(|(r, n, _)| *r == repo && *n == number);
             let (head, mergeable) = state
                 .mergeable
                 .get(&(repo, number))
@@ -1457,6 +1470,7 @@ fn answer(
                 json!({
                     "number": number,
                     "state": open,
+                    "merged": merged,
                     "mergeable": mergeable,
                     "mergeable_state": mergeable_state,
                     "title": pull.title,
@@ -1736,8 +1750,12 @@ fn answer(
                     json!({"message": "Head branch was modified. Review and try the merge again."}),
                 );
             }
+            let lost = state.lost_merges.remove(&key);
             state.closed.insert(key);
             state.merges.push((repo, number, body.clone()));
+            if lost {
+                return (502, json!({"message": "Server Error"}));
+            }
             (
                 200,
                 json!({"sha": "f00d", "merged": true, "message": "Pull Request successfully merged"}),

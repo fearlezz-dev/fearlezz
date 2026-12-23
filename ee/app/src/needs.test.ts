@@ -82,10 +82,9 @@ describe("a card", () => {
   });
 
   test("leads to where a person does what it asks", () => {
-    expect(leadsTo(ask("merge", 7, 0))).toMatchObject({ href: "https://github.com/owner/site/pull/7", away: true });
-    expect(leadsTo(ask("look", 7, 0))).toMatchObject({ href: "/owner/site/pull/7#review", away: false });
-    for (const kind of ["accept", "stuck", "conflict"] as const) {
-      expect(leadsTo(ask(kind, 7, 0))).toMatchObject({ href: "/owner/site/pull/7", away: false });
+    expect(leadsTo(ask("look", 7, 0)).href).toBe("/owner/site/pull/7#review");
+    for (const kind of ["merge", "accept", "stuck", "conflict"] as const) {
+      expect(leadsTo(ask(kind, 7, 0)).href).toBe("/owner/site/pull/7");
     }
   });
 });
