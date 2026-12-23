@@ -17,6 +17,10 @@ export type Side = "before" | "after";
  * drawn on, and whether it is meant for both. */
 export type Draft = { side: Side; region: Region; both?: boolean };
 
+/** A note being written that has words: where it is, its words, and the note they were taken from,
+ * which it stays linked with. */
+export type Unsaid = { draft: Draft; words: string; from?: string | undefined };
+
 /** A note as the page shows it beside a picture: its number there, and whether it was made on
  * another run than the one shown. */
 export type Shown = { note: Note; n: number; old: boolean };

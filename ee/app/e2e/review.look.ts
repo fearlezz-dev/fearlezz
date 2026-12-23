@@ -1166,6 +1166,63 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   await expect(page).toHaveURL(new RegExp(`${WORK_PATH}$`));
 });
 
+test("words not sent yet stay with their picture, and Esc goes back to them before it leaves the review", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const words = page.locator("textarea[data-words]");
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  // Esc leaves the words where they are, so the keys work again.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toBeFocused();
+  await expect(words).toHaveValue("Too tight");
+  await page.keyboard.press("j");
+  await expect(page.locator(current)).not.toHaveAttribute("data-picture", first);
+  await expect(words, "the next picture has none of them").toHaveCount(0);
+  await page.keyboard.press("n");
+  await expect(words).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(words, "a note without words goes").toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+  await expect(words).toBeFocused();
+  await expect(words).toHaveValue("Too tight");
+  await expect(page.locator("[data-held]")).toHaveText("Not sent yet. Add the note or cancel it first.");
+  await page.locator("[data-cancel-note]").click();
+  await expect(words).toHaveCount(0);
+  await expect(page.locator("[data-review]")).toBeFocused();
+  await page.keyboard.press("n");
+  await expect(words, "cancelled, its words are gone").toHaveValue("");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+});
+
+test("a tap on the picture keeps the words of the note being written", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await onScreen(page);
+  await page.keyboard.press("n");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  const box = (await page.locator('[data-stage] [data-draw="after"]').boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+});
+
+test("words of a picture split off its change go along with it", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  const words = page.locator("textarea[data-words]");
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("x");
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveAttribute("data-pass", "rest");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+  await expect(words).toHaveValue("Too tight");
+});
+
 test("Tab switches pass from the review, and moves the focus on from a control a person tabbed to", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK.changes!.world);
   const review = page.locator("[data-review]");
