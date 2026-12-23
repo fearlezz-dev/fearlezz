@@ -5,9 +5,10 @@
 //! `--leg`, and `--gate` combines their bundles into one proof, the one required check.
 //!
 //! A pull request reuses a check's pass from the base branch's CI proof when it read the same
-//! inputs on the same platform, so a change runs only the checks it can affect; a push proves
-//! everything fresh. One that was only edited keeps what an earlier run proved of the very same
-//! commit ([`Earlier`]), so a new description runs nothing.
+//! inputs on the same platform, so a change runs only the checks it can affect. A push proves
+//! everything fresh, except on a platform that says `reuse-on-push` ([`Own`]). A pull request
+//! that was only edited keeps what an earlier run proved of the very same commit ([`Earlier`]),
+//! so a new description runs nothing.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -46,6 +47,8 @@ pub(crate) struct RawPlatform {
     default: bool,
     #[serde(default)]
     matrix: toml::Table,
+    #[serde(default)]
+    reuse_on_push: bool,
 }
 
 /// A machine CI proves checks on.
@@ -61,9 +64,24 @@ pub(crate) struct Platform {
     pub default: bool,
     /// Values its leg's setup steps read, as `matrix.<key>`.
     pub matrix: toml::Table,
+    /// Whether a push to the default branch keeps a pass of its own that ran here within
+    /// [`FRESH_FOR`], for a machine that is scarce or dear.
+    pub reuse_on_push: bool,
 }
 
 impl Platform {
+    /// The machine it asks for, so a pass of another one is told apart.
+    pub(crate) fn machine(&self) -> String {
+        let os = self.os.as_deref().unwrap_or("any");
+        let matrix = Value::Object(
+            self.matrix
+                .iter()
+                .map(|(key, value)| (key.clone(), toml_to_json(value)))
+                .collect(),
+        );
+        format!("{} ({os}) {matrix}", self.runs_on)
+    }
+
     /// The platforms `raw` declares, by name. With several, one is the default.
     pub(crate) fn parse(raw: BTreeMap<String, RawPlatform>) -> Result<Vec<Platform>> {
         let mut platforms = Vec::new();
@@ -85,6 +103,7 @@ impl Platform {
                 os: p.os,
                 default: p.default,
                 matrix: p.matrix,
+                reuse_on_push: p.reuse_on_push,
             });
         }
         let defaults = platforms.iter().filter(|p| p.default).count();
@@ -351,11 +370,17 @@ pub(crate) struct Reuse {
 
 impl Reuse {
     /// The proof in `dir` (a bundle with `proof.json`) or, of a commit before the base, in its
-    /// folder `older`, when a pull request is proved: a push reuses nothing. None also when the
+    /// folder `older`, when a pull request is proved; a push has [`Own`]. None also when the
     /// base branch has no proof yet or none that can be read, and for a proof of a pull
     /// request: only what the base branch itself proved counts.
     pub(crate) fn read(dir: Option<&Path>, pull: bool) -> Option<Reuse> {
-        let dir = dir.filter(|_| pull)?;
+        Some(Reuse {
+            base: Self::proof(dir.filter(|_| pull)?)?,
+        })
+    }
+
+    /// The proof [`Reuse::read`] takes from `dir`.
+    fn proof(dir: &Path) -> Option<Proof> {
         let Some(path) = [dir.join("proof.json"), dir.join("older/proof.json")]
             .into_iter()
             .find(|p| p.exists())
@@ -387,26 +412,91 @@ impl Reuse {
             );
             return None;
         }
-        Some(Reuse { base })
+        Some(base)
     }
 
     /// The base's pass of `id` on `platform` that read exactly `key`, when it saw one there;
     /// never one whose inputs gave both outcomes.
     /// A pass it reused itself counts too: it read the same inputs.
     pub(crate) fn pass(&self, id: &str, platform: Option<&str>, key: &str) -> Option<proof::Check> {
-        let found = pass_in(&self.base, id, platform, key)?;
-        let from = found
-            .reused
-            .clone()
-            .or_else(|| self.base.run_url.clone())
-            .unwrap_or_else(|| format!("the CI of {}", self.base.commit));
-        Some(proof::Check {
-            reused: Some(from),
-            output: None,
-            log: None,
-            red: None,
-            ..found.clone()
-        })
+        Some(stands_in(
+            &self.base,
+            pass_in(&self.base, id, platform, key)?,
+        ))
+    }
+}
+
+/// How long a pass on the default branch stands in for later pushes to it, from when it really
+/// ran. Not a setting: every platform proves the default branch anew each day it moves.
+const FRESH_FOR: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
+
+/// The newest proof a push to the default branch kept, for a later push to it, whose passes on
+/// a platform that says `reuse-on-push` stand in for a run there.
+pub(crate) struct Own {
+    proof: Proof,
+    /// When the plan looked for the proof. The gate reads the same moment, so it never refuses
+    /// a pass that was young enough when the plan left its check out.
+    looked: jiff::Timestamp,
+}
+
+impl Own {
+    /// The proof in `dir`, when a push to the default branch of `now`'s repository is proved.
+    /// None whenever anything about it is missing or unclear, so every check runs.
+    pub(crate) fn read(dir: Option<&Path>, now: &Proof, pushed_default: bool) -> Option<Own> {
+        let dir = dir.filter(|_| pushed_default)?;
+        let proof = Reuse::proof(dir)?;
+        let refused = |why: &str| {
+            // Stderr: the plan's stdout is JSON alone.
+            eprintln!("reuse: {why}, so every check runs");
+            None
+        };
+        if proof.leg.is_some() || proof.repository.is_none() || proof.repository != now.repository {
+            return refused("the kept proof is not one of this whole repository");
+        }
+        let looked = std::fs::read_to_string(dir.join("looked")).unwrap_or_default();
+        let Ok(looked) = looked.trim().parse() else {
+            return refused("it is not known when the kept proof was looked for");
+        };
+        Some(Own { proof, looked })
+    }
+
+    /// Its pass of `check` on `platform` that read exactly `key`, when that platform keeps
+    /// passes and the check really ran there on a push within [`FRESH_FOR`]. Never one that
+    /// shows pictures or texts: the default branch's page shows those of its newest run.
+    pub(crate) fn pass(
+        &self,
+        check: &Check,
+        platform: Option<&Platform>,
+        key: &str,
+    ) -> Option<proof::Check> {
+        let platform = platform.filter(|p| p.reuse_on_push)?;
+        let shows = self.proof.looks.iter().any(|l| l.check == check.id);
+        if shows || check.pictures.named() {
+            return None;
+        }
+        let found = pass_in(&self.proof, &check.id, Some(&platform.name), key)?;
+        let ran = found.on_main.as_ref()?;
+        let age = self
+            .looked
+            .duration_since(ran.at.parse::<jiff::Timestamp>().ok()?);
+        (ran.machine == platform.machine() && !age.is_negative() && age < FRESH_FOR)
+            .then(|| stands_in(&self.proof, found))
+    }
+}
+
+/// The pass `found` of `proof` as a later proof holds it, naming the run that saw it.
+fn stands_in(proof: &Proof, found: &proof::Check) -> proof::Check {
+    let from = found
+        .reused
+        .clone()
+        .or_else(|| proof.run_url.clone())
+        .unwrap_or_else(|| format!("the CI of {}", proof.commit));
+    proof::Check {
+        reused: Some(from),
+        output: None,
+        log: None,
+        red: None,
+        ..found.clone()
     }
 }
 

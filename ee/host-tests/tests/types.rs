@@ -53,6 +53,7 @@ fn declarations() -> String {
         Spend::decl(&cfg),
         Lane::decl(&cfg),
         LaneCheck::decl(&cfg),
+        fearlezz_proof::OnMain::decl(&cfg),
         Listed::decl(&cfg),
         ListedStanding::decl(&cfg),
         Latest::decl(&cfg),
