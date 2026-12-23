@@ -68,7 +68,7 @@ impl Person {
         }
     }
 
-    /// Their GitHub user id, which names their space. A session or token made before the host
+    /// Their GitHub user id, which stays theirs when they rename themselves. A session or token made before the host
     /// kept it asks GitHub once and keeps the answer in its row; `401` when GitHub no longer
     /// takes their token.
     pub(crate) async fn id(&self, env: &Env, config: &Config) -> Result<u64, Refusal> {

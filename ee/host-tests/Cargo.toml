@@ -14,8 +14,6 @@ harness = false
 base64 = "0.22"
 # The page's TypeScript types are generated from the proof model (tests/types.rs).
 fearlezz-proof = { path = "../../crates/fearlezz-proof", features = ["ts"] }
-# The board page's types are generated from the track model too (tests/types.rs).
-fearlezz-track = { path = "../../crates/fearlezz-track", features = ["ts"] }
 ts-rs = "12.0.1"
 # Seals grants the way the host does, to prove it refuses an expired one.
 hmac = "0.12"
@@ -32,8 +30,6 @@ rsa = { version = "0.9", features = ["sha2"] }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
-# The companion's side of its socket to a person's space.
-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 # Plain HTTP to local ports, and bodies as sent: no TLS, no gzip.
 ureq = { version = "3", default-features = false }
 

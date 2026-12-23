@@ -47,6 +47,32 @@ pub(crate) fn the_home_page_is_for_anyone_and_its_data_needs_a_sign_in() {
     assert_eq!(data.status, 401, "{}", data.text());
 }
 
+pub(crate) fn the_list_of_works_and_repositories_is_a_page() {
+    let cookie = sign_in("reader-code", "/");
+    let page = navigate("/repositories", &[("Cookie", &cookie)]);
+    assert_eq!(page.status, 200, "{}", page.text());
+    assert!(
+        page.text().contains(r#""kind":"home""#),
+        "the list is in the page, as the home page has it"
+    );
+}
+
+/// The pages and calls of agent session tracking are gone, whoever asks.
+pub(crate) fn nothing_of_agent_session_tracking_is_served() {
+    let cookie = sign_in("reader-code", "/");
+    for path in [
+        "/board",
+        "/recent",
+        "/-/efforts/12",
+        "/live/board",
+        "/api/track/v1/board",
+        "/api/track/v1/inbox",
+    ] {
+        let answer = navigate(path, &[("Cookie", &cookie)]);
+        assert_eq!(answer.status, 404, "{path}: {}", answer.text());
+    }
+}
+
 pub(crate) fn the_home_page_shows_what_waits_for_each_person_and_their_own_work() {
     Job::push("owner/listing", "main").open(&["tests"]);
     // The writer's pull request, whose weakening waits for an admin.

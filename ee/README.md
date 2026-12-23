@@ -8,8 +8,7 @@ say what), so both always read one shape.
 ## Proof host
 
 A Cloudflare Worker written in Rust (`workers-rs`), with R2 for files, D1 for records and one
-Durable Object per piece of work, and per repository, for its open pages, and one per person for
-their own space of agent sessions. CI streams a run to it
+Durable Object per piece of work, and per repository, for its open pages. CI streams a run to it
 while the run goes (`fearlezz run --ci`), and so does a signed in developer's `fearlezz run`; the
 host draws the work's page itself, live, for the people who may read the repository, who
 review it there, and for anyone a writer gave a share link.
@@ -669,109 +668,6 @@ CLI is signed in and the branch is on GitHub, waiting at most two seconds; `fear
 prints each open note and saves its pictures with the region drawn (ffmpeg, in the CLI) into
 the user cache folder, and a noted text as it is (a note on a text is about the whole text); the stop hook holds the agent once while notes are open.
 
-### A person's space and the board
-
-Each person has a space of their own on the host: the agent sessions on their machines, as the
-companion (`crates/fearlezz-companion`, installed once per machine with `fearlezz-companion
-setup`) reports them. The companion turns an agent tool's hooks into signals
-(`fearlezz_track::Signal`: which agent and session, its place `n` in the session, when, a kind of
-moment, where as a GitHub repository, branch and folder name, and a parent session) and sends
-them in batches. The space keeps every signal once and derives where each session stands when
-asked (`Session::derive` at that moment), so a session goes quiet by time alone; nothing derived
-is stored.
-
-- **One Durable Object per person** (`SpaceRoom`, `space.rs`), with its own SQLite
-  (`space/store.rs`, the space's only SQL): signals keyed by session (agent and id) and `n`,
-  each batch in one transaction, and per session the time of its newest signal.
-- **Named by the GitHub user id**, which never changes, not the login, which can. A browser
-  session and a CLI token keep their person's id beside them (`sessions.user_id`,
-  `cli_tokens.user_id`); one made before the column asks GitHub (`GET /user`) once and keeps it.
-- **Private.** The worker finds the space by the id of the person the CLI token or browser session
-  speaks for; nothing a request names reaches another person's space. Signals are written only
-  with a CLI token (a browser session is refused), and the board is read only with a browser
-  session (a token is refused); what the person says (an answer, an effort, a link, an attachment,
-  full send) also only from the app's own page as JSON (`access::speaker`), so no agent's token
-  ever answers or approves. Chat titles stay in this space; an organization sees nothing of it yet.
-- **The board** is "what is happening now": the person's sessions, newest activity first, at
-  most 200, those ended or quiet for over 7 days left out (and any session silent for 8 days).
-  A session whose repository and branch the host holds a work of names that work's page, only
-  when the person may read the repository (`access::can`, GitHub's word kept 5 minutes).
-- **Waits.** An ask (`asked`, with the tool's question, its options and the recommended one, and
-  the agent's last chat message (a stop carries the turn's last message too, the session's last
-  word), all optional so an older companion's ask still opens one) or a
-  request for full send opens a `fearlezz_track::Wait`, kept in the space's `waits` table. It
-  closes once: by the person's answer on the host, by an answer the tool saw (`answered`, only for a question or a permission and only an
-  answer that fits it; what the tool saw wins over full send), by the
-  session moving on in its tool (a later started, prompted, working, asked, stopped or ended;
-  only for a question or a permission; a request for full send closes when its session ends), or
-  at once by full send. Each batch settles the waits of
-  the sessions it touched in its own transaction, so signals may come in any order. What the agent
-  tells (a report, a title, an attachment, a link) never closes a wait.
-- **Full send.** A session the person marks (`full_sends`) answers its waits by itself, the rule
-  kept with each answer: a permission is allowed, a question takes the recommended option (one
-  without stays the person's), a full send request is approved. A session that ended answers
-  nothing more. Approving marks the session and answers its open waits; refusing answers its
-  request no and ends the mark. It never looks, accepts or merges for a person: a pull request
-  the host proves asks only on the overview, on its page and by browser push.
-- **Efforts.** `efforts`, `links` (the eight `LinkKind`s; part of is the parent, one per effort,
-  never a loop, a told one never replacing the person's) and `attachments` (a session to an
-  effort, seen, told or by the person, a told one never replacing the person's). An agent names
-  an effort by id or title; a title the space lacks makes one. The tree rolls up where each
-  effort stands from its sessions, their open waits and its parts. An effort reads only its
-  sessions that said anything in the board's window (8 days), so reading it never grows with
-  every session it ever had; the inbox shows the 500 oldest open waits.
-- **Migrations.** The space counts the migrations it ran in `migrations`, each in the
-  transaction that records it; the first is the tables made before they were counted.
-- **The way back.** The companion holds one socket to the person's space
-  (`/api/track/v1/companion`, opened with their CLI token and kept only while it holds), down
-  which the space tells `fearlezz_track::Down`: first what holds now (the sessions marked full
-  send, the answers given on the host in the last day to asks a tool put, the open status
-  requests), then each answer given on the host or by full send to a question or permission,
-  each full send mark or its end, and each status request. A request for a session's status
-  stays open (`status_asks`) until the session reports.
-- **Live.** `/live/board` hands the page's WebSocket to the person's space, which sends the
-  board with the inbox, the sessions marked full send and when the person last answered an ask,
-  then each session a batch changed, each wait that opened or closed, the efforts' tree when an
-  effort, a link, an attachment or a wait changed, every mark when one was set or ended, and on an alarm each
-  session that went quiet with no new signal (set for the next moment time alone moves a session,
-  while a board is open). A board whose sign in ended is closed with `1008` at the next change.
-- **Decay.** The space has one alarm, set for the earliest of the next quiet session an open
-  board must be told of and the day's decay (`Store::decay`, a day after it last ran): a session
-  whose last signal is past Recent (30 days) and whose efforts were all done over 30 days ago, or
-  that is on none, rolls into one row of `summaries` with what it reported, which its effort's
-  page still shows, and its signals go; past a year the summary keeps when and where only, past
-  three it goes. A session with an open wait stays whole. In a worker built with `test-hooks`,
-  `POST /__test/space/clock` moves the signed in person's space clock ahead (`{"ahead"}` in
-  milliseconds), `POST /__test/space/alarm` runs its decay and alarm now, and `GET` says how long
-  until its alarm.
-
-Track protocol, version 1. The companion names itself in `User-Agent` as
-`fearlezz-companion/<version>`.
-
-| Call | Does |
-| --- | --- |
-| `POST /api/track/v1/signals` | With a CLI token (`Authorization: Bearer fzh_…`), body `fearlezz_track::Batch` (`{"signals": [...]}`, oldest first). `200 {"new", "known"}` (`Accepted`): every signal is kept either way, so the companion may drop them. `401` with what to do when the token does not hold; `413` for more than 500 signals or a body over 1 MiB; `400` for a body that is no batch, an `n` of 0, a time beyond a JavaScript number, a session id, repository, branch, folder name, title or effort title over 256 characters, an ask's words, an option, a report or why full send is asked for over 4096, a last message or an answer's words over 16384, or an ask with over 32 options. A refused batch keeps nothing. |
-| `GET /api/track/v1/board` | With a browser session: `{"now", "sessions": [Session & {"work"?}]}`, `now` and every time in milliseconds since the epoch, `work` the path of the session's work. `401` without a session. |
-| `GET /api/track/v1/inbox` | With a browser session: `Inbox`, `{"now", "groups": [{"kind", "waits": [Wait]}]}`, the open waits by kind (question, permission, full send), oldest first, each naming who asks (`from`: a session and its signal). `401` without a session. |
-| `POST /api/track/v1/waits/<id>/answer` | The person's answer, as JSON from the app's page with a browser session: `{"answer": "option", "index"}`, `{"answer": "words", "words"}`, `{"answer": "yes"}` or `{"answer": "no"}`, with `"version"` (the wait's) and `"key"` (1 to 256 characters). `200` the wait as it now is; the same key again answers the same. `409 {"error", "wait"}` when it closed first (the error names who answered and where), or changed since that version; `400` for an answer it does not take; `404` for no such wait. A yes to a request for full send marks the session. |
-| `POST /api/track/v1/full-send` | `{"session": {"agent", "id"}, "approve"}` from the app's page: marks the session full send or refuses and ends it. `200 {"full_send", "closed"}`, the mark (`FullSend`) or null, and the waits that closed. |
-| `GET /api/track/v1/efforts` | With a browser session: `Tree`, `{"now", "efforts": [Row]}`, each row its effort, where it stands rolled up, its sessions (each with the agent's latest word) and its parts. |
-| `GET /api/track/v1/recent?days=7` or `days=30` | With a browser session: `Recent` (`fearlezz_track::Recent`, `ee/host/src/space/recent.rs`), `{"now", "days", "from", "week", "lines"}`: each effort of the window a line from its first fact (`from`, `began` when that is in the window) to when it was done (`to`, none while open), its parts as lines under it, and its stations oldest first (`started`, `pull_opened`, `proved` the day's last pass, `needs_you` with the ask's words and `open` while it waits, `merged`, `landed`, `working` now). The space reads its window through indexes (efforts open or done in it, attached sessions heard in it, waits that opened in it, merges it saw); the works those sessions are on come from the database, only those the person may read. `400` for another window, `401` without a session. A page reads it again on a `waits` or `efforts` message of the board's live connection. |
-| `POST /api/track/v1/efforts` | `{"title", "parent"?, "done"?}` from the app's page: makes an effort (`Effort`); `404` for a parent the space lacks. |
-| `GET /api/track/v1/efforts/<id>` | `Detail`: the effort's row, its links either way and what happened to it, newest first; and `works`, each work its sessions (its own and its parts') are on that the host holds and the person may read (`ee/host/src/space/worked.rs`): its repository, branch and page, its pull request (number, title, URL, open), its newest run (passed, failed, running or cancelled, its checks and those that failed, when it opened and how long it took, in milliseconds), how many runs it had, and its newest run's pictures (how many stills and films, a few stills as paths under a fresh grant to the run's files, and the newest look a person gave, by whom and when). `404` for one the space lacks. |
-| `POST /api/track/v1/efforts/<id>/links` | `{"link", "to"}` from the app's page: the link (`Link`). `400` to itself, `404` for an effort the space lacks, `409` for a part of that would loop. |
-| `POST /api/track/v1/efforts/<id>/done` | `{"done": true}` or `{"done": false}` from the app's page: the person says the effort is done (keeping when it was first done) or opens it again; the effort as it now is (`Effort`, `finished` its time and `person`). `400` without `done`, `404` for an effort the space lacks. |
-| `POST /api/track/v1/attachments` | `{"session": {"agent", "id"}, "effort"}` from the app's page: attaches a session as the person says (`Attachment`). |
-| `GET /api/track/v1/companion` | The companion's WebSocket, with a CLI token: first `{"kind": "now", "full_send": [SessionKey], "answers": [Delivered], "status": [StatusAsk]}`, then `{"kind": "answered", "session", "n", "answer", …, "who", "rule"?}`, `{"kind": "full_send", "session", "on"}` and `{"kind": "status_asked", "session", "at"}` (`fearlezz_track::Down`; a kind a companion does not know it passes over). Closed with `1008` once the token no longer holds. `401` without a token that holds, a browser session included; `426` without upgrading. |
-| `POST /api/track/v1/status` | `{"session": {"agent", "id"}}` from the app's page: `StatusAnswer`, `{"status": "delivered"}` once a working session's request is kept, told to its companion now or when it next connects (its agent reports after its current step; a stop or end without a report closes it), `{"status": "idle", "last_word"?}` for one that is not at work, `{"status": "ended", "last_word"?}`, or `{"status": "reported", "words", "at"}` when it reported since it last moved on. `404` for a session the space lacks. |
-| `GET /live/board` | The board's WebSocket, with a browser session: first `{"kind": "board", "now", "sessions", "inbox", "full_send", "answered"}` (`full_send` the sessions marked full send, `answered` when the person last answered an ask in the past week, or null), then `{"kind": "sessions", "now", "sessions"}` with each session that changed, `{"kind": "waits", "now", "waits"}` with each wait that opened or closed, `{"kind": "efforts", "tree"}`, and `{"kind": "full_send", "full_send"}` with every mark after one was set or ended. Without upgrading, the board as JSON. |
-
-No page reads the space any more: the overview at `/` is fed by the proofs alone, and the board,
-an effort's page and Recent are gone. The space itself goes next.
-
-The page's types of the track model are generated into `ee/app/src/track.ts`
-(`host-tests/tests/types.rs`).
-
 ### Browser push
 
 The host tells a person what needs them by browser push (desktop, and a phone with the page on
@@ -971,6 +867,9 @@ read it, and their role on it.
   repository. The `session` cookie (HttpOnly, Secure, SameSite=Lax) holds
   only the row's random 128 bit id. Logging out deletes the row, so an old cookie signs in
   no one.
+- **People are known by their GitHub user id**, which never changes, not the login, which can. A
+  session and a CLI token keep it beside them (`sessions.user_id`, `cli_tokens.user_id`); one
+  made before the column asks GitHub (`GET /user`) once and keeps it.
 - **GitHub's answers are cached** in D1 (`cache`): who may read a repository and their role
   there, per login and repository, and whether a repository is public and the default branch its
   showcase pictures come from, each for 5 minutes; GitHub's OIDC keys for

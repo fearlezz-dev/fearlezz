@@ -9,8 +9,12 @@ use p256::ecdsa::{Signature, VerifyingKey};
 use p256::elliptic_curve::sec1::ToEncodedPoint as _;
 
 use super::fake_push::{Received, Subscriber, fake_push};
-use super::waits::say;
 use super::*;
+
+/// What the person sends to `path`, as the app's page sends it.
+fn say(cookie: &str, path: &str, body: &Value) -> Answer {
+    super::admin::tool(path, cookie, body)
+}
 
 /// RFC 8291, section 5 and Appendix A: the one encrypted message the RFC spells out, every
 /// input fixed.

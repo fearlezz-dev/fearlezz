@@ -10,7 +10,7 @@
 use super::*;
 
 /// What a page sends to a tool: JSON from the app origin with the session `cookie`.
-fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
+pub(crate) fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
     let origin = world().worker.url.clone();
     let headers = [
         ("Origin", origin.as_str()),
@@ -375,6 +375,31 @@ fn settings_of(cookie: &str) -> Value {
     let answer = get("/api/v2/settings", &[("Cookie", cookie)]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     answer.json()
+}
+
+/// A session from before the host kept user ids learns its person's id from GitHub once.
+pub(crate) fn a_sign_in_from_before_user_ids_learns_its_id_once() {
+    let cookie = sign_in("elder-code", "/");
+    let id = cookie
+        .strip_prefix("session=")
+        .expect("signing in sets the session cookie");
+    world().worker.sql(&format!(
+        "UPDATE sessions SET user_id = NULL WHERE id = '{id}'"
+    ));
+    let github = &world().github;
+    let before = github.asked_as("elder", "/user");
+    for how in ["the id GitHub gave", "the id kept"] {
+        assert_eq!(
+            settings_of(&cookie)["login"],
+            "elder",
+            "the settings are found with {how}"
+        );
+    }
+    assert_eq!(
+        github.asked_as("elder", "/user") - before,
+        1,
+        "GitHub is asked once, and the id kept"
+    );
 }
 
 /// The share `id` in `settings`, if listed.
