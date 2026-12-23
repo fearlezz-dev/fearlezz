@@ -97,6 +97,21 @@ export async function noting(page: Page): Promise<void> {
       requestAnimationFrame(settling);
     };
     requestAnimationFrame(settling);
+    // The browser hands its recorder a picture only when something is drawn, and leaves one out
+    // while the recorder is behind. When that was the last thing the page drew, the film rests on
+    // the picture before it (a player on Pause that had long stopped). So one pixel no person sees
+    // is drawn again ten times a second, and the picture left out comes a moment later.
+    addEventListener("DOMContentLoaded", () => {
+      const beat = document.createElement("div");
+      beat.setAttribute("aria-hidden", "true");
+      beat.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;z-index:2147483647;pointer-events:none";
+      document.body.append(beat);
+      let odd = false;
+      setInterval(() => {
+        odd = !odd;
+        beat.style.background = odd ? "rgb(128 128 128 / 0.004)" : "rgb(128 128 128 / 0.008)";
+      }, 100);
+    });
     // The browser's switch to or from full screen is over once the page has drawn at its new
     // size, two frames after it says it switched.
     document.addEventListener("fullscreenchange", () =>

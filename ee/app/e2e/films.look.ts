@@ -27,8 +27,13 @@ const pause = (page: Page, ms: number) => page.waitForTimeout(ms);
 const snapshotOf = (name: string) => WORK[name]!.world.live as Snapshot & { kind: "snapshot" };
 
 /** Keeps the film of `page` as `work/<name>/<theme>` of the test's project, in the theme the
- * page was shown in. */
+ * page was shown in, once every animation that ends has ended: a film cut off while an outline is
+ * drawn or a part fades in ends on another picture each run. */
 async function keep(page: Page, info: TestInfo, name: string) {
+  await page.waitForFunction(() =>
+    document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Number.POSITIVE_INFINITY),
+  );
+  await pause(page, 300);
   const theme = (await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)) ? "dark" : "light";
   await page.close();
   const out = process.env.FEARLEZZ_OUT ?? "e2e";
@@ -55,6 +60,30 @@ async function playsThrough(page: Page) {
 
 /** The run a request is about, as its address names it. */
 const asked = (route: Route) => snapshotOf("waits-for-you").runs.find((r) => new URL(route.request().url()).pathname.includes(`/runs/${r.id}/`))!;
+
+/** Lets the film `play` starts run to `at` seconds and holds the page's clock there, still playing,
+ * until what it returns is called: how late a press reaches the page differs from run to run, and
+ * the page shows the moment a film is paused at to a hundredth of a second. Only the clock is
+ * held: the video itself may run on by the little the player lets it drift. */
+async function playsTo(page: Page, at: number, play: () => Promise<void>) {
+  await page.evaluate((ms) => {
+    const now = performance.now;
+    const frame = window.requestAnimationFrame;
+    // The player reads the time once, as it starts to play.
+    let from: number | undefined;
+    performance.now = () => (from ??= now.call(performance));
+    window.requestAnimationFrame = (run) => frame.call(window, (t) => run(from === undefined ? t : Math.max(from, Math.min(t, from + ms))));
+    Object.assign(window, {
+      letGo: () => {
+        performance.now = now;
+        window.requestAnimationFrame = frame;
+      },
+    });
+  }, at * 1000);
+  await play();
+  await test.expect(page.locator("[data-stage] [role=slider]")).toHaveAttribute("aria-valuenow", at.toFixed(2));
+  return () => page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+}
 
 /** Answers verdicts and notes as the host does: taken, then streamed to the page. */
 async function answers(page: Page, socket: Socket, seq: { n: number }) {
@@ -343,12 +372,12 @@ test("film: a new film plays at a click, and a drag notes its frame", async ({ p
   const layer = page.locator('[data-stage] [data-draw="after"]');
   await pause(page, 600);
   await full(page);
-  await layer.click();
-  await pause(page, 1200);
+  const letGo = await playsTo(page, 1.2, () => layer.click());
   // Dragged while it plays: it pauses on that frame, and the note marks it.
   const box = (await layer.boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.3);
   await page.mouse.down();
+  await letGo();
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.55, { steps: 20 });
   await page.mouse.up();
   await page.locator("textarea[data-words]").pressSequentially("The total jumps here", { delay: 40 });
