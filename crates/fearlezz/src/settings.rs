@@ -439,6 +439,8 @@ impl Settings {
             cargo: _,
             flutter_look: _,
             biome_runs: _,
+            biome_formats: _,
+            prettier_runs: _,
             grow: _,
             host: _,
         } = self;
@@ -467,8 +469,14 @@ impl Settings {
     /// text, which can change between builds of one version.
     pub(crate) fn fingerprint(&self) -> String {
         format!(
-            "{:?}{:?}{:?}{:?}{:?}{}{SKILL}",
-            self.tools, self.shipped, self.flutter_look, self.lints, self.grow, self.host
+            "{:?}{:?}{:?}{:?}{:?}{:?}{}{SKILL}",
+            self.tools,
+            self.shipped,
+            self.flutter_look,
+            self.lints,
+            self.grow,
+            [self.biome_runs, self.biome_formats, self.prettier_runs],
+            self.host
         )
     }
 
