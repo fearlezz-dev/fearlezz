@@ -4,7 +4,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
 import { onScreen, pick, serve, settled, show } from "./host";
-import { MANY, ONE_CHANGE, WORK, REVIEW_PATH, WORK_PATH } from "./states";
+import { MANY, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -225,7 +225,7 @@ test("a looks right taken back at once reaches the host after the looks right", 
 test.describe("a change of 60 pictures", () => {
   const steps = (page: Page) => page.evaluate(() => (window as unknown as { steps: string[] }).steps);
   const watched = async (page: Page) => {
-    await show(page, REVIEW_PATH, ONE_CHANGE);
+    await show(page, REVIEW_PATH, oneChange(60));
     const change = page.locator("[data-change-key]").first();
     await expect(change).toHaveAttribute("data-waits", "60");
     await change.evaluate((el) => {

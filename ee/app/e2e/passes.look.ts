@@ -91,6 +91,61 @@ test("a note on a change shows on every picture of it", async ({ page }) => {
   }
 });
 
+const [MOST, SOME, OTHER] = ["team/desktop/light.png", "profile/desktop/light.png", "profile/desktop/dark.png"] as const;
+
+test("y on the picture on which most changed answers for those with some of it", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["changes-less"]!.world);
+  expect(await spotNames(page)).toEqual([MOST, SOME, OTHER]);
+  await expect(page.locator(current)).toHaveAttribute("data-picture", `ee-page-look/${MOST}`);
+  await onScreen(page);
+  await page.keyboard.press("y");
+  for (const name of [MOST, SOME, OTHER]) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
+});
+
+test("y on a picture with less never answers for one with more, which shows next", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["changes-less"]!.world);
+  await page.keyboard.press("l");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", `ee-page-look/${SOME}`);
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(picture(page, SOME)).toHaveAttribute("data-verdict", "looks_right");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", `ee-page-look/${MOST}`);
+  for (const name of [MOST, OTHER]) await expect(picture(page, name)).not.toHaveAttribute("data-verdict", "looks_right");
+  // Undo takes back that one, and the first answers for what is left.
+  await page.keyboard.press("u");
+  await expect(picture(page, SOME)).not.toHaveAttribute("data-verdict", "looks_right");
+});
+
+test("x on the picture that showed all of a change leaves its others in the rest", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["changes-less"]!.world);
+  await page.keyboard.press("x");
+  await expect(page.locator("[data-review]")).toHaveAttribute("data-pass", "rest");
+  await onScreen(page);
+  await openIndex(page);
+  for (const name of [MOST, SOME, OTHER]) await expect(picture(page, name)).toBeVisible();
+});
+
+test("y never answers for a picture whose note is not on the one shown", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["changes-less"]!.world);
+  let asked: Record<string, unknown> | undefined;
+  await page.route("**/notes", async (route) => {
+    asked = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: {} });
+  });
+  await page.keyboard.press("l");
+  await page.keyboard.press("n");
+  await page.locator("textarea[data-words]").fill("The banner pushes the form down");
+  await page.locator("[data-add-note]").click();
+  await expect.poll(() => asked?.["picture"]).toBe(SOME);
+  expect(asked?.["also"] ?? []).toEqual([]);
+  await pick(page, `ee-page-look/${MOST}`);
+  await expect(page.locator("[data-notes] [data-note]")).toHaveCount(0);
+  await onScreen(page);
+  await page.keyboard.press("y");
+  for (const name of [MOST, OTHER]) await expect(picture(page, name)).toHaveAttribute("data-verdict", "looks_right");
+  await expect(picture(page, SOME)).not.toHaveAttribute("data-verdict", "looks_right");
+});
+
 test("pass 2 follows the tool's order", async ({ page }) => {
   await show(page, REVIEW_PATH, CHANGES);
   await page.keyboard.press("Tab");

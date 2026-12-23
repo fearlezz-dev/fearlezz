@@ -140,11 +140,11 @@ function changedStill(name: string, at: string): Picture {
 }
 
 /** A changed still whose comparison says its change: the parts `keys`, at the still's boxes, and
- * a whole change that is the same for the same keys. */
+ * a spot for each of them. */
 function keyedStill(name: string, at: string, keys: string[]): Picture {
   const still = changedStill(name, at);
   const boxes = still.comparison!.moments.map((m) => m.box);
-  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })), change: keys.join(" ") } };
+  return { ...still, comparison: { ...still.comparison!, parts: keys.map((key, i) => ({ key, box: boxes[i % boxes.length]! })), spots: keys.map((key, i) => ({ change: key, boxes: [boxes[i % boxes.length]!] })) } };
 }
 
 const same = (name: string, file: string): Picture => ({ name, kind: "still", change: "same", summary: "The same as before.", before: file, after: file, comparison: null });
@@ -200,6 +200,15 @@ const CHANGES_LOOK: Look = {
     keyedStill("team/desktop/light.png", "profile/light", LIGHT),
     keyedStill("settings/desktop/light.png", "profile/light", ["4f4fe4"]),
     ...LOOK.items.filter((p) => p.change === "gone" || p.change === "same"),
+  ],
+};
+// One look for three: one shows all that changed on the two others, which each show some of it.
+const LESS_LOOK: Look = {
+  ...LOOK,
+  items: [
+    keyedStill("profile/desktop/light.png", "profile/light", ["4fe4fe"]),
+    keyedStill("team/desktop/light.png", "profile/light", LIGHT),
+    keyedStill("profile/desktop/dark.png", "profile/dark", ["46e4fe"]),
   ],
 };
 const CHANGES_KEYS = Object.fromEntries(CHANGES_LOOK.items.map((p, i) => [p.name, `changes-key-${i}`]));
@@ -337,32 +346,33 @@ export const STUCK_SETTLED: Live = live(
   }),
 );
 
-/** One change that 60 pictures show, as a colour that moved on every screen, and nothing else. */
-export const ONE_CHANGE: World = (() => {
-  const items = Array.from({ length: 60 }, (_, n) => keyedStill(`screen-${String(n + 1).padStart(2, "0")}/desktop/light.png`, "profile/light", LIGHT));
+/** One change that `count` pictures show, as a colour that moved on every screen, and nothing
+ * else: `spots` changed on each. */
+export function oneChange(count: number, spots: string[] = LIGHT): World {
+  const items = Array.from({ length: count }, (_, n) => keyedStill(`screen-${String(n + 1).padStart(2, "0")}/desktop/light.png`, "profile/light", spots));
   const keys = Object.fromEntries(items.map((p, i) => [p.name, `one-key-${i}`]));
   return {
     viewer: WRITER,
     files: FILES,
     live: live(
       snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look: { ...LOOK, items }, keys } : c)))], {
-        review: review("waits", "60 pictures wait for your look at 8f3c2a1", { pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" })) }),
+        review: review("waits", `${count} pictures wait for your look at 8f3c2a1`, { pictures: items.map((p) => ({ check: "ee-page-look", name: p.name, key: keys[p.name]!, standing: "waits" })) }),
       }),
     ),
   };
-})();
+}
 
 /** The work page's states, by name: the still's screen is `work/<name>`. */
 /** The look whose changes are keyed, with `right` already said to look right. */
-function changesWorld(right: string[] = []): World {
+function changesWorld(right: string[] = [], look = CHANGES_LOOK): World {
   const rightOn = (name: string): PictureVerdict => ({ check: "ee-page-look", picture: name, key: CHANGES_KEYS[name]!, by: "mara", at: NOW - 120, run: "r2", head: HEAD });
   return {
     viewer: WRITER,
     files: FILES,
     live: live(
-      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look: CHANGES_LOOK, keys: CHANGES_KEYS } : c)))], {
-        review: review("waits", `${7 - right.length} pictures wait for your look at 8f3c2a1`, {
-          pictures: CHANGES_LOOK.items
+      snapshot([run("r2", HEAD, "done", allPassed().map((c) => (c.id === "ee-page-look" ? { ...c, look, keys: CHANGES_KEYS } : c)))], {
+        review: review("waits", `${look.items.filter((p) => p.change !== "same").length - right.length} pictures wait for your look at 8f3c2a1`, {
+          pictures: look.items
             .filter((p) => p.change !== "same")
             .map((p) => ({ check: "ee-page-look", name: p.name, key: CHANGES_KEYS[p.name]!, standing: right.includes(p.name) ? "looks_right" : "waits" })),
         }),
@@ -558,6 +568,8 @@ export const WORK: Record<string, { path?: string; world: World }> = {
   changes: { world: changesWorld() },
   // The same, with one picture of the first change said to look right in an earlier visit.
   "changes-begun": { world: changesWorld(["profile/desktop/light.png"]) },
+  // One look answers for two more pictures, on which only some of it changed.
+  "changes-less": { world: changesWorld([], LESS_LOOK) },
   // Pushed again after a review: the profile changed since mara said its dark theme looks right
   // and since the note on its light theme, so both say to look again.
   "look-again": {

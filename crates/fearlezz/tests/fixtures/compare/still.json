@@ -64,5 +64,17 @@
       "key": "fffddf"
     }
   ],
-  "change": "5796b865f77429c84d2e3d4aef97289f3d034fc371e9704d0b52a2d3e2fe8fc7"
+  "spots": [
+    {
+      "change": "5796b865f77429c84d2e3d4aef97289f3d034fc371e9704d0b52a2d3e2fe8fc7",
+      "boxes": [
+        [
+          308,
+          92,
+          972,
+          249
+        ]
+      ]
+    }
+  ]
 }
