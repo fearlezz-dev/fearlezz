@@ -36,6 +36,8 @@ enum Family {
     Script,
     /// A page: prose, but for its comments, its scripts and its styles.
     Page,
+    /// A page whose markup holds code between braces too.
+    Component,
     /// Annotations that name what they silence in strings.
     Jvm,
     /// Shells and YAML, where a `#` starts a comment only after a space.
@@ -97,8 +99,15 @@ const SYNTAXES: &[Syntax] = &[
         quotes: &[quote("\""), quote("'")],
     },
     Syntax {
-        files: &["svelte", "vue", "astro", "html"],
+        files: &["vue", "html"],
         family: Family::Page,
+        comment: "//",
+        blocks: C_BLOCK,
+        quotes: &[quote("\""), quote("'")],
+    },
+    Syntax {
+        files: &["svelte", "astro"],
+        family: Family::Component,
         comment: "//",
         blocks: C_BLOCK,
         quotes: &[quote("\""), quote("'")],
@@ -194,8 +203,10 @@ enum Next {
 struct Open {
     /// The braces open in each `${` of a template being read, the innermost last.
     templates: Vec<usize>,
-    /// What ends the script or the style of a page being read.
+    /// What ends the script, the style or the braces of a page being read.
     script: Option<&'static str>,
+    /// The braces open inside those braces.
+    braces: usize,
     /// What closes strings and is nowhere in the rest, so it is looked for once.
     unclosed: BTreeSet<String>,
 }
@@ -264,15 +275,23 @@ impl Syntax {
         source
     }
 
+    fn is_script(&self) -> bool {
+        matches!(
+            self.family,
+            Family::Script | Family::Page | Family::Component
+        )
+    }
+
     /// What `rest` starts with, after the code `before`.
     fn next(&self, rest: &str, before: &str, open: &mut Open) -> Next {
-        if self.family == Family::Page
-            && let Some(next) = page(rest, before, open)
+        if matches!(self.family, Family::Page | Family::Component)
+            && let Some(next) = page(rest, before, self.family == Family::Component, open)
         {
             return next;
         }
         // Elsewhere a `#` may be inside a word: `$#`, `${a#b}`, an anchor in a URL.
         if rest.starts_with(self.comment)
+            && !(self.is_script() && in_url(before))
             && (self.family != Family::Spaced
                 || before.chars().next_back().is_none_or(char::is_whitespace))
         {
@@ -286,7 +305,7 @@ impl Syntax {
         }
         let special = match self.family {
             Family::Rust => rust_text(rest, before, open),
-            Family::Script | Family::Page => script_text(rest, before, open),
+            Family::Script | Family::Page | Family::Component => script_text(rest, before, open),
             Family::Jvm | Family::Spaced | Family::Other => None,
         };
         if let Some(len) = special {
@@ -314,22 +333,55 @@ impl Syntax {
     }
 }
 
-/// What a page's `rest` starts with outside its scripts and styles; None inside one.
-fn page(rest: &str, before: &str, open: &mut Open) -> Option<Next> {
-    if let Some(end) = open.script {
-        if !rest.starts_with(end) {
+/// Whether `before` ends as an address does before its slashes, which markup may hold as it is.
+fn in_url(before: &str) -> bool {
+    ["http:", "https:"].iter().any(|s| before.ends_with(s))
+}
+
+/// What a page's `rest` starts with outside its scripts and styles, and outside its braces when
+/// those hold `code`; None inside one, where it reads as a script does.
+fn page(rest: &str, before: &str, code: bool, open: &mut Open) -> Option<Next> {
+    match open.script {
+        Some("}") => {
+            // A template inside the braces has braces of its own.
+            if !open.templates.is_empty() {
+                return None;
+            }
+            match rest.chars().next()? {
+                '{' => open.braces += 1,
+                '}' if open.braces == 0 => *open = Open::default(),
+                '}' => open.braces -= 1,
+                _ => return None,
+            }
+            return Some(Next::Code(1));
+        }
+        Some(end) => {
+            if rest.starts_with(end) {
+                *open = Open::default();
+                return Some(Next::Code(end.len()));
+            }
+            // A comment ends with its script, also on one line.
+            if end.starts_with('<') && rest.starts_with("//") && !in_url(before) {
+                let line = rest.split('\n').next().unwrap_or_default();
+                return Some(Next::Comment(line.find(end).unwrap_or(line.len())));
+            }
             return None;
         }
-        *open = Open::default();
-        return Some(Next::Code(end.len()));
+        None => {}
     }
     for (start, end) in [
         ("<script", "</script"),
         ("<style", "</style"),
         ("---", "---"),
+        ("{", "}"),
     ] {
-        // Astro's script is what its first lines fence.
-        if rest.starts_with(start) && (start != "---" || before.is_empty()) {
+        let here = match start {
+            // Astro's script is what its first lines fence.
+            "---" => before.is_empty(),
+            "{" => code,
+            _ => true,
+        };
+        if here && rest.starts_with(start) {
             open.script = Some(end);
             return Some(Next::Code(start.len()));
         }
@@ -492,6 +544,7 @@ struct Silenced {
     rules: Vec<Rule>,
 }
 
+#[derive(Clone)]
 struct Rule {
     /// As it is written; none for every rule.
     name: Option<String>,
@@ -798,6 +851,7 @@ fn is_group(lint: &str) -> bool {
 }
 
 /// One rule silenced at one place of a file.
+#[derive(Clone)]
 struct Found {
     path: String,
     line: u32,
@@ -807,6 +861,8 @@ struct Found {
     rule: Rule,
     /// It holds only for tests, under `cfg(test)`.
     test: bool,
+    /// The condition of the `cfg_attr` it is in; empty outside one.
+    when: String,
     /// The line of code it is about, which goes with it when it moves.
     about: String,
 }
@@ -818,6 +874,7 @@ impl Found {
             && self.file == old.file
             && self.rule.name == old.rule.name
             && self.test == old.test
+            && self.when == old.when
     }
 
     /// Whether `old` silences this and maybe more, where both are in one place.
@@ -826,6 +883,7 @@ impl Found {
             && (old.file || !self.file)
             && (old.rule.name.is_none() || self.rule.name == old.rule.name)
             && (self.test || !old.test)
+            && (old.when.is_empty() || self.when == old.when)
     }
 
     /// Whether both are about the same code, wherever that is now.
@@ -910,6 +968,7 @@ impl Source<'_> {
                         tools: silenced.tools,
                         rule,
                         test: false,
+                        when: String::new(),
                         about: self.about(at),
                     });
                 }
@@ -917,17 +976,26 @@ impl Source<'_> {
         }
     }
 
-    /// The code that is only there for tests: each item under `#[cfg(test)]` or `#[test]`.
+    /// The code that is only there for tests: each item under `#[cfg(test)]`, `#[test]` or
+    /// another crate's `#[tokio::test]`, with every attribute above it.
     fn tests(&self) -> Vec<Range<usize>> {
         let mut found = Vec::new();
-        for word in ["#[cfg(test)]", "#[test]"] {
+        for word in ["#[cfg(test)]", "#[test]", "::test]", "::test("] {
             for (at, _) in self.code.match_indices(word) {
-                let item = self.code.get(at + word.len()..).unwrap_or_default();
-                if let Some(n) = item.find(['{', ';'])
-                    && let Some(body) = self.closed(at + word.len() + n + 1)
-                    && item.get(n..).is_some_and(|i| i.starts_with('{'))
-                {
-                    found.push(at..body.end);
+                // `crate::test(1)` is a call.
+                if word.starts_with("::") && !self.own(at).starts_with("#[") {
+                    continue;
+                }
+                let line = self.lines.partition_point(|start| *start <= at);
+                // The item is after the attribute: past its bracket, or on the next line for
+                // one read only up to its arguments.
+                let from = if word.starts_with("::") {
+                    self.lines.get(line).copied().unwrap_or(self.code.len())
+                } else {
+                    at + word.len()
+                };
+                if let Some(body) = self.body(from) {
+                    found.push(self.attributes_above(line)..body.end);
                 }
             }
         }
@@ -935,6 +1003,38 @@ impl Source<'_> {
             found.push(0..self.code.len());
         }
         found
+    }
+
+    /// The braces of the item that starts at `from`; None for one that ends without any.
+    fn body(&self, from: usize) -> Option<Range<usize>> {
+        let mut depth = 0_usize;
+        for (n, c) in self.code.get(from..)?.char_indices() {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.saturating_sub(1),
+                '{' if depth == 0 => return self.closed(from + n + 1),
+                ';' if depth == 0 => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Where the attributes start that are above `line`, counted from 1, with its own.
+    fn attributes_above(&self, line: usize) -> usize {
+        let start = |line: usize| {
+            let at = line.checked_sub(1).and_then(|n| self.lines.get(n));
+            at.copied().unwrap_or_default()
+        };
+        let mut first = line;
+        while first > 1 {
+            let above = self.text.get(start(first - 1)..start(first));
+            if !above.is_some_and(|l| l.trim_start().starts_with("#[")) {
+                break;
+            }
+            first -= 1;
+        }
+        start(first)
     }
 
     /// `#[allow(..)]` and `#[expect(..)]`, also under a `cfg_attr`.
@@ -962,6 +1062,10 @@ impl Source<'_> {
             let conditional = attribute.trim_start().strip_prefix("cfg_attr(");
             let test = conditional.is_some_and(|c| after(c.trim_start(), "test").is_some())
                 || tests.iter().any(|t| t.contains(&at));
+            let when = conditional.map_or_else(String::new, |c| {
+                let start = inside.end - c.len();
+                self.condition(start).unwrap_or_default()
+            });
             let whole = at..inside.end + 1;
             for word in ["allow(", "expect("] {
                 for (n, _) in attribute.match_indices(word) {
@@ -989,6 +1093,7 @@ impl Source<'_> {
                                     every: is_group(lint),
                                 },
                                 test,
+                                when: when.clone(),
                                 about: self.about(&whole),
                             });
                         }
@@ -997,6 +1102,23 @@ impl Source<'_> {
                 }
             }
         }
+    }
+
+    /// The first argument that starts at `from`, with single spaces.
+    fn condition(&self, from: usize) -> Option<String> {
+        let mut depth = 0_usize;
+        let code = self.code.get(from..)?;
+        let end = code.char_indices().find_map(|(n, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.checked_sub(1)?,
+                ',' if depth == 0 => return Some(n),
+                _ => {}
+            }
+            None
+        })?;
+        let words = self.text.get(from..from + end)?.split_whitespace();
+        Some(words.collect::<Vec<_>>().join(" "))
     }
 
     /// `@Suppress("..")` and `@SuppressWarnings("..")`, also `@file:Suppress` and with their
@@ -1024,6 +1146,7 @@ impl Source<'_> {
                         tools: &[Tool::Detekt, Tool::Ktlint],
                         rule: suppressed(name),
                         test: false,
+                        when: String::new(),
                         about: self.about(&whole),
                     });
                 }
@@ -1070,7 +1193,7 @@ fn read(path: &str, text: &str) -> Vec<Found> {
     match syntax.family {
         Family::Rust => source.attributes(path, &mut found),
         Family::Jvm => source.annotations(path, &mut found),
-        Family::Script | Family::Page | Family::Spaced | Family::Other => {}
+        Family::Script | Family::Page | Family::Component | Family::Spaced | Family::Other => {}
     }
     if ENDS.iter().any(|end| text.contains(end)) {
         for f in found.iter_mut().filter(|f| f.by != "ts") {
@@ -1092,6 +1215,9 @@ fn pair(now: &mut Vec<Found>, before: &mut Vec<Found>, is: impl Fn(&Found, &Foun
     });
 }
 
+/// Tools whose comment for a whole file holds only from its own line on.
+const FROM_HERE: &[&str] = &["eslint", "stylelint", "swiftlint", "yamllint"];
+
 /// Takes out of `now`, what a file silences, all it silenced before too, and gives what it no
 /// longer does. `was` and `is` are its text before and now, `old` what it silenced.
 fn kept(now: &mut Vec<Found>, mut old: Vec<Found>, was: &str, is: &str) -> Vec<Found> {
@@ -1101,31 +1227,34 @@ fn kept(now: &mut Vec<Found>, mut old: Vec<Found>, was: &str, is: &str) -> Vec<F
     let (was, is) = crate::text::places(was, is);
     let at = |places: &[usize], line: u32| places.get(line as usize - 1).copied();
     let in_place = |new: &Found, old: &Found| at(&is, new.line) == at(&was, old.line);
-    // One that is narrower than what was there, or than what held for the whole file, silences
-    // nothing new.
-    let mut wider: Vec<bool> = now
-        .iter()
-        .map(|new| {
-            let covers = |old: &Found| {
-                new.within(old)
-                    && !new.same(old)
-                    && (old.file || in_place(new, old) || new.moved(old))
-            };
-            old.iter().any(covers)
-        })
-        .collect();
-    let mut wider = wider.drain(..);
-    now.retain(|_| !wider.next().unwrap_or_default());
+    let reaches = |old: &Found, new: &Found| {
+        old.file && (!FROM_HERE.contains(&old.by) || at(&was, old.line) <= at(&is, new.line))
+    };
+    let whole: Vec<Found> = old.iter().filter(|f| f.file).cloned().collect();
     // One that went with its code first, so that of two alike the new one is left.
     pair(now, &mut old, |new, old| new.same(old) && new.moved(old));
     pair(now, &mut old, |new, old| {
-        new.same(old) && (new.file || in_place(new, old))
+        new.same(old) && (in_place(new, old) || reaches(old, new))
+    });
+    // What the whole file silenced already is not new in one place of it.
+    now.retain(|new| !whole.iter().any(|old| new.within(old) && reaches(old, new)));
+    // Nor is what is narrower than the one it took the place of: one old for one line, which
+    // may name several rules now.
+    old.retain(|old| {
+        let covers = |new: &Found| new.within(old) && (in_place(new, old) || new.moved(old));
+        let Some(line) = now.iter().find(|new| covers(new)).map(|new| new.line) else {
+            return true;
+        };
+        now.retain(|new| new.line != line || !covers(new));
+        false
     });
     old
 }
 
 /// The suppressions of the worktree the base commit does not have, by file and line.
 fn new(config: &Config, wt: &Worktree) -> Result<Vec<Found>> {
+    let base =
+        |path: &str| -> Result<String> { Ok(wt.git.lossy_at(&wt.base, path)?.unwrap_or_default()) };
     let same = wt.git.same_content(&wt.base)?;
     let mut now: BTreeMap<&str, (Vec<Found>, String)> = BTreeMap::new();
     for path in &wt.changed {
@@ -1150,13 +1279,18 @@ fn new(config: &Config, wt: &Worktree) -> Result<Vec<Found>> {
     let renamed = wt.git.renamed(&wt.base)?;
     let mut left = Vec::new();
     let mut before = Vec::new();
-    let mut compared: BTreeSet<&str> = renamed.values().map(String::as_str).collect();
+    // A file that only moved took all it silenced along.
+    let mut compared: BTreeSet<&str> = renamed
+        .iter()
+        .filter(|(new, _)| same.contains(*new))
+        .map(|(_, old)| old.as_str())
+        .collect();
     for (path, (mut found, text)) in now {
         let old = renamed.get(path).map_or(path, String::as_str);
-        let was = wt.git.lossy_at(&wt.base, old)?.unwrap_or_default();
+        let was = base(old)?;
         before.append(&mut kept(&mut found, read(old, &was), &was, &text));
         left.append(&mut found);
-        compared.insert(path);
+        compared.insert(old);
     }
     if left.is_empty() {
         return Ok(left);
@@ -1164,8 +1298,7 @@ fn new(config: &Config, wt: &Worktree) -> Result<Vec<Found>> {
     // One that is left may have come with its code from any file that lost lines.
     for path in wt.git.lost_lines(&wt.base)? {
         if !compared.contains(path.as_str()) && syntax(&path).is_some() {
-            let was = wt.git.lossy_at(&wt.base, &path)?.unwrap_or_default();
-            before.append(&mut read(&path, &was));
+            before.append(&mut read(&path, &base(&path)?));
         }
     }
     pair(&mut left, &mut before, |new, old| {

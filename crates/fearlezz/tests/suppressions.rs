@@ -333,6 +333,17 @@ fn one_that_was_there_already_is_not_new() {
         &[("a.ts", None), ("x/a.ts", Some(&script("../a")))],
     );
     assert_eq!(found, none());
+    // Its file renamed, and its code taken to another file at once.
+    let rest = "fn d() {\n    1;\n    2;\n    3;\n    4;\n    5;\n    6;\n    7;\n}\n";
+    let found = change(
+        &[("a.rs", &format!("{rest}{old}"))],
+        &[
+            ("a.rs", None),
+            ("a/mod.rs", Some(rest)),
+            ("a/x.rs", Some(old)),
+        ],
+    );
+    assert_eq!(found, none());
 }
 
 #[test]
@@ -363,6 +374,38 @@ fn a_narrower_one_is_not_new_and_a_wider_one_is() {
         assert!(!edit(path, wide, narrow), "{narrow}");
         assert!(edit(path, narrow, wide), "{wide}");
     }
+    // One wide one makes room for one line, not for more.
+    assert!(edit(
+        "a.py",
+        "import a  # noqa\n",
+        "import a  # noqa: F401\nimport b  # noqa: F401\n"
+    ));
+    // Another condition is another place.
+    let on =
+        |when: &str| format!("#![cfg_attr({when}, allow(clippy::unwrap_used))]\nfn a() {{}}\n");
+    assert!(!edit(
+        "a.rs",
+        &on("windows"),
+        &format!("{}fn b() {{}}\n", on("windows"))
+    ));
+    assert!(edit("a.rs", &on("windows"), &on("any(windows, unix)")));
+    assert!(edit(
+        "a.rs",
+        &on("any(test, unix)"),
+        "#![allow(clippy::unwrap_used)]\nfn a() {}\n"
+    ));
+    // ESLint's comment for a file holds from its own line on.
+    let low = "a();\n\nb();\n/* eslint-disable no-debugger */\nc();\n";
+    assert!(edit(
+        "a.ts",
+        low,
+        &low.replace("a();", "a(); // eslint-disable-line no-debugger")
+    ));
+    assert!(!edit(
+        "a.ts",
+        low,
+        &low.replace("c();", "c(); // eslint-disable-line no-debugger")
+    ));
     // What holds for a part of a file says nothing of the rest.
     let part = "/* eslint-disable no-debugger */\na();\n/* eslint-enable */\nb();\n";
     assert!(edit(
@@ -426,17 +469,23 @@ fn a_copy_and_one_taken_from_elsewhere_are_new() {
 #[test]
 fn a_rule_tests_may_break_does_not_block_there() {
     let helper = "#[allow(clippy::expect_used, clippy::unwrap_used)]\nfn a() {}\n";
-    let inside = "#![cfg_attr(test, allow(clippy::expect_used))]\nfn b() {}\n\n#[cfg(test)]\nmod tests {\n    #[allow(clippy::expect_used)]\n    fn c() {}\n}\n";
+    let inside = "#![cfg_attr(test, allow(clippy::expect_used))]\nfn b() {}\n\n#[cfg(test)]\nmod tests {\n    #[allow(clippy::expect_used)]\n    fn c() {}\n}\n\n#[allow(clippy::expect_used)]\n#[tokio::test]\nasync fn d(a: [u8; 4]) {}\n";
     let (warned, listed) = new(&[
         ("tests/a.rs", helper),
         ("src/a.rs", helper),
         ("src/b.rs", inside),
+        // A call of a function named `test` makes no test of what follows it.
+        (
+            "src/c.rs",
+            "fn a() {\n    crate::test(1);\n}\n\n#[allow(clippy::expect_used)]\nfn b() {}\n",
+        ),
     ]);
     assert_eq!(
         warned,
         [
             "clippy::expect_used@src/a.rs:1",
             "clippy::unwrap_used@src/a.rs:1",
+            "clippy::expect_used@src/c.rs:5",
             "clippy::unwrap_used@tests/a.rs:1"
         ]
     );
@@ -445,6 +494,7 @@ fn a_rule_tests_may_break_does_not_block_there() {
         [
             "clippy::expect_used@src/b.rs:1",
             "clippy::expect_used@src/b.rs:6",
+            "clippy::expect_used@src/b.rs:10",
             "clippy::expect_used@tests/a.rs:1"
         ]
     );
@@ -555,6 +605,26 @@ fn every_way_a_linter_takes_it_counts() {
         ),
         ("a.yaml", "name: don't # gitleaks:allow", "*"),
         (
+            "a.tsx",
+            "const a = <a>https://x.y</a>; // eslint-disable-line no-debugger",
+            "no-debugger",
+        ),
+        (
+            "a.html",
+            "<script>a(); // x</script>\n<!-- eslint-disable -->",
+            "*",
+        ),
+        (
+            "a.svelte",
+            "<b onclick={() => {\n  // @ts-ignore\n  a(`${{}}`);\n}}>Don't</b>",
+            "*",
+        ),
+        (
+            "a.astro",
+            "---\na();\n---\n<p>`Don't</p>\n{/* @ts-expect-error */}\n<A />",
+            "*",
+        ),
+        (
             "a.svelte",
             "<p>src/* `files</p>\n<script>\n  // eslint-disable-next-line no-debugger\n</script>",
             "no-debugger",
@@ -573,10 +643,18 @@ fn a_file_that_is_not_all_text_is_read_as_far_as_it_is() {
     let repo = synced(CONFIG, &[("b.ts", "b();\n")]);
     repo.git(&["switch", "-q", "main"]);
     std::fs::write(repo.path("a.py"), b"a = 1\nb = '\xe9'\nc = 1\n").unwrap();
+    // A submodule named like a source file, whose commits are not here.
+    std::fs::create_dir_all(repo.path("lib/chart.js")).unwrap();
+    let submodule = |digit: char| {
+        let entry = format!("160000,{},lib/chart.js", digit.to_string().repeat(40));
+        repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    submodule('a');
     repo.commit("chore: a");
     repo.git(&["switch", "-q", "-C", "change"]);
     std::fs::write(repo.path("a.py"), b"b = '\xe9'\nc = 1  # noqa\n").unwrap();
     repo.write("b.ts", "// @ts-ignore\nb();\n");
+    submodule('b');
     repo.commit("refactor: a");
     let out = repo.fz(&["run", "--ci"]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);

@@ -91,10 +91,12 @@ impl Git {
         self.git(&["show", &format!("{commit}:{path}")]).map(Some)
     }
 
-    /// The text of `path` in `commit` as far as it is text, None when it has no such file.
+    /// The text of `path` in `commit` as far as it is text, None when it has no such file: a
+    /// submodule and a folder are none.
     pub(crate) fn lossy_at(&self, commit: &str, path: &str) -> Result<Option<String>> {
-        let listed = self.git(&["ls-tree", "--name-only", "--full-tree", commit, "--", path])?;
-        if listed.trim().is_empty() {
+        // `mode type hash`, a tab and the path.
+        let listed = self.git(&["ls-tree", "--full-tree", commit, "--", path])?;
+        if listed.split_whitespace().nth(1) != Some("blob") {
             return Ok(None);
         }
         let mut show = Command::new("git");
