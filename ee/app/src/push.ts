@@ -1,27 +1,25 @@
-// Browser push, as the settings page shows it (`GET /api/track/v1/push`): the browsers push is
+// Browser push, as the settings page shows it (`GET /api/v2/push`): the browsers push is
 // on in and which kinds of ask push. What a push says is the host's (ee/host/src/push.rs); the
 // service worker that shows it is ee/app/public/sw.js.
 
 import { agoShort } from "./admin";
-import type { WaitKind } from "./track";
+import type { AskKind } from "./proof";
 
 /** A browser push is on in: its id (the start of the SHA-256 of its endpoint), its name and
  * platform as its User-Agent said, and when push was turned on in it (milliseconds). */
 export type Browser = { id: string; name: string; platform: string; added: number };
 
 /** What the host answers: the browsers, and the kinds of ask that do not push. */
-export type Push = { browsers: Browser[]; off: WaitKind[] };
+export type Push = { browsers: Browser[]; off: AskKind[] };
 
 /** Every kind of ask, in the order the table lists them, with what it is called and when it
  * pushes. */
-export const KINDS: { kind: WaitKind; name: string; when: string }[] = [
+export const KINDS: { kind: AskKind; name: string; when: string }[] = [
   { kind: "merge", name: "Merge", when: "its proof passed and every picture looks right" },
   { kind: "look", name: "Look", when: "a picture changed and waits for your look" },
   { kind: "accept", name: "Accept", when: "a change weakens the proof and waits for an admin" },
-  { kind: "question", name: "Answer", when: "an agent asks you a question" },
-  { kind: "permission", name: "Permission", when: "an agent asks to run something" },
-  { kind: "by_hand", name: "Stuck", when: "a review stayed stuck after the host looked again" },
-  { kind: "full_send", name: "Full send", when: "an agent asks to go on by itself" },
+  { kind: "stuck", name: "Stuck", when: "a review stayed stuck after the host looked again" },
+  { kind: "conflict", name: "Conflict", when: "a pull request no longer merges into its base" },
 ];
 
 /** A browser's row after its name: its platform and when push was turned on in it,
@@ -31,7 +29,7 @@ export function browserWords(browser: Browser, nowMs: number): string {
 }
 
 /** The kinds that push once `kind` is set `on`, as the host keeps them: the ones turned off. */
-export function toggled(off: readonly WaitKind[], kind: WaitKind, on: boolean): WaitKind[] {
+export function toggled(off: readonly AskKind[], kind: AskKind, on: boolean): AskKind[] {
   const rest = off.filter((k) => k !== kind);
   return on ? rest : [...rest, kind];
 }
@@ -55,7 +53,7 @@ export function whyNot(here: Here): string | undefined {
     case "unsupported":
       return "This browser cannot take pushes.";
     case "host-off":
-      return "This host does not push yet: its VAPID key is not set.";
+      return "Notifications are not set up on this host yet, so nothing can be sent. Whoever runs the host turns them on once, by giving it a key (VAPID_KEY).";
     default:
       return undefined;
   }

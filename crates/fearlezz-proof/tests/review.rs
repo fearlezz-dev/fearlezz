@@ -98,6 +98,7 @@ fn entry(id: &str, outcome: Ran) -> Check {
         platform: None,
         key: None,
         reused: None,
+        on_main: None,
         run: "true".into(),
         stage: "working".into(),
         outcome,
@@ -115,6 +116,8 @@ fn entry(id: &str, outcome: Ran) -> Check {
         }),
         not_run: None,
         unstable: false,
+        no_answer: false,
+        scheduled: false,
         red: None,
         log: None,
     }

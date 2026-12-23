@@ -929,6 +929,7 @@ const LANDING_HEALTH: Health = (() => {
         trail,
       };
     }),
+    flips: [{ check: "tests/ee on linux", times: 2, last: NOW - 3600 * 5, path: `${REPOSITORY_PATH}/work/feat%2Fdark-mode` }],
     flaky: [
       { check: "tests/ee", name: "a_live_page_of_a_private_repository_ends_with_its_access", times: 3, last: NOW - 3600 },
       { check: "ee-page-look", name: "films.look.ts > a film plays from its first mark", times: 1, last: NOW - 86400 * 2 },
@@ -1059,7 +1060,7 @@ const REPOSITORY_HEALTH: Health = {
 
 /** The repository page's states: the still's screen is `repository/<name>`. */
 /** The health of a repository no CI run has ended with its proof in yet. */
-const NO_RUNS: Health = { runs: 0, history: [], checks: [], flaky: [], failing: [], reused: 0, saved: 0, time: { attempts: 0, took: 0, lanes: [] } };
+const NO_RUNS: Health = { runs: 0, history: [], checks: [], flips: [], flaky: [], failing: [], reused: 0, saved: 0, time: { attempts: 0, took: 0, lanes: [] } };
 
 export const REPOSITORY_STATES: Record<string, World> = {
   works: {
@@ -1105,7 +1106,7 @@ export const REPOSITORY_STATES: Record<string, World> = {
   // Runs ended but nothing is open, no test was flaky and no job of those runs was timed.
   "no-open": {
     live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] },
-    health: { ...REPOSITORY_HEALTH, flaky: [], time: { attempts: 3, took: 470, lanes: [] }, checks: REPOSITORY_HEALTH.checks.map((c) => ({ ...c, platform: null })) },
+    health: { ...REPOSITORY_HEALTH, flips: [], flaky: [], time: { attempts: 3, took: 470, lanes: [] }, checks: REPOSITORY_HEALTH.checks.map((c) => ({ ...c, platform: null })) },
   },
   // The host could not answer for its health: one notice says so, once.
   unloaded: { live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] } },
@@ -1204,19 +1205,21 @@ export const HERE_ENDPOINT = "https://fcm.googleapis.com/fcm/send/this-browser";
 /** The id the host gives the browser with `endpoint`. */
 const browserId = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
 
-/** Push on in this browser and a phone's home screen, every kind but full send pushing. */
+/** Push on in this browser and a phone's home screen, every kind but a conflict pushing. */
 const PUSH_ON: Push = {
   browsers: [
     { id: browserId(HERE_ENDPOINT), name: "Chrome", platform: "Linux", added: (NOW - 3 * 86400) * 1000 },
     { id: browserId("https://web.push.apple.com/phone"), name: "Home screen app", platform: "iPhone", added: (NOW - 2 * 3600) * 1000 },
   ],
-  off: ["full_send"],
+  off: ["conflict"],
 };
 
 /** The settings page's states: `settings/<name>`. The band names the person from their home.
- * `full` has push off, `push-on` has it on here and on a phone. */
+ * `full` has push off, `push-on` has it on here and on a phone, and `push-not-set-up` is on a host
+ * without a key to push with. */
 export const SETTINGS_STATES: Record<string, World> = {
   full: { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] } },
   empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] }, push: { browsers: [], off: [] } },
   "push-on": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT },
+  "push-not-set-up": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] }, pushOff: true },
 };

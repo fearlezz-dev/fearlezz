@@ -429,6 +429,55 @@ fn a_check_can_say_with_which_exits_its_tool_reports_problems() {
     assert!(!out.ok, "{}", out.stdout);
 }
 
+/// A failing exit that failed the check only means problems once it reports findings, and those
+/// may all be hints.
+#[test]
+fn reporting_findings_so_a_failing_exit_passes_weakens_the_proof() {
+    let repo = reporting("exit 0", "\"jsonl\"");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let with = |findings: &str| {
+        repo.write("fearlezz.toml", &config.replace("\"jsonl\"", findings));
+        repo.commit("config");
+        repo.fz(&["run", "--ci"])
+    };
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write(
+        "fearlezz.toml",
+        &config.replace("findings = \"jsonl\"\n", ""),
+    );
+    repo.commit("no findings yet");
+    repo.branch("feat/findings");
+    let lowered = "{ read = \"jsonl\", on = \"everywhere\", level = \"gate\", lints = [\"ruff\"] }\n\
+                   [lints.ruff]\nE501 = \"hint\"";
+    let out = with(lowered);
+    assert!(
+        out.stdout.contains("weakens lint: its command"),
+        "{}",
+        out.stdout
+    );
+    let out = with("\"jsonl\"");
+    assert!(!out.ok, "{}", out.stdout);
+    let line =
+        "weakens lint: its command may end with a failing exit when it reports problems (+1)";
+    assert!(out.stdout.contains(line), "{}", out.stdout);
+    for findings in [
+        "{ read = \"jsonl\", exits = [] }",
+        "{ read = \"jsonl\", on = \"everywhere\", level = \"gate\" }",
+        "{ read = \"jsonl\", on = \"everywhere\", level = \"gate\", lints = [\"ruff\"] }\n\
+         [lints.ruff]\nE501 = \"gate\"",
+        // Each issue of the analyzer blocks, and so does a build of cargo that failed.
+        "{ read = \"dart\", on = \"everywhere\" }",
+        "{ read = \"cargo\", on = \"everywhere\" }",
+    ] {
+        let out = with(findings);
+        assert!(
+            !out.stdout.contains("weakens"),
+            "{findings}: {}",
+            out.stdout
+        );
+    }
+}
+
 #[test]
 fn taking_more_exits_for_problems_weakens_the_proof() {
     let repo = reporting("exit 0", "\"jsonl\"");

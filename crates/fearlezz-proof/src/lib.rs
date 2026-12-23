@@ -118,6 +118,16 @@ impl Ran {
     }
 }
 
+/// A run of a check that a push to the default branch started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct OnMain {
+    /// When it started, as RFC 3339 writes it.
+    pub at: String,
+    /// The machine its platform asked for: the runner's label, the OS and the matrix values.
+    pub machine: String,
+}
+
 /// One check the run took up.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -131,10 +141,16 @@ pub struct Check {
     /// The hash of what it read, so CI on a later commit can tell a pass still holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Where its pass was seen, when it did not run here: the base commit's CI, which ran it
-    /// on the same inputs (that run's page, or the commit without one).
+    /// Where its pass was seen, when it did not run here: the base branch's CI, or for a push to
+    /// the default branch that of an earlier push, which ran it on the same inputs (that run's
+    /// page, or the commit without one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reused: Option<String>,
+    /// When and on what it really ran, when a push to the default branch ran it and it passed;
+    /// a pass that stands in for it later keeps this. Only such a pass can stand in for a run
+    /// of a later push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_main: Option<OnMain>,
     /// The whole command.
     pub run: String,
     /// The stage it belongs to.
@@ -170,6 +186,12 @@ pub struct Check {
     /// The same inputs gave both outcomes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unstable: bool,
+    /// It failed before it could say anything about its inputs, such as without its secret.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_answer: bool,
+    /// It runs on a schedule and not for each change, as it relies on real infrastructure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scheduled: bool,
     /// What red before green showed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub red: Option<Red>,

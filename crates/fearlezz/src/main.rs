@@ -554,7 +554,8 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
 
 /// Prints the legs a matrix runs, as JSON for GitHub's `matrix.include`. A pull request leaves
 /// out each check whose pass the base branch's CI proof shows for the same inputs on the same
-/// platform, or an earlier run of its own shows of this very commit, and every leg left with
+/// platform, or an earlier run of its own shows of this very commit, a push to the default
+/// branch each its own proof shows on a platform with `reuse-on-push`, and every leg left with
 /// nothing to run.
 fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let workflow = action::Workflow::read();
@@ -569,19 +570,21 @@ fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     Ok(true)
 }
 
-/// The CI proofs a pull request keeps passes of: the base branch's, and the one an earlier run
-/// of its own made of this very commit.
+/// The CI proofs a run keeps passes of. A pull request: the base branch's, and the one an
+/// earlier run of its own made of this very commit. A push to the default branch: its own.
 struct Kept {
     base: Option<legs::Reuse>,
     earlier: Option<legs::Earlier>,
+    own: Option<legs::Own>,
 }
 
 impl Kept {
-    /// Both, from the folder `--reuse` names, for the commit `now` proves.
+    /// Each that applies, from the folder `--reuse` names, for the commit `now` proves.
     fn read(dir: Option<&Path>, workflow: &action::Workflow, now: &proof::Proof) -> Kept {
         Kept {
             base: legs::Reuse::read(dir, workflow.pull().is_some()),
             earlier: legs::Earlier::read(dir, now, workflow.own_branch()),
+            own: legs::Own::read(dir, now, workflow.pushed_default().is_some()),
         }
     }
 }
@@ -606,9 +609,8 @@ fn reused(
     Ok((on_base == key).then_some(pass))
 }
 
-/// The legs of the plan: each leg with the checks whose pass neither the base's proof nor the
-/// commit's earlier one shows, and none left with nothing to run. A check with pictures in the
-/// earlier proof runs again when its leg does, since the proof host keeps a leg's pictures on the
+/// The legs of the plan: each leg with the checks whose pass no proof in `kept` shows, and none
+/// left with nothing to run. A check with pictures in the earlier proof runs again when its leg does, since the proof host keeps a leg's pictures on the
 /// leg's newest run and would lose them, and when it runs again on another platform, since a
 /// look names no platform to keep it by.
 fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<legs::Leg<'c>>> {
@@ -623,6 +625,12 @@ fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<
                 && reused(ctx, wt, base, check, platform.as_deref())?.is_some()
             {
                 continue;
+            }
+            if let Some(own) = &kept.own {
+                let key = wt.inputs(check)?.key;
+                if own.pass(check, leg.platform, &key).is_some() {
+                    continue;
+                }
             }
             if let Some(earlier) = &kept.earlier {
                 let key = wt.inputs(check)?.key;
@@ -683,6 +691,8 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     // The checks whose result the commit's earlier proof gives.
     let mut from_earlier: Vec<String> = Vec::new();
     let mut kept_names: Vec<String> = Vec::new();
+    // What of the gate's proof stands for a check of this push without a run of its own.
+    let mut own_lines: Vec<String> = Vec::new();
     for leg in legs::legs(&ctx.config) {
         let platform = leg.platform_name();
         for check in &leg.checks {
@@ -703,6 +713,13 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                     .any(|l| l.id == leg.id && l.checks.iter().any(|c| c.id == check.id));
                 if let Some(base) = kept.base.as_ref().filter(|_| left_out) {
                     pass = reused(&ctx, &mut wt, base, check, platform.as_deref())?;
+                }
+                if let Some(own) = kept.own.as_ref().filter(|_| left_out) {
+                    let key = wt.inputs(check)?.key;
+                    pass = own.pass(check, leg.platform, &key);
+                    if let Some(pass) = &pass {
+                        own_lines.push(kept_on_main(pass));
+                    }
                 }
                 if let Some(earlier) = kept.earlier.as_ref().filter(|_| left_out && pass.is_none())
                 {
@@ -740,7 +757,10 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     }
     // Each leg that needs the preview deploys the same tree; the first one found names it.
     proof.preview = found.iter().find_map(|l| l.proof.preview.clone());
-    let mut kept_line = None;
+    for line in &own_lines {
+        println!("{line}");
+    }
+    let mut kept_line = (!own_lines.is_empty()).then(|| own_lines.join("\n\n"));
     if let Some(earlier) = kept.earlier.as_ref().filter(|_| !from_earlier.is_empty()) {
         proof.looks.extend(earlier.looks(&from_earlier));
         proof.preview = proof.preview.or_else(|| earlier.preview());
@@ -783,6 +803,17 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     report::print_unshown(&proof);
     println!("next: {}", Next::CommitProven);
     Ok(blockers.is_empty())
+}
+
+/// The line that says a check of a push to the default branch did not run again: when it ran,
+/// and where.
+fn kept_on_main(pass: &proof::Check) -> String {
+    let at = pass.on_main.as_ref().map_or("", |ran| ran.at.as_str());
+    let run = pass.reused.as_deref().unwrap_or_default();
+    format!(
+        "{} did not run again: it passed on the same inputs at {at} ({run})",
+        pass.name()
+    )
 }
 
 /// Where what a split proof weakens gets past: an admin's accept of exactly it at the head, as

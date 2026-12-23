@@ -897,7 +897,7 @@ fn the_gate_opens_and_closes_a_run_of_its_own() {
         open["source"]["gate"], true,
         "it says it is the gate: {open:#}"
     );
-    // A push reuses nothing, so its plan, which the gate names, is every leg.
+    // A push reuses nothing here, so its plan, which the gate names, is every leg.
     assert_eq!(open["source"]["planned"], json!(["proof"]), "{open:#}");
     let done = host.sent("POST", "/api/v2/runs/r1/done");
     let ids: Vec<&str> = done["proof"]["checks"]

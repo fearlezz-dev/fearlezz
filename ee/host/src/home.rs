@@ -275,6 +275,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
             listed,
             author,
             asks,
+            asked,
         } in open
         {
             if main.map(String::as_str) == Some(listed.work.branch.as_str()) {
@@ -291,11 +292,11 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
                 asks.into_iter()
                     .filter(|ask| role >= ask.kind.needs())
                     .map(|ask| Waiting {
+                        since: asked.get(&ask.kind).copied().unwrap_or(listed.active),
                         kind: ask.kind,
                         work: listed.work.clone(),
                         path: listed.path.clone(),
                         words: ask.words,
-                        since: listed.active,
                     }),
             );
             let theirs = author.is_some_and(|a| a.eq_ignore_ascii_case(&person.login));

@@ -157,6 +157,15 @@ impl Reader {
         self.format().exits
     }
 
+    /// Whether each problem its tools report blocks, before a check or a lint table says
+    /// otherwise. For cargo only those of a build that failed count, and such a build always
+    /// leaves one that blocks.
+    pub(crate) fn blocks(self) -> bool {
+        let levels = self.format().levels;
+        self == Reader::Cargo
+            || !levels.is_empty() && levels.iter().all(|(_, level)| *level == Level::Gate)
+    }
+
     /// Whether the check's stdout holds the findings, so it is kept apart from the log.
     pub(crate) fn reads_stdout(self) -> bool {
         self.format().source.reads_stdout()

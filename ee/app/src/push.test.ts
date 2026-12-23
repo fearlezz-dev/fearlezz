@@ -4,8 +4,8 @@ import { KINDS, browserWords, idOf, keyBytes, toggled, whyNot } from "./push";
 describe("push", () => {
   test("every kind of ask has a row, once", () => {
     const kinds = KINDS.map((k) => k.kind);
-    expect(new Set(kinds).size).toBe(7);
-    expect(kinds).toEqual(["merge", "look", "accept", "question", "permission", "by_hand", "full_send"]);
+    expect(new Set(kinds).size).toBe(5);
+    expect(kinds).toEqual(["merge", "look", "accept", "stuck", "conflict"]);
   });
 
   test("a browser's row says its platform and when push was turned on", () => {
@@ -25,6 +25,7 @@ describe("push", () => {
     expect(whyNot({ kind: "on", id: "x" })).toBeUndefined();
     expect(whyNot({ kind: "home-screen" })).toContain("Add to Home Screen");
     expect(whyNot({ kind: "blocked" })).toContain("blocked");
+    expect(whyNot({ kind: "host-off" })).toContain("not set up");
   });
 
   test("a browser's id is the start of its endpoint's SHA-256, as the host makes it", async () => {

@@ -127,6 +127,10 @@ history: Array<RunHealth>,
  */
 checks: Array<CheckHealth>, 
 /**
+ * Each check that passed and failed on the same inputs, most often first.
+ */
+flips: Array<Flip>, 
+/**
  * Each test that passed only when run again, most often first.
  */
 flaky: Array<FlakyTest>, 
@@ -222,6 +226,24 @@ seconds: number, } | { "kind": "failed",
  */
 seconds: number, } | { "kind": "reused" } | { "kind": "absent" };
 
+export type Flip = { 
+/**
+ * Its name, with its platform when it names one.
+ */
+check: string, 
+/**
+ * On how many different inputs it gave both answers.
+ */
+times: number, 
+/**
+ * When it last failed on any of those, in seconds since the epoch.
+ */
+last: number, 
+/**
+ * The path of the work's page where it did.
+ */
+path: string, };
+
 export type FlakyTest = { 
 /**
  * The check that ran it.
@@ -316,6 +338,16 @@ ran: number,
  * In how many of those it failed.
  */
 failed: number, };
+
+export type OnMain = { 
+/**
+ * When it started, as RFC 3339 writes it.
+ */
+at: string, 
+/**
+ * The machine its platform asked for: the runner's label, the OS and the matrix values.
+ */
+machine: string, };
 
 export type Listed = { 
 /**
@@ -1411,10 +1443,17 @@ platform?: string | null,
  */
 key?: string | null, 
 /**
- * Where its pass was seen, when it did not run here: the base commit's CI, which ran it
- * on the same inputs (that run's page, or the commit without one).
+ * Where its pass was seen, when it did not run here: the base branch's CI, or for a push to
+ * the default branch that of an earlier push, which ran it on the same inputs (that run's
+ * page, or the commit without one).
  */
 reused?: string | null, 
+/**
+ * When and on what it really ran, when a push to the default branch ran it and it passed;
+ * a pass that stands in for it later keeps this. Only such a pass can stand in for a run
+ * of a later push.
+ */
+on_main?: OnMain | null, 
 /**
  * The whole command.
  */
@@ -1467,6 +1506,14 @@ not_run?: string | null,
  * The same inputs gave both outcomes.
  */
 unstable?: boolean, 
+/**
+ * It failed before it could say anything about its inputs, such as without its secret.
+ */
+no_answer?: boolean, 
+/**
+ * It runs on a schedule and not for each change, as it relies on real infrastructure.
+ */
+scheduled?: boolean, 
 /**
  * What red before green showed.
  */

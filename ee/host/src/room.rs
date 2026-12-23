@@ -37,7 +37,7 @@ use worker::{
 
 use crate::access::{self, Asking, GITHUB_SECONDS, Viewer};
 use crate::work::Derive;
-use crate::{Config, asks, outbox, reconcile, repository, session, share, work};
+use crate::{Config, asks, notify, outbox, reconcile, repository, session, share, work};
 
 /// Who a page's live connection is held for, which says how long it stays open: the viewer as
 /// the socket keeps it, with no token, so a session that ends ends its pages.
@@ -354,16 +354,27 @@ impl WorkRoom {
             due
         };
         let owed = owed?;
+        // Whom the work waits for now, once GitHub's word and full send's are in it.
+        let untold = match self.notify(work).await {
+            Ok(again) => again,
+            Err(error) => {
+                worker::console_error!("people were not told what waits in work {work}: {error}");
+                None
+            }
+        };
         // What full send carried out moves the review, or owes GitHub a merge: at once again.
         let owed = if acted {
             Some(crate::now() as f64)
         } else {
             owed
         };
-        Ok(match (due, owed) {
-            (Some(due), Some(owed)) => Some(due.min(owed)),
-            (due, owed) => due.or(owed),
-        })
+        Ok([due, owed, untold].into_iter().flatten().reduce(f64::min))
+    }
+
+    /// Tells people that work `work` started or stopped waiting for them (`notify::tell`), and
+    /// when to again those no browser of whom took it.
+    async fn notify(&self, work: &str) -> Result<Option<f64>> {
+        notify::tell(&self.env, &Config::from(&self.env)?, work).await
     }
 
     /// Hands out what work `work` asks of people (`asks::fan_out`) and carries out what full

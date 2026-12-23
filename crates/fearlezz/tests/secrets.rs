@@ -207,6 +207,31 @@ secrets = ["EVAL_API_KEY"]
 }
 
 #[test]
+fn the_proof_says_a_check_without_its_secret_gave_no_answer() {
+    let repo = repo(&format!(
+        r#"
+[check.eval]
+run = 'test "$EVAL_API_KEY" = "{VALUE}"'
+stage = "working"
+secrets = ["EVAL_API_KEY"]
+"#
+    ));
+    repo.commit("change");
+    let no_answer = |key: Option<&str>| {
+        let dir = repo.path(".git/proof");
+        let mut env = vec![("SECRETSPEC_PROVIDER", "env")];
+        env.extend(key.map(|key| ("EVAL_API_KEY", key)));
+        let out = repo.fz_env(&["run", "--ci", "--proof", dir.to_str().unwrap()], &env);
+        assert!(!out.ok, "{}", out.stdout);
+        let proof = std::fs::read_to_string(dir.join("proof.json")).unwrap();
+        let proof: serde_json::Value = serde_json::from_str(&proof).unwrap();
+        proof["checks"][0]["no_answer"] == true
+    };
+    assert!(no_answer(None));
+    assert!(!no_answer(Some("another key")), "it ran and failed");
+}
+
+#[test]
 fn without_secretspec_the_check_names_it_with_how_to_install_it() {
     let repo = repo(
         r#"

@@ -527,6 +527,25 @@ fn moving_a_platform_to_another_machine_weakens_it_at_the_gate() {
     assert!(text.contains("it runs on another machine"), "{text}");
 }
 
+/// A push that proves everything fresh is what catches a check whose inputs leave a file out.
+#[test]
+fn keeping_passes_on_a_push_weakens_the_platform_at_the_gate() {
+    let repo = branch();
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let keeps = config.replace(
+        "runs-on = \"macos-latest\"",
+        "runs-on = \"macos-latest\"\nreuse-on-push = true",
+    );
+    repo.write("fearlezz.toml", &keeps);
+    repo.commit("keep the mac's passes");
+    for id in ["linux", "mac", "mac/ui"] {
+        assert_ok(&run_leg(&repo, id, &[], &[]));
+    }
+    let (out, text, _) = gate(&repo, &[], &[]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(text.contains("no longer always proves it fresh"), "{text}");
+}
+
 // Time budgets
 
 #[test]
@@ -677,12 +696,18 @@ fn step_taken(repo: &Repo, name: &str, asked: &str, runs: &str, env: &[(&str, &s
     executable(
         &bin.join("gh"),
         r#"#!/bin/sh
+all="$*"
+case "$all" in "api "*/jobs*)
+  of=${all%%/jobs*}
+  cat "$JOBS/${of##*/}" 2>/dev/null; exit ;;
+esac
 case "$1 $2" in
   "run list" | "api "*)
     case "$*" in *"$ASKED"*) cat "$LIST" ;; *) exit 2 ;; esac ;;
   "run download")
     case " $KEPT " in *" $3 "*) ;; *) exit 1 ;; esac
     for into; do :; done
+    if [ -e "$JOBS/$3.json" ]; then mkdir -p "$into"; cp "$JOBS/$3.json" "$into/proof.json"; fi
     printf %s "$3 in ${into#"$RUNNER_TEMP/"}" > "$TAKEN" ;;
 esac
 "#,
@@ -705,6 +730,8 @@ esac
             "owner/repo/.github/workflows/proof.yml@refs/pull/7/merge",
         )
         .env("RUNNER_TEMP", repo.path(".runs"))
+        .env("JOBS", repo.path(".runs/jobs"))
+        .env("GITHUB_RUN_ATTEMPT", "1")
         .envs(env.iter().copied())
         .output()
         .unwrap();
@@ -887,12 +914,374 @@ fn a_scheduled_check_of_the_base_is_never_reused() {
 }
 
 #[test]
-fn a_push_reuses_nothing() {
+fn a_push_reuses_nothing_unless_its_platform_says_so() {
     let repo = branch();
     base_proof(&repo);
-    let base = repo.path("base");
-    let legs = plan(&repo, &["--reuse", base.to_str().unwrap()], &[]);
-    assert!(legs.iter().any(|l| l["leg"] == "mac/ui"), "{legs:?}");
+    looked(&repo, "0h");
+    repo.git(&["checkout", "-q", "main"]);
+    assert_eq!(planned_push(&repo), ["linux", "mac", "mac/ui"]);
+}
+
+// A push to the default branch keeps its own passes on a platform that says so
+
+/// A repository whose `mac` platform keeps passes on a push to main, main's newest proof in
+/// `base/`, and a push after it that no check reads.
+fn pushed() -> Repo {
+    let repo = repo_with(&CONFIG.replace(
+        "runs-on = \"macos-latest\"",
+        "runs-on = \"macos-latest\"\nreuse-on-push = true",
+    ));
+    let push = Push::new(&repo);
+    for id in ["linux", "mac", "mac/ui"] {
+        assert_ok(&run_leg(&repo, id, &[], &push.env("push")));
+    }
+    push.gate_kept();
+    repo.write("notes.txt", "read by no check\n");
+    repo.commit("notes");
+    looked(&repo, "0h");
+    repo
+}
+
+/// Writes when the plan looked for the proof, `ago` before now.
+fn looked(repo: &Repo, ago: &str) {
+    std::fs::write(repo.path("base/looked"), before_now(ago)).unwrap();
+}
+
+/// The moment `ago` before now, such as `23h` or `-1h` for one still to come.
+fn before_now(ago: &str) -> String {
+    let ago: jiff::SignedDuration = ago.parse().unwrap();
+    (jiff::Timestamp::now() - ago).to_string()
+}
+
+/// A run on main.
+struct Push<'a> {
+    repo: &'a Repo,
+    event: String,
+    base: String,
+}
+
+impl<'a> Push<'a> {
+    fn new(repo: &'a Repo) -> Push<'a> {
+        let path = repo.path(".runs/push.json");
+        std::fs::write(&path, r#"{"repository":{"default_branch":"main"}}"#).unwrap();
+        Push {
+            repo,
+            event: path.to_str().unwrap().into(),
+            base: repo.path("base").to_str().unwrap().into(),
+        }
+    }
+
+    fn env<'b>(&'b self, event: &'b str) -> [(&'b str, &'b str); 4] {
+        [
+            ("GITHUB_EVENT_NAME", event),
+            ("GITHUB_EVENT_PATH", &self.event),
+            ("GITHUB_REF", "refs/heads/main"),
+            ("GITHUB_REPOSITORY", OWN),
+        ]
+    }
+
+    fn planned_by(&self, event: &str) -> Vec<String> {
+        plan(self.repo, &["--reuse", &self.base], &self.env(event))
+            .iter()
+            .map(|l| l["leg"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn gate(&self) -> (common::Output, String, Value) {
+        gate(self.repo, &["--reuse", &self.base], &self.env("push"))
+    }
+
+    /// Proves the push with the legs that ran, and leaves the gate's bundle in `base/`, as the
+    /// action hands it to the next one.
+    fn gate_kept(&self) -> (String, Value) {
+        let (out, text, proof) = self.gate();
+        assert_ok(&out);
+        let base = self.repo.path("base");
+        if base.exists() {
+            std::fs::remove_dir_all(&base).unwrap();
+        }
+        std::fs::rename(self.repo.path("out"), base).unwrap();
+        std::fs::remove_dir_all(self.repo.path("legs")).unwrap();
+        (text, proof)
+    }
+}
+
+/// The legs a push to main plans against `base/`.
+fn planned_push(repo: &Repo) -> Vec<String> {
+    Push::new(repo).planned_by("push")
+}
+
+/// Whether a push keeps the pass of `ui` on the mac once `edit` changed main's proof.
+fn keeps_ui(edit: impl FnOnce(&mut Value)) -> bool {
+    let repo = pushed();
+    edit_base(&repo, edit);
+    let legs = planned_push(&repo);
+    assert!(legs.contains(&"linux".into()), "{legs:?}");
+    !legs.contains(&"mac/ui".into())
+}
+
+#[test]
+fn a_push_keeps_its_own_pass_on_a_platform_that_says_so() {
+    let repo = pushed();
+    let push = Push::new(&repo);
+    // Linux never keeps one.
+    assert_eq!(planned_push(&repo), ["linux"]);
+    assert_ok(&run_leg(&repo, "linux", &[], &push.env("push")));
+    let first = push.repo.path("base/proof.json");
+    let mut first: Value = serde_json::from_slice(&std::fs::read(first).unwrap()).unwrap();
+    let at = ui(&mut first)["on_main"]["at"].clone();
+    let (text, mut proof) = push.gate_kept();
+    assert!(text.contains("| ui on mac | reused |"), "{text}");
+    let said = format!(
+        "ui on mac did not run again: it passed on the same inputs at {}",
+        at.as_str().unwrap()
+    );
+    assert!(text.contains(&said), "{text}");
+    // A pass kept twice is as old as its run, not as the proof it was kept in.
+    assert_eq!(ui(&mut proof)["on_main"]["at"], at);
+    looked(&repo, "0h");
+    assert_eq!(planned_push(&repo), ["linux"]);
+}
+
+#[test]
+fn a_push_runs_what_reads_a_changed_file() {
+    let repo = pushed();
+    repo.write("ui/app.rs", "fn other() {}\n");
+    repo.commit("another ui");
+    assert_eq!(planned_push(&repo), ["linux", "mac/ui"]);
+}
+
+#[test]
+fn a_push_runs_each_platform_at_least_once_a_day() {
+    let ran = |ago: &str| {
+        let at = before_now(ago);
+        keeps_ui(|p| ui(p)["on_main"]["at"] = at.into())
+    };
+    assert!(ran("23h"));
+    assert!(!ran("24h"));
+    assert!(!ran("-1h"), "a run still to come");
+}
+
+/// The gate counts from the plan's moment: a pass that turned a day old while the legs ran would
+/// otherwise be missing from the proof, though no leg was to run it.
+#[test]
+fn the_gate_keeps_what_the_plan_kept() {
+    let repo = pushed();
+    looked(&repo, "3h");
+    edit_base(&repo, |p| {
+        for check in p["checks"].as_array_mut().unwrap() {
+            if check["platform"] == "mac" {
+                check["on_main"]["at"] = before_now("26h").into();
+            }
+        }
+    });
+    let push = Push::new(&repo);
+    assert_ok(&run_leg(&repo, "linux", &[], &push.env("push")));
+    assert_ok(&push.gate().0);
+}
+
+#[test]
+fn a_push_never_keeps_a_failed_or_unstable_result() {
+    assert!(keeps_ui(|_| {}));
+    assert!(!keeps_ui(|p| ui(p)["outcome"] = "failed".into()));
+    assert!(!keeps_ui(|p| ui(p)["outcome"] = "not_run".into()));
+    assert!(!keeps_ui(|p| ui(p)["unstable"] = true.into()));
+}
+
+#[test]
+fn a_push_keeps_nothing_it_is_not_sure_of() {
+    assert!(!keeps_ui(|p| ui(p)["on_main"] = Value::Null));
+    assert!(!keeps_ui(|p| ui(p)["on_main"]["at"] = "yesterday".into()));
+    assert!(!keeps_ui(|p| ui(p)["key"] = Value::Null));
+    assert!(!keeps_ui(|p| p["repository"] = Value::Null));
+    assert!(!keeps_ui(|p| p["repository"] = "else/repo".into()));
+    assert!(!keeps_ui(|p| p["leg"] = "mac/ui".into()));
+    let all = ["linux", "mac", "mac/ui"];
+    // Neither the run nor the proof names its repository.
+    let repo = pushed();
+    edit_base(&repo, |p| p["repository"] = Value::Null);
+    let push = Push::new(&repo);
+    let nameless = &push.env("push")[..3];
+    assert_eq!(plan(&repo, &["--reuse", &push.base], nameless).len(), 3);
+    let repo = pushed();
+    std::fs::write(repo.path("base/looked"), "Tue Dec 22").unwrap();
+    assert_eq!(planned_push(&repo), all);
+    std::fs::remove_file(repo.path("base/looked")).unwrap();
+    assert_eq!(planned_push(&repo), all);
+    looked(&repo, "0h");
+    std::fs::write(repo.path("base/proof.json"), "{\"schema\": 1, ").unwrap();
+    assert_eq!(planned_push(&repo), all);
+    std::fs::remove_file(repo.path("base/proof.json")).unwrap();
+    assert_eq!(planned_push(&repo), all);
+}
+
+#[test]
+fn a_push_keeps_no_pass_of_another_machine() {
+    let repo = pushed();
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    for (from, to) in [("macos-latest", "macos-15"), ("\"16\"", "\"17\"")] {
+        repo.write("fearlezz.toml", &config.replace(from, to));
+        assert_eq!(planned_push(&repo), ["linux", "mac", "mac/ui"], "{to}");
+    }
+}
+
+/// Main's page shows the pictures of its newest run, so a check that takes some runs.
+#[test]
+fn a_push_runs_a_check_that_shows_pictures() {
+    assert!(!keeps_ui(|p| {
+        p["looks"] = serde_json::json!([{
+            "check": "ui", "base_commit": "abc", "base_result": "passed", "items": [],
+        }]);
+    }));
+}
+
+/// Only what a push to main ran says so in the proof, so nothing else can pass for it.
+#[test]
+fn a_push_keeps_only_what_a_push_ran() {
+    assert!(!keeps_ui(|p| {
+        p["pull"] = serde_json::json!({ "number": 3, "title": "feat: y" });
+    }));
+    let repo = pushed();
+    let push = Push::new(&repo);
+    for event in ["schedule", "workflow_dispatch"] {
+        assert_eq!(
+            push.planned_by(event),
+            ["linux", "mac", "mac/ui"],
+            "{event}"
+        );
+        std::fs::remove_dir_all(repo.path("base")).unwrap();
+        for id in ["linux", "mac", "mac/ui"] {
+            assert_ok(&run_leg(&repo, id, &[], &push.env(event)));
+        }
+        push.gate_kept();
+        looked(&repo, "0h");
+        assert_eq!(planned_push(&repo), ["linux", "mac", "mac/ui"], "{event}");
+    }
+}
+
+#[test]
+fn a_push_to_another_branch_keeps_nothing() {
+    let repo = pushed();
+    let push = Push::new(&repo);
+    let mut env = push.env("push");
+    env[2].1 = "refs/heads/next";
+    assert_eq!(plan(&repo, &["--reuse", &push.base], &env).len(), 3);
+}
+
+/// The run a push to main takes its proof from. Each run is its id, how it ended and its jobs
+/// over all attempts (attempt, runner, how it ended, name); the newest comes first, and those in `kept` still have a proof.
+fn push_taken(attempt: &str, runs: &[(u32, &str, &str)], kept: &str) -> String {
+    let repo = repo_with(CONFIG);
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    std::fs::create_dir_all(repo.path(".runs/jobs")).unwrap();
+    let mut list = String::new();
+    for (id, ended, jobs) in runs {
+        list.extend([&id.to_string(), " ", &head, " ", ended, "\n"]);
+        if *jobs != UNSAID {
+            std::fs::write(repo.path(&format!(".runs/jobs/{id}")), jobs).unwrap();
+        }
+        // The proof of each run keeps the pass of run 1, which really ran it.
+        let proof = r#"{"checks":[{"id":"tests"},{"on_main":{},"reused":"https://github.com/o/r/actions/runs/1"}]}"#;
+        std::fs::write(repo.path(&format!(".runs/jobs/{id}.json")), proof).unwrap();
+    }
+    let kept_proof = repo.path(".runs/fearlezz-base/proof.json");
+    let taken = step_taken(
+        &repo,
+        "The base's newest proof",
+        "--branch main --event push",
+        &list,
+        &[
+            ("KEPT", kept),
+            ("BASE_SHA", &head),
+            ("BASE_REF", "main"),
+            ("DEFAULT_BRANCH", "main"),
+            ("PUSH", "true"),
+            ("GITHUB_RUN_ATTEMPT", attempt),
+        ],
+    );
+    if kept_proof.exists() {
+        taken
+    } else {
+        String::new()
+    }
+}
+
+/// The jobs of a run GitHub gives no answer about.
+const UNSAID: &str = "unsaid";
+
+/// A newer push cancels the proof of the one before, which then leaves no proof, though its Mac
+/// may have failed; an older pass must not hide that.
+#[test]
+fn a_failed_leg_of_main_is_never_passed_over() {
+    let taken =
+        |ended: &str, jobs: &str| push_taken("1", &[(2, ended, jobs), (1, "success", GREEN)], "1");
+    let cancelled = "1 5 success plan\n1 6 cancelled leg linux\n1 7 success leg mac\n";
+    assert_eq!(taken("cancelled", cancelled), "1 in fearlezz-base");
+    let failed = "1 5 success plan\n1 6 cancelled leg linux\n1 7 failure leg mac\n";
+    assert_eq!(taken("cancelled", failed), "");
+    // Called through the reusable workflow.
+    let called = "1 5 success proof / plan\n1 7 failure proof / leg mac\n";
+    assert_eq!(taken("cancelled", called), "");
+    // Cancelled before anything ran.
+    assert_eq!(taken("cancelled", ""), "1 in fearlezz-base");
+    // GitHub does not say, or its proof should be there and is not.
+    assert_eq!(taken("cancelled", UNSAID), "");
+    assert_eq!(taken("success", GREEN), "");
+}
+
+const GREEN: &str =
+    "1 5 success plan\n1 6 success leg linux\n1 7 success leg mac\n1 8 success proof\n";
+
+#[test]
+fn a_pass_on_a_rerun_of_main_is_not_kept() {
+    let taken = |jobs: &str| push_taken("1", &[(1, "success", jobs)], "1");
+    assert_eq!(taken(GREEN), "1 in fearlezz-base");
+    let rerun = "1 7 failure leg mac\n1 8 failure proof\n2 9 success leg mac\n2 10 success proof\n";
+    assert_eq!(taken(rerun), "");
+    // One that only waited for a machine failed nothing, though its gate did.
+    let waited =
+        "1 0 cancelled leg mac\n1 8 failure proof\n2 9 success leg mac\n2 10 success proof\n";
+    assert_eq!(taken(waited), "1 in fearlezz-base");
+    // A rerun someone stopped halfway: what it had seen by then is not known.
+    let stopped = "1 7 success leg mac\n1 8 success proof\n2 9 cancelled leg mac\n";
+    assert_eq!(taken(stopped), "");
+    // Jobs named another way cannot be told.
+    assert_eq!(taken("1 7 success mac\n1 8 success gate\n"), "");
+    assert_eq!(push_taken("2", &[(1, "success", GREEN)], "1"), "");
+}
+
+/// A pass that was kept before is as sure as the run that really proved it.
+#[test]
+fn a_kept_pass_goes_when_its_own_run_failed_later() {
+    let taken =
+        |first: &str| push_taken("1", &[(2, "success", GREEN), (1, "success", first)], "1 2");
+    assert_eq!(taken(GREEN), "2 in fearlezz-base");
+    let failed_later = "1 7 success leg mac\n1 8 success proof\n2 9 failure leg mac\n";
+    assert_eq!(taken(failed_later), "");
+}
+
+/// The action looks for main's own proof on a push to it, and says when it looked in the form
+/// Fearlezz reads.
+#[test]
+fn the_action_takes_the_newest_proof_of_main_for_a_push_to_it() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let action = std::fs::read_to_string(root.join("action.yml")).unwrap();
+    let (_, step) = action
+        .split_once("- name: The base's newest proof\n")
+        .unwrap();
+    let step = step.split("\n    - ").next().unwrap();
+    for part in [
+        "github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+        "BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}",
+        "BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}",
+    ] {
+        assert!(step.contains(part), "{part} in {step}");
+    }
+    let repo = repo_with(CONFIG);
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    run_taken(&repo, &head, &[], &[]);
+    let looked = std::fs::read_to_string(repo.path(".runs/fearlezz-base/looked")).unwrap();
+    looked.trim().parse::<jiff::Timestamp>().unwrap();
 }
 
 #[test]
