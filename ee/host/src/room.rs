@@ -37,7 +37,7 @@ use worker::{
 
 use crate::access::{self, Asking, GITHUB_SECONDS, Viewer};
 use crate::work::Derive;
-use crate::{Config, asks, notify, outbox, reconcile, repository, session, share, work};
+use crate::{Config, notify, outbox, reconcile, repository, session, share, work};
 
 /// Who a page's live connection is held for, which says how long it stays open: the viewer as
 /// the socket keeps it, with no token, so a session that ends ends its pages.
@@ -351,34 +351,19 @@ impl WorkRoom {
                 worker::console_error!("work {work} does not say its merge ended: {error}");
             }
         }
-        // What the work asks of people now, after what GitHub said and confirmed; what a space
-        // could not take is handed out again on the next alarm, as the sweep sets one.
-        let acted = match self.ask(work).await {
-            Ok(acted) => acted,
-            Err(error) => {
-                worker::console_error!("what work {work} asks was not handed out: {error}");
-                false
-            }
-        };
         let due = if observing {
             reconcile::schedule(&db, work, hinted, observed).await?
         } else {
             due
         };
         let owed = owed?.next;
-        // Whom the work waits for now, once GitHub's word and full send's are in it.
+        // Whom the work waits for now, once GitHub's word is in it.
         let untold = match self.notify(work).await {
             Ok(again) => again,
             Err(error) => {
                 worker::console_error!("people were not told what waits in work {work}: {error}");
                 None
             }
-        };
-        // What full send carried out moves the review, or owes GitHub a merge: at once again.
-        let owed = if acted {
-            Some(crate::now() as f64)
-        } else {
-            owed
         };
         Ok([due, owed, untold].into_iter().flatten().reduce(f64::min))
     }
@@ -387,31 +372,6 @@ impl WorkRoom {
     /// when to again those no browser of whom took it.
     async fn notify(&self, work: &str) -> Result<Option<f64>> {
         notify::tell(&self.env, &Config::from(&self.env)?, work).await
-    }
-
-    /// Hands out what work `work` asks of people (`asks::fan_out`) and carries out what full
-    /// send took, one write at a time while no other write to the work runs, then runs the
-    /// failed proof jobs an accept runs again. Whether it carried out anything.
-    async fn ask(&self, work: &str) -> Result<bool> {
-        let config = Config::from(&self.env)?;
-        let acted = asks::fan_out(&self.env, &config, work).await?;
-        if acted.writes.is_empty() && acted.reruns.is_empty() {
-            return Ok(false);
-        }
-        if let Err(error) = self.run(work, acted.writes).await {
-            // What full send took waits for its person again, saying why.
-            let why = format!("full send could not carry it out: {error}");
-            for (user, wait) in &acted.taken {
-                asks::reopen(&self.env, *user, *wait, &why).await;
-            }
-            return Err(error);
-        }
-        for run in &acted.reruns {
-            if let Err(refusal) = crate::say::rerun_or_say(&config, run).await {
-                worker::console_error!("full send's accept: {}", refusal.message);
-            }
-        }
-        Ok(true)
     }
 
     /// Asks GitHub where work `work` stands and runs what it found as writes.

@@ -180,11 +180,7 @@ async fn open(db: &D1Database, repo: &str) -> worker::Result<Vec<OpenRow>> {
 }
 
 /// The newest finished CI run of `head` of work `work`, which an accept is of.
-pub(crate) async fn accepted_run(
-    db: &D1Database,
-    work: &str,
-    head: &str,
-) -> worker::Result<Option<String>> {
+async fn accepted_run(db: &D1Database, work: &str, head: &str) -> worker::Result<Option<String>> {
     db.prepare(
         "SELECT id FROM runs WHERE work = ?1 AND head = ?2 AND state = 'done' \
          AND json_extract(source, '$.kind') = 'ci' ORDER BY rowid DESC LIMIT 1",
@@ -267,11 +263,7 @@ pub(crate) async fn people(
 }
 
 /// Who may review `repository`: logins by role, and when GitHub was asked.
-pub(crate) async fn roles(
-    env: &Env,
-    config: &Config,
-    repository: &str,
-) -> Result<serde_json::Value, Refusal> {
+async fn roles(env: &Env, config: &Config, repository: &str) -> Result<serde_json::Value, Refusal> {
     let People { read_at, people } = people(env, config, repository).await?;
     let of = |role: Role| -> Vec<&str> {
         people

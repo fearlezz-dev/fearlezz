@@ -22,11 +22,6 @@
 //!
 //! The space has one alarm, set for whatever is due first: telling open boards of a session
 //! that goes quiet, and once a day letting what it keeps decay (`Store::decay`).
-//!
-//! A work the host proves asks the person too (`asks.rs`): its room hands the space what the work
-//! asks now, and the space keeps it as waits beside the sessions' own (`/asks`). Where a session
-//! works is kept in D1 as well (`places`), the one thing the host reads of a space from outside
-//! it: whose space a work's asks go to.
 
 mod recent;
 mod store;
@@ -49,9 +44,8 @@ use worker::{
 };
 
 use crate::access::{self, Action, Person, Via, Viewer};
-use crate::{Answer, Config, Refusal, asks, cli, pages, session, work};
+use crate::{Answer, Config, Refusal, cli, pages, session, work};
 pub(crate) use recent::recent;
-pub(crate) use store::{Ask, Asks, Settled};
 use store::{NewEffort, NotLinked, NotTaken, Store};
 
 /// The most signals one batch may carry; the companion sends more in several.
@@ -124,11 +118,6 @@ pub(crate) async fn signals(mut req: Request, env: &Env, config: &Config) -> Ans
             answer.text().await?
         ))
         .into());
-    }
-    // Where the sessions work, so a work there asks this person; a host that missed it only
-    // asks them later, so it never fails the batch.
-    if let Err(error) = asks::worked(env, id, &person.login, &batch).await {
-        worker::console_error!("where the sessions work was not kept: {error}");
     }
     Ok(Response::from_json(
         &answer.json::<fearlezz_track::Accepted>().await?,
@@ -314,14 +303,7 @@ pub(crate) async fn say(mut req: Request, env: &Env, config: &Config, path: &str
         ));
     }
     let body = String::from_utf8(body).map_err(|e| Refusal::new(400, format!("send JSON: {e}")))?;
-    if let Some(id) = path.strip_prefix("/answer?id=") {
-        return asks::answer(env, config, &person, id, body).await;
-    }
-    let answer = forward(env, config, &person, Method::Post, path, Some(body)).await?;
-    if path == "/full-send" {
-        asks::marked(env, config, &person).await;
-    }
-    Ok(answer)
+    forward(env, config, &person, Method::Post, path, Some(body)).await
 }
 
 /// `/__test/space/clock` and `/__test/space/alarm`: moves the signed in person's space clock,
@@ -480,23 +462,6 @@ pub(crate) async fn signed_in(req: &Request, env: &Env) -> Result<Person, Refusa
     session::read(req, env)
         .await?
         .ok_or_else(|| Refusal::new(401, SIGN_IN))
-}
-
-/// Calls the space of the person with GitHub user id `id` at `path`, with `body` as JSON when
-/// there is one: only the worker and a work's room call a space.
-pub(crate) async fn call(
-    env: &Env,
-    id: u64,
-    method: Method,
-    path: &str,
-    body: Option<String>,
-) -> Result<Response> {
-    let mut init = RequestInit::new();
-    init.with_method(method);
-    if let Some(body) = body {
-        init.with_body(Some(body.into()));
-    }
-    fetch(env, id, &format!("https://space{path}"), &init).await
 }
 
 async fn fetch(env: &Env, id: u64, url: &str, init: &RequestInit) -> Result<Response> {
@@ -1080,60 +1045,6 @@ impl SpaceRoom {
         }
     }
 
-    /// Where the sessions marked full send work, by repository (lowercased) and branch; a
-    /// session that ended answers nothing any more.
-    fn marked(store: &Store, now: i64) -> Result<Vec<(String, String)>> {
-        let keys = store.full_sends()?;
-        Ok(store
-            .sessions(&keys)?
-            .iter()
-            .filter_map(|signals| Session::derive(signals, now))
-            .filter(|session| session.standing != Standing::Ended)
-            .filter_map(|session| place(&session))
-            .collect())
-    }
-
-    /// `/asks`: settles what a work asks of the person now (`Asks`), answering what changed
-    /// and what full send took (`Settled`), which the work's room carries out. Full send answers
-    /// a work's asks when a session marked so works on its repository and branch.
-    async fn asks(&self, store: &Store, mut req: Request) -> Result<Response> {
-        let asks: Asks = req.json().await?;
-        let now = now_ms();
-        let at = (
-            asks.work.repository.to_lowercase(),
-            asks.work.branch.clone(),
-        );
-        let full_send = Self::marked(store, now)?.contains(&at);
-        let merged = asks.merged.then(|| asks.work.clone());
-        let settled = store.asks(asks, full_send, now)?;
-        let closed = match merged {
-            Some(work) => store.merged(work, Self::working_at(store, &at, now)?, now)?,
-            None => Vec::new(),
-        };
-        self.tell_waits(store, now, &settled.changed, !closed.is_empty())
-            .await;
-        Response::from_json(&settled)
-    }
-
-    /// The attached sessions that work at `place` (a repository lowercased and a branch): the
-    /// ones whose efforts that place's merge closes.
-    fn working_at(store: &Store, place: &(String, String), now: i64) -> Result<Vec<SessionKey>> {
-        let mut keys: Vec<SessionKey> = store
-            .attachments()?
-            .into_iter()
-            .map(|a| a.session)
-            .collect();
-        keys.sort();
-        keys.dedup();
-        Ok(store
-            .sessions(&keys)?
-            .iter()
-            .filter_map(|signals| Session::derive(signals, now))
-            .filter(|session| self::place(session).as_ref() == Some(place))
-            .map(|session| session.key)
-            .collect())
-    }
-
     /// `/done?id=<id>`: the person says effort `id` is done or not (`{"done"}`). Answers the
     /// effort as it now is; `404` for one the space does not have.
     async fn done(&self, store: &Store, mut req: Request) -> Result<Response> {
@@ -1155,27 +1066,6 @@ impl SpaceRoom {
             }
             None => refuse(404, "no such effort"),
         }
-    }
-
-    /// `/refuse?id=<id>`: GitHub would not carry out the answer taken for wait `id`, for
-    /// `{"why"}` in plain words, so it waits for the person again.
-    async fn refuse_wait(&self, store: &Store, mut req: Request) -> Result<Response> {
-        #[derive(Deserialize)]
-        struct Why {
-            why: String,
-        }
-        let Some(id) = number(&req, "id") else {
-            return refuse(400, "name the wait by its id");
-        };
-        let why: Why = req.json().await?;
-        let Some(wait) = store.refuse(id, why.why)? else {
-            return refuse(404, "no such wait");
-        };
-        let now = now_ms();
-        let changed = std::slice::from_ref(&wait);
-        let efforts = Self::touches_efforts(store, changed)?;
-        self.tell_waits(store, now, changed, efforts).await;
-        Response::from_json(&wait)
     }
 
     /// `/efforts` (POST): makes an effort the person names (`NewEffort`).
@@ -1469,13 +1359,6 @@ impl DurableObject for SpaceRoom {
                     None => refuse(404, "no such effort"),
                 }
             }
-            "/asks" => self.asks(&store, req).await,
-            "/wait" => match number(&req, "id").map(|id| store.wait(id)).transpose()? {
-                Some(Some(wait)) => Response::from_json(&wait),
-                Some(None) | None => refuse(404, "no such wait"),
-            },
-            "/refuse" => self.refuse_wait(&store, req).await,
-            "/marked" => Response::from_json(&Self::marked(&store, now_ms())?),
             "/link" => self.link(&store, req).await,
             "/done" => self.done(&store, req).await,
             "/attach" => self.attach(&store, req).await,

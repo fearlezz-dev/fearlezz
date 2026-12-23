@@ -594,8 +594,8 @@ deploy applies the D1 migrations from `0004_hosted_review.sql` (the whole schema
 and review, over the deployed `0001` to `0003`) on, `0009_ended_attempts.sql` among them, which
 keeps the attempts of proof workflows the **Workflow run** event names, and
 `0014_merge_conflicts.sql`, which keeps when a head arrived and whether it merges, and
-`0022_asks.sql`, which keeps where each person's sessions work and what each work asked of
-each space. The deploy also applies the
+`0022_asks.sql`, whose tables `places` and `asked` nothing reads or writes any more: they stay
+until a migration of their own drops them. The deploy also applies the
 watchdog schedule (`[triggers]` in `wrangler.toml`), and `0017_outbox_and_due.sql`, which moves
 the records the app wrote into the outbox and makes every work due once. After that, every push to `main` whose proof passes
 deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
@@ -709,46 +709,10 @@ is stored.
   tells (a report, a title, an attachment, a link) never closes a wait.
 - **Full send.** A session the person marks (`full_sends`) answers its waits by itself, the rule
   kept with each answer: a permission is allowed, a question takes the recommended option (one
-  without stays the person's), a merge, accept, look or full send request is approved; by hand
-  stays the person's, and so does an answer GitHub refused, which full send would only send
-  again, or one full send could not carry out (the wait says why). A session that ended answers
-  nothing more. Approving marks the session and answers its open waits, and the works on its
-  repository and branch hand out their asks again, which it answers too; refusing answers its
-  request no and ends the mark.
-- **Asks from works** (`ee/host/src/asks.rs`). A pull request the host proves asks too, never
-  an agent for it: a look while a picture of its head waits for one, an accept while what it
-  weakens waits for an admin, a merge once its proof passed, every picture looks right and
-  GitHub says it merges (and, while its review still passes, while that merge is owed GitHub
-  or GitHub refused it), and
-  something by hand once its review stayed stuck after the sweep looked again. Nothing once its
-  pull request merged or closed. Its asks go to each person with write access whose sessions
-  work on its repository and branch (`places` in D1, from their signals, within the board's
-  8 days), else to its pull request's author when they use the host; each ask only to who may
-  answer it (an accept to an admin, the rest to write access), as GitHub lists the repository's
-  collaborators to the app, kept 5 minutes. A wait from a work names it (`by` is `work`, and
-  `work`: its
-  repository, branch, pull request, title, the head it asks about and its page), one open wait
-  of each kind per work. The work's room hands them out on its alarm, after every write that
-  can move its review and on every observing, so the sweep repairs a space it could not reach;
-  what each space took is kept (`asked`), so asking the same again sends nothing, a person it
-  no longer asks is told so once, and a space settles the same asks twice to the same waits. A
-  wait settles (`settled`) once the work no longer asks it, or asks it of another head, also
-  one whose yes was taken but never carried out (GitHub never merged it); an ask the person
-  already answered for that head is not asked again.
-- **Answering a work's ask.** A look is given on the work's page, picture by picture (R there),
-  so a yes to it in the inbox is `409` naming the page. A yes to an accept or a merge is checked
-  first: the person's rights as for an accept today (admin) or write access for a merge, the
-  head unchanged since the ask (a head that moved opens the wait again saying so, and nothing
-  is merged), and the work still asking it (a merge also only while GitHub says it merges); then the space takes it (the first answer wins) and
-  the host carries it out, the wait staying open with the answer `taken` until GitHub shows it.
-  An accept is kept and runs the failed proof job again (`say::accept_as`). A merge is a squash
-  merge of exactly the head the ask was about (GitHub refuses one whose head moved), its
-  commit the pull request's title and number, owed through the outbox; the wait closes as
-  answered once GitHub merged it, and a refusal (not mergeable, a required check missing, the
-  app may not) opens it again with GitHub's reason in plain words (`refused`). A full send
-  session's look gives the looks right verdicts in the person's name, its accept accepts, and
-  its merge goes through the outbox and the head check as the person's would. What full send
-  could not carry out opens its wait again, saying why.
+  without stays the person's), a full send request is approved. A session that ended answers
+  nothing more. Approving marks the session and answers its open waits; refusing answers its
+  request no and ends the mark. It never looks, accepts or merges for a person: a pull request
+  the host proves asks only on the overview, on its page and by browser push.
 - **Efforts.** `efforts`, `links` (the eight `LinkKind`s; part of is the parent, one per effort,
   never a loop, a told one never replacing the person's) and `attachments` (a session to an
   effort, seen, told or by the person, a told one never replacing the person's). An agent names
@@ -788,15 +752,15 @@ Track protocol, version 1. The companion names itself in `User-Agent` as
 | --- | --- |
 | `POST /api/track/v1/signals` | With a CLI token (`Authorization: Bearer fzh_…`), body `fearlezz_track::Batch` (`{"signals": [...]}`, oldest first). `200 {"new", "known"}` (`Accepted`): every signal is kept either way, so the companion may drop them. `401` with what to do when the token does not hold; `413` for more than 500 signals or a body over 1 MiB; `400` for a body that is no batch, an `n` of 0, a time beyond a JavaScript number, a session id, repository, branch, folder name, title or effort title over 256 characters, an ask's words, an option, a report or why full send is asked for over 4096, a last message or an answer's words over 16384, or an ask with over 32 options. A refused batch keeps nothing. |
 | `GET /api/track/v1/board` | With a browser session: `{"now", "sessions": [Session & {"work"?}]}`, `now` and every time in milliseconds since the epoch, `work` the path of the session's work. `401` without a session. |
-| `GET /api/track/v1/inbox` | With a browser session: `Inbox`, `{"now", "groups": [{"kind", "waits": [Wait]}]}`, the open waits by kind (question, permission, merge, accept, look, by hand, full send), oldest first, each naming who asks (`from`: a session and its signal, or a work). `401` without a session. |
-| `POST /api/track/v1/waits/<id>/answer` | The person's answer, as JSON from the app's page with a browser session: `{"answer": "option", "index"}`, `{"answer": "words", "words"}`, `{"answer": "yes"}` or `{"answer": "no"}`, with `"version"` (the wait's) and `"key"` (1 to 256 characters). `200` the wait as it now is; the same key again answers the same. `409 {"error", "wait"}` when it closed first (the error names who answered and where), was answered first and waits for GitHub, or changed since that version; `400` for an answer it does not take; `404` for no such wait. A yes to a request for full send marks the session. A work's ask: a yes to a look is `409` naming the work's page; a yes to an accept or a merge is `403` without the rights, `409` saying why when its head moved since the ask or it no longer asks it, and otherwise the wait with the answer `taken`, open until GitHub shows it carried out. |
+| `GET /api/track/v1/inbox` | With a browser session: `Inbox`, `{"now", "groups": [{"kind", "waits": [Wait]}]}`, the open waits by kind (question, permission, full send), oldest first, each naming who asks (`from`: a session and its signal). `401` without a session. |
+| `POST /api/track/v1/waits/<id>/answer` | The person's answer, as JSON from the app's page with a browser session: `{"answer": "option", "index"}`, `{"answer": "words", "words"}`, `{"answer": "yes"}` or `{"answer": "no"}`, with `"version"` (the wait's) and `"key"` (1 to 256 characters). `200` the wait as it now is; the same key again answers the same. `409 {"error", "wait"}` when it closed first (the error names who answered and where), or changed since that version; `400` for an answer it does not take; `404` for no such wait. A yes to a request for full send marks the session. |
 | `POST /api/track/v1/full-send` | `{"session": {"agent", "id"}, "approve"}` from the app's page: marks the session full send or refuses and ends it. `200 {"full_send", "closed"}`, the mark (`FullSend`) or null, and the waits that closed. |
 | `GET /api/track/v1/efforts` | With a browser session: `Tree`, `{"now", "efforts": [Row]}`, each row its effort, where it stands rolled up, its sessions (each with the agent's latest word) and its parts. |
 | `GET /api/track/v1/recent?days=7` or `days=30` | With a browser session: `Recent` (`fearlezz_track::Recent`, `ee/host/src/space/recent.rs`), `{"now", "days", "from", "week", "lines"}`: each effort of the window a line from its first fact (`from`, `began` when that is in the window) to when it was done (`to`, none while open), its parts as lines under it, and its stations oldest first (`started`, `pull_opened`, `proved` the day's last pass, `needs_you` with the ask's words and `open` while it waits, `merged`, `landed`, `working` now). The space reads its window through indexes (efforts open or done in it, attached sessions heard in it, waits that opened in it, merges it saw); the works those sessions are on come from the database, only those the person may read. `400` for another window, `401` without a session. A page reads it again on a `waits` or `efforts` message of the board's live connection. |
 | `POST /api/track/v1/efforts` | `{"title", "parent"?, "done"?}` from the app's page: makes an effort (`Effort`); `404` for a parent the space lacks. |
 | `GET /api/track/v1/efforts/<id>` | `Detail`: the effort's row, its links either way and what happened to it, newest first; and `works`, each work its sessions (its own and its parts') are on that the host holds and the person may read (`ee/host/src/space/worked.rs`): its repository, branch and page, its pull request (number, title, URL, open), its newest run (passed, failed, running or cancelled, its checks and those that failed, when it opened and how long it took, in milliseconds), how many runs it had, and its newest run's pictures (how many stills and films, a few stills as paths under a fresh grant to the run's files, and the newest look a person gave, by whom and when). `404` for one the space lacks. |
 | `POST /api/track/v1/efforts/<id>/links` | `{"link", "to"}` from the app's page: the link (`Link`). `400` to itself, `404` for an effort the space lacks, `409` for a part of that would loop. |
-| `POST /api/track/v1/efforts/<id>/done` | `{"done": true}` or `{"done": false}` from the app's page: the person says the effort is done (keeping when it was first done) or opens it again; the effort as it now is (`Effort`, `finished` its time and `person`). An effort is also done when the first merge of a work its sessions are on reaches the space and it lands (`done: landed`, which an effort an agent names starts with): `finished` by `seen`, once per work, so one the person opened again stays open. `400` without `done`, `404` for an effort the space lacks. |
+| `POST /api/track/v1/efforts/<id>/done` | `{"done": true}` or `{"done": false}` from the app's page: the person says the effort is done (keeping when it was first done) or opens it again; the effort as it now is (`Effort`, `finished` its time and `person`). `400` without `done`, `404` for an effort the space lacks. |
 | `POST /api/track/v1/attachments` | `{"session": {"agent", "id"}, "effort"}` from the app's page: attaches a session as the person says (`Attachment`). |
 | `GET /api/track/v1/companion` | The companion's WebSocket, with a CLI token: first `{"kind": "now", "full_send": [SessionKey], "answers": [Delivered], "status": [StatusAsk]}`, then `{"kind": "answered", "session", "n", "answer", …, "who", "rule"?}`, `{"kind": "full_send", "session", "on"}` and `{"kind": "status_asked", "session", "at"}` (`fearlezz_track::Down`; a kind a companion does not know it passes over). Closed with `1008` once the token no longer holds. `401` without a token that holds, a browser session included; `426` without upgrading. |
 | `POST /api/track/v1/status` | `{"session": {"agent", "id"}}` from the app's page: `StatusAnswer`, `{"status": "delivered"}` once a working session's request is kept, told to its companion now or when it next connects (its agent reports after its current step; a stop or end without a report closes it), `{"status": "idle", "last_word"?}` for one that is not at work, `{"status": "ended", "last_word"?}`, or `{"status": "reported", "words", "at"}` when it reported since it last moved on. `404` for a session the space lacks. |

@@ -255,3 +255,27 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_proof_fails() {
         "never merged"
     );
 }
+
+pub(crate) fn a_merge_githubs_rules_refuse_says_githubs_own_reason() {
+    passed(846, "merge/rules");
+    merging(846, "ready");
+    let writer = sign_in("writer-code", "/");
+    let github = &world().github;
+    github.refuse_merge(
+        "owner/review",
+        846,
+        405,
+        "Required status check \"build\" is expected.",
+    );
+    assert_eq!(press(&writer, 846).status, 202, "asked");
+    assert_eq!(
+        merging(846, "refused")["why"],
+        "GitHub would not merge it: Required status check \"build\" is expected.",
+        "the page says what GitHub said"
+    );
+    assert_eq!(
+        github.merges("owner/review", 846),
+        Vec::<Value>::new(),
+        "nothing merged"
+    );
+}
