@@ -303,14 +303,14 @@ fn on_github_actions_without_the_id_token_permission_it_says_why_there_is_no_pag
 #[test]
 fn a_repository_with_the_host_off_sends_nothing_and_says_nothing() {
     let host = FakeHost::start();
-    let repo = repo(&host);
-    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
-    let url = format!("url = \"{}\"\n", host.url);
-    repo.write(
-        "fearlezz.toml",
-        &config.replace(&url, &format!("{url}off = true\n")),
+    let repo = Repo::new(
+        &format!("{}\n{}off = true\n", checks(&host), named(&host.url)),
+        &[(".gitignore", ".runs/\n"), ("src/a.txt", "a\n")],
     );
-    repo.commit("no host");
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("feat/x");
+    repo.write("src/a.txt", "b\n");
+    repo.commit("change");
     let (out, text) = ci(&repo, &[("GITHUB_ACTIONS".into(), "true".into())]);
     assert!(out.ok, "{}", out.stdout);
     assert!(!out.stdout.contains("proof page"), "{}", out.stdout);
@@ -572,6 +572,230 @@ fn a_weakening_fails_the_proof_when_the_host_cannot_say_it_was_accepted() {
         assert!(!out.ok, "{broken}: {}\n{}", out.stdout, out.stderr);
         assert!(text.contains("**Not proven**"), "{broken}: {text}");
     }
+}
+
+/// `repo`, whose base branch trusts `trusted`, on a branch that weakens `lint` and names
+/// `host` as its proof host instead (the lines of its `[host]` table).
+fn moving(trusted: &FakeHost, host: &str) -> Repo {
+    let repo = weakening(trusted);
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write(
+        "fearlezz.toml",
+        &config.replace(&format!("[host]\nurl = \"{}\"\n", trusted.url), host),
+    );
+    repo.commit("another proof host");
+    repo
+}
+
+/// The `[host]` table that names `url`.
+fn named(url: &str) -> String {
+    format!("[host]\nurl = \"{url}\"\n")
+}
+
+/// What the run asked `host` to accept.
+fn asked(host: &FakeHost) -> Value {
+    host.sent("POST", "/api/v2/runs/r1/weakenings")["weakened"].clone()
+}
+
+#[test]
+fn a_change_of_proof_host_waits_for_an_admin_on_the_host_of_the_base_branch() {
+    // The host the change names would accept anything. It is never asked, and no token is
+    // made for it: the base branch's host alone takes the run, and nobody accepted it there.
+    let trusted = FakeHost::start();
+    let proposed = FakeHost::start();
+    let repo = moving(&trusted, &named(&proposed.url));
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let (out, text) = ci(&repo, &trusted.token_env());
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    let how = format!(
+        "its proof goes to another proof host ({}, now {})",
+        trusted.url, proposed.url
+    );
+    assert!(
+        out.stdout.contains(&format!("weakens host: {how}")),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(
+            "a change of the proof host counts once it is merged; until then only the one the \
+             base branch names is asked"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(text.contains("**Not proven**"), "{text}");
+    let weakened = asked(&trusted);
+    assert_eq!(weakened[1]["setting"], "host", "{weakened:#}");
+    assert_eq!(weakened[1]["hows"], json!([how]), "{weakened:#}");
+
+    // Even when it says it accepted exactly this, nobody hears it.
+    proposed.state.lock().unwrap().accepted = Some(accept(&head, &weakened));
+    let (out, _) = ci(&repo, &trusted.token_env());
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    let heard: Vec<String> = proposed
+        .calls()
+        .into_iter()
+        .filter(|c| !c.starts_with("GET /mark/"))
+        .collect();
+    assert!(heard.is_empty(), "nothing reaches it: {heard:#?}");
+    let audiences: Vec<String> = trusted
+        .requests()
+        .into_iter()
+        .filter(|r| r.path.starts_with("/token"))
+        .map(|r| r.path)
+        .collect();
+    let port = proposed.url.rsplit(':').next().unwrap();
+    assert_ne!(audiences.len(), 0, "the trusted host got its tokens");
+    assert!(
+        audiences.iter().all(|a| !a.contains(port)),
+        "no token is made for it: {audiences:#?}"
+    );
+}
+
+#[test]
+fn an_accept_on_the_host_of_the_base_branch_lets_exactly_that_change_of_host_pass() {
+    let trusted = FakeHost::start();
+    let proposed = FakeHost::start();
+    let repo = moving(&trusted, &named(&proposed.url));
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    ci(&repo, &trusted.token_env());
+    let weakened = asked(&trusted);
+    trusted.state.lock().unwrap().accepted = Some(accept(&head, &weakened));
+    let (out, text) = ci(&repo, &trusted.token_env());
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(text.contains("accepted by admin"), "{text}");
+
+    // Another host at the same head is another change, and so is another head.
+    let mut other = weakened.clone();
+    other[1]["hows"] = json!([format!(
+        "its proof goes to another proof host ({}, now https://other.example.com)",
+        trusted.url
+    )]);
+    trusted.state.lock().unwrap().accepted = Some(accept(&head, &other));
+    let (out, _) = ci(&repo, &trusted.token_env());
+    assert!(!out.ok, "another host: {}\n{}", out.stdout, out.stderr);
+    trusted.state.lock().unwrap().accepted = Some(accept(&head, &weakened));
+    repo.write("src/a.txt", "c\n");
+    repo.commit("more");
+    let (out, _) = ci(&repo, &trusted.token_env());
+    assert!(!out.ok, "another head: {}\n{}", out.stdout, out.stderr);
+}
+
+#[test]
+fn a_change_of_proof_host_never_passes_while_the_host_of_the_base_branch_cannot_answer() {
+    for broken in [
+        "not installed",
+        "/api/v2/runs",
+        "/api/v2/runs/r1/weakenings",
+    ] {
+        let trusted = FakeHost::start();
+        let proposed = FakeHost::start();
+        let repo = moving(&trusted, &named(&proposed.url));
+        let head = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        ci(&repo, &trusted.token_env());
+        let given = accept(&head, &asked(&trusted));
+        for host in [&trusted, &proposed] {
+            host.state.lock().unwrap().accepted = Some(given.clone());
+        }
+        if broken == "not installed" {
+            trusted.state.lock().unwrap().installed = false;
+        } else {
+            trusted.state.lock().unwrap().broken.insert(broken.into());
+        }
+        let (out, _) = ci(&repo, &trusted.token_env());
+        assert!(!out.ok, "{broken}: {}\n{}", out.stdout, out.stderr);
+        assert!(
+            proposed.api().is_empty(),
+            "{broken}: no other host is asked"
+        );
+    }
+}
+
+#[test]
+fn a_first_proof_host_is_not_asked_to_accept_itself() {
+    // The base branch has its host off, so no host is trusted: the job alone is the gate.
+    let trusted = FakeHost::start();
+    let proposed = FakeHost::start();
+    let off = format!("{}\n[host]\noff = true\n", checks(&trusted));
+    let repo = Repo::new(&off, &[(".gitignore", ".runs/\n"), ("src/a.txt", "a\n")]);
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("feat/x");
+    repo.write(
+        "fearlezz.toml",
+        &off.replace("[host]\noff = true\n", &named(&proposed.url)),
+    );
+    repo.commit("a proof host");
+    let (out, _) = ci(&repo, &trusted.token_env());
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains(&format!(
+            "weakens host: it turns a proof host on ({})",
+            proposed.url
+        )),
+        "{}",
+        out.stdout
+    );
+    assert!(proposed.api().is_empty(), "it is not asked");
+}
+
+#[test]
+fn a_proof_host_a_piece_of_the_base_branch_names_is_the_trusted_one() {
+    // The base's own fearlezz.toml names no host; the piece it uses does.
+    let trusted = FakeHost::start();
+    let proposed = FakeHost::start();
+    let config = format!("use = [\"./proof/host.toml\"]\n{}", checks(&trusted));
+    let piece = named(&trusted.url);
+    let repo = Repo::new(
+        &config,
+        &[
+            (".gitignore", ".runs/\n"),
+            ("src/a.txt", "a\n"),
+            ("proof/host.toml", &piece),
+        ],
+    );
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("feat/x");
+    repo.write("proof/host.toml", &named(&proposed.url));
+    repo.commit("another proof host in the piece");
+    let (out, _) = ci(&repo, &trusted.token_env());
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("weakens host: "), "{}", out.stdout);
+    assert_eq!(asked(&trusted)[0]["setting"], "host");
+    assert!(proposed.api().is_empty(), "it is not asked");
+}
+
+#[test]
+fn turning_the_proof_host_off_waits_for_an_admin_there() {
+    let trusted = FakeHost::start();
+    let repo = moving(&trusted, "[host]\noff = true\n");
+    let (out, _) = ci(&repo, &trusted.token_env());
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains(&format!(
+            "weakens host: it turns the proof host off ({})",
+            trusted.url
+        )),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(asked(&trusted)[1]["setting"], "host");
+}
+
+#[test]
+fn the_same_proof_host_written_another_way_weakens_nothing() {
+    let host = FakeHost::start();
+    let repo = repo(&host);
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write(
+        "fearlezz.toml",
+        &config.replace(&named(&host.url), &named(&format!("{}/", host.url))),
+    );
+    repo.commit("a slash");
+    let (out, _) = ci(&repo, &host.token_env());
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
+    host.sent("POST", "/api/v2/runs/r1/done");
 }
 
 #[test]
@@ -846,6 +1070,30 @@ fn a_leg_names_itself_and_its_plan_and_leaves_what_it_weakens_to_the_gate() {
         "{}",
         out.stdout
     );
+}
+
+#[test]
+fn the_gate_of_a_split_proof_asks_only_the_host_of_the_base_branch() {
+    let trusted = FakeHost::start();
+    let proposed = FakeHost::start();
+    let repo = moving(&trusted, &named(&proposed.url));
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let dir = repo.path(".runs/legs/proof");
+    let entry = r#"{"leg":"proof","checks":"lint tests","planned":"proof"}"#;
+    let leg = ["--leg", entry, "--proof", dir.to_str().unwrap()];
+    let out = ci_with(&repo, &leg, &trusted.token_env());
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let legs = repo.path(".runs/legs");
+    let gate = ["--gate", legs.to_str().unwrap()];
+    ci_with(&repo, &gate, &trusted.token_env());
+    let given = accept(&head, &asked(&trusted));
+    proposed.state.lock().unwrap().accepted = Some(given.clone());
+    let out = ci_with(&repo, &gate, &trusted.token_env());
+    assert!(!out.ok, "{}", out.stdout);
+    trusted.state.lock().unwrap().accepted = Some(given);
+    let out = ci_with(&repo, &gate, &trusted.token_env());
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(proposed.api().is_empty(), "no leg and no gate asks it");
 }
 
 /// The gate always reports: it opens a run of its own, from the workflow file its run came

@@ -545,3 +545,41 @@ fn open_notes_hold_the_agent_from_stopping_once() {
     assert!(reason.contains("2 open notes"), "{reason}");
     assert_eq!(hook(true).trim(), "", "only once");
 }
+
+#[test]
+fn a_change_of_proof_host_reads_its_notes_where_ci_sends_it() {
+    // CI sends the work to the host of the base branch until the change is merged, so the
+    // notes are there. The host the change names is asked nothing, though signed in to.
+    let host = FakeHost::start();
+    let proposed = FakeHost::start();
+    host.state.lock().unwrap().feedback = Some(feedback(&host));
+    for table in [
+        format!("[host]\nurl = \"{}\"\n", proposed.url),
+        "[host]\noff = true\n".to_owned(),
+    ] {
+        let repo = repo(&host.url);
+        let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+        repo.write(
+            "fearlezz.toml",
+            &config.replace(&format!("[host]\nurl = \"{}\"\n", host.url), &table),
+        );
+        repo.commit("another proof host");
+        let dir = signed_in(&host.url);
+        let logins = json!({
+            &host.url: {"login": "writer", "token": HOST_TOKEN},
+            &proposed.url: {"login": "writer", "token": HOST_TOKEN},
+        });
+        std::fs::write(dir.path().join("fearlezz/logins.json"), logins.to_string()).unwrap();
+        for args in [&[][..], &["--notes"]] {
+            let out = fz(&repo, dir.path(), args);
+            assert!(
+                out.stdout.contains("card.png"),
+                "{table}{args:?}: {}\n{}",
+                out.stdout,
+                out.stderr
+            );
+        }
+    }
+    let heard = proposed.api().len();
+    assert_eq!(heard, 0, "{:?}", proposed.calls());
+}
