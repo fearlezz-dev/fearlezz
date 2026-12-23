@@ -88,27 +88,157 @@ fn projects_can_add_their_own_stages() {
     assert!(out.stdout.contains("qa"), "{}", out.stdout);
 }
 
-#[test]
-fn a_run_with_nothing_due_names_the_stage_that_has_checks() {
+/// Work whose checks `unit` and `screens` wait in `working` and `look`, beside `more`.
+fn later_checks(more: &str) -> Repo {
     let repo = Repo::new(
-        "[check.screens]\nrun = \"true\"\nstage = \"look\"\ninputs = [\"src/**\"]\n",
+        &format!(
+            "[check.unit]\nrun = \"true\"\nstage = \"working\"\n\n\
+             [check.screens]\nrun = \"true\"\nstage = \"look\"\n\n{more}"
+        ),
+        &[("src/a.txt", "a")],
+    );
+    repo.branch("feat/later");
+    repo.write("src/a.txt", "b");
+    repo
+}
+
+#[test]
+fn a_first_run_goes_to_the_first_stage_with_checks() {
+    let repo = later_checks("");
+    let status = repo.fz(&[]);
+    assert_eq!(status.last_line(), "next: when ready: fearlezz run");
+    let out = repo.fz(&["run"]);
+    assert!(out.ok, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("stage exploring -> working"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("1 passed"), "{}", out.stdout);
+    assert_eq!(
+        out.last_line(),
+        "next: when ready: fearlezz run --stage look"
+    );
+    // Only the first: the later stages still wait for the agent to move on.
+    let out = repo.fz(&["run"]);
+    assert!(!out.stdout.contains(" -> "), "{}", out.stdout);
+    assert_eq!(
+        out.last_line(),
+        "next: when ready: fearlezz run --stage look"
+    );
+
+    // Past every stage without one, and never past a check that fails.
+    let repo = Repo::new(
+        "[check.screens]\nrun = \"false\"\nstage = \"look\"\n",
+        &[("src/a.txt", "a")],
+    );
+    repo.branch("feat/look");
+    repo.write("src/a.txt", "b");
+    let out = repo.fz(&["run"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("stage exploring -> look"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        out.last_line(),
+        "next: fix screens, then fearlezz run screens"
+    );
+}
+
+/// A platform this machine is not, beside the one it stands in for.
+const OTHER_PLATFORM: &str = "[platform.here]\nruns-on = \"here\"\ndefault = true\n\n\
+                              [platform.other]\nruns-on = \"other\"\nos = \"windows\"\n\n";
+
+#[test]
+fn a_first_run_never_skips_a_stage_this_machine_has_checks_in() {
+    // A named check's result on work that changed nothing says nothing about the others.
+    let repo = later_checks("");
+    repo.write("src/a.txt", "a");
+    repo.fz(&["run", "screens"]);
+    let out = repo.fz(&["run"]);
+    assert!(!out.stdout.contains(" -> "), "{}", out.stdout);
+    repo.write("src/a.txt", "b");
+    let out = repo.fz(&["run"]);
+    assert!(
+        out.stdout.contains("stage exploring -> working"),
+        "{}",
+        out.stdout
+    );
+
+    // One left to CI has nothing to run here, so its stage is not where a first run starts.
+    let repo = Repo::new(
+        &format!(
+            "{OTHER_PLATFORM}[check.unit]\nrun = \"true\"\nstage = \"working\"\non = [\"other\"]\n\n\
+             [check.screens]\nrun = \"true\"\nstage = \"look\"\n"
+        ),
         &[("src/a.txt", "a")],
     );
     repo.branch("feat/look");
     repo.write("src/a.txt", "b");
     let out = repo.fz(&["run"]);
     assert!(
-        out.stdout
-            .contains("nothing to run in exploring; screens waits in look"),
+        out.stdout.contains("stage exploring -> look")
+            && out.stdout.contains("left to CI unit")
+            && out.stdout.contains("1 passed"),
         "{}",
         out.stdout
     );
-    assert_eq!(
-        out.last_line(),
-        "next: fearlezz run --stage look",
-        "{}",
-        out.stdout
+}
+
+#[test]
+fn a_first_run_stays_where_exploring_has_checks() {
+    // Also when this machine leaves that check to CI: the project gave exploring a check.
+    let elsewhere = format!(
+        "{OTHER_PLATFORM}[check.quick]\nrun = \"true\"\nstage = \"exploring\"\non = [\"other\"]\n"
     );
+    for (more, ran) in [
+        (
+            "[check.quick]\nrun = \"true\"\nstage = \"exploring\"\n",
+            true,
+        ),
+        (elsewhere.as_str(), false),
+    ] {
+        let repo = later_checks(more);
+        let out = repo.fz(&["run"]);
+        assert!(out.ok, "{}{}", out.stdout, out.stderr);
+        assert!(!out.stdout.contains(" -> "), "{}", out.stdout);
+        assert_eq!(out.stdout.contains("1 passed"), ran, "{}", out.stdout);
+        assert!(
+            repo.fz(&[]).stdout.contains("stage exploring"),
+            "{}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn only_a_plain_first_run_moves_the_stage_by_itself() {
+    // Nothing changed, so there is nothing to prove yet.
+    let repo = later_checks("");
+    repo.write("src/a.txt", "a");
+    let out = repo.fz(&["run"]);
+    assert!(!out.stdout.contains(" -> "), "{}", out.stdout);
+
+    // A named check runs where the work stands.
+    repo.write("src/a.txt", "b");
+    let out = repo.fz(&["run", "unit"]);
+    assert!(out.ok, "{}", out.stdout);
+    assert!(!out.stdout.contains(" -> "), "{}", out.stdout);
+
+    // Whoever asked for exploring stays there, and hears where the checks are.
+    let out = repo.fz(&["run", "--stage", "exploring"]);
+    for out in [out, repo.fz(&["run"])] {
+        assert!(!out.stdout.contains("-> working"), "{}", out.stdout);
+        assert!(
+            out.stdout
+                .contains("nothing to run in exploring; unit waits in working"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(out.last_line(), "next: fearlezz run --stage working");
+    }
 }
 
 // Plan
