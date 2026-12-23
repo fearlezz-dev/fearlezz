@@ -79,13 +79,25 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
       }),
     );
   });
-  const result = (): (ReturnType<typeof checkedLine> & { more?: string | undefined }) | undefined => {
+  const proving = () => props.review?.state === "ci" || props.review?.state === "running";
+  const settled = () => !!props.review && !props.review.stuck && !proving();
+  // The answer stands until review moves on from it: it proves again, or got stuck anew.
+  createEffect((was: boolean) => {
+    const now = settled();
+    if ((was && !now) || (proving() && !props.review?.stuck)) setChecked(undefined);
+    return now;
+  }, false);
+  const result = (): ReturnType<typeof checkedLine> | undefined => {
     const c = checked();
     const live = props.review;
     // A push after it: what was checked is no longer the work.
     if (!c || live?.head !== c.head) return undefined;
     // The review as it stands says more than the answer did, once it settled.
-    if (live && !live.stuck && live.state !== "ci" && live.state !== "running") return { ...checkedLine(live.state, undefined), more: live.state === "cancelled" ? live.title[roleOf(props.viewer)] : undefined };
+    if (live && settled()) {
+      const line = checkedLine(live.state, undefined);
+      // Its title names the job to run again.
+      return live.state === "cancelled" ? { ...line, says: `${live.title[roleOf(props.viewer)]}.` } : line;
+    }
     const { said } = c;
     if (!said.checked || !said.review) return { mark: "asked", tone: "quiet" as const, says: "GitHub has not answered yet; this page updates when it does." };
     return checkedLine(said.review.state, said.review.stuck);
@@ -146,8 +158,6 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
           >
             <div class="ad-result" data-checked role="status">
               <p>{r().says}</p>
-              {/* Which job to run again. */}
-              <Show when={r().more}>{(more) => <p class="ad-soft">{more()}.</p>}</Show>
             </div>
           </Card>
         )}

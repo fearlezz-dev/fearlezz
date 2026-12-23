@@ -63,10 +63,21 @@ test("an answer GitHub had not given yet becomes what review says once it settle
   const live = STUCK_SETTLED as Snapshot;
   const review = { ...live.review!, state: "cancelled" as const, title: { ...live.review!.title, write: 'leg macos never reached the host: re-run job "leg macos"' } };
   socket.send({ ...live, kind: "snapshot", review });
-  await expect(checked).toContainText("A job ended without its proof");
-  await expect(checked).toContainText('re-run job "leg macos"');
+  await expect(checked).toHaveText('leg macos never reached the host: re-run job "leg macos".');
   socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, review: { ...review, state: "running", head: "1".repeat(40) } });
   await expect(checked).toHaveCount(0);
+});
+
+test("what checking found goes once the same commit proves again", async ({ page }) => {
+  const socket = await serve(page, { ...WORK.stuck!.world, checked: { checked: true, review: { state: "approved" } } });
+  await page.goto(WORK_PATH);
+  await settled(page, false);
+  await sheet(page).locator("[data-check-again]").click();
+  const live = STUCK_SETTLED as Snapshot;
+  socket.send({ ...live, kind: "snapshot" });
+  await expect(sheet(page).locator("[data-checked]")).toHaveText("Review is done.");
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, review: { ...live.review!, state: "running" } });
+  await expect(sheet(page).locator("[data-checked]")).toHaveCount(0);
 });
 
 test("without write access Check again is dashed and the sweep sentence says what happens", async ({ page }) => {

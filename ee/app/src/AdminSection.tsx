@@ -675,6 +675,12 @@ function Owed(props: {
           <Show when={nextTry(owed(), props.now)}>
             {(next) => <Measure>{next()}</Measure>}
           </Show>
+          {/* Not of a refused one: it is not tried again by itself. */}
+          <Show when={owedCount(owed())}>
+            <p class="ad-note">
+              Nothing is lost. Fearlezz tries until GitHub confirms it.
+            </p>
+          </Show>
           <For each={owed().blocked}>
             {(b) => (
               <p class="ad-blocked">
@@ -688,12 +694,6 @@ function Owed(props: {
               </p>
             )}
           </For>
-          {/* Not of a refused one: it is not tried again by itself. */}
-          <Show when={owedCount(owed())}>
-            <p class="ad-note">
-              Nothing is lost. Fearlezz tries until GitHub confirms it.
-            </p>
-          </Show>
           <span class="ad-act">
             <Button
               kind="outline"
