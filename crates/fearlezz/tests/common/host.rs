@@ -62,6 +62,8 @@ pub(crate) struct State {
     pub cli: Option<Value>,
     /// Refuses to open a run, as a host refuses a CLI older than it takes, with these words.
     pub too_old: Option<String>,
+    /// Refuses done with these words, as a host refuses a run that says other than it showed.
+    pub refuses_done: Option<String>,
     /// Its own address, which the pages it names start with.
     base: String,
 }
@@ -274,6 +276,9 @@ fn answer(
         ("POST", "/api/v2/runs/r1/checks") => {
             let missing = s.lacks(&sent["finished"]["files"]);
             (200, json!({ "missing": missing }))
+        }
+        ("POST", "/api/v2/runs/r1/done") if s.refuses_done.is_some() => {
+            (409, json!({ "error": s.refuses_done }))
         }
         ("POST", "/api/v2/runs/r1/done") => {
             if std::mem::take(&mut s.forget_before_done) {
