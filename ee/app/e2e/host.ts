@@ -37,6 +37,8 @@ export type World = {
   settings?: Settings;
   /** The person's browsers and which kinds push; none answers that they must sign in. */
   push?: Push;
+  /** Whether the host has no key to push with, so notifications are not set up. */
+  pushOff?: boolean;
   /** The endpoint this browser's push subscription has, when push is on here. */
   pushHere?: string;
   /** What Check again answers; none says the host is still asking GitHub. */
@@ -83,8 +85,6 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     const work = world.works?.[decodeURIComponent(path)];
     return work ? route.fulfill({ json: work }) : route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
-  await page.route("**/api/track/v1/push**", (route) => answerPush(route, world));
-  await page.route("**/api/track/v1/push/**", (route) => answerPush(route, world));
   await page.route("**/api/v2/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v2/home") {
@@ -108,6 +108,9 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
+  // After the routes of every other path of version 2: the route added last answers.
+  await page.route("**/api/v2/push**", (route) => answerPush(route, world));
+  await page.route("**/api/v2/push/**", (route) => answerPush(route, world));
   // Signing out leaves the page: the host ends the session and sends the browser on. The world
   // ends there with a page that loads nothing, so a test never boots the app a second time from
   // the dev server, whose requests would still wait on these routes when the test closes.
@@ -153,8 +156,9 @@ export async function serve(page: Page, world: World): Promise<Socket> {
 
 /** Answers what the settings page asks and tells of the person's browsers. */
 function answerPush(route: Route, world: World): Promise<void> {
-  const path = new URL(route.request().url()).pathname.slice("/api/track/v1/push".length).split("/").slice(1);
+  const path = new URL(route.request().url()).pathname.slice("/api/v2/push".length).split("/").slice(1);
   if (path.length === 0) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
+  if (path[0] === "key" && world.pushOff) return route.fulfill({ status: 404, json: { error: "this host does not push" } });
   if (path[0] === "key") return route.fulfill({ json: { key: "BHOSTKEY" } });
   if (path[0] === "browsers" && path.length === 1) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
   if (path[0] === "browsers" && path[2] === "off") return route.fulfill({ json: { off: path[1] } });

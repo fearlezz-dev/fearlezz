@@ -243,6 +243,22 @@ pub(crate) fn the_overview_asks_each_person_only_what_they_may_do() {
     home_once(&writer, |home| {
         asked(home, 773).is_empty() && asked(home, 772) == ["merge"]
     });
+
+    // How long an ask waits counts from when it started to, not from the last activity.
+    world().worker.sql(
+        "UPDATE asks SET since = 1000 WHERE kind = 'merge' AND work = \
+         (SELECT id FROM works WHERE repo = 'owner/review' AND pull = 772)",
+    );
+    let writers = home(&writer);
+    let first = &writers["asks"][0];
+    assert_eq!(
+        (
+            first["work"]["pull"]["number"].as_u64(),
+            first["since"].as_f64()
+        ),
+        (Some(772), Some(1000.0)),
+        "the one waiting longest is first: {writers:#}"
+    );
 }
 
 pub(crate) fn what_github_does_not_say_is_never_nothing_waiting() {

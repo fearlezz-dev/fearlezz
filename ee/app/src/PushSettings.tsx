@@ -1,7 +1,7 @@
 // Browser push on the settings page: the browsers push is on in, with Turn on push here (P),
 // Turn off per browser and Send a test (T); which kinds of ask push; and how a push looks. What
 // this browser can do is read from its own service worker and permission; the rest from the host
-// (`GET /api/track/v1/push`).
+// (`GET /api/v2/push`).
 
 import { For, Match, Show, Switch, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { post } from "./api";
@@ -11,18 +11,18 @@ import { CheckBox } from "./parts/CheckBox";
 import { Mark } from "./parts/Mark";
 import { type Browser, type Here, KINDS, type Push, browserWords, idOf, keyBytes, toggled, whyNot } from "./push";
 import { paletteOpen, typing } from "./shell/Palette";
-import type { WaitKind } from "./track";
+import type { AskKind } from "./proof";
 
 /** The host's public key, or null when it does not push. */
 async function keyOf(): Promise<string | null> {
-  const answer = await fetch("/api/track/v1/push/key");
+  const answer = await fetch("/api/v2/push/key");
   if (answer.status === 404) return null;
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return ((await answer.json()) as { key: string }).key;
 }
 
 async function pushOf(): Promise<Push> {
-  const answer = await fetch("/api/track/v1/push", { credentials: "same-origin" });
+  const answer = await fetch("/api/v2/push", { credentials: "same-origin" });
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return (await answer.json()) as Push;
 }
@@ -31,10 +31,10 @@ const apple = () => /iPhone|iPad/.test(navigator.userAgent);
 
 /** What this browser can do about push, given the browsers the host pushes to. */
 async function hereOf(push: Push, key: string | null): Promise<Here> {
+  if (key == null) return { kind: "host-off" };
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return apple() ? { kind: "home-screen" } : { kind: "unsupported" };
   }
-  if (key == null) return { kind: "host-off" };
   if (Notification.permission === "denied") return { kind: "blocked" };
   const registration = await navigator.serviceWorker.getRegistration("/");
   const subscription = await registration?.pushManager.getSubscription();
@@ -68,7 +68,7 @@ async function turnOn(key: string): Promise<string | undefined> {
     subscription = null;
   }
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
-  const said = await post("/api/track/v1/push/browsers", subscription.toJSON());
+  const said = await post("/api/v2/push/browsers", subscription.toJSON());
   return said.ok ? undefined : said.error;
 }
 
@@ -106,7 +106,7 @@ export function pushState(onError: (error: string) => void) {
     setBusy(browser.id);
     const mine = here()?.kind === "on" && (here() as { id: string }).id === browser.id;
     if (mine) await forgetHere().catch(() => {});
-    const said = await post(`/api/track/v1/push/browsers/${browser.id}/off`, {});
+    const said = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
     setBusy("");
     props.onError(said.ok ? "" : said.error);
     await refetch();
@@ -115,7 +115,7 @@ export function pushState(onError: (error: string) => void) {
   const test = async () => {
     if (busy() || !push()?.browsers.length) return;
     setBusy("test");
-    const answer = await post<{ sent: number; gone: number; failed: number }>("/api/track/v1/push/test", {});
+    const answer = await post<{ sent: number; gone: number; failed: number }>("/api/v2/push/test", {});
     setBusy("");
     if (!answer.ok) return props.onError(answer.error);
     props.onError("");
@@ -126,12 +126,12 @@ export function pushState(onError: (error: string) => void) {
     setSaid(parts.join(" "));
     if (gone) refetch();
   };
-  const choose = async (kind: WaitKind, value: boolean) => {
+  const choose = async (kind: AskKind, value: boolean) => {
     const before = push();
     if (!before) return;
     const next = toggled(before.off, kind, value);
     mutate({ ...before, off: next });
-    const answer = await post("/api/track/v1/push/preferences", { off: next });
+    const answer = await post("/api/v2/push/preferences", { off: next });
     props.onError(answer.ok ? "" : answer.error);
     if (!answer.ok) mutate(before);
   };
@@ -176,7 +176,7 @@ export function PushBrowsers(props: { state: PushState }) {
                     when={p().browsers.length > 0}
                     fallback={
                       <p class="st-empty" data-no-browsers>
-                        Push tells you here, at once, when something needs you: a merge, a look, an answer. Only what needs you, never what merely happened.
+                        Push tells you here, at once, when a pull request starts to wait for you: once each, and gone again when it is handled. Only what needs you, never what merely happened.
                       </p>
                     }
                   >
@@ -284,7 +284,7 @@ export function PushLooks() {
                 </span>
               </div>
             </Inner>
-            <p class="st-note">Open goes straight to the ask. A push goes away by itself once the ask is answered anywhere.</p>
+            <p class="st-note">Open goes straight to the pull request. There is one push per pull request, and it goes away by itself once nothing there waits for you. In Safari and on an iPhone it stays until you open it.</p>
           </div>
         </Card>
       </section>

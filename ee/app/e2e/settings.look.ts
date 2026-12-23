@@ -81,9 +81,16 @@ test("with push off, P turns it on here and hands the host this browser's subscr
   await expect(push).toContainText("Only what needs you");
   await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
   await expect(push.getByRole("button", { name: /Send a test/ })).toHaveCount(0);
-  const subscribed = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/browsers"));
+  const subscribed = page.waitForRequest((r) => r.url().endsWith("/api/v2/push/browsers"));
   await page.keyboard.press("p");
   expect((await subscribed).postDataJSON()).toMatchObject({ endpoint: HERE_ENDPOINT });
+});
+
+test("a host without a key says notifications are not set up, and offers no button", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-not-set-up"]!);
+  const push = page.locator("[data-push]");
+  await expect(push.locator("[data-why]")).toContainText("Notifications are not set up on this host yet");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
 });
 
 test("with push on, the browsers are listed, this one marked, and T sends a test", async ({ page }) => {
@@ -95,7 +102,7 @@ test("with push on, the browsers are listed, this one marked, and T sends a test
   await expect(push.locator("[data-browser]").nth(1)).toContainText("iPhone · added 2h ago");
   await expect(push.locator("[data-phone-note]")).toContainText("add this page to its home screen");
   await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
-  const tested = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/test"));
+  const tested = page.waitForRequest((r) => r.url().endsWith("/api/v2/push/test"));
   await page.keyboard.press("t");
   await tested;
   await expect(push.locator("[data-test-said]")).toHaveText("Sent to 2 browsers.");
@@ -105,7 +112,7 @@ test("Turn off turns push off in that browser", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES["push-on"]!);
   const phone = page.locator("[data-browser]").nth(1);
   const id = await phone.getAttribute("data-browser");
-  const off = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/push/browsers/${id}/off`));
+  const off = page.waitForRequest((r) => r.url().endsWith(`/api/v2/push/browsers/${id}/off`));
   await phone.getByRole("button", { name: "Turn off" }).click();
   await off;
 });
@@ -113,7 +120,7 @@ test("Turn off turns push off in that browser", async ({ page }) => {
 test("signing this browser out turns push off here first", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES["push-on"]!);
   const here = await page.locator("[data-browser]").first().getAttribute("data-browser");
-  const off = page.waitForRequest((r) => r.url().endsWith(`/api/track/v1/push/browsers/${here}/off`));
+  const off = page.waitForRequest((r) => r.url().endsWith(`/api/v2/push/browsers/${here}/off`));
   await page.locator("[data-place='browser']").getByRole("link", { name: "Sign out" }).click();
   await off;
   await page.waitForURL((url) => url.pathname === "/logout");
@@ -122,12 +129,12 @@ test("signing this browser out turns push off here first", async ({ page }) => {
 test("each kind of ask has a box of its own, and a tick is kept as it is set", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES["push-on"]!);
   const kinds = page.locator("[data-what-pushes]");
-  await expect(kinds.locator("[data-kind]")).toHaveCount(7);
-  await expect(kinds.locator("[data-kind='full_send'] input")).not.toBeChecked();
+  await expect(kinds.locator("[data-kind]")).toHaveCount(5);
+  await expect(kinds.locator("[data-kind='conflict'] input")).not.toBeChecked();
   await expect(kinds.locator("[data-kind='merge'] input")).toBeChecked();
-  const kept = page.waitForRequest((r) => r.url().endsWith("/api/track/v1/push/preferences"));
+  const kept = page.waitForRequest((r) => r.url().endsWith("/api/v2/push/preferences"));
   await kinds.locator("[data-kind='look'] label").click();
-  expect((await kept).postDataJSON()).toEqual({ off: ["full_send", "look"] });
+  expect((await kept).postDataJSON()).toEqual({ off: ["conflict", "look"] });
   await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
 });
 

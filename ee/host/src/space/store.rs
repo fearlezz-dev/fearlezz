@@ -30,8 +30,6 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast as _, JsValue};
 use worker::{Result, SqlStorage, SqlStorageValue, State};
 
-use crate::push::{Browser, MOST_BROWSERS, Preferences, Subscription};
-
 /// The migrations, in order; each runs once, in the transaction that records it. The first is
 /// what the space kept before migrations were counted, made with `IF NOT EXISTS` so a space
 /// that has those tables takes it as it is. A signal is kept as the JSON it came as, under the
@@ -135,7 +133,7 @@ const MIGRATIONS: [&[&str]; 9] = [
         "CREATE UNIQUE INDEX waits_open_of_work ON waits (work, kind) WHERE open = 1 AND work IS NOT NULL",
         "CREATE INDEX waits_of_work ON waits (work, kind, head)",
     ],
-    // Browser push: each browser push is on in, by the hash of its endpoint, its subscription
+    // Browser push, which the host now keeps in D1 (`push.rs`): each browser push was on in, by the hash of its endpoint, its subscription
     // kept as JSON; and the person's push settings by name (which kinds push).
     &[
         "CREATE TABLE push_browsers (
@@ -1138,145 +1136,6 @@ impl Store {
             .collect();
         reports.sort_by_key(|r| r.at);
         reports
-    }
-
-    /// The browsers push is on in, oldest first, each as the settings page lists it and as the
-    /// space pushes to it.
-    pub(crate) fn browsers(&self) -> Result<Vec<(Browser, Subscription)>> {
-        #[derive(Deserialize)]
-        struct Found {
-            id: String,
-            added: i64,
-            body: String,
-        }
-        self.sql
-            .exec(
-                "SELECT id, added, body FROM push_browsers ORDER BY added, id",
-                None,
-            )?
-            .to_array::<Found>()?
-            .into_iter()
-            .map(|f| {
-                let subscription: Subscription = serde_json::from_str(&f.body)?;
-                let browser = Browser {
-                    id: f.id,
-                    name: subscription.name.clone(),
-                    platform: subscription.platform.clone(),
-                    added: f.added,
-                };
-                Ok((browser, subscription))
-            })
-            .collect()
-    }
-
-    /// Keeps `subscription` as browser `id`, in place of what it held under that id (a browser
-    /// that turns push on again keeps when it first did). `None` when the space already pushes
-    /// to `MOST_BROWSERS` others.
-    pub(crate) fn add_browser(
-        &self,
-        id: String,
-        subscription: Subscription,
-        now: i64,
-    ) -> Result<Option<Browser>> {
-        self.transaction(move |sql| {
-            #[derive(Deserialize)]
-            struct Count {
-                n: i64,
-                here: i64,
-            }
-            let count = sql
-                .exec(
-                    "SELECT COUNT(*) AS n, COALESCE(SUM(id = ?1), 0) AS here FROM push_browsers",
-                    vec![id.as_str().into()],
-                )?
-                .one::<Count>()?;
-            if count.here == 0 && count.n >= i64::try_from(MOST_BROWSERS).unwrap_or(i64::MAX) {
-                return Ok(None);
-            }
-            sql.exec(
-                "INSERT INTO push_browsers (id, added, body) VALUES (?1, ?2, ?3)
-                   ON CONFLICT (id) DO UPDATE SET body = excluded.body",
-                vec![
-                    id.as_str().into(),
-                    SqlStorageValue::from(now),
-                    serde_json::to_string(&subscription)?.into(),
-                ],
-            )?;
-            #[derive(Deserialize)]
-            struct Added {
-                added: i64,
-            }
-            let added = sql
-                .exec(
-                    "SELECT added FROM push_browsers WHERE id = ?1",
-                    vec![id.as_str().into()],
-                )?
-                .one::<Added>()?
-                .added;
-            Ok(Some(Browser {
-                id,
-                name: subscription.name,
-                platform: subscription.platform,
-                added,
-            }))
-        })
-    }
-
-    /// Forgets browser `id`; whether the space had it.
-    pub(crate) fn drop_browser(&self, id: &str) -> Result<bool> {
-        let cursor = self
-            .sql
-            .exec("DELETE FROM push_browsers WHERE id = ?1", vec![id.into()])?;
-        Ok(cursor.rows_written() > 0)
-    }
-
-    /// Which kinds of ask push.
-    pub(crate) fn preferences(&self) -> Result<Preferences> {
-        let found = self
-            .sql
-            .exec(
-                "SELECT body FROM push_settings WHERE name = 'preferences'",
-                None,
-            )?
-            .to_array::<Body>()?;
-        match found.first() {
-            Some(row) => Ok(serde_json::from_str(&row.body)?),
-            None => Ok(Preferences::default()),
-        }
-    }
-
-    /// Keeps which kinds of ask push.
-    pub(crate) fn set_preferences(&self, preferences: &Preferences) -> Result<()> {
-        self.sql.exec(
-            "INSERT INTO push_settings (name, body) VALUES ('preferences', ?1)
-               ON CONFLICT (name) DO UPDATE SET body = excluded.body",
-            vec![serde_json::to_string(preferences)?.into()],
-        )?;
-        Ok(())
-    }
-
-    /// Whether wait `id`'s ask was pushed and not yet closed.
-    pub(crate) fn shown(&self, id: u64) -> Result<bool> {
-        let found = self
-            .sql
-            .exec(
-                "SELECT wait FROM push_shown WHERE wait = ?1",
-                vec![SqlStorageValue::from(sql_id(id))],
-            )?
-            .to_array::<serde_json::Value>()?;
-        Ok(!found.is_empty())
-    }
-
-    /// Notes wait `id`'s ask as pushed, or as closed when `shown` is false.
-    pub(crate) fn show(&self, id: u64, shown: bool) -> Result<()> {
-        let statement = if shown {
-            "INSERT INTO push_shown (wait) VALUES (?1) ON CONFLICT (wait) DO NOTHING"
-        } else {
-            "DELETE FROM push_shown WHERE wait = ?1"
-        };
-        self.sql
-            .exec(statement, vec![SqlStorageValue::from(sql_id(id))])?;
-        Ok(())
     }
 
     /// A value the space keeps beside its tables, by name.
