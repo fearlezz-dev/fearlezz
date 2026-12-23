@@ -26,6 +26,7 @@ mod github;
 mod health;
 mod home;
 mod jobs;
+mod merge;
 mod notes;
 mod notify;
 mod oidc;
@@ -117,6 +118,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
             say::withdraw(req, env, config, run).await
         }
         ("POST", ["api", "v2", "runs", run, "accept"]) => say::accept(req, env, config, run).await,
+        ("POST", ["api", "v2", "runs", run, "merge"]) => merge::merge(req, env, config, run).await,
         ("POST", ["api", "v2", "runs", run, "notes"]) => notes::make(req, env, config, run).await,
         ("PATCH", ["api", "v2", "notes", note]) => notes::edit(req, env, config, note).await,
         ("POST", ["api", "v2", "notes", note, "resolve"]) => {

@@ -8,7 +8,7 @@ type Kind = { name: string; does: string };
 
 /** The kinds, in the order the overview shows their columns; keys 1 to 5 jump to the columns. */
 const KINDS: Record<AskKind, Kind> = {
-  merge: { name: "Merge", does: "Merge on GitHub" },
+  merge: { name: "Merge", does: "Merge it" },
   look: { name: "Look", does: "Look at them" },
   accept: { name: "Accept", does: "Read what changed" },
   stuck: { name: "Stuck", does: "See where it hangs" },
@@ -66,12 +66,10 @@ export function moved(cols: readonly Column[], at: string | undefined, move: Mov
 /** The pull request of an ask on GitHub. */
 export const pullOf = (a: Waiting): string => a.work.pull?.url ?? `https://github.com/${a.work.repository}/pull/${a.work.pull?.number}`;
 
-/** Where a card leads and what it says it does: a merge to GitHub, where a person merges, a look
- * straight into the review of its pictures, anything else to the work's page. */
-export function leadsTo(a: Waiting): { href: string; does: string; away: boolean } {
-  const { does } = KINDS[a.kind];
-  if (a.kind === "merge") return { href: pullOf(a), does, away: true };
-  return { href: a.kind === "look" ? `${a.path}#review` : a.path, does, away: false };
+/** Where a card leads and what it says it does: a look straight into the review of its pictures,
+ * anything else to the work's page, where a person merges, accepts or checks again. */
+export function leadsTo(a: Waiting): { href: string; does: string } {
+  return { href: a.kind === "look" ? `${a.path}#review` : a.path, does: KINDS[a.kind].does };
 }
 
 /** What a card is called: its pull request's title, else its branch. */

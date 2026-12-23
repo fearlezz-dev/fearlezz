@@ -729,7 +729,9 @@ pub(crate) async fn write(
 }
 
 /// Merges pull request `pull` of `repo` as the app, as `body` asks (`merge_method`, the `sha`
-/// it must still be at, `commit_title`): done once GitHub answers that it merged.
+/// it must still be at, `commit_title`): done once GitHub answers that it merged, or, when it
+/// answers that it cannot, says that it already is at that head: the answer to an earlier try
+/// was lost.
 pub(crate) async fn merge(
     token: &str,
     config: &Config,
@@ -742,6 +744,14 @@ pub(crate) async fn merge(
     let reply = call(Method::Put, &url, Some(token), Some(body)).await?;
     match (reply.status, reply.body["merged"].as_bool()) {
         (200, Some(true)) => Ok(()),
+        (405, _) => {
+            let held = read(token, config, &format!("/repos/{repo}/pulls/{pull}")).await?;
+            if held["merged"] == true && held["head"]["sha"] == body["sha"] {
+                Ok(())
+            } else {
+                Err(Unwritten::of(&reply, &path))
+            }
+        }
         _ => Err(Unwritten::of(&reply, &path)),
     }
 }

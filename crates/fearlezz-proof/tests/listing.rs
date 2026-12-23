@@ -66,6 +66,7 @@ fn review(state: State) -> Review {
         conflict: None,
         title: Title::default(),
         stuck: None,
+        merging: None,
     }
 }
 

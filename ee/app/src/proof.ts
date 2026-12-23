@@ -592,6 +592,10 @@ conflict?: string | null,
  */
 stuck?: Stuck | null, 
 /**
+ * Where merging it stands, once it is approved and GitHub says it merges.
+ */
+merging?: Merging | null, 
+/**
  * Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
  * review stored before the host sent it, until [`Review::titled`].
  */
@@ -610,6 +614,12 @@ since: number,
  * The cause in one plain sentence.
  */
 said: string, };
+
+export type Merging = { "kind": "ready", } | { "kind": "asked", } | { "kind": "merged", } | { "kind": "refused", 
+/**
+ * Why, in plain words.
+ */
+why: string, };
 
 export type StuckCause = "proving" | "cancelled";
 

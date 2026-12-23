@@ -1,6 +1,6 @@
 // What the work needs now, first on its page, as one card drawn by how much it asks of the person
 // looking: the pencil frame only when it needs them (pictures wait for their look, review is
-// stuck, a weaker proof waits for their accept), a title strip when something is to be fixed or
+// stuck, a weaker proof waits for their accept, it is ready for their merge), a title strip when something is to be fixed or
 // waits for someone else, and a hatched margin while it proves or when all is well.
 
 import { For, type JSX, Match, Show, Switch, createSignal } from "solid-js";
@@ -9,14 +9,14 @@ import { failedOf } from "./Failures";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
-import type { Review, Run, Snapshot } from "./proof";
-import { type Looker, accept, canAccept, canSay, localBy, maySignIn, signIn, signedIn } from "./review";
+import type { Merging, Review, Run, Snapshot } from "./proof";
+import { type Looker, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
 import { short } from "./short";
-import type { Headline } from "./standing";
+import { type Headline, headline } from "./standing";
 import { StuckSheet, stuckShown } from "./StuckSheet";
 import { lastOf, webAddress } from "./work";
 
-type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "calm";
+type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "merge" | "calm";
 
 /** Names in a list as a sentence says them: `a`, `a and b`, `a, b and c`. */
 const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
@@ -26,6 +26,10 @@ const stopped = (text: string) => `${text}${/[.!?]$/.test(text) ? "" : "."}`;
 
 /** The first letter up, as a sentence starts, and a full stop at its end. */
 const sentence = (text: string) => stopped(`${text.charAt(0).toUpperCase()}${text.slice(1)}`);
+
+/** The newest finished CI run of the head `review` is of: what an accept or a merge is asked on,
+ * since a local run proves nothing. */
+const provenRun = (runs: Run[], review: Review): Run | undefined => runs.find((r) => r.head === review.head && r.state === "done" && r.source.kind === "ci");
 
 export function Now(props: {
   state: Snapshot;
@@ -40,8 +44,17 @@ export function Now(props: {
   first: (() => JSX.Element) | undefined;
 }) {
   const stuck = () => (props.shared ? undefined : stuckShown(props.state.review, props.now));
+  // The run a merge is asked on, whichever run of the head the page shows: a newer local run
+  // never hides it.
+  const toMerge = () => {
+    const r = props.review;
+    if (!r?.merging) return undefined;
+    const may = r.merging.kind === "merged" || (!props.state.work.closed && canSay(props.viewer));
+    return may ? provenRun(props.state.runs, r) : undefined;
+  };
   const kind = (): Kind => {
     if (props.state.review?.state === "conflict") return "conflict";
+    if (toMerge()) return "merge";
     if (props.run.state === "running") return "running";
     const r = props.review;
     if (r?.weakened.length && !r.accept) return "accept";
@@ -152,6 +165,9 @@ export function Now(props: {
                 <div class="wk-act">{review("outline")}</div>
               </Sheet>
             </Match>
+            <Match when={kind() === "merge" && toMerge()}>
+              {(run) => <Merge merging={props.review!.merging!} run={run()} line={headline(run(), props.review, props.viewer)} pull={props.state.work.pull?.url} review={review("outline")} />}
+            </Match>
             <Match when={kind() === "calm"}>
               <div class="bp-hatched wk-quiet">
                 <section class="wk-sheet wk-in">
@@ -250,13 +266,76 @@ function Proving(props: { run: Run; state: Snapshot; line: Headline; now: number
   );
 }
 
+/** A proven change someone with write access may merge: the merge itself, how far GitHub is with
+ * one that was asked, and why GitHub would not, with the pull request there as the other way. */
+function Merge(props: { merging: Merging; run: Run; line: Headline; pull: string | null | undefined; review: JSX.Element }) {
+  const [error, setError] = createSignal("");
+  const [sending, setSending] = createSignal(false);
+  const send = async () => {
+    setSending(true);
+    setError((await merge(props.run.id)) ?? "");
+    setSending(false);
+  };
+  const refused = () => (props.merging.kind === "refused" ? props.merging.why : undefined);
+  const merged = () => props.merging.kind === "merged";
+  return (
+    <Show
+      when={!merged() && props.merging.kind !== "asked"}
+      fallback={
+        <div class="bp-hatched wk-quiet">
+          <section class="wk-sheet wk-in" data-merging={props.merging.kind}>
+            <div class="wk-row">
+              <p class="wk-big">{merged() ? "Merged" : "Merging"}</p>
+              <Show when={!merged()}>
+                <Mark level="quiet">asked</Mark>
+              </Show>
+            </div>
+            <p class="wk-soft">
+              {merged() ? `GitHub merged ${short(props.run.head)}.` : `GitHub was asked to merge ${short(props.run.head)}. This page says so when it has.`}
+            </p>
+            <Show when={merged()}>
+              <div class="wk-act">{props.review}</div>
+            </Show>
+          </section>
+        </div>
+      }
+    >
+      <Card level="needs" title={refused() ? "GitHub did not merge it" : "Ready to merge"} count={<Mark level="strong">merge</Mark>} seed="now">
+        <div class="wk-in">
+          <p class="wk-big">{sentence(props.line.detail)}</p>
+          <Show when={refused()} fallback={<p class="wk-soft">GitHub says it merges. All its commits become one, titled as the pull request.</p>}>
+            {(why) => <p class="wk-soft">{why()}</p>}
+          </Show>
+          <div class="wk-act">
+            <Button kind="filled" data-merge disabled={sending()} title={`Merges the pull request at ${short(props.run.head)}, the commit that was proven`} onClick={() => void send()}>
+              {refused() ? "Try again" : "Merge"}
+            </Button>
+            {props.review}
+            <Show when={webAddress(props.pull)}>
+              {(url) => (
+                <LinkButton kind="text" href={url()} target="_blank" rel="noopener noreferrer">
+                  Open on GitHub
+                </LinkButton>
+              )}
+            </Show>
+          </div>
+          <Show when={error()}>
+            <p class="wk-error" role="alert">
+              {error()}
+            </p>
+          </Show>
+        </div>
+      </Card>
+    </Show>
+  );
+}
+
 /** A weaker proof that waits for an admin's accept of its head: the accept itself for an admin,
  * and who can give it for anyone else. */
 function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker | undefined; repository: string }) {
   const [error, setError] = createSignal("");
   const [sending, setSending] = createSignal(false);
-  // The newest finished CI run of the head: what the accept is of.
-  const target = () => props.runs.find((r) => r.head === props.review.head && r.state === "done" && r.source.kind === "ci");
+  const target = () => provenRun(props.runs, props.review);
   const send = async () => {
     const run = target();
     if (!run) return;

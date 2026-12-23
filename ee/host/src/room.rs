@@ -339,6 +339,18 @@ impl WorkRoom {
         }
         // Stored even when sending failed, so a failed send never makes the work observed again.
         let owed = outbox::send(&self.env, work).await;
+        // The review says where the merge stands, which GitHub's answer moved.
+        if owed.as_ref().is_ok_and(|sent| sent.merge_ended) {
+            let again = work::Write {
+                statements: Vec::new(),
+                event: None,
+                derive: Derive::Review,
+                wake: None,
+            };
+            if let Err(error) = self.run(work, vec![again]).await {
+                worker::console_error!("work {work} does not say its merge ended: {error}");
+            }
+        }
         // What the work asks of people now, after what GitHub said and confirmed; what a space
         // could not take is handed out again on the next alarm, as the sweep sets one.
         let acted = match self.ask(work).await {
@@ -353,7 +365,7 @@ impl WorkRoom {
         } else {
             due
         };
-        let owed = owed?;
+        let owed = owed?.next;
         // Whom the work waits for now, once GitHub's word and full send's are in it.
         let untold = match self.notify(work).await {
             Ok(again) => again,
@@ -386,27 +398,13 @@ impl WorkRoom {
         if acted.writes.is_empty() && acted.reruns.is_empty() {
             return Ok(false);
         }
-        let (pages, env) = (Pages::of(&self.state, &self.env), self.env.clone());
-        let (writes, owned) = (acted.writes, work.to_owned());
-        let done = self
-            .state
-            .block_concurrency_while(async move {
-                let applied = async {
-                    for write in writes {
-                        work::apply(&env, &pages, &owned, write).await?;
-                    }
-                    Ok::<_, worker::Error>(())
-                };
-                Ok(applied.await.map_err(|e| e.to_string()))
-            })
-            .await?;
-        if let Err(error) = done {
+        if let Err(error) = self.run(work, acted.writes).await {
             // What full send took waits for its person again, saying why.
             let why = format!("full send could not carry it out: {error}");
             for (user, wait) in &acted.taken {
                 asks::reopen(&self.env, *user, *wait, &why).await;
             }
-            return Err(worker::Error::RustError(error));
+            return Err(error);
         }
         for run in &acted.reruns {
             if let Err(refusal) = crate::say::rerun_or_say(&config, run).await {
@@ -416,11 +414,15 @@ impl WorkRoom {
         Ok(true)
     }
 
-    /// Asks GitHub where work `work` stands and runs what it found as writes, one at a time
-    /// while no other write to the work runs.
+    /// Asks GitHub where work `work` stands and runs what it found as writes.
     async fn observe(&self, work: &str) -> Result<()> {
         let config = Config::from(&self.env)?;
         let writes = reconcile::observe(&self.env, &config, work).await?;
+        self.run(work, writes).await
+    }
+
+    /// Runs `writes` on work `work`, one at a time while no other write to the work runs.
+    async fn run(&self, work: &str, writes: Vec<work::Write>) -> Result<()> {
         let (pages, env) = (Pages::of(&self.state, &self.env), self.env.clone());
         let work = work.to_owned();
         let done = self

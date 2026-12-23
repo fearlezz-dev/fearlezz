@@ -203,26 +203,24 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
 }
 
 /** One ask: the change, where it comes from, what it asks and what a click does. The whole card
- * leads where its title does; its second link is the other place, the proof of a merge or the
- * pull request of anything else. */
+ * leads where its title does; its second link opens the pull request on GitHub. */
 function AskCard(props: { ask: Waiting; now: number; current: boolean }) {
   const to = () => leadsTo(props.ask);
-  const tab = (away: boolean) => (away ? { target: "_blank", rel: "noopener noreferrer", "data-pull": "" } : {});
   return (
     <article class="ny-card" data-ask={keyOf(props.ask)} data-current={props.current ? "" : undefined} aria-current={props.current ? "true" : undefined}>
       <Show when={props.current}>
         <Sketch seed={`ask ${keyOf(props.ask)}`} pad={6} draw={({ w, h }, r) => [{ strokes: [{ d: box(r, 0, 0, w, h, 4, 1.1), width: 1.8, color: "var(--chalk)" }] }]} />
       </Show>
       <div class="over ny-card-in">
-        <a class="ny-card-title" href={to().href} {...tab(to().away)} data-open>
+        <a class="ny-card-title" href={to().href} data-open>
           {titleOf(props.ask)}
         </a>
         <span class="ny-card-from">{from(props.ask, props.now)}</span>
         <span class="ny-card-ask">{props.ask.words}</span>
         <span class="ny-card-foot">
           <span class="ny-card-does">{to().does}</span>
-          <a class="ny-link" href={to().away ? props.ask.path : pullOf(props.ask)} {...tab(!to().away)}>
-            {to().away ? "Its proof" : "GitHub"}
+          <a class="ny-link" href={pullOf(props.ask)} target="_blank" rel="noopener noreferrer" data-pull>
+            GitHub
           </a>
         </span>
       </div>

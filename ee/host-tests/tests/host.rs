@@ -30,6 +30,8 @@ mod home;
 mod local;
 #[path = "host/media.rs"]
 mod media;
+#[path = "host/merge.rs"]
+mod merge;
 #[path = "host/notes.rs"]
 mod notes;
 #[path = "host/push.rs"]
@@ -725,6 +727,22 @@ fn main() {
         (
             "a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet",
             space::a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet,
+        ),
+        (
+            "a_person_merges_what_is_ready_on_its_page",
+            merge::a_person_merges_what_is_ready_on_its_page,
+        ),
+        (
+            "only_who_may_merge_merges_and_only_what_is_ready",
+            merge::only_who_may_merge_merges_and_only_what_is_ready,
+        ),
+        (
+            "a_merge_the_app_may_not_make_says_what_it_needs_and_waits_for_its_person",
+            merge::a_merge_the_app_may_not_make_says_what_it_needs_and_waits_for_its_person,
+        ),
+        (
+            "a_merge_whose_answer_was_lost_is_merged_and_not_refused",
+            merge::a_merge_whose_answer_was_lost_is_merged_and_not_refused,
         ),
         (
             "a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch",

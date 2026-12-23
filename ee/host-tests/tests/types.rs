@@ -25,9 +25,9 @@ use fearlezz_proof::media::{
 };
 use fearlezz_proof::notes::{Edit as NoteEdit, Note, NoteState, Region, Side as NoteSide};
 use fearlezz_proof::review::{
-    Accept, AskKind, ChangedSince, Job, LegJob, Missing as ReviewMissing, Picture as ReviewPicture,
-    Review, Role, Standing as PictureStanding, State as ReviewState, Stuck, StuckCause,
-    Title as ReviewTitle, Verdict as PictureVerdict, Viewer,
+    Accept, AskKind, ChangedSince, Job, LegJob, Merging, Missing as ReviewMissing,
+    Picture as ReviewPicture, Review, Role, Standing as PictureStanding, State as ReviewState,
+    Stuck, StuckCause, Title as ReviewTitle, Verdict as PictureVerdict, Viewer,
 };
 use fearlezz_proof::{Case, Check, Item, Pull, Ran, Red, Verdict};
 use fearlezz_track as track;
@@ -63,6 +63,7 @@ fn declarations() -> String {
         WorkChange::decl(&cfg),
         Review::decl(&cfg),
         Stuck::decl(&cfg),
+        Merging::decl(&cfg),
         StuckCause::decl(&cfg),
         ReviewState::decl(&cfg),
         ReviewTitle::decl(&cfg),

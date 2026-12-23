@@ -49,7 +49,7 @@ pub(crate) async fn run(
 
 /// Refuses a local run, which is the agent's word and never reviewed: `what` is given on a CI
 /// run.
-fn reviewed(run: &RunRow, what: &str) -> Result<(), Refusal> {
+pub(crate) fn reviewed(run: &RunRow, what: &str) -> Result<(), Refusal> {
     if !run.local()? {
         return Ok(());
     }
