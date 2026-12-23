@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.11.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.10.1...v0.11.0) (2026-12-23)
+
+
+### Features
+
+* main keeps a scarce machine's pass for a day when nothing it reads changed ([#217](https://github.com/fearlezz-dev/fearlezz/issues/217)) ([c944354](https://github.com/fearlezz-dev/fearlezz/commit/c944354dc28a64e7352db6fca3f10dbcfeec65ec))
+* one look at a still answers for every other with nothing more changed ([#213](https://github.com/fearlezz-dev/fearlezz/issues/213)) ([20817e5](https://github.com/fearlezz-dev/fearlezz/commit/20817e56cb720699619d0bc36b977a2342b61317))
+* the repository's page names the checks that pass and fail on the same inputs ([#207](https://github.com/fearlezz-dev/fearlezz/issues/207)) ([28b3383](https://github.com/fearlezz-dev/fearlezz/commit/28b33835dda4d60a84ae1933f7e94d89026a235a))
+
+
+### Bug Fixes
+
+* a change cannot weaken its own proof without it being named ([#222](https://github.com/fearlezz-dev/fearlezz/issues/222)) ([2ac576b](https://github.com/fearlezz-dev/fearlezz/commit/2ac576b037440b3dbec7ac6135e875702b50db4e))
+
 ## [0.10.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.10.0...v0.10.1) (2026-12-22)
 
 
