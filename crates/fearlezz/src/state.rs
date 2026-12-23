@@ -378,10 +378,15 @@ pub(crate) fn view(
         }
     }
 
-    // A check of that stage left to CI still says the project uses it.
-    let starts_at = (!moved && config.due().all(|c| c.stage > stage))
-        .then(|| checks.iter().map(|c| c.stage).min())
-        .flatten();
+    // The first stage with checks this machine runs, once the change needs them. A check left to
+    // CI still says the project uses the stage work starts in, so that one is not passed.
+    let starts_at = config
+        .due()
+        .filter(|c| crate::legs::left_to_ci(config, c).is_none())
+        .map(|c| c.stage)
+        .min()
+        .filter(|first| !moved && checks.iter().any(|c| c.stage == *first))
+        .filter(|_| config.due().all(|c| c.stage > stage));
     let mut view = View {
         starts_at,
         name: journal.name.clone(),

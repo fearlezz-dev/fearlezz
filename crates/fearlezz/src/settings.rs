@@ -609,7 +609,7 @@ impl Settings {
         };
         let biome_formats =
             biome_formats && said("enabled").and_then(serde_json::Value::as_bool) != Some(false);
-        let (tabs, step) = if biome_formats {
+        let (tabs, step, width) = if biome_formats {
             let tabs = match said("indentStyle").and_then(serde_json::Value::as_str) {
                 Some(style) => style != "space",
                 // Biome's default, unless a file not read here may say otherwise.
@@ -619,10 +619,14 @@ impl Settings {
                             != Some(true)
                 }
             };
-            (tabs, number(said("indentWidth")))
+            (tabs, number(said("indentWidth")), number(said("lineWidth")))
         } else {
             let tabs = prettier.get("useTabs").and_then(serde_json::Value::as_bool) == Some(true);
-            (tabs, number(prettier.get("tabWidth")))
+            (
+                tabs,
+                number(prettier.get("tabWidth")),
+                number(prettier.get("printWidth")),
+            )
         };
         let step = step.unwrap_or(2);
         Ok(Layout {
@@ -632,9 +636,7 @@ impl Settings {
                 " ".repeat(step)
             },
             tab: step,
-            width: number(said("lineWidth"))
-                .or_else(|| number(prettier.get("printWidth")))
-                .unwrap_or(80),
+            width: width.unwrap_or(80),
         })
     }
 

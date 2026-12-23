@@ -147,17 +147,58 @@ fn a_first_run_goes_to_the_first_stage_with_checks() {
     );
 }
 
+/// A platform this machine is not, beside the one it stands in for.
+const OTHER_PLATFORM: &str = "[platform.here]\nruns-on = \"here\"\ndefault = true\n\n\
+                              [platform.other]\nruns-on = \"other\"\nos = \"windows\"\n\n";
+
+#[test]
+fn a_first_run_never_skips_a_stage_this_machine_has_checks_in() {
+    // A named check's result on work that changed nothing says nothing about the others.
+    let repo = later_checks("");
+    repo.write("src/a.txt", "a");
+    repo.fz(&["run", "screens"]);
+    let out = repo.fz(&["run"]);
+    assert!(!out.stdout.contains(" -> "), "{}", out.stdout);
+    repo.write("src/a.txt", "b");
+    let out = repo.fz(&["run"]);
+    assert!(
+        out.stdout.contains("stage exploring -> working"),
+        "{}",
+        out.stdout
+    );
+
+    // One left to CI has nothing to run here, so its stage is not where a first run starts.
+    let repo = Repo::new(
+        &format!(
+            "{OTHER_PLATFORM}[check.unit]\nrun = \"true\"\nstage = \"working\"\non = [\"other\"]\n\n\
+             [check.screens]\nrun = \"true\"\nstage = \"look\"\n"
+        ),
+        &[("src/a.txt", "a")],
+    );
+    repo.branch("feat/look");
+    repo.write("src/a.txt", "b");
+    let out = repo.fz(&["run"]);
+    assert!(
+        out.stdout.contains("stage exploring -> look")
+            && out.stdout.contains("left to CI unit")
+            && out.stdout.contains("1 passed"),
+        "{}",
+        out.stdout
+    );
+}
+
 #[test]
 fn a_first_run_stays_where_exploring_has_checks() {
     // Also when this machine leaves that check to CI: the project gave exploring a check.
-    let elsewhere = "[platform.other]\nruns-on = \"other\"\nos = \"windows\"\n\n\
-                     [check.quick]\nrun = \"true\"\nstage = \"exploring\"\non = [\"other\"]\n";
+    let elsewhere = format!(
+        "{OTHER_PLATFORM}[check.quick]\nrun = \"true\"\nstage = \"exploring\"\non = [\"other\"]\n"
+    );
     for (more, ran) in [
         (
             "[check.quick]\nrun = \"true\"\nstage = \"exploring\"\n",
             true,
         ),
-        (elsewhere, false),
+        (elsewhere.as_str(), false),
     ] {
         let repo = later_checks(more);
         let out = repo.fz(&["run"]);

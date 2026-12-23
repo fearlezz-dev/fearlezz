@@ -615,6 +615,17 @@ fn json_arrays_wrap_where_the_projects_formatter_wraps_them() {
         written.contains(&format!("\t\t\"b\": {longer}\n")),
         "{written}"
     );
+    // An idle Biome has no say where a check runs Prettier.
+    let repo = Repo::new(
+        &format!("use = [\"prettier\"]\n{config}"),
+        &[
+            ("biome.json", "{ \"formatter\": { \"lineWidth\": 100 } }\n"),
+            (".prettierrc", "{}\n"),
+        ],
+    );
+    assert!(repo.fz(&["setup", "sync"]).ok);
+    let written = std::fs::read_to_string(repo.path("tsconfig.json")).unwrap();
+    assert!(!written.contains(&longer), "{written}");
     // What Biome's own file says of JSON wins over what fearlezz.toml says of every language,
     // and a tab counts as wide as Biome counts it.
     let general =
