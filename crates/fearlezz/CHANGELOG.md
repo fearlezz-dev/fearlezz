@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.11.0...v0.12.0) (2026-12-23)
+
+
+### Features
+
+* a first setup and a first run take fewer steps ([#224](https://github.com/fearlezz-dev/fearlezz/issues/224)) ([9a2691d](https://github.com/fearlezz-dev/fearlezz/commit/9a2691d4ad354ebc5fb5561447637315fd3f474e))
+* a proof says when a fix or feature came without a test ([#197](https://github.com/fearlezz-dev/fearlezz/issues/197)) ([c96028b](https://github.com/fearlezz-dev/fearlezz/commit/c96028ba5d9d1bf22dd7d24516c2edbb90af92cf))
+
+
+### Bug Fixes
+
+* a change cannot bring the proof host that accepts it ([#223](https://github.com/fearlezz-dev/fearlezz/issues/223)) ([862da80](https://github.com/fearlezz-dev/fearlezz/commit/862da80ab1b03c1b2121f2c19d8d248a6d329b5c))
+
 ## [0.11.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.10.1...v0.11.0) (2026-12-23)
 
 
