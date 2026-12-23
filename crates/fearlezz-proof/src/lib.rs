@@ -54,11 +54,16 @@ pub struct Proof {
     pub head: String,
     /// The base branch.
     pub base: String,
-    /// What the change says it does, once red before green compared its tests; none for a
+    /// What the change says it does, once red before green compared its tests or found it
+    /// touches none; none for a
     /// change that claims nothing a test should show, and for a run of only some checks (a
     /// leg, or checks named by hand), which cannot tell whether a test shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<Claim>,
+    /// The code a fix or a feature touches when it touches no test at all, only where a test
+    /// would be expected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untested: Vec<String>,
     /// The CI run's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_url: Option<String>,
@@ -347,6 +352,7 @@ impl Proof {
             head,
             base,
             claim: None,
+            untested: Vec::new(),
             run_url: None,
             leg: None,
             checks: Vec::new(),

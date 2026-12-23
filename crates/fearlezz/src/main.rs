@@ -50,6 +50,7 @@ mod store;
 mod tap;
 mod text;
 mod title;
+mod untested;
 mod version;
 mod wait;
 mod workarounds;
@@ -769,6 +770,8 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
         println!("{}", decided.line());
         proof.judge_red(decided.is());
         proof.claim = decided.claim;
+    } else {
+        untested::note(&ctx.config, &wt, &mut proof)?;
     }
     for leg in &found {
         proof.looks.extend(legs::looks_of(leg));
