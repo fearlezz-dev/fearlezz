@@ -745,6 +745,10 @@ fn main() {
             merge::a_merge_whose_answer_was_lost_is_merged_and_not_refused,
         ),
         (
+            "a_merge_still_owed_is_withdrawn_once_its_proof_fails",
+            merge::a_merge_still_owed_is_withdrawn_once_its_proof_fails,
+        ),
+        (
             "a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch",
             asks::a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch,
         ),
