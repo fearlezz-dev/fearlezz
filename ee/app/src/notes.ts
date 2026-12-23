@@ -6,6 +6,7 @@
 import type { Note, NoteSide, Region, Run, Snapshot } from "./proof";
 import { type Shown as Picture, title } from "./pictures";
 import { post, send } from "./api";
+import { type Change, answeredBy } from "./changes";
 import { hoping, pendingId, resolvedBy } from "./hopes";
 import { short } from "./short";
 
@@ -35,7 +36,7 @@ export function keptRows<T extends object>(were: readonly T[], rows: T[]): T[] {
 }
 
 /** Whether two values say the same: equal, or objects whose every field says the same. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   const keys = Object.keys(a);
@@ -49,6 +50,14 @@ export function notesOn(state: Snapshot, check: string, picture: string, run: Ru
     .filter((n) => n.state === "open" && isOn(n, check, picture))
     .sort((a, b) => a.at - b.at)
     .map((note, k) => ({ note, n: k + 1, old: note.run !== run.id }));
+}
+
+/** Of the pictures of `change`, those a yes on `seen` answers for, as notes stand: never one with
+ * an open note that is not on `seen` too, since a yes resolves the notes of its picture. */
+export function yesFor(state: Snapshot, run: Run, seen: Picture, change: Change): Picture[] {
+  const notesOf = (p: Picture) => notesOn(state, p.check, p.picture.name, run).map((n) => n.note.id);
+  const on = new Set(notesOf(seen));
+  return answeredBy(seen, change).filter((p) => p.key === seen.key || notesOf(p).every((id) => on.has(id)));
 }
 
 /** Whether a note's region shows on `side`. */

@@ -1,13 +1,13 @@
 // A run's pictures under review, as a draftsman checks revisions of a drawing. The work page
 // shows how many wait and opens the review over it (its button, R, or a link ending `#review`);
 // Esc goes back. The review fills the window and never scrolls, only its sheet index does. It
-// goes in two passes: first the changes many pictures show, each judged and noted once (the
+// goes in two passes: first the changes many pictures share, where one look answers for all (the
 // biggest first, every picture's changed spot side by side under the stage, so an odd one stands
 // out and x splits it off), then the rest alone in the tool's order, a screen per row of the
 // index and a cell per theme and viewport. Tab switches pass, j and k step, y stamps looks right
-// (on a whole change, or as far as the last reach), Shift+Y picks the reach, 1 to 5 pick the way
-// to compare, F grows the drawing and drops the bands, P opens the rest of the proof. A phone
-// has its own layout: one plate, a tap flips A and B, a hold shows the redline, a swipe moves
+// (on all of a change the one shown answers for, or as far as the last reach), Shift+Y picks the
+// reach, 1 to 5 pick the way to compare, F grows the drawing and drops the bands, P opens the
+// rest of the proof. A phone has its own layout: one plate, a tap flips A and B, a hold shows the redline, a swipe moves
 // between sheets, and the index pulls up from the bottom.
 
 import { checksAgainOnR } from "./StuckSheet";
@@ -18,8 +18,8 @@ import { type Menu, Reach } from "./Reach";
 import { Thumb } from "./Thumb";
 import { fileUrl, grantOf, granted } from "./grant";
 import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
-import { type Change, type Pass, alikeOf, answeredBy, changesOf, restOf, spotOf } from "./changes";
-import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf } from "./notes";
+import { type Change, type Pass, alikeOf, changesOf, restOf, spotOf } from "./changes";
+import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf, yesFor } from "./notes";
 import type { Note, Run, Snapshot } from "./proof";
 import {
   type Looker,
@@ -112,6 +112,9 @@ function leave(hold: HTMLElement, table: HTMLElement) {
   slide.onfinish = () => over.remove();
 }
 
+/** How long the last picture's stamp shows before the review goes back to the work. */
+const SEEN_MS = 1000;
+
 /** How many pictures after the one shown are fetched ahead. */
 const AHEAD = 3;
 
@@ -121,39 +124,97 @@ const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(
 /** The address of a work page with its review open. */
 const REVIEW = "#review";
 
-/** Whether the review is open over the work page, kept in its address as `#review` so a link
- * opens it. */
-export function reviewDoor() {
-  const [open, setOpen] = createSignal(location.hash === REVIEW);
-  const show = (on: boolean) => {
-    setOpen(on);
-    const url = `${location.pathname}${location.search}${on ? REVIEW : ""}`;
-    history.replaceState(history.state, "", url);
-  };
-  onMount(() => {
-    const hash = () => setOpen(location.hash === REVIEW);
-    window.addEventListener("hashchange", hash);
-    onCleanup(() => window.removeEventListener("hashchange", hash));
-  });
-  return { open, show };
+/** The way in and out of the review over the work page. */
+export interface Door {
+  open: () => boolean;
+  /** Opens the review, on a picture (its key) when a person opened it from one, or closes it. */
+  show: (on: boolean, picture?: string) => void;
+  /** The picture it was opened from, whose plate gets the focus back. */
+  from: () => string | undefined;
+  /** The picture to open on, given once: a review drawn again for a new run opens on what waits. */
+  first: () => string | undefined;
+  /** What says whether words not sent yet hold the review open. */
+  hold: (unsent: () => boolean) => void;
 }
 
-/** How many changes many pictures show the review's first pass judges at once. */
-export const changesCount = (run: Run) => changesOf(run, picturesOf(run), new Set()).length;
+/** The review's door is a step of the browser's history, kept in the address as `#review`: a
+ * link opens it, and Back closes it. As with Esc, words not sent yet hold it open. */
+export function reviewDoor(): Door {
+  const [open, setOpen] = createSignal(location.hash === REVIEW);
+  let picture: string | undefined;
+  let first: string | undefined;
+  let unsent = () => false;
+  // Going back over the step takes the browser a moment, and a step made meanwhile would be the
+  // one it goes back over. Opening again waits for it.
+  let leaving = false;
+  let again = false;
+  const step = () => history.pushState({ review: true }, "", `${location.pathname}${location.search}${REVIEW}`);
+  const enter = () => {
+    step();
+    setOpen(true);
+  };
+  const show = (on: boolean, from?: string) => {
+    if (on === (open() || again)) return;
+    if (on) picture = first = from;
+    if (leaving) again = on;
+    else if (on) enter();
+    else {
+      setOpen(false);
+      // Closing goes back over a step made here rather than leaving it behind.
+      if ((history.state as { review?: boolean } | null)?.review === true) {
+        leaving = true;
+        history.back();
+      } else history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+    }
+  };
+  // Back, Forward or a link: the address says where the browser went.
+  const moved = () => {
+    leaving = false;
+    if (again) {
+      again = false;
+      return enter();
+    }
+    const on = location.hash === REVIEW;
+    if (on === open()) return;
+    if (!on && unsent()) return step();
+    if (on) picture = first = undefined;
+    setOpen(on);
+  };
+  onMount(() => {
+    window.addEventListener("popstate", moved);
+    // A page kept while the browser was elsewhere comes back without the event it left before.
+    window.addEventListener("pageshow", moved);
+    onCleanup(() => {
+      window.removeEventListener("popstate", moved);
+      window.removeEventListener("pageshow", moved);
+    });
+  });
+  return {
+    open,
+    show,
+    from: () => picture,
+    first: () => {
+      const once = first;
+      first = undefined;
+      return once;
+    },
+    hold: (held) => (unsent = held),
+  };
+}
 
 /** The review of a run's pictures over the work page, and the ways into it besides its button
  * (`data-open-review`, which the focus returns to): R, the palette, and a link ending `#review`. */
-export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker | undefined; open: boolean; show: (on: boolean) => void }) {
+export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker | undefined; door: Door }) {
   onMount(() => {
-    const away = commands.add({ id: "review", kind: "command", title: "Review pictures", detail: `${picturesOf(props.run).length} pictures`, run: () => props.show(true) });
+    const away = commands.add({ id: "review", kind: "command", title: "Review pictures", detail: `${picturesOf(props.run).length} pictures`, run: () => props.door.show(true) });
     // R opens the review over the work page, as its button does.
     const key = (e: KeyboardEvent) => {
       // While the work is stuck and the person may check it again, R checks again instead
       // (`StuckSheet`); the review stays on its button and in the palette.
-      if (props.open || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== "r" || checksAgainOnR()) return;
+      if (props.door.open() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== "r" || checksAgainOnR()) return;
       if ((e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable]")) return;
       e.preventDefault();
-      props.show(true);
+      props.door.show(true);
     };
     document.addEventListener("keydown", key);
     onCleanup(() => {
@@ -162,17 +223,21 @@ export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker
     });
   });
   return (
-    <Show when={props.open}>
+    <Show when={props.door.open()}>
       <Portal>
-        <Review run={props.run} state={props.state} viewer={props.viewer} onClose={() => props.show(false)} />
+        <Review run={props.run} state={props.state} viewer={props.viewer} door={props.door} />
       </Portal>
     </Show>
   );
 }
 
 /** The review: the passes, the sidebar of the pass shown, the stage with its strip of runs and
- * the bar under it, and the rest of the proof on P. */
-function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; onClose: () => void }) {
+ * the bar under it, and the rest of the proof on P. It opens on the picture it was opened
+ * from, in its change when it is one of many that show it (its button gives the page's large
+ * one while that waits), else on the first to look at again, else the first that waits. */
+function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; door: Door }) {
+  const close = () => props.door.show(false);
+  const first = props.door.first();
   // A wide reach picked in an earlier review never says looks right unseen in this one.
   setLastReach("this");
   const files = grantOf(() => props.run.id);
@@ -184,10 +249,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   // The rest's pictures to look at first, those with nothing to look at after them, folded.
   const restToLook = createMemo(() => rest().filter(toLookAt));
   const restQuiet = createMemo(() => rest().filter((p) => !toLookAt(p)));
-  const [quietOpen, setQuietOpen] = createSignal(false);
-  const [pass, setPass] = createSignal<Pass>(changes().length ? "changes" : "rest");
+  const at = pictures().find((p) => p.key === first)?.key;
+  const atRest = rest().some((p) => p.key === at);
+  const [quietOpen, setQuietOpen] = createSignal(restQuiet().some((p) => p.key === at));
+  const [pass, setPass] = createSignal<Pass>(changes().length && !atRest ? "changes" : "rest");
   // The picture picked in each pass, so Tab comes back to where a person was.
-  const [picked, setPicked] = createSignal<Record<Pass, string | undefined>>({ changes: undefined, rest: undefined });
+  const [picked, setPicked] = createSignal<Record<Pass, string | undefined>>({ changes: atRest ? undefined : at, rest: atRest ? at : undefined });
   // The order j and k step through: the changes' pictures change by change, or the rest.
   const order = createMemo(() =>
     pass() === "changes" ? changes().flatMap((c) => c.members) : [...restToLook(), ...(quietOpen() || !restToLook().length ? restQuiet() : [])],
@@ -212,15 +279,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const currentKey = createMemo(() => current()?.key);
   const change = createMemo(() => (pass() === "changes" ? changeOf(currentKey()) : undefined));
   // The pictures of the change a yes on the one shown answers for: less than all of them where
-  // more changed on another than on this one, or where one has a note that is not on this one,
-  // since a yes resolves the notes of its picture.
+  // more changed on another than on this one, or where one has a note that is not on this one.
   const answered = createMemo<Shown[] | undefined>((were) => {
     const p = current();
     const c = change();
     if (!p || !c) return undefined;
-    const notesOf = (m: Shown) => notesOn(props.state, m.check, m.picture.name, props.run).map((n) => n.note.id);
-    const seen = new Set(notesOf(p));
-    const now = answeredBy(p, c).filter((m) => m.key === p.key || notesOf(m).every((id) => seen.has(id)));
+    const now = yesFor(props.state, props.run, p, c);
     // The same pictures stay the same list, so an event that changes none of them draws nothing.
     return were?.length === now.length && now.every((m, i) => m === were[i]) ? were : now;
   });
@@ -454,16 +518,46 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   let hold: HTMLElement | undefined;
   // The last looks right given in this visit: what it was said on, and where, to take it back.
   const [gave, setGave] = createSignal<{ list: Shown[]; pass: Pass; key: string }>();
-  const said = (list: Shown[]) => {
+  const said = (list: Shown[], taken: Promise<boolean>) => {
+    asking.add(taken);
+    void taken.then(() => asking.delete(taken));
     const key = currentKey();
     if (!key) return;
     setGave({ list, pass: pass(), key });
     const next = upNext();
     setFresh(next ? undefined : key);
-    if (!next) return;
+    if (!next) return void ending();
     if (hold && table) leave(hold, table);
     show(...next);
   };
+  // After the last picture the review goes back to the work, once its stamp was seen and the host
+  // took every looks right: a refusal is said here, so it keeps the review open. So does anything
+  // a person does meanwhile, words not sent yet, and a picture that came to wait.
+  const asking = new Set<Promise<boolean>>();
+  let turn = 0;
+  const stay = () => {
+    turn += 1;
+  };
+  const ending = async () => {
+    stay();
+    const mine = turn;
+    const taken = await Promise.all([...asking, new Promise<true>((done) => setTimeout(() => done(true), SEEN_MS))]);
+    if (mine === turn && taken.every(Boolean) && !unsent() && !upNext()) close();
+  };
+  onMount(() => {
+    // Seen before the control or key does its work, so the looks right that ends the review is
+    // not what keeps it open. Y again says nothing new.
+    const acts = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key === "y") return;
+      stay();
+    };
+    const ACTS = ["pointerdown", "click", "keydown", "input", "wheel"];
+    for (const kind of ACTS) document.addEventListener(kind, acts, { capture: true, passive: true });
+    onCleanup(() => {
+      stay();
+      for (const kind of ACTS) document.removeEventListener(kind, acts, { capture: true });
+    });
+  });
   const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right" && !!verdictOf(props.state, props.run, p);
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
@@ -473,7 +567,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
    * the one on the picture shown (on all of its change it answers for, once those look right), else the last. */
-  const toUndo = (): { list: Shown[]; last: boolean } => {
+  const toUndo = createMemo((): { list: Shown[]; last: boolean } => {
     const p = current();
     const g = gave();
     if (!p) return { list: [], last: false };
@@ -481,7 +575,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const here = members.every(right) ? members : [p].filter(right);
     const last = g?.list.filter(right) ?? [];
     return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
-  };
+  });
   /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
   const undo = async () => {
     const g = gave();
@@ -529,7 +623,11 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   createEffect(() => {
     const list = order();
     const at = list.findIndex((p) => p.key === currentKey());
-    const next = [...(change()?.members ?? []), ...list.slice(at + 1, at + 1 + AHEAD)].filter((p) => p.key !== currentKey() && !isText(p.picture));
+    // The next few, the one before, and where a looks right goes on to. Never all of a change: it
+    // may be of hundreds, far more than are kept decoded, so each step would decode them again.
+    const up = upNext()?.[1];
+    const near = new Set([...list.slice(at + 1, at + 1 + AHEAD), list[at - 1], pictures().find((p) => p.key === up)]);
+    const next = [...near].filter((p): p is Shown => !!p && p.key !== currentKey() && !isText(p.picture));
     const grant = files();
     if (!grant) return;
     const urls = (p: Shown) => [p.picture.before, p.picture.after].filter((path): path is string => !!path).map((path) => fileUrl(grant, path));
@@ -561,9 +659,13 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   });
 
   let root!: HTMLDivElement;
+  const unsent = () => [...root.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
   onMount(() => {
     // A dialog over the work page: the page under it takes no focus nor clicks while it is
-    // open, it has the focus, and closing it gives the focus back to the way in.
+    // open, it has the focus, and closing it gives the focus back to the way in: what had the focus,
+    // else the plate it was opened from (Safari gives a clicked button no focus, and a new run
+    // draws the plates anew), else the Review button.
+    const had = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     const under = [...(document.getElementById("app")?.children ?? [])].filter((e) => !e.contains(root) && !e.hasAttribute("inert"));
     for (const e of under) e.setAttribute("inert", "");
     root.focus({ preventScroll: true });
@@ -583,14 +685,17 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     onCleanup(() => {
       root.removeEventListener("keydown", round);
       for (const e of under) e.removeAttribute("inert");
-      document.querySelector<HTMLElement>("[data-open-review]")?.focus({ preventScroll: true });
+      const plate = props.door.from();
+      const back = (had?.isConnected && had) || (plate && document.querySelector<HTMLElement>(`[data-glance="${CSS.escape(plate)}"]`)) || document.querySelector<HTMLElement>("[data-open-review]");
+      if (back) back.focus({ preventScroll: true });
     });
   });
 
   onMount(() => {
     // Keys press what a person could press, so they do only what the page offers them.
     const press = (selector: string) => document.querySelector<HTMLButtonElement>(selector)?.click();
-    const unsent = () => [...root.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
+    props.door.hold(unsent);
+    onCleanup(() => props.door.hold(() => false));
     const keys = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -651,7 +756,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       else if (e.key === "Escape" && draft() && !unsent()) {
         setDraft(undefined);
         setComposing(false);
-      } else if (e.key === "Escape" && !unsent()) props.onClose();
+      } else if (e.key === "Escape" && !unsent()) close();
       else return;
       e.preventDefault();
     };
@@ -713,10 +818,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     <Show when={current() && comparable(current()!, against())}>
       <nav class="rv-modes" aria-label="How to compare">
         <For each={MODES}>
-          {([key, label, brief], k) => (
+          {([key, label], k) => (
             <button type="button" data-mode={key} aria-pressed={mode() === key} title={`${label} (${k() + 1})`} onClick={() => setMode(key)}>
-              {brief}
-              <kbd aria-hidden="true">{k() + 1}</kbd>
+              {label}
             </button>
           )}
         </For>
@@ -770,7 +874,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
           <button type="button" class="rv-icon" aria-label="Show the keys" title="Keys (?)" onClick={() => setKeysShown((v) => !v)}>
             <kbd>?</kbd>
           </button>
-          <button type="button" class="rv-icon" data-close-review aria-label="Close the review" title="Back to the work (Esc)" onClick={() => props.onClose()}>
+          <button type="button" class="rv-icon" data-close-review aria-label="Close the review" title="Back to the work (Esc)" onClick={close}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
@@ -920,7 +1024,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
           <Show when={phone() && current() && !isText(current()!.picture)}>
             <p class="rv-gestures" aria-hidden="true">
               <span>← swipe: sheets →</span>
-              <span>tap: A ↔ B · hold: redline</span>
+              <span>tap: before ↔ after · hold: only changes</span>
             </p>
           </Show>
           <Show when={current()}>
@@ -970,7 +1074,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
             )}
           </Show>
           <p class="rv-keys" data-keys-line aria-label="Keys">
-            <For each={pass() === "changes" ? FOOT_CHANGES : FOOT_REST}>
+            <For each={FOOT}>
               {([key, does]) => (
                 <span>
                   <kbd>{key}</kbd> {does}
@@ -1007,26 +1111,13 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   );
 }
 
-/** The keys along the foot in each pass. */
-const FOOT_CHANGES: [string, string][] = [
-  ["J K", "change"],
-  ["H L", "picture"],
+/** The keys along the foot. */
+const FOOT: [string, string][] = [
   ["Y", "looks right"],
-  ["X", "split off"],
+  ["J", "next"],
   ["N", "note"],
-  ["F", "grow"],
-  ["P", "proof"],
   ["Esc", "back"],
-];
-const FOOT_REST: [string, string][] = [
-  ["J K", "picture"],
-  ["Y", "looks right"],
-  ["⇧Y", "how far"],
-  ["N", "note"],
-  ["T V", "theme, viewport"],
-  ["F", "grow"],
-  ["P", "proof"],
-  ["Esc", "back"],
+  ["?", "all keys"],
 ];
 
 /** Every key of the review, as the list `?` shows says them. */
@@ -1042,8 +1133,8 @@ const KEYS: [string[], string][] = [
   [["A"], "Add a note of another variant here, in its place"],
   [["T"], "The other theme of this screen"],
   [["V"], "The other viewport of this screen"],
-  [["1", "5"], "Side by side, cutting plane, tracing paper, redline, flip"],
-  [["←", "→"], "Move the cutting plane"],
+  [["1", "5"], "Side by side, slider, see through, only changes, switch"],
+  [["←", "→"], "Move the slider"],
   [["[", "]"], "Compare now with the older or newer run on the strip"],
   [["B"], "Compare now with the base"],
   [["F"], "Grow the drawing, the bands gone, and back"],
@@ -1270,8 +1361,9 @@ function ReviewBar(props: {
   /** What `position` counts: changes in the first pass, pictures in the second. */
   unit: "change" | "picture";
   onStep: (by: number) => void;
-  /** Looks right was said on these: on to the next picture that waits. */
-  onSaid: (list: Shown[]) => void;
+  /** Looks right was said on these, and whether the host took all of it: on to the next picture
+   * that waits. */
+  onSaid: (list: Shown[], taken: Promise<boolean>) => void;
   /** Whether the picture is on the screen: before that it gets no looks right. */
   shows: Shows;
   /** Takes back looks right here, or the last one given; what the host said if it refused. */
@@ -1361,8 +1453,9 @@ function ReviewBar(props: {
     const named = title(props.shown.parts);
     // Shown as one step, however many pictures it is on.
     const said = batch(() => list.map((q) => say(props.state, props.run, q, by())));
-    props.onSaid(list);
-    const refused = (await Promise.all(said)).filter((r): r is string => !!r);
+    const answers = Promise.all(said);
+    props.onSaid(list, answers.then((all) => all.every((r) => !r)));
+    const refused = (await answers).filter((r): r is string => !!r);
     if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]}` : `Looks right on ${named}: ${refused[0]}`);
   };
   // A press outside the choice closes it.

@@ -38,6 +38,8 @@ test("the six sections render from what the host stores", async ({ page }) => {
   // 1: every open work but the default branch's, those that wait for a person first.
   const work = page.locator('[data-section="work"]');
   await expect(work.locator("[data-work]").first()).toHaveAttribute("data-work", "feat/profile-save");
+  // A person knows a work by its title, not its branch.
+  await expect(work.locator("[data-work] b").first()).toHaveText("feat: save the profile in one step");
   await expect(work.locator('[data-work="main"]')).toHaveCount(0);
   await expect(work.locator('[data-work="feat/dark-mode"]')).toHaveCount(0);
   await expect(page.locator("[data-main]")).toHaveAttribute("data-state", "passed");

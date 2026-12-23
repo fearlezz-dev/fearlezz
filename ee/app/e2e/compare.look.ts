@@ -3,7 +3,8 @@
 // CLI does for the same files.
 
 import { type Page, expect, test } from "@playwright/test";
-import { pick, serve, settled, show } from "./host";
+import type { Live, Snapshot } from "../src/proof";
+import { NOW, pick, serve, settled, show } from "./host";
 import { ALIGNED, LONG_STRIP, STRIP, WORK, REVIEW_PATH, answerOf } from "./states";
 
 const dots = (page: Page) => page.locator("[data-strip] [data-dot]");
@@ -58,11 +59,8 @@ test("[ and ] step the strip to the older and newer run, and B goes back to the 
     await expect(dot(page, to), `${key} reaches ${to}`).toHaveAttribute("aria-pressed", "true");
   }
   await expect(stage(page)).not.toHaveAttribute("data-against");
-  // With a keyboard, each way to compare says its key on its button, and the strip says its
-  // own; a touch screen shows no keys.
+  // With a keyboard, the strip says its keys; a touch screen shows none.
   const keys = test.info().project.name !== "mobile";
-  await expect(page.locator('[data-mode="slider"] kbd')).toBeVisible({ visible: keys });
-  await expect(page.locator('[data-mode="slider"] kbd')).toHaveText("2");
   await expect(page.locator("[data-strip-keys]")).toBeVisible({ visible: keys });
 });
 
@@ -266,4 +264,21 @@ test("the page compares a still and a film as the CLI does", async ({ page }) =>
     );
   expect(await inPage("/files/r2/looks/profile/after.png", "/files/r3/looks/profile/after.png", false)).toEqual(answerOf("still.json"));
   expect(await inPage("/files/r2/looks/checkout/after.webm", "/files/r3/looks/checkout/after.webm", true)).toEqual(answerOf("film.json"));
+});
+
+// The host names no verdicts when there are none, and each event of a run brings the work anew.
+test("a fold a person opened stays open while CI runs on a work nobody judged", async ({ page }) => {
+  const live = structuredClone(LONG_STRIP.live) as Live & Snapshot;
+  delete (live as Partial<Snapshot>).verdicts;
+  const socket = await serve(page, { ...LONG_STRIP, live });
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await page.locator("[data-strip] [data-fold] button").first().click();
+  const open = await stops(page);
+  socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "waiting", waiting: [] } });
+  await page.waitForTimeout(300);
+  expect(await stops(page)).toEqual(open);
+  socket.send({ kind: "event", seq: live.seq + 2, run: live.runs[0]!.id, change: { kind: "started", check: "clippy", at: NOW } });
+  await page.waitForTimeout(300);
+  expect(await stops(page)).toEqual(open);
 });

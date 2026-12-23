@@ -2,9 +2,10 @@ import { Show } from "solid-js";
 import { fileUrl } from "./grant";
 import { type Shown, isFilm, isText } from "./pictures";
 
-/** A picture in the sheet, small: its after, or its before when it is gone; a film's last
- * frame, where it ends up (its first is often still blank); a text's summary. Empty until the files origin grants the run's files. */
-export function Thumb(props: { shown: Shown; files: string }) {
+/** A picture in the sheet, small: its after, or its before when it is gone; a film's frame
+ * `at` that many seconds, else its last, where it ends up (its first is often still blank); a
+ * text's summary. Empty until the files origin grants the run's files. */
+export function Thumb(props: { shown: Shown; files: string; at?: number | undefined }) {
   if (isText(props.shown.picture)) {
     return (
       <span class="text-thumb" data-text-thumb>
@@ -29,7 +30,7 @@ export function Thumb(props: { shown: Shown; files: string }) {
             aria-hidden="true"
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
-              if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.05);
+              if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(props.at ?? v.duration, v.duration - 0.05));
             }}
           />
         </Show>

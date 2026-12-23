@@ -99,13 +99,33 @@ function alike(state: Snapshot, run: Run, p: Shown, key: string, then: string, s
   return now.key === before.key && (now.platform ?? null) === (before.platform ?? null) ? "inputs" : undefined;
 }
 
+/** The verdicts of a list by the picture they are on. A press on a change of a hundred pictures
+ * asks where each stands, a few times over, so the list is gone through once. A list is never
+ * changed in place: what a person says makes a new one. */
+const sorted = new WeakMap<readonly PictureVerdict[], Map<string, PictureVerdict[]>>();
+function verdictsOn(state: Snapshot, p: Shown): readonly PictureVerdict[] {
+  const all = state.verdicts;
+  if (!all?.length) return [];
+  let by = sorted.get(all);
+  if (!by) {
+    by = new Map();
+    for (const v of all) {
+      const key = `${v.check}/${v.picture}`;
+      const on = by.get(key);
+      if (on) on.push(v);
+      else by.set(key, [v]);
+    }
+    sorted.set(all, by);
+  }
+  return by.get(p.key) ?? [];
+}
+
 /** Each verdict on a picture of a run that holds for it, given on this run or any other, with
  * why it holds, newest first. */
 function holding(state: Snapshot, run: Run, p: Shown): [PictureVerdict, "shows" | "inputs"][] {
   const key = keyOf(run, p);
   if (!key) return [];
-  return (state.verdicts ?? [])
-    .filter((v) => v.check === p.check && v.picture === p.picture.name)
+  return verdictsOn(state, p)
     .flatMap((v): [PictureVerdict, "shows" | "inputs"][] => {
       const why = alike(state, run, p, key, v.key, v.run);
       return why ? [[v, why]] : [];
@@ -146,7 +166,7 @@ export function changedSince(state: Snapshot, run: Run, p: Shown): Since | undef
   if (!key) return undefined;
   const verdict = verdictOf(state, run, p)
     ? undefined
-    : (state.verdicts ?? []).filter((v) => v.check === p.check && v.picture === p.picture.name).sort((a, b) => b.at - a.at)[0];
+    : [...verdictsOn(state, p)].sort((a, b) => b.at - a.at)[0];
   const then = (id: string) => {
     const made = state.runs.find((r) => r.id === id);
     return made && keyOf(made, p);

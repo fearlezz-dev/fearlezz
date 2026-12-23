@@ -4,7 +4,8 @@
 // the difference a redline; looks right is a stamp. A phone has a layout of its own.
 
 import { type Page, expect, test } from "@playwright/test";
-import { onScreen, openIndex, pick, settled, show } from "./host";
+import type { Snapshot } from "../src/proof";
+import { onScreen, openIndex, pick, serve, settled, show } from "./host";
 import { MANY, REVIEW_PATH, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
@@ -276,11 +277,173 @@ test("in full screen the band and the keys go; the drawing and its title strips 
   await expect(stage(page).locator("figcaption").filter({ visible: true }).first()).toBeVisible();
 });
 
-test("the ways to compare sit in the band as words with their keys", async ({ page }) => {
+test("the work page opens with the first picture that changed on its own, large, and each shared change is one row", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.changes!.world);
+  const large = page.locator("[data-first]");
+  await expect(large).toHaveAttribute("data-glance", "ee-page-look/settings/desktop/light.png");
+  await expect(large).toBeInViewport({ ratio: 1 });
+  await expect(large.locator("img")).toHaveCount(2);
+  await expect(page.locator("[data-shared-change]")).toHaveText([/^One look for 3 pictures/, /^One look for 2 pictures/]);
+});
+
+test("the runs end with their last row when there is nothing to unfold", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["merge-conflict"]!.world);
+  await expect(page.locator("[data-run]")).toHaveCount(1);
+  await expect(page.locator("[data-earlier]")).toHaveCount(0);
+  const end = (selector: string) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().bottom);
+  expect((await end("[data-runs]")) - (await end("[data-run]"))).toBeLessThan(2);
+});
+
+test("a picture with a note of its own is not among those one look answers for", async ({ page }) => {
+  const { world } = WORK.changes!;
+  const live = world.live as Snapshot;
+  const [note] = (WORK["needs-change"]!.world.live as Snapshot).notes!;
+  const notes = [{ ...note!, run: live.runs[0]!.id, check: "ee-page-look", picture: "team/desktop/light.png" }];
+  await show(page, WORK_PATH, { ...world, live: { ...live, kind: "snapshot", notes } });
+  await expect(page.locator("[data-shared-change]").first()).toHaveText(/^One look for 2 pictures\s*1 more with a note of its own\./);
+});
+
+test("a picture with an open note is never said to look right", async ({ page }) => {
+  const { world } = WORK.changes!;
+  const live = world.live as Snapshot;
+  const run = live.runs[0]!;
+  const look = run.checks.find((c) => c.id === "ee-page-look")!;
+  const [note] = (WORK["needs-change"]!.world.live as Snapshot).notes!;
+  const noted = "team/desktop/light.png";
+  const verdicts = look.look!.items
+    .filter((p) => p.name !== noted)
+    .map((p) => ({ check: look.id, picture: p.name, key: look.keys![p.name]!, by: "mara", at: run.opened, run: run.id, head: run.head }));
+  const notes = [{ ...note!, run: run.id, check: look.id, picture: noted }];
+  await show(page, WORK_PATH, { ...world, live: { ...live, kind: "snapshot", verdicts, notes } });
+  const rows = page.locator("[data-shared-change]");
+  await expect(rows.nth(1)).toContainText("looks right");
+  await expect(rows.first()).toContainText("1 more with a note of its own.");
+  await expect(rows.first()).not.toContainText("looks right");
+
+  // Nor the plate of one that changed on its own.
+  const alone = WORK["waits-for-you"]!.world;
+  const waiting = alone.live as Snapshot;
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await show(page, WORK_PATH, { ...alone, live: { ...waiting, kind: "snapshot", notes: [{ ...note!, run: waiting.runs[0]!.id, check: look.id, picture: "profile/desktop/dark.png" }] } });
+  const plate = page.locator('[data-glance="ee-page-look/profile/desktop/dark.png"]');
+  await expect(plate).toContainText("changed");
+  await expect(plate).not.toContainText("looks right");
+});
+
+test("a film large on the work page shows the moment that changed", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["look-again"]!.world);
+  const large = page.locator("[data-first]");
+  await expect(large).toContainText("film");
+  const at = () => large.locator("video").evaluateAll((all) => all.map((v) => (v as HTMLVideoElement).currentTime));
+  await expect.poll(at).toEqual([1.5, 1.5]);
+});
+
+test("the large picture keeps its focus and its place when a live event redraws the run", async ({ page }) => {
+  const world = WORK.changes!.world;
+  const live = world.live as Snapshot;
+  const socket = await serve(page, world);
+  await page.goto(WORK_PATH);
+  await settled(page, true);
+  const large = page.locator("[data-first]");
+  await large.focus();
+  const [run] = live.runs;
+  const work = { ...live.work, pull: { ...live.work.pull!, title: "feat: a title said later" } };
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, work, runs: [{ ...run!, checks: run!.checks.map((c) => (c.look ? { ...c, look: { ...c.look, items: [...c.look.items, { ...c.look.items[0]!, name: "late/desktop/light.png" }] } } : c)) }, ...live.runs.slice(1)] });
+  await expect(page.getByText("feat: a title said later").first()).toBeVisible();
+  await expect(page.locator("[data-shared-change]").first()).toContainText("4 pictures");
+  await expect(large).toBeFocused();
+});
+
+test("a stuck work still shows its first changed picture", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  (world.live as Snapshot).review = (WORK.stuck!.world.live as Snapshot).review!;
+  await show(page, WORK_PATH, world);
+  await expect(page.locator("[data-stuck-sheet]")).toBeVisible();
+  await expect(page.locator("[data-first]")).toHaveAttribute("data-glance", "ee-page-look/settings/desktop/light.png");
+});
+
+test("what was asked stands under the large picture, which is the first one a part names, also in a shared change", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  const key = "ee-page-look/profile/mobile/light.png";
+  const asked = {
+    purpose: "A profile saves on its own",
+    parts: [
+      { text: "The form saves", standing: "shown" },
+      { text: "It says so", standing: "waits", pictures: [key, "ee-page-look/security/desktop/light.png"] },
+    ],
+  };
+  Object.assign(world.live as Snapshot, { asked });
+  await show(page, WORK_PATH, world);
+  await expect(page.locator("[data-first]")).toHaveAttribute("data-glance", key);
+  const parts = page.locator("[data-asked] [data-part]");
+  await expect(parts).toHaveText([/shown$/, /waits for your look$/]);
+  // One looks right on its change shows the part, though its other picture stayed the same.
+  await parts.nth(1).getByRole("button").click();
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await page.keyboard.press("Escape");
+  await expect(parts).toHaveText([/shown$/, /shown$/]);
+});
+
+test("a very tall picture is cut large to where it changed, and keeps its room while it loads", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  const tall = (world.live as Snapshot).runs.flatMap((r) => r.checks).flatMap((c) => c.look?.items ?? []).find((p) => p.name === "settings/desktop/light.png")!;
+  tall.name = "a_very_long_name_without_any_space_in_it_that_a_golden_test_might_well_have_on_a_phone.png";
+  tall.comparison = { ...tall.comparison!, size_before: [1280, 6000], size_after: [1280, 6000] };
+  await serve(page, world);
+  await page.goto(WORK_PATH);
+  const shot = page.locator(".wk-first-shot").first();
+  const box = (await shot.boundingBox())!;
+  expect(box.width / box.height).toBeCloseTo(1.2, 1);
+  await settled(page, true);
+  expect(await shot.boundingBox()).toMatchObject({ width: box.width, height: box.height });
+  const [inside, outside] = await page.locator("[data-first]").evaluate((e) => [e.scrollWidth, e.clientWidth]);
+  expect(inside).toBeLessThanOrEqual(outside!);
+});
+
+test("the work page says so when no picture changed", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  for (const check of (world.live as Snapshot).runs.flatMap((r) => r.checks)) if (check.look) check.look.items = check.look.items.filter((p) => p.change === "same");
+  await serve(page, world);
+  await page.goto(WORK_PATH);
+  await expect(page.locator("[data-pictures]")).toHaveText("No picture changed. 2 stayed the same.");
+  await expect(page.locator("[data-first]")).toHaveCount(0);
+  // A flaky picture that changed is not the same, and a run that goes on may still change one.
+  const live = world.live as Snapshot;
+  const flaky = structuredClone(live);
+  flaky.runs.flatMap((r) => r.checks).find((c) => c.look)!.look!.items.push({ ...(WORK.changes!.world.live as Snapshot).runs[0]!.checks.find((c) => c.look)!.look!.items[0]!, flaky: true });
+  flaky.runs[0]!.state = "running";
+  await page.unrouteAll();
+  await serve(page, { ...world, live: { ...flaky, kind: "snapshot" } });
+  await page.goto(WORK_PATH);
+  await expect(page.locator("[data-pictures]")).toHaveText("No picture needs a look so far. 2 stayed the same.");
+});
+
+test("on a phone each way to compare fits its button, big enough for a finger", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await openIndex(page);
+  const modes = page.locator("[data-sidebar] [data-mode]");
+  await expect(modes).toHaveCount(5);
+  for (const width of [412, 360]) {
+    await page.setViewportSize({ width, height: 839 });
+    const sizes = await modes.evaluateAll((all) =>
+      all.map((b) => {
+        const words = document.createRange();
+        words.selectNodeContents(b);
+        const [text, button] = [words.getBoundingClientRect(), b.getBoundingClientRect()];
+        return { tall: button.height >= 44, fits: text.top >= button.top && text.bottom <= button.bottom, seen: button.left >= 0 && button.right <= innerWidth };
+      }),
+    );
+    expect(sizes).toEqual(sizes.map(() => ({ tall: true, fits: true, seen: true })));
+  }
+});
+
+test("the ways to compare sit in the band as plain words", async ({ page }) => {
   deskOnly();
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   const modes = page.locator("[data-band] [data-mode]");
-  await expect(modes).toHaveText(["Side1", "Cut2", "Tracing3", "Redline4", "Flip5"]);
+  await expect(modes).toHaveText(["Side by side", "Slider", "See through", "Only changes", "Switch"]);
 });
 
 test("a phone shows one plate: a tap flips A and B, a hold shows the redline", async ({ page }) => {
@@ -528,3 +691,39 @@ for (const how of ["the arrow", "Shift+Y"] as const)
     expect(placed.left).toBeGreaterThanOrEqual(0);
     expect(placed.right).toBeLessThanOrEqual(placed.width);
   });
+
+// A sheet slides in slightly turned, so what is measured on its way must not be read as where it
+// ends: the button would stay on revision A, and the pictures a little small.
+test.describe("with the pages' motion", () => {
+  test.use({ reducedMotion: "no-preference" });
+  test("the full screen button and the pictures' height are right once a sheet slid in", async ({ page }) => {
+    await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+    // Slow enough that the first measures always fall inside the slide.
+    await page.addStyleTag({ content: ".rv .stage-hold .stage { animation-duration: 0.8s !important; }" });
+    await page.keyboard.press("f");
+    for (const key of ["j", "j", "k"]) {
+      const was = await stage(page).getAttribute("data-key");
+      await page.keyboard.press(key);
+      await expect(stage(page)).not.toHaveAttribute("data-key", was!);
+      await onScreen(page);
+      await page.waitForTimeout(1200);
+      const at = () =>
+        page.evaluate(() => {
+          const button = document.querySelector<HTMLElement>("[data-full-screen]")!;
+          const sheets = [...document.querySelectorAll("figure.plate")].map((p) => p.getBoundingClientRect()).filter((r) => r.width > 0);
+          const box = button.offsetParent!.getBoundingClientRect();
+          return {
+            top: Math.abs(box.top + Number.parseFloat(button.style.top) - sheets[0]!.top) <= 1,
+            right: Math.abs(box.right - Number.parseFloat(button.style.right) - Math.max(...sheets.map((r) => r.right))) <= 1,
+            fit: button.closest<HTMLElement>("[style*='--fit']")!.style.getPropertyValue("--fit"),
+          };
+        });
+      const slid = await at();
+      expect(slid).toMatchObject({ top: true, right: true });
+      // Measured anew with nothing moving, the pictures take the same height.
+      await page.evaluate(() => document.querySelector("[data-full-screen]")!.closest("[style*='--fit']")!.append(document.createComment("")));
+      await page.waitForTimeout(200);
+      expect((await at()).fit).toBe(slid.fit);
+    }
+  });
+});
