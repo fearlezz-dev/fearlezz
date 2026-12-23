@@ -78,7 +78,8 @@ pub(crate) fn lint_rules(piece: &str, tool: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Whether every piece `table` uses is a built in one, none of which names the base branch.
+/// Whether every piece `table` uses is a built in one, none of which names the base branch or
+/// the proof host.
 pub(crate) fn only_built_in(table: &Table) -> bool {
     table
         .get("use")

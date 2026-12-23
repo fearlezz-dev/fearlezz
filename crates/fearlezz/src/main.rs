@@ -445,6 +445,24 @@ impl Ctx {
         Worktree::read(self.git.clone(), &self.config)
     }
 
+    /// The proof host that reviews the work here, None when it is off: the one CI sends it to
+    /// ([`base::Bases::proof_host`]), so what a person says there is read there. Where the
+    /// base commit does not say, the change's own; a sign in only goes to the host it was
+    /// made for. CI compares with the newest base branch, so once another host is merged there,
+    /// a branch from before it reads the old one here until it is updated.
+    fn proof_host(&self) -> Option<String> {
+        self.git
+            .base_commit(&self.config.base)
+            .and_then(|base| self.bases.proof_host(&self.git, &base, &self.config))
+            .unwrap_or_else(|_| self.config.proof_host())
+    }
+
+    /// [`Ctx::proof_host`], or the one the config names while it is off.
+    fn host_url(&self) -> String {
+        self.proof_host()
+            .unwrap_or_else(|| host_url(Some(&self.config)))
+    }
+
     fn view(&self, journal: &Journal) -> Result<View> {
         self.view_in(journal, Some(&mut self.worktree()?))
     }
@@ -686,7 +704,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
         legs: to_run.iter().map(|l| l.id.clone()).collect(),
         gate: true,
     };
-    let (mut stream, unsent) = report::ci_stream(&ctx, &workflow, &proof, Vec::new(), planned);
+    let (mut stream, unsent) = report::ci_stream(&ctx, &wt, &workflow, &proof, Vec::new(), planned);
     let page = stream.as_ref().map(|s| s.url.clone());
     // The checks whose result the commit's earlier proof gives.
     let mut from_earlier: Vec<String> = Vec::new();
@@ -973,8 +991,9 @@ fn hook_answer(event: hooks::Event, input: &hooks::Input) -> Result<hooks::Answe
             .then(|| workarounds::done(&ctx.git.root))
             .flatten(),
         // Asked of the host only where it can hold the agent: a stop it has not held yet.
-        open_notes: if matches!(event, hooks::Event::Stop) && !input.again {
-            feedback::open_notes(&ctx.git, &host_url(Some(&ctx.config)))
+        open_notes: if matches!(event, hooks::Event::Stop) && !input.again && feedback::signed_in()
+        {
+            feedback::open_notes(&ctx.git, &ctx.host_url())
         } else {
             0
         },
@@ -1135,16 +1154,13 @@ pub(crate) fn host_url(config: Option<&Config>) -> String {
 
 /// The proof host of the repository here, if any.
 fn here_host_url() -> String {
-    let config = Git::discover(&std::env::current_dir().unwrap_or_default())
-        .ok()
-        .and_then(|git| Config::load(&git.root, &git.common).ok());
-    host_url(config.as_ref())
+    ctx().map_or_else(|_| host_url(None), |ctx| ctx.host_url())
 }
 
 /// `fearlezz --notes`: the open notes on the proof host, with their pictures.
 fn notes() -> Result<bool> {
     let ctx = ctx()?;
-    let url = host_url(Some(&ctx.config));
+    let url = ctx.host_url();
     // A detached HEAD has no journal, so no question either.
     let next = match ctx.journal() {
         Ok(mut journal) => question::print_notes(&mut journal, ctx.now)?,
@@ -1163,9 +1179,8 @@ fn notes() -> Result<bool> {
 /// `fearlezz --wait`: until a pull request needs the person or the agent.
 fn wait(numbers: &[u64], told: &[wait::Told]) -> Result<bool> {
     let ctx = ctx()?;
-    let url = host_url(Some(&ctx.config));
-    let host = (!ctx.config.host_off).then_some(url.as_str());
-    wait::wait(&ctx.git, host, numbers, told)?;
+    let host = ctx.proof_host();
+    wait::wait(&ctx.git, host.as_deref(), numbers, told)?;
     Ok(true)
 }
 
@@ -1482,7 +1497,11 @@ fn see(see: &See) -> Result<bool> {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
         let j = ctx.journal()?;
-        let host = feedback::status(&ctx.git, &host_url(Some(&ctx.config)));
+        let host = if feedback::signed_in() {
+            feedback::status(&ctx.git, &ctx.host_url())
+        } else {
+            Default::default()
+        };
         print_status(&ctx, &ctx.view(&j)?, host)?;
     }
     Ok(true)

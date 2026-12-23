@@ -292,7 +292,7 @@ fn pictures(ctx: &Ctx) -> Vec<Picture> {
     let (Ok(head), Ok(true)) = (ctx.git.head(), ctx.git.committed()) else {
         return Vec::new();
     };
-    crate::feedback::review(&ctx.git, &crate::host_url(Some(&ctx.config)))
+    crate::feedback::review(&ctx.git, &ctx.host_url())
         .filter(|r| r.head == head)
         .map(|r| r.pictures)
         .unwrap_or_default()

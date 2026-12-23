@@ -715,6 +715,25 @@ struct RawHost {
     off: bool,
 }
 
+/// The proof host a `[host]` table says, without a trailing slash: the one it names or the
+/// default one, None when it turns the host off.
+fn proof_host(url: Option<&str>, off: bool) -> Option<String> {
+    (!off).then(|| {
+        url.unwrap_or(crate::host::DEFAULT)
+            .trim_end_matches('/')
+            .to_owned()
+    })
+}
+
+/// [`Config::proof_host`] of the config `table` holds, read from its `[host]` alone.
+pub(crate) fn proof_host_of(table: &toml::Table) -> Result<Option<String>> {
+    let Some(host) = table.get("host") else {
+        return Ok(proof_host(None, false));
+    };
+    let host: RawHost = host.clone().try_into().context("[host]")?;
+    Ok(proof_host(host.url.as_deref(), host.off))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawStages {
@@ -959,6 +978,11 @@ impl Config {
             origins: presets::Origins::new(),
             fanned,
         })
+    }
+
+    /// The proof host it sends the proof to: see [`proof_host`].
+    pub(crate) fn proof_host(&self) -> Option<String> {
+        proof_host(self.host.as_deref(), self.host_off)
     }
 
     /// The part at `path` (`check.tests`, `no_proof`, `lints.ruff.E501`) as TOML, nested

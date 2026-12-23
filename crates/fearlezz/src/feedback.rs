@@ -96,6 +96,12 @@ fn keep(all: &BTreeMap<String, Login>) -> Result<()> {
     Ok(())
 }
 
+/// Whether there is a sign in to any host. Without one nothing is asked of a host, so which
+/// one it would be need not be found out.
+pub(crate) fn signed_in() -> bool {
+    !logins().is_empty()
+}
+
 /// The sign in to `url`, if there is one.
 pub(crate) fn login_of(url: &str) -> Option<Login> {
     logins().remove(url)

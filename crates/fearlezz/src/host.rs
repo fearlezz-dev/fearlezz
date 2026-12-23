@@ -102,9 +102,9 @@ pub(crate) struct Stream {
 
 impl Host {
     /// On GitHub Actions, when the job may request an OIDC token (`id-token: write`): the host
-    /// `url` (the default without one), asked for a token whose audience is that host on
-    /// every call. None elsewhere, so nothing is asked of anyone.
-    pub(crate) fn from_actions(url: Option<&str>) -> Option<Host> {
+    /// `url` (without a trailing slash), asked for a token whose audience is that host on every
+    /// call. None elsewhere, so nothing is asked of anyone.
+    pub(crate) fn from_actions(url: &str) -> Option<Host> {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         let (Some(ask), Some(request)) = (
             var("ACTIONS_ID_TOKEN_REQUEST_URL"),
@@ -112,7 +112,7 @@ impl Host {
         ) else {
             return None;
         };
-        let url = url.unwrap_or(DEFAULT).trim_end_matches('/').to_string();
+        let url = url.to_owned();
         let join = if ask.contains('?') { '&' } else { '?' };
         let ask = format!("{ask}{join}audience={}", encode(&url));
         Some(Host {

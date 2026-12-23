@@ -30,6 +30,10 @@ const BASE_NOTE: &str = "  note: a maintenance branch may name itself as base: i
                          work once the branch on its remote names itself; the pull request that first \
                          names it starts as a draft";
 
+/// Which host is asked about a change of the host: see `Bases::proof_host`.
+const HOST_NOTE: &str = "  note: a change of the proof host counts once it is merged; until then \
+                         only the one the base branch names is asked, if it names one";
+
 /// Where what a change weakens gets past the job that judges it.
 pub(crate) enum Gate {
     /// Nowhere but the job: an admin merges past the required check.
@@ -114,12 +118,14 @@ impl Floor {
                 ),
             });
         }
-        if self
-            .weakened
-            .iter()
-            .any(|w| matches!(&w.part, Part::Setting(name) if name == "base"))
-        {
-            lines.push(BASE_NOTE.into());
+        for (setting, note) in [("base", BASE_NOTE), ("host", HOST_NOTE)] {
+            if self
+                .weakened
+                .iter()
+                .any(|w| matches!(&w.part, Part::Setting(name) if name == setting))
+            {
+                lines.push(note.into());
+            }
         }
         lines
     }
@@ -165,8 +171,7 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
         // The branch itself: `head` says both below.
         base: _,
         base_written: _,
-        // Open (ROADMAP): the host shows the pictures to a person and passes on an admin's
-        // accept.
+        // Both in `Config::proof_host` below.
         host: _,
         host_off: _,
         // Each place's dry run is a check of its own.
@@ -221,6 +226,21 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
                 &head.base_written,
             ),
         ));
+    }
+    // The host shows the pictures to a person and passes on an admin's accept, so another one
+    // could accept whatever a later change weakens.
+    let how = match (base.proof_host(), head.proof_host()) {
+        (Some(was), Some(now)) if was != now => Some(Change::replaced(
+            "its proof goes to another proof host",
+            was,
+            now,
+        )),
+        (Some(was), None) => Some(format!("it turns the proof host off ({was})").into()),
+        (None, Some(now)) => Some(format!("it turns a proof host on ({now})").into()),
+        (Some(_), Some(_)) | (None, None) => None,
+    };
+    if let Some(how) = how {
+        found.push((Part::Setting("host".into()), how));
     }
     for name in head.no_proof.widenings(no_proof) {
         found.push((Part::Setting("no_proof".into()), Change::Exempts(name)));
