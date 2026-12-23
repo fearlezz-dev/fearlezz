@@ -238,6 +238,8 @@ pub(crate) struct Settings {
     pub biome_runs: bool,
     /// A check has Biome judge the format.
     pub biome_formats: bool,
+    /// A check runs Prettier.
+    pub prettier_runs: bool,
     /// What the config proves already, against which the check names what the project could
     /// prove but does not yet.
     pub grow: crate::grow::Have,
@@ -317,6 +319,7 @@ impl Settings {
             flutter_look: Vec::new(),
             biome_runs: false,
             biome_formats: false,
+            prettier_runs: false,
             grow: crate::grow::Have::default(),
             host: String::new(),
         })
@@ -570,7 +573,7 @@ impl Settings {
     }
 
     /// How the project's formatter lays out JSON: Biome when a check formats with it, or when
-    /// no check runs it and its file is here all the same; else Prettier; else as Prettier does
+    /// its file is here and no check runs it or Prettier; else Prettier; else as Prettier does
     /// without settings.
     fn layout(&self, root: &Path) -> Result<Layout> {
         // A broken or YAML file is the formatter's to report; the defaults stand.
@@ -579,7 +582,8 @@ impl Settings {
         };
         // Biome's file as `sync` leaves it, which may not be written yet.
         let own = doc(&Tool::Biome.resolve(root)?)?;
-        let biome_formats = self.biome_formats || (!self.biome_runs && own.is_some());
+        let biome_formats =
+            self.biome_formats || (own.is_some() && !self.biome_runs && !self.prettier_runs);
         let mut biome = own.unwrap_or_default();
         if self.tools.contains_key(&Tool::Biome) {
             merge_json(&mut biome, serde_json::to_value(self.table(Tool::Biome))?);
@@ -606,8 +610,16 @@ impl Settings {
         let biome_formats =
             biome_formats && said("enabled").and_then(serde_json::Value::as_bool) != Some(false);
         let (tabs, step) = if biome_formats {
-            let spaces = said("indentStyle").and_then(serde_json::Value::as_str) == Some("space");
-            (!spaces, number(said("indentWidth")))
+            let tabs = match said("indentStyle").and_then(serde_json::Value::as_str) {
+                Some(style) => style != "space",
+                // Biome's default, unless a file not read here may say otherwise.
+                None => {
+                    biome.get("extends").is_none()
+                        && said("useEditorconfig").and_then(serde_json::Value::as_bool)
+                            != Some(true)
+                }
+            };
+            (tabs, number(said("indentWidth")))
         } else {
             let tabs = prettier.get("useTabs").and_then(serde_json::Value::as_bool) == Some(true);
             (tabs, number(prettier.get("tabWidth")))

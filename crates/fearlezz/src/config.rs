@@ -896,16 +896,20 @@ impl Config {
         }
         settings.cargo = found("Cargo.toml");
         settings.flutter_look = flutter_look;
-        let biome: Vec<&str> = checks
-            .iter()
-            .flat_map(|c| &c.command.steps)
-            .map(String::as_str)
-            .filter(|step| {
-                step.split_whitespace()
-                    .any(|word| word == "biome" || word.ends_with("/biome"))
-            })
-            .collect();
+        let running = |tool: &str| -> Vec<&str> {
+            checks
+                .iter()
+                .flat_map(|c| &c.command.steps)
+                .map(String::as_str)
+                .filter(|step| {
+                    step.split_whitespace()
+                        .any(|word| word.rsplit('/').next() == Some(tool))
+                })
+                .collect()
+        };
+        let biome = running("biome");
         settings.biome_runs = !biome.is_empty();
+        settings.prettier_runs = !running("prettier").is_empty();
         settings.biome_formats = biome.iter().any(|step| {
             step.split_whitespace()
                 .any(|word| ["format", "check", "ci"].contains(&word))

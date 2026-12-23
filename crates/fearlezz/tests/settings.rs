@@ -1282,6 +1282,29 @@ fn a_new_json_file_is_indented_as_the_projects_formatter_indents() {
             "tsconfig.json",
             "  ",
         ),
+        // Prettier formats here, whatever an idle biome.json says.
+        (
+            "use = [\"oxlint\", \"prettier\", \"typescript\"]\n",
+            &[("biome.json", "{}\n")],
+            "tsconfig.json",
+            "  ",
+        ),
+        // Another file may say how Biome indents, so nothing is assumed.
+        (
+            both,
+            &[("biome.json", "{ \"extends\": [\"./base.json\"] }")],
+            "tsconfig.json",
+            "  ",
+        ),
+        (
+            both,
+            &[(
+                "biome.json",
+                "{ \"formatter\": { \"useEditorconfig\": true } }",
+            )],
+            "tsconfig.json",
+            "  ",
+        ),
         // A framework piece has rules for Biome, which nothing here runs.
         (framework, &[(".prettierrc", "{}\n")], "tsconfig.json", "  "),
         (
@@ -1353,7 +1376,7 @@ fn setup_sync_does_not_wait_for_what_the_shell_leaves_running() {
     );
     executable(
         &repo.path("shell"),
-        "#!/bin/sh\necho a line of its own\nsleep 30 &\nexec \"$@\"\n",
+        "#!/bin/sh\nprintf unfinished\nsleep 30 &\nexec \"$@\"\n",
     );
     let started = std::time::Instant::now();
     let out = repo.fz(&["setup", "sync"]);
@@ -1365,4 +1388,20 @@ fn setup_sync_does_not_wait_for_what_the_shell_leaves_running() {
     );
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+}
+
+#[test]
+fn setup_sync_leaves_the_tools_a_preparation_brings_alone() {
+    let repo = Repo::new(
+        "[env]\nprepare = \"npm ci\"\n\n[check.a]\nrun = \"absent-tool\"\nstage = \"working\"\n\n\
+         [settings.tsconfig]\ninclude = [\"src\"]\n",
+        &[],
+    );
+    let out = repo.fz(&["setup", "sync"]);
+    assert!(out.ok, "{}", out.stderr);
+    assert!(!out.stdout.contains("missing"), "{}", out.stdout);
+    assert_eq!(
+        out.last_line(),
+        "next: commit the written files with the change"
+    );
 }

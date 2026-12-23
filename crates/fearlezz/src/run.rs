@@ -735,11 +735,14 @@ pub(crate) fn install(tool: &str) -> String {
 /// first step is asked about, since that one may install what the next ones run, and only when
 /// it starts with a plain program name. One script asks for every check, in the folder and the
 /// `[env]` shell each runs in. When the shell does not answer nothing is known, and the run
-/// says why.
+/// says why; nor is it when `prepare` or `clone` may still bring the tools.
 pub(crate) fn absent_tools(
     config: &Config,
     git: &crate::git::Git,
 ) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    if config.env.prepare.is_some() || !config.env.clone.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let mut asked: BTreeMap<&str, BTreeMap<&str, BTreeSet<String>>> = BTreeMap::new();
     for check in &config.checks {
         if crate::legs::left_to_ci(config, check).is_some() {
@@ -762,7 +765,8 @@ pub(crate) fn absent_tools(
             .or_default()
             .insert(check.id.clone());
     }
-    let mut script = Vec::new();
+    // An empty line first, since the shell may have left one of its own unfinished.
+    let mut script = vec!["echo\n".to_owned()];
     let mut dirs = Vec::new();
     for (dir, tools) in &asked {
         dirs.push((*dir).to_owned());
@@ -782,6 +786,9 @@ pub(crate) fn absent_tools(
     let mut absent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     if dirs.is_empty() {
         return Ok(absent);
+    }
+    if config.env.shell.is_some() {
+        eprintln!("asking the project's shell for the tools its checks need");
     }
     // Into a file, since a shell may leave a program running that would hold a pipe open.
     let log = git
