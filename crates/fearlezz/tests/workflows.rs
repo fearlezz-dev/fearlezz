@@ -1,5 +1,5 @@
 //! This repository's own workflows: what they tell a person when a deploy or a release fails,
-//! which release merges itself, and which run starts again because GitHub had no Mac for it.
+//! which release merges itself, and which run starts again because GitHub had no Mac for it, and what the Mac checks say they read.
 
 // Clippy applies its test allowances (unwrap, expect, panic) only to cfg(test) code.
 #![cfg(test)]
@@ -745,4 +745,58 @@ fn only_the_newest_proof_of_open_work_starts_again() {
     let fork = Ended::proof()
         .with(|e| e.run["head_repository"] = serde_json::json!({ "full_name": "else/widget" }));
     assert!(!fork.retried());
+}
+
+/// The Rust files of `crates/fearlezz/<folder>` with a line `differs` picks, from the root.
+fn files_with(folder: &str, differs: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut todo = vec![root().join("crates/fearlezz").join(folder)];
+    while let Some(dir) = todo.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                todo.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                if text.lines().any(|line| differs(line.trim_start())) {
+                    let path = path.strip_prefix(root()).unwrap();
+                    found.push(path.to_str().unwrap().to_owned());
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A change to a file these checks do not name keeps an older Mac pass, so one that can break on
+/// a Mac alone has to be named.
+#[test]
+fn the_mac_checks_name_the_files_that_differ_on_a_mac() {
+    let config: toml::Table = std::fs::read_to_string(root().join("fearlezz.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let missing = |check: &str, files: Vec<String>| -> Vec<String> {
+        assert_ne!(files, Vec::<String>::new());
+        let inputs = config["check"][check]["inputs"].as_array().unwrap();
+        let named = |file: &str| {
+            inputs.iter().map(|i| i.as_str().unwrap()).any(|input| {
+                input
+                    .strip_suffix("**")
+                    .map_or(input == file, |folder| file.starts_with(folder))
+            })
+        };
+        files.into_iter().filter(|f| !named(f)).collect()
+    };
+    let source = files_with("src", |line| line.contains("target_os"));
+    // A test left out on one system leaves its imports and helpers unused there. A plain
+    // `cfg!` compiles on both.
+    let tests = files_with("tests", |line| {
+        line.starts_with("#[cfg(") && line.contains("target_os")
+    });
+    let none: Vec<String> = Vec::new();
+    assert_eq!(missing("clippy/macos", source.clone()), none);
+    assert_eq!(missing("clippy/macos", tests), none);
+    assert_eq!(missing("tests/macos", source), none);
 }
