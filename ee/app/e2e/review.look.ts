@@ -4,7 +4,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
 import { NOW, onScreen, pick, serve, settled, show } from "./host";
-import { MANY, SHARED, STRIP, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
+import { ALIGNED, MANY, SHARED, STRIP, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -1429,6 +1429,43 @@ test("a mark on a film keeps the moment it was drawn at while its words wait", a
   const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
   await page.locator("[data-add-note]").click();
   expect((await sent).postDataJSON().time).toBeCloseTo(Number.parseFloat(drawn), 2);
+});
+
+test("a mark on the before film is at that film's own moment", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone shows one side at a time");
+  await show(page, REVIEW_PATH, ALIGNED);
+  await pick(page, STRIP.film);
+  await page.locator('[data-strip] [data-dot="base"] button').click();
+  await expect(page.locator('[data-stage] [data-lane="before"] [data-mark="paid"]')).toBeVisible();
+  // 60% along the before film is at 0.96 s and the after film at 1.56 s.
+  const timeline = page.locator("[data-stage] .timeline");
+  await timeline.click({ position: { x: (await timeline.boundingBox())!.width * 0.6, y: 4 } });
+  await drag(page, "before");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
+  await page.locator("[data-add-note]").click();
+  const { side, time } = (await sent).postDataJSON();
+  expect(side).toBe("before");
+  expect(time).toBeCloseTo(0.96, 1);
+});
+
+test("the line about words not sent stays while another picture's note is refused", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
+  const words = page.locator("textarea[data-words]");
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("j");
+  await page.keyboard.press("n");
+  await words.fill("Too dark");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-held]")).toBeVisible();
+  refuse();
+  await expect(page.locator("[data-review] [role=alert]")).toContainText("no write access");
+  await expect(page.locator("[data-held]")).toBeVisible();
+  await expect(words).toHaveValue("Too dark");
 });
 
 test("a tap on the picture keeps the words of the note being written", async ({ page }) => {

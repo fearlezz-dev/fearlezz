@@ -408,9 +408,13 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       const kept = unsaidOn(currentKey());
       setDraft(kept?.draft);
       setComposing(!!kept);
-      setHeld(false);
     });
-  createEffect(on(currentKey, restore));
+  createEffect(
+    on(currentKey, () => {
+      setHeld(false);
+      restore();
+    }),
+  );
   // A note refused after the review was drawn anew comes back to this one through the kept words
   // alone, so what is marked follows them.
   createEffect(() => {
@@ -419,10 +423,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   /** Keeps the words of the note on picture `key`; without any it is only open. */
   const write = (key: string, note: Unsaid) =>
     batch(() => {
-      setHeld(false);
       const p = pictures().find((q) => q.key === key);
       keep(key, note.words.trim() ? { ...note, on: note.on ?? (p && showing(p)) } : undefined);
       if (key !== currentKey()) return;
+      setHeld(false);
       setDraft(note.draft);
       setComposing(true);
     });
@@ -440,6 +444,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const drop = () => {
     const key = currentKey();
     if (key) keep(key, undefined);
+    setHeld(false);
     restore();
     root.focus({ preventScroll: true });
   };
@@ -495,7 +500,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     onDraft: (next, done) => {
       // A tap or a drag that marks nothing leaves a note with words as it was.
       if (!next) return restore();
-      const marked: Draft = { ...next, time: time(), ...(draft()?.both ? { both: true } : {}) };
+      const marked = draft()?.both ? { ...next, both: true } : next;
       if (done) place(marked);
       else setDraft(marked);
       if (done) queueMicrotask(() => document.querySelector<HTMLElement>("textarea[data-words]")?.focus());
