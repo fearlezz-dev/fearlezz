@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyWork } from "./live";
-import { type Draft, copyAsk, elsewhere, fromWhere, keptRows, linkedWith, notesOn, onSide, regionBetween, sidesOf } from "./notes";
+import { type Draft, type Unsaid, WHOLE, copyAsk, elsewhere, fitted, fromWhere, keptRows, linkedWith, notesOn, onSide, regionBetween, sidesOf } from "./notes";
 import { parts } from "./pictures";
 import type { Shown as Picture } from "./pictures";
 import type { Note, Run, Snapshot } from "./proof";
@@ -98,17 +98,36 @@ describe("regionBetween", () => {
 });
 
 describe("sidesOf", () => {
-  const draft: Draft = { side: "before", region: { x: 0, y: 0, w: 1, h: 1 } };
-  test("a note is on the side drawn on, or on both when ticked", () => {
-    const pair = { before: "a.png", after: "b.png" };
-    expect(sidesOf(draft, pair)).toBe("before");
-    expect(sidesOf({ ...draft, both: true }, pair)).toBe("both");
+  test("a draft on both sides needs both, and falls back to the side drawn on", () => {
+    const draft: Draft = { side: "before", region: { x: 0, y: 0, w: 1, h: 1 } };
+    expect(sidesOf(draft, false)).toBe("before");
+    expect(sidesOf(draft, true)).toBe("both");
   });
-  test("on a picture with one side it is on that one, wherever it was drawn", () => {
-    for (const both of [false, true]) {
-      expect(sidesOf({ ...draft, both }, { before: null, after: "b.png" })).toBe("after");
-      expect(sidesOf({ ...draft, side: "after", both }, { before: "a.png", after: null })).toBe("before");
-    }
+});
+
+describe("fitted", () => {
+  const spot = { x: 0.2, y: 0.2, w: 0.3, h: 0.3 };
+  const on = { before: "base", after: "one" };
+  const kept = (draft: Draft): Unsaid => ({ draft, words: "Too tight", from: "n1", on });
+  test("a mark stays while the side it is on shows the same", () => {
+    expect(fitted(kept({ side: "after", region: spot }), { before: "other", after: "one" }).draft).toEqual({ side: "after", region: spot });
+    expect(fitted(kept({ side: "before", region: spot }), { before: "base", after: "two" }).draft).toEqual({ side: "before", region: spot });
+    expect(fitted(kept({ side: "after", region: spot, both: true }), on)).toEqual(kept({ side: "after", region: spot, both: true }));
+  });
+  test("a mark on what changed is let go of, its words kept", () => {
+    const now = { before: "base", after: "two" };
+    expect(fitted(kept({ side: "after", region: spot }), now)).toEqual({ draft: { side: "after", region: WHOLE }, words: "Too tight", from: "n1", on: now, letGo: true });
+    expect(fitted(kept({ side: "before", region: spot, both: true }), now).draft).toEqual({ side: "before", region: WHOLE, both: true });
+  });
+  test("a side that is gone gives its note to the whole of the other, and says so", () => {
+    for (const both of [false, true])
+      for (const region of [spot, WHOLE]) {
+        expect(fitted(kept({ side: "before", region, both }), { before: undefined, after: "one" })).toMatchObject({ draft: { side: "after", region: WHOLE }, letGo: true });
+        expect(fitted(kept({ side: "after", region, both }), { before: "base", after: undefined })).toMatchObject({ draft: { side: "before", region: WHOLE }, letGo: true });
+      }
+  });
+  test("a note on the whole picture stays on it when it changes", () => {
+    expect(fitted(kept({ side: "after", region: WHOLE }), { before: "base", after: "two" }).letGo).toBeUndefined();
   });
 });
 

@@ -282,7 +282,7 @@ test("the next picture is fetched before a person steps to it", async ({ page })
 
 // A screen's films come first; a film's looks right reaches the still of its viewport and
 // theme, and the board a held Y opens reaches further.
-const swatch = (page: import("@playwright/test").Page, name: string) => page.locator(`[data-picture="ee-page-look/profile/${name}"]`);
+const swatch = (page: Page, name: string) => page.locator(`[data-picture="ee-page-look/profile/${name}"]`);
 
 test("a film's looks right reaches the still of its viewport and theme", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
@@ -294,8 +294,8 @@ test("a film's looks right reaches the still of its viewport and theme", async (
   await expect(swatch(page, "desktop/dark.png")).toHaveAttribute("data-verdict", "none");
 });
 
-const tile = (page: import("@playwright/test").Page, name: string) => page.locator(`[data-reach-tile="ee-page-look/profile/${name}"]`);
-const board = async (page: import("@playwright/test").Page) => {
+const tile = (page: Page, name: string) => page.locator(`[data-reach-tile="ee-page-look/profile/${name}"]`);
+const board = async (page: Page) => {
   await page.keyboard.press("Shift+Y");
   await expect(page.locator("[data-say-menu]")).toBeVisible();
 };
@@ -644,7 +644,7 @@ test("a note's Edit takes when a live event comes while it is pressed", async ({
   await expect(page.locator("textarea[data-edit-words]")).toBeVisible();
 });
 
-const zoomOf = (page: import("@playwright/test").Page) =>
+const zoomOf = (page: Page) =>
   page.locator("[data-stage] [data-zoom-layer]").first().evaluate((el) => (el as HTMLElement).style.transform);
 
 test("f grows the picture, Esc shrinks it first and then leaves the review", async ({ page }) => {
@@ -1212,7 +1212,7 @@ test("words not sent yet stay with their picture, and Esc goes back to them befo
 
 /** Holds back the host's answer to a new note until the returned function refuses it. Called
  * after `show`, whose own answer to every note it goes before. */
-async function refusesLate(page: import("@playwright/test").Page): Promise<() => void> {
+async function refusesLate(page: Page): Promise<() => void> {
   let refuse = () => {};
   const late = new Promise<void>((done) => (refuse = done));
   await page.route("**/api/v2/runs/*/notes", async (route) => {
@@ -1294,30 +1294,84 @@ test("the line about words not sent names the note on the picture shown, not an 
   await expect(page.locator("[data-held]")).toHaveText("Not sent yet. Add the note or cancel it first.");
 });
 
-test("words meant for both sides go to the side there is once a new run has only one", async ({ page }) => {
+/** Opens the review, and what sends the page a new run in which `change` was done to the first
+ * picture and to what it shows (its key). */
+async function untilNewRun(page: Page) {
   const world = WORK["waits-for-you"]!.world;
   const live = structuredClone(world.live) as { kind: "snapshot" } & Snapshot;
   const socket = await serve(page, world);
   await page.goto(REVIEW_PATH);
   await settled(page, true);
-  const words = page.locator("textarea[data-words]");
+  await onScreen(page);
   const first = (await page.locator(current).getAttribute("data-picture"))!;
-  await page.keyboard.press("n");
-  await words.fill("Too tight");
-  await page.getByText("Both sides", { exact: true }).click();
-  await expect(page.locator("[data-both]")).toBeChecked();
-  const next = live.runs.find((r) => r.id === "r2")!;
-  next.id = "r4";
-  next.opened = NOW - 100;
-  const picture = next.checks.flatMap((c) => c.look?.items ?? []).find((i) => first.endsWith(i.name))!;
-  Object.assign(picture, { change: "new", before: null, comparison: null });
-  socket.send({ ...live, seq: live.seq + 1, runs: [next, ...live.runs.filter((r) => r !== next)] });
-  await expect(page.locator("[data-both]")).toHaveCount(0);
-  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
-  await expect(words).toHaveValue("Too tight");
+  return async (change: object, key?: string) => {
+    const next = live.runs.find((r) => r.id === "r2")!;
+    Object.assign(next, { id: "r4", opened: NOW - 100 });
+    const check = next.checks.find((c) => c.look)!;
+    const picture = check.look!.items.find((i) => first.endsWith(i.name))!;
+    Object.assign(picture, change);
+    if (key) check.keys![picture.name] = key;
+    socket.send({ ...live, seq: live.seq + 1, runs: [next, ...live.runs.filter((r) => r !== next)] });
+    await expect(page.locator("[data-let-go]")).toBeVisible();
+    await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+    await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+  };
+}
+const NO_BEFORE = { change: "new", before: null, comparison: null };
+
+/** Marks a spot of the `side` picture, as a person drags on it. */
+async function drag(page: Page, side: "before" | "after") {
+  const box = (await page.locator(`[data-stage] [data-draw="${side}"]`).boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 });
+  await page.mouse.up();
+}
+
+/** Adds the note being written, and what the page asks the host to keep. */
+async function added(page: Page) {
   const sent = page.waitForRequest("**/api/v2/runs/r4/notes");
   await page.locator("[data-add-note]").click();
-  expect((await sent).postDataJSON()).toMatchObject({ side: "after", words: "Too tight" });
+  return (await sent).postDataJSON();
+}
+
+test("words meant for both sides say they go to the one side a new run has", async ({ page }) => {
+  const newRun = await untilNewRun(page);
+  await page.keyboard.press("n");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on After");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.getByText("Both sides", { exact: true }).click();
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Before and After");
+  await newRun(NO_BEFORE);
+  await expect(page.locator("[data-both]")).toHaveCount(0);
+  expect(await added(page)).toMatchObject({ side: "after", words: "Too tight" });
+});
+
+test("a mark on a side a new run has not is let go of, and the note shows where it goes", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone shows one side at a time");
+  const newRun = await untilNewRun(page);
+  await drag(page, "before");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Before");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await newRun(NO_BEFORE);
+  await expect(page.locator('[data-draw="after"] [data-draft]')).toHaveAttribute("style", /width: 100%; height: 100%/);
+  expect(await added(page)).toMatchObject({ side: "after", region: { x: 0, y: 0, w: 1, h: 1 } });
+});
+
+test("a mark on a picture a new run changed is let go of until it is marked again", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone draws by its own gestures");
+  const newRun = await untilNewRun(page);
+  await drag(page, "after");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await newRun({}, "another-picture");
+  await expect(page.locator('[data-draw="after"] [data-draft]')).toHaveAttribute("style", /width: 100%; height: 100%/);
+  await onScreen(page);
+  await drag(page, "after");
+  await expect(page.locator("[data-let-go]")).toHaveCount(0);
+  await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+  const { side, region } = await added(page);
+  expect(side).toBe("after");
+  expect(region.w).toBeCloseTo(0.3, 1);
 });
 
 test("a tap on the picture keeps the words of the note being written", async ({ page }) => {

@@ -19,7 +19,7 @@ import { Thumb } from "./Thumb";
 import { fileUrl, grantOf, granted } from "./grant";
 import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
 import { type Change, type Pass, alikeOf, changesOf, restOf, spotOf } from "./changes";
-import { type Draft, type Elsewhere, type Shown as Noted, type Unsaid, copyAsk, editNote, elsewhere, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf, yesFor } from "./notes";
+import { type Draft, type Elsewhere, type Shown as Noted, type Shows as Showing, type Unsaid, WHOLE, copyAsk, editNote, elsewhere, fitted, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf, yesFor } from "./notes";
 import type { Note, Run, Snapshot } from "./proof";
 import {
   type Looker,
@@ -28,6 +28,7 @@ import {
   carried,
   changedSince,
   covered,
+  keyOf,
   localBy,
   maySignIn,
   signIn,
@@ -387,7 +388,16 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const [time, setTime] = createSignal<number>();
   // Words not sent yet stay with their picture, and are there again when it shows again.
   const slot = (key: string) => [props.state.work.repository, props.state.work.branch, key].join(" ");
-  const unsaidOn = (key: string | undefined) => (key ? unsaid()[slot(key)] : undefined);
+  // What a side shows: now's by its content, the base's by the commit it was taken at.
+  const showing = (p: Shown): Showing => ({
+    before: p.picture.before == null ? undefined : p.look.base_commit,
+    after: p.picture.after == null ? undefined : (keyOf(props.run, p) ?? props.run.id),
+  });
+  const unsaidOn = (key: string | undefined) => {
+    const kept = key ? unsaid()[slot(key)] : undefined;
+    const p = kept && pictures().find((q) => q.key === key);
+    return p && fitted(kept, showing(p));
+  };
   const keep = (key: string, words: Unsaid | undefined) =>
     setUnsaid(({ [slot(key)]: _, ...others }) => (words ? { ...others, [slot(key)]: words } : others));
   // Whether leaving was held back over words not sent yet, which the bar then says.
@@ -409,20 +419,21 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const write = (key: string, note: Unsaid) =>
     batch(() => {
       setHeld(false);
-      keep(key, note.words.trim() ? note : undefined);
+      const p = pictures().find((q) => q.key === key);
+      keep(key, note.words.trim() ? { ...note, on: note.on ?? (p && showing(p)) } : undefined);
       if (key !== currentKey()) return;
       setDraft(note.draft);
       setComposing(true);
     });
   /** Gives a refused note back to its picture, above any words written there since. */
   const giveBack = (key: string, note: Unsaid) => {
-    const since = unsaidOn(key);
+    const since = unsaid()[slot(key)];
     write(key, since ? { ...since, words: `${note.words}\n\n${since.words}`, from: since.from ?? note.from } : note);
   };
   /** Marks where the note being written is, its words as they are. */
   const place = (next: Draft) => {
     const key = currentKey();
-    if (key) write(key, { words: "", ...unsaidOn(key), draft: next });
+    if (key) write(key, { words: "", ...unsaidOn(key), draft: next, letGo: false });
   };
   /** Drops the note being written, its words too; the review has the focus its box had. */
   const drop = () => {
@@ -1502,6 +1513,12 @@ function ReviewBar(props: {
   // With an earlier run on the left, a note goes on now's side only: the before it would also
   // mark is not shown.
   const both = () => !props.onlyNow && props.shown.picture.before != null && props.shown.picture.after != null;
+  /** Where a note goes, in words: its mark may not be on the screen in every way to compare. */
+  const onSides = (d: Draft) => {
+    if (props.shown.picture.before == null || props.shown.picture.after == null) return "";
+    const [before, after] = props.onlyNow ? ["the base", "Now"] : ["Before", "After"];
+    return ` on ${d.both ? `${before} and ${after}` : d.side === "after" ? after : before}`;
+  };
   // Who says it: the page shows what they say at once, and the host settles it behind.
   const by = () => signedIn(props.viewer)?.login ?? "";
   // What a plain looks right says looks right: every picture of the change it answers for, or as
@@ -1545,7 +1562,7 @@ function ReviewBar(props: {
   });
   /** The way out when the earlier run on the left is what does not load. */
   const orBase = () => (props.onlyNow && props.shown.picture.before ? ", or compare with the base (B)" : "");
-  const all = (): Draft => ({ side: props.shown.picture.after ? "after" : "before", region: { x: 0, y: 0, w: 1, h: 1 } });
+  const all = (): Draft => ({ side: props.shown.picture.after ? "after" : "before", region: WHOLE });
   const whole = () => {
     props.onWrite(props.shown.key, { draft: all(), words: "" });
     queueMicrotask(() => document.querySelector<HTMLElement>("textarea[data-words]")?.focus());
@@ -1556,13 +1573,14 @@ function ReviewBar(props: {
     const text = words().trim();
     if (!d || !text) return;
     const on = props.shown;
-    const link = props.words?.from;
+    const kept = props.words;
+    const link = kept?.from;
     const said = makeNote(
       props.run,
       {
         check: props.shown.check,
         picture: props.shown.picture.name,
-        side: sidesOf(d, on.picture),
+        side: sidesOf(d, !!d.both),
         region: d.region,
         ...(props.time != null ? { time: hundredths(props.time) } : {}),
         words: text,
@@ -1578,7 +1596,7 @@ function ReviewBar(props: {
     // Refused, the note comes back to write again, as it was, on the picture it was on.
     if (refused) {
       setError(on.key === props.shown.key ? refused : `Your note on ${title(on.parts)}: ${refused}`);
-      props.onRefused(on.key, { draft: d, words: text, from: link });
+      props.onRefused(on.key, { ...kept, draft: d, words: text });
     }
   };
   // Saves the words being edited, on that note alone or with `linked` on its linked notes too.
@@ -1928,6 +1946,7 @@ function ReviewBar(props: {
             <label class="words-field">
               <span class="label">
                 Note {props.notes.length + 1}
+                {onSides(d())}
                 <Show when={props.time != null}> at {props.time!.toFixed(2)} s</Show>
               </span>
               <textarea
@@ -1937,7 +1956,7 @@ function ReviewBar(props: {
                 maxLength={2000}
                 placeholder="What should change? Drag on the picture to point at it."
                 value={words()}
-                onInput={(e) => props.onWrite(props.shown.key, { draft: d(), words: e.currentTarget.value, from: props.words?.from })}
+                onInput={(e) => props.onWrite(props.shown.key, { ...props.words, draft: d(), words: e.currentTarget.value })}
                 onKeyDown={(e) => {
                   // Esc leaves words where they are, and drops a note without any.
                   if (e.key === "Escape") words().trim() ? e.currentTarget.closest<HTMLElement>("[data-review]")?.focus({ preventScroll: true }) : props.onDrop();
@@ -1945,6 +1964,11 @@ function ReviewBar(props: {
                 }}
               />
             </label>
+            <Show when={props.words?.letGo}>
+              <p class="hint" role="status" data-let-go>
+                The picture changed, so this note is now on all of it. Drag to mark a spot again.
+              </p>
+            </Show>
             <div class="act">
               <Button kind="filled" type="submit" data-add-note disabled={!words().trim()}>
                 Add note

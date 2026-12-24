@@ -17,9 +17,30 @@ export type Side = "before" | "after";
  * drawn on, and whether it is meant for both. */
 export type Draft = { side: Side; region: Region; both?: boolean };
 
-/** A note being written that has words: where it is, its words, and the note they were taken from,
- * which it stays linked with. */
-export type Unsaid = { draft: Draft; words: string; from?: string | undefined };
+/** What each side of a picture shows, none where it has no such side: the same while it does. */
+export type Shows = Record<Side, string | undefined>;
+
+/** A note being written that has words: where it is, its words, the note they were taken from,
+ * which it stays linked with, what the picture it was marked on showed, and whether the mark was
+ * let go of since (`fitted`). */
+export type Unsaid = { draft: Draft; words: string; from?: string | undefined; on?: Shows | undefined; letGo?: boolean };
+
+/** The whole of a picture, as a region. */
+export const WHOLE: Region = { x: 0, y: 0, w: 1, h: 1 };
+
+/** The kept `note` on a picture that shows `now`, which a new run may have changed. A mark counts
+ * only on what it was drawn on: once that differs or is gone, the note is on the whole picture,
+ * on its side if there still is one, for the person to mark again. */
+export function fitted(note: Unsaid, now: Shows): Unsaid {
+  const { side, region, both } = note.draft;
+  const whole = region.w === 1 && region.h === 1;
+  const holds = (s: Side) => now[s] !== undefined && (whole || note.on?.[s] === now[s]);
+  if (both ? holds("before") && holds("after") : holds(side)) return { ...note, on: now };
+  const other = side === "after" ? "before" : "after";
+  const draft: Draft = { side: now[side] === undefined ? other : side, region: WHOLE };
+  if (both && now.before !== undefined && now.after !== undefined) draft.both = true;
+  return { ...note, draft, on: now, letGo: true };
+}
 
 /** A note as the page shows it beside a picture: its number there, and whether it was made on
  * another run than the one shown. */
@@ -86,10 +107,8 @@ export function regionBetween(a: [number, number], b: [number, number]): Region 
 /** Whether a drawn region is large enough to be meant, not a click. */
 export const meant = (r: Region) => r.w > 0.01 && r.h > 0.01;
 
-/** The side a note of `draft` is on: both when the person ticked it, else the side drawn on. On a
- * picture with one side it is that one: a new run may have dropped the side the words were kept on. */
-export const sidesOf = (draft: Draft, on: { before: string | null; after: string | null }): NoteSide =>
-  on.after == null ? "before" : on.before == null ? "after" : draft.both ? "both" : draft.side;
+/** The side a note of `draft` is on: both when the person ticked it, else the side drawn on. */
+export const sidesOf = (draft: Draft, both: boolean): NoteSide => (both ? "both" : draft.side);
 
 /** What a note says when it is made: where, when, the words, the note it was made from, and the
  * other pictures of the change it is made on. */
