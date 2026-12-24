@@ -17,6 +17,7 @@ mod floor;
 mod gate;
 mod generated;
 mod git;
+mod gone;
 mod grow;
 mod hooks;
 mod host;
@@ -722,7 +723,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                     .find(|c| c.id == check.id && c.platform == platform)
                     .map(|c| legs::from_leg(l, c))
             });
-            let entry = if let Some(entry) = from_leg {
+            let mut entry = if let Some(entry) = from_leg {
                 entry
             } else {
                 let mut pass = None;
@@ -760,6 +761,9 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                 })
             };
             println!("{} {}", entry.word(), entry.name());
+            if let Some(base) = &kept.base {
+                gone::in_gate(&ctx, &wt, base, check, &mut entry)?;
+            }
             proof.checks.push(entry);
         }
     }
@@ -1787,6 +1791,9 @@ pub(crate) fn prune_store(ctx: &Ctx) {
         let since = ctx.now.as_second() - store::KEEP_DAYS * 24 * 3600;
         let mut named = BTreeSet::new();
         for journal in Journal::all(&ctx.git.common)? {
+            if journal.incomplete {
+                bail!("incomplete journal {}", journal.name);
+            }
             if journal
                 .entries
                 .last()
@@ -1808,7 +1815,7 @@ pub(crate) fn prune_store(ctx: &Ctx) {
         }
         Ok(named)
     };
-    if let Err(e) = named().and_then(|n| ctx.store.prune(&n, ctx.now)) {
+    if let Err(e) = ctx.store.prune(named, ctx.now) {
         eprintln!("could not clean up old results: {e:#}");
     }
     if let Err(e) = ctx.git.prune_bases(store::KEEP_DAYS) {

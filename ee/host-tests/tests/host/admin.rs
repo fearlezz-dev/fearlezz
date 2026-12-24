@@ -10,7 +10,7 @@
 use super::*;
 
 /// What a page sends to a tool: JSON from the app origin with the session `cookie`.
-fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
+pub(crate) fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
     let origin = world().worker.url.clone();
     let headers = [
         ("Origin", origin.as_str()),
@@ -21,7 +21,7 @@ fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
 }
 
 /// Check again on the work of `branch` of `owner/review`.
-pub(crate) fn check_again(cookie: &str, branch: &str) -> Answer {
+fn check_again(cookie: &str, branch: &str) -> Answer {
     tool(
         "/api/v2/check",
         cookie,
@@ -32,7 +32,7 @@ pub(crate) fn check_again(cookie: &str, branch: &str) -> Answer {
 /// A pull request whose CI run opened and whose proof job then ended on GitHub, while neither
 /// the run's done nor any webhook reached the host, and its room will not look for a day: its
 /// review still says CI is proving.
-pub(crate) fn stuck_on_ci(number: u64, branch: &str, runner: &str) -> String {
+fn stuck_on_ci(number: u64, branch: &str, runner: &str) -> String {
     review_proven();
     let head = commit(&format!("a{number}"));
     webhook(
@@ -375,6 +375,31 @@ fn settings_of(cookie: &str) -> Value {
     let answer = get("/api/v2/settings", &[("Cookie", cookie)]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     answer.json()
+}
+
+/// A session from before the host kept user ids learns its person's id from GitHub once.
+pub(crate) fn a_sign_in_from_before_user_ids_learns_its_id_once() {
+    let cookie = sign_in("elder-code", "/");
+    let id = cookie
+        .strip_prefix("session=")
+        .expect("signing in sets the session cookie");
+    world().worker.sql(&format!(
+        "UPDATE sessions SET user_id = NULL WHERE id = '{id}'"
+    ));
+    let github = &world().github;
+    let before = github.asked_as("elder", "/user");
+    for how in ["the id GitHub gave", "the id kept"] {
+        assert_eq!(
+            settings_of(&cookie)["login"],
+            "elder",
+            "the settings are found with {how}"
+        );
+    }
+    assert_eq!(
+        github.asked_as("elder", "/user") - before,
+        1,
+        "GitHub is asked once, and the id kept"
+    );
 }
 
 /// The share `id` in `settings`, if listed.

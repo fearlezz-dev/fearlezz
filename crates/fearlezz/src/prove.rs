@@ -330,6 +330,7 @@ pub(crate) fn run(
     fresh: bool,
     out: Option<CiOut>,
 ) -> Result<bool> {
+    let using_results = ctx.store.using_results()?;
     let mut wt = ctx.worktree()?;
     let before = ctx.view_in(&journal, Some(&mut wt))?;
     let stages = &ctx.config.stages;
@@ -411,6 +412,7 @@ pub(crate) fn run(
     let floor_holds = report.close(&floor)?;
     // Only now: the commit report reads this run's results, which no journal names in CI, so
     // a check sharing its inputs with another could lose its output to the prune.
+    drop(using_results);
     crate::prune_store(ctx);
     let after = ctx.view_in(&journal, Some(&mut wt))?;
     if mode.last
@@ -599,6 +601,11 @@ impl Run<'_> {
         if self.mode.last {
             let before = (self.mode.whole, self.shown_before);
             red_before_green(ctx, &self.wt, &green, &self.stage, proof, before)?;
+            if proof.leg.is_none() {
+                for (check, _) in &green {
+                    crate::gone::here(ctx, &self.wt, check, proof)?;
+                }
+            }
         }
         let not_run = if skipped > 0 {
             format!(", {skipped} not run")
@@ -888,8 +895,8 @@ fn look_at(
         Ok(b) => b.plain(&ctx.config).map(|site| (b, site)),
         Err(e) => Err(anyhow::anyhow!("{e:#}")),
     };
-    let outcome = match site {
-        Ok((base, mut site)) => look::look(
+    let before = match site {
+        Ok((base, mut site)) => look::before(
             &ctx.store,
             check,
             result,
@@ -899,35 +906,23 @@ fn look_at(
         ),
         Err(e) => Err(anyhow::anyhow!("the base checkout failed: {e:#}")),
     };
-    // Without a before every picture is new; a failed look never ends the run. A run
-    // without pictures whose base cannot be compared has nothing to show.
-    let outcome = outcome.or_else(|e| {
-        if !has_media {
-            return Ok(look::LookOutcome::NoMedia);
-        }
-        look::without_before(check, result, &ctx.git.common, &format!("{e:#}"))
-            .map(look::LookOutcome::Done)
-    });
+    let outcome = look::look(check, result, before, &ctx.git.common, &wt.base, ctx.now)
+        .map_err(|e| e.context(format!("look {} failed", check.id)))?;
     let looked = match &outcome {
-        Ok(look::LookOutcome::NoMedia | look::LookOutcome::SameInputs) => {
-            Some(store::Looked::Nothing)
-        }
-        Ok(look::LookOutcome::Done(l)) => Some(store::Looked::At(l.dir.clone())),
-        Err(_) => None,
+        look::LookOutcome::NoMedia | look::LookOutcome::SameInputs => store::Looked::Nothing,
+        look::LookOutcome::Done(l) => store::Looked::At(l.dir.clone()),
     };
-    if let Some(looked) = looked {
-        store::AgainstBase::update(result, &wt.base, |a| a.look = Some(looked))?;
-    }
+    store::AgainstBase::update(result, &wt.base, |a| a.look = Some(looked))?;
     match outcome {
-        Ok(look::LookOutcome::NoMedia) => Ok(None),
-        Ok(look::LookOutcome::SameInputs) => {
+        look::LookOutcome::NoMedia => Ok(None),
+        look::LookOutcome::SameInputs => {
             println!(
                 "look {}: inputs are the same as on the base, so is what it shows",
                 check.id
             );
             Ok(None)
         }
-        Ok(look::LookOutcome::Done(l)) => {
+        look::LookOutcome::Done(l) => {
             match &l.no_before {
                 Some(why) => println!("look {}: no before ({why}); {}", check.id, l.counts()),
                 None => println!("look {}: {}", check.id, l.counts()),
@@ -939,10 +934,6 @@ fn look_at(
                 println!("{line}");
             }
             Ok(Some(l))
-        }
-        Err(e) => {
-            println!("look {} failed: {e:#}", check.id);
-            Ok(None)
         }
     }
 }

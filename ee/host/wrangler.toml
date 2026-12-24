@@ -7,10 +7,9 @@ compatibility_date = "2026-10-01"
 
 # The Worker runs beside its D1 database (in Western Europe), not beside the person: one write
 # makes some twenty queries one after another, and from the far side of the world each would
-# cross it. The rooms get the same region (`room::REGION`).
+# cross it. The rooms are made in the same part of the world (`room::REGION`).
 [placement]
-mode = "smart"
-hint = "weur"
+region = "aws:eu-west-1"
 
 # Both origins are custom domains of this Worker: the app, and the proof files on another site.
 routes = [
@@ -38,18 +37,9 @@ not_found_handling = "none"
 name = "WORK"
 class_name = "WorkRoom"
 
-# One space per person, named by their GitHub user id: their agent sessions, in its own SQLite.
-[[durable_objects.bindings]]
-name = "SPACE"
-class_name = "SpaceRoom"
-
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["WorkRoom"]
-
-[[migrations]]
-tag = "v2"
-new_sqlite_classes = ["SpaceRoom"]
 
 [vars]
 # Where people sign in and CI streams its runs.

@@ -21,6 +21,7 @@ import {
   type Checked,
   agoShort,
   allClear,
+  bare,
   cannot,
   checkedLine,
   label,
@@ -361,8 +362,8 @@ function Clear(props: {
     const { at, open } = props.admin.swept;
     const works = `${open} open ${open === 1 ? "work" : "works"}`;
     return at == null
-      ? `the sweep looks at ${works} every 10 minutes at most`
-      : `the sweep last looked ${agoShort(props.now - at)} at ${works}`;
+      ? "Fearlezz has not looked yet."
+      : `Last looked ${agoShort(props.now - at)}, at ${works}.`;
   };
   return (
     <section class="ad-clear" data-all-clear>
@@ -469,17 +470,8 @@ function Stuck(props: {
             )}
           </For>
         </ol>
-        <Show when={why()}>
-          {(w) => (
-            <p class="ad-note">
-              {w()} {SWEEP_SENTENCE}
-            </p>
-          )}
-        </Show>
         <p class="ad-note">
-          Check again reads the pull request, its runs and its proof from GitHub
-          right now, instead of waiting for the sweep every 10 minutes, and
-          settles the review from what it finds.
+          {why() ?? "Check again asks GitHub right now."} {SWEEP_SENTENCE}
         </p>
         <Show when={props.checked}>
           {(c) => <CheckedLine said={c().said} />}
@@ -575,14 +567,14 @@ function Weaker(props: {
                         <code class="ad-part-name">
                           {"check" in part ? part.check : part.setting}
                         </code>
-                        <span class="ad-soft">{part.hows.join(", ")}</span>
+                        <span class="ad-soft">{part.hows.map(bare).join(", ")}</span>
                         <DiffLines was={part.was} now={part.now} />
                       </div>
                     )}
                   </For>
                   <p class="ad-means">
-                    Fearlezz can't tell whether this proves as much as before.
-                    Accept only if it does: accepting runs its proof job again.
+                    Fearlezz can't tell if it still proves as much. Accept only if
+                    it does.
                   </p>
                 </div>
                 <Show
@@ -595,7 +587,7 @@ function Weaker(props: {
                       aria-label="Accept the weaker proof"
                     >
                       <span class="ad-confirm-ask">
-                        Accept: Enter, Esc to cancel
+                        Sure? Its proof job runs again.
                       </span>
                       <Button
                         kind="filled"
@@ -627,7 +619,7 @@ function Weaker(props: {
                       Accept
                     </Button>
                     <LinkButton kind="text" href={w.path}>
-                      Ask for a reason
+                      Open the work
                     </LinkButton>
                   </span>
                 </Show>
@@ -683,6 +675,12 @@ function Owed(props: {
           <Show when={nextTry(owed(), props.now)}>
             {(next) => <Measure>{next()}</Measure>}
           </Show>
+          {/* Not of a refused one: it is not tried again by itself. */}
+          <Show when={owedCount(owed())}>
+            <p class="ad-note">
+              Nothing is lost. Fearlezz tries until GitHub confirms it.
+            </p>
+          </Show>
           <For each={owed().blocked}>
             {(b) => (
               <p class="ad-blocked">
@@ -696,10 +694,6 @@ function Owed(props: {
               </p>
             )}
           </For>
-          <p class="ad-note">
-            Nothing is lost: each stays owed until GitHub confirms it. Send now
-            tries at once.
-          </p>
           <span class="ad-act">
             <Button
               kind="outline"

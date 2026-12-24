@@ -88,6 +88,8 @@ pub(crate) struct Journal {
     /// Where events are appended; `None` keeps them in memory only.
     file: Option<PathBuf>,
     pub entries: Vec<Entry>,
+    /// Partial histories are useful for display but cannot justify deletion.
+    pub incomplete: bool,
 }
 
 fn journals_dir(common: &Path) -> PathBuf {
@@ -133,6 +135,7 @@ impl Journal {
             name: name.to_string(),
             file: Some(file),
             entries,
+            incomplete: skipped > 0,
         })
     }
 
@@ -143,18 +146,21 @@ impl Journal {
             name: name.to_string(),
             file: None,
             entries: Vec::new(),
+            incomplete: false,
         }
     }
 
     pub(crate) fn all(common: &Path) -> Result<Vec<Journal>> {
-        let Ok(dirs) = fs::read_dir(journals_dir(common)) else {
-            return Ok(Vec::new());
+        let dirs = match fs::read_dir(journals_dir(common)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            other => other?,
         };
         let mut journals = Vec::new();
-        for dir in dirs.filter_map(std::result::Result::ok) {
+        for dir in dirs {
+            let dir = dir?;
             let name = unfolder(&dir.file_name().to_string_lossy());
             let journal = Journal::open(common, &name)?;
-            if !journal.entries.is_empty() {
+            if journal.incomplete || !journal.entries.is_empty() {
                 journals.push(journal);
             }
         }

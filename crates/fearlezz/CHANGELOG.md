@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.12.0...v0.12.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* reclaim stale comparisons without losing saved proof ([#230](https://github.com/fearlezz-dev/fearlezz/issues/230)) ([99ecde9](https://github.com/fearlezz-dev/fearlezz/commit/99ecde9112585441ffc94f17851506aea1814ba0))
+
 ## [0.12.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.11.0...v0.12.0) (2026-12-23)
 
 

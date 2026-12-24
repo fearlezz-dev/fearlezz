@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 
 use crate::base::{Base, Checkout};
 use crate::config::Check;
@@ -20,8 +20,36 @@ use crate::findings::Finding;
 /// The look saved in the folder `dir`, if any. Its pictures are relative to that folder,
 /// wherever it was when the look was written.
 pub(crate) fn saved(dir: &Path) -> Option<Look> {
+    if !dir.symlink_metadata().ok()?.is_dir()
+        || !dir.join("look.json").symlink_metadata().ok()?.is_file()
+        || !dir.join("media").symlink_metadata().ok()?.is_dir()
+    {
+        return None;
+    }
     let text = fs::read_to_string(dir.join("look.json")).ok()?;
     let look: Look = serde_json::from_str(&text).ok()?;
+    if look.items.is_empty() {
+        return None;
+    }
+    // A manifest alone is no comparison. Status must ask for another run when a link
+    // it would print has gone away, even if the missing side was marked the same.
+    for item in &look.items {
+        if (item.change != Change::New && item.before.is_none())
+            || (item.change != Change::Gone && item.after.is_none())
+        {
+            return None;
+        }
+        for file in [&item.before, &item.after, &item.webp]
+            .into_iter()
+            .flatten()
+        {
+            if Path::new(file).parent()? != Path::new("media")
+                || !dir.join(file).symlink_metadata().ok()?.is_file()
+            {
+                return None;
+            }
+        }
+    }
     Some(Look {
         dir: dir.to_path_buf(),
         ..look
@@ -391,7 +419,23 @@ impl Names {
 pub(crate) struct MediaProof {
     pub name: String,
     pub kind: String,
-    file: String,
+    pub file: String,
+}
+
+impl MediaProof {
+    /// The path hash keeps `a/b.png` and `a_b.png` apart. The proof host serves texts
+    /// as plain .txt whatever the check called them.
+    pub(crate) fn filename(&self) -> String {
+        let mut tag = crate::files::sha256_hex(&self.file);
+        tag.truncate(8);
+        let name = self.file.rsplit('/').next().unwrap_or(&self.file);
+        let txt = if self.kind == TEXT && !crate::files::has_extension(name, &["txt"]) {
+            ".txt"
+        } else {
+            ""
+        };
+        format!("{tag}-{name}{txt}")
+    }
 }
 
 /// The stills, films and texts `result` lists, in its order.
@@ -491,39 +535,53 @@ pub(crate) fn has_media(result: &RunResult) -> bool {
     !media_proofs(result).is_empty()
 }
 
-/// Compares the stills and films of `result`, a run of a check that takes pictures, with the
-/// same check run on the base commit. A run without any is compared too, so pictures the
-/// change removed all show as gone. Runs the check on the base only when no result that got
-/// going exists for its inputs there.
-pub(crate) fn look(
+/// The run on the base, or None when its inputs are the same. Only failure to
+/// obtain a before can justify showing everything as new.
+pub(crate) fn before(
     store: &Store,
     check: &Check,
     result: &RunResult,
     (base, site): (&Base, &mut Checkout),
     stage: &str,
     env: &EnvCtx<'_>,
-) -> Result<LookOutcome> {
+) -> Result<Option<RunResult>> {
     let inputs = site.wt.inputs(check)?;
     if inputs.key == result.key {
-        return Ok(if has_media(result) {
-            LookOutcome::SameInputs
-        } else {
-            LookOutcome::NoMedia
-        });
+        return Ok(None);
     }
-    let on_base = Site::base(base, &mut *site, stage);
-    let (before, _) = prove(store, env, check, &inputs, on_base, &Reuse::Ran)?;
-    if !has_media(result) && (before.outcome == Outcome::Failed || !has_media(&before)) {
+    let on_base = Site::base(base, site, stage);
+    let (run, _) = prove(store, env, check, &inputs, on_base, &Reuse::Ran)?;
+    if run.outcome == Outcome::Failed {
+        bail!(
+            "the check fails on the base commit (log: {})",
+            run.log.display()
+        );
+    }
+    Ok(Some(run))
+}
+
+/// A run without pictures is compared too, so pictures it removed all show as gone.
+/// Once we know what to show, failing to save it must not omit it from a passing proof.
+pub(crate) fn look(
+    check: &Check,
+    result: &RunResult,
+    before: Result<Option<RunResult>>,
+    common: &Path,
+    base: &str,
+    now: jiff::Timestamp,
+) -> Result<LookOutcome> {
+    let before = match before {
+        Ok(Some(run)) => run,
+        Ok(None) if has_media(result) => return Ok(LookOutcome::SameInputs),
+        Err(e) if has_media(result) => {
+            return without_before(check, result, common, &format!("{e:#}")).map(LookOutcome::Done);
+        }
+        Ok(None) | Err(_) => return Ok(LookOutcome::NoMedia),
+    };
+    if !has_media(result) && !has_media(&before) {
         return Ok(LookOutcome::NoMedia);
     }
-    if before.outcome == Outcome::Failed {
-        let reason = format!(
-            "the check fails on the base commit (log: {})",
-            before.log.display()
-        );
-        return without_before(check, result, &site.wt.git.common, &reason).map(LookOutcome::Done);
-    }
-    let dir = look_dir(&site.wt.git.common, check, &before.id, &result.id);
+    let dir = look_dir(common, check, &before.id, &result.id);
     let saved = saved(&dir);
     // A base run that passes without any picture usually means it could not reach what it
     // records, or the recording is new in this change.
@@ -535,9 +593,16 @@ pub(crate) fn look(
         )
     });
     let look = if let Some(look) = saved {
+        // Reusing an old look gives out its links again. Its base result can expire
+        // today, in which case the next run will point at a different comparison.
+        if let Err(e) =
+            fs::File::open(dir.join("look.json")).and_then(|f| f.set_modified(now.into()))
+        {
+            eprintln!("could not refresh comparison {}: {e}", dir.display());
+        }
         look
     } else {
-        build(check, Some(&before), result, &base.commit, None, note, &dir)?
+        build(check, Some(&before), result, base, None, note, &dir)?
     };
     Ok(LookOutcome::Done(look))
 }
@@ -583,29 +648,24 @@ fn build(
     note: Option<String>,
     dir: &Path,
 ) -> Result<Look> {
-    let media_dir = dir.join("media");
-    fs::create_dir_all(&media_dir)?;
+    let parent = dir.parent().context("missing comparison folder")?;
+    fs::create_dir_all(parent)?;
+    let staging = tempfile::tempdir_in(parent)?;
+    let stage = staging.path();
+    fs::create_dir(stage.join("media"))?;
     let befores = before.map(media_proofs).unwrap_or_default();
     let afters = media_proofs(after);
-    // A short hash keeps `a/b.png` and `a_b.png` apart.
-    let copy = |side: &str, run: &RunResult, p: &MediaProof| -> Result<String, String> {
-        let mut tag = crate::files::sha256_hex(&p.file);
-        tag.truncate(8);
-        let name = p.file.rsplit('/').next().unwrap_or(&p.file);
-        // A text is kept as `.txt` whatever its own extension, the one type of text the proof
-        // host serves, as plain text a browser never runs.
-        let is_txt = Path::new(name)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
-        let txt = if p.kind == TEXT && !is_txt {
-            ".txt"
+    let mut copied = std::collections::BTreeMap::new();
+    let mut copy = |side: &str, run: &RunResult, p: &MediaProof| -> Result<String> {
+        let rel = format!("media/{side}-{}", p.filename());
+        let source = run.dir.join(&p.file);
+        if let Some(previous) = copied.insert(rel.clone(), source.clone()) {
+            ensure!(source == previous, "two proof files map to {rel}");
         } else {
-            ""
-        };
-        let rel = format!("media/{side}-{tag}-{name}{txt}");
-        fs::copy(run.dir.join(&p.file), dir.join(&rel))
-            .map(|_| rel)
-            .map_err(|e| format!("{} is missing from the proof folder ({e})", p.file))
+            crate::files::snapshot(&source, &stage.join(&rel))
+                .with_context(|| format!("saving {}", source.display()))?;
+        }
+        Ok(rel)
     };
 
     let mut pending: Vec<(Item, Option<(PathBuf, PathBuf)>)> = Vec::new();
@@ -626,39 +686,27 @@ fn build(
             before_marks: b.and_then(|(run, b)| marks_of(&run.proofs, &b.file)),
             parts: check.pictures.parts(a),
         };
-        let copies = (
-            b.map(|(run, b)| copy("before", run, b)).transpose(),
-            copy("after", after, a),
-        );
-        match copies {
-            (Ok(bc), Ok(ac)) => {
-                item.before = bc;
-                item.after = Some(ac);
-                let pair = b.map(|(run, b)| (run.dir.join(&b.file), after.dir.join(&a.file)));
-                pending.push((item, pair));
-            }
-            (Err(e), _) | (_, Err(e)) => {
-                item.change = Change::Unreadable;
-                item.summary = e;
-                pending.push((item, None));
-            }
-        }
+        item.before = b.map(|(run, b)| copy("before", run, b)).transpose()?;
+        let ac = copy("after", after, a)?;
+        let pair = item
+            .before
+            .as_ref()
+            .map(|bc| (stage.join(bc), stage.join(&ac)));
+        item.after = Some(ac);
+        pending.push((item, pair));
     }
     for b in befores
         .iter()
         .filter(|b| !afters.iter().any(|a| a.name == b.name))
     {
-        let copied = before.map(|run| copy("before", run, b));
+        let copied = before.map(|run| copy("before", run, b)).transpose()?;
         pending.push((
             Item {
                 name: b.name.clone(),
                 kind: b.kind.clone(),
                 change: Change::Gone,
-                summary: match &copied {
-                    Some(Err(e)) => format!("gone; {e}"),
-                    _ => "gone".into(),
-                },
-                before: copied.and_then(Result::ok),
+                summary: "gone".into(),
+                before: copied,
                 after: None,
                 comparison: None,
                 flaky: check.pictures.is_flaky(&b.name),
@@ -684,10 +732,24 @@ fn build(
         items,
         dir: dir.to_path_buf(),
     };
-    // Whole or not at all: a reader never sees a look written in part.
-    let part = dir.join("look.json.part");
-    fs::write(&part, serde_json::to_string_pretty(&look)?)?;
-    fs::rename(&part, dir.join("look.json"))?;
+    fs::write(stage.join("look.json"), serde_json::to_vec_pretty(&look)?)?;
+    // Publish a new comparison in one rename. A repair keeps the old paths, replacing
+    // whole files only, with the manifest last. Never truncate an existing inode.
+    if let Err(error) = fs::rename(stage, dir) {
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(error.into());
+        }
+        let media = dir.join("media");
+        fs::create_dir_all(&media)?;
+        ensure!(
+            media.symlink_metadata()?.is_dir(),
+            "expected a media folder"
+        );
+        for rel in copied.keys() {
+            fs::rename(stage.join(rel), dir.join(rel))?;
+        }
+        fs::rename(stage.join("look.json"), dir.join("look.json"))?;
+    }
     Ok(look)
 }
 
