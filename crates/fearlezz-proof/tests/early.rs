@@ -42,6 +42,7 @@ fn comparison(boxes: &[[u32; 4]]) -> Comparison {
         max_shift: 0.0,
         max_shift_at: None,
         tail: None,
+        longer: None,
         marks_changed: false,
         timeline: Vec::new(),
         tint: None,

@@ -103,6 +103,7 @@ where
         max_shift: 0.0,
         max_shift_at: None,
         tail: None,
+        longer: None,
         states_before: before.states.len(),
         states_after: after.states.len(),
         moments: Vec::new(),
@@ -119,6 +120,7 @@ where
     if !still {
         out.timeline = timeline(&clock.anchors, before.total, after.total);
         out.tail = Some(round3(clock.tail(before.total, after.total)));
+        out.longer = Some(round3(timed(after) - timed(before)));
     }
     if before.w != after.w || before.h != after.h {
         out.verdict = Verdict::Changed;
@@ -390,6 +392,11 @@ impl Clock {
         let (fb, fa) = self.from(before, after);
         (after - fa) - (before - fb)
     }
+}
+
+/// How long a film runs outside its free spans, in seconds.
+fn timed(f: &Film) -> f64 {
+    f.total - f.marks.free_time(f.total)
 }
 
 /// Timing: how much later each held state of the before film shows in the after film, from
