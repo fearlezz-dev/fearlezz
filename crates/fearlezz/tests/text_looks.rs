@@ -194,3 +194,146 @@ fn a_long_changed_line_is_cut_where_it_is_shown() {
     assert!(line.len() < 400, "{line}");
     assert!(line.ends_with("more characters)"), "{line}");
 }
+
+/// Only the branch renders a text. Fresh runs make different looks of the same bytes.
+fn storage_repo() -> Repo {
+    let repo = Repo::new(
+        &config("texts = \"*.yaml\""),
+        &[(
+            "render.sh",
+            "if test -f src/app; then cp src/app \"$FEARLEZZ_OUT/app.yaml\"; fi\n",
+        )],
+    );
+    repo.branch("feat/text");
+    repo.write("src/app", "blue");
+    repo.fz(&["run", "--stage", "look", "--no-run"]);
+    repo
+}
+
+fn rendered(repo: &Repo, days: i64, fresh: bool) -> std::path::PathBuf {
+    let now = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(days * 24);
+    let mut args = vec!["run", "render"];
+    if fresh {
+        args.push("--fresh");
+    }
+    let out = repo.fz_env(&args, &[("FEARLEZZ_NOW", &now.to_string())]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    out.lines()
+        .into_iter()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("after: ")
+                .map(std::path::PathBuf::from)
+        })
+        .unwrap_or_else(|| panic!("{}", out.stdout))
+}
+
+fn original(repo: &Repo) -> std::path::PathBuf {
+    std::fs::read_dir(repo.path(".git/fearlezz/results"))
+        .unwrap()
+        .flatten()
+        .filter(|key| key.path().is_dir())
+        .flat_map(|key| std::fs::read_dir(key.path()).unwrap().flatten())
+        .map(|run| run.path().join("app.yaml"))
+        .find(|path| path.is_file())
+        .unwrap()
+}
+
+#[test]
+fn saved_texts_are_independent_and_a_missing_copy_is_rebuilt_at_the_same_path() {
+    use std::fs;
+    let repo = storage_repo();
+    let copy = rendered(&repo, 0, false);
+    let source = original(&repo);
+    fs::write(&copy, "pink").unwrap();
+    assert_eq!(fs::read(&source).unwrap(), b"blue");
+    fs::remove_file(&copy).unwrap();
+    let status = repo.fz(&[]);
+    assert!(
+        status
+            .stdout
+            .contains("not compared with this base commit yet"),
+        "{}",
+        status.stdout
+    );
+    assert_eq!(rendered(&repo, 0, false), copy);
+    fs::write(&source, "gold").unwrap();
+    fs::remove_file(&source).unwrap();
+    assert_eq!(fs::read(copy).unwrap(), b"blue");
+}
+
+#[test]
+fn daily_cleanup_only_reclaims_old_complete_unreferenced_duplicate_looks() {
+    use std::fs;
+    let repo = storage_repo();
+    let orphan = rendered(&repo, 0, true);
+    let unique = rendered(&repo, 0, true);
+    fs::write(&unique, "pink").unwrap(); // same length
+    let partial = rendered(&repo, 0, true);
+    fs::write(
+        partial.ancestors().nth(2).unwrap().join("look.json.part"),
+        "writing",
+    )
+    .unwrap();
+    let elsewhere = rendered(&repo, 0, true);
+    let unfinished = rendered(&repo, 0, true);
+    let live = rendered(&repo, 0, true);
+    assert_eq!(rendered(&repo, 2, false), live);
+    assert!(orphan.exists(), "too young");
+
+    // Another base of the retained run still points at an older comparison.
+    let against = original(&repo).parent().unwrap().join("against");
+    let other = against.join("older.json");
+    fs::write(
+        &other,
+        serde_json::json!({"look":{"at":elsewhere.ancestors().nth(2).unwrap()}}).to_string(),
+    )
+    .unwrap();
+    // No result JSON yet. Even that run's reference must survive.
+    repo.write(
+        ".git/fearlezz/results/in-progress/run/against/base.json",
+        &serde_json::json!({"look":{"at":unfinished.ancestors().nth(2).unwrap()}}).to_string(),
+    );
+
+    // Another worktree is still publishing. It might name the orphan next.
+    let lease = fs::File::open(repo.path(".git/fearlezz/results/.lock")).unwrap();
+    lease.lock_shared().unwrap();
+    rendered(&repo, 38, false);
+    assert!(orphan.exists(), "a run still holds the store");
+    drop(lease);
+
+    let broken = against.join("broken.json");
+    fs::write(&broken, "{").unwrap();
+    rendered(&repo, 40, false);
+    assert!(orphan.exists(), "could not read all references");
+    fs::remove_file(broken).unwrap();
+    rendered(&repo, 42, false);
+    assert!(
+        !orphan.ancestors().nth(2).unwrap().exists(),
+        "old duplicate"
+    );
+    assert_eq!(fs::read(unique).unwrap(), b"pink");
+    for kept in [partial, elsewhere, unfinished, live] {
+        assert_eq!(
+            fs::read(&kept).unwrap_or_else(|e| panic!("{}: {e}", kept.display())),
+            b"blue"
+        );
+    }
+}
+
+#[test]
+fn a_failed_rebuild_does_not_replace_an_existing_snapshot_or_publish_a_partial_look() {
+    use std::fs;
+    let repo = storage_repo();
+    let copy = rendered(&repo, 0, false);
+    let dir = copy.ancestors().nth(2).unwrap();
+    let manifest = dir.join("look.json");
+    fs::remove_file(&manifest).unwrap();
+    fs::remove_file(original(&repo)).unwrap();
+    let out = repo.fz(&["run", "render"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stderr.contains("look render failed"), "{}", out.stderr);
+    assert!(!manifest.exists());
+    assert_eq!(fs::read(&copy).unwrap(), b"blue");
+    assert_eq!(fs::read_dir(dir.parent().unwrap()).unwrap().count(), 1);
+}

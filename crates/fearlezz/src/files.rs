@@ -122,6 +122,36 @@ pub(crate) fn remove_if_exists(path: &Path) -> Result<()> {
     }
 }
 
+/// An independent file at a fresh path. Share blocks when both filesystems support it.
+/// A hard link would let a later write through either name change the other proof.
+pub(crate) fn snapshot(from: &Path, to: &Path) -> std::io::Result<()> {
+    let source = std::fs::File::open(from)?;
+    if !source.metadata()?.is_file() {
+        return Err(std::io::Error::other("expected a regular proof file"));
+    }
+    #[cfg(target_os = "macos")]
+    if rustix::fs::fclonefileat(
+        &source,
+        rustix::fs::CWD,
+        to,
+        rustix::fs::CloneFlags::empty(),
+    )
+    .is_ok()
+    {
+        return Ok(());
+    }
+    let mut dest = std::fs::File::create_new(to)?;
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "sparc", target_arch = "sparc64"))
+    ))]
+    if rustix::fs::ioctl_ficlone(&dest, &source).is_ok() {
+        return Ok(());
+    }
+    std::io::copy(&mut &source, &mut dest)?;
+    Ok(())
+}
+
 /// Writes `content` to `path` whole: to a temporary file beside it first, then renamed over
 /// it, so a reader or a failed write never sees half of it. Its folder is made when missing.
 pub(crate) fn write_atomic(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {

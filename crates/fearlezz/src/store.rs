@@ -1,11 +1,13 @@
 //! The result store: every check run, kept by the hash of what went into it, shared by all
 //! worktrees. Journals point at results here; nothing about a result is stored twice.
 
+mod looks;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -13,7 +15,8 @@ use sha2::{Digest as _, Sha256};
 use fearlezz_proof::why::{Generated, NoPreview, Why};
 
 use crate::config::Check;
-use crate::files::sha256_hex;
+use crate::files::{sha256_hex, write_atomic};
+use crate::lease::{Lease, Mode};
 use crate::title::Whose;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,14 +220,12 @@ impl AgainstBase {
         base: &str,
         change: impl FnOnce(&mut AgainstBase),
     ) -> Result<()> {
+        // A red verdict and a look may arrive from different worktrees.
+        let _hold = Lease::take(&run.dir.join("against.lock"), Mode::Only)?;
         let mut record = Self::of(run, base).unwrap_or_default();
         change(&mut record);
         let path = Self::path(run, base);
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(path, serde_json::to_vec_pretty(&record)?)?;
-        Ok(())
+        write_atomic(&path, serde_json::to_vec_pretty(&record)?)
     }
 }
 
@@ -380,6 +381,11 @@ impl Store {
         }
     }
 
+    /// Every worktree holds this from selecting results through publishing their proof.
+    pub(crate) fn using_results(&self) -> Result<Lease> {
+        Lease::take(&self.root.join(".lock"), Mode::Shared)
+    }
+
     /// A fresh folder for a run's proof files.
     pub(crate) fn new_run_dir(&self, key: &str, id: &str) -> Result<PathBuf> {
         let dir = self.root.join(key).join(id);
@@ -425,9 +431,13 @@ impl Store {
     /// day; returns how many results it deleted.
     pub(crate) fn prune(
         &self,
-        named: &BTreeSet<(String, String)>,
+        named: impl FnOnce() -> Result<BTreeSet<(String, String)>>,
         now: Timestamp,
     ) -> Result<usize> {
+        // Never wait behind a running check. The last run out can do the cleanup.
+        let Some(_hold) = Lease::try_take(&self.root.join(".lock"), Mode::Only)? else {
+            return Ok(0);
+        };
         let marker = self.root.join(".pruned");
         let day = 24 * 3600;
         if let Ok(text) = fs::read_to_string(&marker)
@@ -436,16 +446,31 @@ impl Store {
         {
             return Ok(0);
         }
-        let Ok(keys) = fs::read_dir(&self.root) else {
-            return Ok(0);
-        };
+        let named = named()?;
         let mut deleted = 0;
-        for entry in keys.filter_map(std::result::Result::ok) {
-            if !entry.path().is_dir() {
+        let mut retained = looks::Retained::default();
+        let mut incomplete = None;
+        ensure!(
+            self.root.symlink_metadata()?.is_dir(),
+            "expected a results folder"
+        );
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            ensure!(!entry.file_type()?.is_symlink(), "linked result key");
+            if !entry.file_type()?.is_dir() {
                 continue;
             }
-            let key = entry.file_name().to_string_lossy().to_string();
-            let results = self.for_key(&key);
+            let name = entry.file_name();
+            let key = name.to_str().context("invalid result key")?.to_owned();
+            let results = match inventory(&entry.path(), &key, &mut retained) {
+                Ok(results) => results,
+                Err(error) => {
+                    // One unreadable key keeps its own results and all looks. Other
+                    // keys still get their usual daily cleanup.
+                    incomplete = Some(error);
+                    continue;
+                }
+            };
             let Some(newest) = results.last() else {
                 continue;
             };
@@ -472,7 +497,11 @@ impl Store {
                 .map(|r| r.id.as_str())
                 .collect()
             };
-            for r in results.iter().filter(|r| !keep.contains(r.id.as_str())) {
+            for r in &results {
+                if keep.contains(r.id.as_str()) {
+                    retained.media(r);
+                    continue;
+                }
                 // The record first: a folder without one is a run still going, never touched.
                 fs::remove_file(entry.path().join(format!("{}.json", r.id)))?;
                 let dir = entry.path().join(&r.id);
@@ -493,7 +522,12 @@ impl Store {
                 }
             }
         }
-        fs::write(&marker, now.to_string())?;
+        write_atomic(&marker, now.to_string())?;
+        if let Some(error) = incomplete {
+            return Err(error.context("skipping comparison cleanup"));
+        }
+        let since = now.checked_sub(jiff::SignedDuration::from_hours(KEEP_DAYS * 24))?;
+        retained.prune(&self.root.with_file_name("looks"), since.into())?;
         Ok(deleted)
     }
 
@@ -506,6 +540,35 @@ impl Store {
                 .iter()
                 .any(|r| r.outcome == Outcome::Failed && !r.proves_nothing())
     }
+}
+
+/// Unlike reuse, deletion needs a complete inventory. Never derive a path to
+/// remove from an unchecked id, or overlook an unfinished run's references.
+fn inventory(dir: &Path, key: &str, retained: &mut looks::Retained) -> Result<Vec<RunResult>> {
+    let mut results = Vec::new();
+    for file in fs::read_dir(dir)? {
+        let file = file?;
+        let path = file.path();
+        ensure!(!file.file_type()?.is_symlink(), "linked result");
+        if file.file_type()?.is_dir() {
+            retained.references(&path)?;
+        } else if path.extension().is_some_and(|ext| ext == "json") {
+            ensure!(file.metadata()?.is_file(), "expected a result file");
+            let result: RunResult = serde_json::from_slice(&fs::read(&path)?)
+                .with_context(|| format!("reading {}", path.display()))?;
+            ensure!(
+                result.key == key
+                    && path.file_stem() == Some(result.id.as_ref())
+                    && path.with_extension("").file_name() == Some(result.id.as_ref())
+                    && result.dir == path.with_extension(""),
+                "misplaced result {}",
+                path.display()
+            );
+            results.push(result);
+        }
+    }
+    results.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(results)
 }
 
 #[cfg(test)]

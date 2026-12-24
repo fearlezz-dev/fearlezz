@@ -347,6 +347,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "quick-xml",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

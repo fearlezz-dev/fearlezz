@@ -1787,6 +1787,9 @@ pub(crate) fn prune_store(ctx: &Ctx) {
         let since = ctx.now.as_second() - store::KEEP_DAYS * 24 * 3600;
         let mut named = BTreeSet::new();
         for journal in Journal::all(&ctx.git.common)? {
+            if journal.incomplete {
+                bail!("incomplete journal {}", journal.name);
+            }
             if journal
                 .entries
                 .last()
@@ -1808,7 +1811,7 @@ pub(crate) fn prune_store(ctx: &Ctx) {
         }
         Ok(named)
     };
-    if let Err(e) = named().and_then(|n| ctx.store.prune(&n, ctx.now)) {
+    if let Err(e) = ctx.store.prune(named, ctx.now) {
         eprintln!("could not clean up old results: {e:#}");
     }
     if let Err(e) = ctx.git.prune_bases(store::KEEP_DAYS) {
