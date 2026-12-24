@@ -96,6 +96,21 @@ fn local_with_still(branch: &str, before: &[u8], after: &[u8]) -> (Job, String) 
     (job, run)
 }
 
+/// The page shows its newest runs only, but always every CI run of the work's head: an agent that
+/// runs again and again never pushes the pictures that wait for a look off the page.
+pub fn many_local_runs_never_hide_the_ci_run_whose_pictures_wait() {
+    let (_, waits) = review_with_pictures(296, "local/many", &json!({}));
+    let job = Job::local("owner/review", "local/many", &cli_token("writer"));
+    for _ in 0..21 {
+        job.open(&["tests"]);
+    }
+    let page = snapshot("/owner/review/pull/296");
+    assert_eq!(page["review"]["state"], "waits", "{page:#}");
+    let shown = page["runs"].as_array().unwrap();
+    assert_eq!(shown.len(), 21, "the newest runs and the one that waits");
+    assert_eq!(shown.last().unwrap()["id"], waits.as_str(), "oldest last");
+}
+
 pub fn a_local_run_takes_notes_but_never_a_verdict_or_an_accept() {
     let (_, run) = local_with_still("local/notes", b"local notes before", b"local notes after");
     let writer = sign_in("writer-code", "/");

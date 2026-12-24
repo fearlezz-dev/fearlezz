@@ -239,6 +239,10 @@ const looked = (checks: RunCheck[]) => checks.map((c) => (c.id === "ee-page-look
 const waitingPictures = (standing: ReviewPicture["standing"] = "waits"): ReviewPicture[] =>
   LOOK.items.filter((p) => p.change !== "same").map((p) => ({ check: "ee-page-look", name: p.name, key: KEYS[p.name]!, standing }));
 
+/** A second look, of the leg `macos`: a page of the docs in two themes. */
+const DOCS_LOOK: Look = { ...LOOK, check: "docs-look", items: [changedStill("guide/desktop/light.png", "profile/light"), changedStill("guide/desktop/dark.png", "profile/dark")] };
+const DOCS_KEYS = Object.fromEntries(DOCS_LOOK.items.map((p, i) => [p.name, `docs-key-${i}`]));
+
 const verdictOn = (name: string): PictureVerdict => ({ check: "ee-page-look", picture: name, key: KEYS[name]!, by: "mara", at: NOW - 120, run: "r2", head: HEAD });
 
 const OLD_KEYS = Object.fromEntries(Object.keys(KEYS).map((name, i) => [name, `old-${i}`]));
@@ -462,6 +466,51 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       live: live(
         snapshot([earlierRun], {
           review: review("conflict", "Merge conflict with main at 8f3c2a1: rebase on main or merge it in", { conflict: "main" }),
+        }),
+      ),
+    },
+  },
+  // Proven and approved, then its base moved on into a conflict: the approval stays, and the
+  // conflict is said beside it.
+  "approved-conflict": {
+    world: {
+      viewer: WRITER,
+      live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { conflict: "main" }) })),
+    },
+  },
+  // Pictures wait in both legs of the head's proof, while the page opens on an agent's newer local
+  // run; the Linux leg ran again after it was stopped, and two runs are of the head before.
+  "looks-in-runs": {
+    world: {
+      viewer: WRITER,
+      files: FILES,
+      live: live(
+        snapshot(
+          [
+            run("l1", HEAD, "done", looked(allPassed()), { kind: "local", login: "claude" }, NOW - 60),
+            run("r5", HEAD, "done", [{ id: "docs-look", started: NOW - 200, entry: passed("docs-look"), look: DOCS_LOOK, keys: DOCS_KEYS }], ci("macos", 1201), NOW - 230),
+            run("r4", HEAD, "done", looked(allPassed()), { ...ci("linux", 1201), run_attempt: 2 } as Source),
+            run("r3", HEAD, "cancelled", IDS.map((id, i) => (i < 4 ? { id, started: NOW - 880, entry: passed(id) } : { id })), ci("linux", 1201), NOW - 900),
+            run("l0", OLD_HEAD, "done", allPassed(), { kind: "local", login: "claude" }, NOW - 5200),
+            earlierRun,
+          ],
+          {
+            review: review("waits", "9 pictures wait for your look at 8f3c2a1", {
+              pictures: [...waitingPictures(), ...DOCS_LOOK.items.map((p) => ({ check: "docs-look", name: p.name, key: DOCS_KEYS[p.name]!, standing: "waits" as const }))],
+            }),
+          },
+        ),
+      ),
+    },
+  },
+  // One leg proves while the other's pictures wait already.
+  "looks-while-proving": {
+    world: {
+      viewer: WRITER,
+      files: FILES,
+      live: live(
+        snapshot([run("r3", HEAD, "running", [{ id: "tests/macos", started: NOW - 200 }], ci("macos", 1201), NOW - 230), run("r2", HEAD, "done", looked(allPassed())), earlierRun], {
+          review: review("running", "CI is proving 8f3c2a1", { pictures: waitingPictures() }),
         }),
       ),
     },
@@ -736,8 +785,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * A listed work with its standing, word and waits as `Listed::worded`
- * (crates/fearlezz-proof/src/events.rs) derives them from its newest run, counts and conflict, so the
- * stills show only words the host sends.
+ * (crates/fearlezz-proof/src/events.rs) derives them from its newest run and counts, so the stills
+ * show only words the host sends. A conflict is its word only when no CI ran for its head (no
+ * `latest`); one that was proven says it beside its own.
  */
 function listed(n: number, branch: string, title: string | null, more: Partial<Listed> = {}): Listed {
   const work: Listed = {
@@ -760,10 +810,10 @@ function listed(n: number, branch: string, title: string | null, more: Partial<L
     ...(work.weakened ? ["a weakening to accept"] : []),
   ];
   const l = work.latest;
-  const standing: Listed["standing"] = work.conflict
-    ? "conflict"
-    : !l
-      ? "none"
+  const standing: Listed["standing"] = !l
+      ? work.conflict
+        ? "conflict"
+        : "none"
       : l.state === "running"
         ? "running"
         : l.state === "cancelled"
@@ -774,7 +824,7 @@ function listed(n: number, branch: string, title: string | null, more: Partial<L
               ? "waits"
               : "passed";
   const words = { none: "no run yet", running: "running", passed: "passed", waits: "waits for a person", failed: "failed", cancelled: "stopped", conflict: "merge conflict" };
-  const word = work.conflict ? `${words.conflict} with ${work.conflict}` : words[standing];
+  const word = standing === "conflict" ? `${words.conflict} with ${work.conflict}` : words[standing];
   return { ...work, standing, word, waits };
 }
 
@@ -1124,7 +1174,8 @@ export const REPOSITORY_STATES: Record<string, World> = {
         }),
         listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
         listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
-        listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main" }),
+        listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main", latest: null }),
+        listed(11, "feat/approved", "feat: an approval that outlives its base", { conflict: "main" }),
       ],
     },
     health: REPOSITORY_HEALTH,

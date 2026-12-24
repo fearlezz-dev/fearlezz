@@ -2,7 +2,8 @@
 //! `pull_request` workflow runs and no CI run of its head ever reaches the host. Each time the
 //! work is observed the host asks GitHub, as the app, whether its pull request merges, and while
 //! its head has no CI run and no workflow attempt the review says the conflict, until a push
-//! brings a new head. The repository page lists it as a merge conflict too.
+//! brings a new head. The repository page lists it as a merge conflict too. A head that was proven
+//! before its base moved on conflicts all the same: it stays approved, and the pages say both.
 
 use super::*;
 
@@ -120,6 +121,108 @@ pub(crate) fn a_conflicting_pull_request_says_so_once_its_ci_never_came() {
     );
     let row = listed(292);
     assert_eq!(row["standing"], "none", "{row:#}");
+    assert_eq!(row.get("conflict"), None, "{row:#}");
+}
+
+/// The `workflow_run` webhook GitHub sends when a push moved `branch`.
+fn pushed(run: u64, branch: &str) -> Value {
+    let mut payload = workflow_run("requested", run, 1, branch, &commit(&format!("p{run}")));
+    payload["workflow_run"]["event"] = json!("push");
+    payload
+}
+
+/// The page of pull request `number`, once its review says it conflicts with `base`, or with
+/// nothing.
+fn once_conflicting(number: u64, base: Option<&str>) -> Value {
+    eventually(|| {
+        let review = review_of(number);
+        match review["conflict"].as_str() == base {
+            true => Ok(review),
+            false => Err(format!("not {base:?}: {review:#}")),
+        }
+    })
+}
+
+pub(crate) fn an_approved_head_says_its_base_moved_into_a_conflict_and_stays_approved() {
+    review_proven();
+    let github = &world().github;
+    // A base of its own, so no other test's pull request is asked about.
+    let base = "conflicts/base";
+    github.into_base("owner/review", 294, base);
+    let head = merge::passed(294, "conflicts/proven");
+    let ready = eventually(|| {
+        let review = review_of(294);
+        match review["merging"]["kind"] == "ready" {
+            true => Ok(review),
+            false => Err(format!("{review:#}")),
+        }
+    });
+    assert_eq!(ready.get("conflict"), None, "{ready:#}");
+    observed_pull(294);
+
+    // Another pull request merges into the base. GitHub computes afresh whether this one still
+    // merges: what it said last stands, and it is asked again within a minute, not an hour.
+    github.mergeable("owner/review", 294, &head, None);
+    let asked = "/repos/owner/review/pulls/294";
+    let before = github.asked("GET", asked);
+    let mut merged = pull_request("closed", 295, "conflicts/other", &commit("a295"));
+    merged["pull_request"]["merged"] = json!(true);
+    merged["pull_request"]["base"]["ref"] = json!(base);
+    webhook("pull_request", &merged);
+    eventually(|| match github.asked("GET", asked) > before {
+        true => Ok(()),
+        false => Err("GitHub is not asked again".to_owned()),
+    });
+    observed_pull(294);
+    assert_eq!(review_of(294)["merging"]["kind"], "ready", "nothing new");
+    let soon = world().worker.query(
+        "SELECT due FROM works WHERE repo = 'owner/review' AND pull = 294 AND due <= unixepoch() + 60",
+    );
+    assert_eq!(soon.len(), 1, "asked again soon: {soon:?}");
+
+    // GitHub answers that it conflicts: it stays approved, says the conflict, and cannot merge.
+    github.mergeable("owner/review", 294, &head, Some(false));
+    let sweep = Sweep::hold();
+    age(&sweep, 294);
+    let review = once_conflicting(294, Some(base));
+    assert_eq!(review["state"], "approved", "{review:#}");
+    assert_eq!(title_of(&review), title_of(&ready), "{review:#}");
+    assert_eq!(review["merging"], Value::Null, "{review:#}");
+    assert_eq!(check_run(&head).state(), "success", "its proof stands");
+    let row = listed(294);
+    assert_eq!(row["standing"], "passed", "{row:#}");
+    assert_eq!(row["conflict"], base, "{row:#}");
+
+    // The base moves on again and the conflict is gone, with nothing pushed.
+    github.mergeable("owner/review", 294, &head, Some(true));
+    webhook("workflow_run", &pushed(4294, base));
+    let review = once_conflicting(294, None);
+    assert_eq!(review["merging"]["kind"], "ready", "{review:#}");
+    assert_eq!(listed(294).get("conflict"), None);
+
+    // It conflicts once more, and a push resolves it. The CI run of the new head reaches the host
+    // before GitHub says whether that one merges: what it said of the head before is not repeated.
+    github.mergeable("owner/review", 294, &head, Some(false));
+    webhook("workflow_run", &pushed(4295, base));
+    once_conflicting(294, Some(base));
+    let fixed = commit("b294");
+    github.mergeable("owner/review", 294, &fixed, None);
+    let job = Job::pull("owner/review", 294, "conflicts/proven").at(&fixed, 1294);
+    job.open(&["tests"]);
+    let review = review_of(294);
+    assert_eq!(review["head"], json!(fixed), "{review:#}");
+    assert_eq!(review.get("conflict"), None, "{review:#}");
+
+    // One that closed while it conflicted merges no more: nothing is said of it.
+    github.mergeable("owner/review", 294, &fixed, Some(false));
+    webhook("workflow_run", &pushed(4296, base));
+    once_conflicting(294, Some(base));
+    webhook(
+        "pull_request",
+        &pull_request("closed", 294, "conflicts/proven", &fixed),
+    );
+    let row = listed(294);
+    assert_eq!(row["work"]["closed"], true, "{row:#}");
     assert_eq!(row.get("conflict"), None, "{row:#}");
 }
 

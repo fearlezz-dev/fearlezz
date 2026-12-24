@@ -239,7 +239,9 @@ pub struct Review {
     /// What never reached the host, when that is why the review is cancelled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<Missing>,
-    /// The base branch the head conflicts with, when that is why no CI ran for it.
+    /// The base branch GitHub says the head conflicts with, wherever its proof stands: one that
+    /// was approved before its base moved on stays approved, and cannot merge until a push
+    /// resolves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<String>,
     /// Why it has not settled though GitHub says nothing more of its CI will come.
@@ -675,8 +677,8 @@ pub struct Actions {
     /// The head's jobs, as GitHub's `workflow_job` webhook named them, which name the job of a
     /// leg without its proof.
     pub jobs: Vec<ActionsJob>,
-    /// The base branch GitHub said the head's pull request conflicts with, so it runs no pull
-    /// request workflow for it.
+    /// The base branch GitHub said the head's pull request conflicts with, so it starts no pull
+    /// request workflow for it from then on.
     pub conflict: Option<String>,
 }
 
@@ -991,12 +993,10 @@ pub fn review(
     };
     let failed = judged().any(|p| p.is_none_or(|p| failed(p, head, accept.as_ref())));
     let broken = judged().any(|p| p.is_none_or(broken));
-    // GitHub ran nothing for the head, and says it conflicts: nothing will run until a push.
-    let conflict = actions
-        .conflict
-        .clone()
-        .filter(|_| seen.is_empty() && actions.attempts.is_empty());
-    let state = if conflict.is_some() {
+    // GitHub ran nothing for the head, and says it conflicts: nothing will run until a push. A
+    // head CI did run for stands where its proof says, with the conflict beside it.
+    let no_ci = seen.is_empty() && actions.attempts.is_empty();
+    let state = if no_ci && actions.conflict.is_some() {
         State::Conflict
     } else if seen.is_empty() && missing.is_empty() {
         State::Ci
@@ -1025,7 +1025,7 @@ pub fn review(
         stuck: stuck(state, actions, running, unopened_going),
         merging: None,
         missing,
-        conflict,
+        conflict: actions.conflict.clone(),
         title: Title::default(),
     }
     .titled()

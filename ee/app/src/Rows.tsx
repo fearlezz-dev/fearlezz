@@ -7,7 +7,7 @@ import { For, type JSX, Show, createEffect, createSignal, on, onCleanup } from "
 import { ago } from "./ago";
 import { Icon, type IconName } from "./icons";
 import type { Listed, ListedStanding } from "./proof";
-import { failedSoFar } from "./repository";
+import { conflictOf, failedSoFar } from "./repository";
 import "./groups.css";
 
 const ICONS: Record<ListedStanding, IconName> = {
@@ -172,6 +172,7 @@ export function Row(props: { listed: Listed; now: number; repository?: boolean |
                 local run by {local()}
               </span>
             </Show>
+            <Show when={conflictOf(props.listed)}>{(base) => <span class="r-tag is-bad">conflicts with {base()}</span>}</Show>
             <Show when={failed()}>
               <span class="r-tag is-bad">{failed()} failed so far</span>
             </Show>

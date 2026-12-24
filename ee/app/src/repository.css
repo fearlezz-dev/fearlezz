@@ -57,6 +57,8 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-work .rp-name b { font-size: 15px; }
 .rp-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
 .rp-end { display: flex; justify-content: flex-end; min-width: 0; }
+/* Two labels: where its proof stands, and the base it conflicts with, stacked on a phone. */
+.rp-end:has(> .rp-conflict) { flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .rp-test { font-family: var(--mono); font-size: 13px; }
 .rp-check { grid-template-columns: minmax(0, 1fr) 72px 132px 64px 96px; }
 /* No check names its CI job: the column goes. */
@@ -133,6 +135,7 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
   /* The detail goes, and its column with it, so the end label sits flush right as a check's does. */
   .rp-row { gap: 10px; grid-template-columns: minmax(0, 1fr) auto; }
   .rp-detail { display: none; }
+  .rp-end:has(> .rp-conflict) { flex-direction: column; align-items: flex-end; }
   /* A title is what a person knows a work by, so it takes a second line before it is cut. */
   .rp-work .rp-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; overflow-wrap: anywhere; }
   .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }

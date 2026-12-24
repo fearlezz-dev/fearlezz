@@ -25,7 +25,8 @@ use worker::{D1Database, D1PreparedStatement, D1Result, Env};
 use crate::room::Pages;
 use crate::{Config, jobs, repository, review as reviews};
 
-/// How many runs a page shows, newest first.
+/// How many runs a page shows, newest first, besides every CI run of the work's head: an agent's
+/// many local runs never push the runs its review is of off the page.
 const RUNS_SHOWN: f64 = 20.0;
 
 /// Where a page of a work is: a branch, or the pull request the work has.
@@ -690,7 +691,9 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
     ];
     statements.extend(run_statements(
         db,
-        "id IN (SELECT id FROM runs WHERE work = ?1 ORDER BY opened DESC, rowid DESC LIMIT ?2)",
+        "id IN (SELECT id FROM runs WHERE work = ?1 ORDER BY opened DESC, rowid DESC LIMIT ?2) \
+         OR (work = ?1 AND head = (SELECT head FROM works WHERE id = ?1) \
+         AND json_extract(source, '$.kind') = 'ci')",
         &[work.into(), RUNS_SHOWN.into()],
     )?);
     let results = db.batch(statements).await?;

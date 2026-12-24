@@ -12,8 +12,10 @@ import { Mark } from "./parts/Mark";
 import type { Merging, Review, Run, Snapshot } from "./proof";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
 import { short } from "./short";
-import { type Headline, headline } from "./standing";
+import type { Looks } from "./rounds";
+import { type Headline, conflictBeside, headline } from "./standing";
 import { StuckSheet, stuckShown } from "./StuckSheet";
+import { LookList, looksSaid } from "./WorkLooks";
 import { lastOf, webAddress } from "./work";
 
 type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "merge" | "calm";
@@ -40,6 +42,9 @@ export function Now(props: {
   shared: string | undefined;
   now: number;
   onReview: () => void;
+  /** Every picture that waits for a look, by the run that shows it. */
+  looks: Looks[];
+  onLook: (looks: Looks) => void;
   /** The first changed picture, large. */
   first: (() => JSX.Element) | undefined;
 }) {
@@ -64,6 +69,11 @@ export function Now(props: {
     return "calm";
   };
   const pictured = () => props.run.checks.some((c) => c.look);
+  // Pictures wait in a run the page does not show: each run with some is listed, so none is
+  // looked for run by run.
+  const elsewhere = () => props.looks.some((l) => l.run.id !== props.run.id);
+  const here = () => props.looks.some((l) => l.run.id === props.run.id);
+  const lookList = () => <LookList looks={props.looks} runs={props.state.runs} onLook={props.onLook} />;
   const preview = () => (props.review?.head === props.run.head ? webAddress(props.review?.preview) : undefined);
   const review = (kind: "filled" | "outline") => (
     <Show when={pictured()}>
@@ -76,6 +86,27 @@ export function Now(props: {
     <div class="wk-now" data-now={stuck() ? "stuck" : kind()}>
       <Show when={!props.shared}>
         <StuckSheet work={props.state.work} review={props.state.review} runs={props.state.runs} viewer={props.viewer} now={props.now} />
+      </Show>
+      <Show when={conflictBeside(props.state.review, props.state.work.closed)}>
+        {(base) => <Conflict base={base()} review={props.state.review!} />}
+      </Show>
+      <Show when={elsewhere() && (stuck() || kind() !== "look")}>
+        <Show
+          when={canSay(props.viewer)}
+          fallback={
+            <Sheet title="Waits for a look">
+              <p class="wk-big">{looksSaid(props.looks)}.</p>
+              {lookList()}
+            </Sheet>
+          }
+        >
+          <Card level="needs" title="Waits for you" seed="looks">
+            <div class="wk-in">
+              <p class="wk-big">{looksSaid(props.looks)}.</p>
+              {lookList()}
+            </div>
+          </Card>
+        </Show>
       </Show>
       <Show when={!stuck()}>
         <div data-standing={props.line.tone} title={props.line.title} role="status">
@@ -108,9 +139,10 @@ export function Now(props: {
                           </LinkButton>
                         )}
                       </Show>
-                      {review("filled")}
+                      <Show when={here() || !elsewhere()}>{review("filled")}</Show>
                     </div>
                   </div>
+                  <Show when={elsewhere()}>{lookList()}</Show>
                   {props.first?.()}
                 </div>
               </Card>
@@ -121,8 +153,9 @@ export function Now(props: {
                 <p class="wk-soft">
                   {props.shared ? "A person with write access looks at them on the work's own page." : maySignIn(props.viewer) ? "Sign in with write access to say how they look." : "Saying how they look needs write access on GitHub."}
                 </p>
+                <Show when={elsewhere()}>{lookList()}</Show>
                 <div class="wk-act">
-                  {review("outline")}
+                  <Show when={here() || !elsewhere()}>{review("outline")}</Show>
                   <Show when={maySignIn(props.viewer)}>
                     <LinkButton kind="text" href={signIn()} data-sign-in>
                       Sign in to review
@@ -185,6 +218,22 @@ export function Now(props: {
       <Show when={props.first && (stuck() || !(kind() === "look" && canSay(props.viewer)))}>
         <Sheet title="First picture">{props.first?.()}</Sheet>
       </Show>
+    </div>
+  );
+}
+
+/** A head CI did prove that conflicts with its base: said beside where its proof stands, which
+ * stays as it was. */
+function Conflict(props: { base: string; review: Review }) {
+  return (
+    <div data-conflict={props.base}>
+      <Sheet title="Merge conflict" end="the agent's to fix">
+        <p class="wk-big">Conflicts with {props.base}.</p>
+        <p class="wk-soft">
+          {props.review.state === "approved" ? `The proof of ${short(props.review.head)} stands, but` : "Until that is resolved"} GitHub cannot merge it. Rebase on {props.base} or merge it in; the push is
+          proven again.
+        </p>
+      </Sheet>
     </div>
   );
 }

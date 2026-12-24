@@ -122,3 +122,11 @@ export function conflictLine(review: Review | null | undefined, viewer: Looker |
   const base = review.conflict ?? "its base";
   return { tone: "bad", icon: "alert", word: "Merge conflict", detail: `Conflicts with ${base}, so no CI runs`, title: review.title[roleOf(viewer)] };
 }
+
+/** The base branch a head that CI did prove conflicts with, to say beside where its proof stands:
+ * what was approved stays so, and only a push makes it merge. Nothing where `conflictLine` says it
+ * already, nor of a work that closed. */
+export function conflictBeside(review: Review | null | undefined, closed: boolean | undefined): string | undefined {
+  if (!review || review.state === "conflict" || closed) return undefined;
+  return review.conflict ?? undefined;
+}
