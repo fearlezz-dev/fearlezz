@@ -1248,6 +1248,7 @@ test("a note refused after the review was opened again is there to write again",
   const words = page.locator("textarea[data-words]");
   await page.locator("[data-open-review]").click();
   await onScreen(page);
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
   await page.keyboard.press("n");
   await words.fill("Too tight");
   await page.keyboard.press("Control+Enter");
@@ -1255,6 +1256,8 @@ test("a note refused after the review was opened again is there to write again",
   await expect(review).toHaveCount(0);
   await page.locator("[data-open-review]").click();
   await onScreen(page);
+  // It opens on the next picture that waits, since this one has a note as far as the page knows.
+  await pick(page, first);
   await expect(words).toHaveCount(0);
   refuse();
   await expect(words).toHaveValue("Too tight");
