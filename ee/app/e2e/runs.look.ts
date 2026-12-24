@@ -54,10 +54,10 @@ test("a run another took the place of steps back, and is read and picked as any 
   await expect(page.locator("[data-earlier]")).toContainText("2 earlier runs");
   await page.locator("[data-earlier]").click();
   await expect(row(page, "r0")).toBeVisible();
-  // Its words still read well on the sheet, in both themes.
+  // Its words still read well on the sheet, in both themes, once the page took the theme.
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
-    const ratio = await row(page, "r3").locator(".wk-job b").evaluate((e) => {
+    const ratio = () => row(page, "r3").locator(".wk-job b").evaluate((e) => {
       const lum = (c: string) => {
         const [r, g, b] = (c.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => (Number(v) / 255 <= 0.03928 ? Number(v) / 255 / 12.92 : ((Number(v) / 255 + 0.055) / 1.055) ** 2.4));
         return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
@@ -69,7 +69,7 @@ test("a run another took the place of steps back, and is read and picked as any 
       probe.remove();
       return (a! + 0.05) / (b! + 0.05);
     });
-    expect(ratio, `its name on the sheet, ${colorScheme}`).toBeGreaterThanOrEqual(4.5);
+    await expect.poll(ratio, { message: `its name on the sheet, ${colorScheme}` }).toBeGreaterThanOrEqual(4.5);
   }
   await row(page, "r3").getByRole("button").focus();
   await page.keyboard.press("Enter");
