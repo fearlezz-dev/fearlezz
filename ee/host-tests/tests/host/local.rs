@@ -1,7 +1,8 @@
 //! Local runs: a developer signed in with `fearlezz setup login` streams each `fearlezz run` to
 //! the host with the CLI's token, as CI streams its runs, for repositories they may write. A
-//! local run shows unproven and is never reviewed: no verdict or accept on it, and it never
-//! moves the GitHub check run or the comment. A person may leave notes on its pictures, which
+//! local run shows unproven and is never reviewed: no accept on it, a looks right on it counts
+//! only as an early yes (`early.rs`), and it never moves the GitHub check run or the comment. A
+//! person may leave notes on its pictures, which
 //! follow the work to later runs, local and CI. One that goes silent is closed after an hour.
 //! The CLI's token is the host's own: it lives 30 days from its last use while the host renews
 //! the person's GitHub token.
@@ -111,20 +112,10 @@ pub(crate) fn many_local_runs_never_hide_the_ci_run_whose_pictures_wait() {
     assert_eq!(shown.last().unwrap()["id"], waits.as_str(), "oldest last");
 }
 
-pub fn a_local_run_takes_notes_but_never_a_verdict_or_an_accept() {
+pub(crate) fn a_local_run_takes_notes_but_never_an_accept() {
     let (_, run) = local_with_still("local/notes", b"local notes before", b"local notes after");
     let writer = sign_in("writer-code", "/");
     let admin = sign_in("admin-code", "/");
-    let answer = say(
-        &run,
-        "verdicts",
-        Some(&writer),
-        &[],
-        &looks_right("card/light.png"),
-    );
-    assert_eq!(answer.status, 409, "looks right: {}", answer.text());
-    assert!(answer.text().contains("local run"), "{}", answer.text());
-
     let body = ask("card/light.png", "after", [0.1, 0.6, 0.3, 0.2], "Too tight");
     let answer = say(&run, "notes", Some(&writer), &[], &body);
     assert_eq!(answer.status, 201, "a note: {}", answer.text());

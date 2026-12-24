@@ -14,6 +14,8 @@ mod admin;
 mod browser;
 #[path = "host/conflicts.rs"]
 mod conflicts;
+#[path = "host/early.rs"]
+mod early;
 #[path = "host/fake_push.rs"]
 mod fake_push;
 #[path = "host/github.rs"]
@@ -401,10 +403,6 @@ fn main() {
             a_bearer_token_never_gives_a_verdict_or_an_accept,
         ),
         (
-            "a_verdict_on_a_local_run_is_refused",
-            a_verdict_on_a_local_run_is_refused,
-        ),
-        (
             "a_verdict_carries_over_to_a_later_run_with_the_same_pictures",
             a_verdict_carries_over_to_a_later_run_with_the_same_pictures,
         ),
@@ -625,6 +623,58 @@ fn main() {
             notes::an_old_note_shows_dashed_with_its_run_on_a_later_run,
         ),
         (
+            "an_early_yes_counts_once_ci_takes_the_same_picture",
+            early::an_early_yes_counts_once_ci_takes_the_same_picture,
+        ),
+        (
+            "an_early_yes_never_counts_for_what_ci_shows_otherwise",
+            early::an_early_yes_never_counts_for_what_ci_shows_otherwise,
+        ),
+        (
+            "an_early_yes_needs_write_access_again_when_ci_ends",
+            early::an_early_yes_needs_write_access_again_when_ci_ends,
+        ),
+        (
+            "an_early_yes_never_counts_for_a_fork_or_another_event",
+            early::an_early_yes_never_counts_for_a_fork_or_another_event,
+        ),
+        (
+            "an_early_yes_taken_back_counts_no_more",
+            early::an_early_yes_taken_back_counts_no_more,
+        ),
+        (
+            "a_note_outweighs_an_early_yes",
+            early::a_note_outweighs_an_early_yes,
+        ),
+        (
+            "an_early_yes_is_only_a_persons_on_a_finished_still",
+            early::an_early_yes_is_only_a_persons_on_a_finished_still,
+        ),
+        (
+            "an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too",
+            early::an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too,
+        ),
+        (
+            "a_local_run_never_changes_what_it_showed_before_an_early_yes",
+            early::a_local_run_never_changes_what_it_showed_before_an_early_yes,
+        ),
+        (
+            "an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another",
+            early::an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another,
+        ),
+        (
+            "giving_an_early_yes_asks_github_and_not_the_cache",
+            early::giving_an_early_yes_asks_github_and_not_the_cache,
+        ),
+        (
+            "a_run_ends_once_so_an_early_yes_is_settled_once",
+            early::a_run_ends_once_so_an_early_yes_is_settled_once,
+        ),
+        (
+            "an_early_yes_counts_only_when_each_leg_took_the_picture_seen",
+            early::an_early_yes_counts_only_when_each_leg_took_the_picture_seen,
+        ),
+        (
             "a_cli_token_opens_a_local_run_only_with_write_access",
             local::a_cli_token_opens_a_local_run_only_with_write_access,
         ),
@@ -633,8 +683,8 @@ fn main() {
             local::many_local_runs_never_hide_the_ci_run_whose_pictures_wait,
         ),
         (
-            "a_local_run_takes_notes_but_never_a_verdict_or_an_accept",
-            local::a_local_run_takes_notes_but_never_a_verdict_or_an_accept,
+            "a_local_run_takes_notes_but_never_an_accept",
+            local::a_local_run_takes_notes_but_never_an_accept,
         ),
         (
             "a_local_run_never_touches_the_check_run_or_the_comment",
@@ -3018,26 +3068,6 @@ fn a_bearer_token_never_gives_a_verdict_or_an_accept() {
     let review = review_of(102);
     assert!(review["pictures"][0]["verdict"].is_null(), "{review:#}");
     assert!(review["accept"].is_null(), "{review:#}");
-}
-
-fn a_verdict_on_a_local_run_is_refused() {
-    let job = Job::pull("owner/review", 103, "review/local").at(&commit("a103"), 1103);
-    let (look, files) = one_still(b"local before", b"local after");
-    let run = proven(&job, &look, &files, &json!({}));
-    // No call opens a local run yet; its record is what one will look like.
-    world().worker.sql(&format!(
-        r#"UPDATE runs SET source = '{{"kind":"local"}}' WHERE id = '{run}'"#
-    ));
-    let writer = sign_in("writer-code", "/");
-    let answer = say(
-        &run,
-        "verdicts",
-        Some(&writer),
-        &[],
-        &looks_right("card/light.png"),
-    );
-    assert_eq!(answer.status, 409, "{}", answer.text());
-    assert!(answer.text().contains("local run"), "{}", answer.text());
 }
 
 fn a_verdict_carries_over_to_a_later_run_with_the_same_pictures() {

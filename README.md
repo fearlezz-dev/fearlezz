@@ -66,7 +66,7 @@ Prebuilt binaries for Linux and macOS are on the [releases](https://github.com/f
 
 To work on Fearlezz itself, enter the toolchain with `devenv shell`, then run `check`.
 
-Agents: `fearlezz setup sync` writes [the skill](skills/fearlezz/SKILL.md) into your project, matching the installed version, for Claude Code and any agent that reads `.agents/skills`.
+Agents: `fearlezz setup sync` writes [the skill](skills/fearlezz/SKILL.md) into your project, matching the installed version, for Claude Code and any agent that reads `.agents/skills`. It is about a page; `fearlezz setup guide <topic>` prints the rest one part at a time.
 
 ## CI in your project
 

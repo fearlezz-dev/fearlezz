@@ -380,20 +380,15 @@ impl Stream {
             files: manifest(&local),
         };
         let path = format!("/api/v2/runs/{}/done", self.run);
-        let (status, answer) = self.host.call("POST", &path, json(&done)?)?;
-        let status = if status == 409 {
-            // The host refuses done while it lacks a file, and names what it lacks.
+        let (mut status, mut answer) = self.host.call("POST", &path, json(&done)?)?;
+        // The host refuses done while it lacks a file, and names what it lacks. It refuses it for
+        // good with only its reason.
+        if status == 409 && answer.get("missing").is_some() {
             self.send(&missing(answer)?, &local)?;
-            let (status, answer) = self.host.call("POST", &path, json(&done)?)?;
-            if status != 200 {
-                bail!("the host did not close the run ({status}){}", said(&answer));
-            }
-            status
-        } else {
-            status
-        };
+            (status, answer) = self.host.call("POST", &path, json(&done)?)?;
+        }
         if status != 200 {
-            bail!("the host did not close the run ({status})");
+            bail!("the host did not close the run ({status}){}", said(&answer));
         }
         Ok(())
     }

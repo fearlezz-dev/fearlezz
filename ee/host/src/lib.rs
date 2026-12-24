@@ -2,7 +2,8 @@
 //! R2, records in D1) and shows each piece of work live to the people GitHub lets read its
 //! repository, who review it there: a verdict per picture with notes of what should change, an
 //! admin's accept of a weakening. The CLI reads what waits with a token of its own, and with it
-//! streams the developer's local runs, shown unproven and never reviewed.
+//! streams the developer's local runs, shown unproven and never reviewed: a looks right on one is an
+//! early yes, which CI settles (`early.rs`).
 //! The host is the authority for review and writes it to GitHub as the app. `ee/README.md` is
 //! the protocol.
 //!
@@ -20,6 +21,7 @@ mod api;
 mod cache;
 mod cli;
 mod crypto;
+mod early;
 mod files;
 mod github;
 mod health;
@@ -41,6 +43,7 @@ mod session;
 mod settings;
 mod share;
 mod showcase;
+mod shown;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod webhook;

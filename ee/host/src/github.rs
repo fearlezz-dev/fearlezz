@@ -618,6 +618,31 @@ pub(crate) struct Collaborator {
     pub(crate) role: Role,
 }
 
+/// Whether the person of GitHub user id `id`, known as `login`, may write `repo`, as GitHub says
+/// now to the app with installation token `token` (Metadata read). False when the login names
+/// someone else by now or nobody; an error when GitHub does not say.
+pub(crate) async fn writes(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    login: &str,
+    id: u64,
+) -> Result<bool> {
+    let url = format!(
+        "{}/repos/{repo}/collaborators/{login}/permission",
+        config.github_api
+    );
+    let reply = call(Method::Get, &url, Some(token), None).await?;
+    match (reply.status, reply.body["permission"].as_str()) {
+        (200, Some(permission)) => {
+            let same = reply.body.pointer("/user/id").and_then(Value::as_u64) == Some(id);
+            Ok(same && Role::of(permission) >= Role::Write)
+        }
+        (404, _) => Ok(false),
+        _ => Err(reply.unanswered(&format!("whether {login} may write {repo}"))),
+    }
+}
+
 /// Who may do what on `repo`, as GitHub lists its collaborators to the app with installation
 /// `token` (Metadata read), the first hundred.
 pub(crate) async fn collaborators(
@@ -984,6 +1009,9 @@ pub(crate) struct Pull {
     pub mergeable: Option<bool>,
     /// The base branch it merges into.
     pub base: String,
+    /// The repository its head is from: a fork's for a pull request from one, None for a fork
+    /// that is gone.
+    pub from: Option<String>,
 }
 
 /// What GitHub says of pull request `number` of `repo`, asked as the app (Pull requests read);
@@ -1008,6 +1036,7 @@ pub(crate) async fn pull(
                 author: owned("/user/login"),
                 mergeable: body.get("mergeable").and_then(Value::as_bool),
                 base: owned("/base/ref").unwrap_or_default(),
+                from: owned("/head/repo/full_name"),
             }))
         }
         404 => Ok(None),

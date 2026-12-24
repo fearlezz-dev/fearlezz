@@ -57,6 +57,7 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         &of.runs,
         &of.actions,
         &of.verdicts,
+        &of.early,
         &of.notes,
         accept.as_ref(),
     );
