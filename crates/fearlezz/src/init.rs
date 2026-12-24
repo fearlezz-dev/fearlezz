@@ -372,7 +372,7 @@ fn infra(root: &Path, files: &[String]) -> Vec<Found> {
 fn starter(found: &[Found]) -> Result<String, std::fmt::Error> {
     let mut text = String::from(
         "# The proof this project's changes need. `fearlezz --plan` shows where each check stands;\n\
-         # the agent skill (`fearlezz setup sync` writes it) explains the rest.\n\n",
+         # `fearlezz setup guide checks` explains how to write one.\n\n",
     );
     if found.iter().all(|p| p.file.is_none()) {
         text.push_str(

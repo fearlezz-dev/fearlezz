@@ -1,0 +1,7 @@
+# The machine's heavy queue
+
+On a developer's machine that sets `FEARLEZZ_QUEUE=<slots>` (the developer's choice for their machine; never set it yourself), heavy work of every worktree and repository waits for one of that many slots instead of all running at once: each check's command, a run on the base commit, picture comparisons. A waiting step prints `wait <check>: the heavy queue is full (...); behind <what> in <worktree> (pid, time)`. Let it wait: run `fearlezz run` in the background and wait for it to end. Never stop the holder. A waiting check that another worktree proves meanwhile for the same inputs reuses that result. CI never queues.
+
+- A heavy tool you run by hand for quick feedback (`cargo test`, `flutter test`, a build) goes through `fearlezz run -- <command>`: it waits its turn, then runs with the terminal and exits with the command's code. Without the queue it just runs. It proves nothing.
+- A check quick enough never to wait (a formatter's check) says `light = true`, and none of its steps waits; Fearlezz's built in checks (`settings`, `rules` and the like) never wait.
+- A check that must never run beside another run of itself on the machine (a suite with time budgets that a second copy of it would starve) says `alone = true`: a second run of it, from any worktree, waits for the first and says what it waits behind, whether the heavy queue is on or not (never on CI).

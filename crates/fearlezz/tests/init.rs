@@ -811,6 +811,60 @@ fn init_names_what_the_project_could_prove_too() {
     );
 }
 
+/// The topics the shipped skill's table names, in its order.
+fn topics_the_skill_names() -> Vec<String> {
+    let skill = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../skills/fearlezz/SKILL.md"
+    ))
+    .unwrap();
+    skill
+        .lines()
+        .filter_map(|line| Some(line.strip_prefix("| `")?.split_once("` |")?.0.to_owned()))
+        .collect()
+}
+
+#[test]
+fn setup_guide_prints_each_topic_the_skill_names() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills/fearlezz/topics");
+    // A topic needs no project: an agent may read it before there is a fearlezz.toml.
+    let repo = project(&[("README.md", "# app\n")]);
+    let mut named = topics_the_skill_names();
+    for topic in &named {
+        let out = repo.fz(&["setup", "guide", topic]);
+        assert!(out.ok, "{topic}: {}{}", out.stdout, out.stderr);
+        let text = std::fs::read_to_string(format!("{dir}/{topic}.md")).unwrap();
+        assert!(out.stdout.starts_with(&text), "{topic}: {}", out.stdout);
+        assert!(
+            out.last_line().starts_with("next: "),
+            "{topic}: {}",
+            out.stdout
+        );
+    }
+
+    // None is written that the skill leaves out, so no agent would ever find it.
+    let mut written: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .map(|name| name.trim_end_matches(".md").to_owned())
+        .collect();
+    written.sort();
+    named.sort();
+    assert_eq!(written, named);
+}
+
+#[test]
+fn a_guide_topic_there_is_not_lists_the_ones_there_are() {
+    let repo = project(&[("README.md", "# app\n")]);
+    let out = repo.fz(&["setup", "guide", "picture"]);
+    assert!(!out.ok, "{}", out.stdout);
+    let topics = topics_the_skill_names();
+    assert!(!topics.is_empty(), "the skill names no topic");
+    for topic in topics {
+        assert!(out.stderr.contains(&topic), "{topic}: {}", out.stderr);
+    }
+}
+
 #[test]
 fn setup_guide_prints_the_whole_guide_and_ends_with_next() {
     let repo = project(&[("README.md", "# app\n")]);

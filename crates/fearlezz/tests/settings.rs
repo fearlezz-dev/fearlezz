@@ -1032,6 +1032,7 @@ fn settings_results_are_keyed_on_what_the_binary_ships() {
         "crates/fearlezz/src/main.rs",
         "crates/fearlezz/presets/rust.toml",
         "skills/fearlezz/SKILL.md",
+        "skills/fearlezz/topics/checks.md",
         "Cargo.lock",
         "crates/fearlezz-proof/Cargo.toml",
         "crates/fearlezz-proof/src/lib.rs",

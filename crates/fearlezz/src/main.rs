@@ -19,6 +19,7 @@ mod generated;
 mod git;
 mod gone;
 mod grow;
+mod guide;
 mod hooks;
 mod host;
 mod init;
@@ -250,8 +251,12 @@ enum Setup {
         ci: Option<init::Ci>,
     },
     /// Print the guide an agent follows to set Fearlezz up in a repository: learn it, ask the
-    /// developer what it cannot answer, take over what proves work today.
-    Guide,
+    /// developer what it cannot answer, take over what proves work today. With a topic, print
+    /// what the agent skill leaves out about that one part.
+    Guide {
+        #[arg(value_enum)]
+        topic: Option<guide::Topic>,
+    },
     /// Write the shared settings into each tool's own file (lint levels and more).
     Sync,
     /// Print what a built in piece sets as shipped, what a check is once resolved, or with no
@@ -1215,9 +1220,13 @@ fn setup(what: Setup) -> Result<bool> {
             after,
             json,
         } => setup_compare(&before, &after, json)?,
-        Setup::Guide => {
-            print!("{}", settings::GUIDE);
+        Setup::Guide { topic: None } => {
+            print!("{}", guide::SETUP);
             println!("\nnext: follow the guide from step 1, learning the project");
+        }
+        Setup::Guide { topic: Some(topic) } => {
+            print!("{}", topic.text());
+            println!("\nnext: go on with the work; fearlezz shows where it stands");
         }
         Setup::Sync => setup_sync()?,
         Setup::Show { names, lints } => setup_show(&names, lints)?,
