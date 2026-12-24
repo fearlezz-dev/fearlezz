@@ -97,7 +97,7 @@ fn local_with_still(branch: &str, before: &[u8], after: &[u8]) -> (Job, String) 
     (job, run)
 }
 
-pub fn a_local_run_takes_notes_but_never_an_accept() {
+pub(crate) fn a_local_run_takes_notes_but_never_an_accept() {
     let (_, run) = local_with_still("local/notes", b"local notes before", b"local notes after");
     let writer = sign_in("writer-code", "/");
     let admin = sign_in("admin-code", "/");

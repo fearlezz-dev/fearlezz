@@ -257,7 +257,7 @@ fn a_verdict_given_on_ci_stands_before_an_early_one() {
         HEAD,
         &[ci("r1", None, "k1")],
         &Actions::default(),
-        &[given.clone()],
+        std::slice::from_ref(&given),
         &[early("k1", &["r1"])],
         &[],
         None,

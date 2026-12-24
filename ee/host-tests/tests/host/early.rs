@@ -114,7 +114,7 @@ fn waits(pull: u64, why: &str) {
     );
 }
 
-pub fn an_early_yes_counts_once_ci_takes_the_same_picture() {
+pub(crate) fn an_early_yes_counts_once_ci_takes_the_same_picture() {
     let run = local("early/same", b"same before", b"same after");
     let writer = session("early-counted");
     let answer = say(
@@ -131,7 +131,11 @@ pub fn an_early_yes_counts_once_ci_takes_the_same_picture() {
         "{}",
         answer.text()
     );
-    assert_eq!(answer.json()["early"]["run"], run.as_str());
+    assert_eq!(
+        answer.json()["early"]["run"],
+        run.as_str(),
+        "the run it was said on"
+    );
     // Before CI it is shown and proves nothing: the work has no verdict and no review of it.
     let work = live(&format!("/{REPO}/work/early/same"), &[]).json();
     assert_eq!(work["early"][0]["picture"], "card/light.png", "{work:#}");
@@ -166,13 +170,17 @@ pub fn an_early_yes_counts_once_ci_takes_the_same_picture() {
         proven(&job, &look, &files, &json!({}));
         page(201)["review"]["state"].clone()
     };
-    assert_eq!(next("f201", b"same after"), "approved");
+    assert_eq!(
+        next("f201", b"same after"),
+        "approved",
+        "the same picture again"
+    );
     assert_eq!(asked(), before + 2, "asked for each CI run");
-    assert_eq!(next("g201", b"another after"), "waits");
+    assert_eq!(next("g201", b"another after"), "waits", "another picture");
     assert_eq!(asked(), before + 2, "nothing to settle, nobody asked");
 }
 
-pub fn an_early_yes_never_counts_for_what_ci_shows_otherwise() {
+pub(crate) fn an_early_yes_never_counts_for_what_ci_shows_otherwise() {
     let writer = session("writer");
     let cases: [(u64, &str, &[u8], &[u8]); 2] = [
         (
@@ -211,7 +219,7 @@ pub fn an_early_yes_never_counts_for_what_ci_shows_otherwise() {
     }
 }
 
-pub fn an_early_yes_needs_write_access_again_when_ci_ends() {
+pub(crate) fn an_early_yes_needs_write_access_again_when_ci_ends() {
     // They lost access after they said it.
     yes(
         &local("early/revoked", b"revoked before", b"revoked after"),
@@ -249,7 +257,7 @@ pub fn an_early_yes_needs_write_access_again_when_ci_ends() {
     }
 }
 
-pub fn an_early_yes_never_counts_for_a_fork_or_another_event() {
+pub(crate) fn an_early_yes_never_counts_for_a_fork_or_another_event() {
     let writer = session("writer");
     // A fork whose branch has the name of the work's: its CI is not of the work the person saw.
     yes(&local("early/fork", b"fork before", b"fork after"), &writer);
@@ -280,7 +288,7 @@ pub fn an_early_yes_never_counts_for_a_fork_or_another_event() {
     assert_eq!(state(), "approved", "a push of the branch");
 }
 
-pub fn an_early_yes_taken_back_counts_no_more() {
+pub(crate) fn an_early_yes_taken_back_counts_no_more() {
     let writer = session("writer");
     let body = looks_right("card/light.png");
     let run = local("early/undo", b"undone before", b"undone after");
@@ -296,16 +304,20 @@ pub fn an_early_yes_taken_back_counts_no_more() {
     let again = Job::pull(REPO, 212, "early/undo").at(&commit("f212"), 9212);
     let (look, files) = one_still(b"undone before", b"undone after");
     let later = proven(&again, &look, &files, &json!({}));
-    assert_eq!(page(212)["review"]["state"], "approved");
-    assert_ne!(ci, later);
+    assert_eq!(
+        page(212)["review"]["state"],
+        "approved",
+        "counted for the later run"
+    );
+    assert_ne!(ci, later, "a rerun is a run of its own");
     // Taken back on the CI run it counts for, it is gone everywhere.
     let answer = withdraw(&later, Some(&writer), &body);
     assert_eq!(answer.status, 200, "{}", answer.text());
     waits(212, "taken back on CI");
-    assert!(page(212)["early"].is_null());
+    assert!(page(212)["early"].is_null(), "nothing of it stays");
 }
 
-pub fn a_note_outweighs_an_early_yes() {
+pub(crate) fn a_note_outweighs_an_early_yes() {
     let writer = session("writer");
     let run = local("early/noted", b"noted before", b"noted after");
     let note = |words: &str| {
@@ -348,7 +360,7 @@ pub fn a_note_outweighs_an_early_yes() {
     waits(213, "a note took it back");
 }
 
-pub fn an_early_yes_is_only_a_persons_on_a_finished_still() {
+pub(crate) fn an_early_yes_is_only_a_persons_on_a_finished_still() {
     let run = local("early/guards", b"guards before", b"guards after");
     let writer = session("writer");
     let reader = session("reader");
@@ -406,7 +418,7 @@ fn yes_by_looking_at_the_card(run: &str, cookie: &str) -> Answer {
     say(run, "verdicts", Some(cookie), &[], &body)
 }
 
-pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
+pub(crate) fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
     let writer = session("writer");
     let job = |branch: &str| Job::local(REPO, branch, &cli_token("writer"));
     let ci = |pull: u64, branch: &str| {
@@ -426,12 +438,20 @@ pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
     let answer = yes_by_looking_at_the_card(&run, &writer);
     assert_eq!(answer.status, 201, "{}", answer.text());
     proven(&ci(216, "early/both"), &look, &files, &json!({}));
-    assert_eq!(page(216)["review"]["state"], "approved");
+    assert_eq!(
+        page(216)["review"]["state"],
+        "approved",
+        "both were taken as seen"
+    );
 
     // CI took the list as it was, but not the card the person looked at in its place.
     let run = proven(&job("early/other-card"), &look, &files, &json!({}));
     yes(&run, &writer);
-    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    assert_eq!(
+        yes_by_looking_at_the_card(&run, &writer).status,
+        201,
+        "taken on the local run"
+    );
     let (other, other_files) = two_stills((b"other card", card), (b"both list", list));
     proven(
         &ci(217, "early/other-card"),
@@ -439,12 +459,20 @@ pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
         &other_files,
         &json!({}),
     );
-    assert_eq!(standing(217, "list/light.png"), "waits");
+    assert_eq!(
+        standing(217, "list/light.png"),
+        "waits",
+        "the card it leans on changed"
+    );
 
     // The yes on the card was taken back, or someone else gave it: the list has none to lean on.
     let run = proven(&job("early/no-card"), &look, &files, &json!({}));
     yes(&run, &writer);
-    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    assert_eq!(
+        yes_by_looking_at_the_card(&run, &writer).status,
+        201,
+        "taken on the local run"
+    );
     let answer = withdraw(&run, Some(&writer), &looks_right("card/light.png"));
     assert_eq!(answer.status, 200, "{}", answer.text());
     proven(&ci(218, "early/no-card"), &look, &files, &json!({}));
@@ -452,15 +480,27 @@ pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
     yes(&run, &session("early-counted"));
     let later = ci(218, "early/no-card").at(&commit("f218"), 9218);
     proven(&later, &look, &files, &json!({}));
-    assert_eq!(standing(218, "card/light.png"), "looks_right");
+    assert_eq!(
+        standing(218, "card/light.png"),
+        "looks_right",
+        "their own yes"
+    );
     assert_eq!(standing(218, "list/light.png"), "waits", "another person's");
 
     // The same when the other person's was there first.
     let run = proven(&job("early/their-card"), &look, &files, &json!({}));
     yes(&run, &session("early-counted"));
-    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    assert_eq!(
+        yes_by_looking_at_the_card(&run, &writer).status,
+        201,
+        "taken on the local run"
+    );
     proven(&ci(222, "early/their-card"), &look, &files, &json!({}));
-    assert_eq!(standing(222, "card/light.png"), "looks_right");
+    assert_eq!(
+        standing(222, "card/light.png"),
+        "looks_right",
+        "their own yes"
+    );
     assert_eq!(
         standing(222, "list/light.png"),
         "waits",
@@ -470,12 +510,20 @@ pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
     // Both count, and then the one on the card is taken back: the list was never looked at.
     let run = proven(&job("early/late-undo"), &look, &files, &json!({}));
     yes(&run, &writer);
-    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    assert_eq!(
+        yes_by_looking_at_the_card(&run, &writer).status,
+        201,
+        "taken on the local run"
+    );
     let later = proven(&ci(221, "early/late-undo"), &look, &files, &json!({}));
-    assert_eq!(standing(221, "list/light.png"), "looks_right");
+    assert_eq!(
+        standing(221, "list/light.png"),
+        "looks_right",
+        "it leans on the card"
+    );
     let answer = withdraw(&later, Some(&writer), &looks_right("card/light.png"));
     assert_eq!(answer.status, 200, "{}", answer.text());
-    assert_eq!(standing(221, "card/light.png"), "waits");
+    assert_eq!(standing(221, "card/light.png"), "waits", "taken back");
     assert_eq!(
         standing(221, "list/light.png"),
         "waits",
@@ -491,7 +539,7 @@ pub fn an_early_yes_on_a_group_needs_ci_to_take_the_still_looked_at_too() {
     assert!(answer.text().contains("changed"), "{}", answer.text());
 }
 
-pub fn a_local_run_never_changes_what_it_showed_before_an_early_yes() {
+pub(crate) fn a_local_run_never_changes_what_it_showed_before_an_early_yes() {
     let writer = session("writer");
     let screens = entry("screens", "passed");
     let (look, shown) = one_still(b"swap before", b"swap after");
@@ -519,7 +567,8 @@ pub fn a_local_run_never_changes_what_it_showed_before_an_early_yes() {
         let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
         assert_eq!(
             job.finished_with_look(&run, &screens, &shown, &look).status,
-            200
+            200,
+            "the first end is taken"
         );
         for (_, bytes) in &shown {
             job.send(bytes);
@@ -558,7 +607,8 @@ pub fn a_local_run_never_changes_what_it_showed_before_an_early_yes() {
         let run = job.open(&["screens"]).id;
         assert_eq!(
             job.finished_with_look(&run, &screens, &shown, &look).status,
-            200
+            200,
+            "the first end is taken"
         );
         for (_, bytes) in &shown {
             job.send(bytes);
@@ -622,7 +672,8 @@ pub fn a_local_run_never_changes_what_it_showed_before_an_early_yes() {
     for _ in 0..2 {
         assert_eq!(
             job.finished_with_look(&run, &screens, &shown, &look).status,
-            200
+            200,
+            "the first end is taken"
         );
     }
     let answer = job.close_with(
@@ -636,7 +687,7 @@ pub fn a_local_run_never_changes_what_it_showed_before_an_early_yes() {
     yes(&run, &writer);
 }
 
-pub fn an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another() {
+pub(crate) fn an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another() {
     let writer = session("writer");
     let screens = entry("screens", "passed");
     // A browser asks for `x/../y` at `y`, so the page would show that file and not the one named.
@@ -688,7 +739,7 @@ pub fn an_early_yes_is_never_on_a_picture_shown_in_the_place_of_another() {
     assert!(answer.text().contains("more than one"), "{}", answer.text());
 }
 
-pub fn giving_an_early_yes_asks_github_and_not_the_cache() {
+pub(crate) fn giving_an_early_yes_asks_github_and_not_the_cache() {
     let fresh = session("early-fresh");
     let first = local("early/fresh", b"fresh before", b"fresh after");
     // GitHub's word that they may write is kept for minutes from here on.
@@ -704,7 +755,7 @@ pub fn giving_an_early_yes_asks_github_and_not_the_cache() {
     assert_eq!(answer.status, 403, "{}", answer.text());
 }
 
-pub fn a_run_ends_once_so_an_early_yes_is_settled_once() {
+pub(crate) fn a_run_ends_once_so_an_early_yes_is_settled_once() {
     // Two ends of one run at once, as a retry and its first try: one ends it, and only what that
     // one shows is settled.
     let branch = "early/once";
@@ -751,7 +802,7 @@ pub fn a_run_ends_once_so_an_early_yes_is_settled_once() {
     assert_eq!(counts, shows == sha256(b"once after"), "{snapshot:#}");
 }
 
-pub fn an_early_yes_counts_only_when_each_leg_took_the_picture_seen() {
+pub(crate) fn an_early_yes_counts_only_when_each_leg_took_the_picture_seen() {
     let branch = "early/legs";
     yes(
         &local(branch, b"legs before", b"legs after"),
@@ -762,10 +813,18 @@ pub fn an_early_yes_counts_only_when_each_leg_took_the_picture_seen() {
         .on("runner-linux");
     let (look, files) = one_still(b"legs before", b"legs after");
     let took = proven(&linux, &look, &files, &json!({}));
-    assert_eq!(page(220)["review"]["state"], "approved");
+    assert_eq!(
+        page(220)["review"]["state"],
+        "approved",
+        "the only leg there is took it"
+    );
     // The other leg ends with the same picture, from another before.
     let (look, files) = one_still(b"legs before, moved", b"legs after");
     proven(&linux.on("runner-macos"), &look, &files, &json!({}));
-    assert_eq!(page(220)["early"][0]["counted"], json!([took]));
+    assert_eq!(
+        page(220)["early"][0]["counted"],
+        json!([took]),
+        "the leg that took it"
+    );
     waits(220, "one leg took another before");
 }
