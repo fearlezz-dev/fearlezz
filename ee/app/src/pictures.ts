@@ -317,8 +317,12 @@ export function plainSummary(picture: Picture): string {
   switch (c.verdict) {
     case "same":
       return "Looks the same.";
-    case "timing":
-      return `Same pictures, different timing: ${c.total_after.toFixed(2)} s long, was ${c.total_before.toFixed(2)} s.`;
+    case "timing": {
+      const said = `Same pictures, different timing: ${c.total_after.toFixed(2)} s long, was ${c.total_before.toFixed(2)} s.`;
+      // Free spans that take another time in each film: the two lengths do not tell how late it is.
+      if (c.longer == null || Math.abs(c.longer - (c.total_after - c.total_before)) <= 0.005) return said;
+      return `${said} Without loading and motion: ${Math.abs(c.longer).toFixed(2)} s ${c.longer < 0 ? "shorter" : "longer"}.`;
+    }
     case "changed":
       if (bw !== aw || bh !== ah) return `The size changed from ${bw}×${bh} to ${aw}×${ah}.`;
       if (c.still) return `${picture.summary}.`;

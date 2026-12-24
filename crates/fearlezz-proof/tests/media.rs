@@ -22,6 +22,7 @@ fn still(changes: &[&str]) -> Comparison {
         max_shift: 0.0,
         max_shift_at: None,
         tail: None,
+        longer: None,
         states_before: 1,
         states_after: 1,
         moments: Vec::new(),
