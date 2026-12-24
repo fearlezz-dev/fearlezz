@@ -1415,20 +1415,25 @@ test("a mark on a film keeps the moment it was drawn at while its words wait", a
   const layer = page.locator('[data-stage] [data-draw="after"]');
   const clock = page.locator("[data-stage] [data-clock]");
   await expect.poll(() => page.locator('[data-stage] video[data-side="after"]').evaluate((v) => (v as HTMLVideoElement).readyState)).toBeGreaterThan(0);
+  // The clock is held halfway between two hundredths, where every place must round the same.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame;
+    performance.now = () => 0;
+    window.requestAnimationFrame = (run) => frame.call(window, () => run(45));
+  });
   await layer.click();
-  await expect(clock).not.toHaveText("0.00 s");
+  await expect(clock).toHaveText("0.05 s");
   await drag(page, "after");
-  const drawn = (await clock.textContent())!;
   await page.locator("textarea[data-words]").fill("Too tight");
   await page.keyboard.press("Escape");
   await page.keyboard.press("j");
   await expect(page.locator("textarea[data-words]")).toHaveCount(0);
   await pick(page, film);
   await expect(clock).toHaveText("0.00 s");
-  await expect(page.locator("[data-compose] .label")).toContainText(`at ${drawn}`);
+  await expect(page.locator("[data-compose] .label")).toContainText("at 0.05 s");
   const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
   await page.locator("[data-add-note]").click();
-  expect((await sent).postDataJSON().time).toBeCloseTo(Number.parseFloat(drawn), 2);
+  expect((await sent).postDataJSON().time).toBe(0.05);
 });
 
 test("a mark on the before film is at that film's own moment", async ({ page }) => {

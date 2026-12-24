@@ -1525,7 +1525,11 @@ function ReviewBar(props: {
     const [before, after] = props.onlyNow ? ["the base", "Now"] : ["Before", "After"];
     return ` on ${d.both ? `${before} and ${after}` : d.side === "after" ? after : before}`;
   };
-  const momentOf = (d: Draft) => d.time ?? props.time;
+  /** The moment a note is at, rounded as the film's clock shows it and the host keeps it. */
+  const momentOf = (d: Draft) => {
+    const at = d.time ?? props.time;
+    return at == null ? undefined : hundredths(at);
+  };
   // Who says it: the page shows what they say at once, and the host settles it behind.
   const by = () => signedIn(props.viewer)?.login ?? "";
   // What a plain looks right says looks right: every picture of the change it answers for, or as
@@ -1590,7 +1594,7 @@ function ReviewBar(props: {
         picture: props.shown.picture.name,
         side: sidesOf(d, !!d.both),
         region: d.region,
-        ...(time != null ? { time: hundredths(time) } : {}),
+        ...(time != null ? { time } : {}),
         words: text,
         ...(link ? { link } : {}),
         // On a change, the one note is on each picture on which exactly the same changed.
