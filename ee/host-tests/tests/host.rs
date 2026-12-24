@@ -12,12 +12,8 @@ mod access;
 mod admin;
 #[path = "host/browser.rs"]
 mod browser;
-#[path = "host/companion.rs"]
-mod companion;
 #[path = "host/conflicts.rs"]
 mod conflicts;
-#[path = "host/decay.rs"]
-mod decay;
 #[path = "host/fake_push.rs"]
 mod fake_push;
 #[path = "host/github.rs"]
@@ -34,8 +30,6 @@ mod merge;
 mod notes;
 #[path = "host/push.rs"]
 mod push;
-#[path = "host/recent.rs"]
-mod recent;
 #[path = "host/reconcile.rs"]
 mod reconcile;
 #[path = "host/repository.rs"]
@@ -44,12 +38,8 @@ mod repository;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
-#[path = "host/space.rs"]
-mod space;
 #[path = "host/versions.rs"]
 mod versions;
-#[path = "host/waits.rs"]
-mod waits;
 #[path = "host/worker.rs"]
 mod worker;
 
@@ -695,38 +685,6 @@ fn main() {
             repository::a_private_repository_page_needs_a_reader,
         ),
         (
-            "a_batch_is_kept_once_however_often_it_is_sent",
-            space::a_batch_is_kept_once_however_often_it_is_sent,
-        ),
-        (
-            "another_persons_token_or_session_never_reaches_this_space",
-            space::another_persons_token_or_session_never_reaches_this_space,
-        ),
-        (
-            "the_board_derives_where_each_session_stands_by_time",
-            space::the_board_derives_where_each_session_stands_by_time,
-        ),
-        (
-            "a_session_links_to_its_work_only_for_a_person_who_may_read_it",
-            space::a_session_links_to_its_work_only_for_a_person_who_may_read_it,
-        ),
-        (
-            "a_batch_beyond_its_bounds_is_refused",
-            space::a_batch_beyond_its_bounds_is_refused,
-        ),
-        (
-            "the_space_stays_with_its_person_when_they_rename_themselves",
-            space::the_space_stays_with_its_person_when_they_rename_themselves,
-        ),
-        (
-            "a_sign_in_from_before_user_ids_learns_its_id_once",
-            space::a_sign_in_from_before_user_ids_learns_its_id_once,
-        ),
-        (
-            "a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet",
-            space::a_live_board_gets_sessions_as_they_arrive_and_as_they_go_quiet,
-        ),
-        (
             "a_person_merges_what_is_ready_on_its_page",
             merge::a_person_merges_what_is_ready_on_its_page,
         ),
@@ -751,80 +709,16 @@ fn main() {
             merge::a_merge_githubs_rules_refuse_says_githubs_own_reason,
         ),
         (
-            "the_person_says_an_effort_is_done_or_not",
-            waits::the_person_says_an_effort_is_done_or_not,
-        ),
-        (
-            "recent_draws_the_persons_efforts_with_the_stations_of_their_works",
-            recent::recent_draws_the_persons_efforts_with_the_stations_of_their_works,
-        ),
-        (
-            "the_recent_page_asks_to_sign_in_first",
-            recent::the_recent_page_asks_to_sign_in_first,
-        ),
-        (
-            "a_done_efforts_sessions_decay_from_its_close_by_the_one_alarm",
-            decay::a_done_efforts_sessions_decay_from_its_close_by_the_one_alarm,
-        ),
-        (
-            "an_open_board_arms_the_alarm_for_the_first_quiet_session_before_the_decay",
-            decay::an_open_board_arms_the_alarm_for_the_first_quiet_session_before_the_decay,
-        ),
-        (
-            "an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page",
-            space::an_effort_page_asks_to_sign_in_first_and_repositories_is_a_page,
-        ),
-        (
-            "an_effort_names_the_works_its_sessions_are_on_with_their_proof_and_pictures",
-            space::an_effort_names_the_works_its_sessions_are_on_with_their_proof_and_pictures,
-        ),
-        (
-            "an_ask_opens_a_wait_in_the_inbox_under_its_kind",
-            waits::an_ask_opens_a_wait_in_the_inbox_under_its_kind,
-        ),
-        (
-            "the_first_answer_wins_and_a_later_one_names_it",
-            waits::the_first_answer_wins_and_a_later_one_names_it,
-        ),
-        (
-            "an_answer_seen_in_the_tool_closes_the_hosts_wait",
-            waits::an_answer_seen_in_the_tool_closes_the_hosts_wait,
-        ),
-        (
-            "what_an_agent_tells_never_closes_a_wait",
-            waits::what_an_agent_tells_never_closes_a_wait,
-        ),
-        (
-            "a_full_send_session_answers_its_own_asks",
-            waits::a_full_send_session_answers_its_own_asks,
-        ),
-        (
-            "efforts_nest_link_and_roll_up_where_their_sessions_stand",
-            waits::efforts_nest_link_and_roll_up_where_their_sessions_stand,
-        ),
-        (
-            "links_of_all_eight_kinds_round_trip",
-            waits::links_of_all_eight_kinds_round_trip,
-        ),
-        (
-            "another_person_reads_and_answers_none_of_it",
-            waits::another_person_reads_and_answers_none_of_it,
-        ),
-        (
-            "a_companion_hears_answers_full_send_and_status_requests",
-            companion::a_companion_hears_answers_full_send_and_status_requests,
-        ),
-        (
-            "a_status_request_answers_an_idle_or_ended_session_with_its_last_word",
-            companion::a_status_request_answers_an_idle_or_ended_session_with_its_last_word,
-        ),
-        (
-            "another_persons_companion_hears_none_of_it",
-            companion::another_persons_companion_hears_none_of_it,
-        ),
-        (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
             home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
+        ),
+        (
+            "the_list_of_works_and_repositories_is_a_page",
+            home::the_list_of_works_and_repositories_is_a_page,
+        ),
+        (
+            "nothing_of_agent_session_tracking_is_served",
+            home::nothing_of_agent_session_tracking_is_served,
         ),
         (
             "the_home_page_shows_what_waits_for_each_person_and_their_own_work",
@@ -1085,6 +979,7 @@ fn main() {
         ("send_now_needs_write_access", admin::send_now_needs_write_access),
         ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
         ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
+        ("a_sign_in_from_before_user_ids_learns_its_id_once", admin::a_sign_in_from_before_user_ids_learns_its_id_once),
         ("the_settings_page_asks_to_sign_in_first", admin::the_settings_page_asks_to_sign_in_first),
         ("a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable", admin::a_share_whose_repository_its_maker_lost_is_hidden_and_still_revocable),
         ("a_login_someone_gave_up_never_shows_their_shares_or_sign_ins", admin::a_login_someone_gave_up_never_shows_their_shares_or_sign_ins),

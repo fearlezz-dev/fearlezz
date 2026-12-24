@@ -18,18 +18,17 @@ inputs = ["crates/**/*.rs", "Cargo.toml", "crates/**/Cargo.toml", "Cargo.lock", 
 
 # The proof host in ee/ is a Cargo workspace of its own, built to wasm, so the rust piece runs
 # its checks there too (`fmt/ee`, `clippy/ee`, `tests/ee`). These read ee/ and the core crates it
-# shares (the proof bundle, the track model of agent sessions, and the comparison the page
-# runs), so other core edits never rerun them; `fmt/ee` reads the core's
-# sources too, since `--all` checks them through the path dependency on the proof bundle crate.
+# shares (the proof bundle and the comparison the page runs), so other core edits never rerun
+# them; `fmt/ee` reads the core's sources too, since `--all` checks them through the path dependency on the proof bundle crate.
 [check."fmt/ee"]
-inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-track/**", "crates/**/*.rs"]
+inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/**/*.rs"]
 
 # All features, so the routes only the tests build in are linted too.
 [check."clippy/ee"]
 on = ["linux"]
 job = "host"
 run = "cargo clippy --all-targets --all-features --quiet --message-format=json"
-inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "crates/fearlezz-track/**"]
+inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
 
 # Builds the worker and drives it under wrangler dev against a fake GitHub; what only runs in
 # the worker's runtime, such as the Web Crypto of browser push, it tests there through routes only
@@ -40,7 +39,7 @@ inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "cr
 on = ["linux"]
 job = "host"
 alone = true
-inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**", "crates/fearlezz-track/**"]
+inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
 
 # The picture comparison runs in the proof host's page too, so it must keep building for wasm:
 # no I/O, no dependency that needs an operating system.

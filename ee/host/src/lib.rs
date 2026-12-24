@@ -41,18 +41,12 @@ mod session;
 mod settings;
 mod share;
 mod showcase;
-#[expect(
-    missing_docs,
-    reason = "the durable_object macro writes the space's public methods without docs"
-)]
-mod space;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod webhook;
 mod work;
 
 pub use room::WorkRoom;
-pub use space::SpaceRoom;
 use worker::{Env, Request, Response, Result, event};
 
 /// The host's schedule (`wrangler.toml`): stores the repositories the app is installed on with
@@ -167,45 +161,6 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("POST", ["__test", "push", "encrypt"]) => test_hooks::push_encrypt(req).await,
         #[cfg(feature = "test-hooks")]
         ("POST", ["__test", "push", "vapid"]) => test_hooks::push_vapid(req, config).await,
-        #[cfg(feature = "test-hooks")]
-        ("POST", ["__test", "space", "clock"]) => {
-            space::test_hook(req, env, config, "/__test/clock").await
-        }
-        #[cfg(feature = "test-hooks")]
-        ("GET" | "POST", ["__test", "space", "alarm"]) => {
-            space::test_hook(req, env, config, "/__test/alarm").await
-        }
-        ("POST", ["api", "track", "v1", "signals"]) => space::signals(req, env, config).await,
-        ("GET", ["api", "track", "v1", "board"]) => space::board(&req, env, config).await,
-        ("GET", ["api", "track", "v1", "inbox"]) => space::inbox(&req, env, config).await,
-        ("POST", ["api", "track", "v1", "waits", id, "answer"]) => {
-            let path = format!("/answer?id={}", space::id(id)?);
-            space::say(req, env, config, &path).await
-        }
-        ("GET", ["api", "track", "v1", "efforts"]) => space::efforts(&req, env, config).await,
-        ("GET", ["api", "track", "v1", "recent"]) => space::recent(&req, env, config).await,
-        ("POST", ["api", "track", "v1", "efforts"]) => {
-            space::say(req, env, config, "/efforts").await
-        }
-        ("GET", ["api", "track", "v1", "efforts", id]) => {
-            space::effort(&req, env, config, id).await
-        }
-        ("POST", ["api", "track", "v1", "efforts", id, "links"]) => {
-            let path = format!("/link?from={}", space::id(id)?);
-            space::say(req, env, config, &path).await
-        }
-        ("POST", ["api", "track", "v1", "efforts", id, "done"]) => {
-            let path = format!("/done?id={}", space::id(id)?);
-            space::say(req, env, config, &path).await
-        }
-        ("POST", ["api", "track", "v1", "attachments"]) => {
-            space::say(req, env, config, "/attach").await
-        }
-        ("GET", ["api", "track", "v1", "companion"]) => space::companion(&req, env, config).await,
-        ("POST", ["api", "track", "v1", "status"]) => space::say(req, env, config, "/status").await,
-        ("POST", ["api", "track", "v1", "full-send"]) => {
-            space::say(req, env, config, "/full-send").await
-        }
         ("GET", ["api", "v2", "push", "key"]) => push::key(config).await,
         ("GET", ["api", "v2", "push"]) => push::list(&req, env, config).await,
         ("POST", ["api", "v2", "push", "browsers"]) => push::subscribe(req, env, config).await,
@@ -225,13 +180,9 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["login"]) => session::login(&req, config).await,
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,
-        ("GET", ["board"]) => space::page(&req, env, config, "/board").await,
-        ("GET", ["recent"]) => space::page(&req, env, config, "/recent").await,
         // The home page's list of works and repositories, now that `/` is what needs the person.
         ("GET", ["repositories"]) => home::page(&req, env, config).await,
-        ("GET", ["-", "efforts", id]) => space::effort_page(&req, env, config, id).await,
         ("GET", ["settings"]) => settings::page(&req, env, config).await,
-        ("GET", ["live", "board"]) => space::live(&req, env, config).await,
         // A GitHub owner never starts with a dash, so `/-/` names no repository.
         ("GET", ["-", "share", token]) => share::page(env, config, token).await,
         ("GET", ["live", "-", "share", token]) => share::live(&req, env, config, token).await,
