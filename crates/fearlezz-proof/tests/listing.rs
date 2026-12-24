@@ -115,6 +115,29 @@ fn a_work_with_a_review_stands_where_its_review_says() {
 }
 
 #[test]
+fn a_work_that_conflicts_with_its_base_keeps_where_its_proof_stands() {
+    let conflicting = |latest: Option<RunState>, state: State| {
+        let row = Listed {
+            conflict: Some("main".into()),
+            ..listed(latest, 0, 0, 0, false)
+        }
+        .worded(Some(&review(state)));
+        (row.standing, row.word, row.conflict)
+    };
+    let base = Some("main".to_owned());
+    let done = Some(RunState::Done);
+    // Approved, then its base moved on: it still passed, and the row holds the conflict too.
+    assert_eq!(
+        conflicting(done, State::Approved),
+        (Standing::Passed, "passed".into(), base.clone())
+    );
+    assert_eq!(
+        conflicting(done, State::Waits),
+        (Standing::Waits, "waits for a person".into(), base)
+    );
+}
+
+#[test]
 fn a_newest_run_that_failed_or_stopped_says_so_first_as_the_work_page_does() {
     // One leg failed while another still runs, or a new head waits for CI: the failure shows.
     for state in [State::Running, State::Ci, State::Failed] {
@@ -186,13 +209,13 @@ fn each_work_says_where_its_newest_run_stands() {
 }
 
 #[test]
-fn a_head_that_conflicts_with_its_base_says_so_whatever_its_newest_run_said() {
+fn a_head_no_ci_ran_for_as_it_conflicts_says_so_whatever_its_newest_run_said() {
     let conflicting = |latest: Option<RunState>| {
         Listed {
             conflict: Some("main".into()),
             ..listed(latest, 0, 0, 1, false)
         }
-        .worded(None)
+        .worded(Some(&review(State::Conflict)))
     };
     for latest in [None, Some(RunState::Done), Some(RunState::Running)] {
         let row = conflicting(latest);

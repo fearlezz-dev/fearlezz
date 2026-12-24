@@ -149,6 +149,8 @@ pub struct State {
     /// merging it into its base, `Some(false)` conflicts and `None` while it still computes it.
     /// One no test set merges, and names the head its webhook brought.
     pub mergeable: BTreeMap<(String, u64), (String, Option<bool>)>,
+    /// The base branch of each pull request into another one than `main`.
+    pub bases: BTreeMap<(String, u64), String>,
     /// The pull requests the webhooks a test sent brought, by repository and number.
     pub pulls: BTreeMap<(String, u64), Pull>,
     /// Where each attempt of a workflow run stands, by repository, run and attempt. GitHub
@@ -496,6 +498,7 @@ impl FakeGitHub {
             failing: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
+            bases: BTreeMap::new(),
             pulls: BTreeMap::new(),
             attempts: BTreeMap::new(),
             merges: Vec::new(),
@@ -979,6 +982,14 @@ impl FakeGitHub {
             .insert((repo.to_owned(), number), (head.to_owned(), mergeable));
     }
 
+    /// Pull request `number` of `repo` goes into `base` instead of `main`.
+    pub(crate) fn goes_into(&self, repo: &str, number: u64, base: &str) {
+        let mut state = self.state.lock().unwrap();
+        state
+            .bases
+            .insert((repo.to_owned(), number), base.to_owned());
+    }
+
     /// Says attempt `attempt` of workflow run `run` on `repo` stands at `status`, with its
     /// `conclusion` once completed, while no webhook said so.
     pub(crate) fn attempt(
@@ -1441,6 +1452,10 @@ fn answer(
                 .merges
                 .iter()
                 .any(|(r, n, _)| *r == repo && *n == number);
+            let base = state
+                .bases
+                .get(&(repo.clone(), number))
+                .map_or("main", String::as_str);
             let (head, mergeable) = state
                 .mergeable
                 .get(&(repo, number))
@@ -1463,7 +1478,7 @@ fn answer(
                     "html_url": pull.url,
                     "user": pull.user.map(|login| json!({"login": login})),
                     "head": {"sha": head, "ref": pull.branch, "repo": {"full_name": pull.from}},
-                    "base": {"ref": "main"},
+                    "base": {"ref": base},
                 }),
             )
         }

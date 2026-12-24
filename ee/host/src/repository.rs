@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use fearlezz_proof::events::{Latest, Listed, Listing, Source, Standing};
-use fearlezz_proof::review::{Ask, AskKind, Merges, Review, State};
+use fearlezz_proof::review::{Ask, AskKind, Merges, Review};
 use serde::Deserialize;
 use worker::{D1Database, Env, Headers, Request, Response};
 
@@ -111,15 +111,25 @@ impl Row {
         if self.work.pull.is_none() || self.work.closed != 0.0 {
             return Vec::new();
         }
-        let merges = match self.mergeable {
+        review.asks(self.merges(), now() as f64)
+    }
+
+    /// What GitHub last said of merging its head.
+    fn merges(&self) -> Merges<'_> {
+        match self.mergeable {
             Some(0.0) => Merges::Conflicts(self.base.as_deref().unwrap_or("its base")),
             Some(_) => Merges::Cleanly,
             None => Merges::Unknown,
-        };
-        review.asks(merges, now() as f64)
+        }
     }
 
     fn listed(self, review: Option<&Review>) -> worker::Result<Listed> {
+        // Whatever its proof says: a head approved before its base moved on conflicts too. A
+        // closed work merges no more.
+        let conflict = match self.merges() {
+            Merges::Conflicts(base) if self.work.closed == 0.0 => Some(base.to_owned()),
+            Merges::Conflicts(_) | Merges::Cleanly | Merges::Unknown => None,
+        };
         let latest = match (self.run_head, self.run_source, self.run_state) {
             (Some(head), Some(source), Some(state)) => Some(Latest {
                 head,
@@ -143,9 +153,7 @@ impl Row {
             pictures: review.map_or(0, |r| r.waiting().count() as u32),
             notes: self.notes as u32,
             weakened: review.is_some_and(Review::weakenings_wait),
-            conflict: review
-                .filter(|r| r.state == State::Conflict)
-                .and_then(|r| r.conflict.clone()),
+            conflict,
             standing: Standing::None,
             word: String::new(),
             waits: Vec::new(),

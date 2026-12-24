@@ -155,7 +155,7 @@ written is derived from the newest state. Nothing in a write waits for GitHub: t
 publishes the review right after (see Review), and every call to GitHub gives up after 10
 seconds. The live connection's messages are `events::Live`:
 
-- first `{"kind": "snapshot", "seq", "work", "runs"}`: the work and its newest 20 runs, each with
+- first `{"kind": "snapshot", "seq", "work", "runs"}`: the work, its newest 20 runs and the CI runs of its head (at most 100), each with
   its checks in order (planned, `started` at a time, or with their `entry`, and their `look`
   once compared);
 - then `{"kind": "event", "seq", "run", "change"}` for each write, where `change` is `opened`
@@ -199,9 +199,10 @@ palette jump to (a sixth, admin, comes later).
   page, the repository page and the work page never disagree: no CI run of a new head yet reads
   "waits for CI" and a leg still running "running" (both `Standing::Running`), a weakening that
   waits for an accept waits for a person, a note asking for change reads "needs change"
-  (`Standing::Failed`), and a head that conflicts with its base (`State::Conflict`) reads "merge
-  conflict with `<base>`" (`events::Standing::Conflict`, the base in `conflict`), since no CI
-  proves it until a push. A work whose newest run is a local run (unproven, with who ran it),
+  (`Standing::Failed`), and a head no CI proves as it conflicts with its base (`State::Conflict`)
+  reads "merge conflict with `<base>`" (`events::Standing::Conflict`) until a push. A head CI did
+  prove keeps its word, and says "conflicts with `<base>`" beside it (the base in `conflict`, for
+  both), among the failing ones unless it waits for a person. A work whose newest run is a local run (unproven, with who ran it),
   which never moves the review, or one with no review yet, stands where its newest run does. The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
@@ -541,6 +542,14 @@ not read GitHub does not count as one for Check again.
   the review says the conflict (`conflict` with its base) on the check run, the comment, the
   work's page and its row on the repository page, where it counts as failing, as it does on
   the home page. A push that resolves the conflict waits for its CI as before.
+- A head CI did prove can come to conflict once its base moves on. Its review stays as it was, on
+  the check run and the comment too, since what was proven and looked at still is; `conflict` names
+  the base beside it, which the work's page and its row on the repository page say. A base moves by a
+  push: a `pull_request` closed as merged (a fork's too), the `synchronize` of a branch others go into, or a
+  `workflow_run` a `push` requested each make the open pull requests into that branch due now, at
+  most 50 (the others at their own cadence). While GitHub still computes whether one merges
+  (`mergeable` is `null`), the last answer stands and it is asked again half a minute later,
+  doubling.
 - A local run has no job: one that said nothing for an hour (no start, end, blob upload or
   done) is closed as cancelled when its room next observes the work, which its opening makes
   due an hour on. A blob counts for each open run of its writer that names it, as its bytes

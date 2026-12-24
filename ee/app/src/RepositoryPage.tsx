@@ -31,6 +31,7 @@ import {
   SECTIONS,
   type SectionId,
   type Works,
+  conflictOf,
   dur,
   failsMost,
   openSummary,
@@ -411,6 +412,15 @@ function OpenWork(props: { works: Listed[]; now: number }) {
                 <span class="rp-mono rp-detail">{w.waits.length ? w.waits.join(", ") : ago(props.now - w.active)}</span>
                 <span class="rp-end">
                   <Standing listed={w} />
+                  <Show when={conflictOf(w)}>
+                    {(base) => (
+                      <span class="rp-conflict" data-conflict={base()} title={`GitHub cannot merge it into ${base()} until a push resolves the conflict`}>
+                        <Mark level="strong" seed={`${w.path} conflict`}>
+                          conflicts with {base()}
+                        </Mark>
+                      </span>
+                    )}
+                  </Show>
                 </span>
               </li>
             )}

@@ -233,7 +233,7 @@ describe("same inputs", () => {
 });
 
 describe("toLookAt", () => {
-  const late = (max_shift: number, tail: number | null, total_after = 3): Shown =>
+  const late = (max_shift: number, tail: number | null, total_after = 3, longer?: number): Shown =>
     picturesOf({
       ...run("r1", "aaa1111", "k1"),
       checks: [
@@ -243,7 +243,7 @@ describe("toLookAt", () => {
             check: "screens",
             base_commit: "b",
             base_result: "passed",
-            items: [{ ...picture, name: "a.webm", kind: "film", change: "timing", comparison: { verdict: "timing", max_shift, tail, total_before: 3, total_after } as Comparison }],
+            items: [{ ...picture, name: "a.webm", kind: "film", change: "timing", comparison: { verdict: "timing", max_shift, tail, total_before: 3, total_after, longer } as Comparison }],
           },
         },
       ],
@@ -255,6 +255,10 @@ describe("toLookAt", () => {
     expect(toLookAt(late(0, 1.5))).toBe(true);
     expect(toLookAt(late(0.2, null))).toBe(true);
     expect(toLookAt(late(0.9, 0.9, 7.5))).toBe(true);
+  });
+  test("time a check called free, such as a load, makes no film late, and hides no slower step", () => {
+    expect(toLookAt(late(0.3, 0, 7.5, 0.3))).toBe(false);
+    expect(toLookAt(late(0.9, 0.9, 3, 1.4))).toBe(true);
   });
 });
 

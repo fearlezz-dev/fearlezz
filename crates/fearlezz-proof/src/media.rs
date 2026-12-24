@@ -82,6 +82,11 @@ pub struct Comparison {
     /// did not write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<f64>,
+    /// How much longer the after film runs than the before film outside the time their checks
+    /// called free, such as a load, in seconds. None for a still, and from a CLI that did not
+    /// write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longer: Option<f64>,
     /// How many stable states the before film holds.
     pub states_before: usize,
     /// How many stable states the after film holds.
@@ -286,14 +291,14 @@ impl Comparison {
     }
 
     /// Whether its timing differs by no more than [`TIMING_BUDGET`]: in each held state, in
-    /// how long it runs past its last anchor, and in how long it runs in all, since each
-    /// section between marks may come a little late and add up. Unknown, so never within it,
-    /// while its tail is not known.
+    /// how long it runs past its last anchor, and in how long it runs outside free spans, since
+    /// each section between marks may come a little late and add up. Unknown, so never within
+    /// it, while its tail is not known.
     pub fn within_budget(&self) -> bool {
         let within = |s: f64| s.abs() <= TIMING_BUDGET;
-        self.tail.is_some_and(|t| {
-            within(t) && within(self.max_shift) && within(self.total_after - self.total_before)
-        })
+        let longer = self.longer.unwrap_or(self.total_after - self.total_before);
+        self.tail
+            .is_some_and(|t| within(t) && within(self.max_shift) && within(longer))
     }
 }
 
@@ -420,6 +425,24 @@ impl Marks {
         self.spans
             .iter()
             .any(|s| s.timing == Timing::Free && s.start <= start + early && end <= s.end + 1e-3)
+    }
+
+    /// How many of a film's `total` seconds lie in free spans, those in several counted once.
+    #[must_use]
+    pub fn free_time(&self, total: f64) -> f64 {
+        let mut spans: Vec<(f64, f64)> = self
+            .spans
+            .iter()
+            .filter(|s| s.timing == Timing::Free)
+            .map(|s| (s.start.max(0.0), s.end.min(total)))
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut free, mut to) = (0.0, 0.0f64);
+        for (start, end) in spans {
+            free += (end - start.max(to)).max(0.0);
+            to = to.max(end);
+        }
+        free
     }
 
     /// Where the last free span that ended by moment `t` ended, which what follows is timed from.

@@ -31,13 +31,22 @@ pub(crate) use fearlezz_proof::media::{Comparison, Verdict};
 pub(crate) fn summary(c: &Comparison) -> String {
     match c.verdict {
         Verdict::Same => "same".into(),
-        Verdict::Timing => format!(
-            "only timing: {:.2} s to {:.2} s, largest shift {:+.2} s at {:.2} s",
-            c.total_before,
-            c.total_after,
-            c.max_shift,
-            c.max_shift_at.unwrap_or(0.0)
-        ),
+        Verdict::Timing => {
+            // Said when free spans take another time in each film, since then the two lengths
+            // do not tell whether the film is late.
+            let timed = c
+                .longer
+                .filter(|l| (l - (c.total_after - c.total_before)).abs() > 0.005)
+                .map(|l| format!(", {l:+.2} s outside free spans"))
+                .unwrap_or_default();
+            format!(
+                "only timing: {:.2} s to {:.2} s{timed}, largest shift {:+.2} s at {:.2} s",
+                c.total_before,
+                c.total_after,
+                c.max_shift,
+                c.max_shift_at.unwrap_or(0.0)
+            )
+        }
         Verdict::Changed if c.size_before != c.size_after => format!(
             "changed: size {}x{} to {}x{}",
             c.size_before.0, c.size_before.1, c.size_after.0, c.size_after.1

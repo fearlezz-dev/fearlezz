@@ -35,12 +35,12 @@ export const TIMING_BUDGET = 1;
 
 /** Whether a person looks at a picture: anything but the same, and never a flaky one. A film
  * that only changed its timing waits only past the timing budget (in a held state, its tail or
- * its whole length), or when its comparison did not say its tail. The proof model's
+ * its length outside free spans), or when its comparison did not say its tail. The proof model's
  * `Item::to_look_at` says the same. */
 export const toLookAt = (p: Shown) => {
   const c = p.picture.comparison;
   const within = (s: number) => Math.abs(s) <= TIMING_BUDGET;
-  const onTime = p.picture.change === "timing" && c != null && c.tail != null && within(c.tail) && within(c.max_shift) && within(c.total_after - c.total_before);
+  const onTime = p.picture.change === "timing" && c != null && c.tail != null && within(c.tail) && within(c.max_shift) && within(c.longer ?? c.total_after - c.total_before);
   return p.picture.change !== "same" && !onTime && !p.picture.flaky;
 };
 

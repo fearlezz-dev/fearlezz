@@ -629,6 +629,10 @@ fn main() {
             local::a_cli_token_opens_a_local_run_only_with_write_access,
         ),
         (
+            "many_local_runs_never_hide_the_ci_run_whose_pictures_wait",
+            local::many_local_runs_never_hide_the_ci_run_whose_pictures_wait,
+        ),
+        (
             "a_local_run_takes_notes_but_never_a_verdict_or_an_accept",
             local::a_local_run_takes_notes_but_never_a_verdict_or_an_accept,
         ),
@@ -956,6 +960,10 @@ fn main() {
         (
             "a_conflicting_pull_request_says_so_once_its_ci_never_came",
             conflicts::a_conflicting_pull_request_says_so_once_its_ci_never_came,
+        ),
+        (
+            "an_approved_head_says_its_base_moved_into_a_conflict_and_stays_approved",
+            conflicts::an_approved_head_says_its_base_moved_into_a_conflict_and_stays_approved,
         ),
         (
             "a_head_with_a_workflow_attempt_is_not_asked_about",
