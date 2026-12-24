@@ -361,6 +361,32 @@ fn one_that_was_there_already_is_not_new() {
         ],
     );
     assert_eq!(found, none());
+    // One by another name, and test code that joins the tests beside the source.
+    let module =
+        "#[cfg(test)]\nmod checks {\n    #[allow(clippy::unwrap_used)]\n    fn t() {}\n}\n";
+    for (rest, path) in [
+        (
+            "#[cfg(test)]\n#[rustfmt::skip]\nmod checks;\n",
+            "a/checks.rs",
+        ),
+        (
+            "#[path = \"a_checks.rs\"]\n#[cfg(test)]\nmod checks;\n",
+            "a_checks.rs",
+        ),
+        ("fn a() {}\n", "tests/b.rs"),
+        // A module of tests that was there already, declared where nothing changed.
+        ("fn a() {}\n", "known.rs"),
+    ] {
+        let found = change(
+            &[
+                ("a.rs", module),
+                ("lib.rs", "mod a;\n#[cfg(test)]\nmod known;\n"),
+                ("known.rs", "fn k() {}\n"),
+            ],
+            &[("a.rs", Some(rest)), (path, Some(&tests("")))],
+        );
+        assert_eq!(found, none(), "{path}");
+    }
     // Another rule's block in the file going away.
     let head = "/* eslint-disable no-debugger */\na();\n";
     let block = "/* eslint-disable no-console */\nb();\n/* eslint-enable no-console */\n";
@@ -408,6 +434,11 @@ fn a_narrower_one_is_not_new_and_a_wider_one_is() {
             "a.rs",
             "#![allow(clippy::unwrap_used)]\nfn a() {}\n",
             "#![cfg_attr(test, allow(clippy::unwrap_used))]\nfn a() {}\n",
+        ),
+        (
+            "a.rs",
+            "#[allow(warnings)]\nfn a() {}\n",
+            "#[allow(\n    clippy::too_many_lines,\n    clippy::unwrap_used\n)]\nfn a() {}\n",
         ),
     ] {
         assert!(!edit(path, wide, narrow), "{narrow}");
@@ -492,6 +523,19 @@ fn a_copy_and_one_taken_from_elsewhere_are_new() {
         ],
     );
     assert_eq!(warned, ["clippy::unwrap_used@c.rs:2"]);
+    // One that held for tests alone is new where it holds for more, here or in another file.
+    let tests = "#[cfg(test)]\nmod tests {\n    #[allow(clippy::unwrap_used)]\n    fn t() {}\n}\n";
+    assert!(edit("a.rs", tests, &tests.replace("#[cfg(test)]\n", "")));
+    for rest in ["fn a() {}\n", "#[cfg(test)]\nfn a() {}\n\nmod b;\n"] {
+        let (warned, _) = change(
+            &[("a.rs", tests)],
+            &[
+                ("a.rs", Some(rest)),
+                ("b.rs", Some("#[allow(clippy::unwrap_used)]\nfn t() {}\n")),
+            ],
+        );
+        assert_eq!(warned, ["clippy::unwrap_used@b.rs:1"], "{rest}");
+    }
     // A second one in a file names the new one, not the first.
     let (warned, _) = change(
         &[("a.rs", old)],
@@ -523,6 +567,10 @@ fn a_rule_tests_may_break_does_not_block_there() {
             "src/c.rs",
             "fn a() {\n    crate::test(1);\n}\n\n#[allow(clippy::expect_used)]\nfn b() {}\n",
         ),
+        (
+            "src/e.rs",
+            "#[allow(clippy::expect_used)] fn a() { crate::test(1) }\nfn b() {}\n",
+        ),
     ]);
     assert_eq!(
         warned,
@@ -530,6 +578,7 @@ fn a_rule_tests_may_break_does_not_block_there() {
             "clippy::expect_used@src/a.rs:1",
             "clippy::unwrap_used@src/a.rs:1",
             "clippy::expect_used@src/c.rs:5",
+            "clippy::expect_used@src/e.rs:1",
             "clippy::unwrap_used@tests/a.rs:1"
         ]
     );
