@@ -13,7 +13,7 @@
 //!   run comes. A repository no CI proof ever reached does not prove with Fearlezz (the app can
 //!   be installed on every repository of an owner), so its pull requests get no work and no check
 //!   run that would wait for CI forever. Its first proof makes the work itself.
-//!   One that merged moved its base on, and a push to its branch moved the base of those stacked
+//!   One that merged, a fork's too, moved its base on, and a push to its branch moved the base of those stacked
 //!   on it: the open pull requests into that branch are observed too (`reconcile::hint_into`).
 //! - `delete` of a branch, `workflow_job` and `workflow_run`: name the work of their branch. A
 //!   workflow run a push started says that branch moved on, so the pull requests into it are
@@ -180,18 +180,24 @@ async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
     let pull = &event.pull_request;
     let repository = &event.repository.full_name;
     let from = pull.head.repo.as_ref().map(|r| r.full_name.as_str());
-    if !from.is_some_and(|f| f.eq_ignore_ascii_case(repository)) {
-        return Ok(());
+    let own = from.is_some_and(|f| f.eq_ignore_ascii_case(repository));
+    // Its own work first: the pull requests into a base may be many, and are looked at hourly.
+    if own {
+        named(env, &event).await?;
     }
-    let repo = repository.to_lowercase();
     let moved = match event.action.as_str() {
-        "closed" if pull.merged => Some(&pull.base.branch),
-        "synchronize" => Some(&pull.head.branch),
-        _ => None,
+        "closed" if pull.merged => &pull.base.branch,
+        "synchronize" if own => &pull.head.branch,
+        _ => return Ok(()),
     };
-    if let Some(branch) = moved {
-        reconcile::hint_into(env, &repo, branch).await?;
-    }
+    reconcile::hint_into(env, &repository.to_lowercase(), moved).await
+}
+
+/// Makes the work `event`'s pull request names due now, made if new.
+async fn named(env: &Env, event: &PullEvent) -> worker::Result<()> {
+    let pull = &event.pull_request;
+    let repository = &event.repository.full_name;
+    let repo = repository.to_lowercase();
     // A pull request that closed makes no work; the one it had is observed.
     if !matches!(event.action.as_str(), "opened" | "synchronize" | "reopened") {
         return reconcile::hint_branch(env, &repo, &pull.head.branch).await;
@@ -289,8 +295,9 @@ async fn workflow_run(env: &Env, event: RunEvent) -> worker::Result<()> {
     let Some(branch) = &run.head_branch else {
         return Ok(());
     };
+    reconcile::hint_branch(env, &repo, branch).await?;
     if event.action == "requested" && run.event.as_deref() == Some("push") {
         reconcile::hint_into(env, &repo, branch).await?;
     }
-    reconcile::hint_branch(env, &repo, branch).await
+    Ok(())
 }

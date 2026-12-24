@@ -48,6 +48,9 @@ function part(run: Run): string | undefined {
   return s.leg ? `leg ${s.leg}` : s.gate ? "gate" : `job ${s.job}`;
 }
 
+/** Whether every check of `run` ended, none failed. */
+const passed = (run: Run) => run.state === "done" && run.checks.every((c) => c.entry && c.entry.outcome !== "failed");
+
 /** The runs, by id, that another took the place of: those of a head pushed over, a local run once
  * CI or a newer local run is of the same head, and a CI run whose leg ran again. A stopped run
  * gives way to any that did not stop, and stays when there is none, since its proof is what is
@@ -63,8 +66,10 @@ export function replacedOf(state: Snapshot): ReadonlySet<string> {
     if (!current.has(run.head)) return true;
     const of = runs.filter((r) => r.head === run.head && part(r) === part(run));
     if (run.source.kind === "local") return ci.some((r) => r.head === run.head) || of[0] !== run;
-    // The jobs of a matrix share their name, so which of them ran again cannot be told.
+    // The jobs of a matrix share their name, so which of them ran again cannot be told, but that
+    // one that passed usually did not: GitHub runs again what did not pass.
     if (new Set(of.map(attempt)).size < of.length) return false;
+    if (run.source.kind === "ci" && !run.source.leg && !run.source.gate && passed(run)) return false;
     return (of.find((r) => r.state !== "cancelled") ?? of[0]) !== run;
   };
   return new Set(runs.filter((r) => r.state !== "running" && !waits.has(r.id) && gaveWay(r)).map((r) => r.id));

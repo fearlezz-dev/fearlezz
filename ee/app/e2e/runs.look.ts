@@ -3,6 +3,7 @@
 // conflicts with its base says so beside the approval it keeps.
 
 import { type Page, expect, test } from "@playwright/test";
+import type { Snapshot } from "../src/proof";
 import { onScreen, show } from "./host";
 import { REPOSITORY_PATH, REPOSITORY_STATES, WORK, WORK_PATH } from "./states";
 
@@ -20,6 +21,22 @@ test("every run with pictures to look at is listed, though the page shows a loca
   await expect(row(page, "r5").locator("[data-run-looks='2']")).toBeVisible();
   await expect(row(page, "r4").locator("[data-run-looks='7']")).toBeVisible();
   await expect(page.locator("[data-run-looks]")).toHaveCount(2);
+});
+
+test("an earlier head's run never says its own pictures wait, beside those that do", async ({ page }) => {
+  const world = structuredClone(WORK["looks-in-runs"]!.world);
+  const { runs } = world.live as Snapshot;
+  // The head before changed pictures too, which nobody is asked about any more.
+  runs.find((r) => r.id === "l0")!.source = runs.find((r) => r.id === "r0")!.source;
+  runs.find((r) => r.id === "l0")!.checks = structuredClone(runs.find((r) => r.id === "r4")!.checks);
+  await show(page, WORK_PATH, world);
+  await page.locator("[data-earlier]").click();
+  await row(page, "l0").getByRole("button").click();
+  await expect(row(page, "l0")).toHaveAttribute("data-shown", "true");
+  await expect(page.locator("[data-now]")).toHaveAttribute("data-now", "calm");
+  await expect(page.getByText("Waits for you", { exact: true })).toHaveCount(1);
+  await expect(page.locator("[data-now]")).toContainText("9 pictures to look at, in 2 runs.");
+  await expect(page.locator("[data-open-review]")).toBeVisible();
 });
 
 test("a listed run opens the review on its own first picture, and what was said leaves the list", async ({ page }) => {

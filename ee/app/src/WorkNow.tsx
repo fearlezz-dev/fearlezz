@@ -64,7 +64,8 @@ export function Now(props: {
     const r = props.review;
     if (r?.weakened.length && !r.accept) return "accept";
     if (props.line.tone === "local") return "local";
-    if (props.line.tone === "look") return "look";
+    // The pictures of a head pushed over changed, and nobody is asked about them any more.
+    if (props.line.tone === "look") return props.review || !props.state.review ? "look" : "calm";
     if (props.line.tone === "bad") return "failed";
     return "calm";
   };

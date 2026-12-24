@@ -160,13 +160,14 @@ pub(crate) fn an_approved_head_says_its_base_moved_into_a_conflict_and_stays_app
     assert_eq!(ready.get("conflict"), None, "{ready:#}");
     observed_pull(294);
 
-    // Another pull request merges into the base. GitHub computes afresh whether this one still
+    // Another pull request, from a fork, merges into the base. GitHub computes afresh whether this one still
     // merges: what it said last stands, and it is asked again within a minute, not an hour.
     github.mergeable("owner/review", 294, &head, None);
     let asked = "/repos/owner/review/pulls/294";
     let before = github.asked("GET", asked);
     let mut merged = pull_request("closed", 295, "conflicts/other", &commit("a295"));
     merged["pull_request"]["merged"] = json!(true);
+    merged["pull_request"]["head"]["repo"]["full_name"] = json!("someone/review");
     merged["pull_request"]["base"]["ref"] = json!(base);
     webhook("pull_request", &merged);
     eventually(|| match github.asked("GET", asked) > before {
@@ -200,10 +201,16 @@ pub(crate) fn an_approved_head_says_its_base_moved_into_a_conflict_and_stays_app
     assert_eq!(review["merging"]["kind"], "ready", "{review:#}");
     assert_eq!(listed(294).get("conflict"), None);
 
-    // It conflicts once more, and a push resolves it. The CI run of the new head reaches the host
+    // It conflicts once more, as the pull request it is stacked on was pushed to. A push of its own
+    // resolves it. The CI run of the new head reaches the host
     // before GitHub says whether that one merges: what it said of the head before is not repeated.
     github.mergeable("owner/review", 294, &head, Some(false));
-    webhook("workflow_run", &pushed(4295, base));
+    let below = commit("a297");
+    github.mergeable("owner/review", 297, &below, Some(true));
+    webhook(
+        "pull_request",
+        &pull_request("synchronize", 297, base, &below),
+    );
     once_conflicting(294, Some(base));
     let fixed = commit("b294");
     github.mergeable("owner/review", 294, &fixed, None);

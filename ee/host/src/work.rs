@@ -25,9 +25,13 @@ use worker::{D1Database, D1PreparedStatement, D1Result, Env};
 use crate::room::Pages;
 use crate::{Config, jobs, repository, review as reviews};
 
-/// How many runs a page shows, newest first, besides every CI run of the work's head: an agent's
+/// How many runs a page shows, newest first, besides the CI runs of the work's head: an agent's
 /// many local runs never push the runs its review is of off the page.
 const RUNS_SHOWN: f64 = 20.0;
+
+/// How many CI runs of the work's head a page shows, newest first: far more than a head's legs and
+/// reruns are, so a head proven every night for a year never makes its page heavy.
+const HEAD_RUNS_SHOWN: f64 = 100.0;
 
 /// Where a page of a work is: a branch, or the pull request the work has.
 pub enum Place {
@@ -692,9 +696,9 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
     statements.extend(run_statements(
         db,
         "id IN (SELECT id FROM runs WHERE work = ?1 ORDER BY opened DESC, rowid DESC LIMIT ?2) \
-         OR (work = ?1 AND head = (SELECT head FROM works WHERE id = ?1) \
-         AND json_extract(source, '$.kind') = 'ci')",
-        &[work.into(), RUNS_SHOWN.into()],
+         OR id IN (SELECT id FROM runs WHERE work = ?1 AND head = (SELECT head FROM works WHERE id = ?1) \
+         AND json_extract(source, '$.kind') = 'ci' ORDER BY opened DESC, rowid DESC LIMIT ?3)",
+        &[work.into(), RUNS_SHOWN.into(), HEAD_RUNS_SHOWN.into()],
     )?);
     let results = db.batch(statements).await?;
     let [works, verdicts, waiting, notes, runs @ ..] = results.as_slice() else {

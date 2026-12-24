@@ -152,7 +152,7 @@ written is derived from the newest state. Nothing in a write waits for GitHub: t
 publishes the review right after (see Review), and every call to GitHub gives up after 10
 seconds. The live connection's messages are `events::Live`:
 
-- first `{"kind": "snapshot", "seq", "work", "runs"}`: the work and its newest 20 runs, each with
+- first `{"kind": "snapshot", "seq", "work", "runs"}`: the work, its newest 20 runs and the CI runs of its head (at most 100), each with
   its checks in order (planned, `started` at a time, or with their `entry`, and their `look`
   once compared);
 - then `{"kind": "event", "seq", "run", "change"}` for each write, where `change` is `opened`
@@ -542,7 +542,7 @@ not read GitHub does not count as one for Check again.
 - A head CI did prove can come to conflict once its base moves on. Its review stays as it was, on
   the check run and the comment too, since what was proven and looked at still is; `conflict` names
   the base beside it, which the work's page and its row on the repository page say. A base moves by a
-  push: a `pull_request` closed as merged, the `synchronize` of a branch others go into, or a
+  push: a `pull_request` closed as merged (a fork's too), the `synchronize` of a branch others go into, or a
   `workflow_run` a `push` requested each make the open pull requests into that branch due now, at
   most 50 (the others at their own cadence). While GitHub still computes whether one merges
   (`mergeable` is `null`), the last answer stands and it is asked again half a minute later,

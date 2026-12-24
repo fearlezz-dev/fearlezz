@@ -101,6 +101,14 @@ describe("the runs another took the place of", () => {
     expect(replaced([again, run("one", HEAD, ci({ runner_name: "r1" })), run("two", HEAD, ci({ runner_name: "r2" }))])).toEqual([]);
   });
 
+  test("a job of a matrix that passed is not taken over by another job of its name that ran later", () => {
+    // Only what did not pass runs again: macOS never got a machine at first, and Linux passed.
+    const ended = (r: Run, outcome: "passed" | "failed"): Run => ({ ...r, checks: [{ id: "tests", entry: { id: "tests", run: "tests", stage: "working", outcome, seconds: 1, findings_elsewhere: 0 } }] });
+    const again = run("again", HEAD, ci({ run_attempt: 2 }));
+    expect(replaced([again, ended(run("first", HEAD, ci()), "passed")])).toEqual([]);
+    expect(replaced([again, ended(run("first", HEAD, ci()), "failed")])).toEqual(["first"]);
+  });
+
   test("a run still going and one whose pictures wait are never put back", () => {
     const going = run("going", OLD, ci({ run_id: 1 }), {}, "running");
     expect(replaced([run("ci", HEAD, ci()), going])).toEqual([]);
