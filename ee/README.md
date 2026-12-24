@@ -868,8 +868,10 @@ read it, and their role on it.
   only the row's random 128 bit id. Logging out deletes the row, so an old cookie signs in
   no one.
 - **People are known by their GitHub user id**, which never changes, not the login, which can. A
-  session and a CLI token keep it beside them (`sessions.user_id`, `cli_tokens.user_id`); one
-  made before the column asks GitHub (`GET /user`) once and keeps it.
+  session and a CLI token keep it beside them (`sessions.user_id`, `cli_tokens.user_id`). A
+  session made before the column asks GitHub (`GET /user`) once and keeps it. A CLI token made
+  before it, which `0021_people_by_id.sql` could not name, keeps working, but settings lists
+  that CLI only after its next `fearlezz setup login`.
 - **GitHub's answers are cached** in D1 (`cache`): who may read a repository and their role
   there, per login and repository, and whether a repository is public and the default branch its
   showcase pictures come from, each for 5 minutes; GitHub's OIDC keys for
