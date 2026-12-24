@@ -301,6 +301,21 @@ impl FakeGitHub {
                     ("owner/open".to_owned(), repo(false, Some(5), &[])),
                     // The review tests: verdicts, accepts, the check run and the comment.
                     ("owner/review".to_owned(), reviewed(false, 6)),
+                    // Early yeses: who gives them, one person for each way to lose what it needs.
+                    (
+                        "owner/early".to_owned(),
+                        Repo {
+                            writers: set(&[
+                                "writer",
+                                "early-counted",
+                                "early-fresh",
+                                "early-leaver",
+                                "early-mover",
+                                "early-silent",
+                            ]),
+                            ..reviewed(false, 23)
+                        },
+                    ),
                     // Private, so a share link is the only way in without a sign in.
                     ("owner/shared".to_owned(), reviewed(true, 8)),
                     // The repository page, private so it needs a reader.
@@ -1507,7 +1522,7 @@ fn answer(
         }
         ("GET", ["repos", owner, name, "collaborators", login, "permission"]) => {
             let full = format!("{owner}/{name}");
-            if !state.tokens.contains_key(token) {
+            if !state.tokens.contains_key(token) && !writes_as_app(state, &full, token) {
                 return (401, json!({"message": "Bad credentials"}));
             }
             let Some(repo) = state.repos.get(&full) else {
@@ -1522,7 +1537,8 @@ fn answer(
             } else {
                 "none"
             };
-            (200, json!({"permission": permission}))
+            let user = json!({"login": login, "id": user_id(state, login)});
+            (200, json!({"permission": permission, "user": user}))
         }
         // Every ref whose name starts with the one asked; only the app may ask (Contents read).
         (

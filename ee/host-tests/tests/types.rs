@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use fearlezz_proof::early::Early;
 use fearlezz_proof::events::{
     Change, Home, Latest, Listed, Listing, Live, Run, RunCheck, RunState, Share, Snapshot, Source,
     Standing as ListedStanding, Waiting, Watched, Work, WorkChange,
@@ -72,6 +73,7 @@ fn declarations() -> String {
         ChangedSince::decl(&cfg),
         PictureStanding::decl(&cfg),
         PictureVerdict::decl(&cfg),
+        Early::decl(&cfg),
         Accept::decl(&cfg),
         Note::decl(&cfg),
         NoteEdit::decl(&cfg),

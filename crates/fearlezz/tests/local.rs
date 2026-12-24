@@ -295,3 +295,19 @@ fn a_run_on_a_change_of_proof_host_goes_to_the_host_of_the_base_branch() {
     }
     assert!(proposed.api().is_empty(), "{:?}", proposed.calls());
 }
+
+#[test]
+fn a_done_the_host_refuses_says_the_hosts_reason() {
+    let host = FakeHost::start();
+    host.state.lock().unwrap().refuses_done = Some("the run is closed; open another".into());
+    let repo = repo(&host.url);
+    let config = signed_in(&host.url);
+    let out = run(&repo, config.path());
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("(409): the run is closed; open another"),
+        "{}",
+        out.stdout
+    );
+}

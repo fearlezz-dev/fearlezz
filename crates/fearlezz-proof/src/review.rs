@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::early::Early;
 use crate::events::{Run, RunCheck, RunState, Source};
 use crate::floor::Weakening;
 use crate::look::Item;
@@ -193,6 +194,10 @@ pub struct Picture {
     /// code. Shown, never waited on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unstable: bool,
+    /// Its verdict is an early yes ([`Early`]): given on a local run that showed exactly this,
+    /// which CI then took itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub early: bool,
 }
 
 /// What a person said about what a picture showed before: it changed since. The verdict and
@@ -600,11 +605,13 @@ fn changed_since(
 
 /// Each picture or text of the live runs a person looks at, once per content, with its
 /// verdict, where it stands and what was said about it before it changed (`runs` are every run
-/// known, to find what an open note was made on).
+/// known, to find what an open note was made on). A picture without a verdict and without an open
+/// note takes an early yes that counts for each live run showing it.
 fn looked_at(
     live: &[&ProvenRun],
     runs: &[ProvenRun],
     verdicts: &[Verdict],
+    early: &[Early],
     open: &[&Note],
 ) -> Vec<Picture> {
     let mut pictures: Vec<Picture> = Vec::new();
@@ -615,10 +622,10 @@ fn looked_at(
                 let Some(key) = check.keys.get(&item.name) else {
                     continue;
                 };
-                let seen = pictures
+                if pictures
                     .iter()
-                    .any(|p| p.check == check.id && p.name == item.name && &p.key == key);
-                if seen {
+                    .any(|p| p.check == check.id && p.name == item.name && &p.key == key)
+                {
                     continue;
                 }
                 // The newest looks right on a picture that looks alike; unstable when each
@@ -637,6 +644,18 @@ fn looked_at(
                     .max_by(|a, b| a.at.total_cmp(&b.at))
                     .cloned();
                 let noted = open.iter().any(|n| n.on(&check.id, &item.name));
+                // Another run may show the same after and not what the early yes was about: its
+                // before may be another. It counts only where it counts for each of them.
+                let yes = early
+                    .iter()
+                    .filter(|_| verdict.is_none() && !noted)
+                    .find(|yes| {
+                        live.iter()
+                            .filter(|(run, _)| shows(run, now))
+                            .all(|(run, _)| yes.counts(&run.id, (&check.id, &item.name, key)))
+                    });
+                let early = yes.is_some();
+                let verdict = verdict.or_else(|| yes.map(Early::verdict));
                 let standing = match (noted, &verdict) {
                     (true, _) => Standing::NeedsChange,
                     (false, Some(_)) => Standing::LooksRight,
@@ -657,11 +676,22 @@ fn looked_at(
                     verdict,
                     changed_since,
                     unstable,
+                    early,
                 });
             }
         }
     }
     pictures
+}
+
+/// Whether `run` shows the picture `name` of `check` with the content `key`, to be looked at.
+fn shows(run: &Run, (check, name, key): (&RunCheck, &str, &str)) -> bool {
+    run.checks.iter().filter(|c| c.id == check.id).any(|c| {
+        c.keys.get(name).is_some_and(|k| k == key)
+            && c.look
+                .as_ref()
+                .is_some_and(|l| l.items.iter().any(|i| i.name == name && i.to_look_at()))
+    })
 }
 
 /// What GitHub told the host of a head's CI: GitHub Actions through its webhooks, and whether
@@ -846,8 +876,8 @@ fn attempt_of(run: &Run) -> Option<(u64, u32)> {
 }
 
 /// The review of `head` from the work's runs (newest first, each with its proof once done),
-/// what GitHub Actions said of their jobs (`actions`), its verdicts, its notes and the head's
-/// accept. Only CI runs of the head count, the newest of each leg that did not end without its
+/// what GitHub Actions said of their jobs (`actions`), its verdicts, its early yeses, its notes
+/// and the head's accept. Only CI runs of the head count, the newest of each leg that did not end without its
 /// proof: a workflow run again replaces the legs it ran, every other leg keeps its newest run,
 /// and a run again that is cancelled replaces nothing, so the older run's failure and pictures
 /// stay in review. While a run or an attempt of a proof workflow of the head is still going,
@@ -861,6 +891,7 @@ pub fn review(
     runs: &[(Run, Option<Proof>)],
     actions: &Actions,
     verdicts: &[Verdict],
+    early: &[Early],
     notes: &[Note],
     accept: Option<&Accept>,
 ) -> Review {
@@ -959,7 +990,7 @@ pub fn review(
     }
 
     let open: Vec<&Note> = notes.iter().filter(|n| n.is_open()).collect();
-    let pictures = looked_at(&live, runs, verdicts, &open);
+    let pictures = looked_at(&live, runs, verdicts, early, &open);
     // An open note holds review only on a picture the head asks a person to look at: one on a
     // picture renamed, removed or no longer changed lapses, since nothing shows it.
     let open: Vec<&Note> = open
