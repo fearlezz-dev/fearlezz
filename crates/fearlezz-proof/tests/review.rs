@@ -1885,7 +1885,7 @@ fn an_approved_head_asks_for_a_merge_only_once_github_says_it_merges() {
 #[test]
 fn a_merge_under_way_asks_nobody_and_one_github_refused_asks_again_with_why() {
     let runs = [run("r1", "aaa", RunState::Done, &[])];
-    let approved = review::review("aaa", &runs, &Actions::default(), &[], &[], None);
+    let approved = judged("aaa", &runs, &Actions::default(), &[], &[], None);
     let merging = |merging| Review {
         merging: Some(merging),
         ..approved.clone()

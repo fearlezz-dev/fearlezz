@@ -194,13 +194,21 @@ pub fn an_early_yes_never_counts_for_what_ci_shows_otherwise() {
     waits(204, "another work");
 
     // The same files, compared with another result: the page pointed the person elsewhere.
-    let (mut look, files) = one_still(b"pointed before", b"pointed after");
-    let job = Job::local(REPO, "early/pointed", &cli_token("writer"));
-    yes(&proven(&job, &look, &files, &json!({})), &writer);
-    look["items"][0]["change"] = json!("unreadable");
-    let job = Job::pull(REPO, 205, "early/pointed").at(&commit("e205"), 205);
-    proven(&job, &look, &files, &json!({}));
-    waits(205, "compared otherwise");
+    let elsewhere: [(u64, &str, Value); 3] = [
+        (205, "change", json!("unreadable")),
+        (223, "comparison", compared(&["button", "title"])),
+        (224, "summary", json!("card/light.png changed elsewhere")),
+    ];
+    for (pull, part, other) in elsewhere {
+        let branch = format!("early/pointed-{pull}");
+        let (mut look, files) = one_still(b"pointed before", b"pointed after");
+        let job = Job::local(REPO, &branch, &cli_token("writer"));
+        yes(&proven(&job, &look, &files, &json!({})), &writer);
+        look["items"][0][part] = other;
+        let job = Job::pull(REPO, pull, &branch).at(&commit(&format!("e{pull}")), pull);
+        proven(&job, &look, &files, &json!({}));
+        waits(pull, part);
+    }
 }
 
 pub fn an_early_yes_needs_write_access_again_when_ci_ends() {
