@@ -11,6 +11,7 @@ const out = process.env.FEARLEZZ_OUT;
 export default defineConfig({
   testDir: "e2e",
   testMatch: "*.look.ts",
+  globalTeardown: "./e2e/gather.ts",
   fullyParallel: true,
   forbidOnly: true,
   // Playwright's own default is half of the machine's processors, also when a quota lets this run

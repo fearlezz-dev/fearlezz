@@ -12,6 +12,7 @@ import type { Note, PictureVerdict, Snapshot } from "../src/proof";
 import { NOW, type Socket, type World, connecting, serve, settled } from "./host";
 import { loaded, noting, write } from "./marks";
 import { STRIP, WORK, REVIEW_PATH, WORK_PATH } from "./states";
+import { type Animated, keepTimes, timing } from "./times";
 
 // Every test here is recorded, at the viewport scaled to fit 800 pixels, its proportions kept,
 // with what happens in it noted for Fearlezz to time the film from (marks.ts). A film shows how
@@ -21,7 +22,11 @@ test.use({ video: "on", reducedMotion: "no-preference" });
 // the machine's load far more than the test's own steps do, so a film gets three times the stills'
 // default budget.
 test.describe.configure({ timeout: 90_000 });
-test.beforeEach(({ page }) => noting(page));
+const animated = new WeakMap<Page, Animated[]>();
+test.beforeEach(async ({ page }) => {
+  await noting(page);
+  animated.set(page, await timing(page));
+});
 
 const pause = (page: Page, ms: number) => page.waitForTimeout(ms);
 const snapshotOf = (name: string) => WORK[name]!.world.live as Snapshot & { kind: "snapshot" };
@@ -40,6 +45,7 @@ async function keep(page: Page, info: TestInfo, name: string) {
   const film = `films/${info.project.name}/work/${name}/${theme}.webm`;
   await page.video()?.saveAs(`${out}/${film}`);
   write(page, out, film);
+  keepTimes(out, film, info.project.name, animated.get(page) ?? []);
 }
 
 /** Shows the stage in full screen, as a person reviewing does: the pictures as large as the
