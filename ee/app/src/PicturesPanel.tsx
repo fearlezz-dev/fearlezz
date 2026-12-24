@@ -411,9 +411,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       setHeld(false);
     });
   createEffect(on(currentKey, restore));
-  // A note refused after the review was drawn anew comes back to this one through its words alone.
+  // A note refused after the review was drawn anew comes back to this one through the kept words
+  // alone, so what is marked follows them.
   createEffect(() => {
-    if (unsaidOn(currentKey()) && !untrack(composing)) restore();
+    if (unsaidOn(currentKey())) restore();
   });
   /** Keeps the words of the note on picture `key`; without any it is only open. */
   const write = (key: string, note: Unsaid) =>
@@ -494,7 +495,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     onDraft: (next, done) => {
       // A tap or a drag that marks nothing leaves a note with words as it was.
       if (!next) return restore();
-      const marked = draft()?.both ? { ...next, both: true } : next;
+      const marked: Draft = { ...next, time: time(), ...(draft()?.both ? { both: true } : {}) };
       if (done) place(marked);
       else setDraft(marked);
       if (done) queueMicrotask(() => document.querySelector<HTMLElement>("textarea[data-words]")?.focus());
@@ -1515,10 +1516,11 @@ function ReviewBar(props: {
   const both = () => !props.onlyNow && props.shown.picture.before != null && props.shown.picture.after != null;
   /** Where a note goes, in words: its mark may not be on the screen in every way to compare. */
   const onSides = (d: Draft) => {
-    if (props.shown.picture.before == null || props.shown.picture.after == null) return "";
+    if (!props.onlyNow && (props.shown.picture.before == null || props.shown.picture.after == null)) return "";
     const [before, after] = props.onlyNow ? ["the base", "Now"] : ["Before", "After"];
     return ` on ${d.both ? `${before} and ${after}` : d.side === "after" ? after : before}`;
   };
+  const momentOf = (d: Draft) => d.time ?? props.time;
   // Who says it: the page shows what they say at once, and the host settles it behind.
   const by = () => signedIn(props.viewer)?.login ?? "";
   // What a plain looks right says looks right: every picture of the change it answers for, or as
@@ -1572,6 +1574,7 @@ function ReviewBar(props: {
     const d = props.draft;
     const text = words().trim();
     if (!d || !text) return;
+    const time = momentOf(d);
     const on = props.shown;
     const kept = props.words;
     const link = kept?.from;
@@ -1582,7 +1585,7 @@ function ReviewBar(props: {
         picture: props.shown.picture.name,
         side: sidesOf(d, !!d.both),
         region: d.region,
-        ...(props.time != null ? { time: hundredths(props.time) } : {}),
+        ...(time != null ? { time: hundredths(time) } : {}),
         words: text,
         ...(link ? { link } : {}),
         // On a change, the one note is on each picture on which exactly the same changed.
@@ -1947,7 +1950,7 @@ function ReviewBar(props: {
               <span class="label">
                 Note {props.notes.length + 1}
                 {onSides(d())}
-                <Show when={props.time != null}> at {props.time!.toFixed(2)} s</Show>
+                <Show when={momentOf(d()) != null}> at {momentOf(d())!.toFixed(2)} s</Show>
               </span>
               <textarea
                 data-words

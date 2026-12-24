@@ -14,8 +14,9 @@ import { short } from "./short";
 export type Side = "before" | "after";
 
 /** A region a person is drawing or has drawn, before they wrote what should change: the side
- * drawn on, and whether it is meant for both. */
-export type Draft = { side: Side; region: Region; both?: boolean };
+ * drawn on, whether it is meant for both, and the moment of the film it was drawn at; a note on
+ * the whole of a film has none and follows the film's clock. */
+export type Draft = { side: Side; region: Region; both?: boolean; time?: number | undefined };
 
 /** What each side of a picture shows, none where it has no such side: the same while it does. */
 export type Shows = Record<Side, string | undefined>;

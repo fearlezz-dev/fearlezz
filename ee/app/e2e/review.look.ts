@@ -4,7 +4,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
 import { NOW, onScreen, pick, serve, settled, show } from "./host";
-import { MANY, SHARED, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
+import { MANY, SHARED, STRIP, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -1168,6 +1168,7 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   await expect(page.locator(".rv-proof")).toHaveCount(0);
   await expect(page.locator("[data-keys]")).toHaveCount(0);
   await expect(page.locator("[data-held]")).toBeVisible();
+  await expect(words).toBeFocused();
   await words.fill("");
   await page.goBack();
   await expect(page.locator("[data-review]")).toHaveCount(0);
@@ -1372,6 +1373,62 @@ test("a mark on a picture a new run changed is let go of until it is marked agai
   const { side, region } = await added(page);
   expect(side).toBe("after");
   expect(region.w).toBeCloseTo(0.3, 1);
+});
+
+test("a refused note comes back with its own mark, not that of a note begun since", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone shows one side at a time");
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await drag(page, "before");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("Escape");
+  await page.locator("[data-open-review]").click();
+  await pick(page, first);
+  await page.keyboard.press("n");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 2 on After");
+  refuse();
+  await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Before");
+  await expect(page.locator('[data-draw="before"] [data-draft]')).toHaveCount(1);
+  await expect(page.locator("[data-let-go]")).toHaveCount(0);
+});
+
+test("a note says it goes on now's picture beside an earlier run, also without a before", async ({ page }) => {
+  const live = structuredClone(STRIP.world.live) as { kind: "snapshot" } & Snapshot;
+  for (const run of live.runs)
+    for (const p of run.checks.flatMap((c) => c.look?.items ?? [])) if (STRIP.still.endsWith(p.name)) Object.assign(p, NO_BEFORE);
+  await show(page, REVIEW_PATH, { ...STRIP.world, live });
+  await pick(page, STRIP.still);
+  await page.keyboard.press("n");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Now");
+});
+
+test("a mark on a film keeps the moment it was drawn at while its words wait", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone draws by its own gestures");
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  const film = "ee-page-look/checkout/desktop.webm";
+  await pick(page, film);
+  const layer = page.locator('[data-stage] [data-draw="after"]');
+  const clock = page.locator("[data-stage] [data-clock]");
+  await expect.poll(() => page.locator('[data-stage] video[data-side="after"]').evaluate((v) => (v as HTMLVideoElement).readyState)).toBeGreaterThan(0);
+  await layer.click();
+  await expect(clock).not.toHaveText("0.00 s");
+  await drag(page, "after");
+  const drawn = (await clock.textContent())!;
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("j");
+  await expect(page.locator("textarea[data-words]")).toHaveCount(0);
+  await pick(page, film);
+  await expect(clock).toHaveText("0.00 s");
+  await expect(page.locator("[data-compose] .label")).toContainText(`at ${drawn}`);
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
+  await page.locator("[data-add-note]").click();
+  expect((await sent).postDataJSON().time).toBeCloseTo(Number.parseFloat(drawn), 2);
 });
 
 test("a tap on the picture keeps the words of the note being written", async ({ page }) => {
