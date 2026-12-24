@@ -1291,6 +1291,32 @@ test("the line about words not sent names the note on the picture shown, not an 
   await expect(page.locator("[data-held]")).toHaveText("Not sent yet. Add the note or cancel it first.");
 });
 
+test("words meant for both sides go to the side there is once a new run has only one", async ({ page }) => {
+  const world = WORK["waits-for-you"]!.world;
+  const live = structuredClone(world.live) as { kind: "snapshot" } & Snapshot;
+  const socket = await serve(page, world);
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  const words = page.locator("textarea[data-words]");
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.getByText("Both sides", { exact: true }).click();
+  await expect(page.locator("[data-both]")).toBeChecked();
+  const next = live.runs.find((r) => r.id === "r2")!;
+  next.id = "r4";
+  next.opened = NOW - 100;
+  const picture = next.checks.flatMap((c) => c.look?.items ?? []).find((i) => first.endsWith(i.name))!;
+  Object.assign(picture, { change: "new", before: null, comparison: null });
+  socket.send({ ...live, seq: live.seq + 1, runs: [next, ...live.runs.filter((r) => r !== next)] });
+  await expect(page.locator("[data-both]")).toHaveCount(0);
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+  await expect(words).toHaveValue("Too tight");
+  const sent = page.waitForRequest("**/api/v2/runs/r4/notes");
+  await page.locator("[data-add-note]").click();
+  expect((await sent).postDataJSON()).toMatchObject({ side: "after", words: "Too tight" });
+});
+
 test("a tap on the picture keeps the words of the note being written", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await onScreen(page);
