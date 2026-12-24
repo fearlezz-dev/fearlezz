@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.12.1...v0.13.0) (2026-12-24)
+
+
+### Features
+
+* a proof says which tests of main no longer run ([#208](https://github.com/fearlezz-dev/fearlezz/issues/208)) ([a895e72](https://github.com/fearlezz-dev/fearlezz/commit/a895e7220b96bc7a7263672e5db6b1cf5aff293f))
+
+
+### Bug Fixes
+
+* a load its check called free makes no film late ([#218](https://github.com/fearlezz-dev/fearlezz/issues/218)) ([dd4bbdc](https://github.com/fearlezz-dev/fearlezz/commit/dd4bbdc432641430b9af3d2b83622caae6504de4))
+
 ## [0.12.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.12.0...v0.12.1) (2026-12-24)
 
 
