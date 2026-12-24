@@ -1551,3 +1551,72 @@ fn a_part_added_to_a_film_that_stands_still_is_at_the_same_moment_in_both() {
         );
     }
 }
+
+/// Small text: five thin grey strokes, `off` pixels further for another word.
+fn word(off: usize, ink: [u8; 3]) -> Vec<([usize; 4], [u8; 3])> {
+    (0..5)
+        .map(|k| ([20 + k * 6 + off, 21 + k * 6 + off, 10, 20], ink))
+        .collect()
+}
+
+const GREY: [u8; 3] = [150, 150, 150];
+
+/// The next picture's name in small letters: its strokes are thinner than what the blur leaves.
+#[test]
+fn a_small_word_that_stays_old_is_a_change_at_its_moment_and_place() {
+    let before = drawn(36, |i| word(if i < 20 { 0 } else { 3 }, GREY));
+    let after = drawn(35, |_| word(0, GREY));
+    for (b, a) in [(&before, &after), (&after, &before)] {
+        let c = compared(b, a);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+        let [x0, y0, x1, y1] = c.moments[0].area;
+        assert!(x0 <= 20 && x1 >= 45 && y0 <= 10 && y1 >= 20, "{c:?}");
+        assert!(x1 <= 60 && y1 <= 30, "{c:?}");
+        assert!(c.moments[0].before.0 >= 1.9, "{c:?}");
+    }
+}
+
+/// A film that changes only a small word starts a state there, or nothing after it is seen.
+#[test]
+fn a_small_word_that_changes_starts_a_state() {
+    let film = drawn(40, |i| word(if i < 20 { 0 } else { 3 }, GREY)).cut();
+    assert_eq!(film.states.len(), 2);
+    assert_eq!(film.states[1].frame, 20);
+}
+
+/// A recorder draws the same letters a little lighter or darker from run to run.
+#[test]
+fn a_small_word_drawn_a_little_lighter_is_the_same() {
+    let film = |ink| drawn(40, move |_| word(0, ink));
+    let c = compared(&film(GREY), &film([185, 185, 185]));
+    assert_eq!(c.verdict, Verdict::Same, "{c:?}");
+}
+
+/// A page may draw an icon a fraction of a pixel further from run to run: its thin edges change,
+/// though nobody sees it.
+#[test]
+fn an_icon_drawn_a_fraction_of_a_pixel_apart_is_the_same() {
+    let film = |left, right| {
+        drawn(40, move |_| {
+            vec![
+                ([20, 21, 10, 34], left),
+                ([21, 24, 10, 34], NAVY),
+                ([24, 25, 10, 34], right),
+            ]
+        })
+    };
+    let (light, dark) = ([200, 200, 200], [130, 130, 130]);
+    let c = compared(&film(light, dark), &film(dark, light));
+    assert_eq!(c.verdict, Verdict::Same, "{c:?}");
+}
+
+/// Late or early, a film never goes back to a picture the other film has left for good.
+#[test]
+fn a_film_that_ends_back_on_the_picture_before_is_a_change() {
+    let page = |second: bool| vec![([20, 60, 20, 40], if second { GREEN } else { NAVY })];
+    let before = drawn(36, |i| page(i >= 20));
+    let after = drawn(33, |i| page((20..26).contains(&i)));
+    let c = compared(&before, &after);
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert!(c.moments.iter().any(|m| m.after.0 >= 2.5), "{c:?}");
+}

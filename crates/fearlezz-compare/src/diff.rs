@@ -15,6 +15,14 @@ use crate::{Box4, Image};
 pub(crate) const PIX_THRESH: i16 = 28;
 /// Changed areas smaller than this many pixels are noise.
 pub(crate) const MIN_BLOB: usize = 40;
+/// Per pixel difference in any color channel that counts without the blur, which thin strokes
+/// such as small letters do not survive; what a recorder draws otherwise stays below it.
+const STROKE_THRESH: i16 = 56;
+/// The fewest such pixels close together that count: an icon or a border a page draws a fraction
+/// of a pixel apart leaves up to 48, a short word in small letters over 100.
+const STROKE_MIN: usize = 60;
+/// Strokes closer than this many pixels are judged together, as the letters of a word.
+const STROKE_GROW: u32 = 3;
 const THUMB_W: usize = 48;
 /// Changed areas closer than this many pixels share one box.
 const BOX_GROW: u32 = 12;
@@ -195,6 +203,26 @@ impl Mask {
                     self.on[i] = false;
                 }
             }
+        }
+    }
+
+    /// Only the pixels that with those near them, however thin, make up `STROKE_MIN`.
+    fn strokes(&self) -> Mask {
+        let mut on = vec![false; self.on.len()];
+        if self.count() >= STROKE_MIN {
+            for mut part in self.grown(STROKE_GROW).parts() {
+                part.retain(|&i| self.on[i]);
+                if part.len() >= STROKE_MIN {
+                    for i in part {
+                        on[i] = true;
+                    }
+                }
+            }
+        }
+        Mask {
+            w: self.w,
+            h: self.h,
+            on,
         }
     }
 
@@ -405,6 +433,21 @@ fn differing(a: &Image, b: &Image, all: bool) -> Option<(Mask, usize, usize)> {
             if !all && mask.on.contains(&true) {
                 break;
             }
+        }
+    }
+    if all || !mask.on.contains(&true) {
+        let apart = |i: usize| {
+            (i * 3..i * 3 + 3).any(|k| i16::from(a.px[k].abs_diff(b.px[k])) > STROKE_THRESH)
+        };
+        let on = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * w + x));
+        let strokes = Mask {
+            w: cw,
+            h: ch,
+            on: on.map(apart).collect(),
+        }
+        .strokes();
+        for (o, s) in mask.on.iter_mut().zip(strokes.on) {
+            *o |= s;
         }
     }
     mask.on.contains(&true).then_some((mask, x0, y0))

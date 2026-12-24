@@ -14,6 +14,8 @@
 //! what it ends on, so what came last where nothing moved counts as staying, however soon after
 //! it the recording stopped. The one exception is a blinking cursor, a small place that goes back
 //! and forth between the same two pictures at one pace in both films: a film may stop on either.
+//! A film that ends back on the picture before the one the other film ends on is never only late,
+//! since a late film shows them in the same order.
 #![expect(
     clippy::indexing_slicing,
     reason = "states are indexed by the path and by beats cut from them, which only name states \
@@ -312,6 +314,9 @@ fn unmatched<O: Reread, T: Reread>(
                 ));
             }
         }
+        if hi + 1 == mine.len() && went_back(beat, own, other, lo, area)? {
+            shown.clear();
+        }
         let Some((from, to)) = longest_gap(from, to, &shown) else {
             continue;
         };
@@ -338,6 +343,43 @@ fn unmatched<O: Reread, T: Reread>(
         });
     }
     Ok(out)
+}
+
+/// Whether the film ends in `area` on what it showed there before the picture the other film ends
+/// on, which the other film never goes back to: late or early, it would show them in one order.
+/// `lo` is the state it last came back in.
+fn went_back<O: Reread, T: Reread>(
+    beat: &Beat,
+    own: &Window<'_, O>,
+    other: &Window<'_, T>,
+    lo: usize,
+    area: Box4,
+) -> Result<bool, Unfit> {
+    let (first, last) = beat.other;
+    if last + 1 != other.film().states.len() {
+        return Ok(false);
+    }
+    let (mine, theirs) = (own.image(beat.state)?, other.image(last)?);
+    if same_in(mine, theirs, area) {
+        return Ok(false);
+    }
+    let mut had = false;
+    for k in beat.own.0..lo {
+        had = had || same_in(theirs, own.image(k)?, area);
+    }
+    if !had {
+        return Ok(false);
+    }
+    // Once the other film showed what it ends on, it shows this no more.
+    let mut there = false;
+    for k in first..=last {
+        let picture = other.image(k)?;
+        if there && same_in(mine, picture, area) {
+            return Ok(false);
+        }
+        there = there || same_in(theirs, picture, area);
+    }
+    Ok(true)
 }
 
 /// Whether a cursor blinks in `area` in both films, up to where the other one ends: it is as small

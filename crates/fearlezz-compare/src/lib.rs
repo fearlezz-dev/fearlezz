@@ -7,7 +7,8 @@
 //! places), so each film is cut into stable states, the states of both are matched in order
 //! over small thumbnails, one that looks like none left out, and wherever a state differs from
 //! its match (a pixel diff per color channel after a light blur, ignoring blobs too small to
-//! matter) each differing region is judged on its own: it is changed when it holds the same
+//! matter, and a stronger one without the blur, which keeps the thin strokes of small text)
+//! each differing region is judged on its own: it is changed when it holds the same
 //! content for 0.4 seconds that the other film shows there nowhere within a second of that
 //! moment. Both films are asked, so what is gone counts as much as what is new. A flash and a
 //! frame caught inside a motion rest on nothing, so neither is a change; what a film ends on
