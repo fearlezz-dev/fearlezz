@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Check, Review, ReviewPicture, Run, RunCheck } from "./proof";
-import { conflictLine, headline } from "./standing";
+import { conflictBeside, conflictLine, headline } from "./standing";
 
 const passed = (id: string): RunCheck => ({ id, entry: { id, outcome: "passed", seconds: 1 } as Check });
 const failed = (id: string): RunCheck => ({ id, entry: { id, outcome: "failed", seconds: 1 } as Check });
@@ -117,5 +117,18 @@ describe("conflictLine", () => {
     });
     expect(conflictLine(review("ci"), writer)).toBeUndefined();
     expect(conflictLine(undefined, writer)).toBeUndefined();
+  });
+
+  test("an approved head whose base moved into a conflict keeps its own line, the conflict beside it", () => {
+    const approved = review("approved", { conflict: "main" });
+    expect(conflictLine(approved, writer)).toBeUndefined();
+    expect(headline(run([passed("lint")]), approved, writer)).toMatchObject({ tone: "ok", word: "Proved" });
+    expect(conflictBeside(approved, false)).toBe("main");
+    expect(conflictBeside(review("waits", { conflict: "main" }), false)).toBe("main");
+    // Said once where no CI came, never of a work that closed, nor of one that merges.
+    expect(conflictBeside(review("conflict", { conflict: "main" }), false)).toBeUndefined();
+    expect(conflictBeside(approved, true)).toBeUndefined();
+    expect(conflictBeside(review("approved"), false)).toBeUndefined();
+    expect(conflictBeside(undefined, false)).toBeUndefined();
   });
 });

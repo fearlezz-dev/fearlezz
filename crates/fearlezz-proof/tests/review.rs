@@ -216,11 +216,12 @@ fn a_head_without_ci_that_conflicts_with_its_base_says_so_until_ci_comes() {
     );
     assert!(review.summary().contains("no CI proves the head"));
 
-    // CI that runs anyway (a push workflow, or an attempt GitHub started) wins.
+    // CI that runs anyway (a push workflow, or an attempt GitHub started) says where the proof
+    // stands; that it conflicts is still said beside it.
     let runs = [run("r1", "aaaaaaaaa", RunState::Running, &[])];
     let review = judged("aaaaaaaaa", &runs, &conflicting, &[], &[], None);
     assert_eq!(review.state, State::Running);
-    assert_eq!(review.conflict, None);
+    assert_eq!(review.conflict.as_deref(), Some("main"));
     let attempted = Actions {
         attempts: vec![Attempt {
             run_id: 1,
@@ -232,6 +233,21 @@ fn a_head_without_ci_that_conflicts_with_its_base_says_so_until_ci_comes() {
     };
     let review = judged("aaaaaaaaa", &[], &attempted, &[], &[], None);
     assert_eq!(review.state, State::Ci);
+}
+
+#[test]
+fn a_proven_head_whose_base_moved_into_a_conflict_stays_approved_and_says_the_conflict() {
+    let conflicting = Actions {
+        conflict: Some("main".into()),
+        ..Actions::default()
+    };
+    let runs = [run("r1", "aaaaaaaaa", RunState::Done, &[])];
+    let clean = judged("aaaaaaaaa", &runs, &Actions::default(), &[], &[], None);
+    let review = judged("aaaaaaaaa", &runs, &conflicting, &[], &[], None);
+    assert_eq!(review.state, State::Approved, "what was approved stays so");
+    assert_eq!(review.title(), clean.title());
+    assert_eq!(review.conflict.as_deref(), Some("main"));
+    assert_eq!(clean.conflict, None);
 }
 
 #[test]

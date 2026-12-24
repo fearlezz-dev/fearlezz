@@ -76,6 +76,8 @@ stage = "look"
 tests = "junit"
 stills = "stills/**/*.png"
 films = "films/**/*.webm"
+# How long each animation in the films is set to take (ee/app/e2e/times.ts).
+texts = "texts/**/*.txt"
 # The page builds and runs the comparison (ee/compare over crates/fearlezz-compare) and compares
 # the CLI's fixtures with it.
 inputs = ["ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "crates/fearlezz/tests/fixtures/compare/**", "devenv.nix", "devenv.lock"]

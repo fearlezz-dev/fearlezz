@@ -383,8 +383,8 @@ notes: number,
  */
 weakened: boolean, 
 /**
- * The base branch its head conflicts with, when the head's review says no CI runs for it
- * for that reason (`review::State::Conflict`).
+ * The base branch its head conflicts with while it is open, wherever its proof stands: a
+ * work that passed keeps saying so beside it.
  */
 conflict?: string | null, 
 /**
@@ -592,7 +592,9 @@ preview?: string | null,
  */
 missing?: Array<ReviewMissing>, 
 /**
- * The base branch the head conflicts with, when that is why no CI ran for it.
+ * The base branch GitHub says the head conflicts with, wherever its proof stands: one that
+ * was approved before its base moved on stays approved, and cannot merge until a push
+ * resolves it.
  */
 conflict?: string | null, 
 /**

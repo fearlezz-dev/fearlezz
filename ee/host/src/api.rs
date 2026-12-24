@@ -137,7 +137,8 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
     let pull = open.pull.as_ref();
     // A work is one branch; the pull request it gets is kept once a run names one. A local run
     // finds or makes the work and changes nothing of it but this: its head is what CI and GitHub
-    // say. Any run of the branch opens its work again if GitHub said the branch was deleted.
+    // say. Any run of the branch opens its work again if GitHub said the branch was deleted. What
+    // GitHub said of merging the head before says nothing of a new one.
     let statement = if local {
         db.prepare(
             "INSERT INTO works (id, repo, repository, branch) VALUES (?1, ?2, ?3, ?4) \
@@ -158,6 +159,8 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
              pull_url = COALESCE(excluded.pull_url, works.pull_url), gone = NULL, \
              head_at = CASE WHEN works.head IS NOT excluded.head AND NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
                THEN excluded.head_at ELSE works.head_at END, \
+             mergeable = CASE WHEN works.head IS NOT excluded.head AND NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
+               THEN NULL ELSE works.mergeable END, \
              head = CASE WHEN works.head IS NULL OR NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
                THEN excluded.head ELSE works.head END \
              RETURNING id, repository, branch, pull, pull_title, pull_url",

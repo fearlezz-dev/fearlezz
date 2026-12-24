@@ -10,7 +10,8 @@
 //!
 //! When it is due next (`schedule`): half a minute after it last moved, doubling to ten minutes
 //! while its review waits on CI or a run still runs, or its pull request has no head the host knows
-//! yet; an hour once the review stands while its pull request is open; a day otherwise, but a
+//! yet, or GitHub still computes whether it merges; an hour once the review stands while its pull
+//! request is open; a day otherwise, but a
 //! closed work (its pull request closed or its branch gone) that owes GitHub nothing (each record
 //! confirmed, or refused for good) is left alone a week after it closed. A webhook is only a hint
 //! (`hint`): it makes its work due now and wakes its room, whose alarm observes it, so a webhook
@@ -18,7 +19,8 @@
 //! into one more observing: each counts up `works.hinted`, and the due time observing stores holds
 //! only while the count is the one it read before asking GitHub. What observing writes compares
 //! rows, never times, since each isolate has its own clock. A CI run opening makes its work due now
-//! too.
+//! too. A base branch that moved on makes the open pull requests into it due now (`hint_into`), since
+//! only GitHub knows which of them conflict with it from then on.
 //!
 //! The rooms' alarms run the observing; the schedule (`watchdog`) only wakes the rooms of works
 //! whose due time passed a while ago, as an alarm Cloudflare gave up on would leave them.
@@ -119,10 +121,20 @@ fn rank_sql(of: &str) -> String {
     )
 }
 
-/// What observing work `work` found, as the writes its room runs one after another: the runs
-/// it closes, then what GitHub said, which derives the review again. Only GitHub is asked here;
-/// nothing is written until the room runs them, so a failure leaves the work as it was.
-pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::Result<Vec<Write>> {
+/// What observing a work found.
+#[derive(Default)]
+pub(crate) struct Observed {
+    /// The writes its room runs one after another: the runs it closes, then what GitHub said,
+    /// which derives the review again.
+    pub(crate) writes: Vec<Write>,
+    /// Whether GitHub still computes if the open pull request merges into its base, as it does
+    /// each time either moved: it answers when asked again soon.
+    pub(crate) computing: bool,
+}
+
+/// Asks GitHub where work `work` stands. Nothing is written until the room runs the writes, so
+/// a failure leaves the work as it was.
+pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::Result<Observed> {
     let db = env.d1("DB")?;
     let asked = now() as f64;
     let Some(watched) = db
@@ -136,16 +148,17 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
         .first::<Watched>(None)
         .await?
     else {
-        return Ok(Vec::new());
+        return Ok(Observed::default());
     };
     let mut writes = silent(&db, work, asked).await?;
     // A work only local runs made has no pull request and no head GitHub knows: its branch may
     // never have been pushed.
+    let mut computing = false;
     if watched.head.is_none() && watched.pull.is_none() {
-        return Ok(writes);
+        return Ok(Observed { writes, computing });
     }
     let Some(token) = github::installation_token(config, &watched.repository).await? else {
-        return Ok(writes);
+        return Ok(Observed { writes, computing });
     };
     let mut statements = Vec::new();
     let mut closed_moved = false;
@@ -155,6 +168,7 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
             let said = github::pull(&token, config, &watched.repository, number).await?;
             if let Some(said) = said {
                 closed_moved = pull(&watched, work, number, &said, asked, &mut statements);
+                computing = said.open && said.mergeable.is_none();
                 if (said.open || head.is_empty()) && !said.head.is_empty() {
                     head = said.head;
                 }
@@ -198,7 +212,7 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
         derive: Derive::Review,
         wake: None,
     });
-    Ok(writes)
+    Ok(Observed { writes, computing })
 }
 
 /// Closes, as cancelled, the local runs of `work` that said nothing for an hour: they have no
@@ -283,13 +297,13 @@ fn pull(
         ));
     }
     let new_head = !said.head.is_empty() && watched.head.as_deref() != Some(said.head.as_str());
-    // What GitHub says of merging this head: 0 conflicts with its base, 1 merges, null while
-    // it still computes it.
-    let (mergeable, base) = match said.mergeable {
-        Some(false) => (Value::from(0.0), Value::from(said.base.as_str())),
-        Some(true) => (Value::from(1.0), Value::Null),
-        None => (Value::Null, Value::Null),
+    // What GitHub says of merging this head into its base: 0 conflicts, 1 merges, null while it
+    // still computes it.
+    let mergeable = match said.mergeable {
+        Some(merges) => Value::from(f64::from(u8::from(merges))),
+        None => Value::Null,
     };
+    let base = Value::from(said.base.as_str());
     if new_head || watched.gone.is_some() {
         // A head a CI run brought after GitHub was asked is newer than this answer: the head
         // moves only from the one observing read.
@@ -655,14 +669,26 @@ async fn ended(
     Ok(writes)
 }
 
-/// Stores when work `work` is due next from where it now stands, and answers it (seconds since
-/// the epoch; None when nothing is left to watch). A hint or a run that made it due again while
-/// it was observed (its `hinted` count moved from `hinted`) keeps the time it set.
+/// How an observing ended, for when the work is due next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// GitHub was not read: it is tried again at the next due time.
+    Failed,
+    /// GitHub said where the work stands.
+    Settled,
+    /// It said so, but still computes whether the pull request merges (`Observed::computing`).
+    Computing,
+}
+
+/// Stores when work `work` is due next from where it now stands and how observing it `ended`,
+/// and answers it (seconds since the epoch; None when nothing is left to watch). A hint or a run
+/// that made it due again while it was observed (its `hinted` count moved from `hinted`) keeps
+/// the time it set.
 pub(crate) async fn schedule(
     db: &D1Database,
     work: &str,
     hinted: f64,
-    observed: bool,
+    ended: Ended,
 ) -> worker::Result<Option<f64>> {
     #[derive(Deserialize)]
     struct Standing {
@@ -724,6 +750,10 @@ pub(crate) async fn schedule(
     let settled = standing.owed == 0.0;
     let due = if standing.head.is_none() && standing.pull.is_none() {
         silent
+    } else if ended == Ended::Computing && open {
+        let due = now + step;
+        step = (step * 2.0).clamp(FIRST_STEP, LONGEST_STEP);
+        Some(due)
     } else if (waits_on_ci || standing.head.is_none()) && open {
         step = (step * 2.0).clamp(FIRST_STEP, LONGEST_STEP);
         Some(now + step)
@@ -755,7 +785,7 @@ pub(crate) async fn schedule(
     ];
     // Only an observing that read GitHub counts for Check again; a failed one is tried again
     // at the next due time and Check again says GitHub has not answered.
-    if observed {
+    if ended != Ended::Failed {
         writes.push(
             db.prepare("UPDATE works SET observed = ?2, observed_hinted = MAX(COALESCE(observed_hinted, 0), ?3) WHERE id = ?1")
                 .bind(&[work.into(), now.into(), hinted.into()])?,
@@ -845,6 +875,45 @@ pub(crate) async fn hint_branch(env: &Env, repo: &str, branch: &str) -> worker::
         Some(work) => hint(env, &work).await,
         None => Ok(()),
     }
+}
+
+/// How many pull requests into a base are observed at once when it moves; the others are on their
+/// hourly cadence.
+const HINTED_AT_ONCE: f64 = 50.0;
+
+/// The hint that base branch `base` of `repo` (lowercased) moved on: whether each open pull request
+/// into it still merges is GitHub's to say again, so their works are due now, those that changed
+/// last first. A room that does not wake is logged, and the others still are.
+pub(crate) async fn hint_into(env: &Env, repo: &str, base: &str) -> worker::Result<()> {
+    #[derive(Deserialize)]
+    struct Moved {
+        id: String,
+    }
+    let works = env
+        .d1("DB")?
+        .prepare(
+            "UPDATE works SET due = ?3, due_step = ?4, hinted = hinted + 1 WHERE id IN ( \
+               SELECT w.id FROM works w WHERE w.repo = ?1 AND w.base = ?2 AND w.pull IS NOT NULL AND w.gone IS NULL \
+               AND NOT COALESCE((SELECT closed FROM pulls p WHERE p.repo = w.repo AND p.number = w.pull), 0) \
+               ORDER BY w.active DESC LIMIT ?5) \
+             RETURNING id",
+        )
+        .bind(&[
+            repo.into(),
+            base.into(),
+            (now() as f64).into(),
+            FIRST_STEP.into(),
+            HINTED_AT_ONCE.into(),
+        ])?
+        .all()
+        .await?
+        .results::<Moved>()?;
+    for work in works {
+        if let Err(error) = room::wake(env, &work.id).await {
+            worker::console_error!("the room of work {} did not wake: {error}", work.id);
+        }
+    }
+    Ok(())
 }
 
 /// The schedule's watchdog: wakes the rooms of works whose due time passed a while ago, as an

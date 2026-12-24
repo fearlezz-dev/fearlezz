@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
 import { pageOf, placeOf, sharedBy } from "./place";
 import type { CheckHealth, Lane, Listed } from "./proof";
-import { dur, failedSoFar, failsMost, ListingFeed, openSummary, openWork, pace, sectionOfKey, sections, stacked, steps, trend, upsert } from "./repository";
+import { ListingFeed, conflictOf, dur, failedSoFar, failsMost, openSummary, openWork, pace, sectionOfKey, sections, stacked, steps, trend, upsert } from "./repository";
 import { canSay, maySignIn } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
@@ -57,6 +57,24 @@ describe("the repository page", () => {
       ["running", 1],
       ["passed", 1],
     ]);
+  });
+
+  test("a passed work that conflicts with its base needs something done, and one that waits for a look still says so first", () => {
+    const works = [
+      listed("green", 1, 90, { standing: "passed" }),
+      listed("approved", 2, 80, { standing: "passed", conflict: "main" }),
+      listed("look", 3, 70, { standing: "waits", conflict: "main" }),
+      listed("merged", 4, 60, { standing: "passed", conflict: "main", work: { repository: "owner/repo", branch: "merged", closed: true } }),
+    ];
+    expect(sections({ repository: "owner/repo", works }).groups.map((g) => [g.kind, g.works.map((w) => w.work.branch)])).toEqual([
+      ["waits", ["look"]],
+      ["failing", ["approved"]],
+      ["passed", ["green"]],
+      ["closed", ["merged"]],
+    ]);
+    expect(works.map(conflictOf)).toEqual([undefined, "main", "main", undefined]);
+    // Its word says it already.
+    expect(conflictOf(listed("clash", 5, 45, { standing: "conflict", conflict: "main" }))).toBeUndefined();
   });
 
   test("a running run's failures so far show apart; a failed or conflicting row says nothing of them", () => {
