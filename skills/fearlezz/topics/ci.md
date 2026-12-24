@@ -1,0 +1,4 @@
+# Proof in CI
+
+- `fearlezz run --ci` proves a commit for CI. It says nothing about the work and keeps no journal. On the base branch itself it runs every check not on a schedule (`--scheduled` runs only those). On GitHub Actions it writes the job summary: proven or not, each blocker with why and what to do, each weakening as a diff of the config, every check, and the changed pictures for a person to review on the pull request, with a link to the proof page when the repository sends the proof to the proof host. It writes nothing to the pull request; a person reviews it there as usual. Only CI writes these; the developer reads them, not your output.
+- A check whose `on` names only platforms with another `os` than this machine's is `left to CI`: its leg in CI proves it, and it never holds the work here. Dropping a platform from a check's `on` weakens the proof.

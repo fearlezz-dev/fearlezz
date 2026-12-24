@@ -13,7 +13,7 @@ use worker::{Env, Request, Response};
 
 use crate::access::{self, Action, Viewer};
 use crate::work::{Derive, Event, NOTE_COLUMNS, NoteRow, Statement, Write, read};
-use crate::{Answer, Config, Refusal, crypto, not_found, now, room, say};
+use crate::{Answer, Config, Refusal, crypto, early, not_found, now, room, say};
 
 /// `POST /api/v2/runs/<run>/notes`: a person with write access notes what should change on a
 /// picture of a run. A local run takes notes too, though never a verdict: that is how feedback
@@ -163,7 +163,8 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
             also_column(&note.also).into(),
         ],
     );
-    // A note says its pictures are not right now: the looks right on each is taken back with it.
+    // A note says its pictures are not right now: the looks right on each is taken back with it,
+    // an early one too.
     let take_back = note.pictures().map(|picture| {
         Statement::new(
             "DELETE FROM verdicts WHERE work = ?1 AND check_id = ?2 AND picture = ?3",
@@ -174,7 +175,13 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
             ],
         )
     });
-    let statements = std::iter::once(insert).chain(take_back).collect();
+    let early = note
+        .pictures()
+        .map(|picture| early::take_back(&run.work, &note.check, picture));
+    let statements = std::iter::once(insert)
+        .chain(take_back)
+        .chain(early)
+        .collect();
     changed(env, &run.work, statements, &note).await?;
     Ok(Response::from_json(&json!({ "note": note }))?.with_status(201))
 }

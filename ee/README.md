@@ -50,7 +50,7 @@ with their login, no pull request, no job), of repositories GitHub gives them wr
 (cached 5 minutes like every role), and uploads their blobs. `installed` then names the
 repository: `GET /api/v2/installed?repository=<owner/name>`. A local run is the agent's word: it
 never moves the work's head or review, the check run or the comment, and takes no verdict or
-accept (notes, yes). The CLI waits at most 2 seconds to connect and 5 without a byte moving, and
+accept (notes, yes, and an early yes on a still, which only CI makes count; see Review). The CLI waits at most 2 seconds to connect and 5 without a byte moving, and
 after one failure sends nothing more for that run.
 
 The bodies are the serde types of `crates/fearlezz-proof/src/events.rs`.
@@ -61,12 +61,12 @@ The bodies are the serde types of `crates/fearlezz-proof/src/events.rs`.
 | `GET /api/v2/cli` | Needs no token. `200 {"latest": "<version>" \| null, "minimum": "<version>"}` (`version::Cli`): the newest release of Fearlezz, from GitHub's releases of `fearlezz-dev/fearlezz` and kept an hour (`null` when GitHub could not say), and `CLI_MINIMUM`, the lowest CLI version whose runs the host takes. |
 | `POST /api/v2/runs` | Body `Open` (an OIDC token opens only a CI source, a CLI token only a local one with no `pull`, `400` otherwise): `{"repository", "branch", "pull"?: {"number", "title", "url"?}, "head", "base", "source": {"kind": "ci", "job", "run_url"?, "run_id", "run_attempt", "runner_name", "leg"?, "planned"?, "workflow"?, "gate"?}, "checks": ["<id>", ...]}`, the checks it plans in order; a CI source names its job exactly with `GITHUB_JOB`,
 `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and `RUNNER_NAME`, which tell the legs of a matrix apart. A run of a proof Fearlezz split over several jobs (`fearlezz run --ci --leg`) also names its `leg` (`linux`, `macos/ui`), the leg it counts as in review whatever GitHub names its job, and `planned`, every leg of its plan: the review stays running until each has a run. Its gate (`fearlezz run --ci --gate`) opens a run of its own with no checks, `gate: true` and the plan of its attempt in `planned` (the same plan, also when it left no leg), and closes it with the gate's proof without its pictures, which the legs' runs show. A CI source names its `workflow` file (`.github/workflows/proof.yml`, from `GITHUB_WORKFLOW_REF`), by which the host knows the repository's proof workflows. Refused unless installed. Makes the work (one branch of one repository) if it is new. `201 {"run": "<id>", "url": "<page url>"}`. |
-| `POST /api/v2/runs/<run>/checks` | Body `{"started": {"check": "<id>"}}` when a check starts, or `{"finished": {"check": <proof.json check entry>, "files": {"<path>": {"sha256", "size"}}, "look"?: <look>, "since"?: {"<picture>": {"<key>": <same>}}}}` when it ends, with the files it made (its output at `outputs/<id>.log`, its pictures at `looks/<folder>/...`) and, for a check that takes pictures, its look: the pictures compared with the base commit, as in `proof.json` (`400` when the look is of another check), and `since`: for each picture, whether it looks the same as each picture `approved` named for it. A check the run did not plan joins at the end. `200 {"missing": ["<sha256>", ...]}`: the blobs the host does not hold yet. |
+| `POST /api/v2/runs/<run>/checks` | Body `{"started": {"check": "<id>"}}` when a check starts, or `{"finished": {"check": <proof.json check entry>, "files": {"<path>": {"sha256", "size"}}, "look"?: <look>, "since"?: {"<picture>": {"<key>": <same>}}}}` when it ends, with the files it made (its output at `outputs/<id>.log`, its pictures at `looks/<folder>/...`) and, for a check that takes pictures, its look: the pictures compared with the base commit, as in `proof.json` (`400` when the look is of another check), and `since`: for each picture, whether it looks the same as each picture `approved` named for it. A check the run did not plan joins at the end. `200 {"missing": ["<sha256>", ...]}`: the blobs the host does not hold yet. `409` once the run is closed, and on a local run for a second end that shows other pictures or files than the first, or names a file of another check with other content. |
 | `POST /api/v2/runs/<run>/weakenings` | A CI run asks this before it judges what its change weakens; the gate of a split proof asks through its own run. Body `{"weakened": [<weakening>, ...]}`, one per part, each `{"check" or "setting", "hows", "was"?, "now"?}`: the part by name, every way it weakened, and the part as TOML in the base and the head config where it is there. `200 {"accepted": <accept> \| null}`: the admin's accept of the run's head (`{"head", "weakened", "by", "at"}`) when it covers exactly these weakenings (each part and its ways, in any order; never the TOML), nothing more or less, else `null`. `409` for a local run. |
 | `GET /api/v2/runs/<run>/approved` | `200 {"<check>": {"<picture>": {"<key>": <marks> or null}}}`: for each picture of the work, the key of the newest looks right and of the pictures its open notes were made on, each with the marks its run's look gave that film, which the comparison times it from. A CI run compares each of its pictures with these before it says the check finished. |
 | `GET /api/v2/runs/<run>/blobs/<sha256>` | The bytes of a file of the run's repository by its SHA-256, so the run can compare with an approved picture; `404` for one the host does not hold. |
 | `PUT /api/v2/blobs/<sha256>` | The bytes of one missing file, with `Content-Length`. Stored by content, per repository, so a file that did not change is sent once. `204`. |
-| `POST /api/v2/runs/<run>/done` | Body `{"proof": <proof.json>, "files": {...}}`: every file of the bundle. `409 {"error", "missing": [...]}` while a blob is missing (send them and say done again); otherwise the run is done, the proof's entries and looks are the checks' final word, and it answers `200 {"url": "<page url>"}`. |
+| `POST /api/v2/runs/<run>/done` | Body `{"proof": <proof.json>, "files": {...}}`: every file of the bundle. `409 {"error", "missing": [...]}` while a blob is missing (send them and say done again), and `409 {"error"}` once the run is closed or when a local run shows another still, or another content of a picture, than it already did; otherwise the run is done, the proof's entries and looks are the checks' final word, and it answers `200 {"url": "<page url>"}`. |
 
 A refusal answers `{"error": "<what to do>"}` with `401` for a token that does not pass, `403`
 for a repository without the app or a token for another repository or ref, `400` for a body
@@ -152,8 +152,8 @@ of its open pages, which hibernate with it, and runs every write to the work, on
 event to its pages, then the review derived again when the write can move it. So pages get the
 events in the order of their `seq`, each one more than the one before, and the review last
 written is derived from the newest state. Nothing in a write waits for GitHub: the room's alarm
-publishes the review right after (see Review), and every call to GitHub gives up after 10
-seconds. The live connection's messages are `events::Live`:
+publishes the review right after (see Review), what a CI run's `done` asks of the people with an
+early yes is asked before its write, and every call to GitHub gives up after 10 seconds. The live connection's messages are `events::Live`:
 
 - first `{"kind": "snapshot", "seq", "work", "runs"}`: the work, its newest 20 runs and the CI runs of its head (at most 100), each with
   its checks in order (planned, `started` at a time, or with their `entry`, and their `look`
@@ -162,10 +162,11 @@ seconds. The live connection's messages are `events::Live`:
   (a new run), `started`, `finished` (with the check's look, its pictures' content keys and its
   `since`, if any), `done` (with every look and key) or `cancelled` (its job ended without done);
 - and `{"kind": "work", "seq", "change"}` for what belongs to the work, not one run: a
-  `verdict`, a verdict `withdrawn` (its `check`, `picture` and content `key`), the head's `review`
+  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), the head's `review`
   as it now stands, or the CI jobs `waiting` for a runner.
 
-The snapshot also carries the work's `review`, its `verdicts` and its `waiting` jobs.
+The snapshot also carries the work's `review`, its `verdicts`, its `early` yeses and its `waiting`
+jobs.
 
 A look reaches pages, in a snapshot or an event, only once every picture it names is held: CI
 sends a check's end before the pictures the host lacks, so until then a page could only show
@@ -400,6 +401,37 @@ gets the permission. Its person is asked again.
   screen's viewport, theme or every variant, or any of its variants picked one by one on its board.
   Saying a picture looks right resolves its open notes in the same write, by the same
   person (the `verdict` event carries them as `resolved`).
+- **An early yes is a looks right on a still of a finished local run**, before CI took it. The
+  local run stays the agent's word: the yes is no verdict, is kept apart (`early_yes`) and moves
+  nothing by itself. It counts for a CI run only when, as that run says done, all of this holds:
+  - the run is of the same work (one branch of one repository), and its proof shows the same
+    picture of the same check;
+  - the run took it itself with exactly the same before, the same after (by the SHA-256 of the
+    files the host holds, never the tolerant comparison `since` uses) and the same result of
+    comparing them, which is where the page pointed the person, with the same summary and under the same name in parts;
+  - the run is of this repository's own code: a push of the branch, or a pull request GitHub says
+    then is from no fork;
+  - GitHub says then, to the app and never from the cache, that the same person (by user id, not
+    login) may still write the repository. It says so when they give it too;
+  - no open note is on the picture. An early yes is refused while one is, and a note made later
+    takes it back for good;
+  - when the person looked at another still in its place (`looked`, one look answering for several
+    that show the same change), their yes on that one still stands, and the run took that one
+    exactly as seen too, showing all that changed on this one. Taking back the yes on that one
+    takes this one back with it, and so does giving that one again: say it of that one first.
+
+  What the page shows of a local run is what the host holds. A check of a
+  local run ends once: another end with another look or other files is refused (`409`), as is a
+  done with other stills than a check showed or other content of a picture, since a person may be
+  looking at it, there or beside another run. No path a run names has a `.`, `..` or
+  empty segment or a control character (`400`): a browser would ask for another file. A name two
+  pictures of a check have takes no early yes. No run, CI's neither, changes once it is done.
+
+  Each CI run is settled by itself (`early_counted`), so a later push asks all of it again, and
+  neither the same inputs nor a rerecording carries an early yes over. When GitHub or the host
+  cannot say, it does not count and the picture waits for a look. A person takes it back as they
+  do a verdict, on the local run or on the CI run it counts for. The review's picture says
+  `early`, with the person and the local run in its `verdict`.
 - **A picture needs change while an open note is on it**; that is derived, never stored.
   Making a note takes back the looks right on its picture in the same write, so resolving its
   last note brings it back to not looked at yet. Each picture of
@@ -441,8 +473,8 @@ gets the permission. Its person is asked again.
 
 | Call | Does |
 | --- | --- |
-| `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`. `403` without write access; `409` for a local run, a picture with nothing to look at, or one whose files are not all in yet. |
-| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back the verdict on that picture's content, which waits for a look again. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
+| `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when two pictures of the check have the name, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
+| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |

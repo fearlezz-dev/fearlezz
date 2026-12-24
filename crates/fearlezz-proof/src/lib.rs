@@ -8,6 +8,7 @@
 //! derived, never stored.
 
 pub mod asked;
+pub mod early;
 pub mod events;
 pub mod findings;
 pub mod floor;

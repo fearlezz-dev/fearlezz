@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use fearlezz_proof::early::Early;
 use fearlezz_proof::events::{
     Change, Keys, Live, Run, RunCheck, RunState, Snapshot, Source, Work, WorkChange,
 };
@@ -23,7 +24,7 @@ use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, D1Result, Env};
 
 use crate::room::Pages;
-use crate::{Config, jobs, repository, review as reviews};
+use crate::{Config, early, jobs, repository, review as reviews};
 
 /// How many runs a page shows, newest first, besides the CI runs of the work's head: an agent's
 /// many local runs never push the runs its review is of off the page.
@@ -154,6 +155,12 @@ impl Statement {
             })
             .collect();
         db.prepare(&self.sql).bind(&binds)
+    }
+
+    /// Whether this query answers a row.
+    pub(crate) async fn answers(&self, db: &D1Database) -> worker::Result<bool> {
+        let rows = self.prepare(db)?.raw::<Value>().await?;
+        Ok(!rows.is_empty())
     }
 }
 
@@ -692,6 +699,7 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         db.prepare(VERDICTS).bind(&[work.into()])?,
         jobs::statement(db, work)?,
         open_notes(db, work)?,
+        early::statement(db, work)?,
     ];
     statements.extend(run_statements(
         db,
@@ -701,7 +709,7 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         &[work.into(), RUNS_SHOWN.into(), HEAD_RUNS_SHOWN.into()],
     )?);
     let results = db.batch(statements).await?;
-    let [works, verdicts, waiting, notes, runs @ ..] = results.as_slice() else {
+    let [works, verdicts, waiting, notes, yeses, runs @ ..] = results.as_slice() else {
         return Err(worker::Error::RustError(
             "D1 answered another number of results".into(),
         ));
@@ -732,6 +740,7 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         runs: assemble(runs)?.into_iter().map(|(run, _)| run).collect(),
         review,
         verdicts,
+        early: early::yeses(yeses)?,
         waiting: jobs::read(waiting)?,
         notes: notes_of(notes)?,
     }))
@@ -746,6 +755,8 @@ pub struct OfHead {
     /// and the base GitHub said the head conflicts with (`reconcile::observe`).
     pub actions: Actions,
     pub verdicts: Vec<Verdict>,
+    /// The early yeses on its stills, each with the CI runs it counts for (`early.rs`).
+    pub early: Vec<Early>,
     pub notes: Vec<Note>,
 }
 
@@ -763,6 +774,7 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         jobs::jobs_statement(db, work, head)?,
         db.prepare("SELECT base FROM works WHERE id = ?1 AND head = ?2 AND mergeable = 0")
             .bind(&[work.into(), head.into()])?,
+        early::statement(db, work)?,
     ];
     // The head's runs, the runs open notes were made on, to tell whether a picture changed
     // since its note, and the runs verdicts were given on, whose inputs a verdict holds on.
@@ -780,6 +792,7 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         attempts,
         head_jobs,
         conflict,
+        yeses,
         runs @ ..,
     ] = results.as_slice()
     else {
@@ -805,6 +818,7 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
                 .map(|r| r.base),
         },
         verdicts,
+        early: early::yeses(yeses)?,
         notes: notes_of(notes)?,
     })
 }

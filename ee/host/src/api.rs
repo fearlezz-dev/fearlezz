@@ -23,7 +23,9 @@ use worker::{D1Database, Data, Env, Request, Response};
 use crate::access::{self, Action, Person, Viewer};
 use crate::oidc::{self, Token};
 use crate::work::{self, Derive, Event, RUNS, RunRow, Statement, WorkRow, Write};
-use crate::{Answer, Config, Refusal, cli, crypto, files, github, now, reconcile, review, room};
+use crate::{
+    Answer, Config, Refusal, cli, crypto, early, files, github, now, reconcile, review, room, shown,
+};
 
 /// Who writes a run.
 enum Writer {
@@ -303,9 +305,41 @@ async fn writable(
 ) -> Result<RunRow, Refusal> {
     let row = owned(env, config, db, writer, id).await?;
     if work::state(&row.state) != RunState::Running {
-        return Err(Refusal::new(409, "the run is closed; open another"));
+        return Err(closed());
     }
     Ok(row)
+}
+
+fn closed() -> Refusal {
+    Refusal::new(409, "the run is closed; open another")
+}
+
+/// Answers a row while CI run `id` still runs: it may end between what `writable` read and a
+/// write, and what it ended with is never changed after. A local run is held to more (`shown.rs`).
+fn running(id: &str) -> Statement {
+    Statement::new(
+        "SELECT 1 FROM runs WHERE id = ?1 AND state = 'running'",
+        [id.into()],
+    )
+}
+
+/// Runs `write` to run `run` only when `keeps` answers a row in the work's room.
+async fn write_keeping(
+    env: &Env,
+    run: &RunRow,
+    keeps: Statement,
+    write: &Write,
+) -> Result<(), Refusal> {
+    if room::write_if(env, &run.work, keeps, write).await? {
+        Ok(())
+    } else if run.local()? {
+        Err(Refusal::new(
+            409,
+            "the run is closed, or this says other than what it already showed, which a person may be looking at; open another",
+        ))
+    } else {
+        Err(closed())
+    }
 }
 
 /// The run `id`, when the writer may write it, open or closed: what `writable` finds before it
@@ -398,7 +432,7 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     let run = writable(env, config, &db, &writer, id).await?;
     // A check the run did not plan joins at the end.
     let place = "(SELECT COALESCE(MAX(position), -1) + 1 FROM checks WHERE run = ?1)";
-    let (mut statements, change, files) = match step {
+    let (mut statements, change, files, keeps) = match step {
         Step::Started { check } => {
             refuse_empty(&check)?;
             let at = now() as f64;
@@ -409,7 +443,12 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                 ),
                 [id.into(), check.as_str().into(), at.into()],
             );
-            (vec![statement], Change::Started { check, at }, Files::new())
+            (
+                vec![statement],
+                Change::Started { check, at },
+                Files::new(),
+                running(id),
+            )
         }
         Step::Finished {
             check,
@@ -419,6 +458,7 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         } => {
             refuse_empty(&check.id)?;
             refuse_bad_files(&files)?;
+            refuse_bad_paths(look.as_deref())?;
             if let Some(look) = &look
                 && look.check != check.id
             {
@@ -427,6 +467,11 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                     format!("the look is of {}, not of {}", look.check, check.id),
                 ));
             }
+            let keeps = if run.local()? {
+                shown::check_keeps(id, &check.id, look.as_deref(), &files)?
+            } else {
+                running(id)
+            };
             let mut statements = vec![finished(id, &check, &files)?];
             statements.extend(want(&run.repo, &files)?);
             if let Some(look) = &look {
@@ -448,7 +493,7 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                 keys: Keys::new(),
                 since,
             };
-            (statements, change, files)
+            (statements, change, files, keeps)
         }
     };
     statements.push(touch(id));
@@ -464,7 +509,7 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
             Derive::No
         },
     };
-    room::write(env, &run.work, &write).await?;
+    write_keeping(env, &run, keeps, &write).await?;
     let missing = lacks(&db, &run.repo, &files).await?;
     Ok(Response::from_json(&Missing { missing })?)
 }
@@ -646,6 +691,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     let done: Done = serde_json::from_value(body)
         .map_err(|e| Refusal::new(400, format!("proof is not a proof.json: {e}")))?;
     refuse_bad_files(&done.files)?;
+    refuse_bad_paths(&done.proof.looks)?;
     let db = env.d1("DB")?;
     let run = writable(env, config, &db, &writer, id).await?;
     if let Some(repository) = &done.proof.repository
@@ -664,6 +710,11 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         });
         return Ok(Response::from_json(&answer)?.with_status(409));
     }
+    let keeps = if run.local()? {
+        shown::done_keeps(id, &done.proof.looks, &done.files)?
+    } else {
+        running(id)
+    };
     let mut statements = vec![Statement::new(
         "UPDATE runs SET state = 'done', proof = ?2, files = ?3 WHERE id = ?1",
         [
@@ -680,6 +731,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         statements.push(record_look(id, look)?);
     }
     statements.push(touch(id));
+    statements.extend(early::counted(config, &db, &run, &done.proof, &done.files).await);
     let change = Change::Done {
         checks: done.proof.checks.clone(),
         looks: done.proof.looks.clone(),
@@ -695,7 +747,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
             Derive::Review
         },
     };
-    room::write(env, &run.work, &write).await?;
+    write_keeping(env, &run, keeps, &write).await?;
     let url = work::page_url(
         config,
         &run.repository,
@@ -936,6 +988,7 @@ fn refuse_empty(check: &str) -> Result<(), Refusal> {
 }
 
 fn refuse_bad_files(files: &Files) -> Result<(), Refusal> {
+    files.keys().try_for_each(|path| refuse_bad_path(path))?;
     match files.iter().find(|(_, file)| !is_sha256(&file.sha256)) {
         Some((path, _)) => Err(Refusal::new(
             400,
@@ -943,6 +996,32 @@ fn refuse_bad_files(files: &Files) -> Result<(), Refusal> {
         )),
         None => Ok(()),
     }
+}
+
+fn refuse_bad_paths<'a>(looks: impl IntoIterator<Item = &'a Look>) -> Result<(), Refusal> {
+    looks
+        .into_iter()
+        .flat_map(|look| &look.items)
+        .flat_map(|item| [&item.before, &item.after, &item.webp])
+        .flatten()
+        .try_for_each(|path| refuse_bad_path(path))
+}
+
+/// A path with a `.`, `..` or empty segment: a browser asks for another file than the one it
+/// names, so a page would show other content than the host reads at it. Nor a control character,
+/// which a layer between may cut a path at.
+fn refuse_bad_path(path: &str) -> Result<(), Refusal> {
+    if path.chars().any(char::is_control)
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+    {
+        return Err(Refusal::new(
+            400,
+            format!(
+                "{path:?} is no plain path: it has an empty, . or .. segment, or a control character"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn is_sha256(text: &str) -> bool {

@@ -130,6 +130,30 @@ describe("review", () => {
     expect(next.verdicts).toEqual([verdict("writer")]);
   });
 
+  test("an early yes is kept apart from the verdicts, one per picture, until it is taken back or noted", () => {
+    const early = (picture: string, by: string) => ({ check: "screens", picture, key: "a", by, at: 1, run: "local", head: "abc1234" });
+    const one = applyWork(snapshot, 4, { kind: "early", early: early("card.png", "writer") });
+    const two = applyWork(one, 5, { kind: "early", early: early("card.png", "admin") });
+    const three = applyWork(two, 6, { kind: "early", early: early("other.png", "writer") });
+    expect(three.early?.map((e) => [e.picture, e.by])).toEqual([["card.png", "admin"], ["other.png", "writer"]]);
+    expect(three.verdicts).toBeUndefined();
+    const back = applyWork(three, 7, { kind: "withdrawn", check: "screens", picture: "card.png" });
+    expect(back.early?.map((e) => e.picture)).toEqual(["other.png"]);
+    const note = { id: "n1", check: "screens", picture: "elsewhere.png", also: ["other.png"], run: "r1", head: "abc1234", side: "after" as const, region: { x: 0, y: 0, w: 1, h: 1 }, words: "tight", by: "w", at: 1, state: "open" as const };
+    expect(applyWork(back, 8, { kind: "note", note }).early).toEqual([]);
+  });
+
+  test("an early yes given by looking at another picture goes with the one on that picture", () => {
+    const early = (picture: string, looked?: string) => ({ check: "screens", picture, key: "a", by: "writer", at: 1, run: "local", head: "abc1234", ...(looked && { looked }) });
+    const both = applyWork(applyWork(snapshot, 4, { kind: "early", early: early("card.png") }), 5, { kind: "early", early: early("list.png", "card.png") });
+    expect(both.early?.map((e) => e.picture)).toEqual(["card.png", "list.png"]);
+    expect(applyWork(both, 6, { kind: "withdrawn", check: "screens", picture: "card.png" }).early).toEqual([]);
+    expect(applyWork(both, 6, { kind: "withdrawn", check: "screens", picture: "list.png" }).early?.map((e) => e.picture)).toEqual(["card.png"]);
+    expect(applyWork(both, 6, { kind: "early", early: early("card.png") }).early?.map((e) => e.picture)).toEqual(["card.png"]);
+    const note = { id: "n1", check: "screens", picture: "card.png", run: "r1", head: "abc1234", side: "after" as const, region: { x: 0, y: 0, w: 1, h: 1 }, words: "tight", by: "w", at: 1, state: "open" as const };
+    expect(applyWork(both, 6, { kind: "note", note }).early).toEqual([]);
+  });
+
   test("edited notes take their new words", () => {
     const note = { id: "n1", check: "screens", picture: "card.png", run: "r1", head: "abc1234", side: "after" as const, region: { x: 0, y: 0, w: 1, h: 1 }, words: "tight", by: "w", at: 1, state: "open" as const };
     const noted = { ...snapshot, notes: [note, { ...note, id: "n2", words: "dark" }] };
