@@ -4,6 +4,7 @@
 // strip says who gave it.
 
 import { For, Show, createSignal } from "solid-js";
+import { bare } from "./admin";
 import { ago } from "./ago";
 import { DiffLines } from "./DiffLines";
 import { Button } from "./parts/Button";
@@ -37,7 +38,7 @@ export function Weakenings(props: { review: Review }) {
 }
 
 /** One weakened part: its name and each way it weakened, and on request the change itself,
- * its part of the config on the base and on the head, and why it waits for a person. */
+ * its part of the config on the base and on the head. */
 function WeakeningRow(props: { weakening: Weakening }) {
   const [open, setOpen] = createSignal(false);
   const w = () => props.weakening;
@@ -54,7 +55,7 @@ function WeakeningRow(props: { weakening: Weakening }) {
           <For each={w().hows}>
             {(how, i) => (
               <span data-how>
-                {how.replace(/^it /, "")}
+                {bare(how)}
                 {i() < w().hows.length - 1 ? ", " : ""}
               </span>
             )}
@@ -69,7 +70,6 @@ function WeakeningRow(props: { weakening: Weakening }) {
       <Show when={open()}>
         <div class="wk-change">
           <DiffLines was={w().was} now={w().now} />
-          <p class="wk-soft">Fearlezz can't tell whether this proves as much as before. Accept only if it does.</p>
         </div>
       </Show>
     </li>

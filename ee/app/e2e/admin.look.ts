@@ -6,7 +6,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { show } from "./host";
-import { ADMIN_STATES, REPOSITORY_PATH } from "./states";
+import { ADMIN_FULL, ADMIN_STATES, REPOSITORY_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -39,9 +39,18 @@ test("a weaker proof shows its TOML before and after, and only an admin may acce
   await show(page, REPOSITORY_PATH, ADMIN_STATES.full!);
   const admin = section(page);
   await expect(admin.getByText("weaker", { exact: true })).toBeVisible();
+  await expect(admin.getByText("runs another command, no longer runs on macos", { exact: true })).toBeVisible();
   await expect(admin.locator("[data-admin-accept]")).toBeEnabled();
   await expect(admin.getByText('run = "cargo test --workspace"')).toBeVisible();
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
+});
+
+test("a record GitHub refused is not said to be tried again", async ({ page }) => {
+  const owed = { check_runs: 0, comments: 0, tried_at: null, error: null, next_at: null, blocked: [{ kind: "comment", pull: 137, why: "GitHub answered 403" }] };
+  await show(page, REPOSITORY_PATH, { ...ADMIN_STATES.full!, admin: { ...ADMIN_FULL, owed } });
+  await page.keyboard.press("6");
+  await expect(section(page).locator("[data-owed]")).toContainText("GitHub answered 403");
+  await expect(section(page).locator("[data-owed]")).not.toContainText("Fearlezz tries");
 });
 
 test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc takes it back", async ({ page }) => {
@@ -55,7 +64,7 @@ test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc ta
   // A, the button and /accept each only ask.
   await page.keyboard.press("a");
   const confirm = admin.locator("[data-accept-confirm]");
-  await expect(confirm).toContainText("Accept: Enter, Esc to cancel");
+  await expect(confirm).toContainText("Sure? Its proof job runs again.");
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
   await stills(page, "admin/accept-confirm");
   await page.keyboard.press("Escape");
@@ -106,7 +115,7 @@ test("nothing waiting is one all clear strip with Check all again", async ({ pag
   const admin = section(page);
   await expect(admin.getByText("all clear")).toBeVisible();
   await expect(admin.getByText("Nothing stuck, nothing owed, nothing to accept")).toBeVisible();
-  await expect(admin).toContainText("the sweep last looked 3m ago at 14 open works");
+  await expect(admin).toContainText("Last looked 3m ago, at 14 open works.");
   const asked = page.waitForRequest((r) => r.url().endsWith("/api/v2/check"));
   await admin.getByRole("button", { name: /Check all again/ }).click();
   expect((await asked).postDataJSON()).toEqual({ repository: "seamlezz/fearlezz" });

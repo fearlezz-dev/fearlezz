@@ -1,6 +1,6 @@
 // A work's review that has not settled though GitHub says its CI ended: once past its grace, a
 // needs you sheet says so with the cause in one sentence, Check again (R) for a person with
-// write access, and the run on GitHub; without write access the button is dashed and the sweep
+// write access, and the run on GitHub; without write access the button is dashed and one
 // sentence says what happens by itself. What Check again found stays in a sheet after it, as the
 // review it settled arrives live.
 //
@@ -14,7 +14,7 @@ import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
 import type { Review, Run, Stuck, Work } from "./proof";
-import { type Looker, canSay, signedIn } from "./review";
+import { type Looker, canSay, roleOf, signedIn } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./admin.css";
@@ -30,7 +30,8 @@ export function stuckShown(review: Review | null | undefined, now: number): Stuc
 }
 
 export function StuckSheet(props: { work: Work; review: Review | null | undefined; runs: Run[]; viewer: Looker | undefined; now: number }) {
-  const [checked, setChecked] = createSignal<Checked>();
+  // What Check again answered, and the head it was asked of.
+  const [checked, setChecked] = createSignal<{ said: Checked; head: string | undefined }>();
   const [asking, setAsking] = createSignal(false);
   const [error, setError] = createSignal("");
   const stuck = () => stuckShown(props.review, props.now);
@@ -45,9 +46,10 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
     if (asking()) return;
     setAsking(true);
     setError("");
+    const head = props.review?.head;
     const said = await post<Checked>("/api/v2/check", { repository: props.work.repository, branch: props.work.branch });
     setAsking(false);
-    if (said.ok) setChecked(said.answer);
+    if (said.ok) setChecked({ said: said.answer, head });
     else setError(said.error);
   };
   onMount(() => {
@@ -77,11 +79,28 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
       }),
     );
   });
-  const result = () => {
+  const proving = () => props.review?.state === "ci" || props.review?.state === "running";
+  const settled = () => !!props.review && !props.review.stuck && !proving();
+  // The answer stands until review moves on from it: it proves again, or got stuck anew.
+  createEffect((was: boolean) => {
+    const now = settled();
+    if ((was && !now) || (proving() && !props.review?.stuck)) setChecked(undefined);
+    return now;
+  }, false);
+  const result = (): ReturnType<typeof checkedLine> | undefined => {
     const c = checked();
-    if (!c) return undefined;
-    if (!c.checked || !c.review) return { mark: "asked", tone: "quiet" as const, says: "GitHub has not answered yet; this page updates when it does." };
-    return checkedLine(c.review.state, c.review.stuck);
+    const live = props.review;
+    // A push after it: what was checked is no longer the work.
+    if (!c || live?.head !== c.head) return undefined;
+    // The review as it stands says more than the answer did, once it settled.
+    if (live && settled()) {
+      const line = checkedLine(live.state, undefined);
+      // Its title names the job to run again.
+      return live.state === "cancelled" ? { ...line, says: `${live.title[roleOf(props.viewer)]}.` } : line;
+    }
+    const { said } = c;
+    if (!said.checked || !said.review) return { mark: "asked", tone: "quiet" as const, says: "GitHub has not answered yet; this page updates when it does." };
+    return checkedLine(said.review.state, said.review.stuck);
   };
   return (
     <div class="ad-stuck" data-stuck-sheet data-offers-r={stuck() && may() ? "" : undefined}>
@@ -139,7 +158,6 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
           >
             <div class="ad-result" data-checked role="status">
               <p>{r().says}</p>
-              <Show when={props.review?.title}>{(title) => <p class="ad-soft">Review now: {title()[roleOf(props.viewer)]}.</p>}</Show>
             </div>
           </Card>
         )}
@@ -151,9 +169,3 @@ export function StuckSheet(props: { work: Work; review: Review | null | undefine
 /** How long after GitHub said its CI ended a review counts as stuck, in seconds: the proof
  * model's `STUCK_GRACE`. */
 const STUCK_GRACE = 120;
-
-/** Which title of the review a person reads: the one their role can act on. */
-function roleOf(viewer: Looker | undefined): "read" | "write" | "admin" {
-  const role = signedIn(viewer)?.role;
-  return role === "admin" ? "admin" : role === "write" ? "write" : "read";
-}

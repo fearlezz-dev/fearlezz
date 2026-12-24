@@ -546,7 +546,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
                       { name: "look::a_gone_picture_still_shows", file: "crates/fearlezz/tests/look.rs", failed: true },
                       { name: "queue::waits_behind_the_slot_holder", file: "crates/fearlezz/tests/queue.rs", failed: true, flaky: true },
                     ],
-                    failure: { what: "check `tests` failed", why: "its command ended with exit code 101", fix: "fix what it reports; the check page shows the end of its output" },
+                    failure: { what: "check `tests` failed", why: "its command ended with exit code 101", fix: "fix what its output reports" },
                     output: [
                       "running 412 tests",
                       "test look::a_changed_still_is_compared ... ok",
@@ -574,7 +574,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
                     failure: {
                       what: "check `clippy` failed",
                       why: "blocking findings, such as crates/fearlezz/src/prove.rs:212 clippy::redundant_clone",
-                      fix: "fix the findings; the check page lists them",
+                      fix: "fix every finding",
                     },
                   }),
                 },

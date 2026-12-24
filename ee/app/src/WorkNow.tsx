@@ -372,7 +372,7 @@ function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker |
       <Card level="needs" title="A weaker proof waits for your accept" count={<Mark level="strong">accept</Mark>} seed="now">
         <div class="wk-in">
           <p class="wk-big">{what()}</p>
-          <p class="wk-soft">Fearlezz can't tell whether it proves as much as before. Read each change below and accept only if it does.</p>
+          <p class="wk-soft">Fearlezz can't tell if it still proves as much. Read each change below, then decide.</p>
           <div class="wk-act">
             <Button
               kind="filled"

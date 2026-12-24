@@ -47,7 +47,7 @@ function Failure(props: { check: Check }) {
       end={dur(props.check.seconds)}
     >
       <Show when={!props.check.failure && !findings().length && !named().tests.length && !props.check.output?.trim()}>
-        <p class="wk-soft">It said no more than that it failed; its run on GitHub has its whole log.</p>
+        <p class="wk-soft">It gave no reason. Its run on GitHub has the whole log.</p>
       </Show>
       <Show when={props.check.failure}>
         {(item) => (
