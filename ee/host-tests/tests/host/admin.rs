@@ -21,7 +21,7 @@ fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
 }
 
 /// Check again on the work of `branch` of `owner/review`.
-pub(crate) fn check_again(cookie: &str, branch: &str) -> Answer {
+fn check_again(cookie: &str, branch: &str) -> Answer {
     tool(
         "/api/v2/check",
         cookie,
@@ -32,7 +32,7 @@ pub(crate) fn check_again(cookie: &str, branch: &str) -> Answer {
 /// A pull request whose CI run opened and whose proof job then ended on GitHub, while neither
 /// the run's done nor any webhook reached the host, and its room will not look for a day: its
 /// review still says CI is proving.
-pub(crate) fn stuck_on_ci(number: u64, branch: &str, runner: &str) -> String {
+fn stuck_on_ci(number: u64, branch: &str, runner: &str) -> String {
     review_proven();
     let head = commit(&format!("a{number}"));
     webhook(

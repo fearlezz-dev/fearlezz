@@ -10,8 +10,6 @@
 mod access;
 #[path = "host/admin.rs"]
 mod admin;
-#[path = "host/asks.rs"]
-mod asks;
 #[path = "host/browser.rs"]
 mod browser;
 #[path = "host/companion.rs"]
@@ -745,48 +743,12 @@ fn main() {
             merge::a_merge_whose_answer_was_lost_is_merged_and_not_refused,
         ),
         (
-            "a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch",
-            asks::a_passed_proof_with_pictures_waiting_opens_a_look_for_who_works_on_its_branch,
+            "a_merge_still_owed_is_withdrawn_once_its_proof_fails",
+            merge::a_merge_still_owed_is_withdrawn_once_its_proof_fails,
         ),
         (
-            "running_the_fan_out_twice_changes_nothing",
-            asks::running_the_fan_out_twice_changes_nothing,
-        ),
-        (
-            "a_weaker_proof_opens_an_accept_for_an_admin_which_closes_once_accepted",
-            asks::a_weaker_proof_opens_an_accept_for_an_admin_which_closes_once_accepted,
-        ),
-        (
-            "passed_looked_and_mergeable_opens_a_merge_which_closes_only_once_github_merged",
-            asks::passed_looked_and_mergeable_opens_a_merge_which_closes_only_once_github_merged,
-        ),
-        (
-            "a_head_that_moved_refuses_the_merge_and_says_why",
-            asks::a_head_that_moved_refuses_the_merge_and_says_why,
-        ),
-        (
-            "github_refusing_a_merge_is_said_in_plain_words_and_the_wait_stays",
-            asks::github_refusing_a_merge_is_said_in_plain_words_and_the_wait_stays,
-        ),
-        (
-            "a_merge_owed_is_withdrawn_once_its_review_no_longer_passes",
-            asks::a_merge_owed_is_withdrawn_once_its_review_no_longer_passes,
-        ),
-        (
-            "a_stuck_review_opens_a_wait_only_after_the_sweep_failed",
-            asks::a_stuck_review_opens_a_wait_only_after_the_sweep_failed,
-        ),
-        (
-            "full_send_merges_by_itself_with_the_rule_recorded",
-            asks::full_send_merges_by_itself_with_the_rule_recorded,
-        ),
-        (
-            "someone_without_write_access_never_gets_a_merge",
-            asks::someone_without_write_access_never_gets_a_merge,
-        ),
-        (
-            "a_merge_closes_the_efforts_of_its_branch_that_land_once",
-            asks::a_merge_closes_the_efforts_of_its_branch_that_land_once,
+            "a_merge_githubs_rules_refuse_says_githubs_own_reason",
+            merge::a_merge_githubs_rules_refuse_says_githubs_own_reason,
         ),
         (
             "the_person_says_an_effort_is_done_or_not",

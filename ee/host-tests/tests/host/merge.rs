@@ -217,3 +217,65 @@ pub(crate) fn a_merge_whose_answer_was_lost_is_merged_and_not_refused() {
     merging(844, "merged");
     assert_eq!(github.merges("owner/review", 844).len(), 1, "merged once");
 }
+
+pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_proof_fails() {
+    let head = passed(845, "merge/withdrawn");
+    merging(845, "ready");
+    let writer = sign_in("writer-code", "/");
+    let github = &world().github;
+    // GitHub fails for now, so the merge stays owed.
+    github.refuse_merge("owner/review", 845, 502, "Server Error");
+    assert_eq!(press(&writer, 845).status, 202, "asked");
+    let owed =
+        "SELECT tries FROM outbox WHERE repo = 'owner/review' AND pull = 845 AND kind = 'merge'";
+    eventually(|| match world().worker.query(owed).as_slice() {
+        [merge] if merge["tries"].as_f64() > Some(0.0) => Ok(()),
+        rows => Err(format!("no merge tried: {rows:?}")),
+    });
+    // The proof of the same head runs again and fails.
+    let job = Job::pull("owner/review", 845, "merge/withdrawn")
+        .at(&head, 845)
+        .again();
+    let run = job.open(&["screens"]);
+    job.done(&run.id, &[entry("screens", "failed")], &[]);
+    let review = review_of(845);
+    assert_eq!(review["state"], "failed", "{review:#}");
+    assert_eq!(review["merging"], Value::Null, "nothing to merge any more");
+    // GitHub would merge it now, but the host no longer asks it to.
+    github.merges_again("owner/review", 845);
+    world()
+        .worker
+        .sql("UPDATE outbox SET next_at = 0 WHERE repo = 'owner/review' AND pull = 845");
+    wakes(845);
+    let left = world().worker.query(owed);
+    assert_eq!(left, Vec::<Value>::new(), "nothing owed GitHub");
+    assert_eq!(
+        github.merges("owner/review", 845),
+        Vec::<Value>::new(),
+        "never merged"
+    );
+}
+
+pub(crate) fn a_merge_githubs_rules_refuse_says_githubs_own_reason() {
+    passed(846, "merge/rules");
+    merging(846, "ready");
+    let writer = sign_in("writer-code", "/");
+    let github = &world().github;
+    github.refuse_merge(
+        "owner/review",
+        846,
+        405,
+        "Required status check \"build\" is expected.",
+    );
+    assert_eq!(press(&writer, 846).status, 202, "asked");
+    assert_eq!(
+        merging(846, "refused")["why"],
+        "GitHub would not merge it: Required status check \"build\" is expected.",
+        "the page says what GitHub said"
+    );
+    assert_eq!(
+        github.merges("owner/review", 846),
+        Vec::<Value>::new(),
+        "nothing merged"
+    );
+}

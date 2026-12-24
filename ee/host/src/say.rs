@@ -232,7 +232,7 @@ pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answe
 /// `login`, an admin, accepts what CI run `run` weakens at its head: kept in its work's room,
 /// then the failed proof job runs again. `409` unless the run is done with weakenings; `502`
 /// when the accept is kept but GitHub did not run the job again.
-pub(crate) async fn accept_as(
+async fn accept_as(
     env: &Env,
     config: &Config,
     db: &D1Database,
@@ -247,7 +247,7 @@ pub(crate) async fn accept_as(
 
 /// What accepting the weakenings of CI run `run` at its head as `login` writes: `409` unless
 /// the run is done with weakenings. The accept is no event of its own: the review it moves is.
-pub(crate) async fn accept_write(
+async fn accept_write(
     db: &D1Database,
     run: &RunRow,
     login: &str,
@@ -296,7 +296,7 @@ pub(crate) async fn accept_write(
 
 /// Runs the failed proof job of `run` again, or says to run it on GitHub: `502`, the accept
 /// already kept.
-pub(crate) async fn rerun_or_say(config: &Config, run: &RunRow) -> Result<(), Refusal> {
+async fn rerun_or_say(config: &Config, run: &RunRow) -> Result<(), Refusal> {
     if let Err(error) = rerun(config, run).await {
         worker::console_error!(
             "the proof job of {} did not run again: {error}",
@@ -310,49 +310,6 @@ pub(crate) async fn rerun_or_say(config: &Config, run: &RunRow) -> Result<(), Re
         ));
     }
     Ok(())
-}
-
-/// What saying every picture of `review` that waits for a look looks right writes, as `login`,
-/// on work `work`: a verdict on each picture's content, on the newest CI run of the head that
-/// shows its check. A picture that waits has no open note to resolve.
-pub(crate) async fn looks_right_writes(
-    db: &D1Database,
-    work: &str,
-    review: &review::Review,
-    login: &str,
-) -> worker::Result<Vec<Write>> {
-    let mut writes = Vec::new();
-    for picture in review.waiting() {
-        let run: Option<String> = db
-            .prepare(
-                "SELECT c.run FROM checks c JOIN runs r ON r.id = c.run WHERE r.work = ?1 AND r.head = ?2 \
-                 AND c.id = ?3 AND json_extract(r.source, '$.kind') = 'ci' ORDER BY r.rowid DESC LIMIT 1",
-            )
-            .bind(&[work.into(), review.head.as_str().into(), picture.check.as_str().into()])?
-            .first(Some("run"))
-            .await?;
-        let Some(run) = run else { continue };
-        let verdict = Verdict {
-            check: picture.check.clone(),
-            picture: picture.name.clone(),
-            key: picture.key.clone(),
-            by: login.to_owned(),
-            at: now() as f64,
-            run,
-            head: review.head.clone(),
-        };
-        writes.push(Write {
-            statements: vec![verdict_statement(work, &verdict)],
-            event: Some(Event::work(WorkChange::Verdict {
-                verdict,
-                resolved: Vec::new(),
-                narrowed: Vec::new(),
-            })),
-            wake: None,
-            derive: Derive::Review,
-        });
-    }
-    Ok(writes)
 }
 
 /// The statement that keeps `verdict` on work `work`.
