@@ -98,10 +98,17 @@ describe("regionBetween", () => {
 });
 
 describe("sidesOf", () => {
-  test("a draft on both sides needs both, and falls back to the side drawn on", () => {
-    const draft: Draft = { side: "before", region: { x: 0, y: 0, w: 1, h: 1 } };
-    expect(sidesOf(draft, false)).toBe("before");
-    expect(sidesOf(draft, true)).toBe("both");
+  const draft: Draft = { side: "before", region: { x: 0, y: 0, w: 1, h: 1 } };
+  test("a note is on the side drawn on, or on both when ticked", () => {
+    const pair = { before: "a.png", after: "b.png" };
+    expect(sidesOf(draft, pair)).toBe("before");
+    expect(sidesOf({ ...draft, both: true }, pair)).toBe("both");
+  });
+  test("on a picture with one side it is on that one, wherever it was drawn", () => {
+    for (const both of [false, true]) {
+      expect(sidesOf({ ...draft, both }, { before: null, after: "b.png" })).toBe("after");
+      expect(sidesOf({ ...draft, side: "after", both }, { before: "a.png", after: null })).toBe("before");
+    }
   });
 });
 

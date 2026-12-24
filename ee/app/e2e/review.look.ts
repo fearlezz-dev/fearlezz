@@ -1151,9 +1151,11 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   await page.keyboard.press("n");
   const words = page.locator("textarea[data-words]");
   await words.fill("Too tight");
-  // The rest of the proof lies over the words on a phone, so it makes way for them.
+  // The rest of the proof and the keys may lie over the words, so they make way for them.
   await page.locator("[data-open-proof]").click();
   await expect(page.locator(".rv-proof")).toHaveCount(1);
+  await page.keyboard.press("?");
+  await expect(page.locator("[data-keys]")).toHaveCount(1);
   await page.evaluate(
     () =>
       new Promise<void>((done) => {
@@ -1164,6 +1166,7 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   await expect(page).toHaveURL(/#review$/);
   await expect(words).toHaveValue("Too tight");
   await expect(page.locator(".rv-proof")).toHaveCount(0);
+  await expect(page.locator("[data-keys]")).toHaveCount(0);
   await expect(page.locator("[data-held]")).toBeVisible();
   await words.fill("");
   await page.goBack();

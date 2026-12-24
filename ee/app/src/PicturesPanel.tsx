@@ -712,7 +712,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       if (!p) return false;
       show(changeOf(p.key) ? "changes" : "rest", p.key);
     }
-    // On a phone these lie over the words.
+    // These may lie over the words.
+    setKeysShown(false);
     setProof(false);
     setIndexOpen(false);
     setHeld(true);
@@ -1561,8 +1562,7 @@ function ReviewBar(props: {
       {
         check: props.shown.check,
         picture: props.shown.picture.name,
-        // A new run may have only one side of the picture the words were kept on.
-        side: sidesOf(d, !!d.both && on.picture.before != null && on.picture.after != null),
+        side: sidesOf(d, on.picture),
         region: d.region,
         ...(props.time != null ? { time: hundredths(props.time) } : {}),
         words: text,

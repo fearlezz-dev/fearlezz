@@ -86,8 +86,10 @@ export function regionBetween(a: [number, number], b: [number, number]): Region 
 /** Whether a drawn region is large enough to be meant, not a click. */
 export const meant = (r: Region) => r.w > 0.01 && r.h > 0.01;
 
-/** The side a note of `draft` is on: both when the person ticked it, else the side drawn on. */
-export const sidesOf = (draft: Draft, both: boolean): NoteSide => (both ? "both" : draft.side);
+/** The side a note of `draft` is on: both when the person ticked it, else the side drawn on. On a
+ * picture with one side it is that one: a new run may have dropped the side the words were kept on. */
+export const sidesOf = (draft: Draft, on: { before: string | null; after: string | null }): NoteSide =>
+  on.after == null ? "before" : on.before == null ? "after" : draft.both ? "both" : draft.side;
 
 /** What a note says when it is made: where, when, the words, the note it was made from, and the
  * other pictures of the change it is made on. */
