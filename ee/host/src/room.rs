@@ -333,12 +333,13 @@ impl WorkRoom {
         let db = self.env.d1("DB")?;
         let (due, hinted) = reconcile::due(&db, work).await?;
         let observing = due.is_some_and(|due| due <= crate::now() as f64);
-        let ended = match observing {
-            true => self.observe(work).await.unwrap_or_else(|error| {
+        let ended = if observing {
+            self.observe(work).await.unwrap_or_else(|error| {
                 worker::console_error!("work {work} was not observed: {error}");
                 Ended::Failed
-            }),
-            false => Ended::Failed,
+            })
+        } else {
+            Ended::Failed
         };
         // Stored even when sending failed, so a failed send never makes the work observed again.
         let owed = outbox::send(&self.env, work).await;
@@ -382,9 +383,10 @@ impl WorkRoom {
         let config = Config::from(&self.env)?;
         let observed = reconcile::observe(&self.env, &config, work).await?;
         self.run(work, observed.writes).await?;
-        Ok(match observed.computing {
-            true => Ended::Computing,
-            false => Ended::Settled,
+        Ok(if observed.computing {
+            Ended::Computing
+        } else {
+            Ended::Settled
         })
     }
 

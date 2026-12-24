@@ -98,7 +98,7 @@ fn local_with_still(branch: &str, before: &[u8], after: &[u8]) -> (Job, String) 
 
 /// The page shows its newest runs only, but always every CI run of the work's head: an agent that
 /// runs again and again never pushes the pictures that wait for a look off the page.
-pub fn many_local_runs_never_hide_the_ci_run_whose_pictures_wait() {
+pub(crate) fn many_local_runs_never_hide_the_ci_run_whose_pictures_wait() {
     let (_, waits) = review_with_pictures(296, "local/many", &json!({}));
     let job = Job::local("owner/review", "local/many", &cli_token("writer"));
     for _ in 0..21 {

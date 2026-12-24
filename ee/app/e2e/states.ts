@@ -1175,7 +1175,6 @@ export const REPOSITORY_STATES: Record<string, World> = {
         listed(8, "feat/dark-mode", "feat: dark mode", { work: { repository: REPOSITORY, branch: "feat/dark-mode", pull: { number: 8, title: "feat: dark mode" }, closed: true } }),
         listed(9, "fix/typo", "fix: a typo in the README", { work: { repository: REPOSITORY, branch: "fix/typo", pull: { number: 9, title: "fix: a typo in the README" }, closed: true } }),
         listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main", latest: null }),
-        listed(11, "feat/approved", "feat: an approval that outlives its base", { conflict: "main" }),
       ],
     },
     health: REPOSITORY_HEALTH,
@@ -1199,6 +1198,24 @@ export const REPOSITORY_STATES: Record<string, World> = {
   },
   // The host could not answer for its health: one notice says so, once.
   unloaded: { live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] } },
+};
+
+/** Works that conflict with their base: one that passed before its base moved on, one whose
+ * pictures wait, and one no CI ran for. */
+export const REPOSITORY_CONFLICTS: World = {
+  live: {
+    kind: "snapshot",
+    repository: REPOSITORY,
+    main: "main",
+    works: [
+      listed(0, "main", null),
+      listed(1, "feat/profile-save", "feat: save the profile in one step", { pictures: 5, conflict: "main" }),
+      listed(2, "feat/approved", "feat: an approval that outlives its base", { conflict: "main" }),
+      listed(3, "feat/share-links", "feat: share a work's page", { conflict: "main", latest: null }),
+      listed(5, "chore/bump-wrangler", "chore: bump wrangler"),
+    ],
+  },
+  health: REPOSITORY_HEALTH,
 };
 
 

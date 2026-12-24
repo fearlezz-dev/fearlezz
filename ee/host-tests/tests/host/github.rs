@@ -983,7 +983,7 @@ impl FakeGitHub {
     }
 
     /// Pull request `number` of `repo` goes into `base` instead of `main`.
-    pub(crate) fn into_base(&self, repo: &str, number: u64, base: &str) {
+    pub(crate) fn goes_into(&self, repo: &str, number: u64, base: &str) {
         let mut state = self.state.lock().unwrap();
         state
             .bases

@@ -128,7 +128,7 @@ impl Row {
         // closed work merges no more.
         let conflict = match self.merges() {
             Merges::Conflicts(base) if self.work.closed == 0.0 => Some(base.to_owned()),
-            _ => None,
+            Merges::Conflicts(_) | Merges::Cleanly | Merges::Unknown => None,
         };
         let latest = match (self.run_head, self.run_source, self.run_state) {
             (Some(head), Some(source), Some(state)) => Some(Latest {

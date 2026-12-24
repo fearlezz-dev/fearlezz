@@ -5,7 +5,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, show } from "./host";
-import { REPOSITORY_PATH, REPOSITORY_STATES, WORK, WORK_PATH } from "./states";
+import { REPOSITORY_CONFLICTS, REPOSITORY_PATH, WORK, WORK_PATH } from "./states";
 
 const row = (page: Page, id: string) => page.locator(`[data-run="${id}"]`);
 const lists = (page: Page) => page.locator("[data-looks-of]");
@@ -109,7 +109,7 @@ test("an approved head that conflicts with its base says both", async ({ page })
 });
 
 test("a repository's row says a conflict beside where the work stands", async ({ page }) => {
-  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.works!);
+  await show(page, REPOSITORY_PATH, REPOSITORY_CONFLICTS);
   const passed = page.locator('[data-section="work"] [data-work="feat/approved"]');
   await expect(passed).toContainText("passed");
   await expect(passed.locator("[data-conflict='main']")).toHaveText("conflicts with main");
@@ -117,4 +117,9 @@ test("a repository's row says a conflict beside where the work stands", async ({
   const unproven = page.locator('[data-section="work"] [data-work="feat/share-links"]');
   await expect(unproven).toContainText("merge conflict with main");
   await expect(unproven.locator("[data-conflict]")).toHaveCount(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page).toHaveScreenshot(["repository", "conflicts", `${colorScheme}.png`]);
+  }
 });

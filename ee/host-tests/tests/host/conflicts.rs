@@ -136,9 +136,10 @@ fn pushed(run: u64, branch: &str) -> Value {
 fn once_conflicting(number: u64, base: Option<&str>) -> Value {
     eventually(|| {
         let review = review_of(number);
-        match review["conflict"].as_str() == base {
-            true => Ok(review),
-            false => Err(format!("not {base:?}: {review:#}")),
+        if review["conflict"].as_str() == base {
+            Ok(review)
+        } else {
+            Err(format!("not {base:?}: {review:#}"))
         }
     })
 }
@@ -148,13 +149,14 @@ pub(crate) fn an_approved_head_says_its_base_moved_into_a_conflict_and_stays_app
     let github = &world().github;
     // A base of its own, so no other test's pull request is asked about.
     let base = "conflicts/base";
-    github.into_base("owner/review", 294, base);
+    github.goes_into("owner/review", 294, base);
     let head = merge::passed(294, "conflicts/proven");
     let ready = eventually(|| {
         let review = review_of(294);
-        match review["merging"]["kind"] == "ready" {
-            true => Ok(review),
-            false => Err(format!("{review:#}")),
+        if review["merging"]["kind"] == "ready" {
+            Ok(review)
+        } else {
+            Err(format!("{review:#}"))
         }
     });
     assert_eq!(ready.get("conflict"), None, "{ready:#}");
@@ -170,9 +172,12 @@ pub(crate) fn an_approved_head_says_its_base_moved_into_a_conflict_and_stays_app
     merged["pull_request"]["head"]["repo"]["full_name"] = json!("someone/review");
     merged["pull_request"]["base"]["ref"] = json!(base);
     webhook("pull_request", &merged);
-    eventually(|| match github.asked("GET", asked) > before {
-        true => Ok(()),
-        false => Err("GitHub is not asked again".to_owned()),
+    eventually(|| {
+        if github.asked("GET", asked) > before {
+            Ok(())
+        } else {
+            Err("GitHub is not asked again".to_owned())
+        }
     });
     observed_pull(294);
     assert_eq!(review_of(294)["merging"]["kind"], "ready", "nothing new");
@@ -199,7 +204,8 @@ pub(crate) fn an_approved_head_says_its_base_moved_into_a_conflict_and_stays_app
     webhook("workflow_run", &pushed(4294, base));
     let review = once_conflicting(294, None);
     assert_eq!(review["merging"]["kind"], "ready", "{review:#}");
-    assert_eq!(listed(294).get("conflict"), None);
+    let row = listed(294);
+    assert_eq!(row.get("conflict"), None, "{row:#}");
 
     // It conflicts once more, as the pull request it is stacked on was pushed to. A push of its own
     // resolves it. The CI run of the new head reaches the host
