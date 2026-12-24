@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { apply } from "./live";
-import { counts, filmAt, gaps, grouped, groupings, hundredths, lanes, marksAt, parts, picturesOf, screensOf, stepAt, stillMarks, timelineAt, timelineEnd } from "./pictures";
+import { counts, filmAt, gaps, grouped, groupings, hundredths, lanes, marksAt, parts, picturesOf, plainSummary, screensOf, stepAt, stillMarks, timelineAt, timelineEnd } from "./pictures";
 import type { Check, Comparison, Look, Pair, Picture, PictureChange, Run, Snapshot } from "./proof";
 
 const picture = (name: string, change: PictureChange, extra: Partial<Picture> = {}): Picture => ({
@@ -198,6 +198,15 @@ const pair = (before: number, after: number, before_at: number, after_at: number
 });
 
 describe("films", () => {
+  test("a film whose loads took another time says how late the rest is", () => {
+    const said = (total_after: number, longer?: number) =>
+      plainSummary(picture("a.webm", "timing", { kind: "film", comparison: { verdict: "timing", size_before: [1, 1], size_after: [1, 1], total_before: 3, total_after, longer } as Comparison }));
+    expect(said(5, 0.25)).toBe("Same pictures, different timing: 5.00 s long, was 3.00 s. Without loading and motion: 0.25 s longer.");
+    expect(said(3, -1.4)).toBe("Same pictures, different timing: 3.00 s long, was 3.00 s. Without loading and motion: 1.40 s shorter.");
+    expect(said(5, 2)).toBe("Same pictures, different timing: 5.00 s long, was 3.00 s.");
+    expect(said(5)).toBe("Same pictures, different timing: 5.00 s long, was 3.00 s.");
+  });
+
   // The after film holds its second state longer, and its third state differs.
   const pairs = [pair(0, 0, 0, 0, 0), pair(1, 1, 1, 1.5, 0), pair(2, 2, 2, 3, 40)];
 

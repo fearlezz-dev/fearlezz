@@ -1239,6 +1239,12 @@ max_shift_at: number | null,
  */
 tail?: number | null, 
 /**
+ * How much longer the after film runs than the before film outside the time their checks
+ * called free, such as a load, in seconds. None for a still, and from a CLI that did not
+ * write it.
+ */
+longer?: number | null, 
+/**
  * How many stable states the before film holds.
  */
 states_before: number, 

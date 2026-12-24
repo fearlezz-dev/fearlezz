@@ -1098,3 +1098,123 @@ fn a_scroll_that_ends_a_little_further_is_a_change() {
     let c = compared(&scrolled(&before, None), &scrolled(&after, None));
     assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
 }
+
+/// Marks at `at` seconds, with the stretches `free` as free spans.
+fn loading(at: &[(&str, f64)], free: &[(f64, f64)]) -> Marks {
+    Marks {
+        spans: free
+            .iter()
+            .map(|&(start, end)| Span {
+                name: "loading".into(),
+                start,
+                end,
+                timing: Timing::Free,
+            })
+            .collect(),
+        ..marks(at)
+    }
+}
+
+/// A film blank for `wait` tenths of a second, then with a box for `rest`.
+fn answered(wait: usize, x: usize, rest: usize) -> Frames {
+    Frames::runs(64, 48, &[(wait, None), (rest, Some(x))])
+}
+
+/// A film blank for `wait` tenths of a second, then with a box that moves after `held`.
+fn stepped(wait: usize, held: usize) -> Frames {
+    Frames::runs(64, 48, &[(wait, None), (held, Some(10)), (13, Some(40))])
+}
+
+/// The box moves 0.2 s later after the press, which alone waits for nobody.
+#[test]
+fn a_load_marked_free_may_take_seconds_longer() {
+    let c = marked(
+        (
+            &stepped(10, 10),
+            loading(&[("pressed", 1.5)], &[(0.0, 1.05)]),
+        ),
+        (
+            &stepped(40, 12),
+            loading(&[("pressed", 4.5)], &[(0.0, 4.05)]),
+        ),
+    );
+    assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+    assert!(c.within_budget(), "{c:?}");
+}
+
+/// A film that shows one load more than the other is only longer by what is no load.
+#[test]
+fn a_load_only_one_film_has_is_not_late() {
+    let c = marked(
+        (
+            &stepped(10, 10),
+            loading(&[("pressed", 1.5)], &[(0.0, 1.05)]),
+        ),
+        (
+            &Frames::runs(64, 48, &[(10, None), (12, Some(10)), (33, Some(40))]),
+            loading(&[("pressed", 1.5)], &[(0.0, 1.05), (2.3, 4.3)]),
+        ),
+    );
+    assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+    assert!(c.within_budget(), "{c:?}");
+}
+
+#[test]
+fn a_load_nobody_marked_free_is_late() {
+    for said in [true, false] {
+        let press = |at: f64| {
+            if said {
+                marks(&[("pressed", at)])
+            } else {
+                Marks::default()
+            }
+        };
+        let c = marked(
+            (&stepped(10, 10), press(1.5)),
+            (&stepped(40, 12), press(4.5)),
+        );
+        assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+        assert!(!c.within_budget(), "{c:?}");
+    }
+}
+
+/// Steps each a little late add up to a slower film, also when a faster load makes up for them,
+/// and free spans that overlap are free once.
+#[test]
+fn steps_that_add_up_are_late_however_long_the_load() {
+    let steps = |from: f64, each: f64| [("a", from), ("b", from + each), ("c", from + 2.0 * each)];
+    for (load, free) in [(30, 3.05), (10, 1.05)] {
+        let c = marked(
+            (&stepped(30, 27), loading(&steps(3.5, 1.0), &[(0.0, 3.05)])),
+            (
+                &stepped(load, 43),
+                loading(&steps(free + 0.45, 1.7), &[(0.0, free), (free - 1.0, free)]),
+            ),
+        );
+        assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+        assert!(
+            c.max_shift.abs() < 0.3 && c.tail.unwrap().abs() < 0.3,
+            "each step alone is within the budget: {c:?}"
+        );
+        assert!(!c.within_budget(), "{c:?}");
+    }
+}
+
+#[test]
+fn a_slower_end_after_a_free_load_is_late() {
+    let c = marked(
+        (&answered(10, 10, 10), loading(&[], &[(0.0, 1.05)])),
+        (&answered(40, 10, 25), loading(&[], &[(0.0, 4.05)])),
+    );
+    assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+    assert!(!c.within_budget(), "{c:?}");
+}
+
+#[test]
+fn what_a_slower_free_load_ends_on_is_still_compared() {
+    let c = marked(
+        (&answered(10, 10, 20), loading(&[], &[(0.0, 1.05)])),
+        (&answered(40, 40, 20), loading(&[], &[(0.0, 4.05)])),
+    );
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+}

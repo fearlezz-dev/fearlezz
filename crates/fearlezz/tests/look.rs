@@ -423,13 +423,17 @@ films = "films/**/*.gif"
 }
 
 /// A film whose box shows after a load that takes `src/load.txt` seconds, with a mark where the
-/// load ends when `src/mark.txt` says so.
+/// load ends when `src/mark.txt` says `yes`, or the load a free span when it says `free`, which
+/// ends a sixth of the load before the box shows.
 const WRITE_MARKED_FILM: &str = r#"set -e
 mkdir -p "$FEARLEZZ_OUT/films/home"
 load=$(cat src/load.txt)
 ffmpeg -v error -nostdin -f lavfi -i "color=c=white:s=64x48:r=10:d=$(awk "BEGIN{print $load + 1}")" -vf "drawbox=x=5:y=10:w=20:h=20:color=blue:t=fill:enable='gte(t,$load)'" "$FEARLEZZ_OUT/films/home/video.gif"
 if [ "$(cat src/mark.txt)" = yes ]; then
   echo "{\"kind\":\"mark\",\"film\":\"films/home/video.gif\",\"name\":\"loaded\",\"at\":$load}" >> "$FEARLEZZ_OUT/proof.jsonl"
+fi
+if [ "$(cat src/mark.txt)" = free ]; then
+  echo "{\"kind\":\"span\",\"film\":\"films/home/video.gif\",\"name\":\"loading\",\"start\":0,\"end\":$(awk "BEGIN{print $load * 5 / 6}"),\"timing\":\"free\"}" >> "$FEARLEZZ_OUT/proof.jsonl"
 fi
 "#;
 
@@ -471,8 +475,8 @@ fn a_film_that_loads_longer_before_its_mark_looks_the_same() {
 }
 
 /// What the final stage says when the box of the marked film shows after a load of `load`
-/// seconds instead of 0.3, with no mark to time it from.
-fn final_stage_with_load(load: &str) -> String {
+/// seconds instead of 0.3, with what `mark` makes its recorder say of the load.
+fn final_stage_with_load(load: &str, mark: &str) -> String {
     let repo = Repo::new(
         r#"
 [check.screens]
@@ -484,7 +488,7 @@ films = "films/**/*.gif"
         &[
             ("record.sh", WRITE_MARKED_FILM),
             ("src/load.txt", "0.3"),
-            ("src/mark.txt", "no"),
+            ("src/mark.txt", mark),
         ],
     );
     repo.branch("feat/slow");
@@ -498,17 +502,27 @@ films = "films/**/*.gif"
 
 #[test]
 fn a_film_only_a_little_late_waits_for_nobody_and_a_much_slower_one_does() {
-    let late = final_stage_with_load("0.8");
+    let late = final_stage_with_load("0.8", "no");
     assert!(late.contains("look screens: 1 timing"), "{late}");
     assert!(
         !late.contains("a person reviews them"),
         "half a second later is within the timing budget: {late}"
     );
-    let slow = final_stage_with_load("1.8");
+    let slow = final_stage_with_load("1.8", "no");
     assert!(slow.contains("look screens: 1 timing"), "{slow}");
     assert!(
         slow.contains("1 picture changed (screens): a person reviews them on the pull request"),
         "a second and a half later is past the budget: {slow}"
+    );
+    let free = final_stage_with_load("1.8", "free");
+    assert!(free.contains("look screens: 1 timing"), "{free}");
+    assert!(
+        free.contains("1.30 s to 2.80 s, +0.25 s outside free spans"),
+        "it says how much of that is no load: {free}"
+    );
+    assert!(
+        !free.contains("a person reviews them"),
+        "a load the check called free makes no film late: {free}"
     );
 }
 
