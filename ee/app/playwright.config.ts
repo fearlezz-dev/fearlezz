@@ -2,6 +2,7 @@
 // Fearlezz compares each still with the same test on the base commit, so there are no golden
 // files; Playwright only writes the pictures. Each run gets a free port in FEARLEZZ_PORT, so
 // two worktrees, or a worktree and its base, never collide.
+import { availableParallelism } from "node:os";
 import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.FEARLEZZ_PORT ?? 5174);
@@ -12,6 +13,9 @@ export default defineConfig({
   testMatch: "*.look.ts",
   fullyParallel: true,
   forbidOnly: true,
+  // Playwright's own default is half of the machine's processors, also when a quota lets this run
+  // use only a few of them. Too many browsers then share those few, and tests run out of time.
+  workers: Math.max(1, Math.floor(availableParallelism() / 2)),
   webServer: {
     command: `vite --port ${port} --strictPort`,
     url: `http://localhost:${port}`,
