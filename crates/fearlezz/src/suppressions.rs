@@ -369,6 +369,13 @@ fn page(rest: &str, before: &str, code: bool, open: &mut Open) -> Option<Next> {
         }
         None => {}
     }
+    // Svelte ends a block with `{/if}`, whose slash starts no regular expression.
+    if code && let Some(name) = rest.strip_prefix("{/") {
+        let after = name.trim_start_matches(|c: char| c.is_ascii_lowercase());
+        if after.len() < name.len() && after.trim_start().starts_with('}') {
+            return Some(Next::Code("{/".len()));
+        }
+    }
     for (start, end) in [
         ("<script", "</script"),
         ("<style", "</style"),
@@ -575,6 +582,19 @@ impl Rule {
             name: Some(name.into()),
             every: false,
         }
+    }
+
+    /// Whether `old` names this rule, or a group it is known to be in.
+    fn within(&self, old: &Rule) -> bool {
+        let (Some(name), Some(group)) = (&self.name, &old.name) else {
+            return old.name.is_none();
+        };
+        name == group
+            || group == "warnings"
+            || (old.every
+                && name
+                    .strip_prefix(group.as_str())
+                    .is_some_and(|rest| rest.starts_with('/')))
     }
 }
 
@@ -877,11 +897,22 @@ impl Found {
             && self.when == old.when
     }
 
+    /// Whether this is `old` with its code in another file. A module of tests that gets a file
+    /// of its own leaves its `cfg(test)` behind, and what held for the module holds for the file.
+    fn taken(&self, old: &Found) -> bool {
+        let as_there = Found {
+            file: false,
+            test: true,
+            ..self.clone()
+        };
+        self.moved(old) && (self.same(old) || (old.test && as_there.within(old)))
+    }
+
     /// Whether `old` silences this and maybe more, where both are in one place.
     fn within(&self, old: &Found) -> bool {
         self.by == old.by
             && (old.file || !self.file)
-            && (old.rule.name.is_none() || self.rule.name == old.rule.name)
+            && self.rule.within(&old.rule)
             && (self.test || !old.test)
             && (old.when.is_empty() || self.when == old.when)
     }
@@ -986,6 +1017,11 @@ impl Source<'_> {
                 if word.starts_with("::") && !self.own(at).starts_with("#[") {
                     continue;
                 }
+                let start = if word.starts_with("::") {
+                    self.code.get(..at).and_then(|c| c.rfind("#["))
+                } else {
+                    Some(at)
+                };
                 let line = self.lines.partition_point(|start| *start <= at);
                 // The item is after the attribute: past its bracket, or on the next line for
                 // one read only up to its arguments.
@@ -995,7 +1031,7 @@ impl Source<'_> {
                     at + word.len()
                 };
                 if let Some(body) = self.body(from) {
-                    found.push(self.attributes_above(line)..body.end);
+                    found.push(self.attributes_above(start.unwrap_or(at))..body.end);
                 }
             }
         }
@@ -1020,21 +1056,30 @@ impl Source<'_> {
         None
     }
 
-    /// Where the attributes start that are above `line`, counted from 1, with its own.
-    fn attributes_above(&self, line: usize) -> usize {
-        let start = |line: usize| {
-            let at = line.checked_sub(1).and_then(|n| self.lines.get(n));
-            at.copied().unwrap_or_default()
-        };
-        let mut first = line;
-        while first > 1 {
-            let above = self.text.get(start(first - 1)..start(first));
-            if !above.is_some_and(|l| l.trim_start().starts_with("#[")) {
-                break;
-            }
-            first -= 1;
+    /// Where the first of the attributes starts that are right above the one at `at`, over any
+    /// comments between them.
+    fn attributes_above(&self, mut at: usize) -> usize {
+        while let Some(start) = self.attribute_before(at) {
+            at = start;
         }
-        start(first)
+        at
+    }
+
+    /// Where the attribute of an item starts that ends just before `at`.
+    fn attribute_before(&self, at: usize) -> Option<usize> {
+        let inside = self.code.get(..at)?.trim_end().strip_suffix(']')?;
+        let mut depth = 0_usize;
+        let open = inside.char_indices().rev().find_map(|(n, c)| {
+            match c {
+                ']' => depth += 1,
+                '[' if depth == 0 => return Some(n),
+                '[' => depth -= 1,
+                _ => {}
+            }
+            None
+        })?;
+        let mark = open.checked_sub(1)?;
+        (self.code.get(mark..open)? == "#").then_some(mark)
     }
 
     /// `#[allow(..)]` and `#[expect(..)]`, also under a `cfg_attr`.
@@ -1173,14 +1218,36 @@ fn parts(text: &str, python: bool) -> Vec<&str> {
     }
 }
 
-/// Words that end what a comment before them silences, so that is not the whole file.
-const ENDS: &[&str] = &[
-    "eslint-enable",
-    "oxlint-enable",
-    "stylelint-enable",
-    "swiftlint:enable",
-    "yamllint enable",
+/// Words that end what a comment of the same tool before them silences, so that is not the
+/// whole file.
+const ENDS: &[(&str, &str)] = &[
+    ("eslint-enable", "eslint"),
+    ("oxlint-enable", "eslint"),
+    ("stylelint-enable", "stylelint"),
+    ("swiftlint:enable", "swiftlint"),
+    ("yamllint enable", "yamllint"),
 ];
+
+/// Whether a comment in `text` from `line` on ends `found`: one that names its rule, or none.
+fn ended(found: &Found, text: &str) -> bool {
+    let rest = text.lines().skip(found.line as usize - 1);
+    let mut ends = rest.flat_map(|line| {
+        let of_tool = ENDS.iter().filter(|(_, by)| *by == found.by);
+        of_tool.filter_map(move |(word, _)| line.split_once(word))
+    });
+    ends.any(|(_, names)| {
+        let names = names.split("*/").next().unwrap_or_default();
+        let names = names.split("--").next().unwrap_or_default();
+        let mut names = names
+            .split([',', ' '])
+            .map(|n| n.trim().trim_start_matches("rule:"))
+            .filter(|n| !n.is_empty())
+            .peekable();
+        names.peek().is_none()
+            || found.rule.name.is_none()
+            || names.any(|n| n == "all" || Some(n) == found.rule.name.as_deref())
+    })
+}
 
 /// Every suppression in `text`, the file at `path`, from its top down.
 fn read(path: &str, text: &str) -> Vec<Found> {
@@ -1195,9 +1262,9 @@ fn read(path: &str, text: &str) -> Vec<Found> {
         Family::Jvm => source.annotations(path, &mut found),
         Family::Script | Family::Page | Family::Component | Family::Spaced | Family::Other => {}
     }
-    if ENDS.iter().any(|end| text.contains(end)) {
-        for f in found.iter_mut().filter(|f| f.by != "ts") {
-            f.file = false;
+    if ENDS.iter().any(|(end, _)| text.contains(end)) {
+        for f in found.iter_mut().filter(|f| f.file) {
+            f.file = !ended(f, text);
         }
     }
     found.sort_by_key(|f| f.line);
@@ -1265,8 +1332,13 @@ fn new(config: &Config, wt: &Worktree) -> Result<Vec<Found>> {
         {
             continue;
         }
+        let file = wt.git.root.join(path);
+        // What a link leads to is a file of its own.
+        if file.is_symlink() {
+            continue;
+        }
         // None for a file that is gone.
-        let text = std::fs::read(wt.git.root.join(path)).unwrap_or_default();
+        let text = std::fs::read(file).unwrap_or_default();
         let text = String::from_utf8_lossy(&text).into_owned();
         let found = read(path, &text);
         if !found.is_empty() {
@@ -1301,9 +1373,7 @@ fn new(config: &Config, wt: &Worktree) -> Result<Vec<Found>> {
             before.append(&mut read(&path, &base(&path)?));
         }
     }
-    pair(&mut left, &mut before, |new, old| {
-        new.same(old) && new.moved(old)
-    });
+    pair(&mut left, &mut before, |new, old| new.taken(old));
     left.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
     Ok(left)
 }

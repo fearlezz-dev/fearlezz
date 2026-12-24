@@ -344,6 +344,35 @@ fn one_that_was_there_already_is_not_new() {
         ],
     );
     assert_eq!(found, none());
+    // A module of tests that gets a file of its own, where nothing says `cfg(test)`.
+    let tests = |inner: &str| format!("{inner}#[allow(clippy::unwrap_used)]\nfn t() {{}}\n");
+    let inner = "#![allow(clippy::expect_used)]\n\n";
+    let found = change(
+        &[(
+            "a.rs",
+            &format!(
+                "fn a() {{}}\n\n#[cfg(test)]\nmod tests {{\n    {}}}\n",
+                tests(inner)
+            ),
+        )],
+        &[
+            ("a.rs", Some("fn a() {}\n\n#[cfg(test)]\nmod tests;\n")),
+            ("a/tests.rs", Some(&tests(inner))),
+        ],
+    );
+    assert_eq!(found, none());
+    // Another rule's block in the file going away.
+    let head = "/* eslint-disable no-debugger */\na();\n";
+    let block = "/* eslint-disable no-console */\nb();\n/* eslint-enable no-console */\n";
+    assert!(!edit("a.ts", &format!("{head}{block}"), head));
+    assert!(!edit(
+        "a.ts",
+        &format!("{head}{block}"),
+        &format!("{head}{block}c(); // eslint-disable-line no-debugger\n")
+    ));
+    // The end of a block in a page, on a line with more or alone.
+    let page = |end: &str| format!("{{#if a}}<b>x</b>{end}</p>\n<!-- eslint-disable -->\n");
+    assert!(!edit("a.svelte", &page("{/if}"), &page("{/if}\n")));
 }
 
 #[test]
@@ -360,6 +389,16 @@ fn a_narrower_one_is_not_new_and_a_wider_one_is() {
             "a();\n\nb(); // eslint-disable-line no-debugger\n",
         ),
         ("a.py", "a = 1  # noqa\n", "a = 1  # noqa: F401, E501\n"),
+        (
+            "a.ts",
+            "// biome-ignore lint/suspicious: r\nlet a;\n",
+            "// biome-ignore lint/suspicious/noExplicitAny: r\nlet a;\n",
+        ),
+        (
+            "a.rs",
+            "#![allow(warnings)]\nfn a() {}\n",
+            "#![allow(dead_code)]\nfn a() {}\n",
+        ),
         (
             "a.rs",
             "#![allow(clippy::unwrap_used)]\n\nfn a() {}\n",
@@ -474,6 +513,11 @@ fn a_rule_tests_may_break_does_not_block_there() {
         ("tests/a.rs", helper),
         ("src/a.rs", helper),
         ("src/b.rs", inside),
+        // Over several lines, with a comment between it and what makes it a test.
+        (
+            "src/d.rs",
+            "fn a() {}\n\n#[expect(\n    clippy::expect_used,\n    reason = \"[r\"\n)]\n/// Why.\n#[test]\nfn b() {}\n",
+        ),
         // A call of a function named `test` makes no test of what follows it.
         (
             "src/c.rs",
@@ -495,6 +539,7 @@ fn a_rule_tests_may_break_does_not_block_there() {
             "clippy::expect_used@src/b.rs:1",
             "clippy::expect_used@src/b.rs:6",
             "clippy::expect_used@src/b.rs:10",
+            "clippy::expect_used@src/d.rs:4",
             "clippy::expect_used@tests/a.rs:1"
         ]
     );
@@ -622,6 +667,11 @@ fn every_way_a_linter_takes_it_counts() {
         (
             "a.astro",
             "---\na();\n---\n<p>`Don't</p>\n{/* @ts-expect-error */}\n<A />",
+            "*",
+        ),
+        (
+            "a.svelte",
+            "{#if a}<b>x</b>{/if}</p>\n<!-- eslint-disable -->",
             "*",
         ),
         (
