@@ -126,11 +126,14 @@ commit's. A new state of a page gets a fixture there, so its pull request shows 
 in motion are films beside them (`ee/app/e2e/films.look.ts`: a run arriving live, comparing,
 reviewing with the keys, a note made again on another theme and edited, full screen and zoom,
 a picture to look at again, a failed run, a weaker proof, a new film, sharing and comparing
-with earlier runs on the strip), compared the same way. `ee/app/e2e/compare.look.ts` checks the
+with earlier runs on the strip), compared the same way. How long each animation in the films is
+set to take is one text beside them (`ee/app/e2e/times.ts`), so an animation made slower shows as
+the lines that changed: a film's own timing leaves out where the page animates, since a busy
+machine draws it longer. `ee/app/e2e/compare.look.ts` checks the
 strip, and that the page's comparison answers what the CLI answers for the same files
 (`crates/fearlezz/tests/fixtures/compare`, whose answers the CLI's own tests check). Run it alone with
 `fearlezz run ee-page-look`, or with `bunx playwright test --update-snapshots=all` in
-`ee/app`; the stills land in `e2e/stills` and the films in `e2e/films`. The
+`ee/app`; the stills land in `e2e/stills`, the films in `e2e/films` and the text in `e2e/texts`. The
 tests start one browser for every two processors the run may use, so a CPU quota lowers it too;
 `--workers` sets another number.
 
