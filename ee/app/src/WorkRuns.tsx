@@ -1,50 +1,34 @@
 // The right column of a work's page: its runs as a revision table (a round per head pushed, with
 // its revision triangle, the job, how many checks ended and how it came out; newest first, a job
-// still waiting for a runner as a row of its own, older rounds folded behind a break line), and
-// the checks of the run picked: a block per check, then the checks grouped by how they stand.
+// still waiting for a runner as a row of its own, older rounds folded behind a break line, a run
+// another took the place of in quiet ink, and one with pictures that wait for a look saying how
+// many, with the way to them), and the checks of the run picked: a block per check, then the
+// checks grouped by how they stand.
 
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import { type CheckState, namedTests, stateOf } from "./live";
 import { BreakLine } from "./parts/BreakLine";
-import { LinkButton } from "./parts/Button";
+import { Button, LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
 import { RevisionMark } from "./parts/Revision";
 import type { Job, Run, RunCheck, Snapshot } from "./proof";
 import { dur } from "./repository";
 import { localBy } from "./review";
+import { type Looks, foldedOf, jobOf, replacedOf, roundOf } from "./rounds";
 import { short } from "./short";
 import { lastOf } from "./work";
 import { Sheet } from "./WorkNow";
 
-/** Which round `head` is: how many heads were pushed up to it, the first one round 1. A head no
- * run proves yet is the next round. */
-export function roundOf(runs: Run[], head: string): number {
-  const heads = [...new Set(runs.map((r) => r.head))].reverse();
-  const at = heads.indexOf(head);
-  return at < 0 ? heads.length + 1 : at + 1;
-}
-
-/** A run's job as GitHub names its check: a leg's job is the same for every leg, so its name says
- * the leg too. A local run says who ran it. */
-function jobOf(run: Run): string {
-  const source = run.source;
-  if (source.kind !== "ci") return "local";
-  return source.leg && !source.job.includes(source.leg) ? `${source.job} ${source.leg}` : source.job;
-}
-
 /** How long a run took, or has run so far. */
 const took = (run: Run, now: number) => dur(Math.max(0, (run.state === "running" ? now : lastOf(run)) - run.opened));
 
-export function Runs(props: { state: Snapshot; shown: Run | undefined; now: number; onShow: (id: string) => void }) {
-  const newest = () => props.state.runs[0]?.head;
-  const latest = () => props.state.runs.filter((r) => r.head === newest());
-  const earlier = () => props.state.runs.filter((r) => r.head !== newest());
+export function Runs(props: { state: Snapshot; looks: Looks[]; shown: Run | undefined; now: number; onShow: (id: string) => void; onLook: (looks: Looks) => void }) {
+  const folded = createMemo(() => foldedOf(props.state));
+  const replaced = createMemo(() => replacedOf(props.state));
   const [unfolded, setUnfolded] = createSignal(false);
   // The earlier rounds show when a person unfolds them, or when the run picked is among them.
-  const open = () => unfolded() || earlier().some((r) => r.id === props.shown?.id);
-  const row = (run: Run, hidden: boolean) => (
-    <RunRow run={run} round={roundOf(props.state.runs, run.head)} now={props.now} shown={props.shown?.id === run.id} hidden={hidden} onShow={() => props.onShow(run.id)} />
-  );
+  const picked = () => !!props.shown && folded().has(props.shown.id);
+  const open = () => unfolded() || picked();
   return (
     <Sheet class="wk-runs" title="Runs" end="newest first" data={{ "data-runs": "" }}>
       <div class="wk-table">
@@ -61,16 +45,29 @@ export function Runs(props: { state: Snapshot; shown: Run | undefined; now: numb
           </thead>
           <tbody>
             <For each={props.state.waiting ?? []}>{(job) => <Waiting job={job} round={roundOf(props.state.runs, job.head)} now={props.now} />}</For>
-            <For each={latest()}>{(run) => row(run, false)}</For>
             {/* Folded rows stay in the page, hidden, as a closed fold keeps its contents. */}
-            <For each={earlier()}>{(run) => row(run, !open())}</For>
+            <For each={props.state.runs}>
+              {(run) => (
+                <RunRow
+                  run={run}
+                  round={roundOf(props.state.runs, run.head)}
+                  now={props.now}
+                  shown={props.shown?.id === run.id}
+                  hidden={folded().has(run.id) && !open()}
+                  replaced={replaced().has(run.id)}
+                  looks={props.looks.find((l) => l.run.id === run.id)}
+                  onShow={() => props.onShow(run.id)}
+                  onLook={props.onLook}
+                />
+              )}
+            </For>
           </tbody>
         </table>
       </div>
-      <Show when={earlier().length && !earlier().some((r) => r.id === props.shown?.id)}>
+      <Show when={folded().size && !picked()}>
         <button type="button" class="wk-fold" data-earlier aria-expanded={open()} onClick={() => setUnfolded(!unfolded())}>
           <BreakLine seed="earlier runs">
-            {open() ? "Fold the earlier rounds" : `${earlier().length} earlier ${earlier().length === 1 ? "run" : "runs"}`}
+            {open() ? "Fold the earlier rounds" : `${folded().size} earlier ${folded().size === 1 ? "run" : "runs"}`}
           </BreakLine>
         </button>
       </Show>
@@ -79,11 +76,16 @@ export function Runs(props: { state: Snapshot; shown: Run | undefined; now: numb
 }
 
 /** How a run came out, as a mark: filled in pen when a check failed, in ok when every one
- * passed, quiet while it runs or when it stopped. */
-function Result(props: { run: Run }) {
+ * passed, quiet while it runs, when it stopped or when another run took its place. */
+function Result(props: { run: Run; replaced: boolean }) {
   const failed = () => props.run.checks.some((c) => c.entry?.outcome === "failed");
+  const quiet = () => {
+    if (props.run.state === "running") return "running";
+    if (props.run.state === "cancelled") return "stopped";
+    return props.replaced ? (failed() ? "failed" : "passed") : undefined;
+  };
   return (
-    <Show when={props.run.state === "done"} fallback={<Mark level="quiet">{props.run.state === "cancelled" ? "stopped" : "running"}</Mark>}>
+    <Show when={!quiet()} fallback={<Mark level="quiet">{quiet()}</Mark>}>
       <Show
         when={failed()}
         fallback={
@@ -101,8 +103,19 @@ function Result(props: { run: Run }) {
 }
 
 /** A run in one row: its round, its job (or who ran it locally) and how long it took, how many
- * checks ended, and how it came out. Picking it shows its checks below and its pictures. */
-function RunRow(props: { run: Run; round: number; now: number; shown: boolean; hidden: boolean; onShow: () => void }) {
+ * checks ended, and how it came out. Picking it shows its checks below and its pictures. Pictures
+ * of it that wait for a look are counted there, with the way straight to the first of them. */
+function RunRow(props: {
+  run: Run;
+  round: number;
+  now: number;
+  shown: boolean;
+  hidden: boolean;
+  replaced: boolean;
+  looks: Looks | undefined;
+  onShow: () => void;
+  onLook: (looks: Looks) => void;
+}) {
   const done = () => props.run.checks.filter((c) => c.entry).length;
   const by = () => localBy(props.run);
   // A local run proves nothing: it ran, it did not prove.
@@ -111,15 +124,18 @@ function RunRow(props: { run: Run; round: number; now: number; shown: boolean; h
     if (by()) return props.run.state === "running" ? "Running" : "Ran";
     return props.run.state === "running" ? "Proving" : "Proved";
   };
-  const about = () => `${verb()} ${short(props.run.head)}${by() ? `, local, by ${by()}` : ""}, in ${took(props.run, props.now)}`;
+  const about = () => `${verb()} ${short(props.run.head)}${by() ? `, local, by ${by()}` : ""}, in ${took(props.run, props.now)}${props.replaced ? "; another run took its place" : ""}`;
+  // What waits says more than that it passed.
+  const calm = () => !!props.looks && props.run.state === "done" && !props.run.checks.some((c) => c.entry?.outcome === "failed");
   return (
     <tr
       class="wk-run"
-      classList={{ "is-shown": props.shown }}
+      classList={{ "is-shown": props.shown, "is-replaced": props.replaced, "is-running": props.run.state === "running", "has-looks": !!props.looks }}
       data-run={props.run.id}
       data-state={props.run.state}
       data-source={props.run.source.kind}
       data-shown={String(props.shown)}
+      data-replaced={props.replaced ? "" : undefined}
       hidden={props.hidden}
     >
       <td class="wk-rev">
@@ -141,7 +157,21 @@ function RunRow(props: { run: Run; round: number; now: number; shown: boolean; h
       </td>
       <td class="wk-n">{props.run.state === "cancelled" ? "stopped" : `${done()}/${props.run.checks.length}`}</td>
       <td class="wk-result">
-        <Result run={props.run} />
+        <Show when={!calm()}>
+          <Result run={props.run} replaced={props.replaced} />
+        </Show>
+        <Show when={props.looks}>
+          {(l) => (
+            <span class="wk-run-looks" data-run-looks={l().pictures.length}>
+              <Mark level="strong" seed={`${props.run.id} looks`}>
+                {l().pictures.length} to look at
+              </Mark>
+              <Button kind="text" aria-label={`Review the ${l().pictures.length} to look at of ${jobOf(props.run)}`} onClick={() => props.onLook(l())}>
+                Review
+              </Button>
+            </span>
+          )}
+        </Show>
       </td>
     </tr>
   );

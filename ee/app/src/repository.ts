@@ -17,10 +17,19 @@ export type Group = { kind: GroupKind; works: Listed[] };
 
 const ORDER: GroupKind[] = ["waits", "failing", "running", "passed", "closed"];
 
+/** The base branch an open work conflicts with, where its word does not say it: it passed, waits or
+ * runs, and cannot merge until a push resolves it. */
+export function conflictOf(listed: Listed): string | undefined {
+  if (listed.work.closed || listed.standing === "conflict") return undefined;
+  return listed.conflict ?? undefined;
+}
+
 /** Which group a work is in: a closed pull request's is done whatever its run said, and a head
- * that conflicts with its base fails, since no CI proves it until a push. */
+ * that conflicts with its base needs a push, also one that passed. What waits for a person is
+ * theirs first. */
 function groupOf(listed: Listed): GroupKind {
   if (listed.work.closed) return "closed";
+  if (conflictOf(listed) && listed.standing !== "waits") return "failing";
   switch (listed.standing) {
     case "waits":
       return "waits";

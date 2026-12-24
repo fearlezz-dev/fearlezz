@@ -427,8 +427,8 @@ pub struct Listed {
     pub notes: u32,
     /// Whether what its head weakens waits for an admin's accept.
     pub weakened: bool,
-    /// The base branch its head conflicts with, when the head's review says no CI runs for it
-    /// for that reason (`review::State::Conflict`).
+    /// The base branch its head conflicts with while it is open, wherever its proof stands: a
+    /// work that passed keeps saying so beside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<String>,
     /// Where its head stands, as [`Listed::worded`] derives it from the stored review.
@@ -448,11 +448,11 @@ impl Listed {
     /// stands is, as on the work's own page, its newest run while that runs, stops or fails,
     /// and otherwise where `review`, the stored review of its head, says, so a listing never
     /// disagrees with that page: CI not yet started on a new head and a leg still
-    /// running both run, and a weakening that waits for an accept waits for a person. A head
-    /// that conflicts with its base is a merge conflict whatever its newest run said: no CI
-    /// proves it until a push resolves it. A local run newest, which never moves the review, or
-    /// a work with no review yet, stands where its newest run does, passed checks with anything
-    /// open waiting for a person.
+    /// running both run, and a weakening that waits for an accept waits for a person. A head no
+    /// CI ran for because it conflicts with its base is a merge conflict whatever its newest run
+    /// said; one CI did prove stands where its proof does. A local run newest, which never moves
+    /// the review, or a work with no review yet, stands where its newest run does, passed checks
+    /// with anything open waiting for a person.
     pub fn worded(self, review: Option<&Review>) -> Listed {
         let mut waits = Vec::new();
         if self.pictures > 0 {
@@ -480,7 +480,7 @@ impl Listed {
         // In the work page's order (`ee/app/src/standing.ts`): its newest run while it runs,
         // stops or fails, and only then what the review says.
         let standing = match (&self.latest, reviewed) {
-            _ if self.conflict.is_some() => Standing::Conflict,
+            _ if review.is_some_and(|r| r.state == ReviewState::Conflict) => Standing::Conflict,
             (None, _) => Standing::None,
             (Some(l), _) if l.state == RunState::Running => Standing::Running,
             (Some(l), _) if l.state == RunState::Cancelled => Standing::Cancelled,
@@ -507,8 +507,8 @@ impl Listed {
         };
         let word = said.unwrap_or(standing.word());
         let word = match &self.conflict {
-            Some(base) => format!("{word} with {base}"),
-            None => word.to_owned(),
+            Some(base) if standing == Standing::Conflict => format!("{word} with {base}"),
+            _ => word.to_owned(),
         };
         Listed {
             standing,

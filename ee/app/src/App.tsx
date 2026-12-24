@@ -23,11 +23,12 @@ import { ShareControl } from "./ShareControl";
 import { stuckShown } from "./StuckSheet";
 import { short } from "./short";
 import { Frame, type Key } from "./shell/Frame";
-import { type Headline, conflictLine, headline } from "./standing";
+import { type Looks, looksOf, roundOf } from "./rounds";
+import { type Headline, conflictBeside, conflictLine, headline } from "./standing";
 import { Now } from "./WorkNow";
 import { askedOf } from "./asked";
 import { First, Rest, WhatFor, firstOf } from "./WorkPictures";
-import { Checks, Runs, roundOf } from "./WorkRuns";
+import { Checks, Runs } from "./WorkRuns";
 import { Weakenings } from "./Weakenings";
 import { lastOf, webAddress } from "./work";
 import "./parts/drawing.css";
@@ -110,6 +111,13 @@ export function App(props: { shared?: string | undefined }) {
     const large = first();
     return large && standingOf(said() ?? work.state!, run, large) === "none" ? large.key : undefined;
   };
+  // What waits for a look in any run, and the way there: its run shown, the review on its first.
+  const looks = createMemo(() => (work.state ? looksOf(said() ?? work.state) : []));
+  const look = (l: Looks) =>
+    batch(() => {
+      setPicked(l.run.id);
+      door.show(true, l.pictures[0]!.key);
+    });
   const pictured = () => !!shown()?.checks.some((c) => c.look);
   const keys = (): Key[] => {
     const k: Key[] = [];
@@ -159,6 +167,8 @@ export function App(props: { shared?: string | undefined }) {
                             shared={props.shared}
                             now={now()}
                             onReview={() => door.show(true, opensOn(run))}
+                            looks={looks()}
+                            onLook={look}
                             first={
                               hasFirst()
                                 ? () => <Show when={first()}>{(shown) => <First shown={shown()} run={run} onOpen={(key) => door.show(true, key)} />}</Show>
@@ -179,7 +189,7 @@ export function App(props: { shared?: string | undefined }) {
                     </Show>
                   </div>
                   <aside class="wk-side" aria-label="Runs and checks">
-                    <Runs state={state()} shown={shown()} now={now()} onShow={setPicked} />
+                    <Runs state={said() ?? state()} looks={looks()} shown={shown()} now={now()} onShow={setPicked} onLook={look} />
                     <Show when={shown()}>{(run) => <Checks run={run()} round={roundOf(state().runs, run().head)} now={now()} />}</Show>
                   </aside>
                 </div>
@@ -260,6 +270,15 @@ function Head(props: { state: Snapshot; run: Run | undefined; review: Review | u
       <div class="wk-title">
         <h1 data-title>{w().pull?.title || w().branch}</h1>
         <StateMark line={line()} stuck={!!stuck()} running={props.run?.state === "running"} />
+        <Show when={conflictBeside(props.state.review, w().closed)}>
+          {(base) => (
+            <span class="wk-state" data-conflict-mark title={`GitHub cannot merge it into ${base()} until a push resolves the conflict`}>
+              <Mark level="strong" seed="conflict">
+                conflicts with {base()}
+              </Mark>
+            </span>
+          )}
+        </Show>
       </div>
       <div class="wk-age" data-age>
         <Measure>

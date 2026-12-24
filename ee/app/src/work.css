@@ -18,6 +18,7 @@ a.wk-crumb:hover { color: var(--ink); text-decoration: underline; text-underline
 }
 .wk-state { margin-inline-start: 10px; }
 .wk-state .bp-mark { font-size: 14px; }
+.wk-state + .wk-state { margin-inline-start: 16px; }
 .wk-age { width: min(100%, 420px); }
 .wk-age .bp-measure { padding: 0 2px; }
 .wk-age .bp-measure > :not(span) { background: var(--page); }
@@ -142,6 +143,9 @@ button.wk-part:hover b, .wk-shared-changes button:hover b { text-decoration: und
 .wk-part-text { display: grid; flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .wk-part-text > span { color: var(--soft); font-size: 13.5px; }
 .wk-part .bp-mark, .wk-shared-changes .bp-mark { flex: none; font-size: 13px; }
+.wk-looks { margin: 4px 0 0; }
+.wk-looks .wk-part { padding-inline-end: 6px; }
+.wk-ask + .wk-looks { margin: -4px 0 10px; }
 .wk-few { display: flex; flex: none; gap: 4px; }
 .wk-few img, .wk-few video { width: 56px; height: 40px; object-fit: cover; object-position: left top; background: var(--sheet2); }
 
@@ -170,6 +174,21 @@ button.wk-part:hover b, .wk-shared-changes button:hover b { text-decoration: und
 .wk-table td.wk-result { padding-right: 16px; }
 .wk-result .bp-mark { font-size: 12px; padding: 1px 5px; }
 .wk-run.is-shown td { background: var(--sheet2); }
+/* A row's edge says what it is at a glance, beside its words: solid ink for the one shown, pen for
+   one with pictures that wait, hatched while it runs. */
+.wk-run > td:first-child { position: relative; }
+.wk-run:is(.is-shown, .has-looks, .is-running) > td:first-child::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+.wk-run.is-running > td:first-child::before { background: repeating-linear-gradient(-45deg, var(--soft) 0 1.4px, transparent 1.4px 4px); }
+.wk-run.has-looks > td:first-child::before { background: var(--pen); }
+.wk-run.is-shown > td:first-child::before { background: var(--ink); }
+.wk-run.is-running .wk-result .bp-mark-quiet { color: var(--ink); }
+/* One another run took the place of steps back in soft ink, still read and picked as any other. */
+.wk-run.is-replaced:not(.is-shown) { color: var(--soft); }
+.wk-run.is-replaced:not(.is-shown) .wk-job b { font-weight: 600; }
+.wk-run.is-replaced:not(.is-shown) .bp-rev svg { opacity: 0.5; }
+.wk-run-looks { display: grid; justify-items: end; gap: 4px; }
+.wk-result > .bp-mark + .wk-run-looks { margin: 8px 0 0; }
+.wk-run-looks .bp-mark + .bp-btn { margin: 0; padding: 4px 6px 8px; font-size: 13px; }
 .wk-job b { display: block; font-size: 13.5px; overflow-wrap: anywhere; }
 .wk-job small { display: block; color: var(--soft); font-size: 12px; font-weight: 600; }
 .wk-job button { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
