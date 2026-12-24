@@ -2,15 +2,15 @@
 #![expect(
     clippy::indexing_slicing,
     clippy::cast_possible_truncation,
-    reason = "states and costs are indexed by the warp path, which only names states the films \
+    reason = "states are indexed by the matched path, which only names states the films \
               have, and a picture's sides fit in a box's u32"
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::diff::{diff, outside_range, still_diff};
+use crate::diff::still_diff;
 use crate::film::Window;
-use crate::motion::{self, AROUND, Motion, Planes};
+use crate::stays::{Side, Stay, stays};
 use crate::{Box4, Comparison, Film, Moment, Pair, Reread, State, Verdict};
 use fearlezz_proof::media::{Footage, Section};
 
@@ -21,59 +21,114 @@ const TIMING_TOL: f64 = 0.10;
 const SAID_TOL: f64 = 0.10;
 /// A state held at least this long is a moment worth checking for timing.
 const STABLE_MIN: f64 = 0.15;
+/// Changes at most this many seconds apart are one moment.
+const JOIN: f64 = 0.10;
 
-/// Matches states of two films, only where `allowed` says a pair may be; returns the path of
-/// (before, after) pairs and the costs.
-fn warp(
-    a: &[Vec<f32>],
-    b: &[Vec<f32>],
-    allowed: impl Fn(usize, usize) -> bool,
-) -> (Vec<(usize, usize)>, Vec<Vec<f32>>) {
-    let (n, m) = (a.len(), b.len());
-    let cost: Vec<Vec<f32>> = a
+/// What leaving a state without a counterpart costs, against a mean gray level of 1 between two
+/// thumbnails, both by the seconds they hold.
+const SKIP: f32 = 8.0;
+
+/// How much a state weighs when matching: by how long it holds, a second at most, so a brief one
+/// is skipped cheaply and one that stays is not.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a second at most fits an f32 as well as a match needs"
+)]
+fn weight(s: &State) -> f32 {
+    (s.dur.min(1.0) + 0.02) as f32
+}
+
+/// How far apart two states look: the mean difference of their thumbnails, in gray levels.
+fn apart(a: &State, b: &State) -> f32 {
+    a.thumb
         .iter()
-        .enumerate()
-        .map(|(i, x)| {
-            b.iter()
-                .enumerate()
-                .map(|(j, y)| {
-                    if allowed(i, j) {
-                        x.iter().zip(y).map(|(p, q)| (p - q).abs()).sum::<f32>() / x.len() as f32
-                    } else {
-                        f32::INFINITY
-                    }
-                })
-                .collect()
-        })
-        .collect();
+        .zip(&b.thumb)
+        .map(|(p, q)| (p - q).abs())
+        .sum::<f32>()
+        / a.thumb.len() as f32
+}
+
+/// A step of the match of two films' states, each from the states reached before it.
+#[derive(Clone, Copy)]
+enum Step {
+    /// The next state of both films, or the next of one and the same one of the other.
+    Both,
+    Before,
+    After,
+    /// A state only one of the films has.
+    OnlyBefore,
+    OnlyAfter,
+}
+
+/// Matches states of two films in order, only where `allowed` says a pair may be: the pairs of
+/// (before, after) that cost least. A state may match several of the other film, and one that
+/// looks like none is left out.
+fn align(a: &[State], b: &[State], allowed: &dyn Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
+    let (n, m) = (a.len(), b.len());
     let mut d = vec![vec![f32::INFINITY; m + 1]; n + 1];
+    let mut steps = vec![vec![None; m + 1]; n + 1];
     d[0][0] = 0.0;
-    for i in 1..=n {
-        for j in 1..=m {
-            d[i][j] = cost[i - 1][j - 1] + d[i - 1][j].min(d[i][j - 1]).min(d[i - 1][j - 1]);
+    for i in 0..=n {
+        for j in 0..=m {
+            let mut options = Vec::with_capacity(5);
+            if i > 0 && j > 0 && allowed(i - 1, j - 1) {
+                let (x, y) = (&a[i - 1], &b[j - 1]);
+                let cost = apart(x, y) * (weight(x) + weight(y));
+                options.push((d[i - 1][j - 1] + cost, Step::Both));
+                options.push((d[i - 1][j] + cost, Step::Before));
+                options.push((d[i][j - 1] + cost, Step::After));
+            }
+            if i > 0 {
+                options.push((d[i - 1][j] + SKIP * weight(&a[i - 1]), Step::OnlyBefore));
+            }
+            if j > 0 {
+                options.push((d[i][j - 1] + SKIP * weight(&b[j - 1]), Step::OnlyAfter));
+            }
+            for (cost, step) in options {
+                if cost < d[i][j] {
+                    d[i][j] = cost;
+                    steps[i][j] = Some(step);
+                }
+            }
         }
     }
     let (mut i, mut j, mut path) = (n, m, Vec::new());
-    while i > 0 && j > 0 {
-        path.push((i - 1, j - 1));
-        let options = [d[i - 1][j - 1], d[i - 1][j], d[i][j - 1]];
-        let mut k = 0;
-        for (idx, v) in options.iter().enumerate() {
-            if *v < options[k] {
-                k = idx;
-            }
+    while let Some(step) = steps[i][j] {
+        if matches!(step, Step::Both | Step::Before | Step::After) {
+            path.push((i - 1, j - 1));
         }
-        match k {
-            0 => {
-                i -= 1;
-                j -= 1;
-            }
-            1 => i -= 1,
-            _ => j -= 1,
+        if matches!(step, Step::Both | Step::Before | Step::OnlyBefore) {
+            i -= 1;
+        }
+        if matches!(step, Step::Both | Step::After | Step::OnlyAfter) {
+            j -= 1;
         }
     }
     path.reverse();
-    (path, cost)
+    path
+}
+
+/// The matched `path` with every state in it: one the match left out goes beside the state of
+/// the other film reached before it.
+fn whole(path: &[(usize, usize)], n: usize, m: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    // The next state of each film that no pair shows yet.
+    let (mut i, mut j) = (0, 0);
+    for &(x, y) in path.iter().chain(std::iter::once(&(n, m))) {
+        while i < x {
+            out.push((i, j.max(1) - 1));
+            i += 1;
+        }
+        while j < y {
+            out.push((i.max(1) - 1, j));
+            j += 1;
+        }
+        if x < n && y < m {
+            out.push((x, y));
+            (i, j) = (x + 1, y + 1);
+        }
+    }
+    out
 }
 
 /// Compares two films, reading each again through its [`Reread`] for the pixel diffs. Films
@@ -133,7 +188,6 @@ where
         return Ok(out);
     }
     let (ko, kn) = (&before.states, &after.states);
-    let thumbs = |s: &[State]| s.iter().map(|k| k.thumb.clone()).collect::<Vec<_>>();
     // States are matched only within the same section between two anchors: a state that runs
     // across an anchor, or ends just before one by what a said moment may read late, is in both
     // sections it touches.
@@ -149,26 +203,38 @@ where
     };
     let (so, sn) = (sections(ko, &|x| x.0), sections(kn, &|x| x.1));
     let allowed = |i: usize, j: usize| so[i].0 <= sn[j].1 && sn[j].0 <= so[i].1;
-    let (path, cost) = warp(&thumbs(ko), &thumbs(kn), allowed);
+    let matched = align(ko, kn, &allowed);
+    let path = whole(&matched, ko.len(), kn.len());
 
     let mut windows = (
         Window::new(before, before_again),
         Window::new(after, after_again),
     );
-    // A state within a free span of its film, or starting just before it by what a said moment
-    // may read late, looks different each time; only the state the span ends on is compared, and a film's last state is what it ends on, even while a span
-    // such as a spinner runs on to its end.
-    let free = |i: usize, j: usize| {
-        let within = |m: &fearlezz_proof::media::Marks, s: &[State], i: usize| {
-            i + 1 < s.len() && m.free_over(s[i].start, s[i].start + s[i].dur, SAID_TOL)
+    let found = if still {
+        still_stays(&mut windows)?
+    } else {
+        // A state within a free span of its film, or starting just before it by what a said
+        // moment may read late, looks different each time; only the state the span ends on is
+        // compared, and a film's last state is what it ends on, even while a span such as a
+        // spinner runs on to its end.
+        let free = |side: Side, i: usize| {
+            let film = match side {
+                Side::Before => before,
+                Side::After => after,
+            };
+            let s = &film.states;
+            i + 1 < s.len()
+                && film
+                    .marks
+                    .free_over(s[i].start, s[i].start + s[i].dur, SAID_TOL)
         };
-        within(&before.marks, ko, i) || within(&after.marks, kn, j)
+        stays(&mut windows, &matched, &path, &clock.anchors, &free)?
     };
-    out.pairs = pairs(&mut windows, &path, still, &allowed, &free)?;
-    let max_shift = max_shift(ko, kn, &path, &cost, &clock);
+    out.pairs = pairs(&path, &found, before, after);
+    let max_shift = max_shift(ko, kn, &matched, &clock);
     out.max_shift = round3(max_shift.0);
     out.max_shift_at = max_shift.1.map(round3);
-    out.moments = moments(&out.pairs, ko, kn);
+    out.moments = moments(found, before, after);
 
     out.verdict = if !out.moments.is_empty() || out.marks_changed {
         Verdict::Changed
@@ -194,130 +260,61 @@ where
     Ok(out)
 }
 
-/// Whether state `x` of one film, blurred, differs from state `c` of the other film, read
-/// through `w`, only by that film's content caught part of the way through a motion it makes
-/// between its states around `c` that `keep` keeps, without a gap.
-fn only_moved<R: Reread>(
-    x: &Planes,
-    theirs: &mut Motion,
-    w: &Window<'_, R>,
-    c: usize,
-    keep: &dyn Fn(usize) -> bool,
-) -> Result<bool, crate::Unfit> {
-    let n = w.film().states.len();
-    let lo = (c.saturating_sub(AROUND)..=c)
-        .find(|&s| (s..c).all(keep))
-        .unwrap_or(c);
-    let hi = (c..(c + AROUND + 1).min(n))
-        .take_while(|&s| s == c || keep(s))
-        .last()
-        .unwrap_or(c);
-    let frames = (lo..=hi)
-        .map(|s| Ok(theirs.planes(s, w.image(s)?)))
-        .collect::<Result<Vec<_>, crate::Unfit>>()?;
-    let steps: Vec<_> = (lo..hi)
-        .zip(frames.iter().zip(frames.iter().skip(1)))
-        .map(|(s, (from, to))| theirs.step(s, from, to))
-        .collect();
-    Ok(motion::only_moved(x, c - lo, &frames, &steps))
-}
-
-/// Each pair of states the path visits, with what differs between them. The path only moves
-/// forward, so each film needs the states a few before to a few after.
-fn pairs<B, A>(
-    (wo, wn): &mut (Window<'_, B>, Window<'_, A>),
-    path: &[(usize, usize)],
-    still: bool,
-    allowed: &dyn Fn(usize, usize) -> bool,
-    free: &dyn Fn(usize, usize) -> bool,
-) -> Result<Vec<Pair>, B::Error>
+/// What two stills differ in, each region held by both for as long as they show.
+fn still_stays<B, A>(
+    (before, after): &mut (Window<'_, B>, Window<'_, A>),
+) -> Result<Vec<Stay>, B::Error>
 where
     B: Reread,
     A: Reread<Error = B::Error>,
 {
-    let (ko, kn) = (&wo.film().states, &wn.film().states);
-    let after = wn.film();
-    let mut pairs = Vec::new();
-    let visited: BTreeSet<(usize, usize)> = path.iter().copied().collect();
-    let mut cache: BTreeMap<(usize, usize), (usize, Vec<Box4>)> = BTreeMap::new();
-    let (mut mo, mut mn) = (Motion::default(), Motion::default());
-    for &(i, j) in path {
-        wo.span(i.saturating_sub(AROUND), i + AROUND)?;
-        wn.span(j.saturating_sub(AROUND), j + AROUND)?;
-        cache.retain(|&(ci, cj), _| ci + 1 >= i && cj + 1 >= j);
-        mo.forget_before(i.saturating_sub(AROUND));
-        mn.forget_before(j.saturating_sub(AROUND));
-        let mut pd = |i: usize, j: usize| -> Result<(usize, Vec<Box4>), crate::Unfit> {
-            if let Some(d) = cache.get(&(i, j)) {
-                return Ok(d.clone());
-            }
-            let d = if still {
-                still_diff(wo.image(i)?, wn.image(j)?)
-            } else {
-                diff(wo.image(i)?, wn.image(j)?, true)
-            };
-            let d = (d.px, d.boxes);
-            cache.insert((i, j), d.clone());
-            Ok(d)
-        };
-        let (mut px, mut boxes) = if free(i, j) {
-            (0, Vec::new())
-        } else {
-            pd(i, j)?
-        };
-        // A still has one state, so nothing it could have been caught between.
-        if px > 0 && !still {
-            // When the films caught a transition at different moments, each side of the pair
-            // has its true counterpart next to the other: a neighbour the path also visits
-            // that matches it fully, or the other film's neighbours, whose range it sits in.
-            // Both sides must have one; a state only one film shows is a change. A counterpart
-            // across a mark is never one, since the marks say those moments differ.
-            let mut before_found = false;
-            for jj in [j.wrapping_sub(1), j + 1] {
-                if jj < kn.len() && visited.contains(&(i, jj)) && pd(i, jj)?.0 == 0 {
-                    before_found = true;
+    before.span(0, 0)?;
+    after.span(0, 0)?;
+    let d = still_diff(before.image(0)?, after.image(0)?);
+    let (b, a) = (before.film().total, after.film().total);
+    Ok(d.boxes
+        .into_iter()
+        .map(|area| Stay {
+            side: Side::After,
+            state: 0,
+            before: (0.0, b),
+            after: (0.0, a),
+            area,
+            px: d.px,
+        })
+        .collect())
+}
+
+/// Each pair of states the path visits, with what was found in either.
+fn pairs(path: &[(usize, usize)], found: &[Stay], before: &Film, after: &Film) -> Vec<Pair> {
+    path.iter()
+        .map(|&(i, j)| {
+            let (mut px, mut boxes) = (0, Vec::new());
+            for s in found {
+                let state = match s.side {
+                    Side::Before => i,
+                    Side::After => j,
+                };
+                let area = after.own_pixels(s.area);
+                if s.state == state {
+                    px = px.max(s.px);
+                    if !boxes.contains(&area) {
+                        boxes.push(area);
+                    }
                 }
             }
-            let mut after_found = false;
-            for ii in [i.wrapping_sub(1), i + 1] {
-                if ii < ko.len() && visited.contains(&(ii, j)) && pd(ii, j)?.0 == 0 {
-                    after_found = true;
-                }
+            Pair {
+                before: i,
+                after: j,
+                before_frame: before.states[i].frame,
+                after_frame: after.states[j].frame,
+                before_at: round3(before.states[i].start),
+                after_at: round3(after.states[j].start),
+                px,
+                boxes,
             }
-            before_found =
-                before_found || outside_range(wo.image(i)?, &wn.near(j, |jj| allowed(i, jj))?) == 0;
-            after_found =
-                after_found || outside_range(wn.image(j)?, &wo.near(i, |ii| allowed(ii, j))?) == 0;
-            // A scroll or a slide caught at other moments shows content at other places; the
-            // other film's own motion around the counterpart may explain it.
-            if !(before_found && after_found) {
-                before_found = before_found || {
-                    let x = mo.planes(i, wo.image(i)?);
-                    only_moved(&x, &mut mn, wn, j, &|jj| allowed(i, jj))?
-                };
-                after_found = after_found || {
-                    let x = mn.planes(j, wn.image(j)?);
-                    only_moved(&x, &mut mo, wo, i, &|ii| allowed(ii, j))?
-                };
-            }
-            if before_found && after_found {
-                px = 0;
-                boxes.clear();
-            }
-        }
-        let boxes = boxes.into_iter().map(|b| after.own_pixels(b)).collect();
-        pairs.push(Pair {
-            before: i,
-            after: j,
-            before_frame: ko[i].frame,
-            after_frame: kn[j].frame,
-            before_at: round3(ko[i].start),
-            after_at: round3(kn[j].start),
-            px,
-            boxes,
-        });
-    }
-    Ok(pairs)
+        })
+        .collect()
 }
 
 /// How the two films are timed against each other: from the moments their checks marked,
@@ -405,13 +402,12 @@ fn max_shift(
     ko: &[State],
     kn: &[State],
     path: &[(usize, usize)],
-    cost: &[Vec<f32>],
     clock: &Clock,
 ) -> (f64, Option<f64>) {
     let mut best: BTreeMap<usize, usize> = BTreeMap::new();
     for &(i, j) in path {
         let e = best.entry(i).or_insert(j);
-        if cost[i][j] < cost[i][*e] {
+        if apart(&ko[i], &kn[j]) < apart(&ko[i], &kn[*e]) {
             *e = j;
         }
     }
@@ -431,49 +427,45 @@ fn max_shift(
     max_shift
 }
 
-/// The moments that changed: each run of pairs that differ, with the area they differ in.
-fn moments(pairs: &[Pair], ko: &[State], kn: &[State]) -> Vec<Moment> {
-    let mut current: Option<(Moment, Vec<Box4>)> = None;
-    let mut groups = Vec::new();
-    for p in pairs {
-        let (o, n) = (&ko[p.before], &kn[p.after]);
-        if p.px == 0 {
-            groups.extend(current.take());
-            continue;
+/// The moments that changed: what was found, together where it overlaps in time, with the area
+/// around it all.
+fn moments(mut found: Vec<Stay>, before: &Film, after: &Film) -> Vec<Moment> {
+    found.sort_by(|a, b| a.after.0.total_cmp(&b.after.0));
+    let mut out: Vec<Moment> = Vec::new();
+    for s in found {
+        let within = |t: (f64, f64), f: &Film| (t.0.clamp(0.0, f.total), t.1.clamp(0.0, f.total));
+        let (b, a) = (within(s.before, before), within(s.after, after));
+        let area = after.own_pixels(s.area);
+        match out.last_mut() {
+            Some(m) if a.0 <= m.after.1 + JOIN => {
+                m.before = (m.before.0.min(b.0), m.before.1.max(b.1));
+                m.after.1 = m.after.1.max(a.1);
+                m.area = around(m.area, area);
+                m.px = m.px.max(s.px);
+            }
+            _ => out.push(Moment {
+                before: b,
+                after: a,
+                area,
+                px: s.px,
+            }),
         }
-        let (m, boxes) = current.get_or_insert_with(|| {
-            (
-                Moment {
-                    before: (o.start, 0.0),
-                    after: (n.start, 0.0),
-                    area: [0; 4],
-                    px: 0,
-                },
-                Vec::new(),
-            )
-        });
-        m.before.1 = o.start + o.dur;
-        m.after.1 = n.start + n.dur;
-        m.px = m.px.max(p.px);
-        boxes.extend(&p.boxes);
     }
-    groups.extend(current.take());
-    groups
-        .into_iter()
-        .map(|(mut m, boxes)| {
-            m.area = boxes.iter().fold([u32::MAX, u32::MAX, 0, 0], |a, b| {
-                [
-                    a[0].min(b[0]),
-                    a[1].min(b[1]),
-                    a[2].max(b[2]),
-                    a[3].max(b[3]),
-                ]
-            });
-            m.before = (round3(m.before.0), round3(m.before.1));
-            m.after = (round3(m.after.0), round3(m.after.1));
-            m
-        })
-        .collect()
+    for m in &mut out {
+        m.before = (round3(m.before.0), round3(m.before.1));
+        m.after = (round3(m.after.0), round3(m.after.1));
+    }
+    out
+}
+
+/// The box around two boxes.
+fn around(a: Box4, b: Box4) -> Box4 {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
 
 /// The films' timeline from their matched `anchors` (each one's moment in the before and the

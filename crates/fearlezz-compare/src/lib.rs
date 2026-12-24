@@ -2,13 +2,17 @@
 //! way wherever it runs: the CLI and CI feed it frames ffmpeg decodes, the proof host's page
 //! frames the browser decodes. It does no I/O, so it builds for `wasm32-unknown-unknown`.
 //!
-//! The method (proven on 29 labelled pairs of real app films): cut each film into stable
-//! states, match states across films with dynamic time warping over small thumbnails, then
-//! pixel diff matched states after a light blur, ignoring blobs too small to matter. Pixels
-//! are compared per color channel, so a change of hue alone is found. A pair of states caught
-//! mid transition counts as unchanged when each sits inside the other film's neighbours, or
-//! when every part of it that differs is the other film's content moved part of the way along
-//! a motion that film makes there: a scroll or a slide caught at other moments.
+//! A film is compared by what stays on screen. Two recordings of one page never hold the same
+//! frames (a load answers later, two parts come in another order, a scroll is caught at other
+//! places), so each film is cut into stable states, the states of both are matched in order
+//! over small thumbnails, one that looks like none left out, and wherever a state differs from
+//! its match (a pixel diff per color channel after a light blur, ignoring blobs too small to
+//! matter) each differing region is judged on its own: it is changed when it holds the same
+//! content for 0.4 seconds that the other film shows there nowhere within a second of that
+//! moment. Both films are asked, so what is gone counts as much as what is new. A flash and a
+//! frame caught inside a motion rest on nothing, so neither is a change; what a film ends on
+//! counts as staying, unless it stopped inside a motion or on the other half of a cursor's
+//! blink. Where something moves in the region it is asked pixel by pixel.
 //! Stills are lossless, so they get no codec noise allowance: every pixel more than about 2
 //! levels apart counts, however faint, unless it is antialiasing, and a change of fewer than
 //! 30 pixels is render jitter, no change a person sees.
@@ -22,16 +26,16 @@
 //! a native and a wasm build agree to the bit.
 //!
 //! A film is read twice: once, frame by frame, into a [`Cut`] that keeps its states' timing
-//! and thumbnails, and once more in [`compare`], both films in step along the matched path,
-//! through a [`Reread`] that gives the states' first frames. Only a few states are in memory
-//! at a time, however long or busy a film is.
+//! and thumbnails, and once more in [`compare`], both films in step along their time, through a
+//! [`Reread`] that gives the states' first frames. Only the states within about two seconds of
+//! the moment judged are in memory, however long a film is.
 
 mod compare;
 mod diff;
 mod film;
-mod motion;
 mod parts;
 mod picture;
+mod stays;
 
 pub use compare::compare;
 pub use fearlezz_proof::media::{Box4, Comparison, Key, Marks, Moment, Pair, Part, Verdict};

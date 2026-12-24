@@ -232,18 +232,6 @@ impl<'f, R: Reread> Window<'f, R> {
         Ok(())
     }
 
-    /// State `c` and its neighbours.
-    pub(crate) fn near(
-        &self,
-        c: usize,
-        keep: impl Fn(usize) -> bool,
-    ) -> Result<Vec<&Image>, Unfit> {
-        (c.saturating_sub(1)..(c + 2).min(self.film.states.len()))
-            .filter(|&x| x == c || keep(x))
-            .map(|x| self.image(x))
-            .collect()
-    }
-
     /// State `i`, which a span must have made available.
     pub(crate) fn image(&self, i: usize) -> Result<&Image, Unfit> {
         i.checked_sub(self.first)
