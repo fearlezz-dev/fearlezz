@@ -11,6 +11,7 @@ use fearlezz_proof::events::{
 };
 use fearlezz_proof::findings::{Finding, Level};
 use fearlezz_proof::floor::Weakening;
+use fearlezz_proof::gone::{Gone, Renamed};
 use fearlezz_proof::health::{
     CheckHealth, FailingTest, FlakyTest, Flip, Health, Lane, LaneCheck, Mark as HealthMark,
     RunHealth, Spend,
@@ -109,6 +110,8 @@ fn declarations() -> String {
         Check::decl(&cfg),
         Ran::decl(&cfg),
         Case::decl(&cfg),
+        Gone::decl(&cfg),
+        Renamed::decl(&cfg),
         Finding::decl(&cfg),
         Level::decl(&cfg),
         Item::decl(&cfg),

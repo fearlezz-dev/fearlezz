@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use fearlezz_proof::why::{Generated, Why};
 
 use crate::config::{Check, Config};
+use crate::counts::Counted;
 use crate::process::{Call, Exit, Output, Project};
 use crate::record::Target;
 use crate::store::{Inputs, Outcome, RunResult, Store};
@@ -134,7 +135,11 @@ pub(crate) fn execute(
         &mut findings,
         &mut errors,
     )?;
-    let (tests, cases) = count_tests(check, &run, &mut errors);
+    let Counted {
+        count: tests,
+        cases,
+        skipped,
+    } = count_tests(check, &run, &mut errors);
     if tests == Some(0) || cases.iter().any(|c| c.failed) {
         passed = false;
     }
@@ -174,6 +179,7 @@ pub(crate) fn execute(
         coverage: measured,
         tests,
         cases,
+        skipped,
         why,
         before_why: crate::store::BeforeWhy::default(),
         dir,
@@ -313,19 +319,26 @@ fn count_tests(
     check: &Check,
     run: &crate::read::Run<'_>,
     errors: &mut Vec<String>,
-) -> (Option<u64>, Vec<crate::counts::Case>) {
-    let (tests, mut cases) = match check.tests.as_ref().map(|reader| reader.count(run)) {
-        Some((Ok(n), cases)) => (Some(n), cases),
-        Some((Err(why), cases)) => {
-            errors.push(why);
-            (Some(0), cases)
-        }
-        None => (None, Vec::new()),
+) -> Counted<Option<u64>> {
+    let Some(read) = check.tests.as_ref().map(|reader| reader.count(run)) else {
+        return Counted {
+            count: None,
+            cases: Vec::new(),
+            skipped: Vec::new(),
+        };
     };
-    for case in cases.iter_mut().filter(|c| c.flaky) {
+    let mut counted = Counted {
+        count: Some(read.count.unwrap_or_else(|why| {
+            errors.push(why);
+            0
+        })),
+        cases: read.cases,
+        skipped: read.skipped,
+    };
+    for case in counted.cases.iter_mut().filter(|c| c.flaky) {
         case.failed = !check.flaky_tests.is_match(&case.name);
     }
-    (tests, cases)
+    counted
 }
 
 /// How a check's command ended.
