@@ -1151,6 +1151,9 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   await page.keyboard.press("n");
   const words = page.locator("textarea[data-words]");
   await words.fill("Too tight");
+  // The rest of the proof lies over the words on a phone, so it makes way for them.
+  await page.locator("[data-open-proof]").click();
+  await expect(page.locator(".rv-proof")).toHaveCount(1);
   await page.evaluate(
     () =>
       new Promise<void>((done) => {
@@ -1160,6 +1163,8 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   );
   await expect(page).toHaveURL(/#review$/);
   await expect(words).toHaveValue("Too tight");
+  await expect(page.locator(".rv-proof")).toHaveCount(0);
+  await expect(page.locator("[data-held]")).toBeVisible();
   await words.fill("");
   await page.goBack();
   await expect(page.locator("[data-review]")).toHaveCount(0);
@@ -1176,6 +1181,10 @@ test("words not sent yet stay with their picture, and Esc goes back to them befo
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-review]")).toBeFocused();
   await expect(words).toHaveValue("Too tight");
+  await page.keyboard.press("n");
+  await expect(words, "N goes back to them").toBeFocused();
+  await expect(words).toHaveValue("Too tight");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("j");
   await expect(page.locator(current)).not.toHaveAttribute("data-picture", first);
   await expect(words, "the next picture has none of them").toHaveCount(0);
@@ -1198,7 +1207,8 @@ test("words not sent yet stay with their picture, and Esc goes back to them befo
   await expect(page.locator("[data-review]")).toHaveCount(0);
 });
 
-/** Holds back the host's answer to a new note until the returned function refuses it. */
+/** Holds back the host's answer to a new note until the returned function refuses it. Called
+ * after `show`, whose own answer to every note it goes before. */
 async function refusesLate(page: import("@playwright/test").Page): Promise<() => void> {
   let refuse = () => {};
   const late = new Promise<void>((done) => (refuse = done));
@@ -1210,8 +1220,8 @@ async function refusesLate(page: import("@playwright/test").Page): Promise<() =>
 }
 
 test("a note refused late goes back to its picture, above the words written there since", async ({ page }) => {
-  const refuse = await refusesLate(page);
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
   const words = page.locator("textarea[data-words]");
   const first = (await page.locator(current).getAttribute("data-picture"))!;
   await page.keyboard.press("n");
@@ -1232,8 +1242,8 @@ test("a note refused late goes back to its picture, above the words written ther
 });
 
 test("a note refused after the review was opened again is there to write again", async ({ page }) => {
-  const refuse = await refusesLate(page);
   await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
   const review = page.locator("[data-review]");
   const words = page.locator("textarea[data-words]");
   await page.locator("[data-open-review]").click();
@@ -1261,6 +1271,21 @@ test("the line that an edit is not saved goes once the edit is cancelled", async
   await page.locator("[data-edit-note]").getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("textarea[data-edit-words]")).toHaveCount(0);
   await expect(page.locator("[data-held]")).toHaveCount(0);
+});
+
+test("the line about words not sent names the note on the picture shown, not an edit left on another", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  await page.locator('[data-notes] [data-note="n1"] [data-edit]').click();
+  await expect(page.locator("textarea[data-edit-words]")).toBeFocused();
+  await page.locator("[data-review]").focus();
+  await page.keyboard.press("j");
+  await expect(page.locator("textarea[data-edit-words]")).toHaveCount(0);
+  await page.keyboard.press("n");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-held]")).toHaveText("Not sent yet. Add the note or cancel it first.");
 });
 
 test("a tap on the picture keeps the words of the note being written", async ({ page }) => {

@@ -422,9 +422,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   /** Marks where the note being written is, its words as they are. */
   const place = (next: Draft) => {
     const key = currentKey();
-    const kept = unsaidOn(key);
-    if (key && kept) keep(key, { ...kept, draft: next });
-    setDraft(next);
+    if (key) write(key, { words: "", ...unsaidOn(key), draft: next });
   };
   /** Drops the note being written, its words too; the review has the focus its box had. */
   const drop = () => {
@@ -488,7 +486,6 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       const marked = draft()?.both ? { ...next, both: true } : next;
       if (done) place(marked);
       else setDraft(marked);
-      setComposing(done || composing());
       if (done) queueMicrotask(() => document.querySelector<HTMLElement>("textarea[data-words]")?.focus());
     },
   };
@@ -715,6 +712,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       if (!p) return false;
       show(changeOf(p.key) ? "changes" : "rest", p.key);
     }
+    // On a phone these lie over the words.
+    setProof(false);
+    setIndexOpen(false);
     setHeld(true);
     queueMicrotask(() => written()?.focus());
     return true;
@@ -788,7 +788,11 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
         const base = dots().find((d) => d.kind === "base");
         if (base && worthShowing(dots())) pickDot(base.key);
       } else if (e.key === "u") press("[data-withdraw]:not(:disabled)");
-      else if (e.key === "n") press("[data-whole]");
+      else if (e.key === "n") {
+        const words = root.querySelector<HTMLElement>("textarea[data-words]");
+        if (words) words.focus();
+        else press("[data-whole]");
+      }
       // The first note offered from another variant, added here; pressed again, the next.
       else if (e.key === "a") press("[data-copy-note]");
       else if (e.key === "t") swap("theme");
@@ -1557,7 +1561,8 @@ function ReviewBar(props: {
       {
         check: props.shown.check,
         picture: props.shown.picture.name,
-        side: sidesOf(d, !!d.both),
+        // A new run may have only one side of the picture the words were kept on.
+        side: sidesOf(d, !!d.both && on.picture.before != null && on.picture.after != null),
         region: d.region,
         ...(props.time != null ? { time: hundredths(props.time) } : {}),
         words: text,
@@ -1958,7 +1963,7 @@ function ReviewBar(props: {
       </Show>
       <Show when={props.held}>
         <p class="error" role="status" data-held>
-          {editing() ? "Not saved yet. Save it or cancel it first." : "Not sent yet. Add the note or cancel it first."}
+          {props.notes.some((n) => n.note.id === editing()?.id) ? "Not saved yet. Save it or cancel it first." : "Not sent yet. Add the note or cancel it first."}
         </p>
       </Show>
       <Show when={error()}>
