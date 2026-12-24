@@ -69,6 +69,9 @@ pub(crate) struct RunResult {
     /// (from patterns, those the `failed` and `passed` ones it has name).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<crate::counts::Case>,
+    /// The tests its runner skipped, for a check whose reader names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
     /// Why it failed, known where it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
@@ -365,8 +368,9 @@ impl Hasher {
 }
 
 /// The format of a stored result, part of every key. Bump it when what a result holds or
-/// means changes, so results stored before run again (2: JUnit results keep each case).
-const RESULT_FORMAT: &str = "fearlezz/2";
+/// means changes, so results stored before run again (2: JUnit results keep each case;
+/// 3: and the name of each skipped one).
+const RESULT_FORMAT: &str = "fearlezz/3";
 
 /// A part of the key from a definition as Fearlezz parsed it, so a field added to it joins
 /// the key without anyone writing it down.

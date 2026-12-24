@@ -1493,6 +1493,15 @@ tests?: number | null,
  */
 cases?: Array<Case>, 
 /**
+ * The name of each test its runner skipped, for a check whose reader names them.
+ */
+skipped?: Array<string>, 
+/**
+ * What became of the tests that passed on the base commit and do not run now, when a pass
+ * of the base commit's inputs was there to compare with.
+ */
+gone?: Gone | null, 
+/**
  * The findings on lines the change touched, worst first.
  */
 findings?: Array<Finding>, 
@@ -1553,6 +1562,30 @@ flaky?: boolean,
  * What a failed test printed, from its runner's output, cut short: why it failed.
  */
 output?: string | null, };
+
+export type Gone = { 
+/**
+ * Those that are nowhere in the run.
+ */
+lost?: Array<string>, 
+/**
+ * Those the runner skipped.
+ */
+skipped?: Array<string>, 
+/**
+ * Those that count as renamed, which nobody is warned of.
+ */
+renamed?: Array<Renamed>, };
+
+export type Renamed = { 
+/**
+ * Its name on the base commit.
+ */
+from: string, 
+/**
+ * Its name now.
+ */
+to: string, };
 
 export type Finding = { 
 /**

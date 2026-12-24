@@ -601,6 +601,11 @@ impl Run<'_> {
         if self.mode.last {
             let before = (self.mode.whole, self.shown_before);
             red_before_green(ctx, &self.wt, &green, &self.stage, proof, before)?;
+            if proof.leg.is_none() {
+                for (check, _) in &green {
+                    crate::gone::here(ctx, &self.wt, check, proof)?;
+                }
+            }
         }
         let not_run = if skipped > 0 {
             format!(", {skipped} not run")

@@ -17,6 +17,7 @@ mod floor;
 mod gate;
 mod generated;
 mod git;
+mod gone;
 mod grow;
 mod hooks;
 mod host;
@@ -722,7 +723,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                     .find(|c| c.id == check.id && c.platform == platform)
                     .map(|c| legs::from_leg(l, c))
             });
-            let entry = if let Some(entry) = from_leg {
+            let mut entry = if let Some(entry) = from_leg {
                 entry
             } else {
                 let mut pass = None;
@@ -760,6 +761,9 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                 })
             };
             println!("{} {}", entry.word(), entry.name());
+            if let Some(base) = &kept.base {
+                gone::in_gate(&ctx, &wt, base, check, &mut entry)?;
+            }
             proof.checks.push(entry);
         }
     }
