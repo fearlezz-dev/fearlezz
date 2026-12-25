@@ -92,9 +92,11 @@ export function RepositoryPage(props: { repository: string }) {
   const blank = () => !!list.state && openWork(list.state).length === 0;
   const deciding = () => blank() && health.loading;
   // A repository nothing has proven yet: no open work, no CI run ended with its proof, and
-  // nothing to do about its default branch.
-  const fresh = () => blank() && !health.loading && !health.error && health()?.runs === 0 && guidance(list.state!, undefined).length === 0;
+  // nothing to do about its default branch. Sections once shown stay.
+  const [laid, setLaid] = createSignal(false);
+  const fresh = () => !laid() && blank() && !health.loading && !health.error && health()?.runs === 0 && guidance(list.state!, undefined).length === 0;
   const sectioned = () => shown() && !deciding() && !fresh();
+  createEffect(() => sectioned() && setLaid(true));
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
       if (!sectioned() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;

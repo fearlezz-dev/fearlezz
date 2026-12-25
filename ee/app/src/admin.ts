@@ -23,7 +23,8 @@ export type Admin = {
     blocked: { kind: string; pull: number; why: string }[];
   };
   roles: { read_at: number | null; admin: string[]; write: string[]; read: string[] } | null;
-  swept: { at: number | null; open: number };
+  /** How many open works were looked at; `cut` when that is as many as the host looks at. */
+  swept: { at: number | null; open: number; cut?: boolean };
 };
 
 /** What the page knows of the admin section now: the host's answer (`old` once reading it again

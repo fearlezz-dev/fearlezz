@@ -208,8 +208,9 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
   own, and says that no change needs action only while the page is connected, with beside it that
   more works may be open than are listed, or that what waits in Admin is not known (still loading,
-  not loaded, or not signed in). Admin is read again every minute while the page is seen, and
-  when the person comes back to it.
+  not loaded, not signed in, or only of the 100 most active open works). Admin is read again every
+  minute while the page is seen, and when the person comes back to it, but not while a weaker
+  proof is being confirmed, nor once a read somebody asked for failed, until Try again.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
@@ -268,7 +269,7 @@ stands, then what needs action and six sections stacked in its one scrolling reg
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
 the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
 Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository", "main",
-"works": [...]}`, then `{"kind": "work", ...}` with one work as it now stands each time that
+"works": [...], "cut"?}`, then `{"kind": "work", ...}` with one work as it now stands each time that
 work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
 overview page; `fearlezz --all` prints text.
 
@@ -520,7 +521,7 @@ gets the permission. Its person is asked again.
 | `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, the last published first of those read (**5 Releases** above), kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
-| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
+| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked, at how many open works, and `cut` when that is as many as the section looks at. `401` without a session. |
 | `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch the 100 most active open works of the repository are asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
 | `POST /api/v2/owed/send` | Body `{"repository"}`: every record GitHub is owed for the repository is due now, and each work's room sends it. `202 {"works"}`. `403` without write access. |
 | `GET /api/v2/settings` | The session's person's own settings: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends", "signed_in", "client"}], "shares": [{"id", "hidden", "repository", "branch", "pull", "title", "path", "made_at", "opened", "opened_at"}]}`. A CLI says when it signed in and which Fearlezz its `User-Agent` named (`null` for one older than those columns). A share of a repository the person can no longer read is `"hidden": true` and names nothing of it, so they can still revoke it. Sign ins and shares are the person's by their GitHub user id, never their login, so someone who takes a login another person gave up sees nothing of theirs; rows from before ids were kept learned them from a sign in of the same login (`0021_people_by_id.sql`), and one nothing knew the id of is nobody's. `401` without a session. |

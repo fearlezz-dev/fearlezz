@@ -94,7 +94,7 @@ struct OwedRow {
 
 /// `GET /api/v2/admin/<owner>/<repo>`: the admin section of a signed in person who may read the
 /// repository. `{"role", "stuck": [...], "weaker": [...], "owed": {...}, "roles": {...} | null,
-/// "swept": {"at", "open"}}`.
+/// "swept": {"at", "open", "cut"}}`, `cut` when more works may be open than it looked at.
 pub(crate) async fn data(
     req: &Request,
     env: &Env,
@@ -152,7 +152,7 @@ pub(crate) async fn data(
         "weaker": weaker,
         "owed": owed(&db, &repo).await?,
         "roles": roles,
-        "swept": {"at": swept, "open": open.len()},
+        "swept": {"at": swept, "open": open.len(), "cut": open.len() >= OPEN_LIMIT},
     });
     let headers = Headers::new();
     headers.set("Cache-Control", "no-store")?;
@@ -162,7 +162,7 @@ pub(crate) async fn data(
 /// How many open works the admin section reads and Check all again asks: the most active, so
 /// a repository with many branches stays within a request's budget of D1 and Durable Object
 /// calls.
-const OPEN_LIMIT: f64 = 100.0;
+const OPEN_LIMIT: usize = 100;
 
 /// The open works of the repository `repo` (lowercased), neither closed nor gone, the most
 /// active `OPEN_LIMIT` of them.
@@ -173,7 +173,7 @@ async fn open(db: &D1Database, repo: &str) -> worker::Result<Vec<OpenRow>> {
          AND NOT COALESCE((SELECT closed FROM pulls p WHERE p.repo = w.repo AND p.number = w.pull), 0) \
          ORDER BY w.active DESC LIMIT ?2",
     )
-    .bind(&[repo.into(), OPEN_LIMIT.into()])?
+    .bind(&[repo.into(), (OPEN_LIMIT as f64).into()])?
     .all()
     .await?
     .results()

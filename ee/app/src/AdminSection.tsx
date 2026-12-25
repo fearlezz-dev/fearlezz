@@ -152,24 +152,6 @@ export function AdminSection(props: {
     if (document.activeElement?.matches("[data-retry]") && section?.contains(document.activeElement)) section.focus({ preventScroll: true });
     void refetch();
   };
-  // Read again by itself, so that the top of the page stays true. It changes what is shown only
-  // once it answers, and lets go of an answer that a read somebody asked for overtook. Failed or
-  // loading, the section has its own way on.
-  whileSeen(
-    () => {
-      if (read.loading || read.error) return;
-      const before = asked;
-      adminOf(props.repository).then(
-        (said) => {
-          if (asked !== before) return;
-          setOld(false);
-          mutate(said);
-        },
-        () => asked === before && setOld(true),
-      );
-    },
-    () => EVERY,
-  );
   // What Check again said last, by the work it checked, and what is being sent now.
   const [checked, setChecked] = createSignal<{
     path: string;
@@ -220,6 +202,30 @@ export function AdminSection(props: {
       .querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`)
       ?.scrollIntoView({ block: "nearest" });
   };
+  // Read again by itself, one read at a time, so that the top of the page stays true. It changes
+  // what is shown only once it answers. An answer is let go of when a read somebody asked for
+  // overtook it, or while a weaker proof is being confirmed: what is asked about never changes
+  // under the question. Failed or loading, the section has its own way on.
+  let reading = false;
+  whileSeen(
+    () => {
+      if (reading || confirming() || read.loading || read.error) return;
+      const before = asked;
+      const late = () => asked !== before || !!confirming();
+      reading = true;
+      adminOf(props.repository)
+        .then(
+          (said) => {
+            if (late()) return;
+            setOld(false);
+            mutate(said);
+          },
+          () => late() || setOld(true),
+        )
+        .finally(() => (reading = false));
+    },
+    () => EVERY,
+  );
   const confirmed = () => {
     const w = admin()?.weaker.find((x) => x.path === confirming());
     setConfirming(undefined);

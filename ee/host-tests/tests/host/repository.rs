@@ -534,6 +534,9 @@ pub(crate) fn an_open_work_is_listed_before_any_closed_one() {
     );
     let path = "/owner/busy/work/busy/quiet";
     let page = || live("/owner/busy", &[]).json();
+    let reader = sign_in("reader-code", "/");
+    let admin = || get("/api/v2/admin/owner/busy", &[("Cookie", &reader)]).json();
+    assert_eq!(admin()["swept"]["cut"], false);
     let all = page();
     assert_eq!(listed(&all, path)["standing"], "failed");
     assert!(all.get("cut").is_none(), "every open one is listed");
@@ -549,5 +552,7 @@ pub(crate) fn an_open_work_is_listed_before_any_closed_one() {
     let all = page();
     assert_eq!(all["works"].as_array().unwrap().len(), 200);
     assert_eq!(all["cut"], true);
+    // Admin looks at fewer, and says so too.
+    assert_eq!(admin()["swept"]["cut"], true);
     worker.sql("DELETE FROM works WHERE id LIKE 'busy-%'");
 }

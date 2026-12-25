@@ -98,6 +98,9 @@ describe("what a repository's page says needs action", () => {
     expect(calmLine(true, { kind: "loading" })).toBe("No change needs action. Admin is still loading.");
     expect(calmLine(true, { kind: "failed" })).toBe("No change needs action. What waits in Admin could not be loaded.");
     expect(calmLine(true, { kind: "signed-out" })).toBe("No change needs action. Sign in to see what waits in Admin.");
+    // Admin looks only at so many.
+    const some = { kind: "admin", admin: admin({ swept: { at: null, open: 100, cut: true } }) } as const;
+    expect(calmLine(true, some)).toBe("No change needs action. Admin looks only at the most active ones.");
     // More works are open than the host lists.
     expect(calmLine(true, known, true)).toBe("No change listed here needs action, but more may be open than fit here.");
     expect(calmLine(true, { kind: "failed" }, true)).toBe("No change listed here needs action, but more may be open than fit here. What waits in Admin could not be loaded.");

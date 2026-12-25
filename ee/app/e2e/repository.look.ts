@@ -215,6 +215,74 @@ test("a default branch whose only run stopped has its step, not a fresh sheet", 
   await expect(page.locator('[data-section="admin"]')).toBeVisible();
 });
 
+test("the sections stay once they were shown", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = { ...listing.works[0]!, standing: "cancelled" as const, word: "stopped" };
+  const socket = await serve(page, { ...world, live: { ...listing, works: [main] }, health: REPOSITORY_STATES["no-runs"]!.health! });
+  await page.goto(REPOSITORY_PATH);
+  const guide = page.locator("[data-guide]");
+  await expect(guide.locator('[data-step="branch"]')).toContainText("stopped");
+  // It runs again, so nothing is left to do: the page does not turn into the setup sheet.
+  socket.send({ kind: "work", ...main, seq: main.seq + 1, standing: "running", word: "running" });
+  await expect(page.locator("[data-main]")).toContainText("running");
+  await expect(guide).toContainText("No change needs action.");
+  await expect(page.locator('[data-section="admin"]')).toBeVisible();
+});
+
+test("a listing that is full never says all is well", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  await show(page, REPOSITORY_PATH, { ...world, live: { ...listing, cut: true }, admin: ADMIN_STATES["all-clear"]!.admin! });
+  await expect(page.locator("[data-guide] p")).toHaveText("No change listed here needs action, but more may be open than fit here.");
+});
+
+test("Admin is read again each minute, once at a time", async ({ page }) => {
+  await page.clock.install();
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES["all-clear"]!.admin! });
+  await expect(page.locator("[data-guide] p")).toHaveText("No change needs action.");
+  let reads = 0;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    reads++;
+    await held;
+    await route.fulfill({ json: ADMIN_STATES.full!.admin! });
+  });
+  await page.clock.runFor(61_000);
+  await expect.poll(() => reads).toBe(1);
+  // Coming back meanwhile waits for the read under way.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  answer();
+  await expect(page.locator('[data-guide] [data-step="admin"]')).toContainText("2 reviews are stuck");
+  expect(reads).toBe(1);
+});
+
+test("what is asked to accept never changes under the question", async ({ page }) => {
+  const full = ADMIN_STATES.full!.admin!;
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: full });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    await held;
+    await route.fulfill({ json: { ...full, weaker: full.weaker.map((w) => ({ ...w, run: "r8" })) } });
+  });
+  const accepted: string[] = [];
+  await page.route("**/accept", (route) => {
+    accepted.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 200, json: {} });
+  });
+  // The page reads Admin again by itself, and a newer run is there by the time it answers.
+  const read = page.waitForResponse("**/api/v2/admin/**");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.keyboard.press("a");
+  answer();
+  await (await read).finished();
+  await page.waitForTimeout(100);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => accepted).toEqual([expect.stringContaining("/r7/")]);
+});
+
 test("a check that ends late never takes the focus off the page", async ({ page }) => {
   const admin = page.locator('[data-section="admin"]');
   await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES.full!.admin! });

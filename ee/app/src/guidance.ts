@@ -83,7 +83,8 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false): string {
   const lost = `${calm} What waits in Admin could not be loaded.`;
   switch (admin.kind) {
     case "admin":
-      return admin.old ? lost : calm;
+      if (admin.old) return lost;
+      return admin.admin.swept.cut ? `${calm} Admin looks only at the most active ones.` : calm;
     case "loading":
       return `${calm} Admin is still loading.`;
     case "failed":
