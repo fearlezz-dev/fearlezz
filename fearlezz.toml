@@ -108,10 +108,11 @@ inputs = [".github/scripts/**"]
 
 # macOS proves only what Linux cannot: it lints the code only macOS compiles (recording, window
 # parking, copy on write clones) and runs the tests that reach it. Their inputs are the files
-# that code and those tests live in, the shared code they call (files, process, lease) and the
-# pinned toolchain, so a change elsewhere reuses the base commit's macOS pass and has no macOS
-# leg. A test holds that every file of crates/fearlezz with code for one OS is here. What starts a
-# recording (run.rs) is left out: it changes often, and main proves these fresh once a day.
+# that code and those tests live in, the shared code they call (files, process, lease), the
+# pinned toolchain and the action that sets their job up, whose steps no other job runs on a Mac.
+# A change elsewhere reuses the base commit's macOS pass and has no macOS leg. A test holds that
+# every file of crates/fearlezz with code for one OS is here. What starts a recording (run.rs) is
+# left out: it changes often, and main proves these fresh once a day.
 [check."clippy/macos"]
 on = ["macos"]
 run = "cargo clippy --all-targets --quiet --message-format=json"
@@ -119,7 +120,7 @@ stage = "working"
 findings = { read = "cargo", lints = ["clippy", "rustc"] }
 # With the budget of tests/macos, it bounds the whole macOS leg.
 timeout = "10m"
-inputs = ["crates/fearlezz/src/record.rs", "crates/fearlezz/src/record/**", "crates/fearlezz/src/env.rs", "crates/fearlezz/src/files.rs", "crates/fearlezz/src/process.rs", "crates/fearlezz/src/lease.rs", "crates/fearlezz/tests/env.rs", "crates/fearlezz/tests/record.rs", "crates/fearlezz/tests/ask.rs", "crates/fearlezz/tests/common/**", "Cargo.toml", "crates/fearlezz/Cargo.toml", "Cargo.lock", "clippy.toml", "devenv.nix", "devenv.lock"]
+inputs = ["crates/fearlezz/src/record.rs", "crates/fearlezz/src/record/**", "crates/fearlezz/src/env.rs", "crates/fearlezz/src/files.rs", "crates/fearlezz/src/process.rs", "crates/fearlezz/src/lease.rs", "crates/fearlezz/tests/env.rs", "crates/fearlezz/tests/record.rs", "crates/fearlezz/tests/ask.rs", "crates/fearlezz/tests/common/**", "Cargo.toml", "crates/fearlezz/Cargo.toml", "Cargo.lock", "clippy.toml", "devenv.nix", "devenv.lock", ".github/actions/devenv/action.yml"]
 
 # The window parking units, the capture helper's slots, the env tests whose fresh checkout clones folders (clonefile), the
 # recording on an iOS simulator CI must prove, and the left to CI test whose screen differs by
@@ -136,7 +137,7 @@ tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed', failed = '(?m
 # on Linux, which never builds it, so only this leg can show that it fails there. The gate
 # judges every leg together, so one leg showing it is enough.
 test_files = ["crates/fearlezz/tests/env.rs", "crates/fearlezz/tests/record.rs"]
-inputs = ["crates/fearlezz/src/record.rs", "crates/fearlezz/src/record/**", "crates/fearlezz/src/env.rs", "crates/fearlezz/src/files.rs", "crates/fearlezz/src/process.rs", "crates/fearlezz/src/lease.rs", "crates/fearlezz/tests/env.rs", "crates/fearlezz/tests/record.rs", "crates/fearlezz/tests/common/**", "Cargo.toml", "crates/fearlezz/Cargo.toml", "Cargo.lock", "devenv.nix", "devenv.lock"]
+inputs = ["crates/fearlezz/src/record.rs", "crates/fearlezz/src/record/**", "crates/fearlezz/src/env.rs", "crates/fearlezz/src/files.rs", "crates/fearlezz/src/process.rs", "crates/fearlezz/src/lease.rs", "crates/fearlezz/tests/env.rs", "crates/fearlezz/tests/record.rs", "crates/fearlezz/tests/common/**", "Cargo.toml", "crates/fearlezz/Cargo.toml", "Cargo.lock", "devenv.nix", "devenv.lock", ".github/actions/devenv/action.yml"]
 
 # CI proves the commit in legs: macOS the two checks above, Linux every other one. The two
 # slowest Linux checks have jobs of their own (`job`), so they run beside the others instead of

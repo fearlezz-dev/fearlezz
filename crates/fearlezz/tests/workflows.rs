@@ -776,7 +776,7 @@ fn files_with(folder: &str, differs: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 /// A change to a file these checks do not name keeps an older Mac pass, so one that can break on
-/// a Mac alone has to be named.
+/// a Mac alone has to be named. Of CI's own files that is only the action that sets their job up.
 #[test]
 fn the_mac_checks_name_the_files_that_differ_on_a_mac() {
     let config: toml::Table = std::fs::read_to_string(root().join("fearlezz.toml"))
@@ -805,6 +805,15 @@ fn the_mac_checks_name_the_files_that_differ_on_a_mac() {
     assert_eq!(missing("clippy/macos", source.clone()), none);
     assert_eq!(missing("clippy/macos", tests), none);
     assert_eq!(missing("tests/macos", source), none);
+    for check in ["clippy/macos", "tests/macos"] {
+        let inputs = config["check"][check]["inputs"].as_array().unwrap();
+        let of_ci: Vec<&str> = inputs
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .filter(|input| input.starts_with('.') || input.starts_with('*'))
+            .collect();
+        assert_eq!(of_ci, [".github/actions/devenv/action.yml"], "{check}");
+    }
 }
 
 /// Runs the step of the shared devenv action that installs devenv, in a checkout with `lock` as
