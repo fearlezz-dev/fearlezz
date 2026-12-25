@@ -487,6 +487,10 @@ fn main() {
             a_gate_with_nothing_to_run_proves_the_head,
         ),
         (
+            "what_a_proof_does_not_show_reaches_its_page_once",
+            what_a_proof_does_not_show_reaches_its_page_once,
+        ),
+        (
             "a_rerun_whose_gate_plans_nothing_proves_the_head",
             a_rerun_whose_gate_plans_nothing_proves_the_head,
         ),
@@ -4259,6 +4263,59 @@ fn a_gate_with_nothing_to_run_proves_the_head() {
         "success",
         "the gate proves the head"
     );
+}
+
+/// What a proof does not show reaches its page in the proof model's words, live and in the
+/// snapshot, from the gate of a split proof alone: a leg says nothing for the whole. A proof
+/// written before proofs named a claim says only what it holds.
+fn what_a_proof_does_not_show_reaches_its_page_once() {
+    let head = commit("a159");
+    let branch = "review/unshown";
+    let page = "/owner/review/pull/159";
+    webhook("pull_request", &pull_request("opened", 159, branch, &head));
+    let linux = Job::pull("owner/review", 159, branch)
+        .at(&head, 1159)
+        .on("runner-linux")
+        .leg("linux", &["linux"]);
+    let window = json!({
+        "id": "window", "run": "run window", "stage": "look", "outcome": "not_run", "seconds": 0.0,
+        "not_run": "nothing here can record it",
+    });
+    let leg = linux.open(&["tests"]);
+    let checks = [entry("tests", "passed"), window];
+    let answer = linux.close_with(&leg.id, &checks, &[], &[], &json!({"leg": "linux"}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let shown = live(page, &[]).json();
+    assert!(shown["runs"][0].get("unshown").is_none(), "{shown:#}");
+
+    let gate = linux.gate(&["linux"]);
+    let run = gate.open(&[]);
+    let mut weak = entry("tests", "passed");
+    weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
+    let answer = gate.close_with(&run.id, &[weak], &[], &[], &json!({"claim": "feature"}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let shown = live(page, &[]).json();
+    assert_eq!(shown["runs"][0]["id"], run.id.as_str(), "{shown:#}");
+    assert_eq!(
+        shown["runs"][0]["unshown"],
+        json!([{
+            "what": "no test shows the new behavior",
+            "why": "the changed tests of `tests` pass on the base commit too: `saves`",
+            "fix": "add a test that runs on the base commit and fails there",
+        }]),
+        "{shown:#}"
+    );
+    assert!(shown["runs"][1].get("unshown").is_none(), "{shown:#}");
+
+    // Without a claim, as an older Fearlezz writes its proof, the same tests say nothing of one.
+    let old = Job::push("owner/review", "review/unshown-old");
+    let run = old.open(&["tests"]);
+    let mut weak = entry("tests", "passed");
+    weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
+    assert_eq!(old.done(&run.id, &[weak], &[]).status, 200);
+    let shown = live("/owner/review/work/review/unshown-old", &[]).json();
+    assert_eq!(shown["runs"][0]["state"], "done", "{shown:#}");
+    assert!(shown["runs"][0].get("unshown").is_none(), "{shown:#}");
 }
 
 /// The gate's run, which the host keeps with every check of its proof once done, failing for a

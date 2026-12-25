@@ -112,6 +112,7 @@ function changeRun(run: Run, change: Change): Run {
       return {
         ...run,
         state: "done",
+        unshown: change.unshown ?? [],
         checks: change.looks.reduce(
           (checks, look) => withLook(checks, look, keys[look.check] ?? {}),
           change.checks.reduce(withEntry, run.checks),

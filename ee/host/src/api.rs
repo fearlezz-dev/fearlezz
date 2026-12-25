@@ -236,6 +236,7 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
                 since: Default::default(),
             })
             .collect(),
+        unshown: Vec::new(),
     };
     let change = Change::Opened {
         work: work.work(),
@@ -736,6 +737,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         checks: done.proof.checks.clone(),
         looks: done.proof.looks.clone(),
         keys: Default::default(),
+        unshown: work::unshown(&done.proof),
     };
     let write = Write {
         statements,

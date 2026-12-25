@@ -53,7 +53,9 @@ describe("apply", () => {
     });
     expect(opened.runs.map((r) => r.id)).toEqual(["r2", "r1"]);
     expect(opened.work.pull?.number).toBe(7);
-    const done = apply(opened, 5, "r2", { kind: "done", checks: [passed("fmt"), passed("tests")], looks: [] });
+    const left = [{ what: "`ui` did not run", why: "it records an app's window", fix: "run it on a developer's machine" }];
+    const done = apply(opened, 5, "r2", { kind: "done", checks: [passed("fmt"), passed("tests")], looks: [], unshown: left });
+    expect(done.runs[0]!.unshown).toEqual(left);
     expect(done.runs[0]!.state).toBe("done");
     expect(done.runs[0]!.checks.map(stateOf)).toEqual(["passed", "passed"]);
     expect(done.runs[1]!.state).toBe("running");

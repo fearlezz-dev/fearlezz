@@ -30,6 +30,7 @@ use fearlezz_proof::review::{
     Picture as ReviewPicture, Review, Role, Standing as PictureStanding, State as ReviewState,
     Stuck, StuckCause, Title as ReviewTitle, Verdict as PictureVerdict, Viewer,
 };
+use fearlezz_proof::unshown::Unshown;
 use fearlezz_proof::{Case, Check, Item, Pull, Ran, Red, Verdict};
 use ts_rs::{Config, TS};
 
@@ -129,6 +130,11 @@ fn declarations() -> String {
         text.push_str(&decl);
         text.push('\n');
     }
+    // The one head over what a proof does not show, so the page never words it itself.
+    text.push_str(&format!(
+        "\nexport const UNSHOWN_HEAD = {:?};\n",
+        Unshown::HEAD
+    ));
     text
 }
 

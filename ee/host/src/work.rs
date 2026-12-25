@@ -16,6 +16,7 @@ use fearlezz_proof::events::{
 use fearlezz_proof::look::{Item, Look};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{self, Actions, Review, Verdict};
+use fearlezz_proof::unshown::Unshown;
 use fearlezz_proof::{Check, Proof, Pull};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
@@ -291,7 +292,12 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                         since,
                     }
                 }
-                Change::Done { checks, looks, .. } => {
+                Change::Done {
+                    checks,
+                    looks,
+                    unshown,
+                    ..
+                } => {
                     let held = held(db, &run, looks.iter().flat_map(|look| &look.items)).await?;
                     let keys = looks
                         .iter()
@@ -301,6 +307,7 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                         checks,
                         looks,
                         keys,
+                        unshown,
                     }
                 }
                 change => change,
@@ -632,6 +639,11 @@ fn run_statements(
     ])
 }
 
+/// What `proof` does not show, in the proof model's words, as the CLI and the job summary say it.
+pub(crate) fn unshown(proof: &Proof) -> Vec<fearlezz_proof::Item> {
+    proof.unshown().iter().map(Unshown::item).collect()
+}
+
 /// The runs `run_statements` read, newest first, each with its proof once done.
 fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
     let [runs, checks, held] = results else {
@@ -680,6 +692,7 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
                     base: run.base,
                     opened: run.opened,
                     checks,
+                    unshown: proof.as_ref().map(unshown).unwrap_or_default(),
                 },
                 proof,
             ))

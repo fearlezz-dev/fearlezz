@@ -7,12 +7,9 @@ import { For, Show, createSignal } from "solid-js";
 import { namedTests } from "./live";
 import { BreakLine } from "./parts/BreakLine";
 import { Mark } from "./parts/Mark";
-import type { Check, Finding, Run } from "./proof";
+import type { Check, Finding } from "./proof";
 import { dur } from "./repository";
 import { Sheet } from "./WorkNow";
-
-/** The run's failed checks, in its order. */
-export const failedOf = (run: Run): Check[] => run.checks.flatMap((c) => (c.entry?.outcome === "failed" ? [c.entry] : []));
 
 export function Failures(props: { checks: Check[] }) {
   return (

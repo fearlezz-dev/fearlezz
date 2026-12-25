@@ -565,6 +565,49 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       ),
     },
   },
+  // A split proof that passed and still leaves three things open, which its gate says: the head
+  // may merge all the same. No picture changed, so what the work is for leads.
+  "proof-limits": {
+    world: {
+      viewer: WRITER,
+      // Only the work page's own tests say what was asked yet; the host does not send it.
+      live: Object.assign(
+        live(
+          snapshot(
+            [
+              {
+                ...run("r4", HEAD, "done", allPassed(), { ...ci("gate", 1201, "gate"), leg: null, gate: true } as Source, NOW - 20),
+                unshown: [
+                  {
+                    what: "no test shows the new behavior",
+                    why: "the changed tests of `tests` pass on the base commit too: `profile::saves_in_one_step`, `profile::says_it_saved`",
+                    fix: "add a test that runs on the base commit and fails there",
+                  },
+                  {
+                    what: "2 tests of `tests/ee` no longer run",
+                    why: "they passed on `main`: `host::a_note_on_a_profile_with_a_very_long_name_stays_with_its_picture_across_pushes`, `host::a_team_saves`",
+                    fix: "bring them back, or say in the pull request why they can go",
+                  },
+                  { what: "`window-look` did not run", why: "it records an app's window, and nothing here can record it", fix: "run it on a developer's machine" },
+                ],
+              },
+              run("r3", HEAD, "done", [{ id: "tests/macos", started: NOW - 200, entry: passed("tests/macos") }], ci("macos", 1201), NOW - 230),
+              run("r2", HEAD, "done", allPassed()),
+              earlierRun,
+            ],
+            { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }) },
+          ),
+        ),
+        { asked: {
+          purpose: "A profile saves in one step, and says so",
+          parts: [
+            { text: "The form saves without a second page", standing: "weak", why: "its test passes without the change too" },
+            { text: "It says when it saved", standing: "nothing" },
+          ],
+        } },
+      ),
+    },
+  },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
   merging: { world: mergeWorld({ kind: "asked" }) },
   merged: { world: mergeWorld({ kind: "merged" }) },

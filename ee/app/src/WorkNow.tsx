@@ -5,7 +5,8 @@
 
 import { For, type JSX, Match, Show, Switch, createSignal } from "solid-js";
 import { dur } from "./repository";
-import { failedOf } from "./Failures";
+import { failedOf } from "./failed";
+import { list, nextOf } from "./guide";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
@@ -19,9 +20,6 @@ import { LookList, looksSaid } from "./WorkLooks";
 import { lastOf, webAddress } from "./work";
 
 type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "merge" | "calm";
-
-/** Names in a list as a sentence says them: `a`, `a and b`, `a, b and c`. */
-const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** A full stop at the end of `text`, unless it ends a sentence already. */
 const stopped = (text: string) => `${text}${/[.!?]$/.test(text) ? "" : "."}`;
@@ -172,7 +170,9 @@ export function Now(props: {
                   fallback={
                     <>
                       <p class="wk-big">{sentence(props.line.detail)}</p>
-                      <p class="wk-soft">The agent reads the notes on its pictures and pushes again; the proof runs on that push.</p>
+                      <p class="wk-soft" data-next>
+                        {sentence(nextOf(props.run, props.state))}
+                      </p>
                       <div class="wk-act">{review("outline")}</div>
                     </>
                   }
@@ -207,6 +207,11 @@ export function Now(props: {
                 <section class="wk-sheet wk-in">
                   <p class="wk-big">{props.line.word}</p>
                   <p class="wk-soft">{sentence(props.line.detail)}</p>
+                  <Show when={props.line.tone === "look"}>
+                    <p class="wk-soft" data-next>
+                      A newer push took its place, so nobody needs to look.
+                    </p>
+                  </Show>
                   <Show when={pictured()}>
                     <div class="wk-act">{review("outline")}</div>
                   </Show>

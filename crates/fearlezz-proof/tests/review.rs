@@ -175,6 +175,7 @@ fn run(id: &str, head: &str, state: RunState, items: &[Item]) -> (Run, Option<Pr
         state,
         opened: 1.0,
         checks: vec![check],
+        unshown: Vec::new(),
     };
     let proof = (state == RunState::Done).then(|| Proof {
         checks: vec![entry("screens", Ran::Passed)],
