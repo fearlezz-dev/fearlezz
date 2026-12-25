@@ -56,7 +56,9 @@ describe("what a proof does not show", () => {
     const linux = run("linux", ci({ leg: "linux" }));
     const first = run("first", ci({ gate: true }), { unshown: [said] });
     const cut = run("cut", ci({ gate: true, run_attempt: 2 }), { state: "cancelled" });
-    expect(limitsOf(linux, [cut, first, linux])).toEqual([said]);
+    const runs = [cut, first, linux];
+    for (const shown of runs) expect(limitsOf(shown, runs), shown.id).toEqual([said]);
+    expect(limitsOf(cut, [cut, linux]), "none stands").toEqual([]);
   });
 
   test("a run stored before proofs said it has nothing to say", () => {

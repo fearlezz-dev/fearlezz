@@ -4266,8 +4266,9 @@ fn a_gate_with_nothing_to_run_proves_the_head() {
 }
 
 /// What a proof does not show reaches its page in the proof model's words, live and in the
-/// snapshot, from the gate of a split proof alone: a leg says nothing for the whole. A proof
-/// written before proofs named a claim says only what it holds.
+/// snapshot, from the gate of a split proof alone: a leg says nothing for the whole. The gate
+/// sends no pictures, so that no test shows a claim is said only when it says none changed. A
+/// proof written before proofs named a claim says only what it holds.
 fn what_a_proof_does_not_show_reaches_its_page_once() {
     let head = commit("a159");
     let branch = "review/unshown";
@@ -4304,7 +4305,13 @@ fn what_a_proof_does_not_show_reaches_its_page_once() {
     browser.wait_for("window.seen.length === 1");
     let mut weak = entry("tests", "passed");
     weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
-    let answer = gate.close_with(&run.id, &[weak], &[], &[], &json!({"claim": "feature"}));
+    let answer = gate.close_with(
+        &run.id,
+        &[weak],
+        &[],
+        &[],
+        &json!({"claim": "feature", "seen": false}),
+    );
     assert_eq!(answer.status, 200, "{}", answer.text());
     let said = json!([{
         "what": "no test shows the new behavior",
@@ -4320,6 +4327,35 @@ fn what_a_proof_does_not_show_reaches_its_page_once() {
     assert_eq!(shown["runs"][0]["id"], run.id.as_str(), "{shown:#}");
     assert_eq!(shown["runs"][0]["unshown"], said, "{shown:#}");
     assert!(shown["runs"][1].get("unshown").is_none(), "{shown:#}");
+
+    // A picture that changed on a leg may show it, and an older Fearlezz's gate does not say
+    // whether one did; what else is not shown is said all the same.
+    for (n, more) in [
+        json!({"claim": "feature", "seen": true}),
+        json!({"claim": "feature"}),
+        json!({"claim": "feature", "untested": ["src/more.rs"]}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let branch = format!("review/unshown-{n}");
+        let gate = Job::push("owner/review", &branch).gate(&["linux"]);
+        let run = gate.open(&[]);
+        let mut weak = entry("tests", "passed");
+        if more.get("untested").is_none() {
+            weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
+        }
+        weak["gone"] = json!({"lost": ["loads"]});
+        let answer = gate.close_with(&run.id, &[weak], &[], &[], &more);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let shown = live(&format!("/owner/review/work/{branch}"), &[]).json();
+        let said = shown["runs"][0]["unshown"].as_array().unwrap();
+        assert_eq!(said.len(), 1, "{more}: {shown:#}");
+        assert_eq!(
+            said[0]["what"], "1 test of `tests` no longer runs",
+            "{more}"
+        );
+    }
 
     // Without a claim, as an older Fearlezz writes its proof, the same tests say nothing of one.
     let old = Job::push("owner/review", "review/unshown-old");

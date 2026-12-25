@@ -639,9 +639,17 @@ fn run_statements(
     ])
 }
 
-/// What `proof` does not show, in the proof model's words, as the CLI and the job summary say it.
-pub(crate) fn unshown(proof: &Proof) -> Vec<fearlezz_proof::Item> {
-    proof.unshown().iter().map(Unshown::item).collect()
+/// What `proof`, of a run from `source`, does not show, in the proof model's words, as the CLI
+/// and the job summary say it. The proof of a gate comes without its legs' looks: one too old to
+/// say whether a picture changed is not taken to say that nothing shows its claim.
+pub(crate) fn unshown(source: &Source, proof: &Proof) -> Vec<fearlezz_proof::Item> {
+    let unsure = matches!(source, Source::Ci { gate: true, .. }) && proof.seen.is_none();
+    proof
+        .unshown()
+        .iter()
+        .filter(|u| !(unsure && u.is_claim()))
+        .map(Unshown::item)
+        .collect()
 }
 
 /// The runs `run_statements` read, newest first, each with its proof once done.
@@ -683,16 +691,18 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
                 })
                 .collect::<worker::Result<Vec<_>>>()?;
             let proof = run.proof.as_deref().map(read::<Proof>).transpose()?;
+            let source = read::<Source>(&run.source)?;
+            let unshown = proof.as_ref().map(|p| unshown(&source, p));
             Ok((
                 Run {
-                    source: read::<Source>(&run.source)?,
+                    source,
                     state: state(&run.state),
                     id: run.id,
                     head: run.head,
                     base: run.base,
                     opened: run.opened,
                     checks,
-                    unshown: proof.as_ref().map(unshown).unwrap_or_default(),
+                    unshown: unshown.unwrap_or_default(),
                 },
                 proof,
             ))

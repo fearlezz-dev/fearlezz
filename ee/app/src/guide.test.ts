@@ -66,6 +66,14 @@ describe("the next step of a proof that did not come out, with no failed check i
     expect(next(leg, "failed", [gate({ unstable: true })])).toStartWith("tests passed and failed on the same files.");
   });
 
+  test("a check that two runs of the head block on is named once", () => {
+    const gate = (id: string, attempt: number, entry: Partial<Check>) => run(id, { source: ci({ gate: true, run_attempt: attempt }) }, entry);
+    const weak: Partial<Check> = { red: { verdict: "not_red", blocks: true } };
+    expect(next(gate("r1", 1, weak), "failed", [gate("r2", 2, weak)])).toBe(`The tests of tests do not show the fix. ${sentence(RED_NEXT)}`);
+    const unrun: Partial<Check> = { red: { verdict: "did_not_run", why: "no Rust", blocks: true } };
+    expect(next(gate("r1", 1, unrun), "failed", [gate("r2", 2, unrun)])).toBe("Red before green did not run for tests: no Rust. Make the check run on the base commit.");
+  });
+
   test("a failure that a rerun took the place of, or of a stopped run, is not to blame", () => {
     const leg = run("r1", { source: ci({ leg: "linux" }) });
     const failed = run("r2", { source: ci({ leg: "macos" }) }, { outcome: "failed" });

@@ -172,7 +172,9 @@ A done run carries what its proof does not show (`unshown`, from `Proof::unshown
 the terminal and the job summary use), derived from the stored proof each time it is read, so a
 proof stored before says what it holds and no more. A leg's proof never says any: the page takes
 them from the newest gate of the same head that opened after the leg and did not stop
-(`ee/app/src/limits.ts`), so they stand once.
+(`ee/app/src/limits.ts`), so they stand once. A gate leaves its legs' pictures out of the proof
+it sends, and says in `seen` whether one or a text changed, since that may show what no test
+does. From an older gate, which does not say, the host leaves out that no test shows a claim.
 
 A look reaches pages, in a snapshot or an event, only once every picture it names is held: CI
 sends a check's end before the pictures the host lacks, so until then a page could only show

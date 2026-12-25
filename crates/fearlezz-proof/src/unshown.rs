@@ -141,12 +141,24 @@ impl Proof {
     /// no picture or text of the change is new or other than before, which a person judges.
     fn may_say_claim(&self) -> bool {
         let failed = self.checks.iter().any(|c| c.outcome == Ran::Failed);
-        let seen = self
-            .looks
-            .iter()
-            .flat_map(|l| &l.items)
-            .any(|i| !i.flaky && matches!(i.change, Change::Changed | Change::New));
-        !failed && !seen
+        !failed && !self.seen()
+    }
+
+    /// Whether a picture or text of the change is new or other than before.
+    fn seen(&self) -> bool {
+        self.seen == Some(true)
+            || self
+                .looks
+                .iter()
+                .flat_map(|l| &l.items)
+                .any(|i| !i.flaky && matches!(i.change, Change::Changed | Change::New))
+    }
+
+    /// Leaves the looks out, as the gate of a split run does for the proof host, where they
+    /// stay on the runs of the legs that took them, but not whether they show a change.
+    pub fn leave_looks(&mut self) {
+        self.seen = Some(self.seen());
+        self.looks.clear();
     }
 
     /// The checks whose changed tests should show what the change claims and do not. None when
@@ -211,6 +223,11 @@ fn passed(n: usize, base: &str, names: &[String]) -> String {
 }
 
 impl Unshown {
+    /// Whether it says that nothing shows the claim, which a picture that changed may do.
+    pub fn is_claim(&self) -> bool {
+        matches!(self, Unshown::Claim { .. } | Unshown::Untested { .. })
+    }
+
     /// The head over a list of these, wherever one is shown.
     pub const HEAD: &str = "What this proof does not show";
 

@@ -37,9 +37,10 @@ function afterStop(run: Run, state: Snapshot): string {
   return "Run its job on GitHub again, or push again.";
 }
 
-/** A fix that `checks` leave unproven, each by what red before green came to, with the proof
- * model's own way out. */
-function unproven(checks: Check[]): string {
+/** A fix that `all` leave unproven, each check once by what red before green came to in the first
+ * run that says it, with the proof model's own way out. */
+function unproven(all: Check[]): string {
+  const checks = all.filter((c, i) => all.findIndex((o) => o.id === c.id) === i);
   const unrun = checks.filter((c) => c.red?.verdict === "did_not_run");
   const passes = checks.filter((c) => c.red?.verdict !== "did_not_run");
   return [

@@ -737,7 +737,7 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         checks: done.proof.checks.clone(),
         looks: done.proof.looks.clone(),
         keys: Default::default(),
-        unshown: work::unshown(&done.proof),
+        unshown: work::unshown(&run.source()?, &done.proof),
     };
     let write = Write {
         statements,
