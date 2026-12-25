@@ -897,7 +897,10 @@ fn a_job_takes_the_projects_own_nixpkgs_and_only_a_commit_of_it() {
     let longer = format!("{rev}0");
     for (at, value) in [
         ("/nodes/nixpkgs_2/locked/rev", serde_json::json!("main")),
-        ("/nodes/nixpkgs_2/locked/rev", serde_json::json!(rev[..12])),
+        (
+            "/nodes/nixpkgs_2/locked/rev",
+            serde_json::json!("0123456789ab"),
+        ),
         ("/nodes/nixpkgs_2/locked/rev", serde_json::json!(longer)),
         ("/nodes/nixpkgs_2/locked/rev", serde_json::Value::Null),
         ("/nodes/nixpkgs_2/locked/type", serde_json::json!("git")),
