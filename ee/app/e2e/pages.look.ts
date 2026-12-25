@@ -104,9 +104,7 @@ for (const [name, world] of Object.entries(HOME_STATES)) {
   test(`home page: ${name}`, async ({ page }) => {
     // Signed in, `/` is what needs the person; the home page's list is at `/repositories`.
     await show(page, world.home === "signed-out" ? "/" : "/repositories", world);
-    // Signed out the window holds the landing's story, which only scrolling plays, so a still of
-    // the whole page shows only its first frame drawn tall; the window shows that frame as it is.
-    await stills(page, `home/${name}`, world.home !== "signed-out");
+    await stills(page, `home/${name}`);
   });
 }
 
