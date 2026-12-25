@@ -6,7 +6,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, openIndex, pick, serve, settled, show } from "./host";
-import { MANY, REVIEW_PATH, SHARE_PATH, WORK, WORK_PATH } from "./states";
+import { MANY, READER, REVIEW_PATH, SHARE_PATH, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
 const phoneOnly = () => test.skip(test.info().project.name !== "mobile", "only a phone has this layout");
@@ -364,6 +364,8 @@ test("a stuck work still shows its first changed picture", async ({ page }) => {
 
 test("what was asked stands under the large picture, which is the first one a part names, also in a shared change", async ({ page }) => {
   const world = structuredClone(WORK.asked!.world);
+  const own = "ee-page-look/settings/desktop/light.png";
+  (world.live as Snapshot).what_for!.parts![2]!.pictures = [own];
   const socket = await serve(page, world);
   await page.goto(WORK_PATH);
   await settled(page, true);
@@ -373,11 +375,13 @@ test("what was asked stands under the large picture, which is the first one a pa
   await expect(parts).toHaveText([/shown$/, /waits for your look$/, /weak$/, /nothing shows this$/, /it needs its own change\s*dropped$/]);
   await expect(parts.nth(1)).toContainText("It said before: A box says when it saved");
   await expect(parts.nth(2)).toContainText("it passes without the change too");
-  // Only a part with a picture of the run shown opens one, also by key.
-  await expect(asked.getByRole("button")).toHaveCount(1);
-  await parts.nth(1).getByRole("button").focus();
+  // Only a part with a picture of the run shown opens one, its own, also by key.
+  await expect(asked.getByRole("button")).toHaveCount(2);
+  await parts.nth(2).getByRole("button").focus();
   await page.keyboard.press("Enter");
   await onScreen(page);
+  await openIndex(page);
+  await expect(page.locator("[data-picture][aria-current=true]")).toHaveAttribute("data-picture", own);
   await page.keyboard.press("Escape");
   // The host says where a part stands, with the review, and when the words are gone.
   const live = world.live as Snapshot;
@@ -385,7 +389,7 @@ test("what was asked stands under the large picture, which is the first one a pa
   // A reason that moves while the part stands the same shows too.
   now.parts![1]!.stands!.links![0]!.why = "1 picture to look at";
   socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "review", review: live.review, what_for: structuredClone(now) } });
-  await expect(parts.nth(1)).toContainText("ee-page-look: profile/*: 1 picture to look at");
+  await expect(parts.nth(1)).toContainText("ee-page-look: profile/mobile/*: 1 picture to look at");
   now.parts![1]!.stands!.standing = "shown";
   socket.send({ kind: "work", seq: live.seq + 2, change: { kind: "review", review: live.review, what_for: now } });
   await expect(parts.nth(1)).toHaveText(/shown$/);
@@ -402,7 +406,7 @@ test("a part that waits says your look only to who can give it, and an older run
   (world.live as Snapshot).what_for!.head = "0123456789";
   await page.unrouteAll();
   await show(page, SHARE_PATH, world);
-  await expect(page.locator("[data-asked-head]")).toHaveText("Where each part stands is of 0123456, the newest commit.");
+  await expect(page.locator("[data-asked-head]")).toHaveText("Where each part stands is of commit 0123456, not of the one shown here.");
   await expect(page.locator("[data-asked]").getByRole("button")).toHaveCount(0);
   // Nor does a part open the picture of a local run, on which it never stands.
   const run = (world.live as Snapshot).runs[0]!;
@@ -412,6 +416,28 @@ test("a part that waits says your look only to who can give it, and an older run
   await show(page, SHARE_PATH, world);
   await expect(page.locator("[data-asked]")).toBeVisible();
   await expect(page.locator("[data-asked]").getByRole("button")).toHaveCount(0);
+});
+
+test("a part that waits says your look to nobody who may only read, nor once the pull request closed", async ({ page }) => {
+  const world = structuredClone(WORK.asked!.world);
+  const waits = page.locator("[data-part=waits]");
+  await show(page, WORK_PATH, world);
+  await expect(waits).toHaveText(/waits for your look$/);
+  await page.unrouteAll();
+  await show(page, WORK_PATH, { ...world, viewer: READER });
+  await expect(waits).toHaveText(/waits for a look$/);
+  (world.live as Snapshot).work.closed = true;
+  await page.unrouteAll();
+  await show(page, WORK_PATH, world);
+  await expect(waits).toHaveText(/waits for a look$/);
+});
+
+test("a purpose that is one long word stays within its sheet", async ({ page }) => {
+  const world = structuredClone(WORK.asked!.world);
+  (world.live as Snapshot).what_for!.purpose = "a_very_long_name_without_any_space_".repeat(8);
+  await show(page, WORK_PATH, world);
+  const [inside, outside] = await page.locator(".wk-purpose").evaluate((e) => [e.scrollWidth, e.clientWidth]);
+  expect(inside).toBeLessThanOrEqual(outside!);
 });
 
 test("a very tall picture is cut large to where it changed, and keeps its room while it loads", async ({ page }) => {

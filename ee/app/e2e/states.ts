@@ -621,13 +621,13 @@ export const WORK: Record<string, { path?: string; world: World }> = {
   asked: {
     world: (() => {
       const world = structuredClone(changesWorld());
-      const key = "ee-page-look/profile/mobile/light.png";
+      const pictures = ["light", "dark"].map((theme) => `ee-page-look/profile/mobile/${theme}.png`);
       (world.live as Snapshot).what_for = {
         head: HEAD,
         purpose: "A profile saves on its own, so nobody loses what they typed",
         parts: [
           { text: "The form saves as you type", stands: stands("shown", ["tests", "profile::saves_as_you_type", "it fails without the change and passes with it"]) },
-          { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("waits", ["ee-page-look", "profile/*", "2 pictures to look at"]), pictures: [key] },
+          { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("waits", ["ee-page-look", "profile/mobile/*", "2 pictures to look at"]), pictures },
           { text: "A lost connection keeps the words", stands: stands("weak", ["tests/ee", "host::a_note_on_a_profile_with_a_very_long_name_stays_with_its_picture_across_pushes", "it passes without the change too"]) },
           { text: "An admin can turn it off", stands: stands("nothing") },
           { text: "It works on paper too", dropped: "it needs its own change" },

@@ -4,9 +4,8 @@
 // those showed.
 
 import { For, type JSX, Show } from "solid-js";
-import { standsAs } from "./asked";
+import { opens, standsAs } from "./asked";
 import { Mark } from "./parts/Mark";
-import { picturesOf } from "./pictures";
 import type { AskedShown, AskedShownPart, Run } from "./proof";
 import { short } from "./short";
 import { Sheet } from "./WorkNow";
@@ -18,18 +17,12 @@ export function WhatFor(props: {
   mine: boolean;
   onOpen: (key: string) => void;
 }) {
-  // The first picture of a part that the run shown has: another leg's opens from its own run, and
-  // a part never stands on a local run's.
-  const opens = (part: AskedShownPart) => {
-    const here = new Set(picturesOf(props.run).map((p) => p.key));
-    return props.run.source.kind === "ci" && props.asked.head === props.run.head ? part.pictures?.find((key) => here.has(key)) : undefined;
-  };
   return (
     <Sheet title="What it is for" class="wk-for" data={{ "data-asked": "", "aria-label": "What it is for" }}>
       <p class="wk-purpose">{props.asked.purpose}</p>
       <Show when={props.asked.parts?.length && props.asked.head !== props.run.head}>
         <p class="wk-soft" data-asked-head>
-          Where each part stands is of {short(props.asked.head)}, the newest commit.
+          Where each part stands is of commit {short(props.asked.head)}, not of the one shown here.
         </p>
       </Show>
       <Show when={props.asked.parts?.length}>
@@ -37,9 +30,9 @@ export function WhatFor(props: {
           <For each={props.asked.parts}>
             {(part) => (
               <li data-part={part.stands?.standing ?? "dropped"}>
-                <Show when={opens(part)} fallback={<span class="wk-part">{line(part, props.mine)}</span>}>
+                <Show when={opens(part, props.run, props.asked.head)} fallback={<span class="wk-part">{line(part, props.mine)}</span>}>
                   {(key) => (
-                    <button type="button" class="wk-part" title="Open the picture that shows it" onClick={() => props.onOpen(key())}>
+                    <button type="button" class="wk-part" title="Open its picture" onClick={() => props.onOpen(key())}>
                       {line(part, props.mine)}
                     </button>
                   )}
