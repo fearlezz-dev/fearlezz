@@ -182,12 +182,22 @@ test("resizing across the layout's wrap points sets off no resize loop", async (
 
 test("the sheet's words stay readable on a phone", async ({ page }) => {
   await show(page, "/", LANDING);
-  const smallest = await page.evaluate(() => {
-    const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
-    const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
-    return Math.min(...[...svg.querySelectorAll("text")].map((t) => Number.parseFloat(getComputedStyle(t).fontSize) * scale));
-  });
-  expect(smallest).toBeGreaterThanOrEqual(11);
+  // The page first places the sheet under headlines that do not wrap to its width yet, and gives
+  // it its size a few frames later, so what counts is the smallest word over frames in a row,
+  // read again until the sheet has settled. A sheet without words reads as 0.
+  const smallest = () =>
+    page.evaluate(async () => {
+      const seen: number[] = [];
+      while (seen.length < 10) {
+        await new Promise(requestAnimationFrame);
+        const svg = document.querySelector<SVGSVGElement>("[data-sheet] svg")!;
+        const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+        const words = [...svg.querySelectorAll("text")].filter((t) => t.textContent?.trim());
+        seen.push(words.length ? Math.min(...words.map((t) => Number.parseFloat(getComputedStyle(t).fontSize) * scale)) : 0);
+      }
+      return Math.min(...seen);
+    });
+  await expect.poll(smallest).toBeGreaterThanOrEqual(11);
 });
 
 test("each headline is centred on a wide screen and left aligned on a phone", async ({ page, isMobile }) => {
