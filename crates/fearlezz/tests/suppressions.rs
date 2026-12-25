@@ -458,6 +458,12 @@ fn a_narrower_one_is_not_new_and_a_wider_one_is() {
     let lint = |name: &str| format!("#[allow({name})]\nfn a() {{}}\n");
     assert!(edit("a.rs", &lint("unused"), &lint("clippy::unwrap_used")));
     assert!(edit("a.rs", &lint("clippy::all"), &lint("dead_code")));
+    // Nor one of clippy's that is still there for another of its rules, or for a wider group.
+    let file = "#![allow(clippy::pedantic)]\n\nfn b() {}\n";
+    for name in ["clippy::unwrap_used", "clippy::restriction"] {
+        assert!(edit("a.rs", file, &format!("{file}\n{}", lint(name))));
+    }
+    assert!(edit("a.rs", &lint("clippy::style"), &lint("clippy::all")));
     // One wide one makes room for one line, not for more.
     assert!(edit(
         "a.py",
@@ -686,6 +692,8 @@ fn a_rule_tests_may_break_does_not_block_there() {
             ("src/checks/mod.rs", Some(inner)),
             ("src/a/checks.rs", Some(inner)),
             ("src/b/checks.rs", Some(inner)),
+            // `mod checks;` in d.rs is d/checks.rs, not the file beside it.
+            ("src/b/d.rs", Some("#[cfg(test)]\nmod checks;\n")),
             (
                 "src/c.rs",
                 Some("#[cfg(test)]\n#[path = \"./c_tests.rs\"]\nmod t;\n"),

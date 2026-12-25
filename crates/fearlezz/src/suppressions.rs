@@ -557,6 +557,7 @@ const UNUSED: &[&str] = &[
     "map_unit_fn",
     "path_statements",
     "redundant_semicolons",
+    "unreachable_cfg_select_predicates",
     "unreachable_code",
     "unreachable_patterns",
     "unused_allocation",
@@ -575,6 +576,7 @@ const UNUSED: &[&str] = &[
     "unused_parens",
     "unused_unsafe",
     "unused_variables",
+    "unused_visibilities",
 ];
 
 #[derive(Clone)]
@@ -618,12 +620,20 @@ impl Rule {
         name == group
             || group == "warnings"
             || (group == "unused" && UNUSED.contains(&name.as_str()))
-            // Which of its groups a lint of clippy's is in is not known here.
-            || (old.every && group.starts_with("clippy::") && name.starts_with("clippy::"))
             || (old.every
                 && name
                     .strip_prefix(group.as_str())
                     .is_some_and(|rest| rest.starts_with('/')))
+    }
+
+    /// Whether this one lint of clippy's may be all that is left of the group `old`: which of
+    /// its groups a lint is in is not known here.
+    fn left_of(&self, old: &Rule) -> bool {
+        let clippy = |rule: &Rule| {
+            let name = rule.name.as_deref();
+            name.is_some_and(|n| n.starts_with("clippy::"))
+        };
+        old.every && !self.every && clippy(old) && clippy(self)
     }
 }
 
@@ -942,9 +952,13 @@ impl Found {
 
     /// Whether `old` silences this and maybe more, where both are in one place.
     fn within(&self, old: &Found) -> bool {
+        self.rule.within(&old.rule) && self.holds_within(old)
+    }
+
+    /// Whether this holds nowhere that `old` does not, whatever rules they name.
+    fn holds_within(&self, old: &Found) -> bool {
         self.by == old.by
             && (old.file || !self.file)
-            && self.rule.within(&old.rule)
             && (self.test || !old.test)
             && (old.when.is_empty() || self.when == old.when)
     }
@@ -1072,6 +1086,13 @@ impl Source<'_> {
     /// each file it may be, without its extension.
     fn test_modules(&self, path: &Path) -> BTreeSet<PathBuf> {
         let folder = path.parent().unwrap_or(path);
+        let named = |path: &Path, names: &[&str]| {
+            let name = path.file_stem().and_then(|n| n.to_str());
+            name.is_some_and(|n| names.contains(&n))
+        };
+        // Only the root of a crate or a folder has its modules beside it.
+        let root = named(path, &["lib", "main", "mod"])
+            || named(folder, &["bin", "examples", "benches", "tests"]);
         let mut found = BTreeSet::new();
         for (at, cfg) in self.code.match_indices("#[cfg(test)]") {
             let item = self.attributes_below(at + cfg.len());
@@ -1088,7 +1109,9 @@ impl Source<'_> {
             if let Some(file) = file {
                 found.insert(plain(&folder.join(file)).with_extension(""));
             } else {
-                found.insert(folder.join(name));
+                if root {
+                    found.insert(folder.join(name));
+                }
                 found.insert(path.with_extension("").join(name));
             }
         }
@@ -1382,7 +1405,10 @@ fn kept(now: &mut Vec<Found>, mut old: Vec<Found>, was: &str, is: &str) -> Vec<F
     // Nor is what is narrower than the one it took the place of: one old for one comment or
     // attribute, which may name several rules now.
     old.retain(|old| {
-        let covers = |new: &Found| new.within(old) && (in_place(new, old) || new.moved(old));
+        let covers = |new: &Found| {
+            (new.within(old) || (new.rule.left_of(&old.rule) && new.holds_within(old)))
+                && (in_place(new, old) || new.moved(old))
+        };
         let Some(start) = now.iter().find(|new| covers(new)).map(|new| new.start) else {
             return true;
         };
