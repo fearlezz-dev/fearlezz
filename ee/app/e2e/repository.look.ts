@@ -7,7 +7,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Listing } from "../src/proof";
 import { serve, show } from "./host";
-import { REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
+import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -106,6 +106,40 @@ test("the top follows the page as work changes", async ({ page }) => {
   socket.send({ kind: "work", ...main, seq: main.seq + 1, standing: "failed", word: "failed" });
   await expect(guide.locator('[data-step="branch"]')).toContainText("failed");
   await expect(guide).not.toContainText("No change needs action.");
+});
+
+test("a step keeps the keyboard while other work changes", async ({ page }) => {
+  const world = REPOSITORY_STATES.attention!;
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const step = page.locator('[data-guide] [data-step="change"]');
+  await step.locator("a").focus();
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  // Another change passes: one less to act on, and the step in hand is still in hand.
+  const other = listing.works[2]!;
+  socket.send({ kind: "work", ...other, seq: other.seq + 1, standing: "passed", word: "passed" });
+  await expect(page.locator('[data-guide] [data-step="more"]')).toContainText("1 more change needs action");
+  await expect(step.locator("a")).toBeFocused();
+  // And it still says what the change asks now.
+  const first = listing.works[1]!;
+  socket.send({ kind: "work", ...first, seq: first.seq + 1, waits: ["2 pictures to look at"] });
+  await expect(step).toContainText("2 pictures to look at");
+  await expect(step.locator("a")).toBeFocused();
+});
+
+test("the top never says all is well while Admin is not known", async ({ page }) => {
+  const guide = page.locator("[data-guide]");
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES["all-clear"]!.admin! });
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES["no-open"]!);
+  await expect(guide.locator("p")).toHaveText("No change needs action. Sign in to see what waits in Admin.");
+  // It fails, then answers once it is asked again.
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await page.goto(REPOSITORY_PATH);
+  await expect(guide.locator("p")).toHaveText("No change needs action. What waits in Admin could not be loaded.");
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: ADMIN_STATES.full!.admin! }));
+  await page.locator('[data-section="admin"] [data-retry]').click();
+  await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
 });
 
 test("releases that cannot be shown say why, and are never called none", async ({ page }) => {
@@ -281,5 +315,17 @@ for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
       await page.keyboard.press(key);
       await stills(page, `repository/${name}/${section}`);
     }
+  });
+}
+
+// Section 5 when GitHub does not show the releases, and when the host could not say.
+for (const [name, releases] of [
+  ["releases-unavailable", { kind: "unavailable" }],
+  ["releases-unloaded", undefined],
+] as const) {
+  test(`repository page: ${name}`, async ({ page }) => {
+    await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases });
+    await page.keyboard.press("5");
+    await stills(page, `repository/${name}`);
   });
 }

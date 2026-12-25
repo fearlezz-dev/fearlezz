@@ -3,7 +3,7 @@
 // do, and what Admin holds that does not settle by itself. All of it from what the page already
 // knows; it says that nothing needs action only while that is known now.
 
-import type { Admin } from "./admin";
+import type { Admin, AdminRead } from "./admin";
 import type { Listed } from "./proof";
 import { type Works, type SectionId, conflictOf, sections } from "./repository";
 
@@ -29,13 +29,24 @@ function needsAction(listed: Listed): boolean {
   }
 }
 
-/** Why a work needs action and what to do: look at what waits on it, or see what stopped it. */
+/** Why a work needs action and what to do: look at what waits on it, or see what stopped it.
+ * What stopped it comes before what also waits, since a look alone does not move it on. */
 function ask(listed: Listed): { detail: string; act: string } {
-  if (listed.waits.length > 0) return { detail: listed.waits.join(", "), act: "Review it" };
   const base = conflictOf(listed);
-  // It passed or runs, so only its conflict stops it.
-  if (base && (listed.standing === "passed" || listed.standing === "running" || listed.standing === "none")) return { detail: `conflicts with ${base}`, act: "See why" };
-  return { detail: listed.word, act: listed.standing === "waits" ? "Review it" : "See why" };
+  const conflict = base ? [`conflicts with ${base}`] : [];
+  switch (listed.standing) {
+    case "waits":
+      return { detail: [...(listed.waits.length > 0 ? listed.waits : [listed.word]), ...conflict].join(", "), act: "Review it" };
+    case "failed":
+    case "cancelled":
+    case "conflict":
+      return { detail: [listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
+    // Only its conflict stops it.
+    case "running":
+    case "passed":
+    case "none":
+      return { detail: [...conflict, ...listed.waits].join(", "), act: "See why" };
+  }
 }
 
 /** What Admin holds that a person must settle, in a few words. What is owed to GitHub and goes
@@ -64,7 +75,19 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
   return steps;
 }
 
-/** What the page says when no step is left: all is well only as far as it knows now, `live`. */
-export function calmLine(live: boolean): string {
-  return live ? "No change needs action." : "Not connected yet, so this may not be all.";
+/** What the page says when no step is left: all is well only as far as it knows now, from its
+ * connection (`live`) and from what it read of Admin. */
+export function calmLine(live: boolean, admin: AdminRead): string {
+  if (!live) return "Not connected yet, so this may not be all.";
+  const calm = "No change needs action.";
+  switch (admin.kind) {
+    case "admin":
+      return calm;
+    case "loading":
+      return `${calm} Admin is still loading.`;
+    case "failed":
+      return `${calm} What waits in Admin could not be loaded.`;
+    case "signed-out":
+      return `${calm} Sign in to see what waits in Admin.`;
+  }
 }

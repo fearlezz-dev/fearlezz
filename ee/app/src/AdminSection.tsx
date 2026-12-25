@@ -18,6 +18,7 @@ import {
 } from "solid-js";
 import {
   type Admin,
+  type AdminRead,
   type Checked,
   agoShort,
   allClear,
@@ -90,7 +91,8 @@ export function adminKeys(admin: Admin | undefined): [string, string][] {
 export function AdminSection(props: {
   repository: string;
   now: number;
-  onAdmin?: (admin: Admin | undefined) => void;
+  /** Told what the section knows, each time that changes. */
+  onRead?: (read: AdminRead) => void;
   sheet: (
     title: string,
     sum: JSX.Element | undefined,
@@ -102,7 +104,7 @@ export function AdminSection(props: {
     const r = read.error ? undefined : read();
     return r?.kind === "admin" ? r.admin : undefined;
   };
-  createEffect(() => props.onAdmin?.(admin()));
+  createEffect(() => props.onRead?.(read.error ? { kind: "failed" } : (read() ?? { kind: "loading" })));
   // What Check again said last, by the work it checked, and what is being sent now.
   const [checked, setChecked] = createSignal<{
     path: string;

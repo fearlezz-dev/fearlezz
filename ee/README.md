@@ -26,7 +26,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
 | **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
-| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging) |
+| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging), and reading a repository's releases for its page |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
 `<APP_ORIGIN>/api/github/webhook` with the webhook secret. GitHub also sends every app the
@@ -206,7 +206,8 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   that needs something with what it asks, how many more do, and what Admin holds that does not
   settle by itself (a stuck review, or a record GitHub refused; what is only owed goes out by
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
-  own, and says that no change needs action only while the page is connected.
+  own, and says that no change needs action only while the page is connected, and beside it when
+  what waits in Admin is not known (still loading, not loaded, or not signed in).
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
@@ -510,7 +511,7 @@ gets the permission. Its person is asked again.
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
-| `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, newest first, kept 5 minutes; `{"kind": "unavailable"}` when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list. |
+| `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, newest first, kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
 | `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |

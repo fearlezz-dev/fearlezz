@@ -372,6 +372,8 @@ impl FakeGitHub {
                     ("owner/many-releases".to_owned(), reviewed(false, 51)),
                     ("owner/private-releases".to_owned(), reviewed(true, 52)),
                     ("owner/no-releases".to_owned(), reviewed(false, 53)),
+                    ("owner/drafted-releases".to_owned(), reviewed(false, 54)),
+                    ("owner/kept-releases".to_owned(), reviewed(false, 55)),
                     ("owner/hidden".to_owned(), repo(true, None, &[])),
                     // The home page's GitHub calls: only `quick` reads it, and no other test
                     // touches it, so a test can count every call about it.
@@ -1447,7 +1449,13 @@ fn answer(
         ("GET", ["repos", owner, name, "releases"]) => {
             let repo = format!("{owner}/{name}");
             match state.releases.get(&repo) {
-                Some(releases) if writes_as_app(state, &repo, token) => (200, json!(releases)),
+                Some(releases) if writes_as_app(state, &repo, token) => {
+                    let number = |name: &str| param(name).and_then(|n| n.parse::<usize>().ok());
+                    let size = number("per_page").unwrap_or(30).min(100);
+                    let before = (number("page").unwrap_or(1) - 1) * size;
+                    let page: Vec<&Value> = releases.iter().skip(before).take(size).collect();
+                    (200, json!(page))
+                }
                 _ => (404, json!({"message": "Not Found"})),
             }
         }

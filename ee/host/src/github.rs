@@ -273,19 +273,34 @@ pub(crate) async fn latest_release(config: &Config, repo: &str) -> Result<Option
     }
 }
 
-/// The newest releases of `repo` as GitHub lists them to the app, drafts among them; None when
-/// the app is not installed there or GitHub does not show it them. Any other answer is an error.
-pub(crate) async fn releases(config: &Config, repo: &str) -> Result<Option<Vec<Value>>> {
+/// One page, from 1, of the releases of `repo` as GitHub lists them to the app, drafts among
+/// them.
+pub(crate) struct ReleasePage {
+    pub(crate) listed: Vec<Value>,
+    /// Whether there may be another page after it.
+    pub(crate) full: bool,
+}
+
+/// Page `page` of the releases of `repo`; None when the app is not installed there or GitHub
+/// does not show it them. Any other answer is an error.
+pub(crate) async fn releases(
+    config: &Config,
+    repo: &str,
+    page: usize,
+) -> Result<Option<ReleasePage>> {
     let Some(token) = installation_token(config, repo).await? else {
         return Ok(None);
     };
     let url = format!(
-        "{}/repos/{repo}/releases?per_page={PAGE}",
+        "{}/repos/{repo}/releases?per_page={PAGE}&page={page}",
         config.github_api
     );
     let reply = call(Method::Get, &url, Some(&token), None).await?;
     match (reply.status, reply.body.as_array()) {
-        (200, Some(listed)) => Ok(Some(listed.clone())),
+        (200, Some(listed)) => Ok(Some(ReleasePage {
+            listed: listed.clone(),
+            full: listed.len() == PAGE,
+        })),
         (403 | 404 | 451, _) if !reply.silent() => Ok(None),
         _ => Err(reply.unanswered(&format!("the releases of {repo}"))),
     }

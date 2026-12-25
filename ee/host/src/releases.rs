@@ -13,6 +13,13 @@ use crate::{Answer, Config, cache, github, repo_key, session};
 /// How many releases the page lists; the rest are on GitHub.
 const SHOWN: usize = 10;
 
+/// How many of GitHub's pages are read for them, at most.
+const PAGES: usize = 10;
+
+/// How long it is kept that GitHub does not show them: short, since installing the app or
+/// giving it access should show soon.
+const UNAVAILABLE_SECONDS: i64 = 60;
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Releases {
@@ -72,28 +79,44 @@ pub(crate) async fn releases(
     Ok(Response::from_json(&releases)?.with_headers(headers))
 }
 
-/// The releases of the repository `repo` (lowercased). Only a list is kept: once the app may see
-/// them, the next look says so.
+/// The releases of the repository `repo` (lowercased), as kept or as GitHub says now. What was
+/// kept in a shape this host does not read counts as not kept.
 async fn of(env: &Env, config: &Config, repo: &str) -> worker::Result<Releases> {
     let key = format!("releases:{repo}");
-    if let Some(kept) = cache::get(env, &key).await? {
-        return Ok(serde_json::from_str(&kept)?);
+    if let Some(kept) = cache::get(env, &key).await?
+        && let Ok(releases) = serde_json::from_str(&kept)
+    {
+        return Ok(releases);
     }
-    let Some(listed) = github::releases(config, repo).await? else {
-        return Ok(Releases::Unavailable);
+    let releases = asked(config, repo).await?;
+    let seconds = match releases {
+        Releases::Listed { .. } => GITHUB_SECONDS,
+        Releases::Unavailable => UNAVAILABLE_SECONDS,
     };
-    let mut releases: Vec<Release> = listed.iter().filter_map(Release::published).collect();
+    cache::put(env, &key, &serde_json::to_string(&releases)?, seconds).await?;
+    Ok(releases)
+}
+
+/// The releases of `repo` as GitHub lists them now, read on past drafts until there are more
+/// than the page shows or none are left.
+async fn asked(config: &Config, repo: &str) -> worker::Result<Releases> {
+    let mut releases: Vec<Release> = Vec::new();
+    for page in 1.. {
+        if page > PAGES {
+            // What is left may hold a published one, so no list is said to be all.
+            return Err(format!("{repo} lists too many drafts to find its releases").into());
+        }
+        let Some(read) = github::releases(config, repo, page).await? else {
+            return Ok(Releases::Unavailable);
+        };
+        releases.extend(read.listed.iter().filter_map(Release::published));
+        if releases.len() > SHOWN || !read.full {
+            break;
+        }
+    }
     // GitHub lists them by when their commit was made.
     releases.sort_by(|a, b| b.published.total_cmp(&a.published));
     let more = releases.len() > SHOWN;
     releases.truncate(SHOWN);
-    let releases = Releases::Listed { releases, more };
-    cache::put(
-        env,
-        &key,
-        &serde_json::to_string(&releases)?,
-        GITHUB_SECONDS,
-    )
-    .await?;
-    Ok(releases)
+    Ok(Releases::Listed { releases, more })
 }

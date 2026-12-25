@@ -147,10 +147,57 @@ pub(crate) fn releases_github_does_not_give_are_never_called_none() {
         "the app may not see them"
     );
     drop(failing);
+    // Kept too, for a shorter while, so a page nobody may see releases on does not ask GitHub
+    // at each look.
+    let asked = github.asked("GET", &list);
+    assert_eq!(get(path, &[]).json(), json!({"kind": "unavailable"}));
+    assert_eq!(github.asked("GET", &list), asked, "asked nothing again");
+    world()
+        .worker
+        .sql("UPDATE cache SET expires = expires - 61 WHERE key = 'releases:owner/no-releases'");
     let answer = get(path, &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(
         answer.json(),
-        json!({"kind": "listed", "releases": [], "more": false})
+        json!({"kind": "listed", "releases": [], "more": false}),
+        "a minute later the app may see them"
     );
+}
+
+/// Drafts fill GitHub's first page: the host reads on to what is published, and never says
+/// there are more when only drafts are left.
+pub(crate) fn releases_behind_many_drafts_are_still_found() {
+    let github = &world().github;
+    let drafts = |from: usize, to: usize| {
+        (from..to).map(|n| release(&format!("v9.{n}.0"), Value::Null, None))
+    };
+    let mut all: Vec<Value> = drafts(0, 100).collect();
+    all.push(release("v1.0.0", Value::Null, Some("2026-02-01T10:00:00Z")));
+    all.extend(drafts(100, 150));
+    github.set_releases("owner/drafted-releases", all);
+    let answer = get("/api/v2/releases/owner/drafted-releases", &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let said = answer.json();
+    assert_eq!(said["releases"].as_array().unwrap().len(), 1, "{said}");
+    assert_eq!(said["releases"][0]["tag"], "v1.0.0");
+    assert_eq!(said["more"], false, "only drafts are left");
+    let asked = github.asked("GET", &listed("owner/drafted-releases"));
+    assert_eq!(asked, 2, "both pages, and no further");
+}
+
+/// What an older host kept in another shape is asked again, never an error.
+pub(crate) fn kept_releases_that_no_longer_read_are_asked_again() {
+    let github = &world().github;
+    github.set_releases(
+        "owner/kept-releases",
+        vec![release("v1.0.0", Value::Null, Some("2026-02-01T10:00:00Z"))],
+    );
+    let path = "/api/v2/releases/owner/kept-releases";
+    assert_eq!(get(path, &[]).status, 200);
+    world()
+        .worker
+        .sql("UPDATE cache SET value = '{\"kind\":\"older\"}' WHERE key = 'releases:owner/kept-releases'");
+    let answer = get(path, &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(answer.json()["releases"][0]["tag"], "v1.0.0");
 }

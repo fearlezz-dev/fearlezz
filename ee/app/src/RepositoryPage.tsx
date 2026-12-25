@@ -6,14 +6,14 @@
 // offers the same jumps. Health, time and checks read the host's stored health of the
 // repository; only the releases are GitHub's, which the host asks for.
 
-import { For, type JSX, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Match, Show, Switch, createComputed, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { ago } from "./ago";
 import { passRate } from "./checks";
 import { Sketch } from "./draw/Sketch";
 import { type Rng, box, hatch, ln, seg } from "./draw/pencil";
 import { AdminSection, adminKeys } from "./AdminSection";
-import type { Admin } from "./admin";
+import type { AdminRead } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
 import { type Step, calmLine, guidance } from "./guidance";
@@ -75,7 +75,11 @@ export function RepositoryPage(props: { repository: string }) {
     },
   );
   const [health, { refetch }] = createResource(() => props.repository, healthOf);
-  const [admin, setAdmin] = createSignal<Admin>();
+  const [adminRead, setAdminRead] = createSignal<AdminRead>({ kind: "loading" });
+  const admin = () => {
+    const read = adminRead();
+    return read.kind === "admin" ? read.admin : undefined;
+  };
   onCleanup(() => {
     stop();
     clearInterval(tick);
@@ -140,7 +144,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
-              <Guide steps={guidance(state(), admin())} live={status() === "live"} />
+              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead())} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
@@ -174,7 +178,7 @@ export function RepositoryPage(props: { repository: string }) {
                 <AdminSection
                   repository={name()}
                   now={now()}
-                  onAdmin={setAdmin}
+                  onRead={setAdminRead}
                   sheet={(title, sum, body) => (
                     <Sheet n={6} title={title} sum={sum}>
                       {body}
@@ -218,15 +222,17 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
   );
 }
 
-/** What needs action, the most pressing first, each with the way to it; one line when nothing
- * does. */
-function Guide(props: { steps: Step[]; live: boolean }) {
+/** What needs action, the most pressing first, each with the way to it; the line `calm` when
+ * nothing does. A step keeps its row, and so the focus on it, while what it says changes. */
+function Guide(props: { steps: Step[]; calm: string }) {
+  const [kept, keep] = createStore<{ steps: Step[] }>({ steps: [] });
+  createComputed(() => keep("steps", reconcile(props.steps, { key: "kind" })));
   return (
     <section class="rp-guide" aria-label="What needs action" data-guide>
       <Sheet title="What needs action">
-        <Show when={props.steps.length > 0} fallback={<p class="rp-note">{calmLine(props.live)}</p>}>
+        <Show when={kept.steps.length > 0} fallback={<p class="rp-note">{props.calm}</p>}>
           <ol class="rp-rows">
-            <For each={props.steps}>{(step) => <GuideRow step={step} />}</For>
+            <For each={kept.steps}>{(step) => <GuideRow step={step} />}</For>
           </ol>
         </Show>
       </Sheet>

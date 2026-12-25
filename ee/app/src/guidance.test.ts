@@ -54,6 +54,20 @@ describe("what a repository's page says needs action", () => {
     expect(branch).not.toHaveProperty("number");
   });
 
+  test("what stopped a work is said first, also while something else on it waits", () => {
+    const only = (l: Listed) => guidance(works(l), undefined)[0];
+    const waits = ["1 open note"];
+    expect(only(listed("red", "failed", { waits }))).toMatchObject({ detail: "failed, 1 open note", act: "See why" });
+    expect(only(listed("stop", "cancelled", { word: "stopped", waits }))).toMatchObject({ detail: "stopped, 1 open note", act: "See why" });
+    expect(only(listed("clash", "conflict", { word: "merge conflict", waits, conflict: "main" }))).toMatchObject({ detail: "merge conflict, 1 open note", act: "See why" });
+    expect(only(listed("both", "failed", { conflict: "main" }))).toMatchObject({ detail: "failed, conflicts with main", act: "See why" });
+    // It waits for a person's look; the conflict is said beside it.
+    expect(only(listed("look", "waits", { waits, conflict: "main" }))).toMatchObject({ detail: "1 open note, conflicts with main", act: "Review it" });
+    expect(only(listed("run", "running", { waits, conflict: "main" }))).toMatchObject({ detail: "conflicts with main, 1 open note", act: "See why" });
+    // The default branch the same.
+    expect(guidance(works(main("failed", { waits })), undefined)[0]).toMatchObject({ kind: "branch", detail: "failed, 1 open note", act: "See why" });
+  });
+
   test("what runs, passed or closed asks nothing", () => {
     const closed = listed("gone", "waits", { work: { repository: "owner/site", branch: "gone", closed: true } });
     expect(guidance(works(main("passed"), listed("run", "running"), listed("green", "passed"), listed("new", "none"), closed), admin())).toEqual([]);
@@ -71,7 +85,12 @@ describe("what a repository's page says needs action", () => {
   });
 
   test("that nothing needs action is only said of what is known now", () => {
-    expect(calmLine(true)).toBe("No change needs action.");
-    expect(calmLine(false)).toBe("Not connected yet, so this may not be all.");
+    const known = { kind: "admin", admin: admin() } as const;
+    expect(calmLine(true, known)).toBe("No change needs action.");
+    expect(calmLine(false, known)).toBe("Not connected yet, so this may not be all.");
+    // What waits in Admin is not known: it says so instead of passing over it.
+    expect(calmLine(true, { kind: "loading" })).toBe("No change needs action. Admin is still loading.");
+    expect(calmLine(true, { kind: "failed" })).toBe("No change needs action. What waits in Admin could not be loaded.");
+    expect(calmLine(true, { kind: "signed-out" })).toBe("No change needs action. Sign in to see what waits in Admin.");
   });
 });

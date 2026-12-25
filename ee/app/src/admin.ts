@@ -26,6 +26,9 @@ export type Admin = {
   swept: { at: number | null; open: number };
 };
 
+/** What the page knows of the admin section now: the host's answer, or why there is none. */
+export type AdminRead = { kind: "admin"; admin: Admin } | { kind: "loading" } | { kind: "failed" } | { kind: "signed-out" };
+
 /** What Check again answers: where the review stands once GitHub was asked, or that the host is
  * still asking and the page hears of it live. */
 export type Checked = { checked: true; review: { state: ReviewState; stuck?: Stuck } | null } | { checked: false };

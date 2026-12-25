@@ -997,6 +997,14 @@ fn main() {
             releases::releases_github_does_not_give_are_never_called_none,
         ),
         (
+            "releases_behind_many_drafts_are_still_found",
+            releases::releases_behind_many_drafts_are_still_found,
+        ),
+        (
+            "kept_releases_that_no_longer_read_are_asked_again",
+            releases::kept_releases_that_no_longer_read_are_asked_again,
+        ),
+        (
             "the_cli_is_told_the_newest_release_and_the_lowest_version_taken",
             versions::the_cli_is_told_the_newest_release_and_the_lowest_version_taken,
         ),
