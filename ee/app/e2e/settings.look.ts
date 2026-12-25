@@ -590,6 +590,79 @@ test("ticks not sent yet go out as the page is put away", async ({ page }) => {
   expect(await page.evaluate(() => (window as unknown as { outlives: string[] }).outlives.length)).toBe(2);
 });
 
+test("what went out as the page was put away stays kept when the page lives on", async ({ page }) => {
+  const sent: string[][] = [];
+  const answers: (() => void)[] = [];
+  await open(page, SETTINGS_STATES["push-on"]!, () =>
+    page.route((url) => url.pathname === "/api/v2/push/preferences", async (route) => {
+      const { off } = route.request().postDataJSON();
+      sent.push(off);
+      await new Promise<void>((done) => void answers.push(done));
+      return route.fulfill({ json: { off } });
+    }).then(() => {}),
+  );
+  const kinds = page.locator("[data-what-pushes]");
+  for (const kind of ["look", "merge", "accept"]) await kinds.locator(`[data-kind='${kind}'] label`).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const all = ["conflict", "look", "merge", "accept"];
+  await expect.poll(() => sent).toEqual([["conflict", "look"], all]);
+  // The host answers the first; what waits goes on only after the early list, and never as less.
+  const first = page.waitForResponse((r) => r.url().endsWith("/api/v2/push/preferences"));
+  answers[0]!();
+  await (await first).finished();
+  await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done))));
+  expect(sent).toHaveLength(2);
+  answers[1]!();
+  await expect.poll(() => sent).toEqual([["conflict", "look"], all, all]);
+  answers[2]!();
+  for (const kind of all) await expect(kinds.locator(`[data-kind='${kind}'] input`)).not.toBeChecked();
+});
+
+test("a tick that worked though its answer got lost hides no refusal before it, and says nothing later", async ({ page }) => {
+  const world = SETTINGS_STATES["push-on"]!;
+  let off = world.push!.off;
+  let down = false;
+  let refuse = true;
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await open(page, world, async () => {
+    await page.route((url) => url.pathname === "/api/v2/push", (route) => (down ? route.abort() : route.fulfill({ json: { ...world.push, off } })));
+    await page.route((url) => url.pathname === "/api/v2/push/preferences", async (route) => {
+      if (refuse) {
+        refuse = false;
+        await held;
+        return route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } });
+      }
+      off = route.request().postDataJSON().off;
+      return route.abort();
+    });
+    await page.route(OFF, (route) => route.abort());
+  });
+  const kinds = page.locator("[data-what-pushes]");
+  const read = () => page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/push");
+  await kinds.locator("[data-kind='look'] label").click();
+  await kinds.locator("[data-kind='merge'] label").click();
+  let again = read();
+  answer();
+  await (await again).finished();
+  await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
+  await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
+  await expect(kinds.getByRole("alert")).toHaveText("The proof host failed; try again.");
+  // One that worked is over: a list that cannot be read later does not bring its error back.
+  again = read();
+  await kinds.locator("[data-kind='accept'] label").click();
+  await (await again).finished();
+  await expect(kinds.getByRole("alert")).toHaveCount(0);
+  down = true;
+  await page.locator("[data-turn-off]").first().click();
+  await expect(kinds).toContainText("What pushes could not be loaded.");
+  await expect(kinds.getByRole("alert")).toHaveCount(0);
+});
+
 test("a tick that worked after all is no longer called failed once the browsers are read again", async ({ page }) => {
   const world = SETTINGS_STATES["push-stale"]!;
   let off = world.push!.off;

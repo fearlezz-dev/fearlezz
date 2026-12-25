@@ -3,7 +3,7 @@
 // this browser can do is read from its own service worker and permission; the rest from the host
 // (`GET /api/v2/push`).
 
-import { For, Match, Show, Switch, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { type Said, isGone, post, signedOut } from "./api";
 import { keepFocus } from "./keepFocus";
 import { Button } from "./parts/Button";
@@ -101,18 +101,21 @@ async function forgetHere(): Promise<void> {
   await (await registration?.pushManager.getSubscription())?.unsubscribe();
 }
 
+/** A kind of ask the person ticked, or unticked, to push. */
+type Tick = { kind: AskKind; value: boolean };
+
 /** The push state the settings page's push cards share, with what each can do; P and T are
  * bound once, for the page. `onSignedOut` hears that the sign in ended, from a write or from
  * Try again. */
 export function pushState(onSignedOut: () => void) {
   const [key, { refetch: rekey }] = createResource(keyOf);
   // The kinds that do not push, as the host last said, and the person's ticks it has not answered
-  // yet, oldest first. They are sent one at a time, each on top of what the host kept, so one it
-  // did not keep changes nothing of the next.
+  // yet, oldest first. One request is with the host at a time, with every tick that waits by then on
+  // top of what it kept, so one it did not keep changes nothing of the next.
   const [kept, setKept] = createSignal<AskKind[]>([]);
-  const [ticks, setTicks] = createSignal<{ kind: AskKind; value: boolean }[]>([]);
-  // How many ticks were sent, and whether one is with the host now: a list read meanwhile may be
-  // from before it.
+  const [ticks, setTicks] = createSignal<Tick[]>([]);
+  // How many requests carried ticks, and whether one is with the host now: a list read meanwhile
+  // may be from before it.
   let sent = 0;
   let sending = false;
   const [asked, { refetch }] = createResource(async (_: true, { value }: { value: Browser[] | undefined }) => {
@@ -151,14 +154,18 @@ export function pushState(onSignedOut: () => void) {
   // host shows now: one whose answer got lost may have, also once a later read says so.
   type Failed = { why: string; worked: () => boolean };
   const [errors, setErrors] = createSignal<{ browsers?: Failed; kinds?: Failed }>({});
-  const errorOn = (card: "browsers" | "kinds") => {
-    const failed = errors()[card];
-    return failed && !failed.worked() ? failed.why : undefined;
-  };
+  const errorOn = (card: "browsers" | "kinds") => errors()[card]?.why;
+  // One that worked is over for good, whatever a later read says or cannot say.
+  createEffect(() => {
+    for (const card of ["browsers", "kinds"] as const) {
+      if (errors()[card]?.worked()) setErrors((had) => ({ ...had, [card]: undefined }));
+    }
+  });
   const nowMs = () => Date.now();
   /** Keeps why a write made on `card` failed, for as long as it has not `worked`, or that the host
-   * took it. */
+   * took it. One that worked already leaves what the card says of an earlier one. */
   const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined, worked = () => false) => {
+    if (answer && !answer.ok && worked()) return;
     setErrors((had) => ({ ...had, [card]: !answer || answer.ok ? undefined : { why: sentence(answer.error), worked } }));
     if (answer && signedOut(answer)) onSignedOut();
   };
@@ -232,44 +239,52 @@ export function pushState(onSignedOut: () => void) {
     setSaid(testWords(answer.answer));
     if (answer.answer.gone) await reread();
   };
-  /** Sends the host that `kind` pushes or not, on top of what it kept. Whether that is known to be
-   * kept or not, so the ticks after it can go on. */
-  const send = async ({ kind, value }: { kind: AskKind; value: boolean }): Promise<boolean> => {
-    const next = toggled(kept(), kind, value);
+  /** What the host keeps once it took `ticks` too. */
+  const withTicks = (ticks: Tick[]) => ticks.reduce((off, { kind, value }) => toggled(off, kind, value), kept());
+  const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off }, true);
+  /** Sends the host `ticks`, on top of what it kept. Whether that is known to be kept or not, so the
+   * ticks after them can go on. */
+  const send = async (ticks: Tick[]): Promise<boolean> => {
+    const next = withTicks(ticks);
     sent += 1;
     sending = true;
-    const answer = await post<Pick<Push, "off">>("/api/v2/push/preferences", { off: next }, true);
+    const answer = await prefer(next);
     sending = false;
     if (answer.ok) {
       setKept(answer.answer.off ?? next);
       return true;
     }
     // One whose answer got lost may have been kept all the same: then the host says so.
-    const lost = answer.status === undefined;
-    const known = lost ? await reread() : browsers();
-    settle("kinds", answer, () => !!browsers() && kept().includes(kind) !== value);
+    const known = answer.status === undefined ? await reread() : browsers();
+    settle("kinds", answer, () => !!browsers() && ticks.every(({ kind }) => kept().includes(kind) === next.includes(kind)));
     return !!known && !signedOut(answer);
   };
-  // What went out early, as the page was put away: the next tick waits for it, so it never lands
-  // on top of a newer one.
+  // What went out early, as the page was put away. The next request waits for all of it and
+  // carries those ticks again, so it has the last word.
   let early: Promise<unknown> = Promise.resolve();
-  /** Sends the ticks that wait for the answer to an earlier one at once, since a page put away may
-   * end without another word. They are sent again in their turn when it does not. */
-  const sendEarly = () => {
-    if (ticks().length < 2) return;
-    const off = ticks().reduce((off, { kind, value }) => toggled(off, kind, value), kept());
-    early = post("/api/v2/push/preferences", { off }, true);
+  const earlyDone = async () => {
+    for (let seen; seen !== early; ) await (seen = early);
   };
+  /** Sends the ticks that wait for the answer to an earlier request at once, since a page put away
+   * may end without another word. They are sent again in their turn when it does not. */
+  const sendEarly = () => {
+    if (ticks().length > underway) early = Promise.all([early, prefer(withTicks(ticks()))]);
+  };
+  // How many of the ticks are with the host now.
+  let underway = 0;
   const choose = async (kind: AskKind, value: boolean) => {
     if (!browsers()) return;
     settle("kinds", undefined);
     setTicks((had) => [...had, { kind, value }]);
     // The first one sends those that come after it too.
     if (ticks().length > 1) return;
-    for (let tick = ticks()[0]; tick; tick = ticks()[0]) {
-      await early;
-      const goOn = await send(tick);
-      setTicks((had) => (goOn ? had.slice(1) : []));
+    while (ticks().length) {
+      await earlyDone();
+      const now = ticks();
+      underway = now.length;
+      const goOn = await send(now);
+      underway = 0;
+      setTicks((had) => (goOn ? had.slice(now.length) : []));
     }
   };
 

@@ -798,7 +798,7 @@ to be had here is no fault: its card says how to get it, and notices when a pers
 notifications and comes back. A press the host refused says why on its own card, and one refused
 since the sign in ended leads to signing in again. One whose answer got lost goes by what the host
 lists next, and says that it failed only while the host does not show that it worked. The ticks of
-What pushes go out one at a time, each on top of what the host kept; those that still wait when the
+What pushes go out one request at a time, each on top of what the host kept; those that still wait when the
 page is put away go out then, as one list. A host that is still at work on an earlier tick may
 write that one last, and then the newer ones are lost. `tests/ee` drives push against a fake push service that decrypts what it got with the
 browser's keys.
