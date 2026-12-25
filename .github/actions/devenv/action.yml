@@ -29,8 +29,15 @@ runs:
       with:
         name: gabber235
         extraPullNames: devenv
+    # devenv comes from the nixpkgs devenv.lock pins, as the shell does. The newest nixpkgs may
+    # hold one that no cache has or that does not build, which stops every job at once.
     - shell: bash
-      run: nix profile add nixpkgs#devenv && devenv shell -- true
+      run: |
+        nixpkgs=$(jq -er '.nodes as $nodes | $nodes[$nodes.root.inputs.nixpkgs].locked
+          | if .rev then "github:\(.owner)/\(.repo)/\(.rev)"
+            else error("devenv.lock pins no nixpkgs; run devenv update") end' devenv.lock)
+        nix profile add "$nixpkgs#devenv"
+        devenv shell -- true
     # The shell's gc roots hold every path it built: worker-build, which devenv.nix overrides,
     # and the packages cache.nixos.org misses on one OS (wrangler on Linux, oxlint on macOS).
     # Cachix skips paths it or cache.nixos.org already has. A failed push costs the next run

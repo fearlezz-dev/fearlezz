@@ -1,5 +1,6 @@
 //! This repository's own workflows: what they tell a person when a deploy or a release fails,
-//! which release merges itself, and which run starts again because GitHub had no Mac for it, and what the Mac checks say they read.
+//! which release merges itself, which run starts again because GitHub had no Mac for it, what the
+//! Mac checks say they read, and which devenv a job installs.
 
 // Clippy applies its test allowances (unwrap, expect, panic) only to cfg(test) code.
 #![cfg(test)]
@@ -214,15 +215,20 @@ fn path_with(dir: &Path) -> String {
     format!("{}:{}", dir.display(), std::env::var("PATH").unwrap())
 }
 
-/// The release workflow, as JSON.
-fn release_workflow() -> serde_json::Value {
+/// A YAML file of this repository, as JSON.
+fn yaml(path: &str) -> serde_json::Value {
     let out = Command::new("yq")
         .args(["-o=json", "."])
-        .arg(root().join(".github/workflows/release.yml"))
+        .arg(root().join(path))
         .output()
         .unwrap();
     assert!(out.status.success());
     serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// The release workflow, as JSON.
+fn release_workflow() -> serde_json::Value {
+    yaml(".github/workflows/release.yml")
 }
 
 /// The position and the command of the one step of `job` whose command holds `text`.
@@ -799,4 +805,88 @@ fn the_mac_checks_name_the_files_that_differ_on_a_mac() {
     assert_eq!(missing("clippy/macos", source.clone()), none);
     assert_eq!(missing("clippy/macos", tests), none);
     assert_eq!(missing("tests/macos", source), none);
+}
+
+/// Runs the step of the shared devenv action that installs devenv, in a checkout with `lock` as
+/// its devenv.lock and a `nix` and `devenv` that only say how they were called. Returns whether
+/// it passed and the calls.
+fn installs_devenv(lock: &str) -> (bool, String) {
+    let action = yaml(".github/actions/devenv/action.yml");
+    let installs: Vec<_> = action["runs"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .filter(|run| run.contains("nix profile"))
+        .collect();
+    assert_eq!(installs.len(), 1, "one step installs devenv");
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for name in ["nix", "devenv"] {
+        executable(
+            &bin.join(name),
+            &format!("#!/usr/bin/env bash\necho \"{name} $*\" >> calls\n"),
+        );
+    }
+    std::fs::write(dir.path().join("devenv.lock"), lock).unwrap();
+    // As GitHub runs a step with `shell: bash`.
+    let out = Command::new("bash")
+        .args([
+            "--noprofile",
+            "--norc",
+            "-eo",
+            "pipefail",
+            "-c",
+            installs[0],
+        ])
+        .env("PATH", path_with(&bin))
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+    (out.status.success(), calls)
+}
+
+/// The newest nixpkgs may hold a devenv nobody built yet, or one that does not build, which
+/// stops every job of every workflow at once with nothing changed here.
+#[test]
+fn a_job_installs_devenv_from_the_nixpkgs_that_devenv_lock_pins() {
+    let lock = std::fs::read_to_string(root().join("devenv.lock")).unwrap();
+    let locked: serde_json::Value = serde_json::from_str(&lock).unwrap();
+    let rev = locked["nodes"]["nixpkgs"]["locked"]["rev"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        installs_devenv(&lock),
+        (
+            true,
+            format!("nix profile add github:NixOS/nixpkgs/{rev}#devenv\ndevenv shell -- true\n")
+        )
+    );
+}
+
+/// The lock names the project's own nixpkgs under any name, beside those of its other inputs.
+#[test]
+fn a_job_takes_the_projects_own_nixpkgs_and_installs_nothing_without_one() {
+    let lock = r#"{"nodes": {
+        "nixpkgs": {"locked": {"type": "github", "owner": "other", "repo": "nixpkgs", "rev": "aaa"}},
+        "nixpkgs_2": {"locked": {"type": "github", "owner": "acme", "repo": "nixpkgs", "rev": "bbb"}},
+        "root": {"inputs": {"nixpkgs": "nixpkgs_2"}}
+    }}"#;
+    assert_eq!(
+        installs_devenv(lock),
+        (
+            true,
+            "nix profile add github:acme/nixpkgs/bbb#devenv\ndevenv shell -- true\n".to_string()
+        )
+    );
+    // Never back to the newest one, which is what broke.
+    for none in [
+        r#"{"nodes": {"root": {"inputs": {}}}}"#,
+        &lock.replace(r#", "rev": "bbb""#, ""),
+        "",
+    ] {
+        assert_eq!(installs_devenv(none), (false, String::new()), "{none}");
+    }
 }
