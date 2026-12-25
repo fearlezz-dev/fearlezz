@@ -220,7 +220,8 @@ fn every_page_of_the_gate_carries_the_shared_style() {
         assert_eq!(reply.status, status, "{name}");
         let body = String::from_utf8_lossy(&reply.body);
         for part in [
-            "Atkinson Hyperlegible Next",
+            "@font-face",
+            "url(data:font/woff2;base64,",
             "SIL OPEN FONT LICENSE",
             "--page: #eef3fa",
             "(prefers-color-scheme: dark)",

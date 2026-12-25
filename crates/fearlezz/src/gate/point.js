@@ -16,14 +16,16 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${document.getElementById("drawing").textContent}
     p { margin: 0; }
-    /* The bar and what replaces it while pointing share one band, so the app keeps its size. */
-    #band { position: fixed; inset: auto 0 0; min-height: var(--bar, 0px); pointer-events: auto;
+    /* The bar and what replaces it while pointing lie in one place, the one not in use unseen, so
+       the band is as tall as the taller one and the app keeps its size. */
+    #band { position: fixed; inset: auto 0 0; display: grid; pointer-events: auto;
       background: var(--band); box-shadow: inset 0 1px var(--band-soft); }
-    #bar, #how { display: grid; gap: 4px 24px; padding: 12px 16px; }
-    /* Never taller than the bar on a narrow screen, where its words take a line more. */
-    #how { padding-block: 10px; }
+    #bar, #how { grid-area: 1 / 1; display: grid; align-content: start; gap: 4px 24px; padding: 12px 16px; }
+    .unseen { visibility: hidden; }
     .title { font-size: 14px; font-weight: 800; }
-    #question, #ask { font-weight: 700; overflow-wrap: anywhere; }
+    #question, #hint { font-weight: 700; overflow-wrap: anywhere; }
+    #hint { display: grid; }
+    #hint p { grid-area: 1 / 1; }
     #question { max-height: 30vh; overflow: auto; outline: none; }
     #question:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
     /* The words stay in ink, which reads on the band in both themes; a square says how it went. */
@@ -34,7 +36,7 @@
     #failed { color: var(--pen); font-weight: 700; }
     .buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -7px; }
     @media (min-width: 760px) {
-      #bar, #how { grid-template-columns: 1fr auto; align-items: center; }
+      #bar, #how { grid-template-columns: 1fr auto; place-content: center stretch; align-items: center; }
       .buttons { flex-wrap: nowrap; }
     }
     /* No tint over what is judged: only a line along its edge, then the mark and the note. */
@@ -70,8 +72,8 @@
       </div>
       <div class="buttons"><button id="point" class="filled" disabled>Point at something</button><button id="yes" disabled>Yes, go on</button></div>
     </div>
-    <div id="how" hidden>
-      <p id="ask"></p>
+    <div id="how" class="unseen">
+      <div id="hint"><p id="ask">Click on what is wrong, or drag around it.</p><p id="tell" class="unseen">Say what is wrong at the marked spot.</p></div>
       <div id="ways" class="buttons"><button id="whole" aria-describedby="ask">The whole picture</button><button id="stop">Cancel<kbd aria-hidden="true">Esc</kbd></button></div>
     </div>
   </section>
@@ -149,12 +151,13 @@
   });
 
   new ResizeObserver(() => {
-    const tall = Math.ceil($("bar").getBoundingClientRect().height);
-    if (tall) document.documentElement.style.setProperty("--bar", `${tall}px`);
+    const tall = Math.ceil($("band").getBoundingClientRect().height);
+    document.documentElement.style.setProperty("--bar", `${tall}px`);
+    place();
     // A question too long for the bar scrolls, by the keyboard too.
     $("question").toggleAttribute("tabindex", false);
     if ($("question").scrollHeight > $("question").clientHeight) $("question").tabIndex = 0;
-  }).observe($("bar"));
+  }).observe($("band"));
 
   const place = () => {
     if (!spot) return;
@@ -172,24 +175,28 @@
   addEventListener("scroll", place, { passive: true });
   addEventListener("resize", place);
 
+  // Whether the person still picks a spot, or writes about the one they picked.
+  const choosing = (on) => {
+    for (const id of ["ask", "ways", "edge"]) $(id).classList.toggle("unseen", !on);
+    $("tell").classList.toggle("unseen", on);
+  };
   const pointing = (on) => {
-    $("shade").hidden = $("how").hidden = !on;
-    $("bar").hidden = on;
+    $("shade").hidden = !on;
+    $("how").classList.toggle("unseen", !on);
+    $("bar").classList.toggle("unseen", on);
     shown.inert = on; // Covered, so the keyboard cannot reach into the app either.
     $("mark").hidden = $("box").hidden = $("failed").hidden = true;
     from = spot = undefined;
     if (!on) words.value = "";
     seen = on ? { still: still(), page: page() } : undefined;
-    $("ways").hidden = $("edge").hidden = false;
-    $("ask").textContent = "Click on what is wrong, or drag around it.";
+    choosing(true);
     // The button that was pressed is gone, so the keyboard goes on from the one in its place.
     $(on ? "whole" : "point").focus({ preventScroll: true });
   };
   const write = (at) => {
     spot = at;
     $("mark").hidden = $("box").hidden = false;
-    $("ways").hidden = $("edge").hidden = true;
-    $("ask").textContent = "Say what is wrong at the marked spot.";
+    choosing(false);
     place();
     words.focus({ preventScroll: true });
   };
@@ -330,7 +337,7 @@
       canvas.height = saw.naturalHeight ?? saw.height;
       const pen = canvas.getContext("2d");
       pen.drawImage(saw, 0, 0);
-      // The page's mark: a white halo keeps the line readable on any picture.
+      // The page's mark, in its light colours in both themes: the halo keeps it readable on any picture.
       const line = Math.max(3, canvas.width / 300);
       for (const [colour, wide] of [["#ffffff", line * 2.2], ["#d11f68", line]]) {
         pen.strokeStyle = colour;
