@@ -1465,7 +1465,8 @@ function Spot(props: { shown: Shown; files: string; phone: boolean }) {
 }
 
 /** Under the picture on the stage: what this person can say about it and where it stands, the
- * way to the next picture, the notes on it, and the note being written. */
+ * way to the next picture (a phone has that in its foot), the notes on it, and the note being
+ * written. */
 function ReviewBar(props: {
   shown: Shown;
   run: Run;

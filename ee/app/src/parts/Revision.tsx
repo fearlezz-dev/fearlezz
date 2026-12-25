@@ -8,7 +8,7 @@ import "./conventions.css";
 
 export function RevisionMark(props: { n: number }) {
   return (
-    <span class="bp-rev" data-wide={props.n > 9 ? "" : undefined} aria-label={`Revision ${props.n}`}>
+    <span class="bp-rev" data-digits={String(props.n).length} aria-label={`Revision ${props.n}`}>
       <Sketch pad={4} seed={`revision ${props.n}`} draw={({ w, h }, r) => [{ strokes: [{ d: triangle(r, w, h), width: 1.7, color: "var(--chalk)" }] }]} />
       <b class="over">{props.n}</b>
     </span>

@@ -39,7 +39,7 @@ test("a revision's number sits in the middle of its triangle, clear of its sides
       return { n: mark.textContent, w: box.width, h: box.height, left: at.x - box.x, right: at.right - box.x, middle, top: middle - size / 3, bottom: middle + size / 3 };
     }),
   );
-  expect(marks.map((m) => m.n)).toEqual(expect.arrayContaining(["1", "12"]));
+  expect(marks.map((m) => m.n)).toEqual(expect.arrayContaining(["1", "12", "100"]));
   for (const m of marks) {
     expect(Math.abs((m.left + m.right) / 2 - m.w / 2), `${m.n} is centred`).toBeLessThan(0.6);
     expect(m.middle, `${m.n} is two thirds down, where a triangle's middle is`).toBeGreaterThan(m.h * 0.6);

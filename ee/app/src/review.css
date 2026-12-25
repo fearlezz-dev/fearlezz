@@ -454,18 +454,20 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
     box-shadow: 0 -1.5px 0 var(--soft), 0 -12px 40px rgb(0 0 0 / 0.3);
   }
   .rv-index-tools { display: grid; gap: 4px; padding: 6px 8px; background: var(--band); }
+  .rv-columns { top: 44px; }
   .rv-index-tools .rv-pass { height: 44px; }
   .rv-index-tools .rv-modes { margin: 0; }
   .rv-index-tools .rv-modes button { height: auto; min-height: 44px; min-width: 0; padding: 4px 7px; line-height: 1.15; }
-  .rv-foot { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; overflow: hidden; background: var(--band); }
+  /* The buttons' pencil layers reach past the window's edge: cut there, past what shows the focus. */
+  .rv-foot { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; overflow: clip; overflow-clip-margin: 8px; background: var(--band); }
   .rv-foot .rv-step { display: grid; place-items: center; min-height: var(--handle); padding: 0; color: var(--band-ink); font-size: 24px; line-height: 1; }
   .rv-foot .rv-step:disabled { color: var(--band-soft); opacity: 0.6; }
   .rv-foot [data-position] { color: var(--band-ink); font-size: 14px; letter-spacing: 0; text-transform: none; }
   .rv-index-handle {
-    display: flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--handle); border: 0; background: var(--band);
+    display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: var(--handle); padding: 0; white-space: nowrap; border: 0; background: var(--band);
     color: var(--band-soft); font: 700 12px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
   }
-  .rv-index-handle .grab { width: 32px; height: 3px; background: var(--band-soft); }
+  .rv-index-handle .grab { flex: 0 1 32px; height: 3px; background: var(--band-soft); }
   .rv .table[data-full] { overflow-y: auto; }
   .rv .layers.side { grid-template-columns: minmax(0, 1fr); }
   .rv .stage:not([data-flipped]) .layers.side [data-plate="before"], .rv .stage[data-flipped] .layers.side [data-plate="after"] { display: none; }
@@ -475,15 +477,15 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   .rv .verdict .decide { gap: 10px 16px; }
   .rv .rv-split { flex: 1; }
   .rv .verdict .rv-say { flex: 1; }
-  .rv .verdict :is(.rv-say, .rv-more, [data-whole], [data-split], [data-withdraw]), .rv .verdict :is(.note-acts, .act) .bp-btn { min-width: 44px; min-height: 44px; }
+  .rv .verdict :is(.rv-say, .rv-more, [data-whole], [data-split], [data-withdraw]), .rv .verdict :is(.note-acts, .act) .bp-btn, .rv .clock .bp-btn { min-width: 44px; min-height: 44px; }
   .rv-long, .rv .plate-right kbd { display: none; }
   /* The strip stays slim: its button reaches down over the picture's corner. */
   .rv .plate-strip { min-height: 32px; padding-right: 48px; }
   .rv .full-screen { width: 44px; height: 44px; padding-bottom: 12px; }
   .rv-proof { width: 100%; }
-  /* The picture sits in the middle of its room, so the stamp keeps to the middle too: a wide
-     picture is not tall enough to reach a stamp placed from the top. */
-  .rv-stamp { right: 8%; top: calc(50% - 84px); }
+  /* The picture sits in the middle of its room, or a little lower under a strip of runs, so the
+     stamp keeps near the middle too: a wide picture never reaches up to a stamp placed from the top. */
+  .rv-stamp { right: 8%; top: calc(50% - 40px); }
   .rv-stamp .bp-stamp { font-size: 18px; }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: no-preference) {

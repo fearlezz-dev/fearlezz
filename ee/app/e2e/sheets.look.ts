@@ -533,7 +533,9 @@ test("on a phone the steps keep their place when the verdict's row grows and whe
 
 test("on a phone every button around the picture is big enough for a thumb", async ({ page }) => {
   phoneOnly();
-  for (const [state, key] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/light.png"], [WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png"], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png"]] as const) {
+  for (const [state, key] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/light.png"], [WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png"], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png"], [WORK["no-before"]!.world, "ee-page-look/checkout/desktop.webm"]] as const) {
+    // The same address again would keep the page of the state before.
+    await page.goto("about:blank");
     await show(page, REVIEW_PATH, state);
     await pick(page, key);
     // Not the runs' dots, which sit close together on a line that scrolls.
@@ -550,9 +552,11 @@ test("on a phone every button around the picture is big enough for a thumb", asy
 test("on a phone the stamp is on the picture, also on a wide one under a strip of runs", async ({ page }) => {
   phoneOnly();
   for (const state of [WORK["needs-change"]!.world, UNSTABLE_WORLD]) {
+    // The same address again would keep the page of the state before.
+    await page.goto("about:blank");
     await show(page, REVIEW_PATH, state);
     await pick(page, "ee-page-look/profile/desktop/dark.png");
-    const sheet = (await stage(page).locator('[data-plate="after"]').boundingBox())!;
+    const sheet = (await stage(page).locator('[data-plate="after"] .frame').boundingBox())!;
     const stamp = (await page.locator("[data-stamp]").boundingBox())!;
     expect(stamp.y).toBeGreaterThanOrEqual(sheet.y);
     expect(stamp.y + stamp.height).toBeLessThanOrEqual(sheet.y + sheet.height);

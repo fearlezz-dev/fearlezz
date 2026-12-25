@@ -28,10 +28,12 @@
 .bp-scale-step { position: absolute; top: 18px; transform: translateX(-50%); font-size: 11px; font-weight: 700; color: var(--soft); white-space: nowrap; }
 
 /* Revision triangle: its number sits in the triangle's middle, two thirds down, not the box's; two
-   digits are smaller and lower, where the triangle is wide enough to keep them off its sides. */
+   digits are smaller and lower, where the triangle is wide enough to keep them off its sides, and
+   three get a wider triangle. */
 .bp-rev { position: relative; display: inline-block; width: 28px; height: 24px; vertical-align: middle; }
 .bp-rev b { position: absolute; inset: 10px 0 auto; text-align: center; font-size: 11px; line-height: 1; color: var(--chalk); }
-.bp-rev[data-wide] b { top: 12.5px; font-size: 9.5px; letter-spacing: -0.02em; }
+.bp-rev[data-digits="3"] { width: 40px; }
+.bp-rev:not([data-digits="1"]) b { top: 12.5px; font-size: 9.5px; letter-spacing: -0.02em; }
 /* Revision table: its own sheet, a header on the band colour, ruled rows. */
 .bp-revisions { position: relative; background: var(--sheet); }
 .bp-revisions table { position: relative; z-index: 1; width: 100%; border-collapse: collapse; font-size: 13.5px; }
