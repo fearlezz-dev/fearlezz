@@ -267,3 +267,31 @@ test("signing out everywhere else from Jump once the sign in ended leads to sign
   await page.getByRole("combobox").fill("sign in");
   await expect(palette(page).getByRole("option").first()).toHaveText(/^Sign in/);
 });
+
+test("signing out everywhere else from Jump whose answer got lost claims neither", async ({ page }) => {
+  await serve(page, SETTINGS);
+  await page.route((url) => url.pathname === "/api/v2/settings/sign-out", (route) => route.abort());
+  await page.goto("/settings");
+  await settled(page, false);
+  await page.keyboard.press("/");
+  await page.keyboard.type("everywhere");
+  await page.keyboard.press("Enter");
+  await expect(palette(page).getByRole("status")).toHaveText("Not known whether it signed out elsewhere: the host could not be reached; try again.");
+});
+
+test("Jump opened again asks once more who is signed in when the host could not say", async ({ page }) => {
+  await serve(page, SETTINGS);
+  let down = true;
+  await page.route((url) => url.pathname === "/api/v2/home", (route) => (down ? route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }) : route.fallback()));
+  await page.goto("/settings");
+  await settled(page, false);
+  const asked = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/home");
+  await page.keyboard.press("/");
+  await (await asked).finished();
+  await expect(palette(page).getByRole("option", { name: /^Try again/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  down = false;
+  await page.keyboard.press("/");
+  await expect(palette(page).getByRole("option", { name: "feat/profile-save" })).toBeVisible();
+  await expect(palette(page).getByRole("option", { name: /^Try again/ })).toHaveCount(0);
+});

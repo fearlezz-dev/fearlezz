@@ -133,7 +133,6 @@ export function pushState(onSignedOut: () => void) {
   const reread = async (): Promise<Browser[] | undefined> => {
     const found = (await refetch()) ?? undefined;
     if (asked.error instanceof SignInEnded) onSignedOut();
-    if (doubted && found && !found.some((b) => b.id === doubted)) settle("browsers", undefined);
     return found;
   };
   const [here, { refetch: recheck }] = createResource(
@@ -148,17 +147,19 @@ export function pushState(onSignedOut: () => void) {
   // leave open for as long as nobody answers, so nothing else waits for it.
   const [asking, setAsking] = createSignal(false);
   const [said, setSaid] = createSignal("");
-  // Why the last write made on each card was refused.
-  const [errors, setErrors] = createSignal<{ browsers?: string; kinds?: string }>({});
-  const errorOn = (card: "browsers" | "kinds") => errors()[card];
+  // Why the last write made on each card failed, and whether it `worked` all the same by what the
+  // host shows now: one whose answer got lost may have, also once a later read says so.
+  type Failed = { why: string; worked: () => boolean };
+  const [errors, setErrors] = createSignal<{ browsers?: Failed; kinds?: Failed }>({});
+  const errorOn = (card: "browsers" | "kinds") => {
+    const failed = errors()[card];
+    return failed && !failed.worked() ? failed.why : undefined;
+  };
   const nowMs = () => Date.now();
-  // The browser whose Turn off failed while nothing could say whether it worked: a later read that
-  // no longer lists it says that it did.
-  let doubted: string | undefined;
-  /** Keeps why the host refused a write made on `card`, or that it took it. */
-  const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined) => {
-    if (card === "browsers") doubted = undefined;
-    setErrors((had) => ({ ...had, [card]: !answer || answer.ok ? undefined : sentence(answer.error) }));
+  /** Keeps why a write made on `card` failed, for as long as it has not `worked`, or that the host
+   * took it. */
+  const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined, worked = () => false) => {
+    setErrors((had) => ({ ...had, [card]: !answer || answer.ok ? undefined : { why: sentence(answer.error), worked } }));
     if (answer && signedOut(answer)) onSignedOut();
   };
   const retry = retrying(() => Promise.all([asked.error ? reread() : undefined, key.error ? rekey() : undefined]), failed);
@@ -200,7 +201,7 @@ export function pushState(onSignedOut: () => void) {
     const isOn = !!k && !!known && (await hereOf(known, k)).kind === "on";
     setBusy("");
     // What a Turn off meanwhile came to stands beside it.
-    if (answer && !answer.ok && !isOn) settle("browsers", answer);
+    if (answer && !answer.ok && !isOn) settle("browsers", answer, () => !!browsers() && here()?.kind === "on");
     await recheck();
   };
   const off = async (browser: Browser) => {
@@ -213,11 +214,11 @@ export function pushState(onSignedOut: () => void) {
     const answer = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
     const known = await reread();
     // An answer that got lost may have turned it off all the same: then the host lists it no more.
-    const gone = isGone(answer) || (!!known && !known.some((b) => b.id === browser.id));
+    const without = (list: Browser[] | undefined) => !!list && !list.some((b) => b.id === browser.id);
+    const gone = isGone(answer) || without(known);
     if (here && gone) await forgetHere().catch(() => {});
     setBusy("");
-    settle("browsers", gone ? undefined : answer);
-    if (!gone && !known) doubted = browser.id;
+    settle("browsers", gone ? undefined : answer, () => without(browsers()));
     await recheck();
   };
   const test = async () => {
@@ -246,8 +247,18 @@ export function pushState(onSignedOut: () => void) {
     // One whose answer got lost may have been kept all the same: then the host says so.
     const lost = answer.status === undefined;
     const known = lost ? await reread() : browsers();
-    if (!lost || !known || kept().includes(kind) === value) settle("kinds", answer);
+    settle("kinds", answer, () => !!browsers() && kept().includes(kind) !== value);
     return !!known && !signedOut(answer);
+  };
+  // What went out early, as the page was put away: the next tick waits for it, so it never lands
+  // on top of a newer one.
+  let early: Promise<unknown> = Promise.resolve();
+  /** Sends the ticks that wait for the answer to an earlier one at once, since a page put away may
+   * end without another word. They are sent again in their turn when it does not. */
+  const sendEarly = () => {
+    if (ticks().length < 2) return;
+    const off = ticks().reduce((off, { kind, value }) => toggled(off, kind, value), kept());
+    early = post("/api/v2/push/preferences", { off }, true);
   };
   const choose = async (kind: AskKind, value: boolean) => {
     if (!browsers()) return;
@@ -256,6 +267,7 @@ export function pushState(onSignedOut: () => void) {
     // The first one sends those that come after it too.
     if (ticks().length > 1) return;
     for (let tick = ticks()[0]; tick; tick = ticks()[0]) {
+      await early;
       const goOn = await send(tick);
       setTicks((had) => (goOn ? had.slice(1) : []));
     }
@@ -277,18 +289,14 @@ export function pushState(onSignedOut: () => void) {
     // Notifications are allowed or blocked outside the page, so a person who comes back to it
     // finds it knows.
     const back = () => void recheck();
-    // Ticks that wait for the answer to an earlier one go out as the person leaves.
-    const leave = () => {
-      const off = ticks().reduce((off, { kind, value }) => toggled(off, kind, value), kept());
-      if (ticks().length > 1) void post("/api/v2/push/preferences", { off }, true);
-    };
+    const hidden = () => void (document.visibilityState === "hidden" && sendEarly());
     document.addEventListener("keydown", keys);
     window.addEventListener("focus", back);
-    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", hidden);
     onCleanup(() => {
       document.removeEventListener("keydown", keys);
       window.removeEventListener("focus", back);
-      window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", hidden);
     });
   });
 

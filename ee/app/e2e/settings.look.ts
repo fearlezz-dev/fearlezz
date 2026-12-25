@@ -322,11 +322,19 @@ test("Turn off waits while push is being turned on again here", async ({ page })
 
 test("P turns nothing on while the browsers could not be loaded", async ({ page }) => {
   let down = false;
-  const sent: string[] = [];
-  page.on("request", (r) => void (r.method() === "POST" && sent.push(new URL(r.url()).pathname)));
   await open(page, SETTINGS_STATES.full!, async () => {
     await pushIn(page, HERE_ENDPOINT, false);
     await page.route((url) => /^\/api\/v2\/push(\/browsers)?$/.test(url.pathname), (route) => (down ? route.abort() : route.fallback()));
+  });
+  // The first thing a press does is ask to show notifications.
+  const asked = () => page.evaluate(() => (window as unknown as { asked: number }).asked);
+  await page.evaluate(() => {
+    const held = window as unknown as { asked: number };
+    held.asked = 0;
+    Notification.requestPermission = async () => {
+      held.asked += 1;
+      return "granted";
+    };
   });
   const push = page.locator("[data-push]");
   await expect(push.locator("[data-turn-on]")).toBeVisible();
@@ -334,9 +342,7 @@ test("P turns nothing on while the browsers could not be loaded", async ({ page 
   await page.keyboard.press("p");
   await expect(push.getByRole("alert")).toBeVisible();
   await page.keyboard.press("p");
-  // Time enough for a second press to ask the host.
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
-  expect(sent.filter((path) => path === "/api/v2/push/browsers")).toHaveLength(1);
+  expect(await asked()).toBe(1);
 });
 
 test("a press whose answer got lost while the sign in ended leads to signing in again", async ({ page }) => {
@@ -364,7 +370,11 @@ test("a tick whose answer got lost shows what the host kept", async ({ page }) =
     });
   });
   const kinds = page.locator("[data-what-pushes]");
-  const read = () => page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/push");
+  /** Resolves once the page has the list it read after a tick, and drew what it makes of it. */
+  const read = async () => {
+    await (await page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/push")).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done))));
+  };
   let again = read();
   await kinds.locator("[data-kind='look'] label").click();
   await again;
@@ -377,6 +387,7 @@ test("a tick whose answer got lost shows what the host kept", async ({ page }) =
   await again;
   await expect(kinds.getByRole("alert")).toHaveText("The host could not be reached; try again.");
   await expect(kinds.locator("[data-kind='merge'] input")).toBeChecked();
+  await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
 });
 
 test("a tick the host refused goes back alone, and leaves the browsers as they are now", async ({ page }) => {
@@ -550,18 +561,56 @@ for (const [what, reached] of [
   });
 }
 
-test("ticks not sent yet go out as the person leaves the page", async ({ page }) => {
+test("ticks not sent yet go out as the page is put away", async ({ page }) => {
   const sent: string[][] = [];
-  await open(page, SETTINGS_STATES["push-on"]!, () =>
+  await open(page, SETTINGS_STATES["push-on"]!, async () => {
+    await page.addInitScript(() => {
+      const held = window as unknown as { outlives: string[] };
+      held.outlives = [];
+      const ask = window.fetch.bind(window);
+      window.fetch = ((path: RequestInfo, init?: RequestInit) => {
+        if (init?.keepalive) held.outlives.push(String(init.body));
+        return ask(path, init);
+      }) as typeof fetch;
+    });
     // The first is never answered, so the second still waits for it.
-    page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => void sent.push(route.request().postDataJSON().off)).then(() => {}),
-  );
+    await page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => void sent.push(route.request().postDataJSON().off));
+  });
   const kinds = page.locator("[data-what-pushes]");
   await kinds.locator("[data-kind='look'] label").click();
   await kinds.locator("[data-kind='merge'] label").click();
   await expect.poll(() => sent).toEqual([["conflict", "look"]]);
-  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  // A phone may end a page in the background without another word, so hidden is when it must go.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
   await expect.poll(() => sent).toEqual([["conflict", "look"], ["conflict", "look", "merge"]]);
+  // Both arrive also when the page is gone by then.
+  expect(await page.evaluate(() => (window as unknown as { outlives: string[] }).outlives.length)).toBe(2);
+});
+
+test("a tick that worked after all is no longer called failed once the browsers are read again", async ({ page }) => {
+  const world = SETTINGS_STATES["push-stale"]!;
+  let off = world.push!.off;
+  let down = false;
+  await open(page, world, async () => {
+    await prompted(page);
+    await page.route((url) => url.pathname === "/api/v2/push", (route) => (down ? route.abort() : route.fulfill({ json: { ...world.push, off } })));
+    await page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => {
+      off = route.request().postDataJSON().off;
+      return route.abort();
+    });
+  });
+  const kinds = page.locator("[data-what-pushes]");
+  await page.locator("[data-turn-on]").click();
+  down = true;
+  await kinds.locator("[data-kind='look'] label").click();
+  await expect(kinds.getByRole("alert")).toHaveText("The host could not be reached; try again.");
+  down = false;
+  await allow(page);
+  await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
+  await expect(kinds.getByRole("alert")).toHaveCount(0);
 });
 
 test("a browser can be turned off while this one still asks to show notifications", async ({ page }) => {

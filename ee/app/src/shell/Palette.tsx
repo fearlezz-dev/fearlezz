@@ -24,7 +24,7 @@ const [open, setOpen] = createSignal(false);
 const [known, setKnown] = createSignal<HomeState>();
 
 /** Asks who is signed in, and says when the host could not tell; the page asks the host once, and
- * again only after that. */
+ * after that only when the palette opens again or the person tries again. */
 async function ask(): Promise<string | undefined> {
   const state = await homeOf();
   setKnown(state);
@@ -100,6 +100,8 @@ export function Commands() {
 async function signOutElsewhere(): Promise<string> {
   const said = await post("/api/v2/settings/sign-out", { others: true });
   if (signedOut(said)) setKnown({ kind: "signed-out" });
+  // One whose answer got lost may have signed them out all the same.
+  if (!said.ok && said.status === undefined) return `Not known whether it signed out elsewhere: ${stopped(said.error)}`;
   if (!said.ok) return `Not signed out elsewhere: ${stopped(said.error)}`;
   if (placeOf(location.pathname).kind === "settings") location.reload();
   return "Signed out everywhere else.";
@@ -160,7 +162,11 @@ function Palette(props: { onClose: () => void }) {
     if (!line) return;
     list.scrollTop = kept({ top: list.scrollTop, height: list.clientHeight }, { top: line.offsetTop, height: line.offsetHeight }, 6);
   });
-  onMount(() => input.focus());
+  onMount(() => {
+    input.focus();
+    // The host may be able to say by now who is signed in.
+    if (known()?.kind === "failed") void ask();
+  });
   // How far the sheet is pulled down by its handle, and where the pull started.
   const [drag, setDrag] = createSignal(0);
   // The pull follows the one finger that started it.
