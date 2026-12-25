@@ -107,6 +107,11 @@ export function pushState(onSignedOut: () => void) {
   // A resource that failed throws when it is read, so its cards ask here.
   const push = () => (asked.error ? undefined : asked());
   const failed = () => !!(asked.error || key.error);
+  /** Reads the browsers again; one that finds the sign in ended says so. */
+  const reread = async () => {
+    await refetch();
+    if (asked.error instanceof SignInEnded) onSignedOut();
+  };
   const [here, { refetch: recheck }] = createResource(
     () => {
       const known = push();
@@ -125,18 +130,18 @@ export function pushState(onSignedOut: () => void) {
     if (answer && signedOut(answer)) onSignedOut();
   };
   const errorOn = (card: "browsers" | "kinds") => (error()?.card === card ? error()?.why : undefined);
-  const retry = retrying(() => Promise.all([asked.error ? refetch() : undefined, key.error ? rekey() : undefined]), failed);
+  const retry = retrying(() => Promise.all([asked.error ? reread() : undefined, key.error ? rekey() : undefined]), failed);
   /** Asks again for what could not be loaded. What is loaded then shows where a write refused
    * before stands. */
-  const again = async () => {
+  const again = () => {
     setError(undefined);
-    await retry.again();
-    if (asked.error instanceof SignInEnded) onSignedOut();
+    return retry.again();
   };
   /** What could not be loaded, or how trying again went. */
   const failedWords = () => retry.went() ?? (push() ? "This browser's notifications could not be loaded." : "Your browsers could not be loaded.");
-  /** Whether push can be turned on here: for the first time, or again. */
-  const canTurnOn = () => here()?.kind === "off" || here()?.kind === "stale";
+  /** Whether push can be turned on here: for the first time, or again. Not while the browsers are
+   * not known, when what this one can do is from before. */
+  const canTurnOn = () => !!push() && (here()?.kind === "off" || here()?.kind === "stale");
 
   const on = async () => {
     const k = key();
@@ -146,7 +151,7 @@ export function pushState(onSignedOut: () => void) {
     setBusy("on");
     setSaid("");
     const answer = await turnOn(k, old).catch((): Said<Browser> => ({ ok: false, error: "this browser could not turn push on; try again" }));
-    await refetch();
+    await reread();
     // An answer that got lost may have turned it on all the same: then the host lists this browser.
     // Asked anew, since `here` may be asking again just now, as it does when the page is back in
     // front.
@@ -157,12 +162,14 @@ export function pushState(onSignedOut: () => void) {
     await recheck();
   };
   const off = async (browser: Browser) => {
+    // Turning push on may be making this browser's subscription anew just now.
+    if (busy()) return;
     setBusy(browser.id);
     const here = thisOne(browser);
     // The host first: a browser that forgot its push while the host kept it would leave a row
     // behind that nothing here turns off.
     const answer = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
-    await refetch();
+    await reread();
     // An answer that got lost may have turned it off all the same: then the host lists it no more.
     const known = push();
     const gone = isGone(answer) || (!!known && !known.browsers.some((b) => b.id === browser.id));
@@ -180,7 +187,7 @@ export function pushState(onSignedOut: () => void) {
     settle("browsers", answer);
     if (!answer.ok) return;
     setSaid(testWords(answer.answer));
-    if (answer.answer.gone) await refetch();
+    if (answer.answer.gone) await reread();
   };
   const choose = async (kind: AskKind, value: boolean) => {
     const before = push();
@@ -188,8 +195,15 @@ export function pushState(onSignedOut: () => void) {
     const next = toggled(before.off, kind, value);
     mutate({ ...before, off: next });
     const answer = await post("/api/v2/push/preferences", { off: next });
-    settle("kinds", answer);
-    if (!answer.ok) mutate(before);
+    if (answer.ok) return settle("kinds", answer);
+    // One the host refused goes back, and nothing else that changed meanwhile. One whose answer got
+    // lost may have been kept all the same: then the host says so.
+    const lost = answer.status === undefined;
+    if (lost) await reread();
+    const known = push();
+    if (known && !lost) mutate({ ...known, off: toggled(known.off, kind, !value) });
+    const kept = lost && known?.off.includes(kind) === !value;
+    settle("kinds", kept ? undefined : answer);
   };
 
   onMount(() => {
@@ -264,7 +278,7 @@ export function PushBrowsers(props: { state: PushState }) {
                               </Show>
                             </span>
                             <span class="st-soft">{browserWords(browser, nowMs())}</span>
-                            <Button kind="text" disabled={busy() === browser.id} onClick={() => void keepFocus(() => off(browser))} data-turn-off>
+                            <Button kind="text" disabled={busy() !== ""} onClick={() => void keepFocus(() => off(browser))} data-turn-off>
                               Turn off
                             </Button>
                           </li>
