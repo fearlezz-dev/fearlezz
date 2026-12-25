@@ -30,8 +30,8 @@ import { type Looks, looksOf, roundOf } from "./rounds";
 import { type Headline, conflictBeside, conflictLine, headline } from "./standing";
 import { Unshown } from "./Unshown";
 import { Now } from "./WorkNow";
-import { askedOf } from "./asked";
-import { First, Rest, WhatFor, firstOf } from "./WorkPictures";
+import { WhatFor } from "./WhatFor";
+import { First, Rest, firstOf } from "./WorkPictures";
 import { Checks, Runs } from "./WorkRuns";
 import { Weakenings } from "./Weakenings";
 import { lastOf, webAddress } from "./work";
@@ -183,7 +183,7 @@ export function App(props: { shared?: string | undefined }) {
                             <Failures checks={failedOf(run)} />
                           </Show>
                           <Show when={review()?.weakened.length ? review() : undefined}>{(r) => <Weakenings review={r()} />}</Show>
-                          <Show when={askedOf(state())}>{(asked) => <WhatFor asked={asked()} run={run} state={said() ?? state()} onOpen={(key) => door.show(true, key)} />}</Show>
+                          <Show when={state().asked}>{(asked) => <WhatFor asked={asked()} run={run} mine={!props.shared && !state().work.closed && canSay(viewer())} onOpen={(key) => door.show(true, key)} />}</Show>
                           <Show when={limitsOf(run, state().runs).length}>
                             <Unshown items={limitsOf(run, state().runs)} />
                           </Show>

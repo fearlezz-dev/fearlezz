@@ -1954,3 +1954,56 @@ fn a_stuck_review_asks_a_person_only_after_the_sweep_looked_again() {
     assert_eq!(asks.len(), 1);
     assert_eq!(asks[0].kind, AskKind::Stuck);
 }
+
+/// `run` as a leg (or the gate, for none) of attempt `attempt` of a split proof.
+fn split(id: &str, leg: Option<&str>, attempt: u32, state: RunState) -> (Run, Option<Proof>) {
+    let (mut run, proof) = run(id, "aaa", state, &[]);
+    if let Source::Ci {
+        leg: of,
+        gate,
+        run_attempt,
+        ..
+    } = &mut run.source
+    {
+        *of = leg.map(str::to_owned);
+        *gate = leg.is_none();
+        *run_attempt = attempt;
+    }
+    (run, proof)
+}
+
+#[test]
+fn what_a_head_shows_comes_from_its_newest_runs_that_did_not_stop() {
+    let evidence = |runs: &[(Run, Option<Proof>)]| -> Vec<String> {
+        let actions = Actions::default();
+        let runs = review::evidence("aaa", runs, &actions);
+        runs.into_iter().map(|r| r.id.clone()).collect()
+    };
+    let (done, going) = (RunState::Done, RunState::Running);
+    let linux = split("linux", Some("linux"), 1, done);
+    let macos = split("macos", Some("macos"), 1, done);
+    let gate = split("gate", None, 1, done);
+    let first = [gate, macos, linux];
+    assert_eq!(evidence(&first), ["gate", "macos", "linux"]);
+
+    // A leg that runs again takes the place of its run before, and the gate that repeated that
+    // one with it, until a gate comes after it. One that stopped takes nobody's place.
+    let with = |newer: Vec<(Run, Option<Proof>)>| [newer, first.to_vec()].concat();
+    let again = split("macos 2", Some("macos"), 2, going);
+    assert_eq!(evidence(&with(vec![again.clone()])), ["macos 2", "linux"]);
+    let judged = split("gate 2", None, 2, done);
+    assert_eq!(
+        evidence(&with(vec![judged, again])),
+        ["gate 2", "macos 2", "linux"]
+    );
+    let cut = split("macos 2", Some("macos"), 2, RunState::Cancelled);
+    assert_eq!(evidence(&with(vec![cut])), ["macos", "gate", "linux"]);
+
+    // Another head's runs, and a local run, which is the agent's word, show nothing of it.
+    let (mut local, proof) = run("local", "aaa", done, &[]);
+    local.source = Source::Local {
+        login: "claude".into(),
+    };
+    let old = run("old", "bbb", done, &[]);
+    assert_eq!(evidence(&[(local, proof), old]), Vec::<String>::new());
+}

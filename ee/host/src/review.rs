@@ -17,7 +17,8 @@
 //! required check blocks the merge), and GitHub sends people to its `details_url`, the work's
 //! page, which is where they act.
 
-use fearlezz_proof::events::WorkChange;
+use fearlezz_proof::asked::{Asked, Seen, Shown};
+use fearlezz_proof::events::{RunCheck, WorkChange};
 use fearlezz_proof::review::{self, Merging, Review, State};
 use serde::Deserialize;
 use worker::{D1Database, Env};
@@ -38,6 +39,10 @@ struct Row {
     head: Option<String>,
     review: Option<String>,
     mergeable: Option<f64>,
+    /// What its pull request's description says was asked, as `reconcile.rs` keeps it.
+    asked: Option<String>,
+    /// What was asked with where its parts stand, as pages last got it.
+    asked_shown: Option<String>,
 }
 
 /// Derives the review of work `work` again, stores it and sends it to the work's pages when it
@@ -77,19 +82,51 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         }
         None => Vec::new(),
     };
-    let changed = row.review.as_deref() != Some(text.as_str());
+    let asked = asked(&row, &of, &review)?;
+    let shown = asked.as_ref().map(serde_json::to_string).transpose()?;
+    let changed = row.review.as_deref() != Some(text.as_str()) || row.asked_shown != shown;
     if changed {
         statements.push(Statement::new(
-            "UPDATE works SET review = ?2 WHERE id = ?1",
-            [work.into(), text.into()],
+            "UPDATE works SET review = ?2, asked_shown = ?3 WHERE id = ?1",
+            [
+                work.into(),
+                text.into(),
+                shown.map_or(serde_json::Value::Null, Into::into),
+            ],
         ));
     }
     let event = changed.then(|| {
         Event::work(WorkChange::Review {
             review: Some(review),
+            asked,
         })
     });
     work::commit(env, &db, pages, work, statements, event).await
+}
+
+/// What was asked of the work, with where each part stands on what the runs of the head `review`
+/// is of showed, by the runs that count for it and the verdicts `review` holds. None without a
+/// pull request whose description says it.
+fn asked(row: &Row, of: &work::OfHead, review: &Review) -> worker::Result<Option<Shown>> {
+    let Some(asked) = row.asked.as_deref() else {
+        return Ok(None);
+    };
+    let runs = review::evidence(&review.head, &of.runs, &of.actions);
+    let checks: Vec<&RunCheck> = runs.iter().flat_map(|r| &r.checks).collect();
+    let seen = Seen {
+        checks: &checks
+            .iter()
+            .filter_map(|c| c.entry.as_ref())
+            .collect::<Vec<_>>(),
+        looks: &checks
+            .iter()
+            .filter_map(|c| c.look.as_ref())
+            .collect::<Vec<_>>(),
+        pictures: &review.pictures,
+        going: matches!(review.state, State::Ci | State::Running),
+    };
+    let asked = work::read::<Asked>(asked)?;
+    Ok(Some(Shown::of(&asked, &review.head, &seen)))
 }
 
 /// Where merging the head `review` is of stands: nothing to say until it is approved and GitHub
@@ -114,7 +151,9 @@ async fn merging(db: &D1Database, row: &Row, review: &Review) -> worker::Result<
 
 async fn row(db: &D1Database, work: &str) -> worker::Result<Option<Row>> {
     db.prepare(
-        "SELECT repo, repository, branch, pull, head, review, mergeable FROM works WHERE id = ?1",
+        "SELECT repo, repository, branch, pull, head, review, mergeable, asked_shown, \
+         (SELECT asked FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) AS asked \
+         FROM works WHERE id = ?1",
     )
     .bind(&[work.into()])?
     .first(None)

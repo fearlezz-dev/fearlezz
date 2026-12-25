@@ -1,7 +1,7 @@
 //! What was asked of a piece of work: where each part stands by what the checks showed, and the
 //! block a pull request's description carries it in.
 
-use fearlezz_proof::asked::{Asked, Link, MAX_PARTS, Part, Seen, Standing};
+use fearlezz_proof::asked::{Asked, Link, MAX_PARTS, MAX_PICTURES, Part, Seen, Shown, Standing};
 use fearlezz_proof::look::{Change, Item, Look};
 use fearlezz_proof::review::{Picture, Standing as PictureStanding};
 use fearlezz_proof::{Case, Check, Ran, Red, Verdict};
@@ -83,6 +83,7 @@ fn stands(
         checks: &checks,
         looks: &looks,
         pictures,
+        going: false,
     };
     let stands = seen.part(&part(links)).unwrap();
     let why = stands.links.into_iter().map(|l| l.why).collect();
@@ -284,6 +285,7 @@ fn a_dropped_part_stands_nowhere() {
         checks: &[],
         looks: &[],
         pictures: &[],
+        going: false,
     };
     let dropped = Part {
         dropped: Some("too big".into()),
@@ -388,4 +390,75 @@ fn a_test_name_is_found_however_its_spaces_are_written() {
     tests.red = Some(red(Verdict::Red, &["list::shows  two"]));
     let found = stands(&[tests], &[], &[], &["page: shows  two"]);
     assert_eq!(found.0, Standing::Shown);
+}
+
+#[test]
+fn a_check_that_did_not_end_yet_is_not_called_missing() {
+    let ended = check("page");
+    let why = |going| {
+        let seen = Seen {
+            checks: &[&ended],
+            looks: &[],
+            pictures: &[],
+            going,
+        };
+        let stands = seen.part(&part(&["unit: saves"])).unwrap();
+        assert_eq!(stands.standing, Standing::Nothing);
+        stands.links[0].why.clone()
+    };
+    assert_eq!(why(true), "its check has not ended yet");
+    assert_eq!(why(false), "no such check ran");
+}
+
+#[test]
+fn a_page_gets_every_part_with_where_it_stands_and_the_pictures_to_open() {
+    let checks = [check("look")];
+    let drawn = look(
+        "look",
+        &[
+            ("card/shared/light.png", Change::Same),
+            ("card/shared/dark.png", Change::Changed),
+            ("card/own/dark.png", Change::Changed),
+        ],
+    );
+    let seen = Seen {
+        checks: &[&checks[0]],
+        looks: &[&drawn],
+        pictures: &[],
+        going: false,
+    };
+    let shown = Shown::of(&asked(), "abc", &seen);
+    assert_eq!(shown.head, "abc");
+    assert_eq!(shown.purpose, asked().purpose);
+    let [open, dropped] = shown.parts.as_slice() else {
+        panic!("{shown:#?}")
+    };
+    assert_eq!(open.was, ["The bar is empty"]);
+    assert_eq!(open.stands.as_ref().unwrap().standing, Standing::Waits);
+    // The one to look at first, then the one that stayed the same; never one it does not name.
+    assert_eq!(
+        open.pictures,
+        ["look/card/shared/dark.png", "look/card/shared/light.png"]
+    );
+    assert_eq!(dropped.dropped.as_deref(), Some("it needs its own change"));
+    assert_eq!((&dropped.stands, dropped.pictures.len()), (&None, 0));
+}
+
+#[test]
+fn a_part_that_names_every_picture_sends_only_the_first_few() {
+    let names: Vec<String> = (0..200).map(|i| format!("{i}.png")).collect();
+    let items: Vec<(&str, Change)> = names.iter().map(|n| (n.as_str(), Change::New)).collect();
+    let drawn = look("look", &items);
+    let seen = Seen {
+        checks: &[&check("look")],
+        looks: &[&drawn, &drawn],
+        pictures: &[],
+        going: false,
+    };
+    let list = Asked {
+        purpose: "All".into(),
+        parts: vec![part(&["look: *", "look: 1.png"])],
+    };
+    let shown = Shown::of(&list, "abc", &seen);
+    assert_eq!(shown.parts[0].pictures.len(), MAX_PICTURES);
 }

@@ -6,7 +6,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, openIndex, pick, serve, settled, show } from "./host";
-import { MANY, REVIEW_PATH, WORK, WORK_PATH } from "./states";
+import { MANY, REVIEW_PATH, SHARE_PATH, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
 const phoneOnly = () => test.skip(test.info().project.name !== "mobile", "only a phone has this layout");
@@ -363,26 +363,43 @@ test("a stuck work still shows its first changed picture", async ({ page }) => {
 });
 
 test("what was asked stands under the large picture, which is the first one a part names, also in a shared change", async ({ page }) => {
-  const world = structuredClone(WORK.changes!.world);
-  const key = "ee-page-look/profile/mobile/light.png";
-  const asked = {
-    purpose: "A profile saves on its own",
-    parts: [
-      { text: "The form saves", standing: "shown" },
-      { text: "It says so", standing: "waits", pictures: [key, "ee-page-look/security/desktop/light.png"] },
-    ],
-  };
-  Object.assign(world.live as Snapshot, { asked });
-  await show(page, WORK_PATH, world);
-  await expect(page.locator("[data-first]")).toHaveAttribute("data-glance", key);
-  const parts = page.locator("[data-asked] [data-part]");
-  await expect(parts).toHaveText([/shown$/, /waits for your look$/]);
-  // One looks right on its change shows the part, though its other picture stayed the same.
-  await parts.nth(1).getByRole("button").click();
+  const world = structuredClone(WORK.asked!.world);
+  const socket = await serve(page, world);
+  await page.goto(WORK_PATH);
+  await settled(page, true);
+  await expect(page.locator("[data-first]")).toHaveAttribute("data-glance", "ee-page-look/profile/mobile/light.png");
+  const asked = page.getByRole("region", { name: "What it is for" });
+  const parts = asked.locator("[data-part]");
+  await expect(parts).toHaveText([/shown$/, /waits for your look$/, /weak$/, /nothing shows this$/, /it needs its own change\s*dropped$/]);
+  await expect(parts.nth(1)).toContainText("It said before: A box says when it saved");
+  await expect(parts.nth(2)).toContainText("it passes without the change too");
+  // Only a part with a picture of the run shown opens one, also by key.
+  await expect(asked.getByRole("button")).toHaveCount(1);
+  await parts.nth(1).getByRole("button").focus();
+  await page.keyboard.press("Enter");
   await onScreen(page);
-  await page.keyboard.press("y");
   await page.keyboard.press("Escape");
-  await expect(parts).toHaveText([/shown$/, /shown$/]);
+  // The host says where a part stands, with the review, and when the words are gone.
+  const live = world.live as Snapshot;
+  const now = structuredClone(live.asked!);
+  now.parts![1]!.stands!.standing = "shown";
+  socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "review", review: live.review, asked: now } });
+  await expect(parts.nth(1)).toHaveText(/shown$/);
+  socket.send({ kind: "work", seq: live.seq + 2, change: { kind: "review", review: live.review } });
+  await expect(asked).toHaveCount(0);
+});
+
+test("a part that waits says your look only to who can give it, and an older run says whose standing it is", async ({ page }) => {
+  const world = structuredClone(WORK.asked!.world);
+  delete world.viewer;
+  await show(page, SHARE_PATH, world);
+  await expect(page.locator("[data-part=waits]")).toHaveText(/waits for a look$/);
+  await expect(page.locator("[data-asked-head]")).toHaveCount(0);
+  (world.live as Snapshot).asked!.head = "0123456789";
+  await page.unrouteAll();
+  await show(page, SHARE_PATH, world);
+  await expect(page.locator("[data-asked-head]")).toHaveText("Where each part stands is of 0123456, the newest commit.");
+  await expect(page.locator("[data-asked]").getByRole("button")).toHaveCount(0);
 });
 
 test("a very tall picture is cut large to where it changed, and keeps its room while it loads", async ({ page }) => {
@@ -404,7 +421,7 @@ test("a very tall picture is cut large to where it changed, and keeps its room w
 test("with no picture changed, what the work is for leads, and no empty pictures sheet follows", async ({ page }) => {
   const world = structuredClone(WORK.changes!.world);
   for (const check of (world.live as Snapshot).runs.flatMap((r) => r.checks)) if (check.look) check.look.items = check.look.items.filter((p) => p.change === "same");
-  Object.assign(world.live as Snapshot, { asked: { purpose: "A profile saves on its own", parts: [] } });
+  (world.live as Snapshot).asked = { head: (world.live as Snapshot).runs[0]!.head, purpose: "A profile saves on its own" };
   await serve(page, world);
   await page.goto(WORK_PATH);
   // The purpose comes right after what the page asks now.

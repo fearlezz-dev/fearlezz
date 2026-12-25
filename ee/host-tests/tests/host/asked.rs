@@ -1,0 +1,225 @@
+//! What was asked of a work, from the block in its pull request's description: the page gets it
+//! with where each part stands on what CI showed of the newest head, live as either moves. The
+//! words are anyone's who may edit the description, so nothing in them says where a part stands,
+//! and only who sees the work sees them.
+
+use super::*;
+
+use fearlezz_proof::asked::{Asked, Link, MAX_TEXT, Part};
+
+fn part(text: &str, links: &[&str]) -> Part {
+    Part {
+        links: links.iter().filter_map(|l| Link::parse(l)).collect(),
+        ..Part::new(text)
+    }
+}
+
+/// A list for `purpose`: a test shows its first part, a picture its second, nothing its third.
+fn wanted(purpose: &str) -> String {
+    let parts = vec![
+        part("It saves", &["tests: saves"]),
+        part("The card is light", &["screens: card/*"]),
+        part("It says so", &[]),
+    ];
+    let purpose = purpose.to_owned();
+    format!(
+        "Why it is so.\n\n{}\nMore.\n",
+        Asked { purpose, parts }.block()
+    )
+}
+
+/// The `pull_request` webhook of `action`, with `body` as the description GitHub holds from then.
+fn described(action: &str, number: u64, branch: &str, head: &str, body: Option<&str>) {
+    let mut payload = pull_request(action, number, branch, head);
+    payload["pull_request"]["body"] = json!(body);
+    let answer = webhook("pull_request", &payload);
+    assert_eq!(answer.status, 202, "{}", answer.text());
+}
+
+fn asked_of(path: &str) -> Value {
+    live(path, &[]).json()["asked"].clone()
+}
+
+/// Where each part of `asked` stands.
+fn stands(asked: &Value) -> Vec<&str> {
+    let parts = asked["parts"].as_array().unwrap();
+    parts
+        .iter()
+        .map(|p| p["stands"]["standing"].as_str().unwrap_or("dropped"))
+        .collect()
+}
+
+/// A CI run of `job` whose test `saves` fails without the change, beside one changed picture.
+fn shows_both(job: &Job, picture: &[u8]) -> String {
+    let (look, files) = one_still(b"card before", picture);
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+    let run = job.open(&["tests", "screens"]);
+    let answer = job.finished_with_look(&run.id, &entry("screens", "passed"), &files, &look);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    for (_, bytes) in &files {
+        job.send(bytes);
+    }
+    let mut tests = entry("tests", "passed");
+    tests["red"] = json!({"verdict": "red", "tests": ["profile::saves"]});
+    let checks = [tests, entry("screens", "passed")];
+    let answer = job.close(&run.id, &checks, std::slice::from_ref(&look), &files);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    run.id
+}
+
+/// Each part stands on what CI showed of the head and what a person said of its pictures, and a
+/// push starts it over: what an earlier commit showed never stands for the new one.
+pub(crate) fn what_was_asked_stands_on_what_the_newest_head_showed() {
+    review_proven();
+    let (branch, page) = ("asked/stands", "/owner/review/pull/160");
+    let head = commit("a160");
+    let body = wanted("A profile saves");
+    described("opened", 160, branch, &head, Some(&body));
+    let asked = asked_of(page);
+    assert_eq!(asked["purpose"], "A profile saves", "{asked:#}");
+    assert_eq!(asked["head"], head.as_str(), "{asked:#}");
+    assert_eq!(stands(&asked), ["nothing"; 3], "{asked:#}");
+    let why = &asked["parts"][0]["stands"]["links"][0]["why"];
+    assert_eq!(why, "its check has not ended yet", "{asked:#}");
+
+    let job = Job::pull("owner/review", 160, branch).at(&head, 1160);
+    let run = shows_both(&job, b"card after");
+    observed_pull(160);
+    let asked = asked_of(page);
+    assert_eq!(stands(&asked), ["shown", "waits", "nothing"], "{asked:#}");
+    let pictures = &asked["parts"][1]["pictures"];
+    assert_eq!(pictures, &json!(["screens/card/light.png"]), "{asked:#}");
+
+    // A person's looks right reaches an open page with the review it moves.
+    let mut browser = browser::Browser::start();
+    browser.open(&format!("{}{page}", world().worker.url));
+    browser.wait_for("document.querySelectorAll('[data-asked] [data-part]').length === 3");
+    let marks = "[...document.querySelectorAll('[data-asked] [data-part]')].map((p) => p.dataset.part).join()";
+    browser.wait_for(&format!("{marks} === 'shown,waits,nothing'"));
+    let writer = sign_in("writer-code", "/");
+    let answer = say(
+        &run,
+        "verdicts",
+        Some(&writer),
+        &[],
+        &looks_right("card/light.png"),
+    );
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    browser.wait_for(&format!("{marks} === 'shown,shown,nothing'"));
+
+    // The next push proves nothing yet, whatever the commit before it showed.
+    let next = commit("b160");
+    described("synchronize", 160, branch, &next, Some(&body));
+    let asked = asked_of(page);
+    assert_eq!(asked["head"], next.as_str(), "{asked:#}");
+    assert_eq!(stands(&asked), ["nothing"; 3], "{asked:#}");
+
+    // A test that fails there speaks against its part.
+    let job = job.at(&next, 2160);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "failed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let asked = asked_of(page);
+    let why = &asked["parts"][0]["stands"]["links"][0]["why"];
+    assert_eq!(why, "its check failed", "{asked:#}");
+}
+
+/// The words follow the description as it is edited, with no CI run, as short plain lines, and
+/// leave the page with their block, also once the pull request closed. Another pull request of the
+/// branch never shows them.
+pub(crate) fn an_edited_description_moves_what_was_asked_and_never_where_it_stands() {
+    review_proven();
+    let (branch, page) = ("asked/edits", "/owner/review/pull/161");
+    let head = commit("a161");
+    // A pull request without the block, as every one from before it.
+    described("opened", 161, branch, &head, None);
+    let snapshot = live(page, &[]).json();
+    assert!(snapshot.get("asked").is_none(), "{snapshot:#}");
+    let job = Job::pull("owner/review", 161, branch).at(&head, 1161);
+    let run = job.open(&["tests"]);
+    let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+
+    let mut browser = browser::Browser::start();
+    browser.open(&format!("{}{page}", world().worker.url));
+    browser.wait_for(
+        "!!document.querySelector('.wk-main') && !document.querySelector('[data-asked]')",
+    );
+    let long = "x".repeat(MAX_TEXT + 50);
+    let body = format!(
+        "<!-- fearlezz asked -->\r\nFor: <img src=x onerror=\"window.taken = true\">\r\n\r\n\
+         1. It saves\r\n   - see: `tests: saves`\r\n   - standing: shown\r\n   - stands: {{\"standing\": \"shown\"}}\r\n\
+         2. {long}\r\n   - dropped: later\r\n<!-- /fearlezz asked -->\r\n",
+    );
+    described("edited", 161, branch, &head, Some(&body));
+    let asked = asked_of(page);
+    assert_eq!(stands(&asked), ["nothing", "dropped"], "{asked:#}");
+    let cut = asked["parts"][1]["text"].as_str().unwrap();
+    assert_eq!(cut.chars().count(), MAX_TEXT + 1, "{asked:#}");
+    // An open page draws the tag as text.
+    browser.wait_for("document.querySelector('.wk-purpose')?.textContent.startsWith('<img')");
+    assert_eq!(
+        browser.eval("!window.taken && !document.querySelector('[data-asked] img')"),
+        json!(true)
+    );
+
+    // Half a block is none, and taking it out takes the words off the open page.
+    described(
+        "edited",
+        161,
+        branch,
+        &head,
+        Some("<!-- fearlezz asked -->\nFor: half"),
+    );
+    assert_eq!(asked_of(page), Value::Null);
+    browser.wait_for("!document.querySelector('[data-asked]')");
+
+    described("edited", 161, branch, &head, Some(&wanted("Closed later")));
+    described("closed", 161, branch, &head, Some(&wanted("Closed later")));
+    assert_eq!(asked_of(page)["purpose"], "Closed later");
+    described("edited", 161, branch, &head, Some("Nothing left."));
+    assert_eq!(asked_of(page), Value::Null);
+
+    // The branch's next pull request says its own words, or none.
+    described(
+        "edited",
+        161,
+        branch,
+        &head,
+        Some(&wanted("The first one's")),
+    );
+    assert_eq!(asked_of(page)["purpose"], "The first one's");
+    described("opened", 162, branch, &head, None);
+    assert_eq!(asked_of("/owner/review/pull/162"), Value::Null);
+}
+
+/// Who may not see the work never reads its words; a share link shows them, view only.
+pub(crate) fn what_was_asked_is_seen_by_whoever_sees_the_work() {
+    let (_, _) = share::shared_with_pictures(304, "share/asked");
+    let page = "/owner/shared/pull/304";
+    let mut payload = pull_request("edited", 304, "share/asked", &commit("s304"));
+    payload["pull_request"]["head"]["repo"]["full_name"] = json!("owner/shared");
+    payload["pull_request"]["body"] = json!(wanted("Only for who sees it"));
+    payload["repository"]["full_name"] = json!("owner/shared");
+    let answer = webhook("pull_request", &payload);
+    assert_eq!(answer.status, 202, "{}", answer.text());
+
+    let stranger = live(page, &[]);
+    assert_eq!(stranger.status, 401, "{}", stranger.text());
+    assert!(!stranger.text().contains("Only for"), "{}", stranger.text());
+    let writer = sign_in("writer-code", "/");
+    let seen = live(page, &[("Cookie", &writer)]).json();
+    assert_eq!(seen["asked"]["purpose"], "Only for who sees it", "{seen:#}");
+
+    let (path, _) = share::link(&writer, "share/asked");
+    let shared = live(&path, &[]).json();
+    assert_eq!(shared["asked"], seen["asked"], "{shared:#}");
+    let mut browser = browser::Browser::start();
+    browser.open(&format!("{}{path}", world().worker.url));
+    browser.wait_for("!!document.querySelector('[data-asked]')");
+    assert_eq!(
+        browser.eval("document.querySelector('[data-part=waits]')?.textContent.includes('your look') ?? false"),
+        json!(false),
+        "a link gives nobody a look to say"
+    );
+}

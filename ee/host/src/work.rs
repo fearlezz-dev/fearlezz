@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use fearlezz_proof::asked::Shown;
 use fearlezz_proof::early::Early;
 use fearlezz_proof::events::{
     Change, Keys, Live, Run, RunCheck, RunState, Snapshot, Source, Work, WorkChange,
@@ -501,6 +502,8 @@ struct SeqRow {
 #[derive(Deserialize)]
 struct ReviewRow {
     review: Option<String>,
+    /// What was asked, as `review::refresh` last derived it.
+    asked_shown: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -716,7 +719,7 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
 pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snapshot>> {
     let mut statements = vec![
         db.prepare(
-            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, seq, review FROM works WHERE id = ?1", closed_column("works")),
+            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, seq, review, asked_shown FROM works WHERE id = ?1", closed_column("works")),
         )
         .bind(&[work.into()])?,
         db.prepare(VERDICTS).bind(&[work.into()])?,
@@ -744,11 +747,13 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         .results::<SeqRow>()?
         .first()
         .map_or(0, |s| s.seq as u64);
-    let review = works
+    let (review, asked) = works
         .results::<ReviewRow>()?
         .into_iter()
         .next()
-        .and_then(|r| r.review)
+        .map(|r| (r.review, r.asked_shown))
+        .unwrap_or_default();
+    let review = review
         // Its title is derived again, so a review stored before the host sent one has it too.
         .map(|r| read::<Review>(&r).map(Review::titled))
         .transpose()?;
@@ -762,6 +767,7 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         work: row.work(),
         runs: assemble(runs)?.into_iter().map(|(run, _)| run).collect(),
         review,
+        asked: asked.map(|a| read::<Shown>(&a)).transpose()?,
         verdicts,
         early: early::yeses(yeses)?,
         waiting: jobs::read(waiting)?,

@@ -3,7 +3,7 @@
 //!
 //! The words are the agent's own, so they never count as proof and never block. Where a part
 //! stands is not among them: [`Seen::part`] derives it from what the checks showed and what a
-//! person said of the pictures, and nothing stores it. Only the agent says which test or
+//! person said of the pictures, again whenever either moves. Only the agent says which test or
 //! picture belongs to a part, so a reader is always shown that name beside the standing.
 //!
 //! A pull request carries the list as a block in its description ([`Asked::block`]), which
@@ -29,6 +29,9 @@ pub const MAX_LINES: usize = 10;
 
 /// The most characters of one text; a longer one is cut.
 pub const MAX_TEXT: usize = 300;
+
+/// The most pictures a page gets for one part: enough to open the first ones.
+pub const MAX_PICTURES: usize = 20;
 
 const OPEN: &str = "<!-- fearlezz asked -->";
 const CLOSE: &str = "<!-- /fearlezz asked -->";
@@ -90,6 +93,14 @@ pub enum Standing {
 }
 
 impl Standing {
+    /// Every standing, best first.
+    pub const ALL: [Standing; 4] = [
+        Standing::Shown,
+        Standing::Waits,
+        Standing::Weak,
+        Standing::Nothing,
+    ];
+
     /// The standing as people read it.
     #[must_use]
     pub fn word(self) -> &'static str {
@@ -134,6 +145,62 @@ pub struct Seen<'a> {
     pub looks: &'a [&'a Look],
     /// Where review of the head's pictures stands; one it does not hold has no verdict yet.
     pub pictures: &'a [Picture],
+    /// Whether more of the head's proof is still to come, so a check without an entry may only
+    /// not have ended yet.
+    pub going: bool,
+}
+
+/// What was asked as a work's page shows it: the agent's words, and where each part stands on
+/// one head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "AskedShown"))]
+pub struct Shown {
+    /// The head whose proof the parts stand on.
+    pub head: String,
+    /// What the work is for, in one line.
+    pub purpose: String,
+    /// Every part, dropped ones too, in the order they were asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ShownPart>,
+}
+
+/// One part of what was asked, as a work's page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "AskedShownPart"))]
+pub struct ShownPart {
+    /// What should change, in one line.
+    pub text: String,
+    /// What it said before, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<String>,
+    /// Why it was dropped, when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<String>,
+    /// Where it stands; none for a dropped part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands: Option<Stands>,
+    /// The first pictures its links name, as `check/name`, those to look at first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
+}
+
+impl Shown {
+    /// `asked` with where each part stands on what the runs of `head` showed.
+    #[must_use]
+    pub fn of(asked: &Asked, head: &str, seen: &Seen<'_>) -> Shown {
+        let parts = asked.parts.iter().map(|part| ShownPart {
+            text: part.text.clone(),
+            was: part.was.clone(),
+            dropped: part.dropped.clone(),
+            stands: seen.part(part),
+            pictures: seen.names(part),
+        });
+        Shown {
+            head: head.to_owned(),
+            purpose: asked.purpose.clone(),
+            parts: parts.collect(),
+        }
+    }
 }
 
 impl Seen<'_> {
@@ -173,6 +240,30 @@ impl Seen<'_> {
         })
     }
 
+    /// The first pictures the links of `part` name, as `check/name`: those to look at, in the
+    /// order of the links, then the others. None for a dropped part.
+    fn names(&self, part: &Part) -> Vec<String> {
+        let links = part.links.iter().filter(|_| part.dropped.is_none());
+        let named: Vec<(bool, String)> = links
+            .filter_map(|link| Some((&link.check, link.name.as_ref()?)))
+            .flat_map(|(check, name)| {
+                let looks = self.looks.iter().filter(move |l| l.check == *check);
+                looks
+                    .flat_map(|l| &l.items)
+                    .filter(move |i| fits(name, &i.name))
+                    .map(move |i| (i.to_look_at(), format!("{check}/{}", i.name)))
+            })
+            .collect();
+        let of = |wanted: bool| named.iter().filter(move |(look, _)| *look == wanted);
+        let mut said = BTreeSet::new();
+        of(true)
+            .chain(of(false))
+            .filter(|(_, key)| said.insert(key))
+            .map(|(_, key)| key.clone())
+            .take(MAX_PICTURES)
+            .collect()
+    }
+
     /// Where `link` stands, why, and whether it speaks against its part: its check failed, or
     /// a person wants its picture changed.
     fn link(&self, link: &Link) -> (Standing, String, bool) {
@@ -185,7 +276,11 @@ impl Seen<'_> {
         let nothing = |why: &str| (Standing::Nothing, why.to_owned(), false);
         let weak = |why: &str| (Standing::Weak, why.to_owned(), false);
         if entries.is_empty() {
-            return nothing("no such check ran");
+            return nothing(if self.going {
+                "its check has not ended yet"
+            } else {
+                "no such check ran"
+            });
         }
         if entries.iter().any(|c| c.outcome == Ran::Failed) {
             return (Standing::Nothing, "its check failed".into(), true);

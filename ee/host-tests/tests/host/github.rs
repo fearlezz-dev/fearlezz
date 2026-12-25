@@ -171,6 +171,8 @@ pub(crate) struct Pull {
     pub(crate) head: String,
     pub(crate) branch: String,
     pub(crate) title: String,
+    /// Its description.
+    pub(crate) body: Option<String>,
     pub(crate) url: Option<String>,
     pub(crate) user: Option<String>,
     /// The repository its head is from: a fork's for a pull request from one.
@@ -726,6 +728,7 @@ impl FakeGitHub {
                         head: text(&pull["head"]["sha"]),
                         branch: text(&pull["head"]["ref"]),
                         title: text(&pull["title"]),
+                        body: pull["body"].as_str().map(str::to_owned),
                         url: pull["html_url"].as_str().map(str::to_owned),
                         user: pull["user"]["login"].as_str().map(str::to_owned),
                         from: text(&pull["head"]["repo"]["full_name"]),
@@ -1490,6 +1493,7 @@ fn answer(
                     "mergeable": mergeable,
                     "mergeable_state": mergeable_state,
                     "title": pull.title,
+                    "body": pull.body,
                     "html_url": pull.url,
                     "user": pull.user.map(|login| json!({"login": login})),
                     "head": {"sha": head, "ref": pull.branch, "repo": {"full_name": pull.from}},

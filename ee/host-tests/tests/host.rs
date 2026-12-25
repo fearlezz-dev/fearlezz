@@ -10,6 +10,8 @@
 mod access;
 #[path = "host/admin.rs"]
 mod admin;
+#[path = "host/asked.rs"]
+mod asked;
 #[path = "host/browser.rs"]
 mod browser;
 #[path = "host/conflicts.rs"]
@@ -489,6 +491,18 @@ fn main() {
         (
             "what_a_proof_does_not_show_reaches_its_page_once",
             what_a_proof_does_not_show_reaches_its_page_once,
+        ),
+        (
+            "what_was_asked_stands_on_what_the_newest_head_showed",
+            asked::what_was_asked_stands_on_what_the_newest_head_showed,
+        ),
+        (
+            "an_edited_description_moves_what_was_asked_and_never_where_it_stands",
+            asked::an_edited_description_moves_what_was_asked_and_never_where_it_stands,
+        ),
+        (
+            "what_was_asked_is_seen_by_whoever_sees_the_work",
+            asked::what_was_asked_is_seen_by_whoever_sees_the_work,
         ),
         (
             "a_rerun_whose_gate_plans_nothing_proves_the_head",

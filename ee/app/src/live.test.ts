@@ -86,6 +86,13 @@ describe("review", () => {
     head: "abc1234",
   });
 
+  test("what was asked comes with the review, and leaves with its block", () => {
+    const asked = { head: "abc1234", purpose: "A profile saves" };
+    const one = applyWork(snapshot, 4, { kind: "review", asked });
+    expect(one.asked).toEqual(asked);
+    expect(applyWork(one, 5, { kind: "review" }).asked).toBeNull();
+  });
+
   test("a verdict joins the work's, replacing one on the same content", () => {
     const one = applyWork(snapshot, 4, { kind: "verdict", verdict: verdict("writer") });
     const two = applyWork(one, 5, { kind: "verdict", verdict: verdict("admin") });

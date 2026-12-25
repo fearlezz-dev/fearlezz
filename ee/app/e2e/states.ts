@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type {
   AskKind,
+  AskedStanding,
+  AskedStands,
   Home,
   Live,
   Merging,
@@ -71,6 +73,12 @@ function run(id: string, head: string, state: Run["state"], checks: RunCheck[], 
 }
 
 /** Every check passed, `changes` replacing some. */
+/** Where a part of what was asked stands, by its one link: the check, the name and why. */
+const stands = (standing: AskedStanding, link?: [string, string, string]): AskedStands => ({
+  standing,
+  ...(link ? { links: [{ link: { check: link[0], name: link[1] }, standing, why: link[2] }] } : {}),
+});
+
 const allPassed = (changes: Record<string, Partial<RunCheck>> = {}): RunCheck[] =>
   IDS.map((id) => ({ id, started: NOW - 200, entry: passed(id), ...changes[id] }));
 
@@ -570,9 +578,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
   "proof-limits": {
     world: {
       viewer: WRITER,
-      // Only the work page's own tests say what was asked yet; the host does not send it.
-      live: Object.assign(
-        live(
+      live: live(
           snapshot(
             [
               {
@@ -595,18 +601,40 @@ export const WORK: Record<string, { path?: string; world: World }> = {
               run("r2", HEAD, "done", allPassed()),
               earlierRun,
             ],
-            { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }) },
+            {
+              review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }),
+              asked: {
+                head: HEAD,
+                purpose: "A profile saves in one step, and says so",
+                parts: [
+                  { text: "The form saves without a second page", stands: stands("weak", ["tests", "profile::saves_in_one_step", "it passes without the change too"]) },
+                  { text: "It says when it saved", stands: stands("nothing") },
+                ],
+              },
+            },
           ),
         ),
-        { asked: {
-          purpose: "A profile saves in one step, and says so",
-          parts: [
-            { text: "The form saves without a second page", standing: "weak", why: "its test passes without the change too" },
-            { text: "It says when it saved", standing: "nothing" },
-          ],
-        } },
-      ),
     },
+  },
+  // Every way a part of what was asked can stand, with old words and a dropped part, beside
+  // pictures that wait.
+  asked: {
+    world: (() => {
+      const world = structuredClone(changesWorld());
+      const key = "ee-page-look/profile/mobile/light.png";
+      (world.live as Snapshot).asked = {
+        head: HEAD,
+        purpose: "A profile saves on its own, so nobody loses what they typed",
+        parts: [
+          { text: "The form saves as you type", stands: stands("shown", ["tests", "profile::saves_as_you_type", "it fails without the change and passes with it"]) },
+          { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("waits", ["ee-page-look", "profile/*", "2 pictures to look at"]), pictures: [key] },
+          { text: "A lost connection keeps the words", stands: stands("weak", ["tests/ee", "host::a_note_on_a_profile_with_a_very_long_name_stays_with_its_picture_across_pushes", "it passes without the change too"]) },
+          { text: "An admin can turn it off", stands: stands("nothing") },
+          { text: "It works on paper too", dropped: "it needs its own change" },
+        ],
+      };
+      return world;
+    })(),
   },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
   merging: { world: mergeWorld({ kind: "asked" }) },

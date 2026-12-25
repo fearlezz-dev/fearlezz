@@ -875,6 +875,45 @@ fn attempt_of(run: &Run) -> Option<(u64, u32)> {
     }
 }
 
+/// Each leg of `head`, with its newest run, and its newest run that did not end without its
+/// proof, if it has one. `runs` are newest first.
+fn legs<'a>(
+    head: &str,
+    runs: &'a [ProvenRun],
+    actions: &'a Actions,
+) -> Vec<(Leg<'a>, &'a Run, Option<&'a ProvenRun>)> {
+    let mut seen: Vec<(Leg<'_>, &Run, Option<&ProvenRun>)> = Vec::new();
+    for entry in runs {
+        let Some(leg) = Leg::of(&entry.0, head, &actions.legs) else {
+            continue;
+        };
+        let counts = (entry.0.state != RunState::Cancelled).then_some(entry);
+        match seen.iter_mut().find(|(l, ..)| *l == leg) {
+            Some((_, _, chosen)) => *chosen = chosen.or(counts),
+            None => seen.push((leg, &entry.0, counts)),
+        }
+    }
+    seen
+}
+
+/// The CI runs whose checks say what `head` shows now, by the rule [`review`] takes them by: the
+/// newest run of each leg that did not end without its proof. A gate repeats what the legs before
+/// it showed, so it no longer counts once one of them ran again after it.
+#[must_use]
+pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Vec<&'a Run> {
+    let live = legs(head, runs, actions);
+    let live: Vec<&Run> = live
+        .iter()
+        .filter_map(|(.., chosen)| Some(&(*chosen)?.0))
+        .collect();
+    let at = |run: &Run| runs.iter().position(|(r, _)| r.id == run.id);
+    let leg = live.iter().filter(|r| !is_gate(r)).map(|r| at(r)).min();
+    live.iter()
+        .copied()
+        .filter(|r| !is_gate(r) || leg.is_none_or(|leg| at(r) < leg))
+        .collect()
+}
+
 /// The review of `head` from the work's runs (newest first, each with its proof once done),
 /// what GitHub Actions said of their jobs (`actions`), its verdicts, its early yeses, its notes
 /// and the head's accept. Only CI runs of the head count, the newest of each leg that did not end without its
@@ -895,19 +934,7 @@ pub fn review(
     notes: &[Note],
     accept: Option<&Accept>,
 ) -> Review {
-    // Each leg, with its newest run, and its newest run that did not end without its proof,
-    // if it has one.
-    let mut seen: Vec<(Leg<'_>, &Run, Option<&ProvenRun>)> = Vec::new();
-    for entry in runs {
-        let Some(leg) = Leg::of(&entry.0, head, &actions.legs) else {
-            continue;
-        };
-        let counts = (entry.0.state != RunState::Cancelled).then_some(entry);
-        match seen.iter_mut().find(|(l, ..)| *l == leg) {
-            Some((_, _, chosen)) => *chosen = chosen.or(counts),
-            None => seen.push((leg, &entry.0, counts)),
-        }
-    }
+    let seen = legs(head, runs, actions);
     // The plans that count: the newest attempt of each workflow run of the head, since running
     // it again plans anew and may leave out a leg whose pass it reuses. A leg's run and the
     // gate's name the plan, the gate's also when it is empty.

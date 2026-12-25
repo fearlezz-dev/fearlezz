@@ -142,6 +142,8 @@ button.wk-part, .wk-shared-changes button { cursor: pointer; }
 button.wk-part:hover b, .wk-shared-changes button:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .wk-part-text { display: grid; flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .wk-part-text > span { color: var(--soft); font-size: 13.5px; }
+.wk-part-text > s { color: var(--soft); }
+.wk-part-text code { font-size: 0.94em; }
 .wk-part .bp-mark, .wk-shared-changes .bp-mark { flex: none; font-size: 13px; }
 
 /* What the proof does not show: each with why and what would show it. */

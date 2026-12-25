@@ -181,6 +181,15 @@ A look reaches pages, in a snapshot or an event, only once every picture it name
 sends a check's end before the pictures the host lacks, so until then a page could only show
 them broken. The blob upload that completes a look sends it as a `finished` event of its check.
 
+What was asked of the work (`asked`, `fearlezz_proof::asked::Shown`) comes from the block in its
+pull request's description, which the host reads whenever it observes the pull request, so an
+edit moves it with no CI run. It is kept by pull request (`pulls.asked`), as `Asked::read` takes
+it: anyone who may edit the description writes it, so it is short plain lines that never count as
+proof. Where each part stands is derived with the review and sent with it (`review.rs`), from the
+CI runs that count for the newest head (`review::evidence`) and the verdicts on its pictures,
+never from an earlier commit, a local run or the words themselves. Whoever sees the work sees
+it, through a share link too, and it holds nothing.
+
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the
 other works), and has three tabs, named by the page's hash. No page waits for GitHub to learn the
