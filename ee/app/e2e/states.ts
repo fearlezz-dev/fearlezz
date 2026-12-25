@@ -364,6 +364,21 @@ export function mergeAfterLocalWorld(): World {
   };
 }
 
+/** A proven draft, shown to `viewer`: GitHub merges none. */
+export function draftWorld(viewer: Viewer = WRITER): World {
+  return {
+    viewer,
+    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }) })),
+  };
+}
+
+/** The live event that says a proven work's pull request became a draft. */
+export const drafted = (seq: number): Live => ({
+  kind: "work",
+  seq,
+  change: { kind: "review", review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }) },
+});
+
 /** The live event that says a proven work's merge stands as `merging`. */
 export const reviewed = (seq: number, merging: Merging): Live => ({
   kind: "work",
@@ -566,6 +581,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
     },
   },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
+  draft: { world: draftWorld() },
   merging: { world: mergeWorld({ kind: "asked" }) },
   merged: { world: mergeWorld({ kind: "merged" }) },
   "merge-refused": {

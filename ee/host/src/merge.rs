@@ -1,6 +1,6 @@
 //! Merging a pull request from its work's page: a person with write access presses merge on a
-//! head that is proven, looked at and, as GitHub says, merges. The host keeps the merge as owed
-//! GitHub (`outbox::merge`) and its room sends it, so GitHub, with its own rules for the branch,
+//! head that is proven, looked at, no draft and, as GitHub says, merges. The host keeps the merge as owed
+//! GitHub (`outbox::merge`) and its room asks GitHub where the work stands, then sends it, so GitHub, with its own rules for the branch,
 //! has the last word. The review says how far it is (`Review::merging`).
 
 use fearlezz_proof::review::{Merging, Review};
@@ -10,7 +10,7 @@ use worker::{D1Database, Env, Request, Response};
 
 use crate::access::{self, Action, Viewer};
 use crate::work::{self, Derive, Write, read};
-use crate::{Answer, Config, Refusal, not_found, outbox, room, say};
+use crate::{Answer, Config, Refusal, not_found, now, outbox, room, say};
 
 /// A work as merging it reads it.
 #[derive(Deserialize)]
@@ -50,7 +50,9 @@ pub(crate) async fn merge(req: Request, env: &Env, config: &Config, id: &str) ->
         ));
     }
     let review = row.review.as_deref().map(read::<Review>).transpose()?;
-    match review.filter(|r| r.head == head).and_then(|r| r.merging) {
+    let review = review.filter(|r| r.head == head);
+    let draft = review.as_ref().is_some_and(|r| r.draft);
+    match review.and_then(|r| r.merging) {
         Some(Merging::Asked {}) => {}
         Some(Merging::Ready {} | Merging::Refused { .. }) => {
             let of = outbox::Of {
@@ -66,7 +68,8 @@ pub(crate) async fn merge(req: Request, env: &Env, config: &Config, id: &str) ->
                 event: None,
                 // The review says the merge is asked, and the room sends it right after.
                 derive: Derive::Review,
-                wake: None,
+                // Observed first: one that became a draft unheard is withdrawn, not sent.
+                wake: Some(now() as f64),
             };
             room::write(env, &run.work, &write).await?;
             // GitHub names the app as who merged, so who asked is said here.
@@ -78,6 +81,12 @@ pub(crate) async fn merge(req: Request, env: &Env, config: &Config, id: &str) ->
         }
         Some(Merging::Merged {}) => {
             return Err(Refusal::new(409, "it is already merged"));
+        }
+        None if draft => {
+            return Err(Refusal::new(
+                409,
+                "it is still a draft: mark it ready for review on GitHub first",
+            ));
         }
         None => {
             return Err(Refusal::new(

@@ -249,10 +249,14 @@ pub struct Review {
     /// resolves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<String>,
+    /// Whether its pull request is a draft, wherever its proof stands: GitHub merges none, so
+    /// nobody is asked to merge it until it is ready for review.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
     /// Why it has not settled though GitHub says nothing more of its CI will come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stuck: Option<Stuck>,
-    /// Where merging it stands, once it is approved and GitHub says it merges.
+    /// Where merging it stands, once it is approved, no draft and GitHub says it merges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merging: Option<Merging>,
     /// Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
@@ -710,6 +714,8 @@ pub struct Actions {
     /// The base branch GitHub said the head's pull request conflicts with, so it starts no pull
     /// request workflow for it from then on.
     pub conflict: Option<String>,
+    /// Whether GitHub said the head's pull request is a draft.
+    pub draft: bool,
 }
 
 /// One attempt of a workflow run of a proof workflow.
@@ -1057,6 +1063,7 @@ pub fn review(
         merging: None,
         missing,
         conflict: actions.conflict.clone(),
+        draft: actions.draft,
         title: Title::default(),
     }
     .titled()
@@ -1171,6 +1178,7 @@ impl Review {
         let mut asks = Vec::new();
         let mut ask = |kind, words| asks.push(Ask { kind, words });
         match (self.state, merges) {
+            (State::Approved, Merges::Cleanly) if self.draft => {}
             (State::Approved, Merges::Cleanly) => match &self.merging {
                 Some(Merging::Asked {} | Merging::Merged {}) => {}
                 Some(Merging::Refused { why }) => ask(AskKind::Merge, why.clone()),

@@ -130,3 +130,9 @@ export function conflictBeside(review: Review | null | undefined, closed: boolea
   if (!review || review.state === "conflict" || closed) return undefined;
   return review.conflict ?? undefined;
 }
+
+/** Whether an approved head waits only for its pull request to be ready for review: GitHub merges no
+ * draft, so its page says that where the merge would be. */
+export function draftHeld(review: Review | null | undefined, closed: boolean | undefined): boolean {
+  return review?.state === "approved" && !!review.draft && !closed && review.merging?.kind !== "merged";
+}

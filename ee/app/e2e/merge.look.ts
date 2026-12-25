@@ -2,7 +2,7 @@
 
 import { expect, test } from "@playwright/test";
 import { serve, settled, show } from "./host";
-import { READER, SIGNED_OUT, WORK, WORK_PATH, mergeAfterLocalWorld, mergeWorld, reviewed } from "./states";
+import { READER, SIGNED_OUT, WORK, WORK_PATH, draftWorld, drafted, mergeAfterLocalWorld, mergeWorld, reviewed } from "./states";
 
 test("merge asks the host once, and the page follows what GitHub says", async ({ page }) => {
   const asked: string[] = [];
@@ -60,4 +60,29 @@ test("a newer local run never hides the merge, which is asked on the CI run", as
   await settled(page, false);
   await page.getByRole("button", { name: "Merge" }).click();
   await expect.poll(() => asked).toEqual(["/api/v2/runs/r2/merge"]);
+});
+
+test("a draft says so instead of offering the merge, until it is ready for review", async ({ page }) => {
+  for (const viewer of [READER, SIGNED_OUT]) {
+    await show(page, WORK_PATH, draftWorld(viewer));
+    await expect(page.locator("[data-draft-held]")).toContainText("Still a draft");
+    await expect(page.locator("[data-merge]")).toHaveCount(0);
+  }
+  const socket = await serve(page, draftWorld());
+  await page.goto(WORK_PATH);
+  await settled(page, false);
+  const held = page.locator("[data-draft-held]");
+  await expect(held).toContainText("Still a draft");
+  await expect(held.getByRole("link", { name: "Open on GitHub" })).toBeVisible();
+  await expect(page.locator("[data-merge]")).toHaveCount(0);
+
+  // Marked ready on GitHub, with nothing pushed, then a draft again.
+  socket.send(reviewed(41, { kind: "ready" }));
+  await expect(page.locator("[data-merge]")).toHaveCount(1);
+  await expect(held).toHaveCount(0);
+  socket.send(drafted(42));
+  await expect(held).toBeVisible();
+  await expect(page.locator("[data-merge]")).toHaveCount(0);
+  socket.send({ kind: "work", seq: 43, change: { kind: "closed", closed: true } });
+  await expect(held).toHaveCount(0);
 });

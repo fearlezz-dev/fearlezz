@@ -1007,6 +1007,8 @@ pub(crate) struct Pull {
     pub author: Option<String>,
     /// Whether it merges: false when it conflicts, None while GitHub still computes it.
     pub mergeable: Option<bool>,
+    /// Whether it is a draft, which GitHub does not merge.
+    pub draft: bool,
     /// The base branch it merges into.
     pub base: String,
     /// The repository its head is from: a fork's for a pull request from one, None for a fork
@@ -1035,6 +1037,7 @@ pub(crate) async fn pull(
                 url: owned("/html_url"),
                 author: owned("/user/login"),
                 mergeable: body.get("mergeable").and_then(Value::as_bool),
+                draft: body.get("draft").and_then(Value::as_bool) == Some(true),
                 base: owned("/base/ref").unwrap_or_default(),
                 from: owned("/head/repo/full_name"),
             }))

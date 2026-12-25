@@ -763,6 +763,18 @@ fn main() {
             merge::a_merge_githubs_rules_refuse_says_githubs_own_reason,
         ),
         (
+            "a_draft_is_not_merged_until_it_is_ready_for_review",
+            merge::a_draft_is_not_merged_until_it_is_ready_for_review,
+        ),
+        (
+            "a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft",
+            merge::a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft,
+        ),
+        (
+            "a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one",
+            merge::a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one,
+        ),
+        (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
             home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
         ),
