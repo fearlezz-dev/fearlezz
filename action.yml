@@ -19,7 +19,10 @@ inputs:
       gives way to that one; an installed one older than it fails the step.
     default: latest
   devenv:
-    description: Install Nix and devenv first, for projects whose checks run in a devenv shell.
+    description: >-
+      Install Nix and devenv first, for projects whose checks run in a devenv shell. devenv comes
+      from the nixpkgs commit the project's devenv.lock pins, or, without a devenv.lock at the
+      root, from the one this version of the action pins.
     default: "false"
   plan:
     description: >-
@@ -68,7 +71,27 @@ runs:
         name: devenv
     - if: inputs.devenv == 'true' && inputs.plan != 'true' && inputs.gate != 'true'
       shell: bash
-      run: nix profile install nixpkgs#devenv
+      # Never the newest nixpkgs: it may hold a devenv that no cache has or that does not build,
+      # which fails every job at once. Nix reads the lock, since a runner may have no jq.
+      run: |
+        lock=$PWD/devenv.lock
+        if [ ! -e "$lock" ]; then lock=$GITHUB_ACTION_PATH/devenv.lock; fi
+        if ! package=$(LOCK=$lock nix --extra-experimental-features nix-command eval --impure --raw --expr '
+          let
+            lock = builtins.fromJSON (builtins.readFile (builtins.getEnv "LOCK"));
+            source = lock.nodes.${lock.nodes.${lock.root}.inputs.nixpkgs}.locked;
+            matches = pattern: value: builtins.match pattern value != null;
+          in
+          assert source.type == "github";
+          assert matches "[A-Za-z0-9._-]+" source.owner;
+          assert matches "[A-Za-z0-9._-]+" source.repo;
+          assert matches "[0-9a-f]{40}" source.rev;
+          "github:${source.owner}/${source.repo}/${source.rev}#devenv"
+        '); then
+          echo "::error::devenv.lock pins no commit of a nixpkgs on GitHub, which devenv is installed from; lock the nixpkgs input to one with devenv update"
+          exit 1
+        fi
+        nix profile install "$package"
     - name: Install Fearlezz
       shell: bash
       env:
