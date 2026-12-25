@@ -506,9 +506,9 @@ fn the_same_letter_changed_in_other_large_words_is_another_change() {
             }
         })
     };
-    // One digit more after two, and after three, from small text to a headline.
+    // One digit more after two, three and four, from small text to a headline.
     for scale in [1, 2, 4, 8] {
-        for digits in [2, 3] {
+        for digits in [2, 3, 4] {
             let of = |first: usize| {
                 let (before, after) = (
                     number(scale, first, digits),
@@ -521,6 +521,31 @@ fn the_same_letter_changed_in_other_large_words_is_another_change() {
             assert!(!narrow.shows(&wide), "{scale} {digits}");
             assert!(!wide.shows(&narrow), "{scale} {digits}");
         }
+    }
+}
+
+/// A mark that is low itself, such as an accent, belongs to a letter higher than it, which says
+/// what it is at every size of text.
+#[test]
+fn an_accent_on_another_large_letter_is_another_change() {
+    let letter = |scale: usize, open: bool, accent: bool| {
+        still(160 * scale, 100 * scale, PAPER, move |px, w| {
+            let mut block = |x: (usize, usize), y: (usize, usize), colour| {
+                let scaled = |(from, to)| (from * scale, to * scale);
+                fill(px, w, scaled(x), scaled(y), colour);
+            };
+            block((40, 52), (40, 52), INK);
+            block((43, if open { 52 } else { 49 }), (43, 49), PAPER);
+            if accent {
+                block((43, 49), (31, 37), INK);
+            }
+        })
+    };
+    for scale in [1, 2, 4] {
+        let of = |open| compared(&letter(scale, open, false), &letter(scale, open, true));
+        assert!(of(true).shows(&of(true)), "{scale}");
+        assert!(!of(true).shows(&of(false)), "{scale}");
+        assert!(!of(false).shows(&of(true)), "{scale}");
     }
 }
 

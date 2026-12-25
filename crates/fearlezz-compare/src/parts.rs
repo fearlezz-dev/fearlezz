@@ -1,14 +1,17 @@
 //! What a changed still's change is made of, and what tells it from another.
 //!
 //! Whether two show the same is said by their [`spots`] alone: a hash of the exact pixels, before
-//! and after, of every pixel that is not equal, of all within 12 of one, and of its line as far as
-//! three times its height to each side ([`Area::near`]). What lies further off is left out, though
-//! the box around the change may hold it. Nothing looser is safe: the pixels that changed are the
-//! same for an accent on another letter, and those within 12 of them for a nought put after 10 and
-//! after 20 in text of 20 pixels. A word further off in the line is not seen, such as the number
-//! before a noun that became plural. Keyed by its most common colours, 86 per cent of the changed
-//! spots of real stills stayed the same with one letter replaced, and allowing pixels to lie one
-//! apart still missed a letter in small text.
+//! and after, of every pixel that is not equal, of all within 12 of one, and of what stands beside
+//! it in its line and on the letter it marks ([`Area::near`]). What lies further off is left out,
+//! though the box around the change may hold it. Nothing looser is safe: the pixels that changed
+//! are the same for an accent on another letter, and those within 12 of them for a nought put
+//! after 10 and after 20 in text of 28 pixels. Keyed by its most common colours, 86 per cent of
+//! the changed spots of real stills stayed the same with one letter replaced, and allowing pixels
+//! to lie one apart still missed a letter in small text.
+//!
+//! What it does not tell apart: words that differ further off in the line, such as the number
+//! before a noun that became plural; a point put over a point or over a comma from about 56 pixels
+//! on; and text whose changed letters are higher than 96 pixels by more than those 12.
 //! Nor is a rule for recolours (each colour became one other, no edge lost) worth it: where it
 //! hides nothing it saved about a fifth of the looks at 78 stills under a new theme, since each
 //! had some twenty spots only it has.
@@ -64,7 +67,8 @@ const TINT_SHARE: usize = 3;
 /// - those that swap their main colours, as when the choice among tabs with labels of their own
 ///   does.
 ///
-/// Ends that are none of these (a thing that changed its look on the way) stay apart.
+/// Ends that are none of these (a thing that changed its look on the way, or one with another
+/// change right beside an end) stay apart.
 pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
     let areas = unequal(before, after);
     let boxes: Vec<Box4> = areas.iter().map(|area| area.around).collect();
