@@ -10,11 +10,12 @@ no_proof = ["*.md", "docs/**", "LICENSE-*", ".gitignore"]
 
 # Checks without inputs are keyed on every file outside no_proof. The tests keep inputs, as a
 # speed hint: an edit to a workflow or install.sh would otherwise rerun the slowest check. They
-# read the embedded agent skill, its topics, setup guide and pieces, the fixtures, the proof workflow,
+# read the embedded agent skill, its topics, setup guide and pieces, the fixtures, the proof workflow, the
+# shared devenv action and the devenv.lock it reads,
 # Fearlezz's own release (its workflow and release-please's config, the places below, the formula
 # and the changelog) and README.md, which no_proof leaves out of the default key. They leave out ee/, which has checks of its own.
 [check.tests]
-inputs = ["crates/**/*.rs", "Cargo.toml", "crates/**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "skills/fearlezz/**", "crates/fearlezz/presets/**", "crates/fearlezz/tests/fixtures/**", "README.md", ".github/workflows/proof.yml", ".github/workflows/release.yml", "release-please-config.json", "action.yml", ".github/scripts/**", "fearlezz.toml", "packaging/**", "crates/fearlezz/CHANGELOG.md"]
+inputs = ["crates/**/*.rs", "Cargo.toml", "crates/**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "skills/fearlezz/**", "crates/fearlezz/presets/**", "crates/fearlezz/tests/fixtures/**", "README.md", ".github/workflows/proof.yml", ".github/workflows/release.yml", ".github/actions/devenv/action.yml", "devenv.lock", "release-please-config.json", "action.yml", ".github/scripts/**", "fearlezz.toml", "packaging/**", "crates/fearlezz/CHANGELOG.md"]
 
 # The proof host in ee/ is a Cargo workspace of its own, built to wasm, so the rust piece runs
 # its checks there too (`fmt/ee`, `clippy/ee`, `tests/ee`). These read ee/ and the core crates it

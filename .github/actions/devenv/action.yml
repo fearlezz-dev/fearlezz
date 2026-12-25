@@ -34,8 +34,8 @@ runs:
     - shell: bash
       run: |
         nixpkgs=$(jq -er '.nodes as $nodes | $nodes[$nodes.root.inputs.nixpkgs].locked
-          | if .rev then "github:\(.owner)/\(.repo)/\(.rev)"
-            else error("devenv.lock pins no nixpkgs; run devenv update") end' devenv.lock)
+          | if .type == "github" and .rev then "github:\(.owner)/\(.repo)/\(.rev)"
+            else error("devenv.lock pins no nixpkgs on GitHub; run devenv update") end' devenv.lock)
         nix profile add "$nixpkgs#devenv"
         devenv shell -- true
     # The shell's gc roots hold every path it built: worker-build, which devenv.nix overrides,

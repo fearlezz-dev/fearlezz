@@ -826,7 +826,7 @@ fn installs_devenv(lock: &str) -> (bool, String) {
     for name in ["nix", "devenv"] {
         executable(
             &bin.join(name),
-            &format!("#!/usr/bin/env bash\necho \"{name} $*\" >> calls\n"),
+            format!("#!/usr/bin/env bash\necho \"{name} $*\" >> calls\n"),
         );
     }
     std::fs::write(dir.path().join("devenv.lock"), lock).unwrap();
@@ -885,6 +885,10 @@ fn a_job_takes_the_projects_own_nixpkgs_and_installs_nothing_without_one() {
     for none in [
         r#"{"nodes": {"root": {"inputs": {}}}}"#,
         &lock.replace(r#", "rev": "bbb""#, ""),
+        &lock.replace(
+            r#""github", "owner": "acme""#,
+            r#""git", "url": "https://acme.test""#,
+        ),
         "",
     ] {
         assert_eq!(installs_devenv(none), (false, String::new()), "{none}");
