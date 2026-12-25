@@ -173,6 +173,48 @@ test("Admin asked again after it stopped answering says it is loading, and keeps
   await expect(guide.locator("p")).toHaveText("No change needs action.");
 });
 
+test("the top follows Admin while the page stays open", async ({ page }) => {
+  const guide = page.locator("[data-guide]");
+  const admin = page.locator('[data-section="admin"]');
+  const clear = ADMIN_STATES["all-clear"]!.admin!;
+  const full = ADMIN_STATES.full!.admin!;
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: clear });
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  // A review gets stuck meanwhile: coming back to the page finds it, with nothing pressed.
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const told = (json: unknown) => page.route("**/api/v2/admin/**", (route) => route.fulfill({ json }));
+  await told(full);
+  await back();
+  await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
+  // Read again, the rows stay and so does the focus on one.
+  const button = admin.locator("[data-stuck-work] button").nth(1);
+  await button.focus();
+  await told({ ...full, stuck: full.stuck.map((s) => ({ ...s, title: `${s.title}, renamed` })), swept: { ...full.swept, open: 15 } });
+  await back();
+  await expect(admin.locator("[data-stuck-work]").nth(1)).toContainText("renamed");
+  await expect(button).toBeFocused();
+  // One read that fails keeps what was there, but the top no longer takes it as known.
+  await told(clear);
+  await back();
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await back();
+  await expect(guide.locator("p")).toHaveText("No change needs action. What waits in Admin could not be loaded.");
+  await expect(admin.locator("[data-check-all]")).toBeVisible();
+  await told(clear);
+  await back();
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+});
+
+test("a default branch whose only run stopped has its step, not a fresh sheet", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = { ...listing.works[0]!, standing: "cancelled" as const, word: "stopped" };
+  await show(page, REPOSITORY_PATH, { ...world, live: { ...listing, works: [main] }, health: REPOSITORY_STATES["no-runs"]!.health! });
+  await expect(page.locator('[data-guide] [data-step="branch"]')).toContainText("stopped");
+  await expect(page.locator('[data-section="admin"]')).toBeVisible();
+});
+
 test("a check that ends late never takes the focus off the page", async ({ page }) => {
   const admin = page.locator('[data-section="admin"]');
   await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES.full!.admin! });

@@ -44,6 +44,12 @@ describe("what a repository's page says needs action", () => {
     ]);
   });
 
+  test("when more works are open than listed, how many more need action is a least", () => {
+    const more = (...branches: string[]) => guidance({ ...works(...branches.map((b) => listed(b, "failed"))), cut: true }, undefined).at(-1);
+    expect(more("a", "b", "c")).toMatchObject({ kind: "more", name: "At least 2 more changes need action" });
+    expect(more("a", "b")).toMatchObject({ kind: "more", name: "At least 1 more change needs action" });
+  });
+
   test("a change is named by what stops it when nothing waits for a look", () => {
     const only = (l: Listed) => guidance(works(l), undefined)[0];
     expect(only(listed("clash", "passed", { conflict: "main" }))).toMatchObject({ detail: "conflicts with main", act: "See why" });
@@ -87,10 +93,13 @@ describe("what a repository's page says needs action", () => {
   test("that nothing needs action is only said of what is known now", () => {
     const known = { kind: "admin", admin: admin() } as const;
     expect(calmLine(true, known)).toBe("No change needs action.");
-    expect(calmLine(false, known)).toBe("Not connected yet, so this may not be all.");
+    expect(calmLine(false, known)).toBe("Not connected now, so this may not be all.");
     // What waits in Admin is not known: it says so instead of passing over it.
     expect(calmLine(true, { kind: "loading" })).toBe("No change needs action. Admin is still loading.");
     expect(calmLine(true, { kind: "failed" })).toBe("No change needs action. What waits in Admin could not be loaded.");
     expect(calmLine(true, { kind: "signed-out" })).toBe("No change needs action. Sign in to see what waits in Admin.");
+    // More works are open than the host lists.
+    expect(calmLine(true, known, true)).toBe("No change listed here needs action, but more may be open than fit here.");
+    expect(calmLine(true, { kind: "failed" }, true)).toBe("No change listed here needs action, but more may be open than fit here. What waits in Admin could not be loaded.");
   });
 });

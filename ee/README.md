@@ -206,14 +206,17 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   that needs something with what it asks, how many more do, and what Admin holds that does not
   settle by itself (a stuck review, or a record GitHub refused; what is only owed goes out by
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
-  own, and says that no change needs action only while the page is connected, and beside it when
-  what waits in Admin is not known (still loading, not loaded, or not signed in).
+  own, and says that no change needs action only while the page is connected, with beside it that
+  more works may be open than are listed, or that what waits in Admin is not known (still loading,
+  not loaded, or not signed in). Admin is read again every minute while the page is seen, and
+  when the person comes back to it.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
   closed works are left out. Newest
   activity first in each group (when the work last changed: `works.active`, set by every write
-  that bumps its `seq`), at most 200. A row shows its branch, its pull request's number and
+  that bumps its `seq`), at most 200, with closed works only listed where open ones leave room
+  (`cut` says that more may be open than that). A row shows its branch, its pull request's number and
   title when a run named one, where it stands, and what waits on it: pictures of its head
   without a verdict, open notes, and a weakening to accept. Where it stands is where the stored
   review of its head says (`Listed::worded`), the same review the work page shows, so the home

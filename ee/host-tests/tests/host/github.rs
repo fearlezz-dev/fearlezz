@@ -376,6 +376,8 @@ impl FakeGitHub {
                     ("owner/kept-releases".to_owned(), reviewed(false, 55)),
                     ("owner/only-drafts".to_owned(), reviewed(false, 56)),
                     ("owner/full-releases".to_owned(), reviewed(false, 57)),
+                    // With more works than its page lists, which no other test touches.
+                    ("owner/busy".to_owned(), reviewed(false, 58)),
                     ("owner/hidden".to_owned(), repo(true, None, &[])),
                     // The home page's GitHub calls: only `quick` reads it, and no other test
                     // touches it, so a test can count every call about it.

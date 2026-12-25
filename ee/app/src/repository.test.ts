@@ -90,7 +90,8 @@ describe("the repository page", () => {
   test("a work that changes before the listing arrives is kept until it comes", () => {
     const feed = new ListingFeed();
     expect(feed.take({ kind: "work", ...listed("a", 9, 50) })).toBeUndefined();
-    const works = feed.take({ kind: "snapshot", repository: "owner/repo", works: [listed("b", 2, 40), listed("a", 8, 30)] });
+    const works = feed.take({ kind: "snapshot", repository: "owner/repo", cut: true, works: [listed("b", 2, 40), listed("a", 8, 30)] });
+    expect(works?.cut).toBe(true);
     expect(works?.works.map((w) => [w.work.branch, w.seq])).toEqual([
       ["a", 9],
       ["b", 2],

@@ -761,6 +761,10 @@ fn main() {
             share::a_writer_makes_lists_and_revokes_share_links_and_a_reader_cannot,
         ),
         (
+            "an_open_work_is_listed_before_any_closed_one",
+            repository::an_open_work_is_listed_before_any_closed_one,
+        ),
+        (
             "the_repository_page_lists_its_works_with_what_waits",
             repository::the_repository_page_lists_its_works_with_what_waits,
         ),

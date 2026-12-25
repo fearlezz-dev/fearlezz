@@ -7,7 +7,7 @@
 import type { CheckHealth, LaneCheck, Lane, Listed, Listing } from "./proof";
 
 /** The works of a repository as its page shows them, with its default branch when known. */
-export type Works = { repository: string; main?: string | null | undefined; works: Listed[] };
+export type Works = { repository: string; main?: string | null | undefined; works: Listed[]; cut?: boolean };
 
 /** What a group of works asks of a person, in the order the page shows them. */
 export type GroupKind = "waits" | "failing" | "running" | "passed" | "closed";
@@ -80,7 +80,7 @@ export class ListingFeed {
 
   take(message: Listing): Works | undefined {
     if (message.kind === "snapshot") {
-      this.state = this.early.reduce(upsert, { repository: message.repository, main: message.main, works: message.works });
+      this.state = this.early.reduce(upsert, { repository: message.repository, main: message.main, works: message.works, ...(message.cut ? { cut: true } : {}) });
       this.early = [];
     } else {
       const { kind: _, ...listed } = message;

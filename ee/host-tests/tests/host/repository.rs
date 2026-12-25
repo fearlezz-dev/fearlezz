@@ -517,3 +517,37 @@ pub(crate) fn the_repository_page_draws_with_its_listing_inline() {
         "{page}"
     );
 }
+
+/// The page lists only so many works: closed ones never take the place of an open one, however
+/// quiet, and it is told when open ones alone fill the list, so it never says all is well then.
+pub(crate) fn an_open_work_is_listed_before_any_closed_one() {
+    let quiet = Job::push("owner/busy", "busy/quiet");
+    let run = quiet.open(&["tests"]);
+    let answer = quiet.done(&run.id, &[entry("tests", "failed")], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let worker = &world().worker;
+    // Closed since, each with newer activity.
+    worker.sql(
+        "INSERT INTO works (id, repo, repository, branch, active, gone) \
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) \
+         SELECT 'busy-' || i, 'owner/busy', 'owner/busy', 'busy/' || i, 4000000000 + i, 1 FROM n",
+    );
+    let path = "/owner/busy/work/busy/quiet";
+    let page = || live("/owner/busy", &[]).json();
+    let all = page();
+    assert_eq!(listed(&all, path)["standing"], "failed");
+    assert!(all.get("cut").is_none(), "every open one is listed");
+    let works = all["works"].as_array().unwrap();
+    assert_eq!(works.len(), 200, "closed ones fill what is left");
+    assert_eq!(
+        works[0]["work"]["branch"], "busy/200",
+        "newest activity first"
+    );
+    assert_eq!(works[199]["path"], path);
+    // All open: the oldest does not fit, and the page is told.
+    worker.sql("UPDATE works SET gone = NULL WHERE repo = 'owner/busy'");
+    let all = page();
+    assert_eq!(all["works"].as_array().unwrap().len(), 200);
+    assert_eq!(all["cut"], true);
+    worker.sql("DELETE FROM works WHERE id LIKE 'busy-%'");
+}

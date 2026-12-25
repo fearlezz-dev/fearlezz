@@ -7,6 +7,8 @@
 import {
   For,
   type JSX,
+  type Setter,
+  type Signal,
   Match,
   Show,
   Switch,
@@ -16,6 +18,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import { createStore, reconcile, unwrap } from "solid-js/store";
 import {
   type Admin,
   type AdminRead,
@@ -41,6 +44,7 @@ import { Card } from "./parts/Card";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
+import { whileSeen } from "./reading";
 import { accept } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -56,6 +60,21 @@ async function adminOf(repository: string): Promise<Read> {
   if (answer.status === 401) return { kind: "signed-out" };
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return { kind: "admin", admin: (await answer.json()) as Admin };
+}
+
+/** How long a shown page keeps what the host said of Admin, in milliseconds. */
+const EVERY = 60_000;
+
+/** Keeps what was read as one store, so that reading it again changes only what differs: a row
+ * stays, and so does the focus on it. */
+function kept<T>(first: T): Signal<T> {
+  const [store, setStore] = createStore<{ said: T }>({ said: first });
+  const set = (next: unknown) => {
+    const said = (typeof next === "function" ? next(unwrap(store.said)) : next) as T;
+    setStore("said", reconcile(said, { key: "path" }));
+    return store.said;
+  };
+  return [() => store.said, set as Setter<T>];
 }
 
 /** The roles GitHub gives and what each may do here. */
@@ -99,7 +118,17 @@ export function AdminSection(props: {
     body: JSX.Element,
   ) => JSX.Element;
 }) {
-  const [read, { refetch }] = createResource(() => props.repository, adminOf);
+  // Whether the last read, one nobody asked for, failed: what is shown is then from before.
+  const [old, setOld] = createSignal(false);
+  const [read, { refetch, mutate }] = createResource(
+    () => props.repository,
+    async (repository) => {
+      const said = await adminOf(repository);
+      setOld(false);
+      return said;
+    },
+    { storage: kept },
+  );
   const admin = () => {
     const r = read.error ? undefined : read();
     return r?.kind === "admin" ? r.admin : undefined;
@@ -110,16 +139,37 @@ export function AdminSection(props: {
   const known = (): AdminRead => {
     if (asking()) return { kind: "loading" };
     if (read.error) return { kind: "failed" };
-    return read() ?? { kind: "loading" };
+    const said = read() ?? { kind: "loading" };
+    return said.kind === "admin" && old() ? { ...said, old: true } : said;
   };
   createEffect(() => props.onRead?.(known()));
   // Asks the host again. That takes Try again away, whoever asked: the focus it had goes on to
   // its section.
+  let asked = 0;
   const reload = () => {
+    asked++;
     const section = document.getElementById("section-admin");
     if (document.activeElement?.matches("[data-retry]") && section?.contains(document.activeElement)) section.focus({ preventScroll: true });
     void refetch();
   };
+  // Read again by itself, so that the top of the page stays true. It changes what is shown only
+  // once it answers, and lets go of an answer that a read somebody asked for overtook. Failed or
+  // loading, the section has its own way on.
+  whileSeen(
+    () => {
+      if (read.loading || read.error) return;
+      const before = asked;
+      adminOf(props.repository).then(
+        (said) => {
+          if (asked !== before) return;
+          setOld(false);
+          mutate(said);
+        },
+        () => asked === before && setOld(true),
+      );
+    },
+    () => EVERY,
+  );
   // What Check again said last, by the work it checked, and what is being sent now.
   const [checked, setChecked] = createSignal<{
     path: string;

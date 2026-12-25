@@ -69,24 +69,25 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
     const pull = first.work.pull;
     steps.push({ kind: "change", name: pull?.title || first.work.branch, ...(pull ? { number: pull.number } : {}), ...ask(first), path: first.path });
   }
-  if (more.length > 0) steps.push({ kind: "more", name: more.length === 1 ? "1 more change needs action" : `${more.length} more changes need action`, act: "Show them", section: "work" });
+  if (more.length > 0) steps.push({ kind: "more", name: `${state.cut ? "At least " : ""}${more.length === 1 ? "1 more change needs action" : `${more.length} more changes need action`}`, act: "Show them", section: "work" });
   const waits = admin && held(admin);
   if (waits) steps.push({ kind: "admin", name: waits, act: "Go to Admin", section: "admin" });
   return steps;
 }
 
 /** What the page says when no step is left: all is well only as far as it knows now, from its
- * connection (`live`) and from what it read of Admin. */
-export function calmLine(live: boolean, admin: AdminRead): string {
-  if (!live) return "Not connected yet, so this may not be all.";
-  const calm = "No change needs action.";
+ * connection (`live`), from what it read of Admin, and from a listing that is not `cut`. */
+export function calmLine(live: boolean, admin: AdminRead, cut = false): string {
+  if (!live) return "Not connected now, so this may not be all.";
+  const calm = cut ? "No change listed here needs action, but more may be open than fit here." : "No change needs action.";
+  const lost = `${calm} What waits in Admin could not be loaded.`;
   switch (admin.kind) {
     case "admin":
-      return calm;
+      return admin.old ? lost : calm;
     case "loading":
       return `${calm} Admin is still loading.`;
     case "failed":
-      return `${calm} What waits in Admin could not be loaded.`;
+      return lost;
     case "signed-out":
       return `${calm} Sign in to see what waits in Admin.`;
   }

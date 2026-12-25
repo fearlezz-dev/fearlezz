@@ -91,8 +91,9 @@ export function RepositoryPage(props: { repository: string }) {
   // drawn until it came.
   const blank = () => !!list.state && openWork(list.state).length === 0;
   const deciding = () => blank() && health.loading;
-  // A repository nothing has proven yet: no open work, and no CI run ended with its proof.
-  const fresh = () => blank() && !health.loading && !health.error && health()?.runs === 0;
+  // A repository nothing has proven yet: no open work, no CI run ended with its proof, and
+  // nothing to do about its default branch.
+  const fresh = () => blank() && !health.loading && !health.error && health()?.runs === 0 && guidance(list.state!, undefined).length === 0;
   const sectioned = () => shown() && !deciding() && !fresh();
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
@@ -144,7 +145,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
-              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead())} />
+              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut)} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
