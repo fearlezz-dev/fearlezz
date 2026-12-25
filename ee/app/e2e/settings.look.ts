@@ -3,7 +3,7 @@
 // and which kinds of ask push, and how a push looks. Stills are `settings/<state>/<theme>`; the
 // project is the viewport.
 
-import { type Locator, type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, type Route, expect, test } from "@playwright/test";
 import { type World, browserId, pushIn, serve, settled, show } from "./host";
 import { HERE_ENDPOINT, REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
 
@@ -393,10 +393,102 @@ test("a tick the host refused goes back alone, and leaves the browsers as they a
   await kinds.locator("[data-kind='look'] label").click();
   await phone.getByRole("button", { name: "Turn off" }).click();
   await expect(phone).toHaveCount(0);
+  // The list read meanwhile knows nothing of the tick yet, which stands until its answer.
+  await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
   answer();
   await expect(kinds.getByRole("alert")).toHaveText("The proof host failed; try again.");
   await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
   await expect(phone).toHaveCount(0);
+});
+
+for (const [how, fail] of [
+  ["the host refused", (route: Route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } })],
+  ["never reached the host", (route: Route) => route.abort()],
+] as const) {
+  test(`a tick that ${how} leaves the one after it as the host keeps it`, async ({ page }) => {
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    let first = true;
+    await open(page, SETTINGS_STATES["push-on"]!, async () => {
+      await page.route((url) => url.pathname === "/api/v2/push/preferences", async (route) => {
+        if (!first) return route.fallback();
+        first = false;
+        await held;
+        return fail(route);
+      });
+    });
+    const kinds = page.locator("[data-what-pushes]");
+    await kinds.locator("[data-kind='look'] label").click();
+    await kinds.locator("[data-kind='merge'] label").click();
+    await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
+    const kept = page.waitForResponse((r) => r.url().endsWith("/api/v2/push/preferences") && r.ok());
+    answer();
+    expect((await kept).request().postDataJSON()).toEqual({ off: ["conflict", "merge"] });
+    await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
+    await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
+    // The one that was not kept still says so after the other was.
+    await expect(kinds.getByRole("alert")).toBeVisible();
+  });
+}
+
+test("a tick that got lost says so, also when a newer read of the browsers overtakes its own", async ({ page }) => {
+  const reads: (() => void)[] = [];
+  let hold = false;
+  await open(page, SETTINGS_STATES["push-on"]!, async () => {
+    await page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => route.abort());
+    await page.route((url) => url.pathname === "/api/v2/push", async (route) => {
+      if (hold) await new Promise<void>((done) => void reads.push(done));
+      return route.fallback();
+    });
+  });
+  hold = true;
+  const kinds = page.locator("[data-what-pushes]");
+  await kinds.locator("[data-kind='look'] label").click();
+  await expect.poll(() => reads.length).toBe(1);
+  await page.locator("[data-browser]").nth(1).getByRole("button", { name: "Turn off" }).click();
+  await expect.poll(() => reads.length).toBe(2);
+  reads[0]!();
+  await expect(kinds.getByRole("alert")).toBeVisible();
+  reads[1]!();
+  await expect(page.locator("[data-browser]")).toHaveCount(1);
+  await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
+  await expect(kinds.getByRole("alert")).toBeVisible();
+});
+
+test("a tick from the keyboard while the host cannot be reached keeps the focus on its card", async ({ page }) => {
+  let down = false;
+  await open(page, SETTINGS_STATES["push-on"]!, async () => {
+    await page.route((url) => /^\/api\/v2\/push(\/preferences)?$/.test(url.pathname), (route) => (down ? route.abort() : route.fallback()));
+  });
+  down = true;
+  const kinds = page.locator("[data-what-pushes]");
+  await kinds.locator("[data-kind='look'] input").focus();
+  await page.keyboard.press("Space");
+  await expect(kinds).toContainText("What pushes could not be loaded.");
+  await expect(kinds.getByRole("alert")).toHaveText("The host could not be reached; try again.");
+  await expect(kinds).toBeFocused();
+  await expect(kinds).toHaveAccessibleName("What pushes");
+});
+
+test("a browser can be turned off while this one still asks to show notifications", async ({ page }) => {
+  await open(page, SETTINGS_STATES["push-stale"]!, () =>
+    page.addInitScript(() => {
+      Notification.requestPermission = () => new Promise((done) => ((window as unknown as { allow: () => void }).allow = () => done("granted")));
+    }).then(() => {}),
+  );
+  const push = page.locator("[data-push]");
+  await push.locator("[data-turn-on]").click();
+  await expect(push.locator("[data-turn-on]")).toBeDisabled();
+  const phone = push.locator("[data-browser]", { hasText: "Home screen app" });
+  await phone.getByRole("button", { name: "Turn off" }).click();
+  await expect(phone).toHaveCount(0);
+  // Also the row of the browser this one was, after which it is turned on as if for the first time.
+  await push.getByRole("button", { name: "Turn off" }).click();
+  await expect(push.locator("[data-browser]")).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { allow: () => void }).allow());
+  await expect(push.locator("[data-browser]")).toContainText("this one");
+  await expect(push.locator("[data-turn-on]")).toHaveCount(0);
+  await expect(push.getByRole("alert")).toHaveCount(0);
 });
 
 test("a share or a CLI that is gone already leaves the page, with nothing to say", async ({ page }) => {
@@ -609,6 +701,7 @@ test("Turn off that the host refused leaves push on here, so nothing is left beh
   await mine.getByRole("button", { name: "Turn off" }).click();
   await expect(push.getByRole("alert")).toHaveText("The proof host failed; try again.");
   await expect(mine).toContainText("this one");
+  await expect(mine.getByRole("button", { name: "Turn off" })).toBeFocused();
   await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
   // The browser itself still takes pushes, as the row says, and Turn off can be pressed again.
   expect(await page.evaluate(async () => (await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription()) != null)).toBe(true);

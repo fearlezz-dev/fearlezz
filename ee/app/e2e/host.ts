@@ -180,7 +180,11 @@ function answerPush(route: Route, world: World): Promise<void> {
     if (world.push) world.push.browsers = world.push.browsers.filter((b) => b.id !== path[1]);
     return route.fulfill({ json: { off: path[1] } });
   }
-  if (path[0] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
+  if (path[0] === "preferences") {
+    const { off } = route.request().postDataJSON() as Pick<Push, "off">;
+    if (world.push) world.push.off = off;
+    return route.fulfill({ json: { off } });
+  }
   if (path[0] === "test") return route.fulfill({ json: { sent: world.push?.browsers.length ?? 0, gone: 0, failed: 0 } });
   return route.fulfill({ status: 404, json: { error: "not in this world" } });
 }
