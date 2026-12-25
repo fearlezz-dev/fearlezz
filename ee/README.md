@@ -187,9 +187,10 @@ edit moves it with no CI run. It is kept by pull request (`pulls.asked`), as `As
 it: anyone who may edit the description writes it, so it is short plain lines that never count as
 proof. Where each part stands is derived with the review and sent with it (`review.rs`), from the
 checks of CI that count for the newest head (`review::evidence`) and the verdicts on its pictures,
-never from an earlier commit, a local run or the words themselves. A check that still runs on some
-platform shows nothing yet, whatever it showed on another. Whoever sees the work sees
-it, through a share link too, and it holds nothing.
+never from an earlier commit, a local run or the words themselves. Until a check's runs ended on
+every platform, and every leg of the plan opened its run, it shows no part yet; a failure and a
+picture that waits for a look are said at once. Whoever sees the work sees it, through a share
+link too, and it holds nothing.
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the

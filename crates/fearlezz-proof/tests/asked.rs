@@ -448,6 +448,21 @@ fn a_check_still_running_on_another_platform_shows_nothing_yet() {
     );
     let waits = stands(&[&look_check], &[], &["look"], "look: home").0;
     assert_eq!(waits, Standing::Waits);
+    // A test only the other platform has is not called missing.
+    assert_eq!(stands(&[&tests], &[], &["page"], "page: other"), yet);
+    // What one link shows is not said while another's check may still speak against it.
+    let of = |pending: &[&str]| {
+        let seen = Seen {
+            checks: &[&tests, &look_check],
+            looks: &[],
+            pictures: &[],
+            pending,
+            going: true,
+        };
+        seen.part(&part(&["page: a", "look"])).unwrap().standing
+    };
+    assert_eq!(of(&["look"]), Standing::Nothing);
+    assert_eq!(of(&[]), Standing::Shown);
 }
 
 #[test]

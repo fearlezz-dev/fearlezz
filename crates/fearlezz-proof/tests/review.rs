@@ -2105,6 +2105,10 @@ fn a_gate_speaks_for_a_platform_whose_leg_did_not_take_the_check_up_again() {
         pending.into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
     assert_eq!(pending(vec![unit(going)]), ["unit"], "macOS is not done");
+    // A check's entry comes before red before green judged it, which only the run's end says.
+    let mut judging = unit(done);
+    judging.0.state = going;
+    assert_eq!(pending(vec![judging]), ["unit"], "its run still judges it");
     for state in [done, RunState::Cancelled] {
         assert_eq!(
             pending(vec![unit(state)]),
@@ -2112,6 +2116,16 @@ fn a_gate_speaks_for_a_platform_whose_leg_did_not_take_the_check_up_again() {
             "{state:?}"
         );
     }
+    // A leg of the plan that waits for a machine may take any check, until its job ended.
+    let mut waiting = unit(done);
+    if let Source::Ci { planned, .. } = &mut waiting.0.source {
+        *planned = vec!["linux".into(), "macos".into(), "windows".into()];
+    }
+    assert_eq!(
+        pending(vec![waiting]),
+        ["fmt", "unit"],
+        "windows is to come"
+    );
     // A leg never seen before may be any platform, so the gate's word for its check goes.
     let new = split("new", Some("arm"), 2, going, &["unit"]);
     let left = evidence(&with(vec![new]));

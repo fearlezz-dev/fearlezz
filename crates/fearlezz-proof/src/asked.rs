@@ -147,7 +147,8 @@ pub struct Seen<'a> {
     pub looks: &'a [&'a Look],
     /// Where review of the head's pictures stands; one it does not hold has no verdict yet.
     pub pictures: &'a [Picture],
-    /// The checks a run has yet to end, also those another platform already has an entry of.
+    /// The checks that may still come out otherwise, also those another platform already has an
+    /// entry of ([`crate::review::Evidence::pending`]).
     pub pending: &'a [&'a str],
     /// Whether more of the head's proof is still to come, so a check without an entry may only
     /// not have ended yet.
@@ -210,7 +211,8 @@ impl Shown {
 impl Seen<'_> {
     /// Where `part` stands. A picture that waits outweighs a test that shows the part, since
     /// the agent said the picture shows it too; a linked check that failed, and a picture a
-    /// person wants changed, outweigh both. None for a dropped part, which asks for nothing.
+    /// person wants changed, outweigh both. While a linked check has not ended, which may still
+    /// fail, no other shows the part. None for a dropped part, which asks for nothing.
     #[must_use]
     pub fn part(&self, part: &Part) -> Option<Stands> {
         if part.dropped.is_some() {
@@ -230,7 +232,9 @@ impl Seen<'_> {
             })
             .collect();
         let any = |wanted: Standing| found.iter().any(|(l, _)| l.standing == wanted);
-        let standing = if found.iter().any(|(_, against)| *against) {
+        let yet = part.links.iter().any(|link| self.yet(link));
+        let against = found.iter().any(|(_, against)| *against);
+        let standing = if against || (yet && !any(Standing::Waits)) {
             Standing::Nothing
         } else {
             [Standing::Waits, Standing::Shown, Standing::Weak]
@@ -269,16 +273,19 @@ impl Seen<'_> {
     }
 
     /// Where `link` stands, why, and whether it speaks against its part: its check failed, or
-    /// a person wants its picture changed. A check still running somewhere may yet fail there,
-    /// so until then it shows nothing.
+    /// a person wants its picture changed. Until its check ended everywhere it says only that,
+    /// or that a picture waits already.
     fn link(&self, link: &Link) -> (Standing, String, bool) {
         let found = self.ended(link);
-        let yet = matches!(found.0, Standing::Shown | Standing::Weak)
-            && self.pending.contains(&link.check.as_str());
-        if yet {
+        if self.yet(link) && !found.2 && found.0 != Standing::Waits {
             return (Standing::Nothing, NOT_ENDED.into(), false);
         }
         found
+    }
+
+    /// Whether the check of `link` may still come out otherwise.
+    fn yet(&self, link: &Link) -> bool {
+        self.pending.contains(&link.check.as_str())
     }
 
     /// Where `link` stands by what ended, as [`Seen::link`] says it.

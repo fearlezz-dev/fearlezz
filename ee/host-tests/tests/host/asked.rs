@@ -147,13 +147,18 @@ pub(crate) fn a_leg_that_runs_again_keeps_what_the_gate_showed_of_its_other_chec
     let run = linux.open(&["tests", "fmt"]);
     let answer = linux.close_with(&run.id, &checks, &[], &[], &json!({"leg": "linux"}));
     assert_eq!(answer.status, 200, "{}", answer.text());
-    // The same check still runs on another platform, where it may fail.
+    let yet = |when: &str| {
+        let asked = asked_of(page);
+        assert_eq!(stands(&asked), ["nothing"; 2], "{when}: {asked:#}");
+        let why = &asked["parts"][0]["stands"]["links"][0]["why"];
+        assert_eq!(why, "its check has not ended yet", "{when}: {asked:#}");
+    };
+    yet("the other platform waits for a machine");
+    // The same check then runs there, where it may fail.
     let macos = linux.on("runner-macos").leg("macos", &["linux", "macos"]);
     let run = macos.open(&["tests"]);
     let asked = asked_of(page);
     assert_eq!(stands(&asked), ["nothing", "weak"], "{asked:#}");
-    let why = &asked["parts"][0]["stands"]["links"][0]["why"];
-    assert_eq!(why, "its check has not ended yet", "{asked:#}");
     let answer = macos.close_with(&run.id, &checks[..1], &[], &[], &json!({"leg": "macos"}));
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(stands(&asked_of(page)), ["shown", "weak"], "both ended");

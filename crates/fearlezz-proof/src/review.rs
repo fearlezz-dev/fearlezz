@@ -6,7 +6,7 @@
 //! A verdict follows the picture, not the run: it is kept by check, picture name and content, so
 //! a picture that did not change keeps its verdict across pushes and runs of the same work.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -896,6 +896,56 @@ fn legs<'a>(
     seen
 }
 
+/// Each leg a plan of `head` made that is not among `seen`, its [`legs`], since it has not opened
+/// a run, with the newest attempt that planned it and whether every attempt that did ended.
+fn unopened<'a>(
+    head: &str,
+    runs: &'a [ProvenRun],
+    actions: &Actions,
+    seen: &[(Leg<'_>, &Run, Option<&ProvenRun>)],
+) -> Vec<(&'a str, (u64, u32), bool)> {
+    // The plans that count: the newest attempt of each workflow run of the head, since running
+    // it again plans anew and may leave out a leg whose pass it reuses. A leg's run and the
+    // gate's name the plan, the gate's also when it is empty.
+    let mut plans: Vec<((u64, u32), &[String])> = Vec::new();
+    for (run, _) in runs.iter().filter(|(run, _)| run.head == head) {
+        let (
+            Some(attempt),
+            Source::Ci {
+                planned, leg, gate, ..
+            },
+        ) = (attempt_of(run), &run.source)
+        else {
+            continue;
+        };
+        if leg.is_none() && !gate {
+            continue;
+        }
+        match plans.iter_mut().find(|((id, _), _)| *id == attempt.0) {
+            Some(plan) if plan.0.1 < attempt.1 => *plan = (attempt, planned),
+            Some(_) => {}
+            None => plans.push((attempt, planned)),
+        }
+    }
+    let mut unopened: Vec<(&str, (u64, u32), bool)> = Vec::new();
+    for (attempt, planned) in plans {
+        let ended = actions.ended(attempt);
+        for leg in planned {
+            if seen.iter().any(|(l, ..)| *l == Leg::Planned(leg)) {
+                continue;
+            }
+            match unopened.iter_mut().find(|(l, ..)| l == leg) {
+                Some((_, newest, all_ended)) => {
+                    *all_ended &= ended;
+                    *newest = (*newest).max(attempt);
+                }
+                None => unopened.push((leg, attempt, ended)),
+            }
+        }
+    }
+    unopened
+}
+
 /// What CI showed of a head: what a part of what was asked is looked up in.
 #[derive(Clone, Debug, Default)]
 pub struct Evidence<'a> {
@@ -903,7 +953,9 @@ pub struct Evidence<'a> {
     pub checks: Vec<&'a Check>,
     /// Its pictures compared with the base commit.
     pub looks: Vec<&'a Look>,
-    /// The checks one of its runs has yet to end.
+    /// The checks that may still come out otherwise: those of a run still going, since a check's
+    /// entry comes before red before green judged it, and every one while a leg of the plan has
+    /// not opened its run, since nothing says which it takes.
     pub pending: Vec<&'a str>,
 }
 
@@ -915,7 +967,11 @@ pub struct Evidence<'a> {
 #[must_use]
 pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Evidence<'a> {
     let at = |run: &Run| runs.iter().position(|(r, _)| r.id == run.id);
-    let proving: Vec<(Leg<'_>, &Run)> = legs(head, runs, actions)
+    let seen = legs(head, runs, actions);
+    let waiting = unopened(head, runs, actions, &seen)
+        .iter()
+        .any(|(.., ended)| !ended);
+    let proving: Vec<(Leg<'_>, &Run)> = seen
         .into_iter()
         .filter_map(|(leg, _, chosen)| Some((leg, &chosen?.0)))
         .filter(|(_, run)| !is_gate(run))
@@ -951,19 +1007,21 @@ pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> 
             })
         });
     let own = || proving.iter().flat_map(|(_, run)| &run.checks);
+    let checks: Vec<&Check> = own()
+        .filter_map(|c| c.entry.as_ref())
+        .chain(added)
+        .collect();
+    let going = proving
+        .iter()
+        .filter(|(_, run)| run.state == RunState::Running)
+        .flat_map(|(_, run)| &run.checks)
+        .map(|c| c.id.as_str());
+    let any = checks.iter().filter(|_| waiting).map(|c| c.id.as_str());
+    let pending: BTreeSet<&str> = going.chain(any).collect();
     Evidence {
-        checks: own()
-            .filter_map(|c| c.entry.as_ref())
-            .chain(added)
-            .collect(),
         looks: own().filter_map(|c| c.look.as_ref()).collect(),
-        pending: proving
-            .iter()
-            .filter(|(_, run)| run.state == RunState::Running)
-            .flat_map(|(_, run)| &run.checks)
-            .filter(|c| c.entry.is_none())
-            .map(|c| c.id.as_str())
-            .collect(),
+        pending: pending.into_iter().collect(),
+        checks,
     }
 }
 
@@ -988,47 +1046,7 @@ pub fn review(
     accept: Option<&Accept>,
 ) -> Review {
     let seen = legs(head, runs, actions);
-    // The plans that count: the newest attempt of each workflow run of the head, since running
-    // it again plans anew and may leave out a leg whose pass it reuses. A leg's run and the
-    // gate's name the plan, the gate's also when it is empty.
-    let mut plans: Vec<((u64, u32), &[String])> = Vec::new();
-    for (run, _) in runs.iter().filter(|(run, _)| run.head == head) {
-        let (
-            Some(attempt),
-            Source::Ci {
-                planned, leg, gate, ..
-            },
-        ) = (attempt_of(run), &run.source)
-        else {
-            continue;
-        };
-        if leg.is_none() && !gate {
-            continue;
-        }
-        match plans.iter_mut().find(|((id, _), _)| *id == attempt.0) {
-            Some(plan) if plan.0.1 < attempt.1 => *plan = (attempt, planned),
-            Some(_) => {}
-            None => plans.push((attempt, planned)),
-        }
-    }
-    // A leg a plan made that has not opened a run, with the newest attempt that planned it and
-    // whether every attempt that did ended.
-    let mut unopened: Vec<(&str, (u64, u32), bool)> = Vec::new();
-    for (attempt, planned) in plans {
-        let ended = actions.ended(attempt);
-        for leg in planned {
-            if seen.iter().any(|(l, ..)| *l == Leg::Planned(leg)) {
-                continue;
-            }
-            match unopened.iter_mut().find(|(l, ..)| l == leg) {
-                Some((_, newest, all_ended)) => {
-                    *all_ended &= ended;
-                    *newest = (*newest).max(attempt);
-                }
-                None => unopened.push((leg, attempt, ended)),
-            }
-        }
-    }
+    let unopened = unopened(head, runs, actions, &seen);
     let live: Vec<&ProvenRun> = seen.iter().filter_map(|(.., chosen)| *chosen).collect();
     let unopened_going = unopened.iter().any(|(.., ended)| !ended);
     let running = live.iter().any(|(run, _)| run.state == RunState::Running);
