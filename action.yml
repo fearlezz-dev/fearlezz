@@ -79,10 +79,15 @@ runs:
         if ! package=$(LOCK=$lock nix --extra-experimental-features nix-command eval --impure --raw --expr '
           let
             lock = builtins.fromJSON (builtins.readFile (builtins.getEnv "LOCK"));
-            source = lock.nodes.${lock.nodes.${lock.root}.inputs.nixpkgs}.locked;
+            # An input is the name of its node, or the path from the project to the one it follows.
+            node = input:
+              if builtins.isList input
+              then builtins.foldl'\'' (from: name: node lock.nodes.${from}.inputs.${name}) lock.root input
+              else input;
+            source = lock.nodes.${node lock.nodes.${lock.root}.inputs.nixpkgs}.locked;
             matches = pattern: value: builtins.match pattern value != null;
           in
-          assert source.type == "github";
+          assert source.type == "github" && source.host or "github.com" == "github.com";
           assert matches "[A-Za-z0-9._-]+" source.owner;
           assert matches "[A-Za-z0-9._-]+" source.repo;
           assert matches "[0-9a-f]{40}" source.rev;

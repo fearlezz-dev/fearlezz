@@ -59,7 +59,7 @@ fn installs(lock: Option<&str>) -> Installed {
     assert_ne!(nix, "", "these tests need nix");
     executable(
         &bin.join("nix"),
-        &format!(
+        format!(
             "#!/usr/bin/env bash\nif [ \"$1\" = profile ]; then echo \"nix $*\" >> \"$CALLS\"; else exec {} \"$@\"; fi\n",
             nix.trim()
         ),
@@ -95,7 +95,7 @@ fn installs(lock: Option<&str>) -> Installed {
 /// A lock whose project is the node `project` and takes nixpkgs from the node `nixpkgs_2`, beside
 /// the `nixpkgs` of another input and a node called `root`.
 fn lock() -> Value {
-    let nixpkgs = |owner: &str, rev: &str| json!({"locked": {"type": "github", "owner": owner, "repo": "devenv-nixpkgs", "rev": rev}});
+    let nixpkgs = |owner: &str, rev: &str| json!({"locked": {"type": "github", "host": "github.com", "owner": owner, "repo": "devenv-nixpkgs", "rev": rev}});
     json!({"root": "project", "version": 7, "nodes": {
         "nixpkgs": nixpkgs("other", &"a".repeat(40)),
         "nixpkgs_2": nixpkgs("cachix", REV),
@@ -109,6 +109,23 @@ fn lock() -> Value {
 #[test]
 fn a_project_gets_the_devenv_of_the_nixpkgs_its_lock_pins() {
     let installed = installs(Some(&lock().to_string()));
+    assert!(installed.ok, "{}", installed.said);
+    assert_eq!(
+        installed.calls,
+        format!("nix profile install github:cachix/devenv-nixpkgs/{REV}#devenv\n")
+    );
+}
+
+/// An input that follows another is a path from the project through the inputs of each, and one
+/// on that path may follow another again.
+#[test]
+fn a_nixpkgs_that_follows_another_input_is_found() {
+    let mut lock = lock();
+    lock["nodes"]["project"]["inputs"] =
+        json!({"nixpkgs": ["shared", "nixpkgs"], "shared": "shared_2", "base": "base"});
+    lock["nodes"]["shared_2"] = json!({"inputs": {"nixpkgs": ["base", "nixpkgs"]}});
+    lock["nodes"]["base"] = json!({"inputs": {"nixpkgs": "nixpkgs_2"}});
+    let installed = installs(Some(&lock.to_string()));
     assert!(installed.ok, "{}", installed.said);
     assert_eq!(
         installed.calls,
@@ -140,16 +157,20 @@ fn a_lock_that_pins_no_commit_installs_nothing() {
     ];
     for (at, value) in [
         ("/nodes/nixpkgs_2/locked/rev", json!("rolling")),
-        ("/nodes/nixpkgs_2/locked/rev", json!(REV[..12])),
+        ("/nodes/nixpkgs_2/locked/rev", json!("0123456789ab")),
         ("/nodes/nixpkgs_2/locked/rev", json!(format!("{REV}0"))),
         ("/nodes/nixpkgs_2/locked/rev", json!(format!("{REV}\n"))),
         ("/nodes/nixpkgs_2/locked/rev", Value::Null),
         ("/nodes/nixpkgs_2/locked/type", json!("git")),
+        ("/nodes/nixpkgs_2/locked/host", json!("github.acme.test")),
         ("/nodes/nixpkgs_2/locked/owner", Value::Null),
         ("/nodes/nixpkgs_2/locked/owner", json!("")),
         ("/nodes/nixpkgs_2/locked/repo", json!("a/b")),
         ("/nodes/project/inputs", json!({})),
         ("/nodes/project/inputs/nixpkgs", json!("gone")),
+        ("/nodes/project/inputs/nixpkgs", json!([])),
+        ("/nodes/project/inputs/nixpkgs", json!(["gone", "nixpkgs"])),
+        ("/nodes/project/inputs/nixpkgs", json!(["nixpkgs"])),
         ("/root", Value::Null),
     ] {
         let mut lock = lock();
