@@ -5,6 +5,7 @@ import { Overview } from "./Overview";
 import { placeOf } from "./place";
 import { RepositoryPage } from "./RepositoryPage";
 import { SettingsPage } from "./SettingsPage";
+import { SignInPage } from "./SignInPage";
 import { Commands } from "./shell/Palette";
 import "./page.css";
 
@@ -15,6 +16,7 @@ if (root) {
     if (place.kind === "home") return <Overview />;
     if (place.kind === "repositories") return <HomePage />;
     if (place.kind === "settings") return <SettingsPage />;
+    if (place.kind === "sign-in") return <SignInPage />;
     if (place.kind === "repository") return <RepositoryPage repository={place.repository} />;
     return <App shared={place.kind === "share" ? place.token : undefined} />;
   };

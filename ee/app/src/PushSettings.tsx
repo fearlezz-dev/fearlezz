@@ -3,14 +3,18 @@
 // this browser can do is read from its own service worker and permission; the rest from the host
 // (`GET /api/v2/push`).
 
-import { For, Match, Show, Switch, createResource, createSignal, onCleanup, onMount } from "solid-js";
-import { post } from "./api";
+import { For, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { type Said, isGone, post, signedOut } from "./api";
+import { keepFocus } from "./keepFocus";
 import { Button } from "./parts/Button";
 import { Card, Inner } from "./parts/Card";
 import { CheckBox } from "./parts/CheckBox";
 import { Mark } from "./parts/Mark";
-import { type Browser, type Here, KINDS, type Push, browserWords, idOf, keyBytes, toggled, whyNot } from "./push";
+import { type Browser, type Here, KINDS, type Push, type Tested, browserWords, idOf, keyBytes, testWords, toggled, whyNot } from "./push";
+import { retrying } from "./retrying";
+import { sentence } from "./sentence";
 import { paletteOpen, typing } from "./shell/Palette";
+import { until } from "./until";
 import type { AskKind } from "./proof";
 
 /** The host's public key, or null when it does not push. */
@@ -21,16 +25,23 @@ async function keyOf(): Promise<string | null> {
   return ((await answer.json()) as { key: string }).key;
 }
 
+/** The host says nobody is signed in on this page any more. */
+class SignInEnded extends Error {}
+
 async function pushOf(): Promise<Push> {
   const answer = await fetch("/api/v2/push", { credentials: "same-origin" });
+  if (answer.status === 401) throw new SignInEnded("the sign in ended");
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return (await answer.json()) as Push;
 }
 
 const apple = () => /iPhone|iPad/.test(navigator.userAgent);
 
-/** What this browser can do about push, given the browsers the host pushes to. */
-async function hereOf(push: Push, key: string | null): Promise<Here> {
+/** What this browser can do about push, given the `browsers` the host pushes to. A browser that
+ * will not even say, as some do in a private window, cannot. */
+const hereOf = (browsers: Browser[], key: string | null): Promise<Here> => askHere(browsers, key).catch(() => ({ kind: "unsupported" }));
+
+async function askHere(browsers: Browser[], key: string | null): Promise<Here> {
   if (key == null) return { kind: "host-off" };
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return apple() ? { kind: "home-screen" } : { kind: "unsupported" };
@@ -40,26 +51,36 @@ async function hereOf(push: Push, key: string | null): Promise<Here> {
   const subscription = await registration?.pushManager.getSubscription();
   if (subscription) {
     const id = await idOf(subscription.endpoint);
-    if (push.browsers.some((b) => b.id === id)) return { kind: "on", id };
+    if (browsers.some((b) => b.id === id)) return { kind: madeWithAnother(subscription, key) ? "stale" : "on", id };
   }
   return { kind: "off" };
 }
 
-/** Whether `subscription` was made with the host's key `key`: one made with a key the host no
- * longer has takes no push. */
-function madeWith(subscription: PushSubscription, key: string): boolean {
+/** Whether `subscription` was made with the host's key `key`, or nothing when its browser does
+ * not say: one made with a key the host no longer has takes no push. */
+function madeWith(subscription: PushSubscription, key: string): boolean | undefined {
   const had = subscription.options.applicationServerKey;
-  if (!had) return false;
+  if (!had) return undefined;
   const mine = keyBytes(key);
   const theirs = new Uint8Array(had);
   return theirs.length === mine.length && theirs.every((b, i) => b === mine[i]);
 }
 
-/** Turns push on in this browser: asks to show notifications, subscribes with the host's key
- * (anew when the one it has was made with another) and hands the host the subscription. */
-async function turnOn(key: string): Promise<string | undefined> {
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") return "Notifications were not allowed, so this browser cannot show a push.";
+/** Whether `subscription` is known to be made with another key than the host's. */
+const madeWithAnother = (subscription: PushSubscription, key: string) => madeWith(subscription, key) === false;
+
+/** Asks the person whether this browser may show notifications. */
+const mayShow = async () => Notification.requestPermission();
+
+/** Turns push on in this browser, which may show notifications: subscribes with the host's key
+ * (anew when the one it has was made with another) and hands the host the subscription. Subscribed
+ * anew a browser has another id, so the host first forgets the one it had (`old`), which never
+ * takes a push again. What the host said. */
+async function turnOn(key: string, old: string | undefined): Promise<Said<Browser>> {
+  if (old) {
+    const forgot = await post(`/api/v2/push/browsers/${old}/off`, {});
+    if (!forgot.ok && !isGone(forgot)) return forgot;
+  }
   const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   await navigator.serviceWorker.ready;
   let subscription = await registration.pushManager.getSubscription();
@@ -68,9 +89,11 @@ async function turnOn(key: string): Promise<string | undefined> {
     subscription = null;
   }
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
-  const said = await post("/api/v2/push/browsers", subscription.toJSON());
-  return said.ok ? undefined : said.error;
+  return post<Browser>("/api/v2/push/browsers", subscription.toJSON());
 }
+
+const NOT_ON: Said<never> = { ok: false, error: "this browser could not turn push on; try again" };
+const NOT_ALLOWED: Said<never> = { ok: false, error: "this browser was not allowed to show notifications; turn push on again and choose Allow" };
 
 /** Turns push off in this browser itself too, so it stops taking pushes at all. */
 async function forgetHere(): Promise<void> {
@@ -78,102 +101,249 @@ async function forgetHere(): Promise<void> {
   await (await registration?.pushManager.getSubscription())?.unsubscribe();
 }
 
+/** A kind of ask the person ticked, or unticked, to push. */
+type Tick = { kind: AskKind; value: boolean };
+
 /** The push state the settings page's push cards share, with what each can do; P and T are
- * bound once, for the page. */
-export function pushState(onError: (error: string) => void) {
-  const props = { onError };
-  const [key] = createResource(keyOf);
-  const [push, { refetch, mutate }] = createResource(pushOf);
+ * bound once, for the page. `onSignedOut` hears that the sign in ended, from a write or from
+ * Try again. */
+export function pushState(onSignedOut: () => void) {
+  const [key, { refetch: rekey }] = createResource(keyOf);
+  // The kinds that do not push, as the host last said, and the person's ticks it has not answered
+  // yet, oldest first. One request is with the host at a time, with every tick that waits by then on
+  // top of what it kept, so one it did not keep changes nothing of the next.
+  const [kept, setKept] = createSignal<AskKind[]>([]);
+  const [ticks, setTicks] = createSignal<Tick[]>([]);
+  // How many requests carried ticks, and whether one is with the host now: a list read meanwhile
+  // may be from before it.
+  let sent = 0;
+  let sending = false;
+  const [asked, { refetch }] = createResource(async (_: true, { value }: { value: Browser[] | undefined }) => {
+    const before = sent;
+    const during = sending;
+    const said = await pushOf();
+    if (!during && sent === before) setKept(said.off);
+    // A browser that did not change keeps its row, and so the focus on its button.
+    return said.browsers.map((b) => value?.find((had) => had.id === b.id && had.name === b.name && had.platform === b.platform && had.added === b.added) ?? b);
+  });
+  // A resource that failed throws when it is read, so its cards ask here.
+  const browsers = () => (asked.error ? undefined : asked());
+  const failed = () => !!(asked.error || key.error);
+  /** Whether `kind` pushes, as the person last ticked it. */
+  const pushes = (kind: AskKind) => ticks().filter((t) => t.kind === kind).at(-1)?.value ?? !kept().includes(kind);
+  /** Reads the browsers again: what this read found, or nothing when it failed. One that finds the
+   * sign in ended says so. */
+  const reread = async (): Promise<Browser[] | undefined> => {
+    const found = (await refetch()) ?? undefined;
+    if (asked.error instanceof SignInEnded) onSignedOut();
+    return found;
+  };
   const [here, { refetch: recheck }] = createResource(
-    () => (push() && key.state === "ready" ? { push: push()!, key: key() ?? null } : undefined),
-    ({ push, key }) => hereOf(push, key),
+    () => {
+      const known = browsers();
+      return known && key.state === "ready" ? { browsers: known, key: key() ?? null } : undefined;
+    },
+    ({ browsers, key }) => hereOf(browsers, key),
   );
   const [busy, setBusy] = createSignal("");
+  // While the person is asked whether this browser may show notifications, which some browsers
+  // leave open for as long as nobody answers, so nothing else waits for it.
+  const [asking, setAsking] = createSignal(false);
   const [said, setSaid] = createSignal("");
+  // Why the last write made on each card failed, and whether it `worked` all the same by what the
+  // host shows now: one whose answer got lost may have, also once a later read says so.
+  type Failed = { why: string; worked: () => boolean };
+  const [errors, setErrors] = createSignal<{ browsers?: Failed; kinds?: Failed }>({});
+  const errorOn = (card: "browsers" | "kinds") => errors()[card]?.why;
+  // One that worked is over for good, whatever a later read says or cannot say.
+  createEffect(() => {
+    for (const card of ["browsers", "kinds"] as const) {
+      if (errors()[card]?.worked()) setErrors((had) => ({ ...had, [card]: undefined }));
+    }
+  });
   const nowMs = () => Date.now();
+  /** Keeps why a write made on `card` failed, for as long as it has not `worked`, or that the host
+   * took it. One that worked already leaves what the card says of an earlier one. */
+  const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined, worked = () => false) => {
+    if (answer && signedOut(answer)) onSignedOut();
+    if (answer && !answer.ok && worked()) return;
+    setErrors((had) => ({ ...had, [card]: !answer || answer.ok ? undefined : { why: sentence(answer.error), worked } }));
+  };
+  const retry = retrying(() => Promise.all([asked.error ? reread() : undefined, key.error ? rekey() : undefined]), failed);
+  /** Asks again for what could not be loaded. What is loaded then shows where a write refused
+   * before stands. */
+  const again = () => {
+    setErrors({});
+    return retry.again();
+  };
+  /** What could not be loaded, or how trying again went. */
+  const failedWords = () => retry.went() ?? (browsers() ? "This browser's notifications could not be loaded." : "Your browsers could not be loaded.");
+  /** Whether push can be turned on here: for the first time, or again. Not while the browsers are
+   * not known, when what this one can do is from before. */
+  const canTurnOn = () => !!browsers() && (here()?.kind === "off" || here()?.kind === "stale");
 
   const on = async () => {
-    const k = key();
-    if (busy() || here()?.kind !== "off" || !k) return;
+    if (busy() || asking() || !canTurnOn()) return;
+    setAsking(true);
+    setSaid("");
+    settle("browsers", undefined);
+    const permission = await mayShow().catch(() => undefined);
+    // Another press may be at work since, or have changed what this browser can do.
+    await until(() => busy() === "");
     setBusy("on");
-    const error = await turnOn(k).catch((e: unknown) => `Push could not be turned on: ${e instanceof Error ? e.message : String(e)}`);
+    setAsking(false);
+    const k = key();
+    const before = browsers() ?? (await reread());
+    const was = k && before ? await hereOf(before, k) : undefined;
+    let answer: Said<Browser> | undefined;
+    if (!was) answer = NOT_ON;
+    else if (k && permission === "granted" && (was.kind === "off" || was.kind === "stale")) {
+      answer = await turnOn(k, was.kind === "stale" ? was.id : undefined).catch(() => NOT_ON);
+    } else if (permission === undefined) answer = NOT_ON;
+    else if (permission === "default") answer = NOT_ALLOWED;
+    const known = await reread();
+    // An answer that got lost may have turned it on all the same: then the host lists this browser.
+    // Asked anew, since `here` may be asking again just now, as it does when the page is back in
+    // front.
+    const isOn = !!k && !!known && (await hereOf(known, k)).kind === "on";
     setBusy("");
-    props.onError(error ?? "");
-    await refetch();
-    recheck();
+    // What a Turn off meanwhile came to stands beside it.
+    if (answer && !answer.ok && !isOn) settle("browsers", answer, () => !!browsers() && here()?.kind === "on");
+    await recheck();
   };
   const off = async (browser: Browser) => {
+    // Turning push on may be making this browser's subscription anew just now.
+    if (busy()) return;
     setBusy(browser.id);
-    const mine = here()?.kind === "on" && (here() as { id: string }).id === browser.id;
-    if (mine) await forgetHere().catch(() => {});
-    const said = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
+    const here = thisOne(browser);
+    // The host first: a browser that forgot its push while the host kept it would leave a row
+    // behind that nothing here turns off.
+    const answer = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
+    const known = await reread();
+    // An answer that got lost may have turned it off all the same: then the host lists it no more.
+    const without = (list: Browser[] | undefined) => !!list && !list.some((b) => b.id === browser.id);
+    const gone = isGone(answer) || without(known);
+    if (here && gone) await forgetHere().catch(() => {});
     setBusy("");
-    props.onError(said.ok ? "" : said.error);
-    await refetch();
-    recheck();
+    settle("browsers", gone ? undefined : answer, () => without(browsers()));
+    await recheck();
   };
   const test = async () => {
-    if (busy() || !push()?.browsers.length) return;
+    if (busy() || !browsers()?.length) return;
     setBusy("test");
-    const answer = await post<{ sent: number; gone: number; failed: number }>("/api/v2/push/test", {});
+    setSaid("");
+    const answer = await post<Tested>("/api/v2/push/test", {});
     setBusy("");
-    if (!answer.ok) return props.onError(answer.error);
-    props.onError("");
-    const { sent, gone, failed } = answer.answer;
-    const parts = [sent === 1 ? "Sent to 1 browser." : `Sent to ${sent} browsers.`];
-    if (gone) parts.push(gone === 1 ? "1 had turned push off and is gone." : `${gone} had turned push off and are gone.`);
-    if (failed) parts.push(failed === 1 ? "1 could not be reached." : `${failed} could not be reached.`);
-    setSaid(parts.join(" "));
-    if (gone) refetch();
+    settle("browsers", answer);
+    if (!answer.ok) return;
+    setSaid(testWords(answer.answer));
+    if (answer.answer.gone) await reread();
   };
+  /** What the host keeps once it took `ticks` too. */
+  const withTicks = (ticks: Tick[]) => ticks.reduce((off, { kind, value }) => toggled(off, kind, value), kept());
+  const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off }, true);
+  /** Sends the host `ticks`, on top of what it kept. Whether that is known to be kept or not, so the
+   * ticks after them can go on. */
+  const send = async (ticks: Tick[]): Promise<boolean> => {
+    const next = withTicks(ticks);
+    sent += 1;
+    sending = true;
+    const answer = await prefer(next);
+    sending = false;
+    if (answer.ok) {
+      setKept(answer.answer.off ?? next);
+      return true;
+    }
+    // One whose answer got lost may have been kept all the same: then the host says so.
+    const known = answer.status === undefined ? await reread() : browsers();
+    settle("kinds", answer, () => !!browsers() && ticks.every(({ kind }) => kept().includes(kind) === next.includes(kind)));
+    return !!known && !signedOut(answer);
+  };
+  // What went out early, as the page was put away. The next request waits for all of it and
+  // carries those ticks again, so it has the last word.
+  let early: Promise<unknown> = Promise.resolve();
+  const earlyDone = async () => {
+    for (let seen; seen !== early; ) await (seen = early);
+  };
+  /** Sends the ticks that wait for the answer to an earlier request at once, since a page put away
+   * may end without another word. They are sent again in their turn when it does not. */
+  const sendEarly = () => {
+    if (ticks().length > underway) early = Promise.all([early, prefer(withTicks(ticks()))]);
+  };
+  // How many of the ticks are with the host now.
+  let underway = 0;
   const choose = async (kind: AskKind, value: boolean) => {
-    const before = push();
-    if (!before) return;
-    const next = toggled(before.off, kind, value);
-    mutate({ ...before, off: next });
-    const answer = await post("/api/v2/push/preferences", { off: next });
-    props.onError(answer.ok ? "" : answer.error);
-    if (!answer.ok) mutate(before);
+    if (!browsers()) return;
+    settle("kinds", undefined);
+    setTicks((had) => [...had, { kind, value }]);
+    // The first one sends those that come after it too.
+    if (ticks().length > 1) return;
+    while (ticks().length) {
+      await earlyDone();
+      const now = ticks();
+      underway = now.length;
+      const goOn = await send(now);
+      underway = 0;
+      setTicks((had) => (goOn ? had.slice(now.length) : []));
+    }
   };
 
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
       if (paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       if (e.key === "p" || e.key === "P") {
-        if (here()?.kind !== "off") return;
+        if (!canTurnOn()) return;
         e.preventDefault();
-        void on();
+        void keepFocus(on);
       } else if (e.key === "t" || e.key === "T") {
-        if (!push()?.browsers.length) return;
+        if (!browsers()?.length) return;
         e.preventDefault();
-        void test();
+        void keepFocus(test);
       }
     };
+    // Notifications are allowed or blocked outside the page, so a person who comes back to it
+    // finds it knows.
+    const back = () => void recheck();
+    const hidden = () => void (document.visibilityState === "hidden" && sendEarly());
     document.addEventListener("keydown", keys);
-    onCleanup(() => document.removeEventListener("keydown", keys));
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", hidden);
+    onCleanup(() => {
+      document.removeEventListener("keydown", keys);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", hidden);
+    });
   });
 
-  const thisOne = (b: Browser) => here()?.kind === "on" && (here() as { id: string }).id === b.id;
-  return { push, here, busy, said, nowMs, on, off, test, choose, thisOne };
+  const thisOne = (b: Browser) => {
+    const h = here();
+    return (h?.kind === "on" || h?.kind === "stale") && h.id === b.id;
+  };
+  return { browsers, failed, failedWords, again, here, canTurnOn, busy, asking, said, errorOn, nowMs, on, off, test, pushes, choose, thisOne };
 }
 
 export type PushState = ReturnType<typeof pushState>;
 
 /** The browsers push is on in, with Turn on push here, Turn off and Send a test. */
 export function PushBrowsers(props: { state: PushState }) {
-  const { push, here, busy, said, nowMs, on, off, test, thisOne } = props.state;
+  const { browsers, failed, failedWords, again, here, canTurnOn, busy, asking, said, errorOn, nowMs, on, off, test, thisOne } = props.state;
   return (
-      <section class="st-push" id="push" data-push>
+      <section class="st-push" id="push" tabindex="-1" aria-label="Push to your browsers" data-push>
         <Card level="normal" title="Push to your browsers" count={<code>/notify</code>}>
+          <Show when={failed()}>
+            <p class="st-failed" role="status" data-push-failed>
+              {failedWords()}
+              <Button kind="text" onClick={() => void keepFocus(again)}>
+                Try again
+              </Button>
+            </p>
+          </Show>
           <Switch>
-            <Match when={push.error}>
-              <p class="st-empty">Your browsers could not be loaded.</p>
-            </Match>
-            <Match when={push()}>
-              {(p) => (
+            <Match when={browsers()}>
+              {(list) => (
                 <>
                   <Show
-                    when={p().browsers.length > 0}
+                    when={list().length > 0}
                     fallback={
                       <p class="st-empty" data-no-browsers>
                         Push tells you here, at once, when a pull request starts to wait for you: once each, and gone again when it is handled. Only what needs you, never what merely happened.
@@ -181,7 +351,7 @@ export function PushBrowsers(props: { state: PushState }) {
                     }
                   >
                     <ul class="st-rows">
-                      <For each={p().browsers}>
+                      <For each={list()}>
                         {(browser) => (
                           <li class="st-row" data-browser={browser.id}>
                             <span class="st-what">
@@ -193,7 +363,7 @@ export function PushBrowsers(props: { state: PushState }) {
                               </Show>
                             </span>
                             <span class="st-soft">{browserWords(browser, nowMs())}</span>
-                            <Button kind="text" disabled={busy() === browser.id} onClick={() => void off(browser)} data-turn-off>
+                            <Button kind="text" disabled={busy() !== ""} onClick={() => void keepFocus(() => off(browser))} data-turn-off>
                               Turn off
                             </Button>
                           </li>
@@ -210,14 +380,15 @@ export function PushBrowsers(props: { state: PushState }) {
                       {said()}
                     </p>
                   </Show>
+                  <Refused why={errorOn("browsers")} />
                   <span class="st-act st-acts">
-                    <Show when={here()?.kind === "off"}>
-                      <Button kind="filled" keyHint="P" disabled={busy() === "on"} onClick={() => void on()} data-turn-on>
-                        Turn on push here
+                    <Show when={canTurnOn()}>
+                      <Button kind="filled" keyHint="P" disabled={busy() !== "" || asking()} onClick={() => void keepFocus(on)} data-turn-on>
+                        {here()?.kind === "stale" ? "Turn push on again" : "Turn on push here"}
                       </Button>
                     </Show>
-                    <Show when={p().browsers.length > 0}>
-                      <Button kind="outline" keyHint="T" disabled={busy() === "test"} onClick={() => void test()} data-send-test>
+                    <Show when={list().length > 0}>
+                      <Button kind="outline" keyHint="T" disabled={busy() === "test"} onClick={() => void keepFocus(test)} data-send-test>
                         Send a test
                       </Button>
                     </Show>
@@ -225,43 +396,61 @@ export function PushBrowsers(props: { state: PushState }) {
                 </>
               )}
             </Match>
+            {/* A write that failed as the browsers did says so without them. */}
+            <Match when={failed()}>
+              <Refused why={errorOn("browsers")} />
+            </Match>
           </Switch>
         </Card>
       </section>
   );
 }
 
-/** Which kinds of ask push, a drawn box each. */
-export function WhatPushes(props: { state: PushState }) {
-  const { push, choose } = props.state;
+/** Why a write was refused, on the card it was made on. */
+export function Refused(props: { why: string | undefined }) {
   return (
-      <section class="st-what-pushes" data-what-pushes>
+    <Show when={props.why}>
+      <p class="st-error" role="alert">
+        {props.why}
+      </p>
+    </Show>
+  );
+}
+
+/** Which kinds of ask push, a drawn box each; none while what the person chose is not known. */
+export function WhatPushes(props: { state: PushState }) {
+  const { browsers, failed, pushes, choose, errorOn } = props.state;
+  return (
+      <section class="st-what-pushes" tabindex="-1" aria-label="What pushes" data-what-pushes>
         <Card level="normal" title="What pushes" count={<span class="st-soft">only what needs you</span>}>
-          <table class="st-table st-kinds">
-            <tbody>
-              <For each={KINDS}>
-                {(row) => (
-                  <tr data-kind={row.kind}>
-                    <td>
-                      <CheckBox
-                        checked={!(push()?.off ?? []).includes(row.kind)}
-                        disabled={!push()}
-                        onChange={(value) => void choose(row.kind, value)}
-                        seed={`kind ${row.kind}`}
-                        aria-label={`Push for ${row.name}`}
-                      >
-                        {""}
-                      </CheckBox>
-                    </td>
-                    <th scope="row">
-                      {row.name}
-                      <span class="st-when">{row.when}</span>
-                    </th>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
+          <Refused why={errorOn("kinds")} />
+          <Show when={browsers() || !failed()} fallback={<p class="st-empty">What pushes could not be loaded.</p>}>
+            <table class="st-table st-kinds">
+              <tbody>
+                <For each={KINDS}>
+                  {(row) => (
+                    <tr data-kind={row.kind}>
+                      <td>
+                        <CheckBox
+                          checked={pushes(row.kind)}
+                          disabled={!browsers()}
+                          onChange={(value) => void keepFocus(() => choose(row.kind, value))}
+                          seed={`kind ${row.kind}`}
+                          aria-label={`Push for ${row.name}`}
+                        >
+                          {""}
+                        </CheckBox>
+                      </td>
+                      <th scope="row">
+                        {row.name}
+                        <span class="st-when">{row.when}</span>
+                      </th>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </Show>
         </Card>
       </section>
   );

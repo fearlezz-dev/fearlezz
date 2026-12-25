@@ -293,6 +293,10 @@ fn main() {
             sign_in_refuses_a_state_it_did_not_give,
         ),
         (
+            "a_sign_in_that_did_not_finish_leads_back_to_where_it_began",
+            a_sign_in_that_did_not_finish_leads_back_to_where_it_began,
+        ),
+        (
             "sign_in_never_sends_anyone_to_another_site",
             sign_in_never_sends_anyone_to_another_site,
         ),
@@ -1626,6 +1630,81 @@ fn sign_in_refuses_a_state_it_did_not_give() {
     );
     assert_eq!(answer.status, 400, "{}", answer.text());
     assert!(cookie_set(&answer, "session").is_none());
+}
+
+fn a_sign_in_that_did_not_finish_leads_back_to_where_it_began() {
+    let started = get("/login?next=%2Fsettings", &[]);
+    let signin = cookie(&started, "signin").unwrap();
+    let state = started
+        .header("location")
+        .unwrap()
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap()
+        .to_owned();
+    // The person pressed Cancel on GitHub; what the address says is nobody's word to show.
+    let answer = navigate(
+        &format!("/callback?error=access_denied&error_description=pay%20here&state={state}"),
+        &[("Cookie", &signin)],
+    );
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        answer.header("content-type").unwrap(),
+        "text/html; charset=utf-8",
+        "a page, not bare text"
+    );
+    assert_eq!(
+        answer.header("cache-control").unwrap(),
+        "no-store",
+        "each answer is its own"
+    );
+    let policy = answer.header("content-security-policy").unwrap();
+    assert!(policy.contains("default-src 'self'"), "{policy}");
+    assert!(
+        cookie_set(&answer, "session").is_none(),
+        "nobody is signed in"
+    );
+    assert_eq!(
+        inline(&answer),
+        json!({"kind": "sign-in-failed", "why": "you stopped the sign in on GitHub", "next": "/settings"}),
+        "the host's own words, and where the sign in began"
+    );
+    assert!(!answer.text().contains("pay"), "{}", answer.text());
+    assert!(!answer.text().contains(&state), "{}", answer.text());
+
+    // Without the cookie of a sign in, which a browser drops once it is too old, nothing says
+    // where it began, nor which of the two it is.
+    let answer = navigate(
+        "/callback?code=reader-code&state=x&next=https://evil.example",
+        &[],
+    );
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(
+        inline(&answer),
+        json!({"kind": "sign-in-failed", "why": "this sign in can no longer be finished", "next": "/"}),
+        "neither the address's `next` nor a guess"
+    );
+
+    // GitHub did not answer while its code was traded: it is not the host that failed.
+    let failing = world().github.fail("unsteady-code", github::Failure::Down);
+    let answer = access::callback_of("unsteady-code");
+    drop(failing);
+    assert_eq!(answer.status, 502, "{}", answer.text());
+    assert_eq!(
+        inline(&answer)["why"],
+        "GitHub could not finish the sign in",
+        "it is not the host that failed"
+    );
+}
+
+/// What the host put in the page for its first paint.
+fn inline(page: &Answer) -> Value {
+    let text = page.text();
+    let block = text
+        .split_once(r#"<script type="application/json" id="data">"#)
+        .and_then(|(_, rest)| rest.split_once("</script>"))
+        .unwrap_or_else(|| panic!("no data in the page: {text}"));
+    serde_json::from_str(block.0).unwrap()
 }
 
 fn sign_in_never_sends_anyone_to_another_site() {

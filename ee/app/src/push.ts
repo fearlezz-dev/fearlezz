@@ -34,29 +34,53 @@ export function toggled(off: readonly AskKind[], kind: AskKind, on: boolean): As
   return on ? rest : [...rest, kind];
 }
 
-/** What this browser can do about push: push already (`on`), turn it on (`off`), or why not. */
+/** What this browser can do about push: push already (`on`), turn it on (`off`), turn it on
+ * again since its subscription was made with a key the host no longer has (`stale`), or why not. */
 export type Here =
   | { kind: "on"; id: string }
+  | { kind: "stale"; id: string }
   | { kind: "off" }
   | { kind: "blocked" }
   | { kind: "home-screen" }
   | { kind: "unsupported" }
   | { kind: "host-off" };
 
-/** What a browser that cannot push is told instead of the button. */
+/** What a browser that push does not reach is told, beside its button when it has one. */
 export function whyNot(here: Here): string | undefined {
   switch (here.kind) {
+    case "stale":
+      return "Push no longer reaches this browser, since the host has a new key. Turn push on again to get it back.";
     case "blocked":
       return "Notifications are blocked for this site. Allow them in this browser's site settings, then turn push on here.";
     case "home-screen":
       return "On an iPhone or iPad, push works from the home screen: tap Share, then Add to Home Screen, open Fearlezz there and turn push on.";
     case "unsupported":
-      return "This browser cannot take pushes.";
+      return "This browser cannot take pushes. Open this page in another browser to turn push on there.";
     case "host-off":
       return "Notifications are not set up on this host yet, so nothing can be sent. Whoever runs the host turns them on once, by giving it a key (VAPID_KEY).";
     default:
       return undefined;
   }
+}
+
+/** What needs mending first about the notifications, for the head of the page: push that was on
+ * here and no longer arrives, or cards that could not be loaded (`failed`). Push that is off or
+ * not to be had here is no fault, so it says nothing. */
+export function nextStep(here: Here | undefined, failed: boolean): string | undefined {
+  if (failed) return "Your notifications could not be loaded.";
+  return here?.kind === "stale" ? "Push no longer reaches this browser." : undefined;
+}
+
+/** What a test push came to. */
+export type Tested = { sent: number; gone: number; failed: number };
+
+/** What the page says of a test push, with what to do when no browser took it. */
+export function testWords({ sent, gone, failed }: Tested): string {
+  const parts = [sent === 0 ? "No browser took it." : sent === 1 ? "Sent to 1 browser." : `Sent to ${sent} browsers.`];
+  if (gone) parts.push(gone === 1 ? "1 had turned push off and is gone." : `${gone} had turned push off and are gone.`);
+  if (failed) parts.push(failed === 1 ? "1 could not be reached." : `${failed} could not be reached.`);
+  if (failed && sent === 0) parts.push("Try again in a few minutes.");
+  return parts.join(" ");
 }
 
 /** The id the host gives the browser with `endpoint`: the first 16 bytes of its SHA-256, hex. */

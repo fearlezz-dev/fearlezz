@@ -576,7 +576,7 @@ pub(crate) fn an_answer_github_never_finishes_is_no_answer() {
 }
 
 /// The host's answer to GitHub sending a person back with `code` after a sign in from `/`.
-fn callback_of(code: &str) -> Answer {
+pub(crate) fn callback_of(code: &str) -> Answer {
     let answer = get("/login?next=%2F", &[]);
     assert_eq!(answer.status, 302, "{}", answer.text());
     let state = answer

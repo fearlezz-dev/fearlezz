@@ -3,22 +3,33 @@
 // Esc closes it. The same keys answer on every page: with nothing open, Esc returns to the
 // overview. `Commands` mounts it once for the whole app.
 
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
 import { type Layer, Sketch, type Size } from "../draw/Sketch";
 import { Icon } from "../icons";
 import { Button } from "../parts/Button";
 import { type Rng, box } from "../draw/pencil";
-import { homeOnce } from "../home";
+import { type HomeState, homeOf } from "../home";
 import { placeOf } from "../place";
-import type { Home } from "../proof";
-import { post } from "../api";
-import { type Entry, type Kind, commands, jumps, matching, personal } from "./commands";
+import { post, signedOut } from "../api";
+import { type Entry, type Kind, commands, jumps, matching, mending, personal } from "./commands";
 import { kept, leadsHome, opensPalette } from "./keys";
 import "../parts/drawing.css";
 import "./shell.css";
+import { stopped } from "../sentence";
 import { signOutHere } from "../signout";
 
 const [open, setOpen] = createSignal(false);
+
+/** What the host said of the person signed in, once it did. */
+const [known, setKnown] = createSignal<HomeState>();
+
+/** Asks who is signed in, and says when the host could not tell; the page asks the host once, and
+ * after that only when the palette opens again or the person tries again. */
+async function ask(): Promise<string | undefined> {
+  const state = await homeOf();
+  setKnown(state);
+  return state.kind === "failed" ? "Still not loaded. Try again in a moment." : undefined;
+}
 
 /** Whether the palette is open, so other keys of the page wait while it is. */
 export const paletteOpen = open;
@@ -62,21 +73,7 @@ export function Commands() {
         run: () => void navigator.clipboard?.writeText(location.href).catch(() => {}),
       }),
     );
-    // The person's own commands, once it is known whether they are signed in.
-    let gone = false;
-    let away: (() => void) | undefined;
-    void homeOnce().then((h) => {
-      if (gone) return;
-      const elsewhere = () =>
-        void post("/api/v2/settings/sign-out", { others: true }).then(() => {
-          if (placeOf(location.pathname).kind === "settings") location.reload();
-        });
-      away = commands.add(...personal(!!h, (path) => (path === "/logout" ? void signOutHere() : location.assign(path)), elsewhere));
-    });
-    onCleanup(() => {
-      gone = true;
-      away?.();
-    });
+    void ask();
     const keys = (e: KeyboardEvent) => {
       if (open()) return;
       if (opensPalette(e, placeOf(location.pathname), { typing: typing(e.target) })) {
@@ -98,31 +95,62 @@ export function Commands() {
   );
 }
 
+/** Ends every other sign in; what the palette says came of it. The settings list the sign ins, so
+ * they are drawn anew. When the sign in here ended, the palette offers a new one from then on. */
+async function signOutElsewhere(): Promise<string> {
+  const said = await post("/api/v2/settings/sign-out", { others: true });
+  if (signedOut(said)) setKnown({ kind: "signed-out" });
+  // One whose answer got lost may have signed them out all the same.
+  if (!said.ok && said.status === undefined) return `Not known whether it signed out elsewhere: ${stopped(said.error)}`;
+  if (!said.ok) return `Not signed out elsewhere: ${stopped(said.error)}`;
+  if (placeOf(location.pathname).kind === "settings") location.reload();
+  return "Signed out everywhere else.";
+}
+
 function Palette(props: { onClose: () => void }) {
   const id = createUniqueId();
   const [query, setQuery] = createSignal("");
   const [at, setAt] = createSignal(0);
-  const [known, setKnown] = createSignal<Home>();
+  // What an entry that keeps the palette open is doing, and what it came to.
+  const [working, setWorking] = createSignal(false);
+  const [said, setSaid] = createSignal("");
   let input!: HTMLInputElement;
   let list!: HTMLUListElement;
   // A page left behind keeps the focus it had, so closing puts it back.
   const before = document.activeElement as HTMLElement | null;
-  void homeOnce().then((h) => h && setKnown(h));
-  const entries = createMemo(() => [...jumps(known(), (path) => location.assign(path)), ...commands.list()]);
-  const shown = createMemo(() => matching(entries(), query()));
-  createEffect(() => {
-    shown();
-    setAt(0);
+  const go = (path: string) => (path === "/logout" ? void signOutHere() : location.assign(path));
+  const entries = createMemo(() => {
+    const state = known();
+    const mend = mending(state, `${location.pathname}${location.search}`, go, ask);
+    // The person's own commands come once it is known whether they are signed in.
+    return [...jumps(state?.kind === "home" ? state.home : undefined, go, mend), ...commands.list(), ...personal(state, go, signOutElsewhere)];
   });
+  const shown = createMemo(() => matching(entries(), query()));
+  // Typing starts at the first line; a list that changes by itself keeps the line a person is on.
+  createEffect(
+    on([shown, query] as const, ([list, words], was) => {
+      const line = was?.[1] === words ? was[0][at()]?.id : undefined;
+      setAt(Math.max(0, list.findIndex((e) => e.id === line)));
+    }),
+  );
   const close = () => {
     props.onClose();
     before?.focus?.();
   };
   const run = (entry: Entry | undefined) => {
     // A command the person may not run stays in the list, saying why.
-    if (!entry || entry.why) return;
-    close();
-    entry.run();
+    if (!entry || entry.why || working()) return;
+    if (!entry.stays) {
+      close();
+      entry.run();
+      return;
+    }
+    setWorking(true);
+    setSaid("");
+    void entry.run().then((words) => {
+      setWorking(false);
+      setSaid(words ?? "");
+    });
   };
   const move = (by: number) => {
     const n = shown().length;
@@ -134,7 +162,11 @@ function Palette(props: { onClose: () => void }) {
     if (!line) return;
     list.scrollTop = kept({ top: list.scrollTop, height: list.clientHeight }, { top: line.offsetTop, height: line.offsetHeight }, 6);
   });
-  onMount(() => input.focus());
+  onMount(() => {
+    input.focus();
+    // The host may be able to say by now who is signed in.
+    if (known()?.kind === "failed") void ask();
+  });
   // How far the sheet is pulled down by its handle, and where the pull started.
   const [drag, setDrag] = createSignal(0);
   // The pull follows the one finger that started it.
@@ -225,6 +257,9 @@ function Palette(props: { onClose: () => void }) {
             />
           </span>
         </label>
+        <p class="bp-palette-said" role="status">
+          {said()}
+        </p>
         <ul ref={list} class="bp-palette-list" id={`${id}-list`} role="listbox" aria-label="Jumps and commands">
           <For each={shown()}>
             {(entry, i) => (

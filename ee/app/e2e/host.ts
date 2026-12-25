@@ -2,6 +2,7 @@
 // one message and stays open, the API answers who looks, the grant points at files this file
 // serves, and the clock stands still, so every still of a state comes out the same.
 
+import { createHash } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
 import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
@@ -41,6 +42,8 @@ export type World = {
   pushOff?: boolean;
   /** The endpoint this browser's push subscription has, when push is on here. */
   pushHere?: string;
+  /** The host key that subscription was made with, when it is not the one the host has now. */
+  pushKey?: string;
   /** What Check again answers; none says the host is still asking GitHub. */
   checked?: Checked;
   files?: Files;
@@ -69,7 +72,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
   let open: { send: (text: string) => void } | undefined;
   const waiting: string[] = [];
   await page.clock.setFixedTime(NOW * 1000);
-  if (world.pushHere) await pushIn(page, world.pushHere, true);
+  if (world.pushHere) await pushIn(page, world.pushHere, true, world.pushKey);
   await page.routeWebSocket(/\/live\//, (socket) => {
     if (world.gone) {
       socket.close({ code: 1008, reason: world.gone });
@@ -109,8 +112,9 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
   // After the routes of every other path of version 2: the route added last answers.
-  await page.route("**/api/v2/push**", (route) => answerPush(route, world));
-  await page.route("**/api/v2/push/**", (route) => answerPush(route, world));
+  const held = { ...world, ...(world.push ? { push: { ...world.push, browsers: [...world.push.browsers] } } : {}) };
+  await page.route("**/api/v2/push**", (route) => answerPush(route, held));
+  await page.route("**/api/v2/push/**", (route) => answerPush(route, held));
   // Signing out leaves the page: the host ends the session and sends the browser on. The world
   // ends there with a page that loads nothing, so a test never boots the app a second time from
   // the dev server, whose requests would still wait on these routes when the test closes.
@@ -154,15 +158,33 @@ export async function serve(page: Page, world: World): Promise<Socket> {
   };
 }
 
-/** Answers what the settings page asks and tells of the person's browsers. */
+/** The public key the host signs its pushes with. */
+const HOST_KEY = "BHOSTKEY";
+
+/** The id the host gives the browser with `endpoint`. */
+export const browserId = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
+
+/** Answers what the settings page asks and tells of the person's browsers, keeping in `world`
+ * which push is on in as the host would. */
 function answerPush(route: Route, world: World): Promise<void> {
   const path = new URL(route.request().url()).pathname.slice("/api/v2/push".length).split("/").slice(1);
   if (path.length === 0) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
   if (path[0] === "key" && world.pushOff) return route.fulfill({ status: 404, json: { error: "this host does not push" } });
-  if (path[0] === "key") return route.fulfill({ json: { key: "BHOSTKEY" } });
-  if (path[0] === "browsers" && path.length === 1) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
-  if (path[0] === "browsers" && path[2] === "off") return route.fulfill({ json: { off: path[1] } });
-  if (path[0] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
+  if (path[0] === "key") return route.fulfill({ json: { key: HOST_KEY } });
+  if (path[0] === "browsers" && path.length === 1) {
+    const browser = { id: browserId(route.request().postDataJSON().endpoint), name: "Chrome", platform: "Linux", added: NOW * 1000 };
+    world.push?.browsers.push(browser);
+    return route.fulfill({ json: browser });
+  }
+  if (path[0] === "browsers" && path[2] === "off") {
+    if (world.push) world.push.browsers = world.push.browsers.filter((b) => b.id !== path[1]);
+    return route.fulfill({ json: { off: path[1] } });
+  }
+  if (path[0] === "preferences") {
+    const { off } = route.request().postDataJSON() as Pick<Push, "off">;
+    if (world.push) world.push.off = off;
+    return route.fulfill({ json: { off } });
+  }
   if (path[0] === "test") return route.fulfill({ json: { sent: world.push?.browsers.length ?? 0, gone: 0, failed: 0 } });
   return route.fulfill({ status: 404, json: { error: "not in this world" } });
 }
@@ -212,24 +234,28 @@ export async function openIndex(page: Page): Promise<void> {
 }
 
 /** Stands in for this browser's push: a service worker whose subscription has `endpoint`, there
- * from the start when `subscribed`, else made when the page subscribes; notifications allowed. */
-export async function pushIn(page: Page, endpoint: string, subscribed: boolean): Promise<void> {
+ * from the start when `subscribed` (made with the host's `key`), else made when the page
+ * subscribes, which always gives a new endpoint after an old one ended; notifications allowed. */
+export async function pushIn(page: Page, endpoint: string, subscribed: boolean, key = HOST_KEY): Promise<void> {
   await page.addInitScript(
-    ({ endpoint, subscribed }) => {
+    ({ endpoint, subscribed, key }) => {
       let held = subscribed;
       const subscription = {
         endpoint,
-        toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: "BPHONE", auth: "AUTH" } }),
+        options: { applicationServerKey: Uint8Array.from(atob(key), (c) => c.charCodeAt(0)).buffer },
+        toJSON: () => ({ endpoint: subscription.endpoint, expirationTime: null, keys: { p256dh: "BPHONE", auth: "AUTH" } }),
         unsubscribe: async () => {
           held = false;
+          subscription.endpoint = `${endpoint}-again`;
           return true;
         },
       };
       const registration = {
         pushManager: {
           getSubscription: async () => (held ? subscription : null),
-          subscribe: async () => {
+          subscribe: async (asked: { applicationServerKey: Uint8Array<ArrayBuffer> }) => {
             held = true;
+            subscription.options.applicationServerKey = asked.applicationServerKey.buffer;
             return subscription;
           },
         },
@@ -241,6 +267,6 @@ export async function pushIn(page: Page, endpoint: string, subscribed: boolean):
       Object.defineProperty(Notification, "permission", { configurable: true, get: () => "granted" });
       Notification.requestPermission = async () => "granted";
     },
-    { endpoint, subscribed },
+    { endpoint, subscribed, key },
   );
 }
