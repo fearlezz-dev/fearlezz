@@ -75,7 +75,8 @@ runs:
       # which fails every job at once. Nix reads the lock, since a runner may have no jq.
       run: |
         lock=$PWD/devenv.lock
-        if [ ! -e "$lock" ]; then lock=$GITHUB_ACTION_PATH/devenv.lock; fi
+        # A link to a lock that is not there is no project without one.
+        if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then lock=$GITHUB_ACTION_PATH/devenv.lock; fi
         if ! package=$(LOCK=$lock nix --extra-experimental-features nix-command eval --impure --raw --expr '
           let
             lock = builtins.fromJSON (builtins.readFile (builtins.getEnv "LOCK"));
@@ -93,10 +94,13 @@ runs:
           assert matches "[0-9a-f]{40}" source.rev;
           "github:${source.owner}/${source.repo}/${source.rev}#devenv"
         '); then
-          echo "::error::devenv.lock pins no commit of a nixpkgs on GitHub, which devenv is installed from; lock the nixpkgs input to one with devenv update"
+          echo "::error::devenv.lock pins no commit of a nixpkgs on GitHub, which devenv is installed from; give the nixpkgs input a github: URL in devenv.yaml and run devenv update"
           exit 1
         fi
-        nix profile install "$package"
+        if ! nix profile install "$package"; then
+          echo "::error::$package did not install, see above; when that nixpkgs is too old to hold a devenv that works, name a newer one in devenv.yaml and run devenv update"
+          exit 1
+        fi
     - name: Install Fearlezz
       shell: bash
       env:

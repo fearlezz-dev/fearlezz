@@ -40,6 +40,18 @@ struct Installed {
 /// as GitHub runs it for a caller: the action is in a folder of its own. Nix reads the lock, but
 /// its profile only says how it was called; there is no jq, as on a runner with little but Nix.
 fn installs(lock: Option<&str>) -> Installed {
+    installs_in(
+        |project| {
+            if let Some(lock) = lock {
+                std::fs::write(project.join("devenv.lock"), lock).unwrap();
+            }
+        },
+        0,
+    )
+}
+
+/// The same in a project that `prepare` fills, where `nix profile` ends with `exit`.
+fn installs_in(prepare: impl Fn(&Path), exit: u8) -> Installed {
     let steps = steps();
     let runs: Vec<&str> = steps
         .iter()
@@ -60,17 +72,15 @@ fn installs(lock: Option<&str>) -> Installed {
     executable(
         &bin.join("nix"),
         format!(
-            "#!/usr/bin/env bash\nif [ \"$1\" = profile ]; then echo \"nix $*\" >> \"$CALLS\"; else exec {} \"$@\"; fi\n",
-            nix.trim()
+            "#!/usr/bin/env bash\nif [ \"$1\" = profile ]; then echo \"nix $*\" >> \"$CALLS\"; exit {exit}; else exec {nix} \"$@\"; fi\n",
+            nix = nix.trim()
         ),
     );
     executable(
         &bin.join("jq"),
         "#!/usr/bin/env bash\necho 'jq: command not found' >&2\nexit 127\n",
     );
-    if let Some(lock) = lock {
-        std::fs::write(project.join("devenv.lock"), lock).unwrap();
-    }
+    prepare(&project);
     let calls = dir.path().join("calls");
     let path = std::env::var("PATH").unwrap();
     let out = Command::new("bash")
@@ -188,7 +198,44 @@ fn a_lock_that_pins_no_commit_installs_nothing() {
             "{what}: {}",
             installed.said
         );
+        // A tarball or a channel has no commit to lock, however often it is updated.
+        assert!(
+            installed
+                .said
+                .contains("a github: URL in devenv.yaml and run devenv update"),
+            "{what}: {}",
+            installed.said
+        );
     }
+}
+
+/// A link to a lock that is not there is a mistake of the project's, not a project without one.
+#[test]
+fn a_lock_that_links_nowhere_installs_nothing() {
+    let installed = installs_in(
+        |project| std::os::unix::fs::symlink("gone.lock", project.join("devenv.lock")).unwrap(),
+        0,
+    );
+    assert!(!installed.ok, "{}", installed.calls);
+    assert_eq!(installed.calls, "");
+    assert!(installed.said.contains("::error::"), "{}", installed.said);
+}
+
+/// An old nixpkgs may hold no devenv, or one that no longer installs.
+#[test]
+fn a_devenv_that_does_not_install_fails_the_step_and_says_what_to_change() {
+    let installed = installs_in(
+        |project| std::fs::write(project.join("devenv.lock"), lock().to_string()).unwrap(),
+        1,
+    );
+    assert!(!installed.ok);
+    assert!(
+        installed.said.contains(&format!(
+            "::error::github:cachix/devenv-nixpkgs/{REV}#devenv did not install"
+        )) && installed.said.contains("in devenv.yaml"),
+        "{}",
+        installed.said
+    );
 }
 
 /// The plan and the gate read only git, and a project without a devenv shell needs no Nix.
