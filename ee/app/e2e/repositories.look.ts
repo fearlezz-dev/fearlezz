@@ -223,9 +223,40 @@ test("trying again with the keyboard leaves the focus on the page", async ({ pag
   }
 });
 
+test("when the host answers again by itself the focus of Try again goes on, and nothing scrolls", async ({ page }) => {
+  const home = HOME_STATES.waits!.home as Home;
+  const many = Array.from({ length: 24 }, (_, n) => ({ ...home.repositories[0]!, repository: `seamlezz/repository-${n}` }));
+  await show(page, LIST, { home: { ...home, repositories: many } });
+  const region = page.locator(".bp-shell-content");
+  await page.route("**/api/v2/home", down);
+  await comeBack(page);
+  await page.locator("[data-retry]").focus();
+  await region.evaluate((r) => r.scrollTo({ top: 300, behavior: "instant" }));
+  // A read that fails again leaves the focus where it is.
+  await Promise.all([page.waitForResponse("**/api/v2/home"), comeBack(page)]);
+  await expect(page.locator("[data-retry]")).toBeFocused();
+  await page.unroute("**/api/v2/home", down);
+  await comeBack(page);
+  await expect(page.locator("[data-retry]")).toHaveCount(0);
+  await expect(page.locator("#section-repositories")).toBeFocused();
+  expect(await region.evaluate((r) => r.scrollTop)).toBe(300);
+});
+
+test("trying again with the focus elsewhere moves nothing", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.waits!);
+  await page.route("**/api/v2/home", down);
+  await comeBack(page);
+  await page.locator("[data-retry]").focus();
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await expect(page.locator("[data-retry]")).toHaveText("Try again");
+  await expect(page.locator("#section-repositories")).not.toBeFocused();
+});
+
 test("signed out, the page is what anyone sees", async ({ page }) => {
   await show(page, LIST, HOME_STATES["signed-out"]!);
   await expect(page.locator(".bp-shell")).toHaveCount(0);
+  await expect(page).toHaveTitle("Fearlezz");
   await expect(page.locator("a[href^='/login']").first()).toBeVisible();
 });
 

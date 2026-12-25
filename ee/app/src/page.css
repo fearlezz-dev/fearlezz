@@ -129,10 +129,6 @@ code, .branch, .id { font-family: var(--mono); font-size: 0.93em; }
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
-.live { display: inline-flex; align-items: center; gap: 7px; font-size: 0.82rem; color: var(--quiet); }
-.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transition: background-color 0.3s; translate: 0 -0.08em; } /* centred on the capitals, not the line box */
-.live.is-live::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
-
 main { max-width: 1280px; margin: 0 auto; padding: 36px 24px 96px; }
 h1 { font-size: clamp(1.6rem, 3vw, 2.15rem); font-weight: 750; letter-spacing: -0.024em; line-height: 1.15; max-width: 42ch; }
 .ghost {
@@ -418,13 +414,6 @@ kbd {
 }
 .region.old i { background: var(--raised); color: var(--bad); box-shadow: inset 0 0 0 2px var(--bad); }
 
-/* Nothing to show: why, in a dashed frame where the content would be. */
-.empty {
-  display: grid; justify-items: center; gap: 12px; padding: 64px 24px; text-align: center; color: var(--faint);
-  border: 1px dashed var(--line-strong); border-radius: var(--card);
-}
-.empty .note { color: var(--quiet); max-width: 44ch; }
-
 @media (max-width: 700px) {
   main { padding: 24px 16px 72px; }
   .stage, .verdict { margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
@@ -454,9 +443,6 @@ kbd {
    that settles pops, a run fills, a picture fades in, a panel opens from where it was asked. */
 @media (prefers-reduced-motion: no-preference) {
   :root { interpolate-size: allow-keywords; }
-  /* Backwards, not both: a transform kept after it ends makes the column the box that the
-     fixed board and full screen are placed in, instead of the window. */
-   .empty { animation: rise 0.55s var(--out) backwards; }
   .stage .layers, .stage .diff-lines { animation: fade 0.28s var(--ease) both; }
   .mark { animation: mark-in 0.45s var(--out) 0.1s both; }
   .region:not(.draft) { animation: mark-in 0.3s var(--out) both; }

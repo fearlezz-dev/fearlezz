@@ -30,7 +30,7 @@ const SECTIONS = [
 
 export function RepositoriesPage() {
   const [first] = createResource(homeOf);
-  document.title = "Repositories · Fearlezz";
+  createEffect(() => (document.title = first()?.kind === "signed-out" ? "Fearlezz" : "Repositories · Fearlezz"));
   return (
     <Show
       when={first()}
@@ -146,18 +146,25 @@ function Inbox(props: { asks: number; known: boolean }) {
   );
 }
 
-/** Asks the host again, and says so while it does. */
+/** Asks the host again, and says so while it does. Once the host answers, asked here or not, the
+ * button goes: the focus it had then goes on to the repositories, and nothing scrolls. */
 function Retry(props: { read: () => Promise<void> }) {
   const [asking, setAsking] = createSignal(false);
+  let button!: HTMLButtonElement;
+  onCleanup(() => {
+    // Before the button leaves the page, then after.
+    if (document.activeElement !== button) return;
+    queueMicrotask(() => {
+      if (document.activeElement === document.body) document.getElementById("section-repositories")?.focus({ preventScroll: true });
+    });
+  });
   const again = async () => {
     setAsking(true);
     await props.read();
     setAsking(false);
-    // Answered, the button is gone and the focus with it: it goes on to what was asked for.
-    if (document.activeElement === document.body) jump("repositories");
   };
   return (
-    <Button kind="text" onClick={() => void again()} aria-disabled={asking()} data-retry>
+    <Button ref={button} kind="text" onClick={() => void again()} aria-disabled={asking()} data-retry>
       {asking() ? "Asking" : "Try again"}
     </Button>
   );
