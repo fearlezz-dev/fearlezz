@@ -600,11 +600,33 @@ fn another_line_of_text_does_not_keep_a_still_apart() {
         blocks(&[
             ((100, 104), (100, 120), INK),
             ((100, 116), (100 + arm, 104 + arm), INK),
-            ((100, 100 + wide), (140, 160), INK),
+            ((100, 100 + wide), (130, 150), INK),
         ])
     };
-    let (short, long) = ((of(0, 40), of(12, 40)), (of(0, 90), of(12, 90)));
+    let (short, long) = ((of(0, 12), of(12, 12)), (of(0, 90), of(12, 90)));
     assert!(shows((&short.0, &short.1), (&long.0, &long.1)));
+}
+
+/// Two panels of which one shows now what the other showed, seen to come and go on ground of
+/// their own colours, are not the same two on ground that says neither.
+#[test]
+fn ends_that_came_and_went_are_not_ends_that_only_changed() {
+    let (white, yellow, blue, grey) = ([255; 3], [250, 220, 0], [0, 90, 230], [150; 3]);
+    let of = |ground: [[u8; 3]; 2], panels: [[u8; 3]; 2]| {
+        blocks(&[
+            ((0, 200), (0, 300), ground[0]),
+            ((200, 400), (0, 300), ground[1]),
+            ((20, 144), (50, 174), grey),
+            ((22, 24), (52, 54), INK),
+            ((240, 364), (50, 174), grey),
+            ((32, 132), (62, 162), panels[0]),
+            ((252, 352), (62, 162), panels[1]),
+        ])
+    };
+    let [own, other] = [[white, yellow], [INK, INK]]
+        .map(|ground| compared(&of(ground, [blue, yellow]), &of(ground, [white, blue])));
+    assert!(own.shows(&own) && other.shows(&other));
+    assert!(!own.shows(&other) && !other.shows(&own));
 }
 
 /// Plain ground beside a change says no more than the edge of the still, so the same edit near an

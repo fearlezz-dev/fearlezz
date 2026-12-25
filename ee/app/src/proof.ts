@@ -1454,9 +1454,9 @@ key: Key, };
 
 export type Spot = { 
 /**
- * What changed, as one word: a hash of the exact pixels of its boxes and of what is beside them,
- * before and after, and of how its boxes lie to each other. The same word is the same change,
- * wherever it is on the page and whatever else its boxes hold further off.
+ * What changed, as one word: a hash of the exact pixels of its boxes and of what is beside the
+ * change in them, before and after, and of how the boxes lie to each other. The same word is
+ * the same change, wherever it is on the page and whatever stands further off.
  */
 change: string, 
 /**

@@ -9,8 +9,8 @@
 //! letter in small text.
 //!
 //! What it does not tell apart: words that differ further off, such as the number before a noun
-//! that became plural, or the words of a box of which only one side changed; letters under a new
-//! line much wider than it is high; what a letter carries on its other side, such as the hat of
+//! that became plural, or the words of a box of which only one side changed; letters above or
+//! below a new line much wider than it is high; what a letter carries on its other side, such as the hat of
 //! an e that gets a point below, from about 56 pixels on; and text whose changed letters are
 //! higher than 96 pixels, but for what their box holds.
 //! Nor is a rule for recolours (each colour became one other, no edge lost) worth it: where it
@@ -74,8 +74,11 @@ pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
     let areas = unequal(before, after);
     let boxes: Vec<Box4> = areas.iter().map(|area| area.around).collect();
     let mut joined = Joined::new(boxes.len());
-    let ends = (0..boxes.len()).filter(|i| came_or_went(before, after, boxes[*i]));
-    joined.join(&ends.collect::<Vec<_>>());
+    let ends: Vec<bool> = boxes
+        .iter()
+        .map(|b| came_or_went(before, after, *b))
+        .collect();
+    joined.join(&(0..ends.len()).filter(|i| ends[*i]).collect::<Vec<_>>());
     // What was in a box and what is in it now, whole and by its changed pixels alone, since the
     // two ends of a move may hold other things too: the boxes in which it was, and those in
     // which it is.
@@ -98,15 +101,15 @@ pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
             joined.join(&[one, other].concat());
         }
     }
-    let mut spots: BTreeMap<usize, Vec<Area>> = BTreeMap::new();
-    for (i, area) in areas.into_iter().enumerate() {
+    let mut spots: BTreeMap<usize, Vec<(Area, bool)>> = BTreeMap::new();
+    for (i, area) in areas.into_iter().zip(ends).enumerate() {
         spots.entry(joined.first(i)).or_default().push(area);
     }
     spots
         .into_values()
         .map(|areas| Spot {
             change: said(before, after, &areas),
-            boxes: areas.into_iter().map(|area| area.around).collect(),
+            boxes: areas.into_iter().map(|(area, _)| area.around).collect(),
         })
         .collect()
 }
@@ -219,11 +222,16 @@ fn held(img: &Image, runs: &[Run]) -> String {
 }
 
 /// The word for what changed in `areas`: the hash of the exact pixels that say it, before and
-/// after, and of how the areas lie to the first.
-fn said(before: &Image, after: &Image, areas: &[Area]) -> String {
+/// after, and of how the areas lie to the first. Of several it also says in which of them
+/// something only came or went, since that is seen from the ground outside them, which no hash
+/// of theirs holds.
+fn said(before: &Image, after: &Image, areas: &[(Area, bool)]) -> String {
     let mut hash = Sha256::new();
-    let [x, y, ..] = areas[0].around;
-    for Area { around, near, .. } in areas {
+    let [x, y, ..] = areas[0].0.around;
+    for (Area { around, near, .. }, end) in areas {
+        if areas.len() > 1 {
+            hash.update([u8::from(*end)]);
+        }
         for (side, from) in around.iter().zip([x, y, x, y]) {
             hash.update((i64::from(*side) - i64::from(from)).to_le_bytes());
         }
