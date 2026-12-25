@@ -85,23 +85,16 @@ fn most() -> usize {
 /// pictures around the moment compared are kept, not the whole load.
 #[test]
 fn a_load_many_times_as_long_is_not_kept_whole() {
-    let (short, long) = (Loading::new(7, false).cut(), Loading::new(300, true).cut());
+    let long = Loading::new(300, true).cut();
     assert!(long.states.len() >= 300, "{}", long.states.len());
+    // A short load, and none at all.
+    let shorts = [7, 0].map(|load| (load, Loading::new(load, false).cut()));
     let had = most();
-    compare(
-        &short,
-        Loading::new(7, false),
-        &long,
-        Loading::new(300, true),
-    )
-    .unwrap();
-    compare(
-        &long,
-        Loading::new(300, true),
-        &short,
-        Loading::new(7, false),
-    )
-    .unwrap();
+    for (load, short) in &shorts {
+        let (quick, slow) = (|| Loading::new(*load, false), || Loading::new(300, true));
+        compare(short, quick(), &long, slow()).unwrap();
+        compare(&long, slow(), short, quick()).unwrap();
+    }
     let used = most() - had;
     // A picture is 0.7 MB: all of the load would be over 200 MB, four seconds of it under 30.
     assert!(used < 80, "{used} MB");

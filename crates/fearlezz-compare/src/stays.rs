@@ -129,7 +129,11 @@ impl Course {
         all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let mut ties = vec![(0.0, 0.0)];
         for tie in all {
-            if ties.last().is_none_or(|l| tie.0 > l.0 && tie.1 >= l.1) {
+            // One moment of a film may be a whole stretch of the other, such as a load only that has.
+            if ties
+                .last()
+                .is_none_or(|l| tie.0 >= l.0 && tie.1 >= l.1 && tie != *l)
+            {
                 ties.push(tie);
             }
         }
@@ -355,7 +359,8 @@ fn unmatched<O: Reread, T: Reread>(
             None
         };
         let found = if let Some(since) = ended {
-            // They part where the other film last showed this, at the latest where it ends.
+            // They part once the other film shows this nowhere near any more, at the latest where
+            // what it ends on starts.
             let from = shown.last().map_or(from, |s| from.max(s.1.min(since)));
             Some((from, to.max(from + REST)))
         } else {
@@ -506,7 +511,8 @@ fn beside_a_movement<O: Reread, T: Reread>(
     let near = if ends {
         (others - REST, others)
     } else {
-        (there.0 - NEAR, there.1 + NEAR)
+        // Past the other film's end, what it showed last stands in for what it would go on with.
+        (there.0.min(others) - NEAR, there.1 + NEAR)
     };
     let held = (beat.own.0..=beat.own.1)
         .filter(|&k| k != beat.state && end(&mine[k]) > from + EPS && mine[k].start + EPS < to)

@@ -1793,3 +1793,50 @@ fn another_ending_starts_when_the_films_part() {
         assert!((c.moments[0].after.0 - 3.0).abs() < 1e-9, "{c:?}");
     }
 }
+
+/// The page is there at once in one film and after a load in the other, which its check called
+/// free: the films meet where the load ends, not at their first frames.
+#[test]
+fn a_free_load_at_the_start_of_one_film_only_is_no_change() {
+    let film = |load: usize| {
+        drawn(load + 30, move |i| {
+            if i >= load {
+                vec![([20, 60, 10, 40], NAVY)]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+    let (slow, quick) = (film(40), film(0));
+    let load = || loading(&[], &[(0.0, 4.0)]);
+    for (before, after) in [
+        ((&slow, load()), (&quick, Marks::default())),
+        ((&quick, Marks::default()), (&slow, load())),
+    ] {
+        let c = marked(before, after);
+        assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// A film that runs on for longer than the other, with the same spinner still turning, is late:
+/// what lies still around the spinner is what the other ended on. Something new beside it is not.
+#[test]
+fn a_spinner_that_turns_for_longer_is_only_timing() {
+    let film = |n: usize, label: usize| {
+        drawn(n, move |i| {
+            let x = 20 + (i % 3) * 14;
+            let mut boxes = vec![([x, x + 12, 60, 72], NAVY)];
+            if i >= label {
+                boxes.push(([20, 60, 76, 82], GREEN));
+            }
+            boxes
+        })
+    };
+    let (short, long) = (film(40, usize::MAX), film(60, usize::MAX));
+    for (before, after) in [(&short, &long), (&long, &short)] {
+        let c = compared(before, after);
+        assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+        assert!(!c.within_budget(), "{c:?}");
+    }
+    assert_eq!(compared(&short, &film(60, 52)).verdict, Verdict::Changed);
+}
