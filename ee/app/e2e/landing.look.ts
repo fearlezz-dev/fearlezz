@@ -686,26 +686,30 @@ test.describe("with motion", () => {
 
   test("paying again while the details still fall puts each back in its field", async ({ page }) => {
     await show(page, "/", LANDING);
-    await page.locator(".l-sides").evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
-    // Pays in the same frame in which a letter is seen on its way.
-    const motions = await page.evaluate(
+    // All in the page itself, since the letters fall, and stand in their fields, only for a moment.
+    const { motions, away } = await page.evaluate(
       () =>
-        new Promise<number[]>((done) => {
+        new Promise<{ motions: number[]; away: number }>((done) => {
+          document.querySelector(".l-sides")!.scrollIntoView({ block: "center", behavior: "instant" });
           const all = [...document.querySelectorAll<HTMLElement>(".l-letter")];
+          const moved = (e: HTMLElement) => !/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(getComputedStyle(e).transform);
           const look = () => {
-            if (!all.some((e) => e.getAnimations().length && !/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(getComputedStyle(e).transform))) {
+            if (!all.some((e) => e.getAnimations().length && moved(e))) {
               requestAnimationFrame(look);
               return;
             }
+            // Pays while a letter is on its way, and looks where each comes to rest.
             document.querySelector<HTMLElement>(".is-before button.l-shop-go")!.click();
-            done(all.map((e) => e.getAnimations().length));
+            const motions = all.map((e) => e.getAnimations().length);
+            for (const motion of all.flatMap((e) => e.getAnimations())) motion.finish();
+            done({ motions, away: all.filter(moved).length });
           };
           look();
         }),
     );
     // Every letter has one motion, and none left over from before that would take it back.
     expect(motions).toEqual(Array(29).fill(1));
-    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll(".l-letter")].filter((e) => !/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(getComputedStyle(e).transform)).length), { intervals: [40] }).toBe(0);
+    expect(away).toBe(0);
   });
 
   test("what only moves shows its focus too, and is as easy to press", async ({ page, isMobile }) => {
@@ -735,8 +739,9 @@ test.describe("with motion", () => {
         const of = (s: string) => document.querySelector(s)!.getBoundingClientRect();
         return [of(".is-now [data-keys]").top < of(".is-now [data-pay]").bottom - 20, of(".is-next [data-keys]").top < of(".is-next .l-phone").bottom - 100, of(".is-next [data-pay]").bottom < of(".is-next [data-keys]").top];
       }, press);
-    // The first time has come to its end, so what follows is the second.
-    await expect.poll(async () => (await covers())[0], { timeout: 9000 }).toBe(true);
+    // Both came to their end the first time, so what follows is the second.
+    await page.locator("[data-next]").evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect.poll(() => covers(), { timeout: 9000 }).toEqual([true, true, true]);
     // Its keyboard starts closed, comes up over the button, and in the next run under it.
     expect((await covers(true)).slice(0, 2)).toEqual([false, false]);
     // Each plays when it is reached, and on a phone the next run is further down.
@@ -861,25 +866,18 @@ test("copying again starts its word anew, however fast it is pressed", async ({ 
     Object.defineProperty(navigator, "clipboard", { value: { writeText: () => (presses++ ? Promise.resolve() : new Promise((_, no) => setTimeout(() => no(new Error("late")), 400))) } });
   });
   await show(page, "/", LANDING);
-  const button = page.locator("[data-copy-setup]");
-  await button.evaluate((e: HTMLElement) => {
+  // Looked at by the page's own clock, since the word stands there for 2.2 seconds only.
+  const [overtaken, between, still] = await page.locator("[data-copy-setup]").evaluate(async (e: HTMLElement) => {
+    const after = (ms: number) => new Promise<string[]>((done) => setTimeout(() => done([e.textContent!.trim(), document.querySelector("[data-copy-said]")!.textContent!.trim()]), ms));
     e.click();
     e.click();
+    const overtaken = await after(700);
+    e.click();
+    return [overtaken, ...(await Promise.all([after(30), after(2100)]))];
   });
-  await expect(button).toHaveText("Copied");
-  await page.waitForTimeout(700);
-  await expect(button).toHaveText("Copied");
-  await expect(page.locator("[data-copy-said]")).toHaveText("Copied");
-  // The same words are said again only when they went away for longer than a moment's work.
-  const between = await button.evaluate(
-    (e: HTMLElement) =>
-      new Promise<string>((done) => {
-        e.click();
-        setTimeout(() => done(document.querySelector("[data-copy-said]")!.textContent!.trim()), 0);
-      }),
-  );
-  expect(between).toBe("");
-  await expect(page.locator("[data-copy-said]")).toHaveText("Copied");
+  expect(overtaken, "the late answer to the first press says nothing").toEqual(["Copied", "Copied"]);
+  expect(between, "gone for a moment, so it is said again").toEqual(["Copy instruction", ""]);
+  expect(still, "not cut short by the time of the press before").toEqual(["Copied", "Copied"]);
 });
 
 test("the page is the same paper and blueprint in light and dark", async ({ page }) => {
