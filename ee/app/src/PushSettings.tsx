@@ -11,6 +11,7 @@ import { Card, Inner } from "./parts/Card";
 import { CheckBox } from "./parts/CheckBox";
 import { Mark } from "./parts/Mark";
 import { type Browser, type Here, KINDS, type Push, type Tested, browserWords, idOf, keyBytes, testWords, toggled, whyNot } from "./push";
+import { retrying } from "./retrying";
 import { sentence } from "./sentence";
 import { paletteOpen, typing } from "./shell/Palette";
 import type { AskKind } from "./proof";
@@ -124,22 +125,16 @@ export function pushState(onSignedOut: () => void) {
     if (answer && signedOut(answer)) onSignedOut();
   };
   const errorOn = (card: "browsers" | "kinds") => (error()?.card === card ? error()?.why : undefined);
-  // Trying again says so each time, also when it fails the same way.
-  const [retried, setRetried] = createSignal<"trying" | "failed">();
-  /** Asks again for what could not be loaded. */
+  const retry = retrying(() => Promise.all([asked.error ? refetch() : undefined, key.error ? rekey() : undefined]), failed);
+  /** Asks again for what could not be loaded. What is loaded then shows where a write refused
+   * before stands. */
   const again = async () => {
-    if (retried() === "trying") return;
-    setRetried("trying");
-    await Promise.all([asked.error ? refetch() : undefined, key.error ? rekey() : undefined]);
-    setRetried(failed() ? "failed" : undefined);
+    setError(undefined);
+    await retry.again();
     if (asked.error instanceof SignInEnded) onSignedOut();
   };
   /** What could not be loaded, or how trying again went. */
-  const failedWords = () => {
-    if (retried() === "trying") return "Trying again.";
-    if (retried() === "failed") return "Still not loaded. Try again in a moment.";
-    return push() ? "This browser's notifications could not be loaded." : "Your browsers could not be loaded.";
-  };
+  const failedWords = () => retry.went() ?? (push() ? "This browser's notifications could not be loaded." : "Your browsers could not be loaded.");
   /** Whether push can be turned on here: for the first time, or again. */
   const canTurnOn = () => here()?.kind === "off" || here()?.kind === "stale";
 
@@ -162,10 +157,13 @@ export function pushState(onSignedOut: () => void) {
     // The host first: a browser that forgot its push while the host kept it would leave a row
     // behind that nothing here turns off.
     const answer = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
-    if (here && isGone(answer)) await forgetHere().catch(() => {});
-    setBusy("");
-    settle("browsers", isGone(answer) ? undefined : answer);
     await refetch();
+    // An answer that got lost may have turned it off all the same: then the host lists it no more.
+    const known = push();
+    const gone = isGone(answer) || (!!known && !known.browsers.some((b) => b.id === browser.id));
+    if (here && gone) await forgetHere().catch(() => {});
+    setBusy("");
+    settle("browsers", gone ? undefined : answer);
     await recheck();
   };
   const test = async () => {
@@ -195,11 +193,11 @@ export function pushState(onSignedOut: () => void) {
       if (e.key === "p" || e.key === "P") {
         if (!canTurnOn()) return;
         e.preventDefault();
-        void on();
+        void keepFocus(on);
       } else if (e.key === "t" || e.key === "T") {
         if (!push()?.browsers.length) return;
         e.preventDefault();
-        void test();
+        void keepFocus(test);
       }
     };
     // Notifications are allowed or blocked outside the page, so a person who comes back to it
@@ -226,7 +224,7 @@ export type PushState = ReturnType<typeof pushState>;
 export function PushBrowsers(props: { state: PushState }) {
   const { push, failed, failedWords, again, here, canTurnOn, busy, said, errorOn, nowMs, on, off, test, thisOne } = props.state;
   return (
-      <section class="st-push" id="push" tabindex="-1" data-push>
+      <section class="st-push" id="push" tabindex="-1" aria-label="Push to your browsers" data-push>
         <Card level="normal" title="Push to your browsers" count={<code>/notify</code>}>
           <Show when={failed()}>
             <p class="st-failed" role="status" data-push-failed>
@@ -286,13 +284,17 @@ export function PushBrowsers(props: { state: PushState }) {
                       </Button>
                     </Show>
                     <Show when={p().browsers.length > 0}>
-                      <Button kind="outline" keyHint="T" disabled={busy() === "test"} onClick={() => void test()} data-send-test>
+                      <Button kind="outline" keyHint="T" disabled={busy() === "test"} onClick={() => void keepFocus(test)} data-send-test>
                         Send a test
                       </Button>
                     </Show>
                   </span>
                 </>
               )}
+            </Match>
+            {/* A write that failed as the browsers did says so without them. */}
+            <Match when={failed()}>
+              <Refused why={errorOn("browsers")} />
             </Match>
           </Switch>
         </Card>

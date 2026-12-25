@@ -17,6 +17,7 @@ import { PushBrowsers, PushLooks, Refused, WhatPushes, pushState } from "./PushS
 import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
 import { Frame } from "./shell/Frame";
 import { signInFrom } from "./place";
+import { retrying } from "./retrying";
 import { sentence } from "./sentence";
 import { signOutHere } from "./signout";
 import "./settings.css";
@@ -33,6 +34,7 @@ async function settingsOf(): Promise<Read> {
 
 export function SettingsPage() {
   const [read, { refetch }] = createResource(settingsOf);
+  const retry = retrying(async () => refetch(), () => !!read.error);
   const [now, setNow] = createSignal(Date.now() / 1000);
   const tick = setInterval(() => setNow(Date.now() / 1000), 30_000);
   onCleanup(() => clearInterval(tick));
@@ -77,8 +79,8 @@ export function SettingsPage() {
       <Switch>
         <Match when={read.error}>
           <div class="st-alone">
-            <Fill pen icon={<Icon name="alert" />} action={<Button kind="text" onClick={() => refetch()}>Try again</Button>}>
-              Your settings could not be loaded.
+            <Fill pen icon={<Icon name="alert" />} action={<Button kind="text" onClick={() => void retry.again()}>Try again</Button>}>
+              <span role="status">{retry.went() ?? "Your settings could not be loaded."}</span>
             </Fill>
           </div>
         </Match>
@@ -114,7 +116,7 @@ export function SettingsPage() {
 
 function SignedIn(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onSignOut: (body: object, which: string) => void }) {
   return (
-    <section class="st-signed" tabindex="-1" data-signed-in>
+    <section class="st-signed" tabindex="-1" aria-label="Signed in places" data-signed-in>
       <Card level="normal" title="Signed in places" count={<code>/sign out</code>}>
         <ul class="st-rows">
           <li class="st-row" data-place="browser">
@@ -170,7 +172,7 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; refuse
 
 function Shares(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onRevoke: (id: string) => void }) {
   return (
-    <section class="st-shares" id="shares" tabindex="-1" data-shares>
+    <section class="st-shares" id="shares" tabindex="-1" aria-label="Shares you made" data-shares>
       <Card level="normal" title="Shares you made" count={<code>/shares</code>}>
         <Refused why={props.refused} />
         <Show

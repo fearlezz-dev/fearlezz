@@ -10,7 +10,7 @@ import { Button } from "../parts/Button";
 import { type Rng, box } from "../draw/pencil";
 import { type HomeState, homeOf } from "../home";
 import { placeOf } from "../place";
-import { post } from "../api";
+import { post, signedOut } from "../api";
 import { type Entry, type Kind, commands, jumps, matching, mending, personal } from "./commands";
 import { kept, leadsHome, opensPalette } from "./keys";
 import "../parts/drawing.css";
@@ -96,9 +96,10 @@ export function Commands() {
 }
 
 /** Ends every other sign in; what the palette says came of it. The settings list the sign ins, so
- * they are drawn anew. */
+ * they are drawn anew. When the sign in here ended, the palette offers a new one from then on. */
 async function signOutElsewhere(): Promise<string> {
   const said = await post("/api/v2/settings/sign-out", { others: true });
+  if (signedOut(said)) setKnown({ kind: "signed-out" });
   if (!said.ok) return `Not signed out elsewhere: ${stopped(said.error)}`;
   if (placeOf(location.pathname).kind === "settings") location.reload();
   return "Signed out everywhere else.";

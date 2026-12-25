@@ -254,3 +254,16 @@ test("signing out everywhere else from Jump says when it did not happen", async 
   await page.keyboard.press("Enter");
   await expect(palette(page).getByRole("status")).toHaveText("Not signed out elsewhere: the proof host failed; try again.");
 });
+
+test("signing out everywhere else from Jump once the sign in ended leads to signing in again", async ({ page }) => {
+  await serve(page, SETTINGS);
+  await page.route((url) => url.pathname === "/api/v2/settings/sign-out", (route) => route.fulfill({ status: 401, json: { error: "sign in to sign out" } }));
+  await page.goto("/settings");
+  await settled(page, false);
+  await page.keyboard.press("/");
+  await page.keyboard.type("everywhere");
+  await page.keyboard.press("Enter");
+  await expect(palette(page).getByRole("status")).toHaveText("Not signed out elsewhere: sign in to sign out.");
+  await page.getByRole("combobox").fill("sign in");
+  await expect(palette(page).getByRole("option").first()).toHaveText(/^Sign in/);
+});
