@@ -544,6 +544,23 @@ test("on a phone the steps keep their place when the verdict's row grows and whe
   await expect(page.locator("[data-review]")).toHaveAttribute("data-grown", "");
 });
 
+test("on a phone Esc closes the index first, then what it lay over", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const index = page.locator("[data-open-index]");
+  for (const [key, under] of [["?", page.locator("[data-keys]")], ["p", page.locator(".rv-proof")]] as const) {
+    await page.keyboard.press(key);
+    await expect(under).toBeVisible();
+    await index.click();
+    await expect(index).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(index).toHaveAttribute("aria-expanded", "false");
+    await expect(under).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(under).toHaveCount(0);
+  }
+});
+
 test("what only one layout can close goes when the window turns into the other", async ({ page }) => {
   deskOnly();
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);

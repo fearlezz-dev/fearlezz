@@ -32,8 +32,10 @@
    three get a wider triangle. */
 .bp-rev { position: relative; display: inline-block; width: 28px; height: 24px; vertical-align: middle; }
 .bp-rev b { position: absolute; inset: 10px 0 auto; text-align: center; font-size: 11px; line-height: 1; color: var(--chalk); }
-.bp-rev[data-digits="3"] { width: 40px; }
-.bp-rev:not([data-digits="1"]) b { top: 12.5px; font-size: 9.5px; letter-spacing: -0.02em; }
+/* More digits get a wider triangle and stand lower in it, never smaller. */
+.bp-rev[data-digits="2"] { width: 32px; }
+.bp-rev[data-digits="3"] { width: 42px; }
+.bp-rev:not([data-digits="1"]) b { top: 11.5px; }
 /* Revision table: its own sheet, a header on the band colour, ruled rows. */
 .bp-revisions { position: relative; background: var(--sheet); }
 .bp-revisions table { position: relative; z-index: 1; width: 100%; border-collapse: collapse; font-size: 13.5px; }

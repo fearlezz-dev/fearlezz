@@ -831,8 +831,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
         if (!e.repeat) press("[data-stage] [data-play]");
       }
       // Esc closes what is open first, then leaves the review for the work page.
-      else if (e.key === "Escape" && keysShown()) setKeysShown(false);
       else if (e.key === "Escape" && indexOpen()) setIndexOpen(false);
+      else if (e.key === "Escape" && keysShown()) setKeysShown(false);
       else if (e.key === "Escape" && proof()) setProof(false);
       else if (e.key === "Escape" && grown()) setGrown(false);
       else if (e.key === "Escape" && draft() && !written()) drop();
