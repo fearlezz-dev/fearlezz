@@ -392,12 +392,53 @@ test("the keys P and T keep the focus where the button they press was", async ({
   // Send a test stays, so it has the focus again once it can be pressed.
   const test = push.locator("[data-send-test]");
   await test.focus();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("t");
   await expect(test).toBeDisabled();
   await expect(test).not.toBeFocused();
   answer();
   await expect(push.locator("[data-test-said]")).toBeVisible();
   await expect(test).toBeFocused();
+});
+
+test("a test push that finds the last browser gone leaves the focus on the card", async ({ page }) => {
+  const world = SETTINGS_STATES["push-on"]!;
+  let browsers = world.push!.browsers.slice(1);
+  await open(page, world, async () => {
+    await page.route((url) => url.pathname === "/api/v2/push", (route) => route.fulfill({ json: { ...world.push, browsers } }));
+    await page.route((url) => url.pathname === "/api/v2/push/test", (route) => {
+      browsers = [];
+      return route.fulfill({ json: { sent: 0, gone: 1, failed: 0 } });
+    });
+  });
+  const push = page.locator("[data-push]");
+  await push.locator("[data-send-test]").focus();
+  await page.keyboard.press("Enter");
+  await expect(push.locator("[data-send-test]")).toHaveCount(0);
+  await expect(push).toBeFocused();
+});
+
+test("Turn on push here waits while Turn off is still at work in this browser", async ({ page }) => {
+  await serve(page, SETTINGS_STATES["push-on"]!);
+  await page.goto("/settings");
+  await settled(page, false);
+  // The browser takes its time to forget its push.
+  await page.evaluate(async () => {
+    const held = window as unknown as { forget: () => void };
+    const waits = new Promise<void>((done) => (held.forget = done));
+    const subscription = (await (await navigator.serviceWorker.getRegistration("/"))!.pushManager.getSubscription())!;
+    const forget = subscription.unsubscribe.bind(subscription);
+    subscription.unsubscribe = async () => {
+      await waits;
+      return forget();
+    };
+  });
+  const push = page.locator("[data-push]");
+  await push.locator("[data-browser]").first().getByRole("button", { name: "Turn off" }).click();
+  const on = push.locator("[data-turn-on]");
+  await expect(on).toBeVisible();
+  await expect(on).toBeDisabled();
+  await page.evaluate(() => (window as unknown as { forget: () => void }).forget());
+  await expect(on).toBeEnabled();
 });
 
 test("Turn off that the host refused leaves push on here, so nothing is left behind", async ({ page }) => {

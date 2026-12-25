@@ -175,7 +175,7 @@ export function pushState(onSignedOut: () => void) {
     settle("browsers", answer);
     if (!answer.ok) return;
     setSaid(testWords(answer.answer));
-    if (answer.answer.gone) void refetch();
+    if (answer.answer.gone) await refetch();
   };
   const choose = async (kind: AskKind, value: boolean) => {
     const before = push();
@@ -279,7 +279,7 @@ export function PushBrowsers(props: { state: PushState }) {
                   <Refused why={errorOn("browsers")} />
                   <span class="st-act st-acts">
                     <Show when={canTurnOn()}>
-                      <Button kind="filled" keyHint="P" disabled={busy() === "on"} onClick={() => void keepFocus(on)} data-turn-on>
+                      <Button kind="filled" keyHint="P" disabled={busy() !== ""} onClick={() => void keepFocus(on)} data-turn-on>
                         {here()?.kind === "stale" ? "Turn push on again" : "Turn on push here"}
                       </Button>
                     </Show>
