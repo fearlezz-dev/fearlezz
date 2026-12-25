@@ -1,8 +1,8 @@
 //! Merging a pull request from its work's page: a person with write access presses merge on a
 //! head that is proven, looked at, no draft and, as GitHub says, merges. The host keeps the merge
-//! as owed GitHub (`outbox::merge`) and its room asks GitHub where the work stands, then sends it,
-//! so GitHub, with its own rules for the branch, has the last word. The review says how far it is
-//! (`Review::merging`).
+//! as owed GitHub (`outbox::merge`) and its room usually asks GitHub where the work stands before
+//! it sends it. GitHub, with its own rules for the branch, has the last word: it refuses a draft the
+//! host did not hear of. The review says how far it is (`Review::merging`).
 
 use fearlezz_proof::review::{Merging, Review};
 use serde::Deserialize;
@@ -69,7 +69,8 @@ pub(crate) async fn merge(req: Request, env: &Env, config: &Config, id: &str) ->
                 event: None,
                 // The review says the merge is asked, and the room sends it right after.
                 derive: Derive::Review,
-                // Observed before it is sent: one that became a draft unheard is withdrawn.
+                // Due at once, so its room usually observes it before it sends: one that became a
+                // draft unheard is then withdrawn, and GitHub refuses it otherwise.
                 wake: Some(now() as f64),
             };
             room::write(env, &run.work, &write).await?;
