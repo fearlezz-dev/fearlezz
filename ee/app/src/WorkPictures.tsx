@@ -37,7 +37,7 @@ function split(run: Run) {
 export function firstOf(run: Run, state: Snapshot): Shown | undefined {
   const { look, alone, groups } = split(run);
   const seen = (list: Shown[]) => list.filter((p) => !isText(p.picture));
-  return firstPicture(seen(look), seen([...alone, ...groups.map((g) => g.members[0]!)]), state.asked);
+  return firstPicture(seen(look), seen([...alone, ...groups.map((g) => g.members[0]!)]), state.what_for);
 }
 
 /** The first changed picture, large: before beside after, or the one there is. */

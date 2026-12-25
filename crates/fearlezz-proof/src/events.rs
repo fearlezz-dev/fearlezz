@@ -268,9 +268,10 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
     /// What was asked of it, from its pull request's description, with where each part stands on
-    /// its newest head.
+    /// its newest head. Not named `asked`, which pages from before the host sent it read as
+    /// another shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asked: Option<Shown>,
+    pub what_for: Option<Shown>,
     /// Every verdict given on its pictures.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdicts: Vec<Verdict>,
@@ -387,7 +388,7 @@ pub enum WorkChange {
         /// What was asked of the work, where its parts stand now, none when its pull request's
         /// description does not say. It stands on what the review does, so they come together.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        asked: Option<Shown>,
+        what_for: Option<Shown>,
     },
     /// Someone made a note.
     Note {

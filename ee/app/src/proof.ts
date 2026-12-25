@@ -439,9 +439,10 @@ runs: Array<Run>,
 review?: Review | null, 
 /**
  * What was asked of it, from its pull request's description, with where each part stands on
- * its newest head.
+ * its newest head. Not named `asked`, which pages from before the host sent it read as
+ * another shape.
  */
-asked?: AskedShown | null, 
+what_for?: AskedShown | null, 
 /**
  * Every verdict given on its pictures.
  */
@@ -551,7 +552,7 @@ review?: Review | null,
  * What was asked of the work, where its parts stand now, none when its pull request's
  * description does not say. It stands on what the review does, so they come together.
  */
-asked?: AskedShown | null, } | { "kind": "note", 
+what_for?: AskedShown | null, } | { "kind": "note", 
 /**
  * The note as it is now.
  */

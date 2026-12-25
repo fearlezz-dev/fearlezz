@@ -88,7 +88,7 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
       return { ...next, notes: (state.notes ?? []).map((n) => now.get(n.id) ?? n) };
     }
     case "review":
-      return { ...next, review: change.review ?? null, asked: change.asked ?? null };
+      return { ...next, review: change.review ?? null, what_for: change.what_for ?? null };
     case "waiting":
       return { ...next, waiting: change.waiting };
     case "closed":

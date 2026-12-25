@@ -37,7 +37,7 @@ fn described(action: &str, number: u64, branch: &str, head: &str, body: Option<&
 }
 
 fn asked_of(path: &str) -> Value {
-    live(path, &[]).json()["asked"].clone()
+    live(path, &[]).json()["what_for"].clone()
 }
 
 /// Where each part of `asked` stands.
@@ -124,6 +124,44 @@ pub(crate) fn what_was_asked_stands_on_what_the_newest_head_showed() {
     assert_eq!(why, "its check failed", "{asked:#}");
 }
 
+/// A split proof whose leg runs again with fewer checks keeps what its gate said of the others, on
+/// the same commit.
+pub(crate) fn a_leg_that_runs_again_keeps_what_the_gate_showed_of_its_other_checks() {
+    review_proven();
+    let (branch, page) = ("asked/split", "/owner/review/pull/163");
+    let head = commit("a163");
+    let parts = vec![
+        part("It saves", &["tests: saves"]),
+        part("It is tidy", &["fmt"]),
+    ];
+    let purpose = "A split proof".to_owned();
+    let body = Asked { purpose, parts }.block();
+    described("opened", 163, branch, &head, Some(&body));
+    let linux = Job::pull("owner/review", 163, branch)
+        .at(&head, 1163)
+        .on("runner-linux")
+        .leg("linux", &["linux"]);
+    let mut tests = entry("tests", "passed");
+    tests["red"] = json!({"verdict": "red", "tests": ["profile::saves"]});
+    let checks = [tests, entry("fmt", "passed")];
+    let run = linux.open(&["tests", "fmt"]);
+    let answer = linux.close_with(&run.id, &checks, &[], &[], &json!({"leg": "linux"}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let gate = linux.gate(&["linux"]);
+    let run = gate.open(&[]);
+    let answer = gate.done(&run.id, &checks, &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(stands(&asked_of(page)), ["shown", "weak"], "the gate");
+
+    let again = linux.again();
+    again.open(&["fmt"]);
+    observed_pull(163);
+    let asked = asked_of(page);
+    assert_eq!(stands(&asked), ["shown", "nothing"], "{asked:#}");
+    let why = &asked["parts"][1]["stands"]["links"][0]["why"];
+    assert_eq!(why, "its check has not ended yet", "{asked:#}");
+}
+
 /// The words follow the description as it is edited, with no CI run, as short plain lines, and
 /// leave the page with their block, also once the pull request closed. Another pull request of the
 /// branch never shows them.
@@ -134,7 +172,7 @@ pub(crate) fn an_edited_description_moves_what_was_asked_and_never_where_it_stan
     // A pull request without the block, as every one from before it.
     described("opened", 161, branch, &head, None);
     let snapshot = live(page, &[]).json();
-    assert!(snapshot.get("asked").is_none(), "{snapshot:#}");
+    assert!(snapshot.get("what_for").is_none(), "{snapshot:#}");
     let job = Job::pull("owner/review", 161, branch).at(&head, 1161);
     let run = job.open(&["tests"]);
     let answer = job.done(&run.id, &[entry("tests", "passed")], &[]);
@@ -160,8 +198,22 @@ pub(crate) fn an_edited_description_moves_what_was_asked_and_never_where_it_stan
     browser.wait_for("document.querySelector('.wk-purpose')?.textContent.startsWith('<img')");
     assert_eq!(
         browser.eval("!window.taken && !document.querySelector('[data-asked] img')"),
-        json!(true)
+        json!(true),
+        "words, never markup"
     );
+
+    // Words another version kept, which do not read back, keep no page from opening, and are
+    // read anew from GitHub.
+    let work = "repo = 'owner/review' AND pull = 161";
+    let bad = format!("UPDATE works SET asked_shown = '{{\"x\": 1}}' WHERE {work}");
+    world().worker.sql(&bad);
+    let bad = "UPDATE pulls SET asked = 'nonsense' WHERE repo = 'owner/review' AND number = 161";
+    world().worker.sql(bad);
+    let opened = live(page, &[]);
+    assert_eq!(opened.status, 200, "{}", opened.text());
+    assert_eq!(opened.json()["what_for"], Value::Null, "left out");
+    described("edited", 161, branch, &head, Some(&body));
+    assert_eq!(stands(&asked_of(page)), ["nothing", "dropped"], "read anew");
 
     // Half a block is none, and taking it out takes the words off the open page.
     described(
@@ -171,14 +223,14 @@ pub(crate) fn an_edited_description_moves_what_was_asked_and_never_where_it_stan
         &head,
         Some("<!-- fearlezz asked -->\nFor: half"),
     );
-    assert_eq!(asked_of(page), Value::Null);
+    assert_eq!(asked_of(page), Value::Null, "half a block");
     browser.wait_for("!document.querySelector('[data-asked]')");
 
     described("edited", 161, branch, &head, Some(&wanted("Closed later")));
     described("closed", 161, branch, &head, Some(&wanted("Closed later")));
-    assert_eq!(asked_of(page)["purpose"], "Closed later");
+    assert_eq!(asked_of(page)["purpose"], "Closed later", "once closed");
     described("edited", 161, branch, &head, Some("Nothing left."));
-    assert_eq!(asked_of(page), Value::Null);
+    assert_eq!(asked_of(page), Value::Null, "taken out once closed");
 
     // The branch's next pull request says its own words, or none.
     described(
@@ -188,9 +240,9 @@ pub(crate) fn an_edited_description_moves_what_was_asked_and_never_where_it_stan
         &head,
         Some(&wanted("The first one's")),
     );
-    assert_eq!(asked_of(page)["purpose"], "The first one's");
+    assert_eq!(asked_of(page)["purpose"], "The first one's", "put back");
     described("opened", 162, branch, &head, None);
-    assert_eq!(asked_of("/owner/review/pull/162"), Value::Null);
+    assert_eq!(asked_of("/owner/review/pull/162"), Value::Null, "another's");
 }
 
 /// Who may not see the work never reads its words; a share link shows them, view only.
@@ -209,11 +261,14 @@ pub(crate) fn what_was_asked_is_seen_by_whoever_sees_the_work() {
     assert!(!stranger.text().contains("Only for"), "{}", stranger.text());
     let writer = sign_in("writer-code", "/");
     let seen = live(page, &[("Cookie", &writer)]).json();
-    assert_eq!(seen["asked"]["purpose"], "Only for who sees it", "{seen:#}");
+    assert_eq!(
+        seen["what_for"]["purpose"], "Only for who sees it",
+        "{seen:#}"
+    );
 
     let (path, _) = share::link(&writer, "share/asked");
     let shared = live(&path, &[]).json();
-    assert_eq!(shared["asked"], seen["asked"], "{shared:#}");
+    assert_eq!(shared["what_for"], seen["what_for"], "{shared:#}");
     let mut browser = browser::Browser::start();
     browser.open(&format!("{}{path}", world().worker.url));
     browser.wait_for("!!document.querySelector('[data-asked]')");

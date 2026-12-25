@@ -767,7 +767,7 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         work: row.work(),
         runs: assemble(runs)?.into_iter().map(|(run, _)| run).collect(),
         review,
-        asked: asked.map(|a| read::<Shown>(&a)).transpose()?,
+        what_for: asked.and_then(|a| told::<Shown>("what was asked", &a)),
         verdicts,
         early: early::yeses(yeses)?,
         waiting: jobs::read(waiting)?,
@@ -859,6 +859,14 @@ pub fn state(word: &str) -> RunState {
         "cancelled" => RunState::Cancelled,
         _ => RunState::Running,
     }
+}
+
+/// JSON the host stored that only tells, so one that does not read back (another version wrote it)
+/// is logged and left out: it never keeps a page from opening or a review from moving.
+pub(crate) fn told<T: serde::de::DeserializeOwned>(what: &str, json: &str) -> Option<T> {
+    read(json)
+        .inspect_err(|error| worker::console_error!("{what} was left out: {error}"))
+        .ok()
 }
 
 /// JSON the host stored, read back.

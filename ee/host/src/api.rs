@@ -155,6 +155,7 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
         db.prepare(
             "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, head_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
              ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, \
+             asked_shown = CASE WHEN works.pull IS COALESCE(excluded.pull, works.pull) THEN works.asked_shown END, \
              pull = COALESCE(excluded.pull, works.pull), pull_title = COALESCE(excluded.pull_title, works.pull_title), \
              pull_url = COALESCE(excluded.pull_url, works.pull_url), gone = NULL, \
              head_at = CASE WHEN works.head IS NOT excluded.head AND NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \

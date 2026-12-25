@@ -497,6 +497,10 @@ fn main() {
             asked::what_was_asked_stands_on_what_the_newest_head_showed,
         ),
         (
+            "a_leg_that_runs_again_keeps_what_the_gate_showed_of_its_other_checks",
+            asked::a_leg_that_runs_again_keeps_what_the_gate_showed_of_its_other_checks,
+        ),
+        (
             "an_edited_description_moves_what_was_asked_and_never_where_it_stands",
             asked::an_edited_description_moves_what_was_asked_and_never_where_it_stands,
         ),

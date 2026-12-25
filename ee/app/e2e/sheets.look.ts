@@ -381,11 +381,15 @@ test("what was asked stands under the large picture, which is the first one a pa
   await page.keyboard.press("Escape");
   // The host says where a part stands, with the review, and when the words are gone.
   const live = world.live as Snapshot;
-  const now = structuredClone(live.asked!);
+  const now = structuredClone(live.what_for!);
+  // A reason that moves while the part stands the same shows too.
+  now.parts![1]!.stands!.links![0]!.why = "1 picture to look at";
+  socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "review", review: live.review, what_for: structuredClone(now) } });
+  await expect(parts.nth(1)).toContainText("ee-page-look: profile/*: 1 picture to look at");
   now.parts![1]!.stands!.standing = "shown";
-  socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "review", review: live.review, asked: now } });
+  socket.send({ kind: "work", seq: live.seq + 2, change: { kind: "review", review: live.review, what_for: now } });
   await expect(parts.nth(1)).toHaveText(/shown$/);
-  socket.send({ kind: "work", seq: live.seq + 2, change: { kind: "review", review: live.review } });
+  socket.send({ kind: "work", seq: live.seq + 3, change: { kind: "review", review: live.review } });
   await expect(asked).toHaveCount(0);
 });
 
@@ -395,10 +399,18 @@ test("a part that waits says your look only to who can give it, and an older run
   await show(page, SHARE_PATH, world);
   await expect(page.locator("[data-part=waits]")).toHaveText(/waits for a look$/);
   await expect(page.locator("[data-asked-head]")).toHaveCount(0);
-  (world.live as Snapshot).asked!.head = "0123456789";
+  (world.live as Snapshot).what_for!.head = "0123456789";
   await page.unrouteAll();
   await show(page, SHARE_PATH, world);
   await expect(page.locator("[data-asked-head]")).toHaveText("Where each part stands is of 0123456, the newest commit.");
+  await expect(page.locator("[data-asked]").getByRole("button")).toHaveCount(0);
+  // Nor does a part open the picture of a local run, on which it never stands.
+  const run = (world.live as Snapshot).runs[0]!;
+  (world.live as Snapshot).what_for!.head = run.head;
+  run.source = { kind: "local", login: "claude" };
+  await page.unrouteAll();
+  await show(page, SHARE_PATH, world);
+  await expect(page.locator("[data-asked]")).toBeVisible();
   await expect(page.locator("[data-asked]").getByRole("button")).toHaveCount(0);
 });
 
@@ -421,7 +433,7 @@ test("a very tall picture is cut large to where it changed, and keeps its room w
 test("with no picture changed, what the work is for leads, and no empty pictures sheet follows", async ({ page }) => {
   const world = structuredClone(WORK.changes!.world);
   for (const check of (world.live as Snapshot).runs.flatMap((r) => r.checks)) if (check.look) check.look.items = check.look.items.filter((p) => p.change === "same");
-  (world.live as Snapshot).asked = { head: (world.live as Snapshot).runs[0]!.head, purpose: "A profile saves on its own" };
+  (world.live as Snapshot).what_for = { head: (world.live as Snapshot).runs[0]!.head, purpose: "A profile saves on its own" };
   await serve(page, world);
   await page.goto(WORK_PATH);
   // The purpose comes right after what the page asks now.

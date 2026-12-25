@@ -18,10 +18,11 @@ export function WhatFor(props: {
   mine: boolean;
   onOpen: (key: string) => void;
 }) {
-  // The first picture of a part that the run shown has: another leg's opens from its own run.
+  // The first picture of a part that the run shown has: another leg's opens from its own run, and
+  // a part never stands on a local run's.
   const opens = (part: AskedShownPart) => {
     const here = new Set(picturesOf(props.run).map((p) => p.key));
-    return props.asked.head === props.run.head ? part.pictures?.find((key) => here.has(key)) : undefined;
+    return props.run.source.kind === "ci" && props.asked.head === props.run.head ? part.pictures?.find((key) => here.has(key)) : undefined;
   };
   return (
     <Sheet title="What it is for" class="wk-for" data={{ "data-asked": "", "aria-label": "What it is for" }}>
@@ -65,9 +66,10 @@ function line(part: AskedShownPart, mine: boolean): JSX.Element {
           <span>{part.dropped || "No reason given."}</span>
         </Show>
         <For each={part.stands?.links}>
-          {({ link, why }) => (
+          {/* Read where it is drawn: an event changes a link in place. */}
+          {(on) => (
             <span>
-              <code>{link.name ? `${link.check}: ${link.name}` : link.check}</code>: {why}
+              <code>{on.link.name ? `${on.link.check}: ${on.link.name}` : on.link.check}</code>: {on.why}
             </span>
           )}
         </For>

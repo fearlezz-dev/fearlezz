@@ -72,13 +72,13 @@ function run(id: string, head: string, state: Run["state"], checks: RunCheck[], 
   return { id, head, base: "main", source, state, opened, checks };
 }
 
-/** Every check passed, `changes` replacing some. */
 /** Where a part of what was asked stands, by its one link: the check, the name and why. */
 const stands = (standing: AskedStanding, link?: [string, string, string]): AskedStands => ({
   standing,
   ...(link ? { links: [{ link: { check: link[0], name: link[1] }, standing, why: link[2] }] } : {}),
 });
 
+/** Every check passed, `changes` replacing some. */
 const allPassed = (changes: Record<string, Partial<RunCheck>> = {}): RunCheck[] =>
   IDS.map((id) => ({ id, started: NOW - 200, entry: passed(id), ...changes[id] }));
 
@@ -603,7 +603,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
             ],
             {
               review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }),
-              asked: {
+              what_for: {
                 head: HEAD,
                 purpose: "A profile saves in one step, and says so",
                 parts: [
@@ -622,7 +622,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
     world: (() => {
       const world = structuredClone(changesWorld());
       const key = "ee-page-look/profile/mobile/light.png";
-      (world.live as Snapshot).asked = {
+      (world.live as Snapshot).what_for = {
         head: HEAD,
         purpose: "A profile saves on its own, so nobody loses what they typed",
         parts: [

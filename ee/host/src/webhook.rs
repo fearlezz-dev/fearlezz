@@ -211,7 +211,8 @@ async fn named(env: &Env, event: &PullEvent) -> worker::Result<()> {
     let id: Option<String> = db
         .prepare(
             "INSERT INTO works (id, repo, repository, branch, pull) VALUES (?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT (repo, branch) DO UPDATE SET pull = excluded.pull \
+             ON CONFLICT (repo, branch) DO UPDATE SET pull = excluded.pull, \
+             asked_shown = CASE WHEN works.pull IS excluded.pull THEN works.asked_shown END \
              RETURNING id",
         )
         .bind(&[

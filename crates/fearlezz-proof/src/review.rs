@@ -896,22 +896,34 @@ fn legs<'a>(
     seen
 }
 
-/// The CI runs whose checks say what `head` shows now, by the rule [`review`] takes them by: the
-/// newest run of each leg that did not end without its proof. A gate repeats what the legs before
-/// it showed, so it no longer counts once one of them ran again after it.
+/// The checks of CI runs that say what `head` shows now: those of the newest run of each leg that
+/// did not end without its proof, as [`review`] takes them, and those the newest finished gate
+/// adds. Only the gate holds a pass its plan reused, or one a leg that ran again with fewer checks
+/// no longer has, so it keeps speaking for each check that no leg took up again after it.
 #[must_use]
-pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Vec<&'a Run> {
-    let live = legs(head, runs, actions);
-    let live: Vec<&Run> = live
-        .iter()
-        .filter_map(|(.., chosen)| Some(&(*chosen)?.0))
-        .collect();
+pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Vec<&'a RunCheck> {
     let at = |run: &Run| runs.iter().position(|(r, _)| r.id == run.id);
-    let leg = live.iter().filter(|r| !is_gate(r)).map(|r| at(r)).min();
-    live.iter()
-        .copied()
-        .filter(|r| !is_gate(r) || leg.is_none_or(|leg| at(r) < leg))
-        .collect()
+    let proving: Vec<&Run> = legs(head, runs, actions)
+        .into_iter()
+        .filter_map(|(.., chosen)| Some(&chosen?.0))
+        .filter(|run| !is_gate(run))
+        .collect();
+    let gate = runs
+        .iter()
+        .map(|(run, _)| run)
+        .find(|run| run.head == head && is_gate(run) && run.state == RunState::Done);
+    let again: Vec<&str> = proving
+        .iter()
+        .filter(|run| gate.is_some_and(|gate| at(run) < at(gate)))
+        .flat_map(|run| &run.checks)
+        .map(|check| check.id.as_str())
+        .collect();
+    let added = gate
+        .into_iter()
+        .flat_map(|run| &run.checks)
+        .filter(|check| !again.contains(&check.id.as_str()));
+    let proved = proving.iter().flat_map(|run| &run.checks);
+    proved.chain(added).collect()
 }
 
 /// The review of `head` from the work's runs (newest first, each with its proof once done),

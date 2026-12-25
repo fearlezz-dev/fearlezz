@@ -183,7 +183,7 @@ export function App(props: { shared?: string | undefined }) {
                             <Failures checks={failedOf(run)} />
                           </Show>
                           <Show when={review()?.weakened.length ? review() : undefined}>{(r) => <Weakenings review={r()} />}</Show>
-                          <Show when={state().asked}>{(asked) => <WhatFor asked={asked()} run={run} mine={!props.shared && !state().work.closed && canSay(viewer())} onOpen={(key) => door.show(true, key)} />}</Show>
+                          <Show when={state().what_for}>{(asked) => <WhatFor asked={asked()} run={run} mine={!props.shared && !state().work.closed && canSay(viewer())} onOpen={(key) => door.show(true, key)} />}</Show>
                           <Show when={limitsOf(run, state().runs).length}>
                             <Unshown items={limitsOf(run, state().runs)} />
                           </Show>

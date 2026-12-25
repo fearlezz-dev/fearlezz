@@ -18,7 +18,7 @@
 //! page, which is where they act.
 
 use fearlezz_proof::asked::{Asked, Seen, Shown};
-use fearlezz_proof::events::{RunCheck, WorkChange};
+use fearlezz_proof::events::WorkChange;
 use fearlezz_proof::review::{self, Merging, Review, State};
 use serde::Deserialize;
 use worker::{D1Database, Env};
@@ -82,7 +82,7 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         }
         None => Vec::new(),
     };
-    let asked = asked(&row, &of, &review)?;
+    let asked = asked(&row, &of, &review);
     let shown = asked.as_ref().map(serde_json::to_string).transpose()?;
     let changed = row.review.as_deref() != Some(text.as_str()) || row.asked_shown != shown;
     if changed {
@@ -98,21 +98,21 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
     let event = changed.then(|| {
         Event::work(WorkChange::Review {
             review: Some(review),
-            asked,
+            what_for: asked,
         })
     });
     work::commit(env, &db, pages, work, statements, event).await
 }
 
 /// What was asked of the work, with where each part stands on what the runs of the head `review`
-/// is of showed, by the runs that count for it and the verdicts `review` holds. None without a
+/// is of showed, by the checks that count for it and the verdicts `review` holds. None without a
 /// pull request whose description says it.
-fn asked(row: &Row, of: &work::OfHead, review: &Review) -> worker::Result<Option<Shown>> {
-    let Some(asked) = row.asked.as_deref() else {
-        return Ok(None);
-    };
-    let runs = review::evidence(&review.head, &of.runs, &of.actions);
-    let checks: Vec<&RunCheck> = runs.iter().flat_map(|r| &r.checks).collect();
+fn asked(row: &Row, of: &work::OfHead, review: &Review) -> Option<Shown> {
+    let asked = row
+        .asked
+        .as_deref()
+        .and_then(|a| work::told::<Asked>("what was asked", a))?;
+    let checks = review::evidence(&review.head, &of.runs, &of.actions);
     let seen = Seen {
         checks: &checks
             .iter()
@@ -125,8 +125,7 @@ fn asked(row: &Row, of: &work::OfHead, review: &Review) -> worker::Result<Option
         pictures: &review.pictures,
         going: matches!(review.state, State::Ci | State::Running),
     };
-    let asked = work::read::<Asked>(asked)?;
-    Ok(Some(Shown::of(&asked, &review.head, &seen)))
+    Some(Shown::of(&asked, &review.head, &seen))
 }
 
 /// Where merging the head `review` is of stands: nothing to say until it is approved and GitHub
