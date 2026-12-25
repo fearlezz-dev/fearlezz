@@ -202,6 +202,46 @@ fn a_question_with_a_picture_prints_a_link_that_opens_it() {
     );
 }
 
+/// The door, the question and a refusal are one drawing, in light and in dark, and each carries
+/// all of it, so the gate opens no address for its looks to anyone without the link.
+#[test]
+fn every_page_of_the_gate_carries_the_shared_style() {
+    let repo = repo();
+    let link = link(&ask(&repo, QUESTION));
+    let door = send(link.port, "GET", &link.path, &[], b"");
+    let closed = send(link.port, "GET", "/__fearlezz/", &[], b"");
+    let browser = Browser::open(&link);
+    let page = browser.get("/__fearlezz/");
+    for (name, reply, status) in [
+        ("door", door, 200),
+        ("closed", closed, 403),
+        ("page", page, 200),
+    ] {
+        assert_eq!(reply.status, status, "{name}");
+        let body = String::from_utf8_lossy(&reply.body);
+        for part in [
+            "Atkinson Hyperlegible Next",
+            "SIL OPEN FONT LICENSE",
+            "--page: #eef3fa",
+            "(prefers-color-scheme: dark)",
+            "--page: #0a2347",
+            "(prefers-reduced-motion: reduce)",
+        ] {
+            assert!(body.contains(part), "{name} has no {part}");
+        }
+        assert!(!body.contains("<!--style-->"), "{name}");
+        let policy = reply.header("content-security-policy").unwrap();
+        for part in [
+            "default-src 'none'",
+            "font-src data:",
+            "script-src 'self'",
+            "frame-ancestors 'self'",
+        ] {
+            assert!(policy.contains(part), "{name}: {policy}");
+        }
+    }
+}
+
 /// The agent acts on lines that start with `next: `, which only Fearlezz may write.
 #[test]
 fn a_note_cannot_pass_for_a_line_of_fearlezz() {
