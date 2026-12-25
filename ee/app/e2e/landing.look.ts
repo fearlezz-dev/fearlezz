@@ -322,20 +322,36 @@ test("the ring holds the covered button, and the arrows run from the note to it,
   }
 });
 
-test("an arrow starts from the words of the note also when their font comes in late", async ({ page, isMobile }) => {
+test("an arrow starts from the words of the note also when a narrower font comes in late", async ({ page, isMobile }) => {
   test.skip(isMobile, "there the arrow starts above the note");
-  let late = 0;
-  await page.route(/italic.*\.woff2/, async (route) => {
-    late++;
-    await new Promise((done) => setTimeout(done, 1500));
-    await route.continue();
-  });
   await show(page, "/", LANDING);
   await drawn(page);
-  expect(late).toBeGreaterThan(0);
-  const at = await shown(page, { note: "[data-note]", toSpot: ".l-to-spot" });
-  expect(at.toSpot.left - at.note.right).toBeGreaterThan(0);
-  expect(at.toSpot.left - at.note.right).toBeLessThan(20);
+  const look = async () => {
+    const { note, toSpot } = await shown(page, { note: "[data-note]", toSpot: ".l-to-spot" });
+    const around = await page.evaluate(() => ["[data-film]", ".l-note", ".is-now .l-phone", ".is-now [data-pay]", "[data-got]", "[data-next]"].map((s) => document.querySelector<HTMLElement>(s)!).map((e) => [e.offsetWidth, e.offsetHeight]));
+    return { words: note.right, arrow: toSpot.left, around };
+  };
+  const before = await look();
+  expect(before.arrow - before.words).toBeGreaterThan(0);
+  expect(before.arrow - before.words).toBeLessThan(20);
+  await page.evaluate(async () => {
+    // The file of the note's own font, wherever the build put it.
+    const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules].map((rule) => ({ rule, from: sheet.href ?? location.href })));
+    const { rule, from } = rules.find(({ rule }) => rule instanceof CSSFontFaceRule && rule.style.getPropertyValue("font-family").includes("Drafting Hand"))!;
+    const file = new URL(/url\("?([^")]+)/.exec(rule.cssText)![1]!, from).href;
+    const late = new FontFace("Late", `url("${file}")`, { sizeAdjust: "90%", weight: "200 800", style: "italic" } as FontFaceDescriptors);
+    document.fonts.add(late);
+    document.querySelector<HTMLElement>(".l-note")!.style.fontFamily = '"Late", "Drafting Hand"';
+    await late.load();
+  });
+  await drawn(page);
+  const after = await look();
+  // An arrow that stayed where it was would now start too far from the words, and nothing but the
+  // font says that they moved: no part around them changed size.
+  expect(before.arrow - after.words).toBeGreaterThan(30);
+  expect(after.around).toEqual(before.around);
+  expect(after.arrow - after.words).toBeGreaterThan(0);
+  expect(after.arrow - after.words).toBeLessThan(20);
 });
 
 test("what is written outside the sheet can be read on paper", async ({ page }) => {
@@ -671,13 +687,13 @@ test.describe("with motion", () => {
   test("paying again while the details still fall puts each back in its field", async ({ page }) => {
     await show(page, "/", LANDING);
     await page.locator(".l-sides").evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
-    // Pays in the same frame in which the letters are seen to fall.
+    // Pays in the same frame in which a letter is seen on its way.
     const motions = await page.evaluate(
       () =>
         new Promise<number[]>((done) => {
           const all = [...document.querySelectorAll<HTMLElement>(".l-letter")];
           const look = () => {
-            if (!all.some((e) => e.getAnimations().length)) {
+            if (!all.some((e) => e.getAnimations().length && !/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(getComputedStyle(e).transform))) {
               requestAnimationFrame(look);
               return;
             }
@@ -719,6 +735,8 @@ test.describe("with motion", () => {
         const of = (s: string) => document.querySelector(s)!.getBoundingClientRect();
         return [of(".is-now [data-keys]").top < of(".is-now [data-pay]").bottom - 20, of(".is-next [data-keys]").top < of(".is-next .l-phone").bottom - 100, of(".is-next [data-pay]").bottom < of(".is-next [data-keys]").top];
       }, press);
+    // The first time has come to its end, so what follows is the second.
+    await expect.poll(async () => (await covers())[0], { timeout: 9000 }).toBe(true);
     // Its keyboard starts closed, comes up over the button, and in the next run under it.
     expect((await covers(true)).slice(0, 2)).toEqual([false, false]);
     // Each plays when it is reached, and on a phone the next run is further down.
@@ -852,19 +870,16 @@ test("copying again starts its word anew, however fast it is pressed", async ({ 
   await page.waitForTimeout(700);
   await expect(button).toHaveText("Copied");
   await expect(page.locator("[data-copy-said]")).toHaveText("Copied");
-  // The same words are said again only when they went away in between.
-  const said = await page.locator("[data-copy-said]").evaluate(
-    (e) =>
-      new Promise<string[]>((done) => {
-        const heard: string[] = [];
-        new MutationObserver(() => {
-          heard.push(e.textContent!.trim());
-          if (heard.length === 2) done(heard);
-        }).observe(e, { childList: true, characterData: true, subtree: true });
-        document.querySelector<HTMLElement>("[data-copy-setup]")!.click();
+  // The same words are said again only when they went away for longer than a moment's work.
+  const between = await button.evaluate(
+    (e: HTMLElement) =>
+      new Promise<string>((done) => {
+        e.click();
+        setTimeout(() => done(document.querySelector("[data-copy-said]")!.textContent!.trim()), 0);
       }),
   );
-  expect(said).toEqual(["", "Copied"]);
+  expect(between).toBe("");
+  await expect(page.locator("[data-copy-said]")).toHaveText("Copied");
 });
 
 test("the page is the same paper and blueprint in light and dark", async ({ page }) => {
