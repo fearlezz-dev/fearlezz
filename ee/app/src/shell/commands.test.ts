@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Home, Listed } from "../proof";
-import { type Entry, Registry, jumps, matching } from "./commands";
+import { type Entry, Registry, jumps, mending, personal, matching } from "./commands";
 
 const listed = (repository: string, branch: string, number?: number): Listed => ({
   work: { repository, branch, ...(number ? { pull: { number, title: "a new pricing table" } } : {}) },
@@ -28,7 +28,7 @@ const home: Home = {
   ],
 };
 
-const entry = (id: string, title: string, more: Partial<Entry> = {}): Entry => ({ id, kind: "command", title, run: () => {}, ...more });
+const entry = (id: string, title: string, more: Partial<Omit<Entry, "stays" | "run">> = {}): Entry => ({ id, kind: "command", title, run: () => {}, ...more });
 const titles = (entries: Entry[]) => entries.map((e) => e.title);
 
 describe("the palette's jumps", () => {
@@ -38,17 +38,18 @@ describe("the palette's jumps", () => {
     expect(all.map((e) => [e.kind, e.title])).toEqual([
       ["page", "Needs you"],
       ["page", "Repositories"],
+      ["page", "Settings"],
       ["work", "feat/pricing"],
       ["work", "fix/queue"],
       ["repository", "owner/site"],
       ["repository", "owner/tool"],
     ]);
     for (const e of all) e.run();
-    expect(went).toEqual(["/", "/repositories", "/owner/site/pull/12", "/owner/tool/work/fix/queue", "/owner/site", "/owner/tool"]);
+    expect(went).toEqual(["/", "/repositories", "/settings", "/owner/site/pull/12", "/owner/tool/work/fix/queue", "/owner/site", "/owner/tool"]);
   });
 
   test("with nobody signed in, only the pages", () => {
-    expect(titles(jumps(undefined, () => {}))).toEqual(["Needs you", "Repositories"]);
+    expect(titles(jumps(undefined, () => {}))).toEqual(["Needs you", "Repositories", "Settings"]);
   });
 
   test("a work says its repository and pull request, so a search finds it by either", () => {
@@ -56,6 +57,46 @@ describe("the palette's jumps", () => {
     expect(pricing.detail).toBe("owner/site #12");
     expect(titles(matching([pricing], "#12"))).toEqual(["feat/pricing"]);
     expect(titles(matching([pricing], "pricing table"))).toEqual(["feat/pricing"]);
+  });
+});
+
+describe("the palette and who is signed in", () => {
+  const went: string[] = [];
+  const go = (path: string) => void went.push(path);
+  const again = async () => {};
+  const elsewhere = async () => "";
+
+  test("settings are found by their name and by their command", () => {
+    const pages = jumps(home, go);
+    expect(titles(matching(pages, "sett"))).toEqual(["Settings"]);
+    expect(titles(matching(pages, "/settings"))).toEqual(["Settings"]);
+  });
+
+  test("signed out, it offers a sign in that leads back to this page, and commands say why not", () => {
+    const [signIn, ...rest] = mending({ kind: "signed-out" }, "/owner/site/pull/12", go, again);
+    expect([signIn!.title, rest.length]).toEqual(["Sign in", 0]);
+    signIn!.run();
+    expect(went.pop()).toBe("/login?next=%2Fowner%2Fsite%2Fpull%2F12");
+    // Nor back to where a sign in that did not finish was left: that page has nothing to show then.
+    mending({ kind: "signed-out" }, "/callback", go, again)[0]!.run();
+    expect(went.pop()).toBe("/login?next=%2F");
+    expect(new Set(personal({ kind: "signed-out" }, go, elsewhere).map((e) => e.why))).toEqual(new Set(["Sign in first."]));
+  });
+
+  test("when the host could not say who is signed in, it offers to try again and never says to sign in", () => {
+    const failed = { kind: "failed", why: "The host could not be reached; try again." } as const;
+    expect(titles(mending(failed, "/settings", go, again))).toEqual(["Try again"]);
+    expect(personal(failed, go, elsewhere).some((e) => e.why)).toBe(false);
+  });
+
+  test("signed in, nothing is to mend", () => {
+    expect(mending({ kind: "home", home }, "/settings", go, again)).toEqual([]);
+    expect(personal({ kind: "home", home }, go, elsewhere).some((e) => e.why)).toBe(false);
+  });
+
+  test("before the host answered, it says nothing of it", () => {
+    expect(mending(undefined, "/settings", go, again)).toEqual([]);
+    expect(personal(undefined, go, elsewhere)).toEqual([]);
   });
 });
 

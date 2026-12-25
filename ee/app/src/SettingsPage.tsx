@@ -1,18 +1,22 @@
 // Your settings, in the shell: where you are signed in (this browser and each CLI, with when each
 // ends) with sign out per CLI and everywhere else, the share links you made with revoke, browser
-// push (`PushSettings.tsx`). Only you see it; every row is also a / command.
+// push (`PushSettings.tsx`). Only you see it. Its head says so, or the one thing that needs
+// mending; what went wrong with a press is said on the card it was made on.
 
 import { For, Match, Show, Switch, createResource, createSignal, onCleanup } from "solid-js";
-import { post } from "./api";
+import { type Said, post } from "./api";
 import { Fill } from "./Ghost";
 import { Icon } from "./icons";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
-import { PushBrowsers, PushLooks, WhatPushes, pushState } from "./PushSettings";
+import { nextStep } from "./push";
+import { PushBrowsers, PushLooks, Refused, WhatPushes, pushState } from "./PushSettings";
 import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
 import { Frame } from "./shell/Frame";
+import { signInFrom } from "./place";
+import { sentence } from "./sentence";
 import { signOutHere } from "./signout";
 import "./settings.css";
 
@@ -32,30 +36,40 @@ export function SettingsPage() {
   const tick = setInterval(() => setNow(Date.now() / 1000), 30_000);
   onCleanup(() => clearInterval(tick));
   document.title = "Your settings · Fearlezz";
-  const [error, setError] = createSignal("");
-  const push = pushState(setError);
+  // Reading the settings again says that the sign in ended, and leads to a new one.
+  const push = pushState(() => void refetch());
+  const [error, setError] = createSignal<{ card: "signed-in" | "shares"; why: string }>();
+  const errorOn = (card: "signed-in" | "shares") => (error()?.card === card ? error()?.why : undefined);
   const [busy, setBusy] = createSignal("");
+  /** Keeps why the host refused a write made on `card`. One it took, or refused since the sign in
+   * ended, changed what the page shows; any other leaves the page as it stands. */
+  const settle = (card: "signed-in" | "shares", said: Said<unknown>) => {
+    setBusy("");
+    setError(said.ok ? undefined : { card, why: sentence(said.error) });
+    if (said.ok || said.signedOut) void refetch();
+  };
   const signOut = async (body: object, which: string) => {
     setBusy(which);
-    const said = await post("/api/v2/settings/sign-out", body);
-    setBusy("");
-    setError(said.ok ? "" : said.error);
-    refetch();
+    settle("signed-in", await post("/api/v2/settings/sign-out", body));
   };
   const revoke = async (id: string) => {
     setBusy(id);
-    const said = await post(`/api/v2/shares/${id}/revoke`, {});
-    setBusy("");
-    setError(said.ok ? "" : said.error);
-    refetch();
+    settle("shares", await post(`/api/v2/shares/${id}/revoke`, {}));
   };
+  const step = () => (!read.error && read()?.kind === "settings" ? nextStep(push.here(), push.failed()) : undefined);
   return (
     <Frame
       page="settings"
       head={
         <header class="st-head">
           <h1 data-headline>Your settings</h1>
-          <p>Only you see this page. Every row here is also a / command.</p>
+          <Show when={step()} fallback={<p>Only you see this page.</p>}>
+            {(what) => (
+              <p class="st-step" data-next-step>
+                {what()} <a href="#push">Go to notifications</a>
+              </p>
+            )}
+          </Show>
         </header>
       }
     >
@@ -69,7 +83,7 @@ export function SettingsPage() {
         </Match>
         <Match when={read()?.kind === "signed-out"}>
           <div class="st-alone">
-            <Fill icon={<Icon name="eye" />} action={<LinkButton kind="text" href="/login?next=%2Fsettings">Sign in</LinkButton>}>
+            <Fill icon={<Icon name="eye" />} action={<LinkButton kind="text" href={signInFrom("/settings")}>Sign in</LinkButton>}>
               Sign in to see your settings.
             </Fill>
           </div>
@@ -77,15 +91,10 @@ export function SettingsPage() {
         <Match when={read()?.kind === "settings" && (read() as { settings: Settings }).settings}>
           {(settings) => (
             <div class="st-grid" data-settings>
-              <Show when={error()}>
-                <p class="st-error" role="alert">
-                  {error()}
-                </p>
-              </Show>
               <div class="st-col">
-                <SignedIn settings={settings()} now={now()} busy={busy()} onSignOut={signOut} />
+                <SignedIn settings={settings()} now={now()} busy={busy()} refused={errorOn("signed-in")} onSignOut={signOut} />
                 <PushBrowsers state={push} />
-                <Shares settings={settings()} now={now()} busy={busy()} onRevoke={(id) => void revoke(id)} />
+                <Shares settings={settings()} now={now()} busy={busy()} refused={errorOn("shares")} onRevoke={(id) => void revoke(id)} />
               </div>
               <div class="st-col">
                 <WhatPushes state={push} />
@@ -102,7 +111,7 @@ export function SettingsPage() {
   );
 }
 
-function SignedIn(props: { settings: Settings; now: number; busy: string; onSignOut: (body: object, which: string) => void }) {
+function SignedIn(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onSignOut: (body: object, which: string) => void }) {
   return (
     <section class="st-signed" data-signed-in>
       <Card level="normal" title="Signed in places" count={<code>/sign out</code>}>
@@ -147,6 +156,7 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; onSign
           </p>
         </Show>
         <p class="st-note">A CLI stays signed in until it has been quiet for 30 days. It can only read: notes and where review stands.</p>
+        <Refused why={props.refused} />
         <span class="st-act">
           <Button kind="outline" disabled={props.busy === "others"} onClick={() => props.onSignOut({ others: true }, "others")} data-sign-out-others>
             Sign out everywhere else
@@ -157,10 +167,11 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; onSign
   );
 }
 
-function Shares(props: { settings: Settings; now: number; busy: string; onRevoke: (id: string) => void }) {
+function Shares(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onRevoke: (id: string) => void }) {
   return (
     <section class="st-shares" id="shares" data-shares>
       <Card level="normal" title="Shares you made" count={<code>/shares</code>}>
+        <Refused why={props.refused} />
         <Show
           when={props.settings.shares.length > 0}
           fallback={

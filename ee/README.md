@@ -107,8 +107,8 @@ request:
 | `/<owner>/<repo>/pull/<n>` | The same page, by its pull request. |
 | `/-/share/<token>` | The work's page through a share link: for anyone, view only (see Share links). A GitHub owner never starts with a dash, so `/-/` names no repository. |
 | `/live/...` | A page's live connection, at `/live` before the page's path. |
-| `/settings` | Your settings: where you are signed in and the share links you made, for the session's person only; signed out it leads to sign in first. |
-| `/login`, `/callback`, `/logout` | GitHub sign in. |
+| `/settings` | Your settings: where you are signed in, your notifications and the share links you made, for the session's person only; signed out it leads to sign in first. |
+| `/login`, `/callback`, `/logout` | GitHub sign in. A sign in that did not finish (stopped on GitHub, too old, or GitHub did not answer) stays at `/callback`, which says why in the host's own words, never the address's, and starts it again, back to where it began. |
 
 The page is a Solid app (`ee/app`) the worker serves from its static assets: the same
 `index.html` for every page, which draws itself from its live connection. An unknown work, or a
@@ -289,6 +289,13 @@ request on GitHub one click away. With nothing to do it says so, and what CI pro
 is never shown as nothing waiting. The band of the overview, a repository's page, a work's page
 and the settings names how many asks wait. Signed out, `/` is
 the landing; the list of works and repositories is at `/repositories`.
+
+**Jump.** `/` on any page, or the band's Jump, opens one list (`ee/app/src/shell/Palette.tsx`): the
+pages, the settings among them, which a phone's band has no room for; the person's works and
+repositories; and commands. Signed out it offers a sign in that leads back to the page it was
+opened on. When the host could not say who is signed in, it says that the works could not be loaded
+and offers to try again, and never tells a person who may be signed in to sign in. A share link's
+page has none of it.
 
 **Pictures.** A work's page opens with its first changed picture, large, before beside after: the
 first one a part of what was asked names, when the snapshot says what was asked, else the first
@@ -784,7 +791,12 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
 with Turn off and this one marked, the note for phones, Send a test (T), What pushes, and how a
-push looks. `tests/ee` drives it against a fake push service that decrypts what it got with the
+push looks. The page's head says that only you see it, or in its place the one thing that needs
+mending: push that no longer reaches this browser, since the host has a new key (Turn push on
+again), or notifications that could not be loaded (Try again). Push that is off, blocked or not
+to be had here is no fault: its card says how to get it, and notices when a person allowed
+notifications and comes back. A press the host refused says why on its own card, and one refused
+since the sign in ended leads to signing in again. `tests/ee` drives it against a fake push service that decrypts what it got with the
 browser's keys.
 
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt

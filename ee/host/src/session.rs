@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use worker::{Env, Headers, Request, Response, Url};
 
 use crate::access::{Person, Via};
-use crate::{Answer, Config, Refusal, crypto, github, now};
+use crate::{Answer, Config, Refusal, crypto, github, now, pages};
 
 const SESSION: &str = "session";
 /// The sign in in flight: its state and where to go after.
@@ -78,7 +78,38 @@ pub async fn login(req: &Request, config: &Config) -> Answer {
     Ok(redirect(authorize.as_str(), &[cookie])?)
 }
 
+/// `/callback`: where GitHub sends a person back to. A sign in that did not finish answers a page
+/// that says why and starts it again, with the status its refusal has.
 pub async fn callback(req: &Request, env: &Env, config: &Config) -> Answer {
+    match finish(req, env, config).await {
+        Err(refusal) => unfinished(req, env, config, refusal).await,
+        finished => finished,
+    }
+}
+
+/// The page of a sign in `refusal` stopped: the host's own words and the path the sign in began
+/// at, both from the host alone, so nothing an address says shows on it.
+async fn unfinished(req: &Request, env: &Env, config: &Config, refusal: Refusal) -> Answer {
+    let next = match cookie(req, SIGNIN)? {
+        Some(sealed) => crypto::unseal::<Signin>(&config.signing_key, SIGNIN, &sealed)
+            .await?
+            .map(|signin| signin.next),
+        None => None,
+    };
+    let data = serde_json::json!({
+        "kind": "sign-in-failed",
+        "why": refusal.message,
+        "next": next.as_deref().unwrap_or("/"),
+    });
+    match pages::app_with(env, config, &data).await {
+        Ok(page) => Ok(page.with_status(refusal.status)),
+        // Without the page's assets the person still reads why.
+        Err(_) => Err(refusal),
+    }
+}
+
+/// Finishes the sign in GitHub sent a person back from: a session, and on to where it began.
+async fn finish(req: &Request, env: &Env, config: &Config) -> Answer {
     let url = req.url()?;
     let query = |name: &str| {
         url.query_pairs()
@@ -92,6 +123,9 @@ pub async fn callback(req: &Request, env: &Env, config: &Config) -> Answer {
     let signin = signin
         .filter(|s| s.exp > now() && query("state").as_deref() == Some(s.state.as_str()))
         .ok_or_else(|| Refusal::new(400, "this sign in was not started here; sign in again"))?;
+    if query("error").as_deref() == Some("access_denied") {
+        return Err(Refusal::new(400, "you stopped the sign in on GitHub"));
+    }
     let code = query("code").ok_or_else(|| Refusal::new(400, "GitHub sent no code"))?;
     let token = github::exchange(config, &code, &callback_url(config))
         .await?

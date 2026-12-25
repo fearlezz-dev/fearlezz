@@ -13,6 +13,7 @@ import type { Merging, Review, Run, Snapshot } from "./proof";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
 import { short } from "./short";
 import type { Looks } from "./rounds";
+import { sentence, stopped } from "./sentence";
 import { type Headline, conflictBeside, headline } from "./standing";
 import { StuckSheet, stuckShown } from "./StuckSheet";
 import { LookList, looksSaid } from "./WorkLooks";
@@ -22,12 +23,6 @@ type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "m
 
 /** Names in a list as a sentence says them: `a`, `a and b`, `a, b and c`. */
 const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
-
-/** A full stop at the end of `text`, unless it ends a sentence already. */
-const stopped = (text: string) => `${text}${/[.!?]$/.test(text) ? "" : "."}`;
-
-/** The first letter up, as a sentence starts, and a full stop at its end. */
-const sentence = (text: string) => stopped(`${text.charAt(0).toUpperCase()}${text.slice(1)}`);
 
 /** The newest finished CI run of the head `review` is of: what an accept or a merge is asked on,
  * since a local run proves nothing. */

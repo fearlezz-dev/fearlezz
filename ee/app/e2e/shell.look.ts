@@ -3,7 +3,7 @@
 // Esc back to the overview. Stills are `shell/<state>/<theme>`; the project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { show } from "./host";
+import { serve, settled, show } from "./host";
 import { NEEDS_STATES, REPOSITORY, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
 
 /** The settings of a person signed in, so the palette also offers their works and repositories. */
@@ -190,4 +190,62 @@ test("the phone sheet's X is big enough for a thumb", async ({ page, isMobile })
   const size = (await palette(page).getByRole("button", { name: "Close" }).boundingBox())!;
   expect(size.width).toBeGreaterThanOrEqual(44);
   expect(size.height).toBeGreaterThanOrEqual(44);
+});
+
+test("Jump leads to the settings by touch and by key, on a phone too", async ({ page }) => {
+  await show(page, "/repositories", SETTINGS);
+  await page.keyboard.press("/");
+  await page.keyboard.type("sett");
+  await expect(palette(page).getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings");
+  // Nothing typed, it is among the first lines, so a phone shows it without scrolling.
+  await page.locator("[data-jump]").click();
+  const settings = palette(page).getByRole("option", { name: /^Settings/ });
+  await expect(settings).toBeInViewport({ ratio: 1 });
+  await settings.click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings");
+});
+
+test("signed out, Jump offers a sign in that leads back here", async ({ page }) => {
+  await serve(page, { ...SETTINGS, home: "signed-out" });
+  await page.route((url) => url.pathname === "/login", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>GitHub</title>" }));
+  await page.goto("/settings");
+  await settled(page, false);
+  await page.keyboard.press("/");
+  await page.keyboard.type("sign in");
+  await expect(palette(page).getByRole("option").first()).toHaveText(/^Sign in/);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("next") === "/settings");
+});
+
+test("when the host cannot say who is signed in, Jump says so and Try again fills it", async ({ page }) => {
+  await serve(page, SETTINGS);
+  let down = true;
+  await page.route((url) => url.pathname === "/api/v2/home", (route) => (down ? route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }) : route.fallback()));
+  await page.goto("/settings");
+  await settled(page, false);
+  await page.keyboard.press("/");
+  const again = palette(page).getByRole("option", { name: /^Try again/ });
+  await expect(again).toContainText("your works and repositories could not be loaded");
+  // Nobody is told to sign in who may be signed in already.
+  await expect(palette(page).getByText("Sign in first.")).toHaveCount(0);
+  down = false;
+  await page.keyboard.type("try");
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toBeVisible();
+  await page.getByRole("combobox").fill("");
+  await expect(palette(page).getByRole("option", { name: "feat/profile-save" })).toBeVisible();
+  await expect(again).toHaveCount(0);
+});
+
+test("signing out everywhere else from Jump says when it did not happen", async ({ page }) => {
+  await serve(page, SETTINGS);
+  await page.route((url) => url.pathname === "/api/v2/settings/sign-out", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await page.goto("/settings");
+  await settled(page, false);
+  await page.keyboard.press("/");
+  await page.keyboard.type("everywhere");
+  await page.keyboard.press("Enter");
+  await expect(palette(page).getByRole("status")).toHaveText("Not signed out elsewhere: the proof host failed; try again.");
 });

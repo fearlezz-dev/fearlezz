@@ -1,6 +1,7 @@
 // Which page the app is on, from its path: the home page (what needs the person, or the landing
 // for anyone else), the list of their works and repositories, their settings, a repository's
-// page, a work's page, or a work's page through a share link, which only views.
+// page, a work's page, a work's page through a share link, which only views, or where GitHub
+// sends a person back to after a sign in that did not finish.
 
 import type { Work } from "./proof";
 
@@ -8,6 +9,7 @@ export type Place =
   | { kind: "home" }
   | { kind: "repositories" }
   | { kind: "settings" }
+  | { kind: "sign-in" }
   | { kind: "repository"; repository: string } | { kind: "share"; token: string } | { kind: "work" };
 
 export function placeOf(path: string): Place {
@@ -15,12 +17,17 @@ export function placeOf(path: string): Place {
   if (parts.length === 0) return { kind: "home" };
   // A path of one part names no repository, so these are free.
   if (parts.length === 1 && parts[0] === "settings") return { kind: "settings" };
+  if (parts.length === 1 && parts[0] === "callback") return { kind: "sign-in" };
   if (parts.length === 1 && parts[0] === "repositories") return { kind: "repositories" };
   // A GitHub owner never starts with a dash, so `/-/` names no repository.
   if (parts.length === 3 && parts[0] === "-" && parts[1] === "share") return { kind: "share", token: parts[2]! };
   if (parts.length === 2) return { kind: "repository", repository: parts.map(decodeURIComponent).join("/") };
   return { kind: "work" };
 }
+
+/** Where signing in starts so that it leads back to `path`, or home from where an earlier sign in
+ * ended, which has nothing to show once a person is signed in. */
+export const signInFrom = (path: string) => `/login?next=${encodeURIComponent(placeOf(path).kind === "sign-in" ? "/" : path)}`;
 
 /** The token of the share link this page is opened through, if any. */
 export function sharedBy(path: string): string | undefined {

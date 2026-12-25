@@ -173,6 +173,8 @@ describe("where the page is", () => {
     expect(placeOf("/owner/repo/work/feat/x")).toEqual({ kind: "work" });
     expect(placeOf("/owner/repo/pull/3")).toEqual({ kind: "work" });
     expect(placeOf("/-/share/abc")).toEqual({ kind: "share", token: "abc" });
+    // Where GitHub sends a person back to, which only shows when the sign in did not finish.
+    expect(placeOf("/callback")).toEqual({ kind: "sign-in" });
     expect(sharedBy("/owner/repo/pull/3")).toBeUndefined();
   });
 

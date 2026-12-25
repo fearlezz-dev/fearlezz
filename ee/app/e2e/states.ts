@@ -1321,11 +1321,12 @@ const PUSH_ON: Push = {
 };
 
 /** The settings page's states: `settings/<name>`. The band names the person from their home.
- * `full` has push off, `push-on` has it on here and on a phone, and `push-not-set-up` is on a host
- * without a key to push with. */
+ * `full` has push off, `push-on` has it on here and on a phone, `push-not-set-up` is on a host
+ * without a key to push with, and `push-stale` has push on here with a key the host no longer has. */
 export const SETTINGS_STATES: Record<string, World> = {
   full: { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] } },
   empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] }, push: { browsers: [], off: [] } },
   "push-on": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT },
   "push-not-set-up": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] }, pushOff: true },
+  "push-stale": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT, pushKey: "BOLDKEYS" },
 };

@@ -4,12 +4,13 @@
 // (`GET /api/v2/push`).
 
 import { For, Match, Show, Switch, createResource, createSignal, onCleanup, onMount } from "solid-js";
-import { post } from "./api";
+import { type Said, post } from "./api";
 import { Button } from "./parts/Button";
 import { Card, Inner } from "./parts/Card";
 import { CheckBox } from "./parts/CheckBox";
 import { Mark } from "./parts/Mark";
-import { type Browser, type Here, KINDS, type Push, browserWords, idOf, keyBytes, toggled, whyNot } from "./push";
+import { type Browser, type Here, KINDS, type Push, type Tested, browserWords, idOf, keyBytes, testWords, toggled, whyNot } from "./push";
+import { sentence } from "./sentence";
 import { paletteOpen, typing } from "./shell/Palette";
 import type { AskKind } from "./proof";
 
@@ -29,8 +30,11 @@ async function pushOf(): Promise<Push> {
 
 const apple = () => /iPhone|iPad/.test(navigator.userAgent);
 
-/** What this browser can do about push, given the browsers the host pushes to. */
-async function hereOf(push: Push, key: string | null): Promise<Here> {
+/** What this browser can do about push, given the browsers the host pushes to. A browser that
+ * will not even say, as some do in a private window, cannot. */
+const hereOf = (push: Push, key: string | null): Promise<Here> => askHere(push, key).catch(() => ({ kind: "unsupported" }));
+
+async function askHere(push: Push, key: string | null): Promise<Here> {
   if (key == null) return { kind: "host-off" };
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return apple() ? { kind: "home-screen" } : { kind: "unsupported" };
@@ -40,26 +44,31 @@ async function hereOf(push: Push, key: string | null): Promise<Here> {
   const subscription = await registration?.pushManager.getSubscription();
   if (subscription) {
     const id = await idOf(subscription.endpoint);
-    if (push.browsers.some((b) => b.id === id)) return { kind: "on", id };
+    if (push.browsers.some((b) => b.id === id)) return { kind: madeWithAnother(subscription, key) ? "stale" : "on", id };
   }
   return { kind: "off" };
 }
 
-/** Whether `subscription` was made with the host's key `key`: one made with a key the host no
- * longer has takes no push. */
-function madeWith(subscription: PushSubscription, key: string): boolean {
+/** Whether `subscription` was made with the host's key `key`, or nothing when its browser does
+ * not say: one made with a key the host no longer has takes no push. */
+function madeWith(subscription: PushSubscription, key: string): boolean | undefined {
   const had = subscription.options.applicationServerKey;
-  if (!had) return false;
+  if (!had) return undefined;
   const mine = keyBytes(key);
   const theirs = new Uint8Array(had);
   return theirs.length === mine.length && theirs.every((b, i) => b === mine[i]);
 }
 
+/** Whether `subscription` is known to be made with another key than the host's. */
+const madeWithAnother = (subscription: PushSubscription, key: string) => madeWith(subscription, key) === false;
+
 /** Turns push on in this browser: asks to show notifications, subscribes with the host's key
- * (anew when the one it has was made with another) and hands the host the subscription. */
-async function turnOn(key: string): Promise<string | undefined> {
+ * (anew when the one it has was made with another) and hands the host the subscription. What the
+ * host said, or nothing when the person blocked notifications, which the card then says itself. */
+async function turnOn(key: string): Promise<Said<Browser> | undefined> {
   const permission = await Notification.requestPermission();
-  if (permission !== "granted") return "Notifications were not allowed, so this browser cannot show a push.";
+  if (permission === "denied") return undefined;
+  if (permission !== "granted") return { ok: false, error: "this browser was not allowed to show notifications; turn push on again and choose Allow" };
   const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   await navigator.serviceWorker.ready;
   let subscription = await registration.pushManager.getSubscription();
@@ -68,8 +77,7 @@ async function turnOn(key: string): Promise<string | undefined> {
     subscription = null;
   }
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
-  const said = await post("/api/v2/push/browsers", subscription.toJSON());
-  return said.ok ? undefined : said.error;
+  return post<Browser>("/api/v2/push/browsers", subscription.toJSON());
 }
 
 /** Turns push off in this browser itself too, so it stops taking pushes at all. */
@@ -79,52 +87,72 @@ async function forgetHere(): Promise<void> {
 }
 
 /** The push state the settings page's push cards share, with what each can do; P and T are
- * bound once, for the page. */
-export function pushState(onError: (error: string) => void) {
-  const props = { onError };
-  const [key] = createResource(keyOf);
-  const [push, { refetch, mutate }] = createResource(pushOf);
+ * bound once, for the page. `onSignedOut` hears of a write refused since the sign in ended. */
+export function pushState(onSignedOut: () => void) {
+  const [key, { refetch: rekey }] = createResource(keyOf);
+  const [asked, { refetch, mutate }] = createResource(pushOf);
+  // A resource that failed throws when it is read, so its cards ask here.
+  const push = () => (asked.error ? undefined : asked());
+  const failed = () => !!(asked.error || key.error);
   const [here, { refetch: recheck }] = createResource(
-    () => (push() && key.state === "ready" ? { push: push()!, key: key() ?? null } : undefined),
+    () => {
+      const known = push();
+      return known && key.state === "ready" ? { push: known, key: key() ?? null } : undefined;
+    },
     ({ push, key }) => hereOf(push, key),
   );
   const [busy, setBusy] = createSignal("");
   const [said, setSaid] = createSignal("");
+  // Why the last write was refused, on the card it was made on.
+  const [error, setError] = createSignal<{ card: "browsers" | "kinds"; why: string }>();
   const nowMs = () => Date.now();
+  /** Keeps why the host refused a write made on `card`, or that it took it. */
+  const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined) => {
+    setError(!answer || answer.ok ? undefined : { card, why: sentence(answer.error) });
+    if (answer && !answer.ok && answer.signedOut) onSignedOut();
+  };
+  const errorOn = (card: "browsers" | "kinds") => (error()?.card === card ? error()?.why : undefined);
+  /** Asks again for what could not be loaded. */
+  const again = () => {
+    if (asked.error) void refetch();
+    if (key.error) void rekey();
+  };
+  /** Whether push can be turned on here: for the first time, or again. */
+  const canTurnOn = () => here()?.kind === "off" || here()?.kind === "stale";
 
   const on = async () => {
     const k = key();
-    if (busy() || here()?.kind !== "off" || !k) return;
+    if (busy() || !canTurnOn() || !k) return;
+    const was = here();
     setBusy("on");
-    const error = await turnOn(k).catch((e: unknown) => `Push could not be turned on: ${e instanceof Error ? e.message : String(e)}`);
+    setSaid("");
+    const answer = await turnOn(k).catch((): Said<Browser> => ({ ok: false, error: "this browser could not turn push on; try again" }));
+    // Subscribed anew, this browser has another id, and its old one never takes a push again.
+    if (answer?.ok && was?.kind === "stale" && answer.answer.id !== was.id) await post(`/api/v2/push/browsers/${was.id}/off`, {});
     setBusy("");
-    props.onError(error ?? "");
+    settle("browsers", answer);
     await refetch();
     recheck();
   };
   const off = async (browser: Browser) => {
     setBusy(browser.id);
-    const mine = here()?.kind === "on" && (here() as { id: string }).id === browser.id;
-    if (mine) await forgetHere().catch(() => {});
-    const said = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
+    if (thisOne(browser)) await forgetHere().catch(() => {});
+    const answer = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
     setBusy("");
-    props.onError(said.ok ? "" : said.error);
+    settle("browsers", answer);
     await refetch();
     recheck();
   };
   const test = async () => {
     if (busy() || !push()?.browsers.length) return;
     setBusy("test");
-    const answer = await post<{ sent: number; gone: number; failed: number }>("/api/v2/push/test", {});
+    setSaid("");
+    const answer = await post<Tested>("/api/v2/push/test", {});
     setBusy("");
-    if (!answer.ok) return props.onError(answer.error);
-    props.onError("");
-    const { sent, gone, failed } = answer.answer;
-    const parts = [sent === 1 ? "Sent to 1 browser." : `Sent to ${sent} browsers.`];
-    if (gone) parts.push(gone === 1 ? "1 had turned push off and is gone." : `${gone} had turned push off and are gone.`);
-    if (failed) parts.push(failed === 1 ? "1 could not be reached." : `${failed} could not be reached.`);
-    setSaid(parts.join(" "));
-    if (gone) refetch();
+    settle("browsers", answer);
+    if (!answer.ok) return;
+    setSaid(testWords(answer.answer));
+    if (answer.answer.gone) void refetch();
   };
   const choose = async (kind: AskKind, value: boolean) => {
     const before = push();
@@ -132,7 +160,7 @@ export function pushState(onError: (error: string) => void) {
     const next = toggled(before.off, kind, value);
     mutate({ ...before, off: next });
     const answer = await post("/api/v2/push/preferences", { off: next });
-    props.onError(answer.ok ? "" : answer.error);
+    settle("kinds", answer);
     if (!answer.ok) mutate(before);
   };
 
@@ -140,7 +168,7 @@ export function pushState(onError: (error: string) => void) {
     const keys = (e: KeyboardEvent) => {
       if (paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       if (e.key === "p" || e.key === "P") {
-        if (here()?.kind !== "off") return;
+        if (!canTurnOn()) return;
         e.preventDefault();
         void on();
       } else if (e.key === "t" || e.key === "T") {
@@ -149,26 +177,41 @@ export function pushState(onError: (error: string) => void) {
         void test();
       }
     };
+    // Notifications are allowed or blocked outside the page, so a person who comes back to it
+    // finds it knows.
+    const back = () => void recheck();
     document.addEventListener("keydown", keys);
-    onCleanup(() => document.removeEventListener("keydown", keys));
+    window.addEventListener("focus", back);
+    onCleanup(() => {
+      document.removeEventListener("keydown", keys);
+      window.removeEventListener("focus", back);
+    });
   });
 
-  const thisOne = (b: Browser) => here()?.kind === "on" && (here() as { id: string }).id === b.id;
-  return { push, here, busy, said, nowMs, on, off, test, choose, thisOne };
+  const thisOne = (b: Browser) => {
+    const h = here();
+    return (h?.kind === "on" || h?.kind === "stale") && h.id === b.id;
+  };
+  return { push, failed, again, here, canTurnOn, busy, said, errorOn, nowMs, on, off, test, choose, thisOne };
 }
 
 export type PushState = ReturnType<typeof pushState>;
 
 /** The browsers push is on in, with Turn on push here, Turn off and Send a test. */
 export function PushBrowsers(props: { state: PushState }) {
-  const { push, here, busy, said, nowMs, on, off, test, thisOne } = props.state;
+  const { push, failed, again, here, canTurnOn, busy, said, errorOn, nowMs, on, off, test, thisOne } = props.state;
   return (
       <section class="st-push" id="push" data-push>
         <Card level="normal" title="Push to your browsers" count={<code>/notify</code>}>
+          <Show when={failed()}>
+            <p class="st-failed" data-push-failed>
+              {push() ? "This browser's notifications could not be loaded." : "Your browsers could not be loaded."}
+              <Button kind="text" onClick={again}>
+                Try again
+              </Button>
+            </p>
+          </Show>
           <Switch>
-            <Match when={push.error}>
-              <p class="st-empty">Your browsers could not be loaded.</p>
-            </Match>
             <Match when={push()}>
               {(p) => (
                 <>
@@ -210,10 +253,11 @@ export function PushBrowsers(props: { state: PushState }) {
                       {said()}
                     </p>
                   </Show>
+                  <Refused why={errorOn("browsers")} />
                   <span class="st-act st-acts">
-                    <Show when={here()?.kind === "off"}>
+                    <Show when={canTurnOn()}>
                       <Button kind="filled" keyHint="P" disabled={busy() === "on"} onClick={() => void on()} data-turn-on>
-                        Turn on push here
+                        {here()?.kind === "stale" ? "Turn push on again" : "Turn on push here"}
                       </Button>
                     </Show>
                     <Show when={p().browsers.length > 0}>
@@ -231,37 +275,51 @@ export function PushBrowsers(props: { state: PushState }) {
   );
 }
 
-/** Which kinds of ask push, a drawn box each. */
+/** Why a write was refused, on the card it was made on. */
+export function Refused(props: { why: string | undefined }) {
+  return (
+    <Show when={props.why}>
+      <p class="st-error" role="alert">
+        {props.why}
+      </p>
+    </Show>
+  );
+}
+
+/** Which kinds of ask push, a drawn box each; none while what the person chose is not known. */
 export function WhatPushes(props: { state: PushState }) {
-  const { push, choose } = props.state;
+  const { push, failed, choose, errorOn } = props.state;
   return (
       <section class="st-what-pushes" data-what-pushes>
         <Card level="normal" title="What pushes" count={<span class="st-soft">only what needs you</span>}>
-          <table class="st-table st-kinds">
-            <tbody>
-              <For each={KINDS}>
-                {(row) => (
-                  <tr data-kind={row.kind}>
-                    <td>
-                      <CheckBox
-                        checked={!(push()?.off ?? []).includes(row.kind)}
-                        disabled={!push()}
-                        onChange={(value) => void choose(row.kind, value)}
-                        seed={`kind ${row.kind}`}
-                        aria-label={`Push for ${row.name}`}
-                      >
-                        {""}
-                      </CheckBox>
-                    </td>
-                    <th scope="row">
-                      {row.name}
-                      <span class="st-when">{row.when}</span>
-                    </th>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
+          <Refused why={errorOn("kinds")} />
+          <Show when={push() || !failed()} fallback={<p class="st-empty">What pushes could not be loaded.</p>}>
+            <table class="st-table st-kinds">
+              <tbody>
+                <For each={KINDS}>
+                  {(row) => (
+                    <tr data-kind={row.kind}>
+                      <td>
+                        <CheckBox
+                          checked={!(push()?.off ?? []).includes(row.kind)}
+                          disabled={!push()}
+                          onChange={(value) => void choose(row.kind, value)}
+                          seed={`kind ${row.kind}`}
+                          aria-label={`Push for ${row.name}`}
+                        >
+                          {""}
+                        </CheckBox>
+                      </td>
+                      <th scope="row">
+                        {row.name}
+                        <span class="st-when">{row.when}</span>
+                      </th>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </Show>
         </Card>
       </section>
   );

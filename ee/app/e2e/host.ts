@@ -41,6 +41,8 @@ export type World = {
   pushOff?: boolean;
   /** The endpoint this browser's push subscription has, when push is on here. */
   pushHere?: string;
+  /** The host key that subscription was made with, when it is not the one the host has now. */
+  pushKey?: string;
   /** What Check again answers; none says the host is still asking GitHub. */
   checked?: Checked;
   files?: Files;
@@ -69,7 +71,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
   let open: { send: (text: string) => void } | undefined;
   const waiting: string[] = [];
   await page.clock.setFixedTime(NOW * 1000);
-  if (world.pushHere) await pushIn(page, world.pushHere, true);
+  if (world.pushHere) await pushIn(page, world.pushHere, true, world.pushKey);
   await page.routeWebSocket(/\/live\//, (socket) => {
     if (world.gone) {
       socket.close({ code: 1008, reason: world.gone });
@@ -154,12 +156,15 @@ export async function serve(page: Page, world: World): Promise<Socket> {
   };
 }
 
+/** The public key the host signs its pushes with. */
+const HOST_KEY = "BHOSTKEY";
+
 /** Answers what the settings page asks and tells of the person's browsers. */
 function answerPush(route: Route, world: World): Promise<void> {
   const path = new URL(route.request().url()).pathname.slice("/api/v2/push".length).split("/").slice(1);
   if (path.length === 0) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
   if (path[0] === "key" && world.pushOff) return route.fulfill({ status: 404, json: { error: "this host does not push" } });
-  if (path[0] === "key") return route.fulfill({ json: { key: "BHOSTKEY" } });
+  if (path[0] === "key") return route.fulfill({ json: { key: HOST_KEY } });
   if (path[0] === "browsers" && path.length === 1) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
   if (path[0] === "browsers" && path[2] === "off") return route.fulfill({ json: { off: path[1] } });
   if (path[0] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
@@ -212,16 +217,19 @@ export async function openIndex(page: Page): Promise<void> {
 }
 
 /** Stands in for this browser's push: a service worker whose subscription has `endpoint`, there
- * from the start when `subscribed`, else made when the page subscribes; notifications allowed. */
-export async function pushIn(page: Page, endpoint: string, subscribed: boolean): Promise<void> {
+ * from the start when `subscribed` (made with the host's `key`), else made when the page
+ * subscribes, which always gives a new endpoint after an old one ended; notifications allowed. */
+export async function pushIn(page: Page, endpoint: string, subscribed: boolean, key = HOST_KEY): Promise<void> {
   await page.addInitScript(
-    ({ endpoint, subscribed }) => {
+    ({ endpoint, subscribed, key }) => {
       let held = subscribed;
       const subscription = {
         endpoint,
-        toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: "BPHONE", auth: "AUTH" } }),
+        options: { applicationServerKey: Uint8Array.from(atob(key), (c) => c.charCodeAt(0)).buffer },
+        toJSON: () => ({ endpoint: subscription.endpoint, expirationTime: null, keys: { p256dh: "BPHONE", auth: "AUTH" } }),
         unsubscribe: async () => {
           held = false;
+          subscription.endpoint = `${endpoint}-again`;
           return true;
         },
       };
@@ -241,6 +249,6 @@ export async function pushIn(page: Page, endpoint: string, subscribed: boolean):
       Object.defineProperty(Notification, "permission", { configurable: true, get: () => "granted" });
       Notification.requestPermission = async () => "granted";
     },
-    { endpoint, subscribed },
+    { endpoint, subscribed, key },
   );
 }

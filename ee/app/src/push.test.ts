@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { KINDS, browserWords, idOf, keyBytes, toggled, whyNot } from "./push";
+import { KINDS, browserWords, idOf, keyBytes, nextStep, testWords, toggled, whyNot } from "./push";
 
 describe("push", () => {
   test("every kind of ask has a row, once", () => {
@@ -26,6 +26,25 @@ describe("push", () => {
     expect(whyNot({ kind: "home-screen" })).toContain("Add to Home Screen");
     expect(whyNot({ kind: "blocked" })).toContain("blocked");
     expect(whyNot({ kind: "host-off" })).toContain("not set up");
+    expect(whyNot({ kind: "stale", id: "x" })).toContain("Turn push on again");
+    expect(whyNot({ kind: "unsupported" })).toContain("another browser");
+  });
+
+  test("the page names a next step only when push should work here and does not", () => {
+    expect(nextStep({ kind: "stale", id: "x" }, false)).toBe("Push no longer reaches this browser.");
+    expect(nextStep(undefined, true)).toBe("Your notifications could not be loaded.");
+    // Push that is off, blocked or not to be had is a choice or a fact, not something to mend.
+    for (const kind of ["off", "blocked", "home-screen", "unsupported", "host-off"] as const) expect(nextStep({ kind }, false)).toBeUndefined();
+    expect(nextStep({ kind: "on", id: "x" }, false)).toBeUndefined();
+    expect(nextStep(undefined, false)).toBeUndefined();
+  });
+
+  test("a test push says how many browsers took it, and what to do when none did", () => {
+    expect(testWords({ sent: 1, gone: 0, failed: 0 })).toBe("Sent to 1 browser.");
+    expect(testWords({ sent: 2, gone: 1, failed: 0 })).toBe("Sent to 2 browsers. 1 had turned push off and is gone.");
+    expect(testWords({ sent: 1, gone: 0, failed: 1 })).toBe("Sent to 1 browser. 1 could not be reached.");
+    expect(testWords({ sent: 0, gone: 0, failed: 2 })).toBe("No browser took it. 2 could not be reached. Try again in a few minutes.");
+    expect(testWords({ sent: 0, gone: 1, failed: 0 })).toBe("No browser took it. 1 had turned push off and is gone.");
   });
 
   test("a browser's id is the start of its endpoint's SHA-256, as the host makes it", async () => {

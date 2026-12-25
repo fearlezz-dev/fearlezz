@@ -3,8 +3,8 @@
 // and which kinds of ask push, and how a push looks. Stills are `settings/<state>/<theme>`; the
 // project is the viewport.
 
-import { type Page, expect, test } from "@playwright/test";
-import { pushIn, show } from "./host";
+import { type Locator, type Page, expect, test } from "@playwright/test";
+import { type World, pushIn, serve, settled, show } from "./host";
 import { HERE_ENDPOINT, REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -173,4 +173,148 @@ test("settings page: push-on, scrolled to what pushes", async ({ page }) => {
   await show(page, "/settings", SETTINGS_STATES["push-on"]!);
   await page.locator("[data-what-pushes]").scrollIntoViewIfNeeded();
   await stills(page, "settings/push-on-below");
+});
+
+/** Answers `path` of the host as `answer` says for as long as it returns something, then as the
+ * world does. */
+async function meanwhile(page: Page, path: string, answer: () => { status: number; error: string } | undefined) {
+  await page.route(
+    (url) => url.pathname === path,
+    (route) => {
+      const said = answer();
+      return said ? route.fulfill({ status: said.status, json: { error: said.error } }) : route.fallback();
+    },
+  );
+}
+
+/** Opens the settings of `world` with the host's answers as `before` sets them. */
+async function open(page: Page, world: World, before: () => Promise<void>) {
+  await serve(page, world);
+  await before();
+  await page.goto("/settings");
+  await settled(page, false);
+}
+
+/** The whole of `part` is in view of the page's scrolling region. */
+const inView = async (part: Locator) => await expect(part).toBeInViewport({ ratio: 1 });
+
+test("the head says only who sees the page while nothing needs mending", async ({ page }) => {
+  for (const state of ["full", "push-on", "push-not-set-up"]) {
+    await show(page, "/settings", SETTINGS_STATES[state]!);
+    await expect(page.locator(".st-head p")).toHaveText("Only you see this page.");
+  }
+});
+
+test("push made with a key the host no longer has says so, and turns on again from the keyboard", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-stale"]!);
+  await expect(page.locator("[data-next-step]")).toContainText("Push no longer reaches this browser.");
+  const push = page.locator("[data-push]");
+  await expect(push.locator("[data-why]")).toContainText("Turn push on again");
+  await expect(push.locator("[data-browser]").first()).toContainText("this one");
+  // The step's link leads to the card, also on a phone where it starts below the fold.
+  await page.locator("[data-next-step] a").focus();
+  await page.keyboard.press("Enter");
+  await inView(push.locator("[data-turn-on]"));
+  const old = await push.locator("[data-browser]").first().getAttribute("data-browser");
+  const subscribed = page.waitForRequest((r) => r.url().endsWith("/api/v2/push/browsers"));
+  const off = page.waitForRequest((r) => r.url().endsWith(`/api/v2/push/browsers/${old}/off`));
+  await page.keyboard.press("p");
+  expect((await subscribed).postDataJSON()).toMatchObject({ endpoint: `${HERE_ENDPOINT}-again` });
+  // The browser it was before never takes a push again, so its row goes.
+  await off;
+});
+
+for (const [what, path] of [
+  ["the browsers", "/api/v2/push"],
+  ["the host's key", "/api/v2/push/key"],
+] as const) {
+  test(`notifications whose load failed (${what}) say so, and Try again loads them`, async ({ page }) => {
+    let down = true;
+    await open(page, SETTINGS_STATES.full!, () => meanwhile(page, path, () => (down ? { status: 500, error: "the proof host failed; try again" } : undefined)));
+    await expect(page.locator("[data-next-step]")).toContainText("Your notifications could not be loaded.");
+    const push = page.locator("[data-push]");
+    const again = push.getByRole("button", { name: "Try again" });
+    await expect(again).toBeVisible();
+    await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
+    // The rest of the page stands.
+    await expect(page.locator("[data-signed-in]")).toBeVisible();
+    down = false;
+    await again.focus();
+    await page.keyboard.press("Enter");
+    await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
+    await expect(page.locator("[data-next-step]")).toHaveCount(0);
+  });
+}
+
+test("notifications blocked for the site say how to allow them, and notice when they are", async ({ page }) => {
+  await pushIn(page, HERE_ENDPOINT, false);
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", { configurable: true, get: () => (window as unknown as { allowed?: boolean }).allowed ? "granted" : "denied" });
+  });
+  await show(page, "/settings", SETTINGS_STATES.full!);
+  const push = page.locator("[data-push]");
+  await expect(push.locator("[data-why]")).toContainText("Allow them in this browser's site settings");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as unknown as { allowed: boolean }).allowed = true;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
+  await expect(push.locator("[data-why]")).toHaveCount(0);
+});
+
+test("a write that failed says so beside its own button, in view", async ({ page }) => {
+  await open(page, SETTINGS_STATES["push-on"]!, () => meanwhile(page, "/api/v2/push/test", () => ({ status: 500, error: "the proof host failed; try again" })));
+  const push = page.locator("[data-push]");
+  await push.getByRole("button", { name: /Send a test/ }).click();
+  await expect(push.getByRole("alert")).toHaveText("The proof host failed; try again.");
+  await inView(push.getByRole("alert"));
+  // The page still holds everything else.
+  await expect(page.locator("[data-signed-in]")).toBeVisible();
+});
+
+test("a sign in that ended while the page was open leads to signing in again", async ({ page }) => {
+  let ended = false;
+  const refused = () => (ended ? { status: 401, error: "sign in first" } : undefined);
+  await open(page, SETTINGS_STATES["push-on"]!, async () => {
+    await meanwhile(page, "/api/v2/push/test", refused);
+    await meanwhile(page, "/api/v2/settings", refused);
+  });
+  ended = true;
+  await page.keyboard.press("t");
+  await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login?next=%2Fsettings");
+});
+
+/** Opens the page GitHub sends a person back to after a sign in that did not finish, with what
+ * the host puts in it. */
+async function sentBack(page: Page, data: object) {
+  await page.route(
+    (url) => url.pathname === "/callback",
+    async (route) => {
+      const answer = await route.fetch();
+      const html = await answer.text();
+      await route.fulfill({ response: answer, status: 400, body: html.replace("</body>", `<script type="application/json" id="data">${JSON.stringify(data)}</script></body>`) });
+    },
+  );
+  await serve(page, { home: "signed-out" });
+  await page.goto("/callback?error=access_denied&state=s3cret");
+  await settled(page, false);
+}
+
+test("a sign in that did not finish says why and starts again, back to where it began", async ({ page }) => {
+  await sentBack(page, { kind: "sign-in-failed", why: "you stopped the sign in on GitHub", next: "/seamlezz/site/pull/12" });
+  await expect(page.getByRole("heading", { name: "The sign in did not finish" })).toBeVisible();
+  await expect(page.getByText("You stopped the sign in on GitHub.")).toBeVisible();
+  // What GitHub sent along leaves the address, so a copied link holds none of it.
+  await expect(page).toHaveURL((url) => url.pathname === "/callback" && url.search === "");
+  const again = page.getByRole("link", { name: "Sign in again" });
+  await expect(again).toHaveAttribute("href", "/login?next=%2Fseamlezz%2Fsite%2Fpull%2F12");
+  await stills(page, "sign-in/failed");
+});
+
+test("settings page: notifications that could not be loaded", async ({ page }) => {
+  await open(page, SETTINGS_STATES.full!, () => meanwhile(page, "/api/v2/push", () => ({ status: 500, error: "the proof host failed; try again" })));
+  await expect(page.locator("[data-next-step]")).toBeVisible();
+  await stills(page, "settings/push-failed");
 });
