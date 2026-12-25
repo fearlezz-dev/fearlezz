@@ -544,13 +544,20 @@ test("on a phone the steps keep their place when the verdict's row grows and whe
   await expect(page.locator("[data-review]")).toHaveAttribute("data-grown", "");
 });
 
-test("the keys list closes when a window turns into a phone's, which has no button for it", async ({ page }) => {
+test("what only one layout can close goes when the window turns into the other", async ({ page }) => {
   deskOnly();
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   await page.getByRole("button", { name: "Show the keys" }).click();
   await expect(page.locator("[data-keys]")).toBeVisible();
   await page.setViewportSize({ width: 412, height: 839 });
   await expect(page.locator("[data-keys]")).toHaveCount(0);
+  // Nor does the index a phone pulled up stay open where nobody sees it, to take an Esc.
+  await page.locator("[data-full-screen]").click();
+  await page.locator("[data-open-index]").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator("[data-review]")).not.toHaveAttribute("data-phone");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).not.toHaveAttribute("data-grown");
 });
 
 test("on a phone every button around the picture is big enough for a thumb", async ({ page }) => {
@@ -571,15 +578,15 @@ test("on a phone every button around the picture is big enough for a thumb", asy
   }
 });
 
-test("on a phone the stamp is on the picture, also under a strip of runs, over a film's controls and in a low window", async ({ page }) => {
+test("on a phone the stamp is on the picture, also under a strip of runs, over a film's controls in a low window, and on a text", async ({ page }) => {
   phoneOnly();
-  for (const [state, key, height] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png", 839], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png", 839], [WORK["no-before"]!.world, "ee-page-look/checkout/desktop.webm", 553]] as const) {
+  for (const [state, key, height] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png", 839], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png", 839], [WORK["no-before"]!.world, "ee-page-look/checkout/desktop.webm", 553], [WORK["waits-for-you"]!.world, "ee-page-look/manifests/deployment.yaml", 839]] as const) {
     await page.setViewportSize({ width: 412, height });
     // The same address again would keep the page of the state before.
     await page.goto("about:blank");
     await show(page, REVIEW_PATH, state);
     await pick(page, key);
-    if (key.endsWith(".webm")) {
+    if (await page.locator('[data-say="looks_right"][aria-pressed="false"]').count()) {
       // Said, the review moves on: back to it.
       await onScreen(page);
       await page.locator('[data-say="looks_right"]').click();
@@ -590,7 +597,7 @@ test("on a phone the stamp is on the picture, also under a strip of runs, over a
     // Once the drawing is fitted, the stamp stands within the picture.
     await expect
       .poll(async () => {
-        const sheet = (await stage(page).locator("figure.plate > .frame:visible").boundingBox())!;
+        const sheet = (await stage(page).locator("figure.plate > .frame:visible, .diff-lines").boundingBox())!;
         const stamp = (await page.locator("[data-stamp]").boundingBox())!;
         // How far it is inside on each side: the least of them.
         return Math.min(stamp.y - sheet.y, sheet.y + sheet.height - stamp.y - stamp.height, stamp.x - sheet.x, sheet.x + sheet.width - stamp.x - stamp.width);
@@ -598,16 +605,17 @@ test("on a phone the stamp is on the picture, also under a strip of runs, over a
       .toBeGreaterThanOrEqual(0);
     // The board opens over the stamp.
     await page.locator("[data-say-more]").click();
-    const covered = await page.locator("[data-say-menu]").evaluate((menu) => {
-      const box = menu.getBoundingClientRect();
-      const stamp = document.querySelector<HTMLElement>("[data-stamp]")!;
-      // The stamp lets every press through; for this it takes them, so what is on top can be asked.
-      stamp.style.pointerEvents = "auto";
-      const s = stamp.getBoundingClientRect();
-      const [x, y] = [s.x + s.width / 2, Math.min(s.bottom, box.bottom) - 2];
-      return y < box.y || menu.contains(document.elementFromPoint(x, y));
-    });
-    expect(covered, `the board is over the stamp on ${key}`).toBe(true);
+    // It takes its place a moment after it opens. The stamp is moved to where the board is, and takes
+    // presses, so what is on top there can be asked.
+    const covered = () =>
+      page.locator("[data-say-menu]").evaluate((menu) => {
+        const stamp = document.querySelector<HTMLElement>("[data-stamp]")!;
+        stamp.style.pointerEvents = "auto";
+        stamp.style.top = `${menu.getBoundingClientRect().y - stamp.parentElement!.getBoundingClientRect().y + 8}px`;
+        const s = stamp.getBoundingClientRect();
+        return menu.contains(document.elementFromPoint(s.x + s.width / 2, s.y + s.height / 2));
+      });
+    await expect.poll(covered, `the board is over the stamp on ${key}`).toBe(true);
   }
 });
 

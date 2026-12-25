@@ -483,7 +483,7 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   .rv .verdict :is(.bp-check, [data-sign-in]) { display: inline-flex; align-items: center; min-height: 44px; }
   /* The step a film is in comes and goes as it plays: in the air above the timeline, so it moves nothing. */
   .rv .clock { position: relative; }
-  .rv .clock .step { position: absolute; top: 100%; right: 0; line-height: 18px; }
+  .rv .clock .step { position: absolute; top: 100%; right: 0; display: block; max-width: 100%; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rv-long, .rv .plate-right kbd { display: none; }
   /* The strip stays slim: its button reaches down over the picture's corner. */
   .rv .plate-strip { min-height: 32px; padding-right: 48px; }
