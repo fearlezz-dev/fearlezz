@@ -10,7 +10,8 @@
 //!
 //! What it does not tell apart: words that differ further off, such as the number before a noun
 //! that became plural, or the words of a box of which only one side changed; letters above or
-//! below a new line much wider than it is high; what a letter carries on its other side, such as the hat of
+//! below a new line much wider than it is high, or that begin with a bar more than about five
+//! times as wide as their mark; what a letter carries on its other side, such as the hat of
 //! an e that gets a point below, from about 56 pixels on; and text whose changed letters are
 //! higher than 96 pixels, but for what their box holds.
 //! Nor is a rule for recolours (each colour became one other, no edge lost) worth it: where it
