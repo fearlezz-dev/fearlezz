@@ -153,6 +153,8 @@ function Retry(props: { read: () => Promise<void> }) {
     setAsking(true);
     await props.read();
     setAsking(false);
+    // Answered, the button is gone and the focus with it: it goes on to what was asked for.
+    if (document.activeElement === document.body) jump("repositories");
   };
   return (
     <Button kind="text" onClick={() => void again()} aria-disabled={asking()} data-retry>

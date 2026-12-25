@@ -102,7 +102,7 @@ test("a row's link says where it stands to a screen reader", async ({ page }) =>
 
 test("a long branch name is read whole", async ({ page }) => {
   await show(page, LIST, HOME_STATES["long-names"]!);
-  const cut = await page.locator("[data-repository] code").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow === "hidden").length);
+  const cut = await page.locator("[data-repository] code").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
   expect(cut).toBe(0);
 });
 
@@ -204,6 +204,23 @@ test("a host that cannot say offers to try again, and keeps what it said before"
   await expect(page.locator("[data-inbox]")).toHaveCount(0);
   await expect(page.locator(".bp-measure")).toHaveText("1 repository");
   await expect(page.locator(".bp-footer")).toHaveCount(0);
+});
+
+test("trying again with the keyboard leaves the focus on the page", async ({ page }) => {
+  await serve(page, HOME_STATES.waits!);
+  await page.route("**/api/v2/home", down);
+  await page.goto(LIST);
+  for (const again of [false, true]) {
+    if (again) {
+      await page.route("**/api/v2/home", down);
+      await comeBack(page);
+    }
+    await page.locator("[data-retry]").focus();
+    await page.unroute("**/api/v2/home", down);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("[data-retry]")).toHaveCount(0);
+    await expect(page.locator("#section-repositories")).toBeFocused();
+  }
 });
 
 test("signed out, the page is what anyone sees", async ({ page }) => {
