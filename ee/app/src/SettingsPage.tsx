@@ -7,6 +7,7 @@ import { For, Match, Show, Switch, createResource, createSignal, onCleanup } fro
 import { type Said, isGone, post, signedOut } from "./api";
 import { Fill } from "./Ghost";
 import { Icon } from "./icons";
+import { keepFocus } from "./keepFocus";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Loader } from "./parts/Loader";
@@ -43,18 +44,18 @@ export function SettingsPage() {
   const [busy, setBusy] = createSignal("");
   /** Keeps why the host refused to end what `card` lists. When it is gone, now or already before,
    * or the sign in here ended, the page is read again; any other refusal leaves it as it stands. */
-  const settle = (card: "signed-in" | "shares", said: Said<unknown>) => {
+  const settle = async (card: "signed-in" | "shares", said: Said<unknown>) => {
     setBusy("");
     setError(said.ok || isGone(said) ? undefined : { card, why: sentence(said.error) });
-    if (isGone(said) || signedOut(said)) void refetch();
+    if (isGone(said) || signedOut(said)) await refetch();
   };
   const signOut = async (body: object, which: string) => {
     setBusy(which);
-    settle("signed-in", await post("/api/v2/settings/sign-out", body));
+    await settle("signed-in", await post("/api/v2/settings/sign-out", body));
   };
   const revoke = async (id: string) => {
     setBusy(id);
-    settle("shares", await post(`/api/v2/shares/${id}/revoke`, {}));
+    await settle("shares", await post(`/api/v2/shares/${id}/revoke`, {}));
   };
   const step = () => (!read.error && read()?.kind === "settings" ? nextStep(push.here(), push.failed()) : undefined);
   return (
@@ -92,9 +93,9 @@ export function SettingsPage() {
           {(settings) => (
             <div class="st-grid" data-settings>
               <div class="st-col">
-                <SignedIn settings={settings()} now={now()} busy={busy()} refused={errorOn("signed-in")} onSignOut={signOut} />
+                <SignedIn settings={settings()} now={now()} busy={busy()} refused={errorOn("signed-in")} onSignOut={(body, which) => void keepFocus(() => signOut(body, which))} />
                 <PushBrowsers state={push} />
-                <Shares settings={settings()} now={now()} busy={busy()} refused={errorOn("shares")} onRevoke={(id) => void revoke(id)} />
+                <Shares settings={settings()} now={now()} busy={busy()} refused={errorOn("shares")} onRevoke={(id) => void keepFocus(() => revoke(id))} />
               </div>
               <div class="st-col">
                 <WhatPushes state={push} />
@@ -113,7 +114,7 @@ export function SettingsPage() {
 
 function SignedIn(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onSignOut: (body: object, which: string) => void }) {
   return (
-    <section class="st-signed" data-signed-in>
+    <section class="st-signed" tabindex="-1" data-signed-in>
       <Card level="normal" title="Signed in places" count={<code>/sign out</code>}>
         <ul class="st-rows">
           <li class="st-row" data-place="browser">
@@ -169,7 +170,7 @@ function SignedIn(props: { settings: Settings; now: number; busy: string; refuse
 
 function Shares(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onRevoke: (id: string) => void }) {
   return (
-    <section class="st-shares" id="shares" data-shares>
+    <section class="st-shares" id="shares" tabindex="-1" data-shares>
       <Card level="normal" title="Shares you made" count={<code>/shares</code>}>
         <Refused why={props.refused} />
         <Show

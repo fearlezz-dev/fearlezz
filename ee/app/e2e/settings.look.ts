@@ -279,6 +279,95 @@ for (const [what, path] of [
   });
 }
 
+test("Try again that fails again says so each time, and keeps the focus on its button", async ({ page }) => {
+  await open(page, SETTINGS_STATES.full!, () => meanwhile(page, "/api/v2/push", () => ({ status: 500, error: "the proof host failed; try again" })));
+  const failed = page.locator("[data-push-failed]");
+  await expect(failed).toContainText("Your browsers could not be loaded.");
+  const again = failed.getByRole("button", { name: "Try again" });
+  await again.focus();
+  await page.keyboard.press("Enter");
+  await expect(failed).toContainText("Still not loaded. Try again in a moment.");
+  await expect(again).toBeFocused();
+});
+
+test("Try again after the sign in ended leads to signing in again", async ({ page }) => {
+  let ended = false;
+  await open(page, SETTINGS_STATES.full!, async () => {
+    await meanwhile(page, "/api/v2/push", () => (ended ? { status: 401, error: "sign in first" } : { status: 500, error: "the proof host failed; try again" }));
+    await meanwhile(page, "/api/v2/settings", () => (ended ? { status: 401, error: "sign in first" } : undefined));
+  });
+  const again = page.locator("[data-push]").getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  ended = true;
+  await again.click();
+  await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
+});
+
+test("Try again that loads while Jump is open leaves the focus in Jump", async ({ page }) => {
+  let down = true;
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await open(page, SETTINGS_STATES.full!, async () => {
+    await page.route(
+      (url) => url.pathname === "/api/v2/push",
+      async (route) => {
+        if (down) return route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } });
+        await held;
+        return route.fallback();
+      },
+    );
+  });
+  const push = page.locator("[data-push]");
+  const again = push.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  down = false;
+  await again.click();
+  await page.keyboard.press("/");
+  const field = page.getByRole("combobox");
+  await expect(field).toBeFocused();
+  answer();
+  await expect(push.locator("[data-no-browsers]")).toHaveCount(1);
+  await expect(push.locator("[data-push-failed]")).toHaveCount(0);
+  await expect(field).toBeFocused();
+});
+
+test("a press that takes its own button away keeps the focus on its card", async ({ page }) => {
+  let settings = SETTINGS_STATES["push-stale"]!.settings!;
+  await open(page, SETTINGS_STATES["push-stale"]!, async () => {
+    await page.route((url) => url.pathname === "/api/v2/settings", (route) => route.fulfill({ json: settings }));
+    await page.route((url) => /^\/api\/v2\/(shares\/a1\/revoke|settings\/sign-out)$/.test(url.pathname), (route) => route.fulfill({ json: {} }));
+  });
+  const push = page.locator("[data-push]");
+  await push.locator("[data-turn-on]").focus();
+  await page.keyboard.press("Enter");
+  await expect(push.locator("[data-turn-on]")).toHaveCount(0);
+  await expect(push).toBeFocused();
+  const phone = push.locator("[data-browser]", { hasText: "Home screen app" });
+  await phone.getByRole("button", { name: "Turn off" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(phone).toHaveCount(0);
+  await expect(push).toBeFocused();
+  settings = { ...settings, shares: settings.shares.filter((s) => s.id !== "a1"), clis: settings.clis.filter((c) => c.id !== 2) };
+  await page.locator("[data-share='a1']").getByRole("button", { name: "Revoke" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-share='a1']")).toHaveCount(0);
+  await expect(page.locator("[data-shares]")).toBeFocused();
+});
+
+test("Turn off that the host refused leaves push on here, so nothing is left behind", async ({ page }) => {
+  await serve(page, SETTINGS_STATES["push-on"]!);
+  await page.route((url) => /^\/api\/v2\/push\/browsers\/[^/]+\/off$/.test(url.pathname), (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await page.goto("/settings");
+  await settled(page, false);
+  const push = page.locator("[data-push]");
+  const mine = push.locator("[data-browser]").first();
+  await expect(mine).toContainText("this one");
+  await mine.getByRole("button", { name: "Turn off" }).click();
+  await expect(push.getByRole("alert")).toHaveText("The proof host failed; try again.");
+  await expect(mine).toContainText("this one");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toHaveCount(0);
+});
+
 test("notifications blocked for the site say how to allow them, and notice when they are", async ({ page }) => {
   await pushIn(page, HERE_ENDPOINT, false);
   await page.addInitScript(() => {
