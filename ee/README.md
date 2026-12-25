@@ -182,16 +182,17 @@ sends a check's end before the pictures the host lacks, so until then a page cou
 them broken. The blob upload that completes a look sends it as a `finished` event of its check.
 
 What was asked of the work (`what_for`, `fearlezz_proof::asked::Shown`) comes from the block in its
-pull request's description, which the host reads whenever it observes the pull request, so an
-edit moves it with no CI run. It is kept by pull request (`pulls.asked`), as `Asked::read` takes
-it: anyone who may edit the description writes it, so it is short plain lines that never count as
-proof. Where each part stands is derived with the review and sent with it (`review.rs`), from the
-checks of CI that count for the newest head (`review::evidence`) and the verdicts on its pictures,
-never from an earlier commit, a local run or the words themselves. Until every
-run that takes a check ended, and every leg of the plan opened one, it shows no part yet; a failure
-and a picture that waits for a look are said at once. A queued job that no plan names, as in a
-matrix without legs, counts only once it opens its run. Whoever sees the work sees it, through a share
-link too, and it holds nothing.
+pull request's description, which the host reads whenever it observes the pull request, so an edit
+moves it with no CI run. It is kept by pull request (`pulls.asked`), as `Asked::read` takes it:
+anyone who may edit the description writes it, so it is short plain lines that never count as proof.
+Where each part stands is derived with the review and sent with it (`review.rs`), from the checks of
+CI that count for the newest head (`review::evidence`) and the verdicts on its pictures, never from
+an earlier commit, a local run or the words themselves. Until every run that takes a check ended it
+shows no part yet, nor while CI goes on and a leg of the plan gave no proof: it opened no run, or
+stopped. A failure and a picture that waits for a look are said at once. What a leg proved of the
+same commit stands until that leg runs again, also when all jobs are run again. A queued job that no
+plan names, as in a matrix without legs, counts only once it opens its run. Whoever sees the work
+sees it, through a share link too, and it holds nothing.
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the

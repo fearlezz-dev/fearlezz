@@ -2140,3 +2140,56 @@ fn a_gate_speaks_for_a_platform_whose_leg_did_not_take_the_check_up_again() {
         "{left:?}"
     );
 }
+
+#[test]
+fn a_leg_that_stopped_keeps_every_check_open_while_ci_goes_on() {
+    let (done, stopped) = (RunState::Done, RunState::Cancelled);
+    let of = |id, leg, run: u64, state| {
+        let mut leg = split(id, Some(leg), 1, state, &["unit"]);
+        if let Source::Ci {
+            run_id, planned, ..
+        } = &mut leg.0.source
+        {
+            *run_id = run;
+            *planned = vec!["linux".into(), "macos".into()];
+        }
+        leg
+    };
+    let pending = |runs: &[(Run, Option<Proof>)], actions: &Actions| {
+        let pending = review::evidence("aaa", runs, actions).pending;
+        pending.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let none = Vec::<String>::new();
+    let linux = of("linux", "linux", 1, done);
+    let macos = of("macos", "macos", 1, stopped);
+    // Another workflow run of the head took over and still plans, or waits for a machine.
+    let next = attempts(&[(1, 1)], &[(2, 1)]);
+    let ended = attempts(&[(1, 1), (2, 1)], &[]);
+    for (runs, what) in [
+        (vec![macos.clone(), linux.clone()], "macOS stopped"),
+        (vec![linux.clone()], "macOS never opened"),
+        (
+            vec![
+                of("linux 2", "linux", 2, done),
+                macos.clone(),
+                linux.clone(),
+            ],
+            "only Linux proved again",
+        ),
+    ] {
+        assert_eq!(pending(&runs, &next), ["unit"], "{what}");
+        assert_eq!(
+            pending(&runs, &ended),
+            none,
+            "{what}, and nothing is to come"
+        );
+    }
+    // A pass both legs gave stands until a leg opens again, and a gate that stopped takes no
+    // check with it.
+    let both = vec![
+        split("gate", None, 1, stopped, &[]),
+        of("macos", "macos", 1, done),
+        linux,
+    ];
+    assert_eq!(pending(&both, &next), none, "both legs proved it");
+}

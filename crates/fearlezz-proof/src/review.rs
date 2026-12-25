@@ -856,6 +856,12 @@ impl Actions {
                 && (a.run_attempt > run_attempt || a.run_attempt == run_attempt && a.ended)
         })
     }
+
+    /// Whether an attempt of a proof workflow of the head has not ended.
+    fn going(&self) -> bool {
+        let mut attempts = self.attempts.iter();
+        attempts.any(|a| !self.ended((a.run_id, a.run_attempt)))
+    }
 }
 
 /// Whether `run` is the gate of a split proof.
@@ -954,8 +960,8 @@ pub struct Evidence<'a> {
     /// Its pictures compared with the base commit.
     pub looks: Vec<&'a Look>,
     /// The checks that may still come out otherwise: those of a run still going, since a check's
-    /// entry comes before red before green judged it, and every one while a leg of the plan has
-    /// not opened its run, since nothing says which it takes.
+    /// entry comes before red before green judged it, and every one while CI goes on and a leg
+    /// gave no proof yet (it opened no run, or stopped), since nothing says which it takes.
     pub pending: Vec<&'a str>,
 }
 
@@ -968,9 +974,15 @@ pub struct Evidence<'a> {
 pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Evidence<'a> {
     let at = |run: &Run| runs.iter().position(|(r, _)| r.id == run.id);
     let seen = legs(head, runs, actions);
-    let waiting = unopened(head, runs, actions, &seen)
-        .iter()
-        .any(|(.., ended)| !ended);
+    let unopened = unopened(head, runs, actions, &seen);
+    let goes_on = actions.going()
+        || unopened.iter().any(|(.., ended)| !ended)
+        || (seen.iter().filter_map(|(.., chosen)| *chosen))
+            .any(|(run, _)| run.state == RunState::Running);
+    let stopped = |(leg, _, chosen): &(Leg<'_>, &Run, Option<&ProvenRun>)| {
+        *leg != Leg::Gate && chosen.is_none()
+    };
+    let waiting = goes_on && (!unopened.is_empty() || seen.iter().any(stopped));
     let proving: Vec<(Leg<'_>, &Run)> = seen
         .into_iter()
         .filter_map(|(leg, _, chosen)| Some((leg, &chosen?.0)))
@@ -1050,12 +1062,7 @@ pub fn review(
     let live: Vec<&ProvenRun> = seen.iter().filter_map(|(.., chosen)| *chosen).collect();
     let unopened_going = unopened.iter().any(|(.., ended)| !ended);
     let running = live.iter().any(|(run, _)| run.state == RunState::Running);
-    let going = unopened_going
-        || actions
-            .attempts
-            .iter()
-            .any(|a| !actions.ended((a.run_id, a.run_attempt)))
-        || running;
+    let going = unopened_going || actions.going() || running;
     let mut missing: Vec<Missing> = Vec::new();
     if !going {
         for (leg, newest, chosen) in &seen {

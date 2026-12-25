@@ -501,6 +501,10 @@ fn main() {
             asked::a_leg_that_runs_again_keeps_what_the_gate_showed_of_its_other_checks,
         ),
         (
+            "a_leg_that_stopped_shows_no_part_until_it_proved_again",
+            asked::a_leg_that_stopped_shows_no_part_until_it_proved_again,
+        ),
+        (
             "an_edited_description_moves_what_was_asked_and_never_where_it_stands",
             asked::an_edited_description_moves_what_was_asked_and_never_where_it_stands,
         ),

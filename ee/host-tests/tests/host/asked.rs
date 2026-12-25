@@ -37,7 +37,9 @@ fn described(action: &str, number: u64, branch: &str, head: &str, body: Option<&
 }
 
 fn asked_of(path: &str) -> Value {
-    live(path, &[]).json()["what_for"].clone()
+    let page = live(path, &[]);
+    assert_eq!(page.status, 200, "{path}: {}", page.text());
+    page.json()["what_for"].clone()
 }
 
 /// Where each part of `asked` stands.
@@ -114,14 +116,76 @@ pub(crate) fn what_was_asked_stands_on_what_the_newest_head_showed() {
     assert_eq!(asked["head"], next.as_str(), "{asked:#}");
     assert_eq!(stands(&asked), ["nothing"; 3], "{asked:#}");
 
-    // A test that fails there speaks against its part.
+    // A test that fails there speaks against its part, at once while its run goes on.
     let job = job.at(&next, 2160);
-    let run = job.open(&["tests"]);
-    let answer = job.done(&run.id, &[entry("tests", "failed")], &[]);
+    let run = job.open(&["tests", "screens"]);
+    let failed = |when: &str| {
+        let asked = asked_of(page);
+        let why = &asked["parts"][0]["stands"]["links"][0]["why"];
+        assert_eq!(why, "its check failed", "{when}: {asked:#}");
+    };
+    let answer = job.finished(&run.id, &entry("tests", "failed"), &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
-    let asked = asked_of(page);
-    let why = &asked["parts"][0]["stands"]["links"][0]["why"];
-    assert_eq!(why, "its check failed", "{asked:#}");
+    failed("while the run goes on");
+    let checks = [entry("tests", "failed"), entry("screens", "passed")];
+    let answer = job.done(&run.id, &checks, &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    failed("once it ended");
+}
+
+/// A leg that stopped without its proof shows nothing, so while another workflow run of the same
+/// commit goes on, what the other leg showed is not the whole answer yet.
+pub(crate) fn a_leg_that_stopped_shows_no_part_until_it_proved_again() {
+    review_proven();
+    let (branch, page) = ("asked/stopped", "/owner/review/pull/164");
+    let head = commit("a164");
+    let body = wanted("Two platforms");
+    described("opened", 164, branch, &head, Some(&body));
+    let legs = ["linux", "macos"];
+    let linux = Job::pull("owner/review", 164, branch)
+        .at(&head, 1164)
+        .on("runner-linux")
+        .leg("linux", &legs);
+    let macos = linux.on("runner-macos").leg("macos", &legs);
+    let mut tests = entry("tests", "passed");
+    tests["red"] = json!({"verdict": "red", "tests": ["profile::saves"]});
+    let proves = |job: &Job| {
+        let run = job.open(&["tests"]);
+        let leg = json!({"leg": job.leg.as_ref().unwrap().0});
+        let answer = job.close_with(&run.id, std::slice::from_ref(&tests), &[], &[], &leg);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    };
+    let yet = |when: &str| {
+        let asked = asked_of(page);
+        assert_eq!(stands(&asked), ["nothing"; 3], "{when}: {asked:#}");
+        let why = &asked["parts"][0]["stands"]["links"][0]["why"];
+        assert_eq!(why, "its check has not ended yet", "{when}: {asked:#}");
+    };
+    proves(&linux);
+    let run = macos.open(&["tests"]);
+    macos.picked_up("proof (macos)");
+
+    // An edit starts another workflow run, which stops the first one.
+    send_run(&workflow_run("requested", 2164, 1, branch, &head));
+    macos.ended("proof (macos)");
+    let ends = json!("cancelled");
+    send_run(&workflow_run_ending(
+        PROOF_WORKFLOW,
+        "completed",
+        ends,
+        (1164, 1),
+        branch,
+        &head,
+    ));
+    observed_pull(164);
+    let state = format!("SELECT state FROM runs WHERE id = '{}'", run.id);
+    let state = world().worker.query(&state);
+    assert_eq!(state[0]["state"], "cancelled", "{state:?}");
+    yet("the next one plans");
+    proves(&linux.at(&head, 2164));
+    yet("its macOS leg waits for a machine");
+    proves(&macos.at(&head, 2164));
+    assert_eq!(stands(&asked_of(page))[0], "shown", "both proved it");
 }
 
 /// A split proof whose leg runs again with fewer checks keeps what its gate said of the others, on

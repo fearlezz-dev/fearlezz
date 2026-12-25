@@ -14,7 +14,7 @@ use fearlezz_proof::events::{
     Source, Step, Weakened,
 };
 use fearlezz_proof::look::Look;
-use fearlezz_proof::{Check, SCHEMA};
+use fearlezz_proof::{Check, Ran, SCHEMA};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
@@ -499,13 +499,15 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         }
     };
     statements.push(touch(id));
-    // A look moves the review once its pictures are all in, which the room tells.
-    let looks = matches!(&change, Change::Finished { look: Some(_), .. });
+    // A look moves the review once its pictures are all in, which the room tells. A failure
+    // moves where what was asked stands, before its run ends.
+    let moves = matches!(&change, Change::Finished { check, look, .. }
+        if look.is_some() || check.outcome == Ran::Failed);
     let write = Write {
         statements,
         event: Some(Event::run(id, change)),
         wake: None,
-        derive: if looks && !run.local()? {
+        derive: if moves && !run.local()? {
             Derive::Review
         } else {
             Derive::No
