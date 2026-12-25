@@ -2,8 +2,8 @@
 //!
 //! Every work has a `due` time (`works.due`) at which its room observes it (`observe`): it asks
 //! GitHub again for the work's pull request (open or closed, a draft or not, its head, title and
-//! author, whether it merges into its base), or for a work without one whether its branch is still there, then
-//! for the workflow runs of its branch, their attempts and their jobs, and keeps what changed.
+//! author, whether it merges into its base), or for a work without one whether its branch is
+//! still there, then for the workflow runs of its branch, their attempts and their jobs, and keeps what changed.
 //! A job that ended closes, as cancelled, its own run if that never said done; a local run that
 //! said nothing for an hour is closed too, as it has no job. Then the review is derived again
 //! from what GitHub said, and what it asks GitHub to show is owed (`outbox.rs`).

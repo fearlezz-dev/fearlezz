@@ -37,6 +37,7 @@ import { SIZE, SVG, screen } from "./screens";
 export const REPOSITORY = "seamlezz/fearlezz";
 const HEAD = "8f3c2a1d9e7b4c6a5f0e1d2c3b4a59687f6e5d4c";
 const OLD_HEAD = "2b7e91c04d8a3f6e5c1b0a9d8e7f6c5b4a392817";
+const NEXT_HEAD = "5d1c07be92f4a6383b0e7c4d1a9f8e2b6c5d4a30";
 export const WORK_PATH = `/${REPOSITORY}/pull/61`;
 /** The work page with its pictures under review. */
 export const REVIEW_PATH = `${WORK_PATH}#review`;
@@ -369,6 +370,19 @@ export function draftWorld(viewer: Viewer = WRITER): World {
   return {
     viewer,
     live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }) })),
+  };
+}
+
+/** The proven draft, whose newest run is an agent's local one of the commit after it, which failed. */
+export function draftAfterLocalWorld(): World {
+  const local = run("l1", NEXT_HEAD, "done", allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }), { kind: "local", login: "claude" }, NOW - 60);
+  return {
+    viewer: WRITER,
+    live: live(
+      snapshot([local, run("r2", HEAD, "done", allPassed()), earlierRun], {
+        review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }),
+      }),
+    ),
   };
 }
 

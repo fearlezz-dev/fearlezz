@@ -392,8 +392,8 @@ for any other (`Review::draft` is said beside them). The host reads `draft` with
 each time it observes the work, which the `converted_to_draft` and `ready_for_review` actions of
 `pull_request` make due, so both ways show with nothing pushed. A merge asked for before it became a
 draft, owed or refused, is taken back; once it is ready for review a person is asked afresh. Pressing
-Merge observes the work before the merge is sent, so a draft the host did not hear of is not merged
-either.
+Merge makes the work due at once, so a draft the host did not hear of is usually noticed before the
+merge is sent; GitHub refuses it otherwise.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is

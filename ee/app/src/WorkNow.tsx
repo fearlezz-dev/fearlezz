@@ -59,7 +59,7 @@ export function Now(props: {
   };
   const kind = (): Kind => {
     if (props.state.review?.state === "conflict") return "conflict";
-    if (draftHeld(props.state.review, props.state.work.closed)) return "draft";
+    if (draftHeld(props.review, props.state.work.closed)) return "draft";
     if (toMerge()) return "merge";
     if (props.run.state === "running") return "running";
     const r = props.review;
@@ -201,7 +201,7 @@ export function Now(props: {
               </Sheet>
             </Match>
             <Match when={kind() === "draft"}>
-              <Draft head={props.state.review!.head} pull={props.state.work.pull?.url} review={review("outline")} />
+              <Draft head={props.review!.head} pull={props.state.work.pull?.url} review={review("outline")} />
             </Match>
             <Match when={kind() === "merge" && toMerge()}>
               {(run) => <Merge merging={props.review!.merging!} run={run()} line={headline(run(), props.review, props.viewer)} pull={props.state.work.pull?.url} review={review("outline")} />}

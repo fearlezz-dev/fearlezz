@@ -2,7 +2,7 @@
 
 import { expect, test } from "@playwright/test";
 import { serve, settled, show } from "./host";
-import { READER, SIGNED_OUT, WORK, WORK_PATH, draftWorld, drafted, mergeAfterLocalWorld, mergeWorld, reviewed } from "./states";
+import { READER, SIGNED_OUT, WORK, WORK_PATH, draftAfterLocalWorld, draftWorld, drafted, mergeAfterLocalWorld, mergeWorld, reviewed } from "./states";
 
 test("merge asks the host once, and the page follows what GitHub says", async ({ page }) => {
   const asked: string[] = [];
@@ -85,4 +85,11 @@ test("a draft says so instead of offering the merge, until it is ready for revie
   await expect(page.locator("[data-merge]")).toHaveCount(0);
   socket.send({ kind: "work", seq: 43, change: { kind: "closed", closed: true } });
   await expect(held).toHaveCount(0);
+});
+
+test("a draft never hides how a run of another commit went", async ({ page }) => {
+  await show(page, WORK_PATH, draftAfterLocalWorld());
+  await expect(page.locator("[data-now]")).toHaveAttribute("data-now", "local");
+  await expect(page.locator("[data-now] [data-unproven]")).toBeVisible();
+  await expect(page.locator("[data-draft-held]")).toHaveCount(0);
 });
