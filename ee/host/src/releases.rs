@@ -114,7 +114,8 @@ async fn asked(config: &Config, repo: &str) -> worker::Result<Releases> {
             break;
         }
     }
-    // GitHub lists them by when their commit was made.
+    // GitHub lists them by when their commit was made, so these are the newest of the pages read:
+    // one just published of a commit older than all of those is not among them.
     releases.sort_by(|a, b| b.published.total_cmp(&a.published));
     let more = releases.len() > SHOWN;
     releases.truncate(SHOWN);

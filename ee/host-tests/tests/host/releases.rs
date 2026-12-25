@@ -201,3 +201,31 @@ pub(crate) fn kept_releases_that_no_longer_read_are_asked_again() {
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(answer.json()["releases"][0]["tag"], "v1.0.0");
 }
+
+/// One page is enough once it holds more than the page shows. Ten pages are the most: past them
+/// a published one may be left, so the host says it cannot tell instead of that there is none.
+pub(crate) fn releases_are_read_only_as_far_as_they_are_needed() {
+    let github = &world().github;
+    let published = |n: usize| {
+        release(
+            &format!("v1.{n}.0"),
+            Value::Null,
+            Some("2026-02-01T10:00:00Z"),
+        )
+    };
+    github.set_releases("owner/full-releases", (0..150).map(published).collect());
+    let answer = get("/api/v2/releases/owner/full-releases", &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(answer.json()["more"], true);
+    assert_eq!(github.asked("GET", &listed("owner/full-releases")), 1);
+
+    let mut all: Vec<Value> = (0..1000)
+        .map(|n| release(&format!("v9.{n}.0"), Value::Null, None))
+        .collect();
+    all.push(published(0));
+    github.set_releases("owner/only-drafts", all);
+    let answer = get("/api/v2/releases/owner/only-drafts", &[]);
+    assert_eq!(answer.status, 500, "{}", answer.text());
+    assert!(!answer.text().contains("draft"), "{}", answer.text());
+    assert_eq!(github.asked("GET", &listed("owner/only-drafts")), 10);
+}

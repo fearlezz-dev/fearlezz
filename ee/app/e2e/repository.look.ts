@@ -137,8 +137,15 @@ test("the top never says all is well while Admin is not known", async ({ page })
   await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
   await page.goto(REPOSITORY_PATH);
   await expect(guide.locator("p")).toHaveText("No change needs action. What waits in Admin could not be loaded.");
-  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: ADMIN_STATES.full!.admin! }));
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    await held;
+    await route.fulfill({ json: ADMIN_STATES.full!.admin! });
+  });
   await page.locator('[data-section="admin"] [data-retry]').click();
+  await expect(guide.locator("p")).toHaveText("No change needs action. Admin is still loading.");
+  answer();
   await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
 });
 

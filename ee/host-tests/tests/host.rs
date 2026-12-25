@@ -1005,6 +1005,10 @@ fn main() {
             releases::kept_releases_that_no_longer_read_are_asked_again,
         ),
         (
+            "releases_are_read_only_as_far_as_they_are_needed",
+            releases::releases_are_read_only_as_far_as_they_are_needed,
+        ),
+        (
             "the_cli_is_told_the_newest_release_and_the_lowest_version_taken",
             versions::the_cli_is_told_the_newest_release_and_the_lowest_version_taken,
         ),

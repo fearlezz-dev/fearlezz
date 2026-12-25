@@ -104,7 +104,13 @@ export function AdminSection(props: {
     const r = read.error ? undefined : read();
     return r?.kind === "admin" ? r.admin : undefined;
   };
-  createEffect(() => props.onRead?.(read.error ? { kind: "failed" } : (read() ?? { kind: "loading" })));
+  // An error stays on the resource while it is asked again, so loading is asked first, as below.
+  const known = (): AdminRead => {
+    if (read.loading && !read.latest) return { kind: "loading" };
+    if (read.error) return { kind: "failed" };
+    return read() ?? { kind: "loading" };
+  };
+  createEffect(() => props.onRead?.(known()));
   // What Check again said last, by the work it checked, and what is being sent now.
   const [checked, setChecked] = createSignal<{
     path: string;
