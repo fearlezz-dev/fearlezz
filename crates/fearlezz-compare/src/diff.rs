@@ -561,8 +561,8 @@ const LINE: usize = 3;
 const LETTER: usize = 6;
 
 /// How far to the left and right of a mark a row must be plain to end the letter it is on, in
-/// times the mark's height: past the ends of a bar up to about five
-/// times as wide as the mark, as on a T.
+/// times the mark's height: past the ends of a bar up to about five times as wide as the mark, as
+/// on a T.
 const BAR: usize = 2;
 
 /// A connected piece of a change higher than this is taken for no text, so only the box around it
