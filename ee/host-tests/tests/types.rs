@@ -3,6 +3,7 @@
 //! drifts from the model; `FEARLEZZ_WRITE_TYPES=1 cargo test --manifest-path ee/Cargo.toml
 //! --test types` writes it again.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use fearlezz_proof::early::Early;
@@ -137,7 +138,7 @@ fn declarations() -> String {
         ("RED_NEXT", fearlezz_proof::RED_NEXT),
         ("DID_NOT_RUN_FIX", fearlezz_proof::DID_NOT_RUN_FIX),
     ] {
-        text.push_str(&format!("\nexport const {name} = {words:?};\n"));
+        writeln!(text, "\nexport const {name} = {words:?};").unwrap();
     }
     text
 }

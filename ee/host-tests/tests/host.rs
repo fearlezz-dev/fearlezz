@@ -4326,7 +4326,8 @@ fn what_a_proof_does_not_show_reaches_its_page_once() {
     let run = old.open(&["tests"]);
     let mut weak = entry("tests", "passed");
     weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
-    assert_eq!(old.done(&run.id, &[weak], &[]).status, 200);
+    let answer = old.done(&run.id, &[weak], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
     let shown = live("/owner/review/work/review/unshown-old", &[]).json();
     assert_eq!(shown["runs"][0]["state"], "done", "{shown:#}");
     assert!(shown["runs"][0].get("unshown").is_none(), "{shown:#}");
