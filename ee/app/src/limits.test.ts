@@ -23,19 +23,16 @@ describe("what a proof does not show", () => {
     const linux = run("linux", ci({ leg: "linux" }));
     // A leg never speaks for the whole, whatever it was sent with.
     const macos = run("macos", ci({ leg: "macos" }), { unshown: [said, said] });
-    const runs = [gate, linux, macos];
+    const runs = [gate, macos, linux];
     for (const shown of runs) expect(limitsOf(shown, runs), shown.id).toEqual([said]);
   });
 
   test("a leg without a gate that said it says nothing", () => {
     const linux = run("linux", ci({ leg: "linux", run_attempt: 2 }));
-    const others = [
-      run("of another head", ci({ gate: true, run_attempt: 2 }), { head: "bbb2222", unshown: [said] }),
-      run("of another workflow run", ci({ gate: true, run_id: 9, run_attempt: 2 }), { unshown: [said] }),
-      run("of the attempt before", ci({ gate: true }), { unshown: [said] }),
-    ];
+    const other = run("of another head", ci({ gate: true, run_id: 3 }), { head: "bbb2222", unshown: [said] });
+    const before = run("of the attempt before", ci({ gate: true }), { unshown: [said] });
     expect(limitsOf(linux, [linux])).toEqual([]);
-    expect(limitsOf(linux, [linux, ...others])).toEqual([]);
+    expect(limitsOf(linux, [other, linux, before])).toEqual([]);
   });
 
   test("the newest gate speaks for a leg that did not run again, once it is done", () => {
@@ -45,6 +42,21 @@ describe("what a proof does not show", () => {
     expect(limitsOf(linux, [again, linux, first])).toEqual([]);
     const other: Item = { ...said, what: "`ui` did not run" };
     expect(limitsOf(linux, [{ ...again, state: "done", unshown: [other] }, linux, first])).toEqual([other]);
+  });
+
+  test("a leg a later workflow run kept says what that run's gate says", () => {
+    const linux = run("linux", ci({ leg: "linux" }));
+    const first = run("as a fix", ci({ gate: true }), { unshown: [said] });
+    const edited = run("title edited", ci({ gate: true, run_id: 9 }));
+    expect(limitsOf(linux, [edited, first, linux])).toEqual([]);
+    expect(limitsOf(linux, [{ ...edited, unshown: [said] }, { ...first, unshown: [] }, linux])).toEqual([said]);
+  });
+
+  test("a gate that stopped hides nothing the one before it said", () => {
+    const linux = run("linux", ci({ leg: "linux" }));
+    const first = run("first", ci({ gate: true }), { unshown: [said] });
+    const cut = run("cut", ci({ gate: true, run_attempt: 2 }), { state: "cancelled" });
+    expect(limitsOf(linux, [cut, first, linux])).toEqual([said]);
   });
 
   test("a run stored before proofs said it has nothing to say", () => {

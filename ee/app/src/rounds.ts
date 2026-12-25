@@ -51,6 +51,21 @@ function part(run: Run): string | undefined {
 /** Whether every check of `run` ended, none failed. */
 const passed = (run: Run) => run.state === "done" && run.checks.every((c) => c.entry && c.entry.outcome !== "failed");
 
+/** The CI run that stands in the place of `run`, one of the same head and the same leg, gate or
+ * job: the newest that did not stop, before or after it. None when `run` itself stands, or when
+ * it cannot be told. */
+export function tookOver(run: Run, runs: Run[]): Run | undefined {
+  if (run.source.kind !== "ci") return undefined;
+  const of = runs.filter((r) => r.head === run.head && part(r) === part(run));
+  const attempt = (r: Run) => (r.source.kind === "ci" ? `${r.source.run_id}/${r.source.run_attempt}` : "");
+  // The jobs of a matrix share their name, so which of them ran again cannot be told, but that
+  // one that passed usually did not: GitHub runs again what did not pass.
+  if (new Set(of.map(attempt)).size < of.length) return undefined;
+  if (!run.source.leg && !run.source.gate && passed(run)) return undefined;
+  const stands = of.find((r) => r.state !== "cancelled") ?? of[0];
+  return stands === run ? undefined : stands;
+}
+
 /** The runs, by id, that another took the place of: those of a head pushed over, a local run once
  * CI or a newer local run is of the same head, and a CI run whose leg ran again. A stopped run
  * gives way to any that did not stop, and stays when there is none, since its proof is what is
@@ -61,16 +76,10 @@ export function replacedOf(state: Snapshot): ReadonlySet<string> {
   // An agent's local run may be of a head that is not pushed: what CI last proved still stands.
   const current = new Set([runs[0]?.head, state.review?.head ?? ci[0]?.head]);
   const waits = new Set(looksOf(state).map((l) => l.run.id));
-  const attempt = (r: Run) => (r.source.kind === "ci" ? `${r.source.run_id}/${r.source.run_attempt}` : "");
   const gaveWay = (run: Run) => {
     if (!current.has(run.head)) return true;
-    const of = runs.filter((r) => r.head === run.head && part(r) === part(run));
-    if (run.source.kind === "local") return ci.some((r) => r.head === run.head) || of[0] !== run;
-    // The jobs of a matrix share their name, so which of them ran again cannot be told, but that
-    // one that passed usually did not: GitHub runs again what did not pass.
-    if (new Set(of.map(attempt)).size < of.length) return false;
-    if (run.source.kind === "ci" && !run.source.leg && !run.source.gate && passed(run)) return false;
-    return (of.find((r) => r.state !== "cancelled") ?? of[0]) !== run;
+    if (run.source.kind === "local") return ci.some((r) => r.head === run.head) || runs.find((r) => r.source.kind === "local" && r.head === run.head) !== run;
+    return tookOver(run, runs) !== undefined;
   };
   return new Set(runs.filter((r) => r.state !== "running" && !waits.has(r.id) && gaveWay(r)).map((r) => r.id));
 }

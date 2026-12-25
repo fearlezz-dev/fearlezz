@@ -4,15 +4,16 @@
 
 import type { Item, Run } from "./proof";
 
-/** What the proof of `run` does not show. A leg knows only its own checks, so the gate of its
- * workflow run says it, over every leg: the newest one that came after the leg's attempt began,
- * and nothing while that one still runs or when there is none. */
+/** What the proof of `run` does not show. A leg knows only its own checks, so the gate that
+ * combined it says it, over every leg: the newest one of the same head that opened after the leg
+ * and did not stop, also one of a later workflow run, which keeps a leg that proved the same
+ * commit (after the pull request's title changed). Nothing while that one still runs or when
+ * there is none. `runs` is newest first. */
 export function limitsOf(run: Run, runs: Run[]): Item[] {
   const leg = run.source;
   if (leg.kind !== "ci" || !leg.leg) return run.unshown ?? [];
-  const gate = runs.find(
-    ({ head, source }) => source.kind === "ci" && source.gate && head === run.head && source.run_id === leg.run_id && source.run_attempt >= leg.run_attempt,
-  );
+  const since = runs.slice(0, Math.max(0, runs.findIndex((r) => r.id === run.id)));
+  const gate = since.find(({ head, source, state }) => source.kind === "ci" && source.gate && head === run.head && state !== "cancelled");
   return gate?.unshown ?? [];
 }
 

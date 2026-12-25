@@ -130,11 +130,15 @@ fn declarations() -> String {
         text.push_str(&decl);
         text.push('\n');
     }
-    // The one head over what a proof does not show, so the page never words it itself.
-    text.push_str(&format!(
-        "\nexport const UNSHOWN_HEAD = {:?};\n",
-        Unshown::HEAD
-    ));
+    // The model's words the page says itself, so it never words them another way: the head over
+    // what a proof does not show, and what a fix that is not proven does next.
+    for (name, words) in [
+        ("UNSHOWN_HEAD", Unshown::HEAD),
+        ("RED_NEXT", fearlezz_proof::RED_NEXT),
+        ("DID_NOT_RUN_FIX", fearlezz_proof::DID_NOT_RUN_FIX),
+    ] {
+        text.push_str(&format!("\nexport const {name} = {words:?};\n"));
+    }
     text
 }
 

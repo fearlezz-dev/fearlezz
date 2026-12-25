@@ -6,7 +6,7 @@
 import { For, type JSX, Match, Show, Switch, createSignal } from "solid-js";
 import { dur } from "./repository";
 import { failedOf } from "./failed";
-import { list, nextOf } from "./guide";
+import { nextOf } from "./guide";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
@@ -18,14 +18,9 @@ import { type Headline, conflictBeside, headline } from "./standing";
 import { StuckSheet, stuckShown } from "./StuckSheet";
 import { LookList, looksSaid } from "./WorkLooks";
 import { lastOf, webAddress } from "./work";
+import { list, sentence, stopped } from "./words";
 
 type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "merge" | "calm";
-
-/** A full stop at the end of `text`, unless it ends a sentence already. */
-const stopped = (text: string) => `${text}${/[.!?]$/.test(text) ? "" : "."}`;
-
-/** The first letter up, as a sentence starts, and a full stop at its end. */
-const sentence = (text: string) => stopped(`${text.charAt(0).toUpperCase()}${text.slice(1)}`);
 
 /** The newest finished CI run of the head `review` is of: what an accept or a merge is asked on,
  * since a local run proves nothing. */
@@ -171,7 +166,7 @@ export function Now(props: {
                     <>
                       <p class="wk-big">{sentence(props.line.detail)}</p>
                       <p class="wk-soft" data-next>
-                        {sentence(nextOf(props.run, props.state))}
+                        {nextOf(props.run, props.state)}
                       </p>
                       <div class="wk-act">{review("outline")}</div>
                     </>

@@ -1736,3 +1736,7 @@ blocks?: boolean, };
 export type Verdict = "red" | "unbuilt" | "base_fails" | "not_red" | "new" | "did_not_run";
 
 export const UNSHOWN_HEAD = "What this proof does not show";
+
+export const RED_NEXT = "change a test so it fails without the fix; when the change fixes no bug, its pull request title does not start with fix: (nor, before there is one, any of its commits)";
+
+export const DID_NOT_RUN_FIX = "make the check run on the base commit";

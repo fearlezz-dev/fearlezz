@@ -6,6 +6,7 @@ import { For, Show } from "solid-js";
 import { worded } from "./limits";
 import { type Item, UNSHOWN_HEAD } from "./proof";
 import { Sheet } from "./WorkNow";
+import { sentence, stopped } from "./words";
 
 export function Unshown(props: { items: Item[] }) {
   return (
@@ -30,10 +31,6 @@ export function Unshown(props: { items: Item[] }) {
     </Sheet>
   );
 }
-
-const stopped = (text: string) => `${text}${/[.!?]$/.test(text) ? "" : "."}`;
-/** The first letter up, as a sentence starts, and a full stop at its end. */
-const sentence = (text: string) => stopped(text.charAt(0).toUpperCase() + text.slice(1));
 
 function Words(props: { text: string }) {
   return (

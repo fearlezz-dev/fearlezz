@@ -4290,21 +4290,35 @@ fn what_a_proof_does_not_show_reaches_its_page_once() {
 
     let gate = linux.gate(&["linux"]);
     let run = gate.open(&[]);
+    let mut browser = browser::Browser::start();
+    browser.open(&format!("{}{page}", world().worker.url));
+    browser.wait_for(&format!(
+        "location.pathname === '{page}' && document.readyState === 'complete'"
+    ));
+    browser.eval(&format!(
+        "new Promise((done) => {{ window.seen = []; \
+         const socket = new WebSocket(`ws://${{location.host}}/live{page}`); \
+         socket.onmessage = (m) => window.seen.push(JSON.parse(m.data)); \
+         socket.onopen = () => done(true); }})",
+    ));
+    browser.wait_for("window.seen.length === 1");
     let mut weak = entry("tests", "passed");
     weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
     let answer = gate.close_with(&run.id, &[weak], &[], &[], &json!({"claim": "feature"}));
     assert_eq!(answer.status, 200, "{}", answer.text());
+    let said = json!([{
+        "what": "no test shows the new behavior",
+        "why": "the changed tests of `tests` pass on the base commit too: `saves`",
+        "fix": "add a test that runs on the base commit and fails there",
+    }]);
+    // An open page hears it with the run's end, and one opened later reads the same.
+    let done = "window.seen.map((m) => m.change ?? m).find((c) => c.kind === 'done')";
+    browser.wait_for(&format!("!!{done}"));
+    let event = browser.eval(done);
+    assert_eq!(event["unshown"], said, "{event:#}");
     let shown = live(page, &[]).json();
     assert_eq!(shown["runs"][0]["id"], run.id.as_str(), "{shown:#}");
-    assert_eq!(
-        shown["runs"][0]["unshown"],
-        json!([{
-            "what": "no test shows the new behavior",
-            "why": "the changed tests of `tests` pass on the base commit too: `saves`",
-            "fix": "add a test that runs on the base commit and fails there",
-        }]),
-        "{shown:#}"
-    );
+    assert_eq!(shown["runs"][0]["unshown"], said, "{shown:#}");
     assert!(shown["runs"][1].get("unshown").is_none(), "{shown:#}");
 
     // Without a claim, as an older Fearlezz writes its proof, the same tests say nothing of one.

@@ -133,7 +133,9 @@ export function WhatFor(props: { asked: Asked; run: Run; state: Snapshot; onOpen
 export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefined; onReview: (picture?: string) => void }) {
   const files = grantOf(() => props.run.id);
   const parts = createMemo(() => split(props.run));
-  const toCome = () => props.run.state === "running" && !props.run.checks.some((c) => c.look);
+  // A gate takes none itself: its legs do.
+  const gate = () => props.run.source.kind === "ci" && props.run.source.gate;
+  const toCome = () => props.run.state === "running" && !gate() && !props.run.checks.some((c) => c.look);
   const alone = createMemo(() => {
     const first = props.first?.key;
     return parts().alone.filter((p) => p.key !== first);

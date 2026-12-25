@@ -171,7 +171,8 @@ jobs.
 A done run carries what its proof does not show (`unshown`, from `Proof::unshown`, in the words
 the terminal and the job summary use), derived from the stored proof each time it is read, so a
 proof stored before says what it holds and no more. A leg's proof never says any: the page takes
-them from the gate of the same workflow run (`ee/app/src/limits.ts`), so they stand once.
+them from the newest gate of the same head that opened after the leg and did not stop
+(`ee/app/src/limits.ts`), so they stand once.
 
 A look reaches pages, in a snapshot or an event, only once every picture it names is held: CI
 sends a check's end before the pictures the host lacks, so until then a page could only show
