@@ -86,8 +86,13 @@
   document.body.before(host); // So the keyboard meets the question before the app.
   const $ = (id) => root.getElementById(id);
   const words = $("words");
-  // What happened, below the question: `good`, `bad` or neither.
-  const say = (text, how = "") => Object.assign($("said"), { textContent: text, className: how });
+  // What happened, below the question: `good`, `bad` or neither. While the person points it waits,
+  // since a taller bar would move the app under their hands.
+  let told = {};
+  const say = (text, how = "") => {
+    told = { textContent: text, className: how };
+    if ($("shade").hidden) Object.assign($("said"), told);
+  };
   let question; // The question the page shows now.
   let away = false; // Whether the gate did not answer last time.
   let failed = 0; // How often in a row it did not; after five minutes the page asks only when looked at.
@@ -184,6 +189,7 @@
     $("shade").hidden = !on;
     $("how").classList.toggle("unseen", !on);
     $("bar").classList.toggle("unseen", on);
+    if (!on) Object.assign($("said"), told);
     shown.inert = on; // Covered, so the keyboard cannot reach into the app either.
     $("mark").hidden = $("box").hidden = $("failed").hidden = true;
     from = spot = undefined;
