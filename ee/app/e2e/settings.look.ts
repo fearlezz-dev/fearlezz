@@ -511,6 +511,45 @@ test("Allow turns push on, also when the browsers could not be read meanwhile", 
   await expect(push.locator("[data-why]")).toHaveCount(0);
 });
 
+for (const [what, reached] of [
+  ["worked all the same is no longer called failed", true],
+  ["did not work still says so", false],
+] as const) {
+  test(`Turn off that ${what} once Allow finds the browsers again`, async ({ page }) => {
+    const world = SETTINGS_STATES["push-stale"]!;
+    const phone = world.push!.browsers[1]!;
+    let browsers = world.push!.browsers;
+    let down = false;
+    await open(page, world, async () => {
+      await prompted(page);
+      await page.route((url) => url.pathname === "/api/v2/push", (route) => (down ? route.abort() : route.fulfill({ json: { ...world.push, browsers } })));
+      await page.route((url) => url.pathname === "/api/v2/push/browsers", (route) => {
+        const mine = { ...world.push!.browsers[0]!, id: browserId(route.request().postDataJSON().endpoint) };
+        browsers = [mine, ...browsers.slice(1)];
+        return route.fulfill({ json: mine });
+      });
+      // Its answer never arrives, whether the host turned it off or not.
+      await page.route(OFF, (route) => {
+        if (!route.request().url().includes(phone.id)) return route.fulfill({ json: {} });
+        if (reached) browsers = browsers.filter((b) => b.id !== phone.id);
+        return route.abort();
+      });
+    });
+    const push = page.locator("[data-push]");
+    await push.locator("[data-turn-on]").click();
+    down = true;
+    await push.locator("[data-browser]").nth(1).getByRole("button", { name: "Turn off" }).click();
+    await expect(push.locator("[data-push-failed]")).toBeVisible();
+    await expect(push.getByRole("alert")).toHaveText("The host could not be reached; try again.");
+    down = false;
+    await allow(page);
+    await expect(push.locator("[data-browser]").first()).toContainText("this one");
+    await expect(push.locator("[data-turn-on]")).toHaveCount(0);
+    await expect(push.locator("[data-browser]")).toHaveCount(reached ? 1 : 2);
+    await expect(push.getByRole("alert")).toHaveCount(reached ? 0 : 1);
+  });
+}
+
 test("ticks not sent yet go out as the person leaves the page", async ({ page }) => {
   const sent: string[][] = [];
   await open(page, SETTINGS_STATES["push-on"]!, () =>

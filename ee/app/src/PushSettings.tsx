@@ -131,9 +131,10 @@ export function pushState(onSignedOut: () => void) {
   /** Reads the browsers again: what this read found, or nothing when it failed. One that finds the
    * sign in ended says so. */
   const reread = async (): Promise<Browser[] | undefined> => {
-    const found = await refetch();
+    const found = (await refetch()) ?? undefined;
     if (asked.error instanceof SignInEnded) onSignedOut();
-    return found ?? undefined;
+    if (doubted && found && !found.some((b) => b.id === doubted)) settle("browsers", undefined);
+    return found;
   };
   const [here, { refetch: recheck }] = createResource(
     () => {
@@ -151,8 +152,12 @@ export function pushState(onSignedOut: () => void) {
   const [errors, setErrors] = createSignal<{ browsers?: string; kinds?: string }>({});
   const errorOn = (card: "browsers" | "kinds") => errors()[card];
   const nowMs = () => Date.now();
+  // The browser whose Turn off failed while nothing could say whether it worked: a later read that
+  // no longer lists it says that it did.
+  let doubted: string | undefined;
   /** Keeps why the host refused a write made on `card`, or that it took it. */
   const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined) => {
+    if (card === "browsers") doubted = undefined;
     setErrors((had) => ({ ...had, [card]: !answer || answer.ok ? undefined : sentence(answer.error) }));
     if (answer && signedOut(answer)) onSignedOut();
   };
@@ -212,6 +217,7 @@ export function pushState(onSignedOut: () => void) {
     if (here && gone) await forgetHere().catch(() => {});
     setBusy("");
     settle("browsers", gone ? undefined : answer);
+    if (!gone && !known) doubted = browser.id;
     await recheck();
   };
   const test = async () => {

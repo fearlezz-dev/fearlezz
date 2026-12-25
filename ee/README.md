@@ -796,7 +796,11 @@ mending: push that no longer reaches this browser, since the host has a new key 
 again), or notifications that could not be loaded (Try again). Push that is off, blocked or not
 to be had here is no fault: its card says how to get it, and notices when a person allowed
 notifications and comes back. A press the host refused says why on its own card, and one refused
-since the sign in ended leads to signing in again. `tests/ee` drives it against a fake push service that decrypts what it got with the
+since the sign in ended leads to signing in again. One whose answer got lost goes by what the host
+lists next, and says that it failed only while the host does not show that it worked. The ticks of
+What pushes go out one at a time, each on top of what the host kept; those that still wait when the
+person leaves go out then, as one list. A host that is still at work on an earlier tick may write
+that one last, and then the newer ones are lost. `tests/ee` drives it against a fake push service that decrypts what it got with the
 browser's keys.
 
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
