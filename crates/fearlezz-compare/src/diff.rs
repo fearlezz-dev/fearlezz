@@ -200,27 +200,8 @@ impl Mask {
 
     /// Bounding boxes of the areas left after growing the mask by `grow` pixels (city block).
     fn boxes(&self, grow: u32) -> Vec<Box4> {
-        self.areas(grow)
-            .into_iter()
-            .map(|area| area.around)
-            .collect()
-    }
-
-    /// The areas left after growing the mask by `grow` pixels (city block).
-    fn areas(&self, grow: u32) -> Vec<Area> {
-        let w = self.w;
-        self.grown(grow)
-            .parts()
-            .into_iter()
-            .map(|near| {
-                let mut b = [u32::MAX, u32::MAX, 0, 0];
-                for i in &near {
-                    let (x, y) = ((i % w) as u32, (i / w) as u32);
-                    b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
-                }
-                Area { around: b, near }
-            })
-            .collect()
+        let parts = self.grown(grow).parts();
+        parts.iter().map(|part| bounds(part, self.w)).collect()
     }
 
     /// The mask grown by `by` pixels (city block).
@@ -535,27 +516,107 @@ pub(crate) fn still_diff(a: &Image, b: &Image) -> Diff {
     }
 }
 
-/// One place in which pixels changed.
-pub(crate) struct Area {
-    /// The box around it.
-    pub(crate) around: Box4,
-    /// The indexes of its pixels, lowest first: those that changed and those within [`BOX_GROW`]
-    /// of them. The box may also hold pixels further from any change.
-    pub(crate) near: Vec<usize>,
+/// The box around the pixels `part` of a picture `w` wide.
+fn bounds(part: &[usize], w: usize) -> Box4 {
+    let mut b = [u32::MAX, u32::MAX, 0, 0];
+    for i in part {
+        let (x, y) = ((i % w) as u32, (i / w) as u32);
+        b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+    }
+    b
 }
 
-/// The areas around every pixel that is not exactly the same in two stills of one size, also
-/// those [`still_diff`] does not count.
+/// Some pixels of one row: the row, the first across and the one after the last.
+pub(crate) type Run = [usize; 3];
+
+/// `runs` in order, with those of a row that touch or overlap as one.
+fn joined(mut runs: Vec<Run>) -> Vec<Run> {
+    runs.sort_unstable();
+    let mut out: Vec<Run> = Vec::new();
+    for [y, x0, x1] in runs {
+        match out.last_mut() {
+            Some(last) if last[0] == y && x0 <= last[2] => last[2] = last[2].max(x1),
+            _ => out.push([y, x0, x1]),
+        }
+    }
+    out
+}
+
+/// One place in which pixels changed.
+pub(crate) struct Area {
+    /// The box around its changed pixels and those within [`BOX_GROW`] of them.
+    pub(crate) around: Box4,
+    /// The pixels that changed.
+    pub(crate) changed: Vec<Run>,
+    /// What says what changed: the pixels that did, those within [`BOX_GROW`] of them, and on the
+    /// rows of each piece of them no higher than [`TEXT_HEIGHT`] what lies within [`LINE`] times
+    /// its height, which may be past the box.
+    pub(crate) near: Vec<Run>,
+}
+
+/// How far to the left and right of a change its line says what it is, in times its height: past
+/// two letters of its size. What changed of a letter may be lower than the letter.
+const LINE: usize = 3;
+
+/// A connected piece of a change higher than this is no letter, so it has no line: an edge
+/// around a card, say, whose words are none of its own.
+const TEXT_HEIGHT: usize = 96;
+
+/// The places in which any pixel is not exactly the same in two stills of one size, also those
+/// [`still_diff`] does not count.
 pub(crate) fn unequal(a: &Image, b: &Image) -> Vec<Area> {
+    let w = a.w;
     let on = a.px.chunks(3).zip(b.px.chunks(3)).map(|(a, b)| a != b);
-    let mut areas = Mask {
-        w: a.w,
+    let mask = Mask {
+        w,
         h: a.h,
         on: on.collect(),
+    };
+    let run = |i: usize| [i / w, i % w, i % w + 1];
+    let changed =
+        |part: &[usize]| -> Vec<usize> { part.iter().copied().filter(|&i| mask.on[i]).collect() };
+    // The area each pixel is in.
+    let mut of = vec![0; mask.on.len()];
+    let mut areas = Vec::new();
+    for near in mask.grown(BOX_GROW).parts() {
+        for &i in &near {
+            of[i] = areas.len();
+        }
+        areas.push(Area {
+            around: bounds(&near, w),
+            changed: joined(changed(&near).into_iter().map(run).collect()),
+            near: joined(near.into_iter().map(run).collect()),
+        });
     }
-    .areas(BOX_GROW);
+    let same = |i: usize, j: usize| {
+        [a, b]
+            .iter()
+            .all(|img| img.px[i * 3..i * 3 + 3] == img.px[j * 3..j * 3 + 3])
+    };
+    // Pieces that touch at a corner, or all but touch, are one.
+    for piece in mask.grown(1).parts() {
+        let piece = changed(&piece);
+        let [x0, y0, x1, y1] = bounds(&piece, w).map(|side| side as usize);
+        if y1 - y0 <= TEXT_HEIGHT {
+            let reach = LINE * (y1 - y0);
+            let line = (y0..y1).map(|y| {
+                // Plain ground at either end says no more than the still's own edge would, so
+                // the line ends at the last thing on it.
+                let next = |x: usize| same(y * w + x - 1, y * w + x);
+                let (mut from, mut to) = (x0.saturating_sub(reach), (x1 + reach).min(w));
+                while from < x0 && next(from + 1) {
+                    from += 1;
+                }
+                while to > x1 && next(to - 1) {
+                    to -= 1;
+                }
+                [y, from, to]
+            });
+            areas[of[piece[0]]].near.extend(line);
+        }
+    }
     for area in &mut areas {
-        area.near.sort_unstable();
+        area.near = joined(std::mem::take(&mut area.near));
     }
     areas
 }

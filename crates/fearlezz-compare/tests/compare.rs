@@ -493,6 +493,82 @@ fn the_same_pixels_changed_in_another_word_are_another_change() {
     }
 }
 
+/// Large text is told apart as small text is: what stands beside a change counts further off the
+/// higher the change is, so another number or word in the same line keeps a still apart.
+#[test]
+fn the_same_letter_changed_in_other_large_words_is_another_change() {
+    // Digits on one line, each a block `scale` times 6 wide and 10 high, the first narrow or wide.
+    let number = |scale: usize, first: usize, digits: usize| {
+        still(700, 160, PAPER, move |px, w| {
+            for i in 0..digits {
+                let (x, wide) = (150 + i * 8 * scale, if i == 0 { first } else { 6 });
+                fill(px, w, (x, x + wide * scale), (40, 40 + 10 * scale), INK);
+            }
+        })
+    };
+    // One digit more after two, and after three, from small text to a headline.
+    for scale in [1, 2, 4, 8] {
+        for digits in [2, 3] {
+            let of = |first: usize| {
+                let (before, after) = (
+                    number(scale, first, digits),
+                    number(scale, first, digits + 1),
+                );
+                compared(&before, &after)
+            };
+            let (narrow, wide) = (of(2), of(6));
+            assert!(narrow.shows(&of(2)), "{scale} {digits}");
+            assert!(!narrow.shows(&wide), "{scale} {digits}");
+            assert!(!wide.shows(&narrow), "{scale} {digits}");
+        }
+    }
+}
+
+/// Plain ground beside a change says no more than the edge of the still, so the same edit near an
+/// edge and far from one is one change; anything on that ground keeps it apart.
+#[test]
+fn ground_beside_a_change_is_as_good_as_the_edge() {
+    let button = |x: usize, colour: [u8; 3], beside: bool| {
+        still(400, 100, PAPER, move |px, w| {
+            fill(px, w, (x, x + 40), (40, 60), colour);
+            if beside {
+                fill(px, w, (x + 70, x + 80), (45, 55), INK);
+            }
+        })
+    };
+    let (red, blue) = ([230, 0, 0], [0, 0, 230]);
+    let at = |x: usize, beside: bool| compared(&button(x, red, beside), &button(x, blue, beside));
+    for x in [20, 180, 340] {
+        assert!(at(180, false).shows(&at(x, false)), "{x}");
+    }
+    assert!(!at(180, false).shows(&at(180, true)));
+    assert!(!at(180, true).shows(&at(180, false)));
+}
+
+/// A mark that moved from one field to another is one change though the fields hold other words
+/// and the other one had a mark of its own before: who saw it move has not seen it go.
+#[test]
+fn a_mark_that_moved_between_fields_that_differ_is_one_change() {
+    let (grey, blue, red) = ([200, 200, 200], [0, 90, 230], [230, 0, 0]);
+    let fields = |edges: [[u8; 3]; 2], words: [usize; 2]| {
+        still(300, 260, [255, 255, 255], move |px, w| {
+            for (i, (edge, word)) in edges.into_iter().zip(words).enumerate() {
+                let y = 20 + i * 120;
+                fill(px, w, (20, 220), (y, y + 60), edge);
+                fill(px, w, (22, 218), (y + 2, y + 58), [255, 255, 255]);
+                fill(px, w, (40, 40 + word), (y + 24, y + 34), INK);
+            }
+        })
+    };
+    for words in [[30, 50], [30, 30]] {
+        let from = fields([blue, red], words);
+        let moved = fields([grey, blue], words);
+        let gone = fields([grey, red], words);
+        assert!(shows((&from, &moved), (&from, &moved)), "{words:?}");
+        assert!(!shows((&from, &moved), (&from, &gone)), "{words:?}");
+    }
+}
+
 /// What came in one place and went in another may be one thing that moved, also across grounds
 /// of other colours, so a still on which it landed elsewhere is never answered for by one that
 /// shows both ends apart.
