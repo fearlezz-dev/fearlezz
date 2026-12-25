@@ -241,7 +241,9 @@ pub(crate) fn an_edited_description_moves_what_was_asked_and_never_where_it_stan
         Some(&wanted("The first one's")),
     );
     assert_eq!(asked_of(page)["purpose"], "The first one's", "put back");
+    browser.wait_for("document.querySelector('.wk-purpose')?.textContent === \"The first one's\"");
     described("opened", 162, branch, &head, None);
+    browser.wait_for("!document.querySelector('[data-asked]')");
     assert_eq!(asked_of("/owner/review/pull/162"), Value::Null, "another's");
 }
 

@@ -212,7 +212,7 @@ async fn named(env: &Env, event: &PullEvent) -> worker::Result<()> {
         .prepare(
             "INSERT INTO works (id, repo, repository, branch, pull) VALUES (?1, ?2, ?3, ?4, ?5) \
              ON CONFLICT (repo, branch) DO UPDATE SET pull = excluded.pull, \
-             asked_shown = CASE WHEN works.pull IS excluded.pull THEN works.asked_shown END \
+             asked_shown = CASE WHEN works.pull IS excluded.pull THEN works.asked_shown ELSE 'null' END \
              RETURNING id",
         )
         .bind(&[

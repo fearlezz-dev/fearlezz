@@ -767,7 +767,9 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         work: row.work(),
         runs: assemble(runs)?.into_iter().map(|(run, _)| run).collect(),
         review,
-        what_for: asked.and_then(|a| told::<Shown>("what was asked", &a)),
+        what_for: asked
+            .and_then(|a| told::<Option<Shown>>("what was asked", &a))
+            .flatten(),
         verdicts,
         early: early::yeses(yeses)?,
         waiting: jobs::read(waiting)?,

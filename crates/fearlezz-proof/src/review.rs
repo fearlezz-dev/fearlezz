@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use crate::early::Early;
 use crate::events::{Run, RunCheck, RunState, Source};
 use crate::floor::Weakening;
-use crate::look::Item;
+use crate::look::{Item, Look};
 use crate::media::Marks;
 use crate::notes::{Note, NoteState};
-use crate::{Proof, Ran, short};
+use crate::{Check, Proof, Ran, short};
 
 /// What a person may do on a repository, as GitHub's collaborator permission says it. Which
 /// act needs which role is the host's one rule (`Act` in its `say.rs`).
@@ -896,34 +896,66 @@ fn legs<'a>(
     seen
 }
 
-/// The checks of CI runs that say what `head` shows now: those of the newest run of each leg that
-/// did not end without its proof, as [`review`] takes them, and those the newest finished gate
-/// adds. Only the gate holds a pass its plan reused, or one a leg that ran again with fewer checks
-/// no longer has, so it keeps speaking for each check that no leg took up again after it.
+/// What CI showed of a head: what a part of what was asked is looked up in.
+#[derive(Clone, Debug, Default)]
+pub struct Evidence<'a> {
+    /// The entry of each check, a check on several platforms once for each.
+    pub checks: Vec<&'a Check>,
+    /// Its pictures compared with the base commit.
+    pub looks: Vec<&'a Look>,
+}
+
+/// What CI showed of `head`: the checks and looks of the newest run of each leg that did not end
+/// without its proof, as [`review`] takes them, and the checks the newest finished gate adds. Only
+/// the gate holds a pass its plan reused, or one a leg that ran again with fewer checks no longer
+/// has, so it keeps speaking for each check, on each platform, that no leg took up again after it.
+/// It holds no looks: those stay with the legs that took them.
 #[must_use]
-pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Vec<&'a RunCheck> {
+pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Evidence<'a> {
     let at = |run: &Run| runs.iter().position(|(r, _)| r.id == run.id);
-    let proving: Vec<&Run> = legs(head, runs, actions)
+    let proving: Vec<(Leg<'_>, &Run)> = legs(head, runs, actions)
         .into_iter()
-        .filter_map(|(.., chosen)| Some(&chosen?.0))
-        .filter(|run| !is_gate(run))
+        .filter_map(|(leg, _, chosen)| Some((leg, &chosen?.0)))
+        .filter(|(_, run)| !is_gate(run))
         .collect();
     let gate = runs
         .iter()
-        .map(|(run, _)| run)
-        .find(|run| run.head == head && is_gate(run) && run.state == RunState::Done);
-    let again: Vec<&str> = proving
-        .iter()
-        .filter(|run| gate.is_some_and(|gate| at(run) < at(gate)))
-        .flat_map(|run| &run.checks)
-        .map(|check| check.id.as_str())
-        .collect();
+        .find(|(run, _)| run.head == head && is_gate(run) && run.state == RunState::Done);
+    // Each check a leg took up again after the gate, with the entry that says its platform: its
+    // own, or, while it runs, the one an earlier run of the leg gave it. None says nothing of it.
+    let mut again: Vec<(&str, Option<&Check>)> = Vec::new();
+    for (leg, run) in &proving {
+        if gate.is_none_or(|(gate, _)| at(run) > at(gate)) {
+            continue;
+        }
+        for check in &run.checks {
+            let before = || {
+                runs.iter()
+                    .filter(|(r, _)| Leg::of(r, head, &actions.legs).as_ref() == Some(leg))
+                    .flat_map(|(r, _)| &r.checks)
+                    .filter(|c| c.id == check.id)
+                    .find_map(|c| c.entry.as_ref())
+            };
+            again.push((&check.id, check.entry.as_ref().or_else(before)));
+        }
+    }
     let added = gate
+        .and_then(|(_, proof)| proof.as_ref())
         .into_iter()
-        .flat_map(|run| &run.checks)
-        .filter(|check| !again.contains(&check.id.as_str()));
-    let proved = proving.iter().flat_map(|run| &run.checks);
-    proved.chain(added).collect()
+        .flat_map(|proof| &proof.checks)
+        .filter(|check| {
+            !again.iter().any(|(id, entry)| {
+                *id == check.id && entry.is_none_or(|e| e.platform == check.platform)
+            })
+        });
+    let own = || proving.iter().flat_map(|(_, run)| &run.checks);
+    Evidence {
+        checks: own()
+            .filter_map(|c| c.entry.as_ref())
+            .chain(added)
+            .collect(),
+        looks: own().filter_map(|c| c.look.as_ref()).collect(),
+    }
 }
 
 /// The review of `head` from the work's runs (newest first, each with its proof once done),

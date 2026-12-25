@@ -112,16 +112,10 @@ fn asked(row: &Row, of: &work::OfHead, review: &Review) -> Option<Shown> {
         .asked
         .as_deref()
         .and_then(|a| work::told::<Asked>("what was asked", a))?;
-    let checks = review::evidence(&review.head, &of.runs, &of.actions);
+    let ci = review::evidence(&review.head, &of.runs, &of.actions);
     let seen = Seen {
-        checks: &checks
-            .iter()
-            .filter_map(|c| c.entry.as_ref())
-            .collect::<Vec<_>>(),
-        looks: &checks
-            .iter()
-            .filter_map(|c| c.look.as_ref())
-            .collect::<Vec<_>>(),
+        checks: &ci.checks,
+        looks: &ci.looks,
         pictures: &review.pictures,
         going: matches!(review.state, State::Ci | State::Running),
     };
