@@ -9,6 +9,15 @@ import { onScreen, openIndex, pick, serve, settled, show } from "./host";
 import { MANY, REVIEW_PATH, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
+/** The buttons and check boxes shown that are too small for a thumb. Not the runs' dots, which sit
+ * close together on a line that scrolls. */
+const small = (page: Page) =>
+  page.locator("[data-review] :is(button, .bp-check):visible:not(.strip button)").evaluateAll((all) =>
+    all
+      .map((b) => ({ is: b.getAttribute("aria-label") ?? b.textContent, box: b.getBoundingClientRect() }))
+      .filter(({ box }) => box.width < 44 || box.height < 44)
+      .map(({ is, box }) => `${is} ${Math.round(box.width)}x${Math.round(box.height)}`),
+  );
 const phoneOnly = () => test.skip(test.info().project.name !== "mobile", "only a phone has this layout");
 const deskOnly = () => test.skip(test.info().project.name === "mobile", "a phone has a layout of its own");
 
@@ -529,6 +538,19 @@ test("on a phone the steps keep their place when the verdict's row grows and whe
   // The index pulls up over a grown picture too.
   await page.locator("[data-open-index]").click();
   await expect(page.locator("[data-sidebar] [data-picture]").first()).toBeVisible();
+  // Esc closes the index on top first, then shrinks the picture.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-open-index]")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("[data-review]")).toHaveAttribute("data-grown", "");
+});
+
+test("the keys list closes when a window turns into a phone's, which has no button for it", async ({ page }) => {
+  deskOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await page.getByRole("button", { name: "Show the keys" }).click();
+  await expect(page.locator("[data-keys]")).toBeVisible();
+  await page.setViewportSize({ width: 412, height: 839 });
+  await expect(page.locator("[data-keys]")).toHaveCount(0);
 });
 
 test("on a phone every button around the picture is big enough for a thumb", async ({ page }) => {
@@ -538,28 +560,54 @@ test("on a phone every button around the picture is big enough for a thumb", asy
     await page.goto("about:blank");
     await show(page, REVIEW_PATH, state);
     await pick(page, key);
-    // Not the runs' dots, which sit close together on a line that scrolls.
-    const small = await page.locator("[data-review] button:visible:not(.strip button)").evaluateAll((all) =>
-      all
-        .map((b) => ({ is: b.getAttribute("aria-label") ?? b.textContent, box: b.getBoundingClientRect() }))
-        .filter(({ box }) => box.width < 44 || box.height < 44)
-        .map(({ is, box }) => `${is} ${Math.round(box.width)}x${Math.round(box.height)}`),
-    );
-    expect(small, key).toEqual([]);
+    if (key.endsWith(".webm")) await expect(stage(page).locator("[data-play]")).toBeVisible();
+    expect(await small(page), key).toEqual([]);
+    await page.locator("[data-whole]").click();
+    await expect(page.locator("form[data-compose]")).toBeVisible();
+    expect(await small(page), `a note on ${key}`).toEqual([]);
+    await page.locator("[data-say-more]").click();
+    await expect(page.locator("[data-say-menu]")).toBeVisible();
+    expect(await small(page), `the board of ${key}`).toEqual([]);
   }
 });
 
-test("on a phone the stamp is on the picture, also on a wide one under a strip of runs", async ({ page }) => {
+test("on a phone the stamp is on the picture, also under a strip of runs, over a film's controls and in a low window", async ({ page }) => {
   phoneOnly();
-  for (const state of [WORK["needs-change"]!.world, UNSTABLE_WORLD]) {
+  for (const [state, key, height] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png", 839], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png", 839], [WORK["no-before"]!.world, "ee-page-look/checkout/desktop.webm", 553]] as const) {
+    await page.setViewportSize({ width: 412, height });
     // The same address again would keep the page of the state before.
     await page.goto("about:blank");
     await show(page, REVIEW_PATH, state);
-    await pick(page, "ee-page-look/profile/desktop/dark.png");
-    const sheet = (await stage(page).locator('[data-plate="after"] .frame').boundingBox())!;
-    const stamp = (await page.locator("[data-stamp]").boundingBox())!;
-    expect(stamp.y).toBeGreaterThanOrEqual(sheet.y);
-    expect(stamp.y + stamp.height).toBeLessThanOrEqual(sheet.y + sheet.height);
+    await pick(page, key);
+    if (key.endsWith(".webm")) {
+      // Said, the review moves on: back to it.
+      await onScreen(page);
+      await page.locator('[data-say="looks_right"]').click();
+      await expect(stage(page)).not.toHaveAttribute("data-key", key);
+      await pick(page, key);
+    }
+    await expect(page.locator("[data-stamp]")).toBeVisible();
+    // Once the drawing is fitted, the stamp stands within the picture.
+    await expect
+      .poll(async () => {
+        const sheet = (await stage(page).locator("figure.plate > .frame:visible").boundingBox())!;
+        const stamp = (await page.locator("[data-stamp]").boundingBox())!;
+        // How far it is inside on each side: the least of them.
+        return Math.min(stamp.y - sheet.y, sheet.y + sheet.height - stamp.y - stamp.height, stamp.x - sheet.x, sheet.x + sheet.width - stamp.x - stamp.width);
+      }, key)
+      .toBeGreaterThanOrEqual(0);
+    // The board opens over the stamp.
+    await page.locator("[data-say-more]").click();
+    const covered = await page.locator("[data-say-menu]").evaluate((menu) => {
+      const box = menu.getBoundingClientRect();
+      const stamp = document.querySelector<HTMLElement>("[data-stamp]")!;
+      // The stamp lets every press through; for this it takes them, so what is on top can be asked.
+      stamp.style.pointerEvents = "auto";
+      const s = stamp.getBoundingClientRect();
+      const [x, y] = [s.x + s.width / 2, Math.min(s.bottom, box.bottom) - 2];
+      return y < box.y || menu.contains(document.elementFromPoint(x, y));
+    });
+    expect(covered, `the board is over the stamp on ${key}`).toBe(true);
   }
 });
 

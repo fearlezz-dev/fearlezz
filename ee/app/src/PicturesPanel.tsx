@@ -652,6 +652,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return refused;
   };
   const [keysShown, setKeysShown] = createSignal(false);
+  // A phone turned upright has no button to close the keys with.
+  createEffect(on(phone, (is) => is && setKeysShown(false), { defer: true }));
   // The choice of how far a looks right reaches (Shift+Y), floating over the stage.
   const [menu, setMenu] = createSignal<Menu>(false);
   /** The items of `list` after the one at `at`, then those before it. */
@@ -831,8 +833,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       // Esc closes what is open first, then leaves the review for the work page.
       else if (e.key === "Escape" && keysShown()) setKeysShown(false);
       else if (e.key === "Escape" && proof()) setProof(false);
-      else if (e.key === "Escape" && grown()) setGrown(false);
       else if (e.key === "Escape" && indexOpen()) setIndexOpen(false);
+      else if (e.key === "Escape" && grown()) setGrown(false);
       else if (e.key === "Escape" && draft() && !written()) drop();
       // Words a person wrote in the review and has not sent keep it open.
       else if (e.key === "Escape") holds() || close();

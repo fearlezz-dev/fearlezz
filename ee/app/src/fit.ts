@@ -67,7 +67,8 @@ export function fitOf(table: HTMLElement): number | undefined {
 /** Sets each sheet's `--hug`: the width its picture takes at height `fit`, with the picture
  * frame's side margins and borders, so a sheet is as wide as its picture and no wider (the CSS
  * keeps it within the room). Then puts the grow button at the top right corner of the first row
- * of sheets, on their title strips. Neither feeds back into `fitOf`: a sheet's width moves no
+ * of sheets, on their title strips, and says on the room as `--shot-top` and `--shot-right` where a
+ * picture takes the stamp of looks right near its top right corner, whatever controls stand above or under it. None feeds back into `fitOf`: a sheet's width moves no
  * height it reads, since a title strip keeps its name on one line. */
 function hug(table: HTMLElement, fit: number) {
   const plates = [...table.querySelectorAll<HTMLElement>("figure.plate")].filter((p) => p.getClientRects().length > 0);
@@ -82,6 +83,14 @@ function hug(table: HTMLElement, fit: number) {
     }
     const sides = px(edge.marginLeft) + px(edge.marginRight) + px(edge.borderLeftWidth) + px(edge.borderRightWidth);
     set(`${Math.ceil((fit * w) / h + sides)}px`);
+  }
+  const room = table.querySelector<HTMLElement>(".stage-hold");
+  const shot = plates.at(-1)?.querySelector<HTMLElement>(":scope > .frame");
+  if (room && shot) {
+    const at = laid(shot, room);
+    const set = (name: string, v: number) => room.style.getPropertyValue(name) !== `${Math.round(v)}px` && room.style.setProperty(name, `${Math.round(v)}px`);
+    set("--shot-top", at.top + shot.offsetHeight * 0.12);
+    set("--shot-right", room.clientWidth - at.right + shot.offsetWidth * 0.06);
   }
   const grow = table.querySelector<HTMLElement>("[data-full-screen]");
   const hold = grow?.offsetParent;

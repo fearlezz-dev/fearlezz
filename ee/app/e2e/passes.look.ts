@@ -37,8 +37,9 @@ test("a narrow phone's foot keeps the place among the changes on one line", asyn
   const place = page.locator("[data-open-index] [data-position]");
   await expect(place).toHaveText("Change 1 of 2");
   expect((await place.boundingBox())!.height, "one line").toBeLessThan(30);
-  const handle = page.locator("[data-open-index]");
-  expect(await handle.evaluate((h) => h.scrollWidth <= h.clientWidth), "nothing runs out of it").toBe(true);
+  const [handle, first, last] = await Promise.all([page.locator("[data-open-index]"), page.locator("[data-open-index] .grab"), place].map((l) => l.boundingBox()));
+  expect(first!.x, "nothing runs out on the left").toBeGreaterThanOrEqual(handle!.x);
+  expect(last!.x + last!.width, "nor on the right").toBeLessThanOrEqual(handle!.x + handle!.width);
 });
 
 test("pass 1 lists changes biggest first and y judges every picture of one", async ({ page }) => {
