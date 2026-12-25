@@ -1,0 +1,196 @@
+// The repositories page (`/repositories` for a signed in person): it sits in the shell like every
+// other page, leads with where each default branch stands, keeps the person's own work, and names
+// the overview by the overview's own count. The stills of its states are `home/<state>/<theme>`
+// (pages.look.ts); those only a test can reach are `repositories/<state>/<theme>`.
+
+import { type Page, type Route, expect, test } from "@playwright/test";
+import { cutOff } from "./fit";
+import { serve, settled, show } from "./host";
+import { HOME_STATES, NEEDS_STATES, REPOSITORY, REPOSITORY_STATES } from "./states";
+
+const THEMES = ["light", "dark"] as const;
+const LIST = "/repositories";
+
+async function stills(page: Page, screen: string) {
+  await page.evaluate(() => document.fonts.ready);
+  for (const theme of THEMES) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(page).toHaveScreenshot([...screen.split("/"), `${theme}.png`]);
+  }
+}
+
+const down = (route: Route) => route.fulfill({ status: 503, json: { error: "down" } });
+const row = (page: Page, repository: string) => page.locator(`[data-repository="${repository}"]`);
+const comeBack = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+/** The shell's ways around are there, with Repositories marked as where the page is. */
+async function navigable(page: Page, isMobile: boolean, asks: number) {
+  const places = page.locator(isMobile ? ".bp-tab" : ".bp-menu > .bp-menu-item");
+  await expect(places).toHaveCount(2);
+  await expect(page.locator(isMobile ? ".bp-tab[aria-current='page']" : ".bp-menu-item[aria-current='page']")).toHaveAttribute("href", LIST);
+  await expect(places.first()).toHaveAttribute("aria-label", `Needs you, ${asks} asks`);
+  await expect(page.locator("button[data-jump]")).toBeVisible();
+  if (!isMobile) await expect(page.locator("[data-me]")).toHaveText("mara");
+}
+
+test("following Repositories keeps the ways around, there and back", async ({ page, isMobile }) => {
+  await show(page, "/", NEEDS_STATES.overview!);
+  const link = page.locator(isMobile ? `.bp-tab[href='${LIST}']` : `.bp-menu-item[href='${LIST}']`);
+  await link.click();
+  await expect(page).toHaveURL((url) => url.pathname === LIST);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Repositories");
+  await navigable(page, isMobile, 7);
+  // Into one repository, and back with the browser.
+  await row(page, "seamlezz/site").getByRole("link").click();
+  await expect(page).toHaveURL((url) => url.pathname === "/seamlezz/site");
+  await page.goBack();
+  await expect(page).toHaveURL((url) => url.pathname === LIST);
+  await navigable(page, isMobile, 7);
+  // The page's own way to the overview names the same count as the band and the overview.
+  await expect(page.locator("[data-inbox]")).toHaveText("7 asks need you");
+  await page.locator("[data-inbox]").click();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  await expect(page.locator("[data-ask]")).toHaveCount(7);
+});
+
+test("repositories come first with where each default branch stands, then the person's own work", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.waits!);
+  await expect(page).toHaveTitle("Repositories · Fearlezz");
+  expect(await page.locator("[data-section]").evaluateAll((s) => s.map((e) => (e as HTMLElement).dataset.section))).toEqual(["repositories", "mine"]);
+  await expect(row(page, REPOSITORY)).toHaveAttribute("data-state", "passed");
+  await expect(row(page, REPOSITORY)).toContainText("2 wait for a person, 1 failing");
+  await expect(row(page, "seamlezz/site")).toHaveAttribute("data-state", "failed");
+  await expect(row(page, "seamlezz/infra")).toContainText("no run of its default branch yet");
+  await expect(page.locator(".bp-measure")).toHaveText("3 repositories · 1 default branch fails");
+  await expect(page.locator("[data-section='mine'] [data-listed]")).toHaveCount(2);
+  // What waits is the overview's to list: here is only the way to it.
+  await expect(page.locator("[data-section='waits']")).toHaveCount(0);
+  await expect(page.locator("[data-inbox]")).toHaveText("2 asks need you");
+});
+
+test("the page is read again when a person returns to it, and keeps the focus", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.waits!);
+  const link = row(page, REPOSITORY).getByRole("link");
+  await link.focus();
+  await serve(page, HOME_STATES.calm!);
+  await comeBack(page);
+  await expect(page.locator("[data-inbox]")).toHaveText("Nothing needs you");
+  await expect(page.locator("[data-repository]")).toHaveCount(1);
+  await expect(page.locator("[data-section='mine']")).toHaveCount(0);
+  await expect(link).toBeFocused();
+});
+
+test("the keyboard reaches every part of the page", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.waits!);
+  await page.keyboard.press("2");
+  await expect(page.locator("#section-mine")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("[data-section='mine'] [data-listed] a").first()).toBeFocused();
+  await page.keyboard.press("1");
+  await expect(page.locator("#section-repositories")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(row(page, REPOSITORY).getByRole("link")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === `/${REPOSITORY}`);
+});
+
+test("Jump opens here, and Esc returns to the overview", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.waits!);
+  await page.locator("button[data-jump]").click();
+  await expect(page.getByRole("dialog", { name: "Jump or run" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL((url) => url.pathname === LIST);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+});
+
+test("a person's repositories are found without a reload", async ({ page }) => {
+  await show(page, LIST, NEEDS_STATES.finding!);
+  await expect(page.locator("[data-unsure]")).toContainText("still finding your repositories");
+  // Not all is known, so the page never says that nothing waits or that there is none.
+  await expect(page.locator("[data-inbox]")).toHaveCount(0);
+  await expect(page.getByText("No repository has sent a proof yet")).toHaveCount(0);
+  await serve(page, HOME_STATES.calm!);
+  await expect(page.locator("[data-repository]")).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.locator("[data-unsure]")).toHaveCount(0);
+  await expect(page.locator("[data-inbox]")).toHaveText("Nothing needs you");
+});
+
+test("GitHub not answering is said, beside what is known too", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.unsure!);
+  await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");
+  await expect(page.locator("[data-inbox]")).toHaveCount(0);
+  await expect(page.getByText("No repository has sent a proof yet")).toHaveCount(0);
+  await show(page, LIST, NEEDS_STATES["unsure-some"]!);
+  await expect(page.locator("[data-unsure]")).toBeVisible();
+  await expect(page.locator("[data-repository]")).toHaveCount(3);
+  await expect(page.locator("[data-inbox]")).toHaveText("1 ask needs you");
+});
+
+test("while it loads the page is in the shell already", async ({ page, isMobile }) => {
+  await serve(page, HOME_STATES.waits!);
+  let answer!: () => void;
+  const held = new Promise<void>((go) => (answer = go));
+  await page.route("**/api/v2/home", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto(LIST);
+  await expect(page.locator("[aria-busy='true']")).toBeVisible();
+  await expect(page.locator(isMobile ? ".bp-tab[aria-current='page']" : ".bp-menu-item[aria-current='page']")).toHaveAttribute("href", LIST);
+  await stills(page, "repositories/loading");
+  answer();
+  await expect(page.locator("[data-repository]")).toHaveCount(3);
+});
+
+test("a host that cannot say offers to try again, and keeps what it said before", async ({ page, isMobile }) => {
+  await serve(page, HOME_STATES.waits!);
+  await page.route("**/api/v2/home", down);
+  await page.goto(LIST);
+  await settled(page, false);
+  await expect(page.getByRole("alert")).toContainText("The host answered 503");
+  await expect(page.locator("[data-inbox]")).toHaveCount(0);
+  await stills(page, "repositories/failed");
+  await page.unroute("**/api/v2/home", down);
+  await page.locator("[data-retry]").click();
+  await expect(page.locator("[data-repository]")).toHaveCount(3);
+  await navigable(page, isMobile, 2);
+  await page.route("**/api/v2/home", down);
+  await comeBack(page);
+  await expect(page.locator(".bp-live")).toHaveText("Offline");
+  await expect(page.locator("[data-stale]")).toContainText("The host answered 503");
+  await expect(page.locator("[data-repository]")).toHaveCount(3);
+  await stills(page, "repositories/offline");
+  await page.unroute("**/api/v2/home", down);
+  await page.locator("[data-retry]").click();
+  await expect(page.locator("[data-stale]")).toHaveCount(0);
+  // An old answer never says that nothing waits now.
+  await serve(page, HOME_STATES.calm!);
+  await comeBack(page);
+  await expect(page.locator("[data-inbox]")).toHaveText("Nothing needs you");
+  await page.route("**/api/v2/home", down);
+  await comeBack(page);
+  await expect(page.locator("[data-stale]")).toBeVisible();
+  await expect(page.locator("[data-inbox]")).toHaveCount(0);
+});
+
+test("signed out, the page is what anyone sees", async ({ page }) => {
+  await show(page, LIST, HOME_STATES["signed-out"]!);
+  await expect(page.locator(".bp-shell")).toHaveCount(0);
+  await expect(page.locator("a[href^='/login']").first()).toBeVisible();
+});
+
+for (const name of Object.keys(HOME_STATES).filter((n) => !n.startsWith("signed-out"))) {
+  test(`repositories: ${name} fits the window, and only its region scrolls`, async ({ page }) => {
+    await show(page, LIST, HOME_STATES[name]!);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await cutOff(page), "nothing runs past the window's edge").toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
+  });
+}
+
+test("a repository's page still marks Repositories", async ({ page, isMobile }) => {
+  await show(page, `/${REPOSITORY}`, { ...REPOSITORY_STATES.works!, home: HOME_STATES.waits!.home! });
+  await navigable(page, isMobile, 2);
+});

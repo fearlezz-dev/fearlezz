@@ -1,0 +1,66 @@
+import { describe, expect, test } from "bun:test";
+import type { Listed, ListedStanding, Waiting, Watched } from "./proof";
+import { asksKnown, detailOf, healthLine, inboxLine, openLine } from "./repositories";
+
+const listed = (standing: ListedStanding, more: Partial<Listed> = {}): Listed => ({
+  work: { repository: "owner/site", branch: "feat/one", pull: { number: 1, title: "feat: one" } },
+  path: "/owner/site/pull/1",
+  seq: 1,
+  active: 0,
+  latest: null,
+  pictures: 0,
+  notes: 0,
+  weakened: false,
+  standing,
+  word: standing,
+  waits: [],
+  ...more,
+});
+
+const watched = (main?: ListedStanding, waiting = 0, failing = 0): Watched => ({
+  repository: "owner/site",
+  ...(main ? { main: listed(main) } : {}),
+  waiting,
+  failing,
+  active: 0,
+});
+
+describe("the repositories page", () => {
+  test("names the inbox by its own count of asks", () => {
+    expect([0, 1, 7].map(inboxLine)).toEqual(["Nothing needs you", "1 ask needs you", "7 asks need you"]);
+  });
+
+  test("counts asks plainly only when all of them are known", () => {
+    const asks = [{}] as Waiting[];
+    expect(asksKnown({ asks: [], unsure: 0, finding: false })).toBe("0");
+    expect(asksKnown({ asks: [], unsure: 0, finding: true })).toBe("not known");
+    expect(asksKnown({ asks, unsure: 1, finding: false })).toBe("1 or more");
+  });
+
+  test("says how the default branches stand", () => {
+    expect(healthLine([watched("failed"), watched("passed"), watched()])).toBe("3 repositories · 1 default branch fails");
+    expect(healthLine([watched("failed"), watched("failed")])).toBe("2 repositories · 2 default branches fail");
+    expect(healthLine([watched("passed")])).toBe("1 repository · every default branch passed");
+  });
+
+  test("never says every default branch passed when one did not, or has no run", () => {
+    for (const other of [watched(), watched("running"), watched("cancelled"), watched("waits")]) {
+      expect(healthLine([watched("passed"), other])).toBe("2 repositories");
+    }
+  });
+
+  test("a repository's open work waits for a person, not always this one", () => {
+    expect(openLine(watched("passed", 2, 1))).toBe("2 wait for a person, 1 failing");
+    expect(openLine(watched("passed", 1))).toBe("1 waits for a person");
+    expect(openLine(watched("passed", 0, 3))).toBe("3 failing");
+    expect(openLine(watched("passed"))).toBe("");
+  });
+
+  test("a work says its repository, what waits on it and that a local run is unproven", () => {
+    expect(detailOf(listed("waits", { waits: ["5 pictures to look at", "1 open note"] }))).toBe("owner/site · 5 pictures to look at, 1 open note");
+    const local = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 2 } as NonNullable<Listed["latest"]>;
+    expect(detailOf(listed("failed", { latest: local }))).toBe("owner/site · local run, not reviewed");
+    const running = { ...local, source: { kind: "ci" }, state: "running", failed: 1 } as unknown as NonNullable<Listed["latest"]>;
+    expect(detailOf(listed("running", { latest: running }))).toBe("owner/site · 1 failed so far");
+  });
+});

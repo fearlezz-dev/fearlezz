@@ -118,13 +118,6 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     (url) => url.pathname === "/logout",
     (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Signed out</title>" }),
   );
-  // An owner's avatar, as GitHub would serve one: a square of a colour its login picks.
-  await page.route("https://avatars.githubusercontent.com/**", (route) => {
-    const owner = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));
-    const hue = [...owner].reduce((n, c) => n + c.charCodeAt(0), 0) % 360;
-    const body = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="hsl(${hue} 55% 45%)"/><circle cx="20" cy="16" r="7" fill="hsl(${hue} 60% 85%)"/><rect x="8" y="26" width="24" height="14" rx="7" fill="hsl(${hue} 60% 85%)"/></svg>`;
-    return route.fulfill({ contentType: "image/svg+xml", body });
-  });
   // The files origin's paths only: the page's own fonts load from a folder named `files` too.
   await page.route((url) => url.pathname.startsWith("/files/"), (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname.slice("/files/".length));

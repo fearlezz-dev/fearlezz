@@ -251,9 +251,7 @@ steps. Without motion each step shows whole. Below the story only how to start (
 in a field, with a button that copies it). Its foot says how the host's own newest proof stands,
 from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
 `SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
-cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'
-avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
-`img-src` allows. It asks `GET /api/v2/home` (the session's person,
+cached five minutes; the page no longer shows the showcase pictures `files` points at. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: what waits for this
 person (`asks`, the longest waiting first), each an open pull request whose newest head asks
 something their role lets them do (`Review::asks`): merge it (proven, looked at, and GitHub says
@@ -279,16 +277,22 @@ asks GitHub, all at once, and none while every word is fresh: each repository's 
 is what the schedule stored, and the repositories are found among the 2000 most recently active
 works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
 `GET /api/v2/home` again; while a word is older than five minutes, that page waits for those
-access questions as the API did. The overview reads it again every 20 seconds while it is shown
-and when a person comes back to it; it and `/repositories` read it every 3 seconds while their
-repositories are still being found.
+access questions as the API did. The overview and `/repositories` read it again every 20 seconds
+while they are shown and when a person comes back to them, and every 3 seconds while their
+repositories are still being found (`ee/app/src/reading.ts`).
 
 `/` is that overview for a signed in person (`ee/app/src/NeedsPage.tsx`), where every page's Esc
 leads: one column per kind of ask, each card leading to where the person does it, with its pull
 request on GitHub one click away. With nothing to do it says so, and what CI proves meanwhile; a host or GitHub that cannot say
-is never shown as nothing waiting. The band of the overview, a repository's page, a work's page
-and the settings names how many asks wait. Signed out, `/` is
-the landing; the list of works and repositories is at `/repositories`.
+is never shown as nothing waiting. The band of every page names how many asks wait. Signed out,
+`/` is the landing.
+
+`/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
+branch stands and how much of its open work waits for a person or fails, then the person's own
+open work; keys 1 and 2 jump between them. What waits for the person is not listed again: one
+line leads to the overview by its own count of `asks`. When GitHub did not answer about a
+repository, or some are still being found, the page says so and never says that nothing waits; a
+host that cannot answer keeps what it said before, with Try again. Signed out it is the landing.
 
 **Pictures.** A work's page opens with its first changed picture, large, before beside after: the
 first one a part of what was asked names, when the snapshot says what was asked, else the first

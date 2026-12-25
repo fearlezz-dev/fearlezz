@@ -1081,7 +1081,10 @@ const ASKS = [
   ask("conflict", 10, "feat: share a work's page", "It conflicts with main, so no CI proves it.", 26 * 60),
 ];
 
-/** The home page's states: the still's screen is `home/<name>`. */
+/** A repository whose owner and name are as long as GitHub takes them. */
+const LONG_REPOSITORY = `an-organization-with-a-very-long-name-39/${"a-repository-name-that-uses-every-character-".repeat(3).slice(0, 100)}`;
+
+/** The states of the home page and the list at `/repositories`: the still's screen is `home/<name>`. */
 export const HOME_STATES: Record<string, World> = {
   "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH } },
   "signed-out-quiet": { home: "signed-out" },
@@ -1128,6 +1131,37 @@ export const HOME_STATES: Record<string, World> = {
   },
   // GitHub did not answer about the only repository they read before.
   unsure: { home: { login: "mara", asks: [], unsure: 1, finding: false, waits: [], mine: [], repositories: [] } },
+  // Someone whose repositories have sent no proof, and someone whose are still being found.
+  empty: { home: { login: "mara", asks: [], unsure: 0, finding: false, waits: [], mine: [], repositories: [] } },
+  finding: { home: { login: "mara", asks: [], unsure: 0, finding: true, waits: [], mine: [], repositories: [] } },
+  // Names as long as GitHub takes them, and every way a default branch may stand.
+  "long-names": {
+    home: {
+      login: "a-developer-with-a-login-of-39-characters",
+      asks: LOOKS,
+      unsure: 1,
+      finding: false,
+      waits: [],
+      mine: [
+        other(31, LONG_REPOSITORY, "feat/a-branch-that-says-everything-the-change-does-and-then-some-more", "feat: a title that goes on for longer than a row of the list has room for, on a desktop as well as on a phone", {
+          pictures: 12,
+          notes: 3,
+          conflict: "release/2026-12-maintenance-of-the-long-lived-branch",
+        }),
+      ],
+      repositories: [
+        {
+          repository: LONG_REPOSITORY,
+          main: { ...listed(0, "release/2026-12-maintenance-of-the-long-lived-branch", null, { latest: { head: HEAD, source: ci("linux", 1231), state: "done", failed: 2 } }) },
+          waiting: 12,
+          failing: 7,
+          active: NOW - 60,
+        },
+        { repository: "seamlezz/site", main: listed(21, "main", null, { latest: { head: HEAD, source: ci("linux", 1221), state: "running", failed: 0 } }), waiting: 0, failing: 0, active: NOW - 120 },
+        { repository: "seamlezz/infra", main: listed(22, "main", null, { latest: { head: HEAD, source: ci("linux", 1222), state: "cancelled", failed: 0 } }), waiting: 1, failing: 0, active: NOW - 86400 * 40 },
+      ],
+    },
+  },
 };
 
 /** The repository's health: the landing's, with a few quick checks more, which fold away. */

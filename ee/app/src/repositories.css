@@ -1,0 +1,51 @@
+/* The repositories page, in the blueprint style inside the shell: the sheets and rules of a
+   repository's page (`rp-`, repository.css) with rows of its own. Classes start with `rl-`. */
+
+/* The head: the name on the page colour with the way to the overview, a measure line under it. */
+.rl-head { display: grid; gap: 8px; padding: 0 2px; }
+.rl-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; min-width: 0; }
+.rl-name-of-page { margin: 0; padding: 0 6px; background: var(--page); font-size: 24px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2; width: fit-content; }
+.rl-title .rp-jumps { margin-left: auto; }
+.rl-head .bp-measure { background: var(--page); padding: 0 6px; }
+.rl-inbox { padding: 4px 6px; background: var(--page); color: var(--soft); font-size: 13.5px; font-weight: 700; text-underline-offset: 3px; }
+.rl-inbox:hover { color: var(--ink); }
+.rl-inbox:has(.bp-mark) { padding: 6px 10px; text-decoration: none; }
+.rl-inbox:hover .bp-mark .over { text-decoration: underline; text-underline-offset: 3px; }
+.rl-inbox:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.rl-notice { margin: 0; padding: 2px 6px; background: var(--page); font-size: 13.5px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+
+/* A row is a link as a whole: its name's link covers it. Names wrap, so none is cut. */
+.rl-row {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 280px); align-items: center; gap: 6px 18px;
+  min-height: 44px; padding: 8px 0;
+}
+.rl-row + .rl-row { border-top: 1px solid var(--hatch); }
+.rl-what { display: grid; gap: 1px; min-width: 0; }
+.rl-name { color: inherit; font-size: 15px; font-weight: 700; line-height: 1.3; text-decoration: none; overflow-wrap: anywhere; }
+.rl-name::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.rl-row:hover .rl-name { text-decoration: underline; text-underline-offset: 3px; }
+.rl-name:focus-visible { outline: none; }
+.rl-name:focus-visible::after { outline: 2px solid var(--chalk); outline-offset: 0; }
+.rl-detail { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+.rl-detail:empty { display: none; }
+.rl-ago { color: var(--soft); font-size: 12.5px; white-space: nowrap; text-align: right; }
+.rl-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; min-width: 0; padding-right: 8px; }
+.rl-end code { font-size: 12.5px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-end .bp-mark { font-size: 12.5px; padding: 1px 6px; margin-inline-start: 0; }
+.rl-end .rp-conflict { margin-inline-start: 0; max-width: 100%; }
+/* A base branch's name may be longer than any row: its mark wraps instead of running out. */
+.rl-end .rp-conflict .bp-mark { white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  .rl-name-of-page { font-size: 20px; }
+  /* The jumps take a line of their own under the name. */
+  .rl-title .rp-jumps { margin-left: 0; flex-basis: 100%; }
+  .rl-inbox { padding: 8px 6px; }
+  /* A row stacks: its name and when, then where it stands. */
+  .rl-row { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 0 12px; }
+  .rl-ago { align-self: start; padding-top: 2px; }
+  .rl-end { grid-column: 1 / -1; justify-content: flex-start; padding: 0 8px 0 0; }
+  /* A mark's corners reach past its box, so one that starts the line stands clear of the edge. */
+  .rl-end > .bp-mark:first-child { margin-inline-start: 8px; }
+  .rp-sections .bp-footer { grid-template-columns: 1fr 1fr; }
+}
