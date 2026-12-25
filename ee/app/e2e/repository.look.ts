@@ -241,26 +241,44 @@ test("the sections stay while the health is asked again", async ({ page }) => {
   await expect(page.locator('[data-section="admin"]')).toBeVisible();
 });
 
-test("Admin is still read again after what was to be accepted is gone", async ({ page }) => {
-  const full = ADMIN_STATES.full!.admin!;
-  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: full });
-  let end = () => {};
-  const held = new Promise<void>((resolve) => (end = resolve));
-  await page.route("**/api/v2/check", async (route) => {
-    await held;
-    await route.fulfill({ status: 202, json: { checked: false } });
+// What was to be accepted goes while it is asked about: a check no longer lists it, or the person
+// is signed out elsewhere.
+for (const [name, gone] of [
+  ["gone", { json: ADMIN_STATES["all-clear"]!.admin! }],
+  ["hidden by a sign out", { status: 401, json: { error: "sign in first" } }],
+] as const) {
+  test(`Admin read again by itself never asks to accept what was ${name}`, async ({ page }) => {
+    const full = ADMIN_STATES.full!.admin!;
+    await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: full });
+    let end = () => {};
+    const held = new Promise<void>((resolve) => (end = resolve));
+    await page.route("**/api/v2/check", async (route) => {
+      await held;
+      await route.fulfill({ status: 202, json: { checked: false } });
+    });
+    const accepted: string[] = [];
+    await page.route("**/accept", (route) => {
+      accepted.push(route.request().url());
+      return route.fulfill({ json: {} });
+    });
+    await page.route("**/api/v2/admin/**", (route) => route.fulfill(gone));
+    await page.keyboard.press("r");
+    await page.keyboard.press("a");
+    await expect(page.locator("[data-accept-confirm]")).toHaveCount(1);
+    end();
+    const weaker = page.locator("[data-weaker-work]");
+    await expect(weaker).toHaveCount(0);
+    // It is back with a newer run, which nobody asked to accept.
+    await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: { ...full, weaker: full.weaker.map((w) => ({ ...w, run: "r8" })) } }));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(weaker).toHaveCount(1);
+    await expect(page.locator('[data-guide] [data-step="admin"]')).toContainText("2 reviews are stuck");
+    await expect(page.locator("[data-accept-confirm]")).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
   });
-  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: ADMIN_STATES["all-clear"]!.admin! }));
-  // Asked to accept while a check goes on, whose answer no longer lists it.
-  await page.keyboard.press("r");
-  await page.keyboard.press("a");
-  end();
-  const guide = page.locator("[data-guide]");
-  await expect(guide.locator("p")).toHaveText("No change needs action.");
-  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: full }));
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
-});
+}
 
 test("a listing that is full never says all is well", async ({ page }) => {
   const world = REPOSITORY_STATES["no-open"]!;

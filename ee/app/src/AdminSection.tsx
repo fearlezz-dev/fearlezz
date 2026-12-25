@@ -218,6 +218,9 @@ export function AdminSection(props: {
         .then(
           (said) => {
             if (late()) return;
+            // A question whose proof is no longer shown ends here, so that it never comes back by
+            // itself on a newer run.
+            setConfirming(undefined);
             setOld(false);
             mutate(said);
           },
