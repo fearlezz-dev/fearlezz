@@ -429,30 +429,38 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 /* The keys under the drawing. */
 .rv-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 5px 12px; background: var(--band); color: var(--band-soft); font-size: 12px; font-weight: 600; }
 .rv-keys kbd { margin-right: 3px; }
-.rv-index-handle, .rv-gestures, .rv-sheet-name, .rv-index-tools { display: none; }
+.rv-gestures, .rv-sheet-name, .rv-index-tools { display: none; }
 
-/* A phone has its own layout: the band names the sheet, one plate shows revision B (A when a
-   tap flips it), the verdict under it, and the sheet index pulls up from the bottom. */
+/* A phone has its own layout: the band names the sheet and which variant it is, one plate shows
+   revision B (A when a tap flips it), the verdict under it, and along the foot a step back, the
+   sheet index, which pulls up from there, and a step on. What a thumb presses is 44px. */
 @media (max-width: 720px) {
-  .rv-head { padding: 0 2px 0 10px; gap: 4px; }
-  .rv-sheet-name { display: flex; align-items: baseline; gap: 10px; min-width: 0; margin: 0; font-size: 14px; }
-  .rv-sheet-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rv-head { padding: 0 2px 0 10px; gap: 4px; min-height: 48px; }
+  .rv-sheet-name { display: grid; min-width: 0; margin: 0; font-size: 15px; line-height: 1.25; }
+  .rv-sheet-name :is(b, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rv-sheet-name span { color: var(--band-soft); font-size: 13px; }
+  .rv-sheet-name span:empty { display: none; }
+  .rv-text, .rv-icon { min-width: 44px; min-height: 44px; }
   .rv-key, .rv-text kbd, .rv-unproven, .rv-keys, .title-block, .rv .verdict kbd { display: none !important; }
-  .rv { --handle: 36px; }
+  .rv { --handle: 44px; }
   .rv-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px; padding: 8px; }
   /* The board of how far looks right reaches ends above the index handle, so both stay in reach. */
-  .rv:not([data-grown]) .say-menu, .rv:not([data-grown]) .say-menu[data-float] { bottom: calc(var(--handle) + 8px); max-height: calc(85dvh - var(--handle) - 8px); }
-  .rv[data-grown] .rv-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 0; gap: 0; }
-  .rv[data-grown] .rv-index-handle { display: none; }
+  .rv .say-menu, .rv .say-menu[data-float] { bottom: calc(var(--handle) + 8px); max-height: calc(85dvh - var(--handle) - 8px); }
+  .rv[data-grown] .rv-body { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .rv[data-grown] .rv-side[data-open] { visibility: visible; }
   .rv-side { display: none; }
   .rv-side[data-open] {
     display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; max-height: 74dvh; visibility: visible;
     box-shadow: 0 -1.5px 0 var(--soft), 0 -12px 40px rgb(0 0 0 / 0.3);
   }
   .rv-index-tools { display: grid; gap: 4px; padding: 6px 8px; background: var(--band); }
+  .rv-index-tools .rv-pass { height: 44px; }
   .rv-index-tools .rv-modes { margin: 0; }
   .rv-index-tools .rv-modes button { height: auto; min-height: 44px; min-width: 0; padding: 4px 7px; line-height: 1.15; }
+  .rv-foot { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; overflow: hidden; background: var(--band); }
+  .rv-foot .rv-step { display: grid; place-items: center; min-height: var(--handle); padding: 0; color: var(--band-ink); font-size: 24px; line-height: 1; }
+  .rv-foot .rv-step:disabled { color: var(--band-soft); opacity: 0.6; }
+  .rv-foot [data-position] { color: var(--band-ink); font-size: 14px; letter-spacing: 0; text-transform: none; }
   .rv-index-handle {
     display: flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--handle); border: 0; background: var(--band);
     color: var(--band-soft); font: 700 12px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
@@ -462,15 +470,20 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   .rv .layers.side { grid-template-columns: minmax(0, 1fr); }
   .rv .stage:not([data-flipped]) .layers.side [data-plate="before"], .rv .stage[data-flipped] .layers.side [data-plate="after"] { display: none; }
   .rv .notes-layer.gestures:not(.can) { touch-action: pan-y; cursor: pointer; }
-  .rv-gestures { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 0 2px; color: var(--soft); font-size: 11.5px; }
+  .rv-gestures { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 0 2px; color: var(--soft); font-size: 13px; }
   .rv .verdict { max-height: 34dvh; overflow-y: auto; }
   .rv .verdict .decide { gap: 10px 16px; }
   .rv .rv-split { flex: 1; }
-  .rv .verdict .rv-say { flex: 1; min-height: 44px; }
+  .rv .verdict .rv-say { flex: 1; }
+  .rv .verdict :is(.rv-say, .rv-more, [data-whole], [data-split], [data-withdraw]), .rv .verdict :is(.note-acts, .act) .bp-btn { min-width: 44px; min-height: 44px; }
   .rv-long, .rv .plate-right kbd { display: none; }
-  .rv .verdict [data-whole] { min-height: 44px; }
+  /* The strip stays slim: its button reaches down over the picture's corner. */
+  .rv .plate-strip { min-height: 32px; padding-right: 48px; }
+  .rv .full-screen { width: 44px; height: 44px; padding-bottom: 12px; }
   .rv-proof { width: 100%; }
-  .rv-stamp { right: 8%; top: 24%; }
+  /* The picture sits in the middle of its room, so the stamp keeps to the middle too: a wide
+     picture is not tall enough to reach a stamp placed from the top. */
+  .rv-stamp { right: 8%; top: calc(50% - 84px); }
   .rv-stamp .bp-stamp { font-size: 18px; }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: no-preference) {

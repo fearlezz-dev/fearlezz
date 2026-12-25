@@ -6,7 +6,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, openIndex, pick, serve, settled, show } from "./host";
-import { MANY, REVIEW_PATH, WORK, WORK_PATH } from "./states";
+import { MANY, REVIEW_PATH, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
 const phoneOnly = () => test.skip(test.info().project.name !== "mobile", "only a phone has this layout");
@@ -496,6 +496,67 @@ test("on a phone the board of how far looks right reaches leaves the index handl
   await handle.click();
   await expect(page.locator("[data-sidebar]")).toHaveAttribute("data-open", "");
   await expect(page.locator("[data-say-menu]")).toBeHidden();
+});
+
+test("on a phone the band says which variant is shown, and the place is said once, in the foot", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await pick(page, "ee-page-look/profile/mobile/dark.png");
+  await expect(page.locator(".rv-sheet-name b")).toHaveText("profile");
+  await expect(page.locator("[data-variant]")).toHaveText("mobile, dark");
+  await expect(page.locator("[data-position]")).toHaveCount(1);
+  await expect(page.locator("[data-open-index] [data-position]")).toHaveText(/^\d+ of \d+$/);
+  await expect(page.getByRole("button", { name: "Show the keys" }), "a phone has no keys").toHaveCount(0);
+});
+
+test("on a phone the steps keep their place when the verdict's row grows and when the picture does", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  const next = page.getByRole("button", { name: "Next picture" });
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  const before = await next.boundingBox();
+  // One that looks right: Undo joins the row.
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
+  await expect(page.locator("[data-withdraw]")).toBeVisible();
+  expect(await next.boundingBox()).toEqual(before);
+  const shown = await stage(page).getAttribute("data-key");
+  await next.click();
+  await expect(stage(page)).not.toHaveAttribute("data-key", shown!);
+  await page.locator("[data-full-screen]").click();
+  expect(await next.boundingBox()).toEqual(before);
+  await page.getByRole("button", { name: "Previous picture" }).click();
+  await expect(stage(page)).toHaveAttribute("data-key", shown!);
+  // The index pulls up over a grown picture too.
+  await page.locator("[data-open-index]").click();
+  await expect(page.locator("[data-sidebar] [data-picture]").first()).toBeVisible();
+});
+
+test("on a phone every button around the picture is big enough for a thumb", async ({ page }) => {
+  phoneOnly();
+  for (const [state, key] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/light.png"], [WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png"], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png"]] as const) {
+    await show(page, REVIEW_PATH, state);
+    await pick(page, key);
+    // Not the runs' dots, which sit close together on a line that scrolls.
+    const small = await page.locator("[data-review] button:visible:not(.strip button)").evaluateAll((all) =>
+      all
+        .map((b) => ({ is: b.getAttribute("aria-label") ?? b.textContent, box: b.getBoundingClientRect() }))
+        .filter(({ box }) => box.width < 44 || box.height < 44)
+        .map(({ is, box }) => `${is} ${Math.round(box.width)}x${Math.round(box.height)}`),
+    );
+    expect(small, key).toEqual([]);
+  }
+});
+
+test("on a phone the stamp is on the picture, also on a wide one under a strip of runs", async ({ page }) => {
+  phoneOnly();
+  for (const state of [WORK["needs-change"]!.world, UNSTABLE_WORLD]) {
+    await show(page, REVIEW_PATH, state);
+    await pick(page, "ee-page-look/profile/desktop/dark.png");
+    const sheet = (await stage(page).locator('[data-plate="after"]').boundingBox())!;
+    const stamp = (await page.locator("[data-stamp]").boundingBox())!;
+    expect(stamp.y).toBeGreaterThanOrEqual(sheet.y);
+    expect(stamp.y + stamp.height).toBeLessThanOrEqual(sheet.y + sheet.height);
+  }
 });
 
 test("on a phone the sheet index pulls up from the bottom and closes once a picture is picked", async ({ page }) => {

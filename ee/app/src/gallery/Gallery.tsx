@@ -262,6 +262,7 @@ export function Gallery() {
               <RevisionMark n={1} />
               <RevisionMark n={2} />
               <RevisionMark n={3} />
+              <RevisionMark n={12} />
             </span>
             <RevisionTable
               revisions={[
