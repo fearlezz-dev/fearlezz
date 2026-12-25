@@ -4,7 +4,7 @@
 // mending; what went wrong with a press is said on the card it was made on.
 
 import { For, Match, Show, Switch, createResource, createSignal, onCleanup } from "solid-js";
-import { type Said, post } from "./api";
+import { type Said, isGone, post, signedOut } from "./api";
 import { Fill } from "./Ghost";
 import { Icon } from "./icons";
 import { Button, LinkButton } from "./parts/Button";
@@ -41,12 +41,12 @@ export function SettingsPage() {
   const [error, setError] = createSignal<{ card: "signed-in" | "shares"; why: string }>();
   const errorOn = (card: "signed-in" | "shares") => (error()?.card === card ? error()?.why : undefined);
   const [busy, setBusy] = createSignal("");
-  /** Keeps why the host refused a write made on `card`. One it took, or refused since the sign in
-   * ended, changed what the page shows; any other leaves the page as it stands. */
+  /** Keeps why the host refused to end what `card` lists. When it is gone, now or already before,
+   * or the sign in here ended, the page is read again; any other refusal leaves it as it stands. */
   const settle = (card: "signed-in" | "shares", said: Said<unknown>) => {
     setBusy("");
-    setError(said.ok ? undefined : { card, why: sentence(said.error) });
-    if (said.ok || said.signedOut) void refetch();
+    setError(said.ok || isGone(said) ? undefined : { card, why: sentence(said.error) });
+    if (isGone(said) || signedOut(said)) void refetch();
   };
   const signOut = async (body: object, which: string) => {
     setBusy(which);

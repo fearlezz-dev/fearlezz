@@ -108,7 +108,7 @@ request:
 | `/-/share/<token>` | The work's page through a share link: for anyone, view only (see Share links). A GitHub owner never starts with a dash, so `/-/` names no repository. |
 | `/live/...` | A page's live connection, at `/live` before the page's path. |
 | `/settings` | Your settings: where you are signed in, your notifications and the share links you made, for the session's person only; signed out it leads to sign in first. |
-| `/login`, `/callback`, `/logout` | GitHub sign in. A sign in that did not finish (stopped on GitHub, too old, or GitHub did not answer) stays at `/callback`, which says why in the host's own words, never the address's, and starts it again, back to where it began. |
+| `/login`, `/callback`, `/logout` | GitHub sign in. A sign in that did not finish stays at `/callback`, which says why in the host's own words, never the address's, and starts it again: back to where it began, or home once the sign in is too old for the host to know. |
 
 The page is a Solid app (`ee/app`) the worker serves from its static assets: the same
 `index.html` for every page, which draws itself from its live connection. An unknown work, or a

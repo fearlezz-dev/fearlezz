@@ -230,6 +230,11 @@ test("when the host cannot say who is signed in, Jump says so and Try again fill
   await expect(again).toContainText("your works and repositories could not be loaded");
   // Nobody is told to sign in who may be signed in already.
   await expect(palette(page).getByText("Sign in first.")).toHaveCount(0);
+  // One that fails again says so, and stays the current line.
+  while ((await again.getAttribute("aria-selected")) !== "true") await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(palette(page).getByRole("status")).toHaveText("Still not loaded. Try again in a moment.");
+  await expect(again).toHaveAttribute("aria-selected", "true");
   down = false;
   await page.keyboard.type("try");
   await page.keyboard.press("Enter");

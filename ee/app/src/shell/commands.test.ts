@@ -80,6 +80,9 @@ describe("the palette and who is signed in", () => {
     // Nor back to where a sign in that did not finish was left: that page has nothing to show then.
     mending({ kind: "signed-out" }, "/callback", go, again)[0]!.run();
     expect(went.pop()).toBe("/login?next=%2F");
+    // An address that is no well formed path still leads back to itself.
+    mending({ kind: "signed-out" }, "/owner/site?q=50%", go, again)[0]!.run();
+    expect(went.pop()).toBe("/login?next=%2Fowner%2Fsite%3Fq%3D50%25");
     expect(new Set(personal({ kind: "signed-out" }, go, elsewhere).map((e) => e.why))).toEqual(new Set(["Sign in first."]));
   });
 

@@ -99,7 +99,7 @@ export function matching(entries: Entry[], query: string): Entry[] {
 
 /** What stands between a person and their works here: nobody is signed in, so a sign in that
  * leads back to `path`; or the host could not say, so asking it `again`. */
-export function mending(state: HomeState | undefined, path: string, go: (path: string) => void, again: () => Promise<void>): Entry[] {
+export function mending(state: HomeState | undefined, path: string, go: (path: string) => void, again: () => Promise<string | void>): Entry[] {
   if (state?.kind === "signed-out") {
     return [{ id: "sign-in", kind: "command", title: "Sign in", detail: "with GitHub, and back to this page", run: () => go(signInFrom(path)) }];
   }

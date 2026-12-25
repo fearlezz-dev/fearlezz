@@ -122,21 +122,25 @@ async fn finish(req: &Request, env: &Env, config: &Config) -> Answer {
     };
     let signin = signin
         .filter(|s| s.exp > now() && query("state").as_deref() == Some(s.state.as_str()))
-        .ok_or_else(|| Refusal::new(400, "this sign in was not started here; sign in again"))?;
+        .ok_or_else(|| Refusal::new(400, "this sign in can no longer be finished"))?;
     if query("error").as_deref() == Some("access_denied") {
         return Err(Refusal::new(400, "you stopped the sign in on GitHub"));
     }
     let code = query("code").ok_or_else(|| Refusal::new(400, "GitHub sent no code"))?;
     let token = github::exchange(config, &code, &callback_url(config))
-        .await?
-        .ok_or_else(|| Refusal::new(400, "GitHub refused the sign in; sign in again"))?;
+        .await
+        .map_err(|error| {
+            worker::console_error!("{error}");
+            Refusal::new(502, "GitHub could not finish the sign in")
+        })?
+        .ok_or_else(|| Refusal::new(400, "GitHub refused the sign in"))?;
     // GitHub took the code, which works once, so a GitHub that could not say who it was
     // leaves nothing to try again with but a new sign in.
     let user = github::user(config, &token)
         .await
         .map_err(|error| {
             worker::console_error!("{error}");
-            Refusal::new(502, "GitHub could not say who signed in; sign in again")
+            Refusal::new(502, "GitHub could not say who signed in")
         })?
         .ok_or_else(|| Refusal::new(400, "GitHub did not say who signed in"))?;
 

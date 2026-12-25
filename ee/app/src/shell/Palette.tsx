@@ -3,7 +3,7 @@
 // Esc closes it. The same keys answer on every page: with nothing open, Esc returns to the
 // overview. `Commands` mounts it once for the whole app.
 
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
 import { type Layer, Sketch, type Size } from "../draw/Sketch";
 import { Icon } from "../icons";
 import { Button } from "../parts/Button";
@@ -23,8 +23,13 @@ const [open, setOpen] = createSignal(false);
 /** What the host said of the person signed in, once it did. */
 const [known, setKnown] = createSignal<HomeState>();
 
-/** Asks who is signed in; the page asks the host once, and again only after it could not say. */
-const ask = async () => void setKnown(await homeOf());
+/** Asks who is signed in, and says when the host could not tell; the page asks the host once, and
+ * again only after that. */
+async function ask(): Promise<string | undefined> {
+  const state = await homeOf();
+  setKnown(state);
+  return state.kind === "failed" ? "Still not loaded. Try again in a moment." : undefined;
+}
 
 /** Whether the palette is open, so other keys of the page wait while it is. */
 export const paletteOpen = open;
@@ -118,10 +123,13 @@ function Palette(props: { onClose: () => void }) {
     return [...jumps(state?.kind === "home" ? state.home : undefined, go, mend), ...commands.list(), ...personal(state, go, signOutElsewhere)];
   });
   const shown = createMemo(() => matching(entries(), query()));
-  createEffect(() => {
-    shown();
-    setAt(0);
-  });
+  // Typing starts at the first line; a list that changes by itself keeps the line a person is on.
+  createEffect(
+    on([shown, query] as const, ([list, words], was) => {
+      const line = was?.[1] === words ? was[0][at()]?.id : undefined;
+      setAt(Math.max(0, list.findIndex((e) => e.id === line)));
+    }),
+  );
   const close = () => {
     props.onClose();
     before?.focus?.();

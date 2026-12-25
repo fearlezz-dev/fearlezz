@@ -57,6 +57,8 @@
 .st-table .bp-check { justify-content: center; }
 
 /* Push: the browsers, which kinds push, and how a push looks. */
+.st-push:focus { outline: none; }
+.st-push:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
 .st-acts { flex-wrap: wrap; gap: 10px 14px; }
 .st-acts:empty { display: none; }
 .st-kinds td { width: 44px; text-align: center; }

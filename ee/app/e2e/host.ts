@@ -2,6 +2,7 @@
 // one message and stays open, the API answers who looks, the grant points at files this file
 // serves, and the clock stands still, so every still of a state comes out the same.
 
+import { createHash } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
 import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
@@ -111,8 +112,9 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
   // After the routes of every other path of version 2: the route added last answers.
-  await page.route("**/api/v2/push**", (route) => answerPush(route, world));
-  await page.route("**/api/v2/push/**", (route) => answerPush(route, world));
+  const held = { ...world, ...(world.push ? { push: { ...world.push, browsers: [...world.push.browsers] } } : {}) };
+  await page.route("**/api/v2/push**", (route) => answerPush(route, held));
+  await page.route("**/api/v2/push/**", (route) => answerPush(route, held));
   // Signing out leaves the page: the host ends the session and sends the browser on. The world
   // ends there with a page that loads nothing, so a test never boots the app a second time from
   // the dev server, whose requests would still wait on these routes when the test closes.
@@ -159,14 +161,25 @@ export async function serve(page: Page, world: World): Promise<Socket> {
 /** The public key the host signs its pushes with. */
 const HOST_KEY = "BHOSTKEY";
 
-/** Answers what the settings page asks and tells of the person's browsers. */
+/** The id the host gives the browser with `endpoint`. */
+export const browserId = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
+
+/** Answers what the settings page asks and tells of the person's browsers, keeping in `world`
+ * which push is on in as the host would. */
 function answerPush(route: Route, world: World): Promise<void> {
   const path = new URL(route.request().url()).pathname.slice("/api/v2/push".length).split("/").slice(1);
   if (path.length === 0) return world.push ? route.fulfill({ json: world.push }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
   if (path[0] === "key" && world.pushOff) return route.fulfill({ status: 404, json: { error: "this host does not push" } });
   if (path[0] === "key") return route.fulfill({ json: { key: HOST_KEY } });
-  if (path[0] === "browsers" && path.length === 1) return route.fulfill({ json: { id: "new", name: "Chrome", platform: "Linux", added: NOW * 1000 } });
-  if (path[0] === "browsers" && path[2] === "off") return route.fulfill({ json: { off: path[1] } });
+  if (path[0] === "browsers" && path.length === 1) {
+    const browser = { id: browserId(route.request().postDataJSON().endpoint), name: "Chrome", platform: "Linux", added: NOW * 1000 };
+    world.push?.browsers.push(browser);
+    return route.fulfill({ json: browser });
+  }
+  if (path[0] === "browsers" && path[2] === "off") {
+    if (world.push) world.push.browsers = world.push.browsers.filter((b) => b.id !== path[1]);
+    return route.fulfill({ json: { off: path[1] } });
+  }
   if (path[0] === "preferences") return route.fulfill({ json: route.request().postDataJSON() });
   if (path[0] === "test") return route.fulfill({ json: { sent: world.push?.browsers.length ?? 0, gone: 0, failed: 0 } });
   return route.fulfill({ status: 404, json: { error: "not in this world" } });
@@ -236,8 +249,9 @@ export async function pushIn(page: Page, endpoint: string, subscribed: boolean, 
       const registration = {
         pushManager: {
           getSubscription: async () => (held ? subscription : null),
-          subscribe: async () => {
+          subscribe: async (asked: { applicationServerKey: Uint8Array<ArrayBuffer> }) => {
             held = true;
+            subscription.options.applicationServerKey = asked.applicationServerKey.buffer;
             return subscription;
           },
         },

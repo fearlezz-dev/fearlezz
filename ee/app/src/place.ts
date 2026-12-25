@@ -27,7 +27,7 @@ export function placeOf(path: string): Place {
 
 /** Where signing in starts so that it leads back to `path`, or home from where an earlier sign in
  * ended, which has nothing to show once a person is signed in. */
-export const signInFrom = (path: string) => `/login?next=${encodeURIComponent(placeOf(path).kind === "sign-in" ? "/" : path)}`;
+export const signInFrom = (path: string) => `/login?next=${encodeURIComponent(/^\/callback(?![^?#])/.test(path) ? "/" : path)}`;
 
 /** The token of the share link this page is opened through, if any. */
 export function sharedBy(path: string): string | undefined {

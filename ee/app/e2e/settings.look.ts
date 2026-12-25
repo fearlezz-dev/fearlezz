@@ -220,8 +220,39 @@ test("push made with a key the host no longer has says so, and turns on again fr
   const off = page.waitForRequest((r) => r.url().endsWith(`/api/v2/push/browsers/${old}/off`));
   await page.keyboard.press("p");
   expect((await subscribed).postDataJSON()).toMatchObject({ endpoint: `${HERE_ENDPOINT}-again` });
-  // The browser it was before never takes a push again, so its row goes.
+  // The browser it was before never takes a push again, so its row goes, and nothing is left to
+  // mend.
   await off;
+  await expect(push.locator(`[data-browser="${old}"]`)).toHaveCount(0);
+  await expect(push.locator("[data-browser]")).toHaveCount(2);
+  await expect(push.locator("[data-why]")).toHaveCount(0);
+  await expect(page.locator(".st-head p")).toHaveText("Only you see this page.");
+});
+
+test("turning push on again that fails leaves no row of the browser it was", async ({ page }) => {
+  await open(page, SETTINGS_STATES["push-stale"]!, () => meanwhile(page, "/api/v2/push/browsers", () => ({ status: 500, error: "the proof host failed; try again" })));
+  const push = page.locator("[data-push]");
+  await page.keyboard.press("p");
+  await expect(push.getByRole("alert")).toHaveText("The proof host failed; try again.");
+  await expect(push.locator("[data-browser]")).toHaveCount(1);
+  await expect(push.locator("[data-browser]")).toContainText("Home screen app");
+  await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
+});
+
+test("a share or a CLI that is gone already leaves the page, with nothing to say", async ({ page }) => {
+  let settings = SETTINGS_STATES.full!.settings!;
+  await open(page, SETTINGS_STATES.full!, async () => {
+    await page.route((url) => url.pathname === "/api/v2/settings", (route) => route.fulfill({ json: settings }));
+    await meanwhile(page, "/api/v2/shares/a1/revoke", () => ({ status: 404, error: "not found" }));
+    await meanwhile(page, "/api/v2/settings/sign-out", () => ({ status: 404, error: "not found" }));
+  });
+  settings = { ...settings, shares: settings.shares.filter((s) => s.id !== "a1") };
+  await page.locator("[data-share='a1']").getByRole("button", { name: "Revoke" }).click();
+  await expect(page.locator("[data-share='a1']")).toHaveCount(0);
+  settings = { ...settings, clis: settings.clis.filter((c) => c.id !== 2) };
+  await page.locator("[data-cli='2']").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator("[data-cli='2']")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 for (const [what, path] of [
@@ -243,6 +274,8 @@ for (const [what, path] of [
     await page.keyboard.press("Enter");
     await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
     await expect(page.locator("[data-next-step]")).toHaveCount(0);
+    // The button that was pressed is gone, so the focus stays on its card.
+    await expect(push).toBeFocused();
   });
 }
 

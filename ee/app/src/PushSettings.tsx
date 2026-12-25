@@ -4,7 +4,7 @@
 // (`GET /api/v2/push`).
 
 import { For, Match, Show, Switch, createResource, createSignal, onCleanup, onMount } from "solid-js";
-import { type Said, post } from "./api";
+import { type Said, isGone, post, signedOut } from "./api";
 import { Button } from "./parts/Button";
 import { Card, Inner } from "./parts/Card";
 import { CheckBox } from "./parts/CheckBox";
@@ -63,12 +63,18 @@ function madeWith(subscription: PushSubscription, key: string): boolean | undefi
 const madeWithAnother = (subscription: PushSubscription, key: string) => madeWith(subscription, key) === false;
 
 /** Turns push on in this browser: asks to show notifications, subscribes with the host's key
- * (anew when the one it has was made with another) and hands the host the subscription. What the
- * host said, or nothing when the person blocked notifications, which the card then says itself. */
-async function turnOn(key: string): Promise<Said<Browser> | undefined> {
+ * (anew when the one it has was made with another) and hands the host the subscription. Subscribed
+ * anew a browser has another id, so the host first forgets the one it had (`old`), which never
+ * takes a push again. What the host said, or nothing when the person blocked notifications, which
+ * the card then says itself. */
+async function turnOn(key: string, old: string | undefined): Promise<Said<Browser> | undefined> {
   const permission = await Notification.requestPermission();
   if (permission === "denied") return undefined;
   if (permission !== "granted") return { ok: false, error: "this browser was not allowed to show notifications; turn push on again and choose Allow" };
+  if (old) {
+    const forgot = await post(`/api/v2/push/browsers/${old}/off`, {});
+    if (!forgot.ok && !isGone(forgot)) return forgot;
+  }
   const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   await navigator.serviceWorker.ready;
   let subscription = await registration.pushManager.getSubscription();
@@ -109,13 +115,13 @@ export function pushState(onSignedOut: () => void) {
   /** Keeps why the host refused a write made on `card`, or that it took it. */
   const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined) => {
     setError(!answer || answer.ok ? undefined : { card, why: sentence(answer.error) });
-    if (answer && !answer.ok && answer.signedOut) onSignedOut();
+    if (answer && signedOut(answer)) onSignedOut();
   };
   const errorOn = (card: "browsers" | "kinds") => (error()?.card === card ? error()?.why : undefined);
-  /** Asks again for what could not be loaded. */
-  const again = () => {
-    if (asked.error) void refetch();
-    if (key.error) void rekey();
+  /** Asks again for what could not be loaded; whether all of it is there now. */
+  const again = async () => {
+    await Promise.all([asked.error ? refetch() : undefined, key.error ? rekey() : undefined]);
+    return !failed();
   };
   /** Whether push can be turned on here: for the first time, or again. */
   const canTurnOn = () => here()?.kind === "off" || here()?.kind === "stale";
@@ -124,11 +130,10 @@ export function pushState(onSignedOut: () => void) {
     const k = key();
     if (busy() || !canTurnOn() || !k) return;
     const was = here();
+    const old = was?.kind === "stale" ? was.id : undefined;
     setBusy("on");
     setSaid("");
-    const answer = await turnOn(k).catch((): Said<Browser> => ({ ok: false, error: "this browser could not turn push on; try again" }));
-    // Subscribed anew, this browser has another id, and its old one never takes a push again.
-    if (answer?.ok && was?.kind === "stale" && answer.answer.id !== was.id) await post(`/api/v2/push/browsers/${was.id}/off`, {});
+    const answer = await turnOn(k, old).catch((): Said<Browser> => ({ ok: false, error: "this browser could not turn push on; try again" }));
     setBusy("");
     settle("browsers", answer);
     await refetch();
@@ -139,7 +144,7 @@ export function pushState(onSignedOut: () => void) {
     if (thisOne(browser)) await forgetHere().catch(() => {});
     const answer = await post(`/api/v2/push/browsers/${browser.id}/off`, {});
     setBusy("");
-    settle("browsers", answer);
+    settle("browsers", isGone(answer) ? undefined : answer);
     await refetch();
     recheck();
   };
@@ -200,13 +205,16 @@ export type PushState = ReturnType<typeof pushState>;
 /** The browsers push is on in, with Turn on push here, Turn off and Send a test. */
 export function PushBrowsers(props: { state: PushState }) {
   const { push, failed, again, here, canTurnOn, busy, said, errorOn, nowMs, on, off, test, thisOne } = props.state;
+  let card!: HTMLElement;
+  // What was pressed goes once all is loaded, so the focus stays on its card.
+  const retry = async () => void ((await again()) && card.focus());
   return (
-      <section class="st-push" id="push" data-push>
+      <section class="st-push" id="push" ref={card} tabindex="-1" data-push>
         <Card level="normal" title="Push to your browsers" count={<code>/notify</code>}>
           <Show when={failed()}>
-            <p class="st-failed" data-push-failed>
+            <p class="st-failed" role="status" data-push-failed>
               {push() ? "This browser's notifications could not be loaded." : "Your browsers could not be loaded."}
-              <Button kind="text" onClick={again}>
+              <Button kind="text" onClick={() => void retry()}>
                 Try again
               </Button>
             </p>
