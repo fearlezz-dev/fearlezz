@@ -866,31 +866,44 @@ fn a_job_installs_devenv_from_the_nixpkgs_that_devenv_lock_pins() {
     );
 }
 
-/// The lock names the project's own nixpkgs under any name, beside those of its other inputs.
+/// The lock says which node is the project and which nixpkgs is its own, beside those of its
+/// other inputs. Whatever pins no one commit installs nothing: a branch would move like the
+/// newest one, which is what broke.
 #[test]
-fn a_job_takes_the_projects_own_nixpkgs_and_installs_nothing_without_one() {
-    let lock = r#"{"nodes": {
-        "nixpkgs": {"locked": {"type": "github", "owner": "other", "repo": "nixpkgs", "rev": "aaa"}},
-        "nixpkgs_2": {"locked": {"type": "github", "owner": "acme", "repo": "nixpkgs", "rev": "bbb"}},
-        "root": {"inputs": {"nixpkgs": "nixpkgs_2"}}
-    }}"#;
+fn a_job_takes_the_projects_own_nixpkgs_and_only_a_commit_of_it() {
+    let rev = "0123456789abcdef0123456789abcdef01234567";
+    let lock = serde_json::json!({"root": "project", "nodes": {
+        "nixpkgs": {"locked": {"type": "github", "owner": "other", "repo": "nixpkgs", "rev": "a".repeat(40)}},
+        "nixpkgs_2": {"locked": {"type": "github", "owner": "acme", "repo": "nixpkgs", "rev": rev}},
+        "root": {"inputs": {"nixpkgs": "nixpkgs"}},
+        "project": {"inputs": {"nixpkgs": "nixpkgs_2"}},
+    }});
     assert_eq!(
-        installs_devenv(lock),
+        installs_devenv(&lock.to_string()),
         (
             true,
-            "nix profile add github:acme/nixpkgs/bbb#devenv\ndevenv shell -- true\n".to_string()
+            format!("nix profile add github:acme/nixpkgs/{rev}#devenv\ndevenv shell -- true\n")
         )
     );
-    // Never back to the newest one, which is what broke.
-    for none in [
-        r#"{"nodes": {"root": {"inputs": {}}}}"#,
-        &lock.replace(r#", "rev": "bbb""#, ""),
-        &lock.replace(
-            r#""github", "owner": "acme""#,
-            r#""git", "url": "https://acme.test""#,
-        ),
-        "",
+    let longer = format!("{rev}0");
+    for (at, value) in [
+        ("/nodes/nixpkgs_2/locked/rev", serde_json::json!("main")),
+        ("/nodes/nixpkgs_2/locked/rev", serde_json::json!(rev[..12])),
+        ("/nodes/nixpkgs_2/locked/rev", serde_json::json!(longer)),
+        ("/nodes/nixpkgs_2/locked/rev", serde_json::Value::Null),
+        ("/nodes/nixpkgs_2/locked/type", serde_json::json!("git")),
+        ("/nodes/nixpkgs_2/locked/owner", serde_json::Value::Null),
+        ("/nodes/nixpkgs_2/locked/repo", serde_json::json!("a/b")),
+        ("/nodes/project/inputs", serde_json::json!({})),
+        ("/root", serde_json::Value::Null),
     ] {
-        assert_eq!(installs_devenv(none), (false, String::new()), "{none}");
+        let mut wrong = lock.clone();
+        *wrong.pointer_mut(at).unwrap() = value.clone();
+        assert_eq!(
+            installs_devenv(&wrong.to_string()),
+            (false, String::new()),
+            "{at} is {value}"
+        );
     }
+    assert_eq!(installs_devenv(""), (false, String::new()));
 }
