@@ -4,7 +4,7 @@
 // project is the viewport.
 
 import { type Locator, type Page, expect, test } from "@playwright/test";
-import { type World, pushIn, serve, settled, show } from "./host";
+import { type World, browserId, pushIn, serve, settled, show } from "./host";
 import { HERE_ENDPOINT, REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -240,6 +240,64 @@ test("turning push on again that fails leaves no row of the browser it was", asy
   await expect(push.locator("[data-browser]")).toHaveCount(1);
   await expect(push.locator("[data-browser]")).toContainText("Home screen app");
   await expect(push.getByRole("button", { name: /Turn on push here/ })).toBeVisible();
+});
+
+for (const [state, name] of [
+  ["full", "for the first time"],
+  ["push-stale", "again"],
+] as const) {
+  test(`turning push on ${name} whose answer got lost goes by what the host says is on`, async ({ page }) => {
+    await open(page, SETTINGS_STATES[state]!, async () => {
+      const world = SETTINGS_STATES[state]!;
+      // The host keeps the browser, but its answer never arrives.
+      await page.route((url) => url.pathname === "/api/v2/push/browsers", async (route) => {
+        const browser = { id: browserId(route.request().postDataJSON().endpoint), name: "Chrome", platform: "Linux", added: Date.now() };
+        await page.route((url) => url.pathname === "/api/v2/push", (again) => again.fulfill({ json: { ...world.push, browsers: [browser] } }));
+        await route.abort();
+      });
+      if (state === "full") await pushIn(page, HERE_ENDPOINT, false);
+    });
+    const push = page.locator("[data-push]");
+    await push.locator("[data-turn-on]").focus();
+    await page.keyboard.press("Enter");
+    await expect(push.locator("[data-turn-on]")).toHaveCount(0);
+    await expect(push.locator("[data-browser]")).toHaveCount(1);
+    await expect(push.locator("[data-browser]")).toContainText("this one");
+    await expect(push).toBeFocused();
+    await expect(push.getByRole("alert")).toHaveCount(0);
+  });
+}
+
+test("turning push on that never reached the host says so, and can be pressed again", async ({ page }) => {
+  let down = true;
+  await open(page, SETTINGS_STATES.full!, async () => {
+    await pushIn(page, HERE_ENDPOINT, false);
+    await page.route((url) => url.pathname === "/api/v2/push/browsers", (route) => (down ? route.abort() : route.fallback()));
+  });
+  const push = page.locator("[data-push]");
+  const on = push.locator("[data-turn-on]");
+  await on.click();
+  await expect(push.getByRole("alert")).toHaveText("The host could not be reached; try again.");
+  await expect(on).toBeEnabled();
+  await expect(push.locator("[data-browser]")).toHaveCount(0);
+  down = false;
+  await on.click();
+  await expect(push.locator("[data-browser]")).toContainText("this one");
+  await expect(push.getByRole("alert")).toHaveCount(0);
+});
+
+test("turning push on while nothing can say whether it worked keeps the doubt in view", async ({ page }) => {
+  let down = false;
+  await open(page, SETTINGS_STATES.full!, async () => {
+    await pushIn(page, HERE_ENDPOINT, false);
+    await page.route((url) => /^\/api\/v2\/push(\/browsers)?$/.test(url.pathname), (route) => (down ? route.abort() : route.fallback()));
+  });
+  const push = page.locator("[data-push]");
+  await expect(push.locator("[data-turn-on]")).toBeVisible();
+  down = true;
+  await push.locator("[data-turn-on]").click();
+  await expect(push.locator("[data-push-failed]")).toBeVisible();
+  await expect(push.getByRole("alert")).toHaveText("The host could not be reached; try again.");
 });
 
 test("a share or a CLI that is gone already leaves the page, with nothing to say", async ({ page }) => {

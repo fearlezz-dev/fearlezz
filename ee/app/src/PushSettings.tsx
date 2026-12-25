@@ -146,9 +146,14 @@ export function pushState(onSignedOut: () => void) {
     setBusy("on");
     setSaid("");
     const answer = await turnOn(k, old).catch((): Said<Browser> => ({ ok: false, error: "this browser could not turn push on; try again" }));
-    setBusy("");
-    settle("browsers", answer);
     await refetch();
+    // An answer that got lost may have turned it on all the same: then the host lists this browser.
+    // Asked anew, since `here` may be asking again just now, as it does when the page is back in
+    // front.
+    const known = push();
+    const isOn = !!known && (await hereOf(known, k)).kind === "on";
+    setBusy("");
+    settle("browsers", isOn ? undefined : answer);
     await recheck();
   };
   const off = async (browser: Browser) => {
