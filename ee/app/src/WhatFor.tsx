@@ -67,7 +67,7 @@ function line(part: AskedShownPart, mine: boolean): JSX.Element {
         <For each={part.stands?.links}>
           {({ link, why }) => (
             <span>
-              <code>{link.name ? `${link.check}: ${link.name}` : link.check}</code> {why}
+              <code>{link.name ? `${link.check}: ${link.name}` : link.check}</code>: {why}
             </span>
           )}
         </For>
