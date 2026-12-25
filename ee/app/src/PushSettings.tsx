@@ -173,16 +173,18 @@ export function pushState(onSignedOut: () => void) {
     if (busy() || asking() || !canTurnOn()) return;
     setAsking(true);
     setSaid("");
+    settle("browsers", undefined);
     const permission = await mayShow().catch(() => undefined);
     // Another press may be at work since, or have changed what this browser can do.
     await until(() => busy() === "");
     setBusy("on");
     setAsking(false);
     const k = key();
-    const before = browsers();
+    const before = browsers() ?? (await reread());
     const was = k && before ? await hereOf(before, k) : undefined;
     let answer: Said<Browser> | undefined;
-    if (k && permission === "granted" && (was?.kind === "off" || was?.kind === "stale")) {
+    if (!was) answer = NOT_ON;
+    else if (k && permission === "granted" && (was.kind === "off" || was.kind === "stale")) {
       answer = await turnOn(k, was.kind === "stale" ? was.id : undefined).catch(() => NOT_ON);
     } else if (permission === undefined) answer = NOT_ON;
     else if (permission === "default") answer = NOT_ALLOWED;
@@ -192,7 +194,8 @@ export function pushState(onSignedOut: () => void) {
     // front.
     const isOn = !!k && !!known && (await hereOf(known, k)).kind === "on";
     setBusy("");
-    settle("browsers", isOn ? undefined : answer);
+    // What a Turn off meanwhile came to stands beside it.
+    if (answer && !answer.ok && !isOn) settle("browsers", answer);
     await recheck();
   };
   const off = async (browser: Browser) => {
@@ -228,7 +231,7 @@ export function pushState(onSignedOut: () => void) {
     const next = toggled(kept(), kind, value);
     sent += 1;
     sending = true;
-    const answer = await post<Pick<Push, "off">>("/api/v2/push/preferences", { off: next });
+    const answer = await post<Pick<Push, "off">>("/api/v2/push/preferences", { off: next }, true);
     sending = false;
     if (answer.ok) {
       setKept(answer.answer.off ?? next);
@@ -268,11 +271,18 @@ export function pushState(onSignedOut: () => void) {
     // Notifications are allowed or blocked outside the page, so a person who comes back to it
     // finds it knows.
     const back = () => void recheck();
+    // Ticks that wait for the answer to an earlier one go out as the person leaves.
+    const leave = () => {
+      const off = ticks().reduce((off, { kind, value }) => toggled(off, kind, value), kept());
+      if (ticks().length > 1) void post("/api/v2/push/preferences", { off }, true);
+    };
     document.addEventListener("keydown", keys);
     window.addEventListener("focus", back);
+    window.addEventListener("pagehide", leave);
     onCleanup(() => {
       document.removeEventListener("keydown", keys);
       window.removeEventListener("focus", back);
+      window.removeEventListener("pagehide", leave);
     });
   });
 

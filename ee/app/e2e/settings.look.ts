@@ -470,12 +470,63 @@ test("a tick from the keyboard while the host cannot be reached keeps the focus 
   await expect(kinds).toHaveAccessibleName("What pushes");
 });
 
-test("a browser can be turned off while this one still asks to show notifications", async ({ page }) => {
-  await open(page, SETTINGS_STATES["push-stale"]!, () =>
-    page.addInitScript(() => {
-      Notification.requestPermission = () => new Promise((done) => ((window as unknown as { allow: () => void }).allow = () => done("granted")));
-    }).then(() => {}),
+/** Leaves the browser's question whether it may show notifications open until `allow`. */
+async function prompted(page: Page) {
+  await page.addInitScript(() => {
+    Notification.requestPermission = () => new Promise((done) => ((window as unknown as { allow: () => void }).allow = () => done("granted")));
+  });
+}
+
+const allow = (page: Page) => page.evaluate(() => (window as unknown as { allow: () => void }).allow());
+
+test("Turn off refused while this browser asks to show notifications still says so once push is on", async ({ page }) => {
+  await open(page, SETTINGS_STATES["push-stale"]!, async () => {
+    await prompted(page);
+    await page.route(OFF, (route) => (route.request().url().includes(browserId(HERE_ENDPOINT)) ? route.fallback() : route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } })));
+  });
+  const push = page.locator("[data-push]");
+  await push.locator("[data-turn-on]").click();
+  await push.locator("[data-browser]", { hasText: "Home screen app" }).getByRole("button", { name: "Turn off" }).click();
+  await expect(push.getByRole("alert")).toHaveText("The proof host failed; try again.");
+  await allow(page);
+  await expect(push.locator("[data-turn-on]")).toHaveCount(0);
+  await expect(push.getByRole("alert")).toHaveText("The proof host failed; try again.");
+});
+
+test("Allow turns push on, also when the browsers could not be read meanwhile", async ({ page }) => {
+  let down = false;
+  await open(page, SETTINGS_STATES["push-stale"]!, async () => {
+    await prompted(page);
+    await page.route((url) => /^\/api\/v2\/push(\/browsers\/.*)?$/.test(url.pathname), (route) => (down ? route.abort() : route.fallback()));
+  });
+  const push = page.locator("[data-push]");
+  await push.locator("[data-turn-on]").click();
+  down = true;
+  await push.locator("[data-browser]").nth(1).getByRole("button", { name: "Turn off" }).click();
+  await expect(push.locator("[data-push-failed]")).toBeVisible();
+  down = false;
+  await allow(page);
+  await expect(push.locator("[data-browser]", { hasText: "this one" })).toHaveCount(1);
+  await expect(push.locator("[data-turn-on]")).toHaveCount(0);
+  await expect(push.locator("[data-why]")).toHaveCount(0);
+});
+
+test("ticks not sent yet go out as the person leaves the page", async ({ page }) => {
+  const sent: string[][] = [];
+  await open(page, SETTINGS_STATES["push-on"]!, () =>
+    // The first is never answered, so the second still waits for it.
+    page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => void sent.push(route.request().postDataJSON().off)).then(() => {}),
   );
+  const kinds = page.locator("[data-what-pushes]");
+  await kinds.locator("[data-kind='look'] label").click();
+  await kinds.locator("[data-kind='merge'] label").click();
+  await expect.poll(() => sent).toEqual([["conflict", "look"]]);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  await expect.poll(() => sent).toEqual([["conflict", "look"], ["conflict", "look", "merge"]]);
+});
+
+test("a browser can be turned off while this one still asks to show notifications", async ({ page }) => {
+  await open(page, SETTINGS_STATES["push-stale"]!, () => prompted(page));
   const push = page.locator("[data-push]");
   await push.locator("[data-turn-on]").click();
   await expect(push.locator("[data-turn-on]")).toBeDisabled();
@@ -485,7 +536,7 @@ test("a browser can be turned off while this one still asks to show notification
   // Also the row of the browser this one was, after which it is turned on as if for the first time.
   await push.getByRole("button", { name: "Turn off" }).click();
   await expect(push.locator("[data-browser]")).toHaveCount(0);
-  await page.evaluate(() => (window as unknown as { allow: () => void }).allow());
+  await allow(page);
   await expect(push.locator("[data-browser]")).toContainText("this one");
   await expect(push.locator("[data-turn-on]")).toHaveCount(0);
   await expect(push.getByRole("alert")).toHaveCount(0);

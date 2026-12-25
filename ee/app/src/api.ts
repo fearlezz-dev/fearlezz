@@ -4,14 +4,16 @@
  * that never reached it has none. */
 export type Said<T> = { ok: true; answer: T } | { ok: false; error: string; status?: number };
 
-/** Sends `body` to `path` as JSON with the page's session. */
-export const post = <T = unknown>(path: string, body: object) => send<T>("POST", path, body);
+/** Sends `body` to `path` as JSON with the page's session; one to `keepalive` arrives also when the
+ * person leaves the page meanwhile. */
+export const post = <T = unknown>(path: string, body: object, keepalive = false) => send<T>("POST", path, body, keepalive);
 
 /** Sends `body` to `path` with `method` as JSON with the page's session. */
-export async function send<T = unknown>(method: "POST" | "PATCH" | "DELETE", path: string, body: object): Promise<Said<T>> {
+export async function send<T = unknown>(method: "POST" | "PATCH" | "DELETE", path: string, body: object, keepalive = false): Promise<Said<T>> {
   try {
     const answer = await fetch(path, {
       method,
+      keepalive,
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
