@@ -113,9 +113,11 @@ export function AdminSection(props: {
     return read() ?? { kind: "loading" };
   };
   createEffect(() => props.onRead?.(known()));
-  // The button goes once pressed: the focus it had goes on to its section.
-  const again = () => {
-    document.getElementById("section-admin")?.focus({ preventScroll: true });
+  // Asks the host again. That takes Try again away, whoever asked: the focus it had goes on to
+  // its section.
+  const reload = () => {
+    const section = document.getElementById("section-admin");
+    if (document.activeElement?.matches("[data-retry]") && section?.contains(document.activeElement)) section.focus({ preventScroll: true });
     void refetch();
   };
   // What Check again said last, by the work it checked, and what is being sent now.
@@ -138,7 +140,7 @@ export function AdminSection(props: {
     setBusy("");
     if (!said.ok) setError(said.error);
     else if (branch) setChecked({ path, said: said.answer });
-    refetch();
+    reload();
   };
   const sendNow = async () => {
     setBusy("owed");
@@ -148,14 +150,14 @@ export function AdminSection(props: {
     });
     setBusy("");
     if (!said.ok) setError(said.error);
-    refetch();
+    reload();
   };
   const acceptOf = async (run: string | undefined, path: string) => {
     if (!run) return;
     setBusy(path);
     setError((await accept(run)) ?? "");
     setBusy("");
-    refetch();
+    reload();
   };
 
   // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
@@ -281,7 +283,7 @@ export function AdminSection(props: {
             pen
             icon={<Icon name="alert" />}
             action={
-              <Button kind="text" onClick={again} data-retry>
+              <Button kind="text" onClick={reload} data-retry>
                 Try again
               </Button>
             }

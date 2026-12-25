@@ -252,13 +252,14 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   that sets the pace; section 3 how often a run passed, the checks and tests that are flaky, the check that fails
   most and every run's failed checks; section 4 each check's time trend over the runs, the quick
   steady ones folded.
-- **5 Releases** reads `GET /api/v2/releases/<owner>/<repo>`: the newest ten published releases by
-  when they were published, each leading to its page on GitHub. The host only reads them, as the
+- **5 Releases** reads `GET /api/v2/releases/<owner>/<repo>`: at most ten published releases, the
+  last published first, each leading to its page on GitHub. The host only reads them, as the
   app, with the Contents access it has, and leaves out drafts, which GitHub lists to an app that
   may write. None published, releases GitHub does not show the app, and a GitHub that did not
-  answer (try again) are told apart. GitHub lists releases by their commit's date and the host
-  reads its pages of 100 only until it has more than ten, so a new release of a commit older than
-  all of those does not show.
+  answer (try again) are told apart. The host reads GitHub's list in pages of
+  100, only until it has more than ten published ones, and shows the last published of those.
+  GitHub does not document the order of that list, so with more releases than were read, a newer
+  one may be missing; the page then links to all of them on GitHub.
 - **6 Admin**: what the automation could not settle by itself.
 
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
@@ -513,7 +514,7 @@ gets the permission. Its person is asked again.
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
-| `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, newest first, kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |
+| `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, the last published first of those read (**5 Releases** above), kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
 | `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |

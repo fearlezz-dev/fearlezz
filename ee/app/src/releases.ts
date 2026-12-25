@@ -5,7 +5,7 @@
  * name of its own, `url` its page on GitHub. */
 export type Release = { tag: string; name: string; published: number; prerelease: boolean; url: string };
 
-/** What the host answers: the newest releases and whether there are `more`, or that GitHub does
+/** What the host answers: at most ten, the last published first, and whether there are `more`, or that GitHub does
  * not show them to the app. */
 export type Releases = { kind: "listed"; releases: Release[]; more: boolean } | { kind: "unavailable" };
 

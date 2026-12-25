@@ -1,6 +1,6 @@
 //! A repository's published releases, at `GET /api/v2/releases/<owner>/<repo>`, for whoever may
 //! read the repository. GitHub is asked as the app, and its answer kept a few minutes: the
-//! newest releases (`listed`), or that GitHub does not show them to the app (`unavailable`). A
+//! last published it read (`listed`), or that GitHub does not show them to the app (`unavailable`). A
 //! GitHub that says nothing is an error to try again, never an empty list.
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ const UNAVAILABLE_SECONDS: i64 = 60;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Releases {
-    /// The newest published ones, newest first, and whether there are more.
+    /// Published ones, the last published first, and whether there are more.
     Listed { releases: Vec<Release>, more: bool },
     /// The app is not installed there, or GitHub does not let it see them.
     Unavailable,
@@ -114,8 +114,8 @@ async fn asked(config: &Config, repo: &str) -> worker::Result<Releases> {
             break;
         }
     }
-    // GitHub lists them by when their commit was made, so these are the newest of the pages read:
-    // one just published of a commit older than all of those is not among them.
+    // GitHub does not document the order of its list, so these are the last published of the pages
+    // read: a page not read may hold a newer one.
     releases.sort_by(|a, b| b.published.total_cmp(&a.published));
     let more = releases.len() > SHOWN;
     releases.truncate(SHOWN);

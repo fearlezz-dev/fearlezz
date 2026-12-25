@@ -1,4 +1,4 @@
-// 5. Releases: the newest published ones, each leading to its page on GitHub, or why there is
+// 5. Releases: published ones, the last published first, each leading to its page on GitHub, or why there is
 // nothing to list. None published, GitHub not showing them and a host that could not say are
 // told apart, and only the last can be tried again.
 

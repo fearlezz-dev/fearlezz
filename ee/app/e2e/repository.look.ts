@@ -173,6 +173,30 @@ test("Admin asked again after it stopped answering says it is loading, and keeps
   await expect(guide.locator("p")).toHaveText("No change needs action.");
 });
 
+test("a check that ends late never takes the focus off the page", async ({ page }) => {
+  const admin = page.locator('[data-section="admin"]');
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES.full!.admin! });
+  let end = () => {};
+  const held = new Promise<void>((resolve) => (end = resolve));
+  let checks = 0;
+  await page.route("**/api/v2/check", async (route) => {
+    if (checks++ === 0) await held;
+    await route.fulfill({ status: 202, json: { checked: false } });
+  });
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  // Two at once: the second ends first, and what waits can no longer be read.
+  const again = admin.locator("[data-stuck-work] button");
+  await again.nth(0).click();
+  await expect.poll(() => checks).toBe(1);
+  await again.nth(1).click();
+  await admin.locator("[data-retry]").focus();
+  // The first ends now, and has the section read again, which takes the button away.
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: ADMIN_STATES.full!.admin! }));
+  end();
+  await expect(again).toHaveCount(2);
+  await expect(page.locator("#section-admin")).toBeFocused();
+});
+
 test("releases that cannot be shown say why, and are never called none", async ({ page }) => {
   const releases = page.locator('[data-section="releases"]');
   await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: { kind: "unavailable" } });
