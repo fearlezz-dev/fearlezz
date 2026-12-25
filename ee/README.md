@@ -187,9 +187,10 @@ edit moves it with no CI run. It is kept by pull request (`pulls.asked`), as `As
 it: anyone who may edit the description writes it, so it is short plain lines that never count as
 proof. Where each part stands is derived with the review and sent with it (`review.rs`), from the
 checks of CI that count for the newest head (`review::evidence`) and the verdicts on its pictures,
-never from an earlier commit, a local run or the words themselves. Until a check's runs ended on
-every platform, and every leg of the plan opened its run, it shows no part yet; a failure and a
-picture that waits for a look are said at once. Whoever sees the work sees it, through a share
+never from an earlier commit, a local run or the words themselves. Until every
+run that takes a check ended, and every leg of the plan opened one, it shows no part yet; a failure
+and a picture that waits for a look are said at once. A queued job that no plan names, as in a
+matrix without legs, counts only once it opens its run. Whoever sees the work sees it, through a share
 link too, and it holds nothing.
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the

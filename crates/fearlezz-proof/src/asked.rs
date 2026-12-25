@@ -283,9 +283,10 @@ impl Seen<'_> {
         found
     }
 
-    /// Whether the check of `link` may still come out otherwise.
+    /// Whether the check of `link` may still come out otherwise, or come at all.
     fn yet(&self, link: &Link) -> bool {
         self.pending.contains(&link.check.as_str())
+            || (self.going && !self.checks.iter().any(|c| c.id == link.check))
     }
 
     /// Where `link` stands by what ended, as [`Seen::link`] says it.

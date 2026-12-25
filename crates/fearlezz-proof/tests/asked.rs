@@ -463,6 +463,19 @@ fn a_check_still_running_on_another_platform_shows_nothing_yet() {
     };
     assert_eq!(of(&["look"]), Standing::Nothing);
     assert_eq!(of(&[]), Standing::Shown);
+    // Nor while the other's check has no entry at all yet, which counts once CI ended.
+    let of = |going| {
+        let seen = Seen {
+            checks: &[&tests],
+            looks: &[],
+            pictures: &[],
+            pending: &[],
+            going,
+        };
+        seen.part(&part(&["page: a", "look"])).unwrap().standing
+    };
+    assert_eq!(of(true), Standing::Nothing);
+    assert_eq!(of(false), Standing::Shown);
 }
 
 #[test]

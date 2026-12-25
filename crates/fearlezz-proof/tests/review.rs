@@ -2116,16 +2116,20 @@ fn a_gate_speaks_for_a_platform_whose_leg_did_not_take_the_check_up_again() {
             "{state:?}"
         );
     }
-    // A leg of the plan that waits for a machine may take any check, until its job ended.
+    // A leg of the plan that waits for a machine may take any check, until the attempt ended.
     let mut waiting = unit(done);
     if let Source::Ci { planned, .. } = &mut waiting.0.source {
         *planned = vec!["linux".into(), "macos".into(), "windows".into()];
     }
     assert_eq!(
-        pending(vec![waiting]),
+        pending(vec![waiting.clone()]),
         ["fmt", "unit"],
         "windows is to come"
     );
+    let runs = with(vec![waiting]);
+    let ended = attempts(&[(1, 2)], &[]);
+    let left = review::evidence("aaa", &runs, &ended).pending;
+    assert_eq!(left, Vec::<&str>::new(), "windows never came");
     // A leg never seen before may be any platform, so the gate's word for its check goes.
     let new = split("new", Some("arm"), 2, going, &["unit"]);
     let left = evidence(&with(vec![new]));
