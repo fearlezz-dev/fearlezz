@@ -1,6 +1,6 @@
 //! A work's review, where the host is the authority: derived again on every event that can
-//! change it (a run opening, a look arriving, done, a cancelled job, a verdict, an accept, a new
-//! head, what GitHub said when the work was observed or a merge was asked of it), sent to the work's open pages when it
+//! change it (a run opening, a look arriving, a check failing, done, a cancelled job, a verdict, an
+//! accept, a new head, what GitHub said when the work was observed or a merge was asked of it), sent to the work's open pages when it
 //! changed, and stored as what GitHub should show (`outbox.rs`), which the work room's alarm
 //! sends right after: one check run per pull request head, `Fearlezz review`, and one comment on
 //! the pull request.

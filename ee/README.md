@@ -378,8 +378,8 @@ counts, and a run again, whole or of failed jobs only, replaces just the legs it
 `workflow_job` webhook names a run's job, the run is a leg of its own, so its pictures never drop
 out; a run that ended without done replaces nothing, so the leg's older run keeps its failure
 and pictures in review, and a leg with no run that said done keeps the review from approving; so does a leg a split proof's plan made that opened no run before the `workflow_run` webhook said every attempt that planned it completed, while until then the review waits for it; the newest attempt of each workflow run plans its legs, since running every job again plans anew and may reuse a leg's pass from the base commit, and a leg's run or the gate's names a plan, the gate's also when it is empty, so a run again that reuses every pass proves the head with its gate alone; the gate's run, told apart by its `gate`, failing beside a leg without its proof leaves that leg named instead of failing the head), the work's verdicts and the head's accept, and stored in `works.review` only to tell when it changed.
-Every write that can move it (a run opening, a look arriving, done, a cancel, a verdict, an
-accept, a push to the pull request) derives it again in the work's room, after the writes
+Every write that can move it (a run opening, a look arriving, a check failing, done, a cancel, a
+verdict, an accept, a push to the pull request) derives it again in the work's room, after the writes
 before it; when it changed, open pages get it live. What GitHub should show of it, the check
 run and the comment, is stored in the same commit as a desired state with its hash, in the
 `outbox` table (`ee/host/src/outbox.rs`): a record is owed while its desired hash differs from
