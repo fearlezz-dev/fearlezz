@@ -18,8 +18,10 @@
     p { margin: 0; }
     /* The bar and what replaces it while pointing share one band, so the app keeps its size. */
     #band { position: fixed; inset: auto 0 0; min-height: var(--bar, 0px); pointer-events: auto;
-      background: var(--band); box-shadow: 0 -1px var(--band-soft); }
+      background: var(--band); box-shadow: inset 0 1px var(--band-soft); }
     #bar, #how { display: grid; gap: 4px 24px; padding: 12px 16px; }
+    /* Never taller than the bar on a narrow screen, where its words take a line more. */
+    #how { padding-block: 10px; }
     .title { font-size: 14px; font-weight: 800; }
     #question, #ask { font-weight: 700; overflow-wrap: anywhere; }
     #question { max-height: 30vh; overflow: auto; outline: none; }
@@ -37,7 +39,8 @@
     }
     /* No tint over what is judged: only a line along its edge, then the mark and the note. */
     #shade { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; touch-action: none; }
-    #edge { position: fixed; inset: 0 0 var(--bar, 0px); border: 3px dashed var(--pen); }
+    #edge { position: fixed; inset: 0 0 var(--bar, 0px); border: 3px dashed var(--pen);
+      outline: 2px solid var(--sheet); outline-offset: -5px; }
     /* The halo keeps the pencil line readable on any picture. */
     #mark { position: fixed; border: 1px solid transparent; border-image: var(--box-mark) 14 / 14px / 7px; }
     #box { position: fixed; pointer-events: auto; width: min(340px, 100vw - 16px); padding: 12px; background: var(--sheet);
@@ -52,7 +55,8 @@
       #band { outline: 2px solid; outline-offset: -2px; }
       /* Two lines, since a picture keeps its own colours. */
       #mark { border: 2px solid CanvasText; border-image: none; }
-      #mark, #edge { outline: 2px solid Canvas; outline-offset: -4px; }
+      #mark { outline: 2px solid Canvas; outline-offset: -4px; }
+      #edge { outline-color: Canvas; }
       #question:focus-visible, textarea:focus-visible { outline: 3px solid Highlight; }
     }
   </style>
