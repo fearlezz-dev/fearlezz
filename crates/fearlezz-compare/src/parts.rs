@@ -1,17 +1,18 @@
 //! What a changed still's change is made of, and what tells it from another.
 //!
 //! Whether two show the same is said by their [`spots`] alone: a hash of the exact pixels, before
-//! and after, of every pixel that is not equal, of all within 12 of one, and of what stands beside
-//! it in its line and on the letter it marks ([`Area::near`]). What lies further off is left out,
-//! though the box around the change may hold it. Nothing looser is safe: the pixels that changed
-//! are the same for an accent on another letter, and those within 12 of them for a nought put
-//! after 10 and after 20 in text of 28 pixels. Keyed by its most common colours, 86 per cent of
-//! the changed spots of real stills stayed the same with one letter replaced, and allowing pixels
-//! to lie one apart still missed a letter in small text.
+//! and after, of every box in which any pixel is not equal, and of what stands beside the change
+//! in its line and on the letter it marks ([`Area::near`]). Nothing looser is safe: the pixels
+//! that changed and those within 12 of them are the same for a card's new edge around other
+//! words. Keyed by its most common colours, 86 per cent of the changed spots of real stills
+//! stayed the same with one letter replaced, and allowing pixels to lie one apart still missed a
+//! letter in small text.
 //!
-//! What it does not tell apart: words that differ further off in the line, such as the number
-//! before a noun that became plural; a point put over a point or over a comma from about 56 pixels
-//! on; and text whose changed letters are higher than 96 pixels by more than those 12.
+//! What it does not tell apart: words that differ further off, such as the number before a noun
+//! that became plural, or the words of a box of which only one side changed; letters under a new
+//! line much wider than it is high; what a letter carries on its other side, such as the hat of
+//! an e that gets a point below, from about 56 pixels on; and text whose changed letters are
+//! higher than 96 pixels, but for what their box holds.
 //! Nor is a rule for recolours (each colour became one other, no edge lost) worth it: where it
 //! hides nothing it saved about a fifth of the looks at 78 stills under a new theme, since each
 //! had some twenty spots only it has.
@@ -38,7 +39,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sha2::{Digest as _, Sha256};
 
-use crate::diff::{Area, PIX_THRESH, Run, delta_boxes, unequal};
+use crate::diff::{Area, PIX_THRESH, Run, delta_boxes, unequal, whole};
 use crate::{Box4, Image};
 use fearlezz_proof::media::{Key, Part, Spot};
 
@@ -56,7 +57,7 @@ const TINT_SHARE: usize = 3;
 
 /// Everything that changed on a still `before` to `after`, both of one size: a spot for each box
 /// around pixels that are not equal, also those the comparison does not count (faint ones,
-/// smoothing), said by its exact pixels and those near them, wherever it is on the page.
+/// smoothing), said by its exact pixels and what is beside them, wherever it is on the page.
 ///
 /// Boxes that may be the ends of one move are one spot together, said by how they lie to each
 /// other too, so that who saw a thing move is not taken to have seen it go:
@@ -137,12 +138,6 @@ impl Joined {
             self.0[a.max(b)] = a.min(b);
         }
     }
-}
-
-/// Every pixel of the box `b`.
-fn whole(b: Box4) -> Vec<Run> {
-    let [x0, y0, x1, y1] = b.map(|side| side as usize);
-    (y0..y1).map(|y| [y, x0, x1]).collect()
 }
 
 /// The most common before and after colour of the pixels that are not equal in the box `b`, the

@@ -432,28 +432,40 @@ fn a_look_answers_for_a_still_with_less_and_never_for_one_with_more() {
     assert!(!shows((&before, &one), (&before, &faint)));
 }
 
-/// The same edit around or beside other content is the same change: what lies in the rectangle
-/// around it but far from every pixel that changed is not part of it. That content changing too
-/// is, wherever it lies.
+/// The words in a box say which box it is, however far from its edge they are, and also when the
+/// edge is dashed, so that each dash is a change of its own.
 #[test]
-fn what_stayed_far_from_the_change_does_not_keep_a_still_apart() {
-    // A card whose edge changes colour, with a label in its middle, far from the edge.
-    let card = |edge: [u8; 3], label: usize, ink: [u8; 3]| {
-        still(240, 160, PAPER, move |px, w| {
-            fill(px, w, (20, 140), (20, 120), edge);
-            fill(px, w, (22, 138), (22, 118), PAPER);
-            fill(px, w, (60, 60 + label), (64, 74), ink);
-        })
+fn a_box_with_other_words_is_another_change() {
+    let of = |high: usize, dash: usize, edge: [u8; 3], words: usize, ink: [u8; 3]| {
+        let mut all = vec![((160, 160 + words), (44 + high / 2, 56 + high / 2), ink)];
+        for x in (100..300).step_by(12) {
+            all.extend([50, 48 + high].map(|y| ((x, x + dash), (y, y + 2), edge)));
+        }
+        for y in (50..50 + high).step_by(12) {
+            let down = (y, (y + dash).min(50 + high));
+            all.extend([100, 302].map(|x| ((x, x + 2), down, edge)));
+        }
+        blocks(&all)
     };
     let (grey, blue) = ([150, 150, 150], [0, 90, 230]);
-    let (short, long) = (card(grey, 20, INK), card(grey, 40, INK));
-    let (short_blue, long_blue) = (card(blue, 20, INK), card(blue, 40, INK));
-    assert!(one_change(&[(&short, &short_blue), (&long, &long_blue)]));
-    // Its label turned faint as well, which who saw only the edge change has not seen.
-    let faint = card(blue, 40, [20, 20, 31]);
-    assert!(!shows((&short, &short_blue), (&long, &faint)));
-    // Nor has who saw it turn blue seen it turn back.
-    assert!(!shows((&short, &short_blue), (&long_blue, &long)));
+    for (high, dash) in [(48, 6), (48, 12), (96, 12), (108, 12), (216, 6), (216, 12)] {
+        let turned = |words: usize| {
+            let still = |edge| of(high, dash, edge, words, INK);
+            compared(&still(grey), &still(blue))
+        };
+        let (one, other) = (turned(40), turned(70));
+        assert!(one.shows(&turned(40)), "{high} high, dashes of {dash}");
+        assert!(!one.shows(&other), "{high} high, dashes of {dash}");
+        assert!(!other.shows(&one), "{high} high, dashes of {dash}");
+    }
+    // Its words turned faint as well, or it turned back, which who saw the first has not seen.
+    let still = |edge, ink| of(216, 12, edge, 40, ink);
+    let (before, after) = (still(grey, INK), still(blue, INK));
+    assert!(!shows(
+        (&before, &after),
+        (&before, &still(blue, [20, 20, 31]))
+    ));
+    assert!(!shows((&before, &after), (&after, &before)));
 }
 
 /// The very same pixels may change in other words: what lies close to a change says what it is,
@@ -547,6 +559,52 @@ fn an_accent_on_another_large_letter_is_another_change() {
         assert!(!of(true).shows(&of(false)), "{scale}");
         assert!(!of(false).shows(&of(true)), "{scale}");
     }
+}
+
+/// A block of one colour: its span across, its span down and the colour.
+type Block = ((usize, usize), (usize, usize), [u8; 3]);
+
+/// A still 400 by 300 with `blocks` on it.
+fn blocks(blocks: &[Block]) -> Frames {
+    still(400, 300, PAPER, |px, w| {
+        for &(x, y, colour) in blocks {
+            fill(px, w, x, y, colour);
+        }
+    })
+}
+
+/// A mark says the letter it is on also when that letter begins with a bar wider than the mark,
+/// as a T does, and when the mark is below its letter, as a cedilla is.
+#[test]
+fn a_mark_above_a_bar_or_below_a_letter_is_told_apart_by_its_letter() {
+    let of = |mark: (usize, usize), letter: &[Block]| {
+        let marked = [letter, &[((96, 104), mark, INK)]].concat();
+        compared(&blocks(letter), &blocks(&marked))
+    };
+    // A bar with a stem in its middle, or at its left.
+    let bar = ((84, 116), (115, 122), INK);
+    let stems = [((96, 104), (122, 160), INK), ((84, 92), (122, 160), INK)];
+    let [middle, left] = stems.map(|stem| of((100, 108), &[bar, stem]));
+    assert!(!middle.shows(&left) && !left.shows(&middle), "above a bar");
+    // The same letters upside down, with the mark below.
+    let bar = ((84, 116), (86, 93), INK);
+    let stems = [((96, 104), (48, 86), INK), ((84, 92), (48, 86), INK)];
+    let [middle, left] = stems.map(|stem| of((100, 108), &[bar, stem]));
+    assert!(!middle.shows(&left) && !left.shows(&middle), "below a bar");
+}
+
+/// Another line of text, apart from the changed word by plain ground, is no part of it.
+#[test]
+fn another_line_of_text_does_not_keep_a_still_apart() {
+    let of = |arm: usize, wide: usize| {
+        blocks(&[
+            ((100, 104), (100, 120), INK),
+            ((100, 116), (100 + arm, 104 + arm), INK),
+            ((100, 100 + wide), (140, 160), INK),
+        ])
+    };
+    let (short, long) = ((of(0, 40), of(12, 40)), (of(0, 90), of(12, 90)));
+    assert!(shows((&short.0, &short.1), (&long.0, &long.1)));
 }
 
 /// Plain ground beside a change says no more than the edge of the still, so the same edit near an
