@@ -165,9 +165,9 @@ export function pushState(onSignedOut: () => void) {
   /** Keeps why a write made on `card` failed, for as long as it has not `worked`, or that the host
    * took it. One that worked already leaves what the card says of an earlier one. */
   const settle = (card: "browsers" | "kinds", answer: Said<unknown> | undefined, worked = () => false) => {
+    if (answer && signedOut(answer)) onSignedOut();
     if (answer && !answer.ok && worked()) return;
     setErrors((had) => ({ ...had, [card]: !answer || answer.ok ? undefined : { why: sentence(answer.error), worked } }));
-    if (answer && signedOut(answer)) onSignedOut();
   };
   const retry = retrying(() => Promise.all([asked.error ? reread() : undefined, key.error ? rekey() : undefined]), failed);
   /** Asks again for what could not be loaded. What is loaded then shows where a write refused

@@ -622,6 +622,29 @@ test("what went out as the page was put away stays kept when the page lives on",
   for (const kind of all) await expect(kinds.locator(`[data-kind='${kind}'] input`)).not.toBeChecked();
 });
 
+test("ticks that change nothing still lead to signing in again once the sign in ended", async ({ page }) => {
+  let ended = false;
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  const refused = () => (ended ? { status: 401, error: "sign in first" } : undefined);
+  await open(page, SETTINGS_STATES["push-on"]!, async () => {
+    await meanwhile(page, "/api/v2/settings", refused);
+    await page.route((url) => url.pathname === "/api/v2/push/preferences", async (route) => {
+      if (ended) return route.fulfill({ status: 401, json: { error: "sign in first" } });
+      await held;
+      ended = true;
+      return route.fallback();
+    });
+  });
+  const kinds = page.locator("[data-what-pushes]");
+  await kinds.locator("[data-kind='merge'] label").click();
+  // Off and on again while the first waits: together they ask for what the host keeps already.
+  await kinds.locator("[data-kind='look'] label").click();
+  await kinds.locator("[data-kind='look'] label").click();
+  answer();
+  await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
+});
+
 test("a tick that worked though its answer got lost hides no refusal before it, and says nothing later", async ({ page }) => {
   const world = SETTINGS_STATES["push-on"]!;
   let off = world.push!.off;
@@ -649,6 +672,7 @@ test("a tick that worked though its answer got lost hides no refusal before it, 
   let again = read();
   answer();
   await (await again).finished();
+  await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done))));
   await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
   await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
   await expect(kinds.getByRole("alert")).toHaveText("The proof host failed; try again.");
