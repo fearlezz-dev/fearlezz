@@ -16,7 +16,7 @@ import { Button } from "./parts/Button";
 import { fileUrl } from "./grant";
 import { type Draft, type Shown as Noted, meant, onSide, regionBetween } from "./notes";
 import { type Box, type Shown, WORDS, filmAt, gaps, hundredths, isFilm, isText, lanes, marksAt, plainSummary, stepAt, stillMarks, timelineAt, timelineEnd, title } from "./pictures";
-import type { Comparison, Marks, Section } from "./proof";
+import type { Comparison, Marks, Region, Section } from "./proof";
 import { ready } from "./preload";
 import { short } from "./short";
 import { FIT, type View, panned, stepped, transform, zoomedAt } from "./zoom";
@@ -114,6 +114,8 @@ function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefine
     const r = layer!.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
   };
+  // What a drag marked: a film's side has a time of its own, which the mark is at.
+  const mark = (region: Region): Draft => ({ side: props.side, region, time: props.clock?.film(props.side) });
   const pct = (v: number) => `${v * 100}%`;
   const here = () => !props.noting.only || props.noting.only === props.side;
   const can = () => props.noting.can && here();
@@ -156,7 +158,7 @@ function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefine
         if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 8) clearTimeout(hold);
         if (!can()) return;
         if (sideways(e)) props.noting.onDraft(undefined, false);
-        else props.noting.onDraft({ side: props.side, region: regionBetween(start, at(e)) }, false);
+        else props.noting.onDraft(mark(regionBetween(start, at(e))), false);
       }}
       onPointerUp={(e) => {
         clearTimeout(hold);
@@ -170,7 +172,7 @@ function NoteLayer(props: { side: Side; noting: Noting; clock?: Clock | undefine
           return;
         }
         const drawn = can() && meant(region);
-        if (can()) props.noting.onDraft(drawn ? { side: props.side, region } : undefined, drawn);
+        if (can()) props.noting.onDraft(drawn ? mark(region) : undefined, drawn);
         // A click, not a drag: a paused film plays, a still on a phone flips.
         if (!drawn && props.clock && !played) props.clock.toggle();
         if (!drawn && g) g.onTap();

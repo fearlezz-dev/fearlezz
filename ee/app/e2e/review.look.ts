@@ -4,7 +4,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
 import { NOW, onScreen, pick, serve, settled, show } from "./host";
-import { MANY, SHARED, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
+import { ALIGNED, MANY, SHARED, STRIP, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
 
 const current = "[data-picture][aria-current=true]";
 
@@ -282,7 +282,7 @@ test("the next picture is fetched before a person steps to it", async ({ page })
 
 // A screen's films come first; a film's looks right reaches the still of its viewport and
 // theme, and the board a held Y opens reaches further.
-const swatch = (page: import("@playwright/test").Page, name: string) => page.locator(`[data-picture="ee-page-look/profile/${name}"]`);
+const swatch = (page: Page, name: string) => page.locator(`[data-picture="ee-page-look/profile/${name}"]`);
 
 test("a film's looks right reaches the still of its viewport and theme", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["no-before"]!.world);
@@ -294,8 +294,8 @@ test("a film's looks right reaches the still of its viewport and theme", async (
   await expect(swatch(page, "desktop/dark.png")).toHaveAttribute("data-verdict", "none");
 });
 
-const tile = (page: import("@playwright/test").Page, name: string) => page.locator(`[data-reach-tile="ee-page-look/profile/${name}"]`);
-const board = async (page: import("@playwright/test").Page) => {
+const tile = (page: Page, name: string) => page.locator(`[data-reach-tile="ee-page-look/profile/${name}"]`);
+const board = async (page: Page) => {
   await page.keyboard.press("Shift+Y");
   await expect(page.locator("[data-say-menu]")).toBeVisible();
 };
@@ -644,7 +644,7 @@ test("a note's Edit takes when a live event comes while it is pressed", async ({
   await expect(page.locator("textarea[data-edit-words]")).toBeVisible();
 });
 
-const zoomOf = (page: import("@playwright/test").Page) =>
+const zoomOf = (page: Page) =>
   page.locator("[data-stage] [data-zoom-layer]").first().evaluate((el) => (el as HTMLElement).style.transform);
 
 test("f grows the picture, Esc shrinks it first and then leaves the review", async ({ page }) => {
@@ -1151,6 +1151,11 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   await page.keyboard.press("n");
   const words = page.locator("textarea[data-words]");
   await words.fill("Too tight");
+  // The rest of the proof and the keys may lie over the words, so they make way for them.
+  await page.locator("[data-open-proof]").click();
+  await expect(page.locator(".rv-proof")).toHaveCount(1);
+  await page.keyboard.press("?");
+  await expect(page.locator("[data-keys]")).toHaveCount(1);
   await page.evaluate(
     () =>
       new Promise<void>((done) => {
@@ -1160,10 +1165,337 @@ test("Back keeps the review open over words not sent yet, as Esc does", async ({
   );
   await expect(page).toHaveURL(/#review$/);
   await expect(words).toHaveValue("Too tight");
+  await expect(page.locator(".rv-proof")).toHaveCount(0);
+  await expect(page.locator("[data-keys]")).toHaveCount(0);
+  await expect(page.locator("[data-held]")).toBeVisible();
+  await expect(words).toBeFocused();
   await words.fill("");
   await page.goBack();
   await expect(page.locator("[data-review]")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`${WORK_PATH}$`));
+});
+
+test("words not sent yet stay with their picture, and Esc goes back to them before it leaves the review", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const words = page.locator("textarea[data-words]");
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  // Esc leaves the words where they are, so the keys work again.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toBeFocused();
+  await expect(words).toHaveValue("Too tight");
+  await page.keyboard.press("n");
+  await expect(words, "N goes back to them").toBeFocused();
+  await expect(words).toHaveValue("Too tight");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("j");
+  await expect(page.locator(current)).not.toHaveAttribute("data-picture", first);
+  await expect(words, "the next picture has none of them").toHaveCount(0);
+  await page.keyboard.press("n");
+  await expect(words).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(words, "a note without words goes").toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+  await expect(words).toBeFocused();
+  await expect(words).toHaveValue("Too tight");
+  await expect(page.locator("[data-held]")).toHaveText("Not sent yet. Add the note or cancel it first.");
+  await page.locator("[data-cancel-note]").click();
+  await expect(words).toHaveCount(0);
+  await expect(page.locator("[data-review]")).toBeFocused();
+  await page.keyboard.press("n");
+  await expect(words, "cancelled, its words are gone").toHaveValue("");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+});
+
+/** Holds back the host's answer to a new note until the returned function refuses it. Called
+ * after `show`, whose own answer to every note it goes before. */
+async function refusesLate(page: Page): Promise<() => void> {
+  let refuse = () => {};
+  const late = new Promise<void>((done) => (refuse = done));
+  await page.route("**/api/v2/runs/*/notes", async (route) => {
+    await late;
+    await route.fulfill({ status: 403, json: { error: "no write access" } });
+  });
+  return refuse;
+}
+
+test("a note refused late goes back to its picture, above the words written there since", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
+  const words = page.locator("textarea[data-words]");
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press("n");
+  await words.fill("Too dark");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("j");
+  await expect(page.locator(current)).not.toHaveAttribute("data-picture", first);
+  refuse();
+  await expect(page.locator("[data-review] [role=alert]")).toContainText("no write access");
+  await expect(words, "not on the picture shown").toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+  await expect(words).toHaveValue("Too tight\n\nToo dark");
+});
+
+test("a note refused after the review was opened again is there to write again", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
+  const review = page.locator("[data-review]");
+  const words = page.locator("textarea[data-words]");
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  // It opens on the next picture that waits, since this one has a note as far as the page knows.
+  await pick(page, first);
+  await expect(words).toHaveCount(0);
+  refuse();
+  await expect(words).toHaveValue("Too tight");
+});
+
+test("the line that an edit is not saved goes once the edit is cancelled", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  await page.locator('[data-notes] [data-note="n1"] [data-edit]').click();
+  await expect(page.locator("textarea[data-edit-words]")).toBeFocused();
+  await page.locator("[data-review]").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-held]")).toHaveText("Not saved yet. Save it or cancel it first.");
+  await page.locator("[data-edit-note]").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("textarea[data-edit-words]")).toHaveCount(0);
+  await expect(page.locator("[data-held]")).toHaveCount(0);
+});
+
+test("the line about words not sent names the note on the picture shown, not an edit left on another", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  await page.locator('[data-notes] [data-note="n1"] [data-edit]').click();
+  await expect(page.locator("textarea[data-edit-words]")).toBeFocused();
+  await page.locator("[data-review]").focus();
+  await page.keyboard.press("j");
+  await expect(page.locator("textarea[data-edit-words]")).toHaveCount(0);
+  await page.keyboard.press("n");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-held]")).toHaveText("Not sent yet. Add the note or cancel it first.");
+});
+
+/** Opens the review, and what sends the page a new run in which `change` was done to the first
+ * picture and to what it shows (its key). */
+async function untilNewRun(page: Page) {
+  const world = WORK["waits-for-you"]!.world;
+  const live = structuredClone(world.live) as { kind: "snapshot" } & Snapshot;
+  const socket = await serve(page, world);
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await onScreen(page);
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  return async (change: object, key?: string) => {
+    const next = live.runs.find((r) => r.id === "r2")!;
+    Object.assign(next, { id: "r4", opened: NOW - 100 });
+    const check = next.checks.find((c) => c.look)!;
+    const picture = check.look!.items.find((i) => first.endsWith(i.name))!;
+    Object.assign(picture, change);
+    if (key) check.keys![picture.name] = key;
+    socket.send({ ...live, seq: live.seq + 1, runs: [next, ...live.runs.filter((r) => r !== next)] });
+    await expect(page.locator("[data-let-go]")).toBeVisible();
+    await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+    await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+  };
+}
+const NO_BEFORE = { change: "new", before: null, comparison: null };
+
+/** Marks a spot of the `side` picture, as a person drags on it. */
+async function drag(page: Page, side: "before" | "after") {
+  const box = (await page.locator(`[data-stage] [data-draw="${side}"]`).boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 });
+  await page.mouse.up();
+}
+
+/** Adds the note being written, and what the page asks the host to keep. */
+async function added(page: Page) {
+  const sent = page.waitForRequest("**/api/v2/runs/r4/notes");
+  await page.locator("[data-add-note]").click();
+  return (await sent).postDataJSON();
+}
+
+test("words meant for both sides say they go to the one side a new run has", async ({ page }) => {
+  const newRun = await untilNewRun(page);
+  await page.keyboard.press("n");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on After");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.getByText("Both sides", { exact: true }).click();
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Before and After");
+  await newRun(NO_BEFORE);
+  await expect(page.locator("[data-both]")).toHaveCount(0);
+  expect(await added(page)).toMatchObject({ side: "after", words: "Too tight" });
+});
+
+test("a mark on a side a new run has not is let go of, and the note shows where it goes", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone shows one side at a time");
+  const newRun = await untilNewRun(page);
+  await drag(page, "before");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Before");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await newRun(NO_BEFORE);
+  await expect(page.locator('[data-draw="after"] [data-draft]')).toHaveAttribute("style", /width: 100%; height: 100%/);
+  expect(await added(page)).toMatchObject({ side: "after", region: { x: 0, y: 0, w: 1, h: 1 } });
+});
+
+test("a mark on a picture a new run changed is let go of until it is marked again", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone draws by its own gestures");
+  const newRun = await untilNewRun(page);
+  await drag(page, "after");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await newRun({}, "another-picture");
+  await expect(page.locator('[data-draw="after"] [data-draft]')).toHaveAttribute("style", /width: 100%; height: 100%/);
+  await onScreen(page);
+  await drag(page, "after");
+  await expect(page.locator("[data-let-go]")).toHaveCount(0);
+  await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+  const { side, region } = await added(page);
+  expect(side).toBe("after");
+  expect(region.w).toBeCloseTo(0.3, 1);
+});
+
+test("a refused note comes back with its own mark, not that of a note begun since", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone shows one side at a time");
+  await show(page, WORK_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
+  await page.locator("[data-open-review]").click();
+  await onScreen(page);
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await drag(page, "before");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("Escape");
+  await page.locator("[data-open-review]").click();
+  await pick(page, first);
+  await page.keyboard.press("n");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 2 on After");
+  refuse();
+  await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Before");
+  await expect(page.locator('[data-draw="before"] [data-draft]')).toHaveCount(1);
+  await expect(page.locator("[data-let-go]")).toHaveCount(0);
+});
+
+test("a note says it goes on now's picture beside an earlier run, also without a before", async ({ page }) => {
+  const live = structuredClone(STRIP.world.live) as { kind: "snapshot" } & Snapshot;
+  for (const run of live.runs)
+    for (const p of run.checks.flatMap((c) => c.look?.items ?? [])) if (STRIP.still.endsWith(p.name)) Object.assign(p, NO_BEFORE);
+  await show(page, REVIEW_PATH, { ...STRIP.world, live });
+  await pick(page, STRIP.still);
+  await page.keyboard.press("n");
+  await expect(page.locator("[data-compose] .label")).toHaveText("Note 1 on Now");
+});
+
+test("a mark on a film keeps the moment it was drawn at while its words wait", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone draws by its own gestures");
+  await show(page, REVIEW_PATH, WORK["no-before"]!.world);
+  const film = "ee-page-look/checkout/desktop.webm";
+  await pick(page, film);
+  const layer = page.locator('[data-stage] [data-draw="after"]');
+  const clock = page.locator("[data-stage] [data-clock]");
+  await expect.poll(() => page.locator('[data-stage] video[data-side="after"]').evaluate((v) => (v as HTMLVideoElement).readyState)).toBeGreaterThan(0);
+  // The clock is held halfway between two hundredths, where every place must round the same.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame;
+    performance.now = () => 0;
+    window.requestAnimationFrame = (run) => frame.call(window, () => run(45));
+  });
+  await layer.click();
+  await expect(clock).toHaveText("0.05 s");
+  await drag(page, "after");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("j");
+  await expect(page.locator("textarea[data-words]")).toHaveCount(0);
+  await pick(page, film);
+  await expect(clock).toHaveText("0.00 s");
+  await expect(page.locator("[data-compose] .label")).toContainText("at 0.05 s");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
+  await page.locator("[data-add-note]").click();
+  expect((await sent).postDataJSON().time).toBe(0.05);
+});
+
+test("a mark on the before film is at that film's own moment", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile", "a phone shows one side at a time");
+  await show(page, REVIEW_PATH, ALIGNED);
+  await pick(page, STRIP.film);
+  await page.locator('[data-strip] [data-dot="base"] button').click();
+  await expect(page.locator('[data-stage] [data-lane="before"] [data-mark="paid"]')).toBeVisible();
+  // 60% along the before film is at 0.96 s and the after film at 1.56 s.
+  const timeline = page.locator("[data-stage] .timeline");
+  await timeline.click({ position: { x: (await timeline.boundingBox())!.width * 0.6, y: 4 } });
+  await drag(page, "before");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/notes"));
+  await page.locator("[data-add-note]").click();
+  const { side, time } = (await sent).postDataJSON();
+  expect(side).toBe("before");
+  expect(time).toBeCloseTo(0.96, 1);
+});
+
+test("the line about words not sent stays while another picture's note is refused", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const refuse = await refusesLate(page);
+  const words = page.locator("textarea[data-words]");
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("j");
+  await page.keyboard.press("n");
+  await words.fill("Too dark");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-held]")).toBeVisible();
+  refuse();
+  await expect(page.locator("[data-review] [role=alert]")).toContainText("no write access");
+  await expect(page.locator("[data-held]")).toBeVisible();
+  await expect(words).toHaveValue("Too dark");
+});
+
+test("a tap on the picture keeps the words of the note being written", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await onScreen(page);
+  await page.keyboard.press("n");
+  await page.locator("textarea[data-words]").fill("Too tight");
+  const box = (await page.locator('[data-stage] [data-draw="after"]').boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator("textarea[data-words]")).toHaveValue("Too tight");
+});
+
+test("words of a picture split off its change go along with it", async ({ page }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  const words = page.locator("textarea[data-words]");
+  const first = (await page.locator(current).getAttribute("data-picture"))!;
+  await page.keyboard.press("n");
+  await words.fill("Too tight");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("x");
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveAttribute("data-pass", "rest");
+  await expect(page.locator(current)).toHaveAttribute("data-picture", first);
+  await expect(words).toHaveValue("Too tight");
 });
 
 test("Tab switches pass from the review, and moves the focus on from a control a person tabbed to", async ({ page }) => {

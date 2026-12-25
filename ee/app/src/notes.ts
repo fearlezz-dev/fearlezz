@@ -14,8 +14,34 @@ import { short } from "./short";
 export type Side = "before" | "after";
 
 /** A region a person is drawing or has drawn, before they wrote what should change: the side
- * drawn on, and whether it is meant for both. */
-export type Draft = { side: Side; region: Region; both?: boolean };
+ * drawn on, whether it is meant for both, and the moment of the film it was drawn at; a note on
+ * the whole of a film has none and follows the film's clock. */
+export type Draft = { side: Side; region: Region; both?: boolean; time?: number | undefined };
+
+/** What each side of a picture shows, none where it has no such side: the same while it does. */
+export type Shows = Record<Side, string | undefined>;
+
+/** A note being written that has words: where it is, its words, the note they were taken from,
+ * which it stays linked with, what the picture it was marked on showed, and whether the mark was
+ * let go of since (`fitted`). */
+export type Unsaid = { draft: Draft; words: string; from?: string | undefined; on?: Shows | undefined; letGo?: boolean };
+
+/** The whole of a picture, as a region. */
+export const WHOLE: Region = { x: 0, y: 0, w: 1, h: 1 };
+
+/** The kept `note` on a picture that shows `now`, which a new run may have changed. A mark counts
+ * only on what it was drawn on: once that differs or is gone, the note is on the whole picture,
+ * on its side if there still is one, for the person to mark again. */
+export function fitted(note: Unsaid, now: Shows): Unsaid {
+  const { side, region, both } = note.draft;
+  const whole = region.w === 1 && region.h === 1;
+  const holds = (s: Side) => now[s] !== undefined && (whole || note.on?.[s] === now[s]);
+  if (both ? holds("before") && holds("after") : holds(side)) return { ...note, on: now };
+  const other = side === "after" ? "before" : "after";
+  const draft: Draft = { side: now[side] === undefined ? other : side, region: WHOLE };
+  if (both && now.before !== undefined && now.after !== undefined) draft.both = true;
+  return { ...note, draft, on: now, letGo: true };
+}
 
 /** A note as the page shows it beside a picture: its number there, and whether it was made on
  * another run than the one shown. */

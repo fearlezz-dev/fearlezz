@@ -19,7 +19,7 @@ import { Thumb } from "./Thumb";
 import { fileUrl, grantOf, granted } from "./grant";
 import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
 import { type Change, type Pass, alikeOf, changesOf, restOf, spotOf } from "./changes";
-import { type Draft, type Elsewhere, type Shown as Noted, copyAsk, editNote, elsewhere, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf, yesFor } from "./notes";
+import { type Draft, type Elsewhere, type Shown as Noted, type Shows as Showing, type Unsaid, WHOLE, copyAsk, editNote, elsewhere, fitted, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf, yesFor } from "./notes";
 import type { Note, Run, Snapshot } from "./proof";
 import {
   type Looker,
@@ -28,6 +28,7 @@ import {
   carried,
   changedSince,
   covered,
+  keyOf,
   localBy,
   maySignIn,
   signIn,
@@ -65,17 +66,19 @@ import "./review.css";
 // pictures and runs.
 const [mode, setMode] = createSignal<Mode>("side");
 const [lastReach, setLastReach] = createSignal<Scope>("this");
+// So do the words of notes not sent yet, each by its work and picture: a new run draws the review anew.
+const [unsaid, setUnsaid] = createSignal<Readonly<Record<string, Unsaid>>>({});
 
 /** Grows a textarea with its words from three lines to six, then it scrolls inside; CSS does
  * it where the browser knows `field-sizing`, this elsewhere. */
-function grows(el: HTMLTextAreaElement) {
+function grows(el: HTMLTextAreaElement, words: () => string) {
   if (CSS.supports("field-sizing", "content")) return;
-  const fit = () => {
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
-  };
-  el.addEventListener("input", fit);
-  queueMicrotask(fit);
+  createEffect(
+    on(words, () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    }),
+  );
 }
 
 /** Whether the page may move: a stamped sheet then leaves over the next one. */
@@ -383,12 +386,68 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const [draft, setDraft] = createSignal<Draft>();
   const [composing, setComposing] = createSignal(false);
   const [time, setTime] = createSignal<number>();
+  // Words not sent yet stay with their picture, and are there again when it shows again.
+  const slot = (key: string) => [props.state.work.repository, props.state.work.branch, key].join(" ");
+  // What a side shows: now's by its content, the base's by the commit it was taken at.
+  const showing = (p: Shown): Showing => ({
+    before: p.picture.before == null ? undefined : p.look.base_commit,
+    after: p.picture.after == null ? undefined : (keyOf(props.run, p) ?? props.run.id),
+  });
+  const unsaidOn = (key: string | undefined) => {
+    const kept = key ? unsaid()[slot(key)] : undefined;
+    const p = kept && pictures().find((q) => q.key === key);
+    return p && fitted(kept, showing(p));
+  };
+  const keep = (key: string, words: Unsaid | undefined) =>
+    setUnsaid(({ [slot(key)]: _, ...others }) => (words ? { ...others, [slot(key)]: words } : others));
+  // Whether leaving was held back over words not sent yet, which the bar then says.
+  const [held, setHeld] = createSignal(false);
+  /** Shows the note being written on the picture shown as it is kept, or none. */
+  const restore = () =>
+    batch(() => {
+      const kept = unsaidOn(currentKey());
+      setDraft(kept?.draft);
+      setComposing(!!kept);
+    });
   createEffect(
     on(currentKey, () => {
-      setDraft(undefined);
-      setComposing(false);
+      setHeld(false);
+      restore();
     }),
   );
+  // A note refused after the review was drawn anew comes back to this one through the kept words
+  // alone, so what is marked follows them.
+  createEffect(() => {
+    if (unsaidOn(currentKey())) restore();
+  });
+  /** Keeps the words of the note on picture `key`; without any it is only open. */
+  const write = (key: string, note: Unsaid) =>
+    batch(() => {
+      const p = pictures().find((q) => q.key === key);
+      keep(key, note.words.trim() ? { ...note, on: note.on ?? (p && showing(p)) } : undefined);
+      if (key !== currentKey()) return;
+      setHeld(false);
+      setDraft(note.draft);
+      setComposing(true);
+    });
+  /** Gives a refused note back to its picture, above any words written there since. */
+  const giveBack = (key: string, note: Unsaid) => {
+    const since = unsaid()[slot(key)];
+    write(key, since ? { ...since, words: `${note.words}\n\n${since.words}`, from: since.from ?? note.from } : note);
+  };
+  /** Marks where the note being written is, its words as they are. */
+  const place = (next: Draft) => {
+    const key = currentKey();
+    if (key) write(key, { words: "", ...unsaidOn(key), draft: next, letGo: false });
+  };
+  /** Drops the note being written, its words too; the review has the focus its box had. */
+  const drop = () => {
+    const key = currentKey();
+    if (key) keep(key, undefined);
+    setHeld(false);
+    restore();
+    root.focus({ preventScroll: true });
+  };
   // The zoom stays on the next picture of the same size, so the same place can be compared.
   const [view, setView] = createSignal<View>(FIT);
   const sizeOf = createMemo(() => current()?.picture.comparison?.size_after.join("x"));
@@ -439,8 +498,11 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       return phone() ? gestures : undefined;
     },
     onDraft: (next, done) => {
-      setDraft(next && draft()?.both ? { ...next, both: true } : next);
-      setComposing(!!next && (done || composing()));
+      // A tap or a drag that marks nothing leaves a note with words as it was.
+      if (!next) return restore();
+      const marked = draft()?.both ? { ...next, both: true } : next;
+      if (done) place(marked);
+      else setDraft(marked);
       if (done) queueMicrotask(() => document.querySelector<HTMLElement>("textarea[data-words]")?.focus());
     },
   };
@@ -542,7 +604,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     stay();
     const mine = turn;
     const taken = await Promise.all([...asking, new Promise<true>((done) => setTimeout(() => done(true), SEEN_MS))]);
-    if (mine === turn && taken.every(Boolean) && !unsent() && !upNext()) close();
+    if (mine === turn && taken.every(Boolean) && !upNext() && !holds()) close();
   };
   onMount(() => {
     // Seen before the control or key does its work, so the looks right that ends the review is
@@ -659,7 +721,22 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   });
 
   let root!: HTMLDivElement;
-  const unsent = () => [...root.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
+  const written = () => [...root.querySelectorAll("textarea")].find((t) => t.value.trim() !== "");
+  /** Whether words not sent yet hold the review open. It then goes to them and says so. */
+  const holds = () => {
+    if (!written()) {
+      const p = pictures().find((q) => unsaidOn(q.key));
+      if (!p) return false;
+      show(changeOf(p.key) ? "changes" : "rest", p.key);
+    }
+    // These may lie over the words.
+    setKeysShown(false);
+    setProof(false);
+    setIndexOpen(false);
+    setHeld(true);
+    queueMicrotask(() => written()?.focus());
+    return true;
+  };
   onMount(() => {
     // A dialog over the work page: the page under it takes no focus nor clicks while it is
     // open, it has the focus, and closing it gives the focus back to the way in: what had the focus,
@@ -694,7 +771,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   onMount(() => {
     // Keys press what a person could press, so they do only what the page offers them.
     const press = (selector: string) => document.querySelector<HTMLButtonElement>(selector)?.click();
-    props.door.hold(unsent);
+    props.door.hold(holds);
     onCleanup(() => props.door.hold(() => false));
     const keys = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -729,7 +806,11 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
         const base = dots().find((d) => d.kind === "base");
         if (base && worthShowing(dots())) pickDot(base.key);
       } else if (e.key === "u") press("[data-withdraw]:not(:disabled)");
-      else if (e.key === "n") press("[data-whole]");
+      else if (e.key === "n") {
+        const words = root.querySelector<HTMLElement>("textarea[data-words]");
+        if (words) words.focus();
+        else press("[data-whole]");
+      }
       // The first note offered from another variant, added here; pressed again, the next.
       else if (e.key === "a") press("[data-copy-note]");
       else if (e.key === "t") swap("theme");
@@ -752,11 +833,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       else if (e.key === "Escape" && proof()) setProof(false);
       else if (e.key === "Escape" && grown()) setGrown(false);
       else if (e.key === "Escape" && indexOpen()) setIndexOpen(false);
-      // Words a person wrote in the review and has not sent keep it open, and their note's region.
-      else if (e.key === "Escape" && draft() && !unsent()) {
-        setDraft(undefined);
-        setComposing(false);
-      } else if (e.key === "Escape" && !unsent()) close();
+      else if (e.key === "Escape" && draft() && !written()) drop();
+      // Words a person wrote in the review and has not sent keep it open.
+      else if (e.key === "Escape") holds() || close();
       else return;
       e.preventDefault();
     };
@@ -1066,10 +1145,13 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 menu={menu()}
                 onMenu={setMenu}
                 onFocus={behind}
-                onDraft={(d) => {
-                  setDraft(d);
-                  setComposing(!!d);
-                }}
+                words={unsaidOn(p().key)}
+                held={held()}
+                onPlace={place}
+                onWrite={write}
+                onRefused={giveBack}
+                onEdit={() => setHeld(false)}
+                onDrop={drop}
               />
             )}
           </Show>
@@ -1375,7 +1457,20 @@ function ReviewBar(props: {
   onKeys: () => void;
   /** Open notes on the screen's other variants. */
   elsewhere: Elsewhere[];
-  onDraft: (draft: Draft | undefined) => void;
+  /** The words of the note being written, once it has any. */
+  words: Unsaid | undefined;
+  /** Whether leaving was held back over words not sent yet. */
+  held: boolean;
+  /** Marks where the note being written is. */
+  onPlace: (draft: Draft) => void;
+  /** Writes the note on the picture of this key. */
+  onWrite: (key: string, note: Unsaid) => void;
+  /** Gives a refused note back to the picture of this key. */
+  onRefused: (key: string, note: Unsaid) => void;
+  /** The edit of a note moved on: it began, has other words, or ended. */
+  onEdit: () => void;
+  /** Drops the note being written, its words too. */
+  onDrop: () => void;
   /** Every variant of the screen, for a looks right that reaches more than this picture. */
   variants: Shown[];
   /** The same variants per viewport, as the board of how far looks right reaches shows them. */
@@ -1401,11 +1496,10 @@ function ReviewBar(props: {
   onSplit: (() => void) | undefined;
 }) {
   const [error, setError] = createSignal("");
-  const [words, setWords] = createSignal("");
-  // The note whose words the draft took, so the new note stays linked with it.
-  const [from, setFrom] = createSignal<string>();
+  const words = () => props.words?.words ?? "";
   // The note being edited, and its words so far.
   const [editing, setEditing] = createSignal<{ id: string; words: string }>();
+  createEffect(on(editing, () => props.onEdit(), { defer: true }));
   // Whether an edit takes the linked notes along: almost always, so it starts checked.
   const [alsoLinked, setAlsoLinked] = createSignal(true);
   const verdict = createMemo(() => verdictOf(props.state, props.run, props.shown));
@@ -1425,6 +1519,17 @@ function ReviewBar(props: {
   // With an earlier run on the left, a note goes on now's side only: the before it would also
   // mark is not shown.
   const both = () => !props.onlyNow && props.shown.picture.before != null && props.shown.picture.after != null;
+  /** Where a note goes, in words: its mark may not be on the screen in every way to compare. */
+  const onSides = (d: Draft) => {
+    if (!props.onlyNow && (props.shown.picture.before == null || props.shown.picture.after == null)) return "";
+    const [before, after] = props.onlyNow ? ["the base", "Now"] : ["Before", "After"];
+    return ` on ${d.both ? `${before} and ${after}` : d.side === "after" ? after : before}`;
+  };
+  /** The moment a note is at, rounded as the film's clock shows it and the host keeps it. */
+  const momentOf = (d: Draft) => {
+    const at = d.time ?? props.time;
+    return at == null ? undefined : hundredths(at);
+  };
   // Who says it: the page shows what they say at once, and the host settles it behind.
   const by = () => signedIn(props.viewer)?.login ?? "";
   // What a plain looks right says looks right: every picture of the change it answers for, or as
@@ -1468,9 +1573,9 @@ function ReviewBar(props: {
   });
   /** The way out when the earlier run on the left is what does not load. */
   const orBase = () => (props.onlyNow && props.shown.picture.before ? ", or compare with the base (B)" : "");
+  const all = (): Draft => ({ side: props.shown.picture.after ? "after" : "before", region: WHOLE });
   const whole = () => {
-    const side = props.shown.picture.after ? "after" : "before";
-    props.onDraft({ side, region: { x: 0, y: 0, w: 1, h: 1 } });
+    props.onWrite(props.shown.key, { draft: all(), words: "" });
     queueMicrotask(() => document.querySelector<HTMLElement>("textarea[data-words]")?.focus());
   };
   const add = async (e: Event) => {
@@ -1478,7 +1583,10 @@ function ReviewBar(props: {
     const d = props.draft;
     const text = words().trim();
     if (!d || !text) return;
-    const link = from();
+    const time = momentOf(d);
+    const on = props.shown;
+    const kept = props.words;
+    const link = kept?.from;
     const said = makeNote(
       props.run,
       {
@@ -1486,7 +1594,7 @@ function ReviewBar(props: {
         picture: props.shown.picture.name,
         side: sidesOf(d, !!d.both),
         region: d.region,
-        ...(props.time != null ? { time: hundredths(props.time) } : {}),
+        ...(time != null ? { time } : {}),
         words: text,
         ...(link ? { link } : {}),
         // On a change, the one note is on each picture on which exactly the same changed.
@@ -1495,16 +1603,12 @@ function ReviewBar(props: {
       by(),
     );
     setError("");
-    setWords("");
-    setFrom(undefined);
-    props.onDraft(undefined);
+    props.onDrop();
     const refused = await said;
-    // Refused, the note comes back to write again, as it was.
+    // Refused, the note comes back to write again, as it was, on the picture it was on.
     if (refused) {
-      setError(refused);
-      setWords(text);
-      setFrom(link);
-      props.onDraft(d);
+      setError(on.key === props.shown.key ? refused : `Your note on ${title(on.parts)}: ${refused}`);
+      props.onRefused(on.key, { ...kept, draft: d, words: text });
     }
   };
   // Saves the words being edited, on that note alone or with `linked` on its linked notes too.
@@ -1534,9 +1638,7 @@ function ReviewBar(props: {
   };
   // Its words in the note being written; with none, a note of the whole picture to drag on.
   const useWords = (from: Elsewhere) => {
-    if (!props.draft) whole();
-    setWords(from.note.words);
-    setFrom(from.note.id);
+    props.onWrite(props.shown.key, { draft: props.draft ?? all(), words: from.note.words, from: from.note.id });
     queueMicrotask(() => document.querySelector<HTMLElement>("textarea[data-words]")?.focus());
   };
   const resolve = async (note: Note) => {
@@ -1760,7 +1862,7 @@ function ReviewBar(props: {
                     <textarea
                       data-edit-words
                       rows="3"
-                      ref={grows}
+                      ref={(el) => grows(el, () => editing()?.words ?? "")}
                       value={editing()?.words ?? ""}
                       aria-label="The note's words"
                       onInput={(e) => setEditing({ id: n.note.id, words: e.currentTarget.value })}
@@ -1856,37 +1958,49 @@ function ReviewBar(props: {
             <label class="words-field">
               <span class="label">
                 Note {props.notes.length + 1}
-                <Show when={props.time != null}> at {props.time!.toFixed(2)} s</Show>
+                {onSides(d())}
+                <Show when={momentOf(d()) != null}> at {momentOf(d())!.toFixed(2)} s</Show>
               </span>
               <textarea
                 data-words
                 rows="3"
-                ref={grows}
+                ref={(el) => grows(el, words)}
                 maxLength={2000}
                 placeholder="What should change? Drag on the picture to point at it."
                 value={words()}
-                onInput={(e) => setWords(e.currentTarget.value)}
+                onInput={(e) => props.onWrite(props.shown.key, { ...props.words, draft: d(), words: e.currentTarget.value })}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") props.onDraft(undefined);
+                  // Esc leaves words where they are, and drops a note without any.
+                  if (e.key === "Escape") words().trim() ? e.currentTarget.closest<HTMLElement>("[data-review]")?.focus({ preventScroll: true }) : props.onDrop();
                   else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void add(e);
                 }}
               />
             </label>
+            <Show when={props.words?.letGo}>
+              <p class="hint" role="status" data-let-go>
+                The picture changed, so this note is now on all of it. Drag to mark a spot again.
+              </p>
+            </Show>
             <div class="act">
               <Button kind="filled" type="submit" data-add-note disabled={!words().trim()}>
                 Add note
               </Button>
               <Show when={both()}>
-                <CheckBox data-both checked={!!d().both} onChange={(both) => props.onDraft({ ...d(), both })}>
+                <CheckBox data-both checked={!!d().both} onChange={(both) => props.onPlace({ ...d(), both })}>
                   Both sides
                 </CheckBox>
               </Show>
-              <Button kind="text" data-cancel-note onClick={() => props.onDraft(undefined)}>
+              <Button kind="text" data-cancel-note onClick={() => props.onDrop()}>
                 Cancel
               </Button>
             </div>
           </form>
         )}
+      </Show>
+      <Show when={props.held}>
+        <p class="error" role="status" data-held>
+          {props.notes.some((n) => n.note.id === editing()?.id) ? "Not saved yet. Save it or cancel it first." : "Not sent yet. Add the note or cancel it first."}
+        </p>
       </Show>
       <Show when={error()}>
         <p class="error" role="alert">
