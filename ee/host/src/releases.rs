@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use worker::{Env, Headers, Request, Response, js_sys};
+use worker::{Env, Headers, Request, Response};
 
 use crate::access::{self, Action, GITHUB_SECONDS, Viewer};
 use crate::{Answer, Config, cache, github, repo_key, session};

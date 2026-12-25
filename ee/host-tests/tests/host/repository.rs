@@ -536,9 +536,17 @@ pub(crate) fn an_open_work_is_listed_before_any_closed_one() {
     let page = || live("/owner/busy", &[]).json();
     let reader = sign_in("reader-code", "/");
     let admin = || get("/api/v2/admin/owner/busy", &[("Cookie", &reader)]).json();
-    assert_eq!(admin()["swept"]["cut"], false);
+    assert_eq!(
+        admin()["swept"]["cut"],
+        false,
+        "Admin looked at every open work"
+    );
     let all = page();
-    assert_eq!(listed(&all, path)["standing"], "failed");
+    assert_eq!(
+        listed(&all, path)["standing"],
+        "failed",
+        "the quiet work is listed as it stands"
+    );
     assert!(all.get("cut").is_none(), "every open one is listed");
     let works = all["works"].as_array().unwrap();
     assert_eq!(works.len(), 200, "closed ones fill what is left");
@@ -546,13 +554,21 @@ pub(crate) fn an_open_work_is_listed_before_any_closed_one() {
         works[0]["work"]["branch"], "busy/200",
         "newest activity first"
     );
-    assert_eq!(works[199]["path"], path);
+    assert_eq!(works[199]["path"], path, "the quiet open work is last");
     // All open: the oldest does not fit, and the page is told.
     worker.sql("UPDATE works SET gone = NULL WHERE repo = 'owner/busy'");
     let all = page();
-    assert_eq!(all["works"].as_array().unwrap().len(), 200);
-    assert_eq!(all["cut"], true);
+    assert_eq!(
+        all["works"].as_array().unwrap().len(),
+        200,
+        "as many as fit"
+    );
+    assert_eq!(all["cut"], true, "open ones alone fill the list");
     // Admin looks at fewer, and says so too.
-    assert_eq!(admin()["swept"]["cut"], true);
+    assert_eq!(
+        admin()["swept"]["cut"],
+        true,
+        "Admin did not look at every one"
+    );
     worker.sql("DELETE FROM works WHERE id LIKE 'busy-%'");
 }

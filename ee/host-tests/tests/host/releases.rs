@@ -5,7 +5,7 @@ use super::github::Failure;
 use super::*;
 
 /// A release as GitHub lists it; one without `published` is a draft.
-fn release(tag: &str, name: Value, published: Option<&str>) -> Value {
+fn release(tag: &str, name: &Value, published: Option<&str>) -> Value {
     json!({
         "tag_name": tag,
         "name": name,
@@ -27,12 +27,12 @@ fn listed(repo: &str) -> String {
 pub(crate) fn releases_are_the_published_ones_newest_first() {
     let github = &world().github;
     let mut all = vec![
-        release("v3.0.0", json!("The next one, still secret"), None),
+        release("v3.0.0", &json!("The next one, still secret"), None),
         // It says it is no draft, yet nothing says when it was published.
         json!({"tag_name": "v2.9.0", "draft": false, "published_at": null, "html_url": "https://github.com/x"}),
-        release("v1.0.0", json!("First"), Some("2026-02-01T10:00:00Z")),
-        release("v2.0.0-rc.1", json!(""), Some("2026-03-01T10:00:00Z")),
-        release("v2.0.0", Value::Null, Some("2026-04-01T10:00:00Z")),
+        release("v1.0.0", &json!("First"), Some("2026-02-01T10:00:00Z")),
+        release("v2.0.0-rc.1", &json!(""), Some("2026-03-01T10:00:00Z")),
+        release("v2.0.0", &Value::Null, Some("2026-04-01T10:00:00Z")),
     ];
     github.set_releases("owner/releases", all.clone());
     let reader = sign_in("reader-code", "/");
@@ -62,26 +62,45 @@ pub(crate) fn releases_are_the_published_ones_newest_first() {
     // Kept a while: a second look asks GitHub nothing.
     let asked = github.asked("GET", &listed("owner/releases"));
     assert_eq!(asked, 1, "asked once so far");
-    all.push(release("v4.0.0", Value::Null, Some("2026-05-01T10:00:00Z")));
+    all.push(release(
+        "v4.0.0",
+        &Value::Null,
+        Some("2026-05-01T10:00:00Z"),
+    ));
     github.set_releases("owner/releases", all);
-    assert_eq!(get(path, &[("Cookie", &reader)]).status, 200);
-    assert_eq!(github.asked("GET", &listed("owner/releases")), asked);
+    assert_eq!(
+        get(path, &[("Cookie", &reader)]).status,
+        200,
+        "a second look is answered"
+    );
+    assert_eq!(
+        github.asked("GET", &listed("owner/releases")),
+        asked,
+        "and asks GitHub nothing"
+    );
 
     // Past ten, the page is told there are more.
     let many = (1..=12)
         .map(|n| {
             release(
                 &format!("v0.{n}.0"),
-                Value::Null,
+                &Value::Null,
                 Some(&format!("2026-01-{n:02}T00:00:00Z")),
             )
         })
         .collect();
     github.set_releases("owner/many-releases", many);
     let answer = get("/api/v2/releases/owner/many-releases", &[]).json();
-    assert_eq!(answer["releases"].as_array().unwrap().len(), 10);
-    assert_eq!(answer["releases"][0]["tag"], "v0.12.0");
-    assert_eq!(answer["more"], true);
+    assert_eq!(
+        answer["releases"].as_array().unwrap().len(),
+        10,
+        "at most ten are listed"
+    );
+    assert_eq!(
+        answer["releases"][0]["tag"], "v0.12.0",
+        "the last published first"
+    );
+    assert_eq!(answer["more"], true, "two are left out");
 }
 
 /// A private repository's releases are as hidden as its pages, and asking for them asks GitHub
@@ -90,7 +109,11 @@ pub(crate) fn a_private_repositorys_releases_show_only_to_who_may_read_it() {
     let github = &world().github;
     github.set_releases(
         "owner/private-releases",
-        vec![release("v1.0.0", Value::Null, Some("2026-02-01T10:00:00Z"))],
+        vec![release(
+            "v1.0.0",
+            &Value::Null,
+            Some("2026-02-01T10:00:00Z"),
+        )],
     );
     let path = "/api/v2/releases/owner/private-releases";
     let stranger = sign_in("stranger-code", "/");
@@ -102,12 +125,24 @@ pub(crate) fn a_private_repositorys_releases_show_only_to_who_may_read_it() {
         let answer = get(path, &[]);
         assert_eq!(answer.status, 401, "{round}: {}", answer.text());
         if round == "before" {
-            assert_eq!(github.asked("GET", &listed("owner/private-releases")), 0);
-            assert_eq!(get(path, &[("Cookie", &reader)]).status, 200);
+            assert_eq!(
+                github.asked("GET", &listed("owner/private-releases")),
+                0,
+                "a stranger has GitHub asked nothing"
+            );
+            assert_eq!(
+                get(path, &[("Cookie", &reader)]).status,
+                200,
+                "who may read it sees them"
+            );
         }
     }
     let answer = get(path, &[("Cookie", &reader)]);
-    assert_eq!(answer.json()["releases"][0]["tag"], "v1.0.0");
+    assert_eq!(
+        answer.json()["releases"][0]["tag"],
+        "v1.0.0",
+        "a reader sees the release"
+    );
     assert_eq!(
         answer.header("cache-control"),
         Some("no-store"),
@@ -150,7 +185,11 @@ pub(crate) fn releases_github_does_not_give_are_never_called_none() {
     // Kept too, for a shorter while, so a page nobody may see releases on does not ask GitHub
     // at each look.
     let asked = github.asked("GET", &list);
-    assert_eq!(get(path, &[]).json(), json!({"kind": "unavailable"}));
+    assert_eq!(
+        get(path, &[]).json(),
+        json!({"kind": "unavailable"}),
+        "what GitHub refused is kept"
+    );
     assert_eq!(github.asked("GET", &list), asked, "asked nothing again");
     world()
         .worker
@@ -169,17 +208,24 @@ pub(crate) fn releases_github_does_not_give_are_never_called_none() {
 pub(crate) fn releases_behind_many_drafts_are_still_found() {
     let github = &world().github;
     let drafts = |from: usize, to: usize| {
-        (from..to).map(|n| release(&format!("v9.{n}.0"), Value::Null, None))
+        (from..to).map(|n| release(&format!("v9.{n}.0"), &Value::Null, None))
     };
     let mut all: Vec<Value> = drafts(0, 100).collect();
-    all.push(release("v1.0.0", Value::Null, Some("2026-02-01T10:00:00Z")));
+    all.push(release(
+        "v1.0.0",
+        &Value::Null,
+        Some("2026-02-01T10:00:00Z"),
+    ));
     all.extend(drafts(100, 150));
     github.set_releases("owner/drafted-releases", all);
     let answer = get("/api/v2/releases/owner/drafted-releases", &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     let said = answer.json();
     assert_eq!(said["releases"].as_array().unwrap().len(), 1, "{said}");
-    assert_eq!(said["releases"][0]["tag"], "v1.0.0");
+    assert_eq!(
+        said["releases"][0]["tag"], "v1.0.0",
+        "the one published release is found"
+    );
     assert_eq!(said["more"], false, "only drafts are left");
     let asked = github.asked("GET", &listed("owner/drafted-releases"));
     assert_eq!(asked, 2, "both pages, and no further");
@@ -190,16 +236,24 @@ pub(crate) fn kept_releases_that_no_longer_read_are_asked_again() {
     let github = &world().github;
     github.set_releases(
         "owner/kept-releases",
-        vec![release("v1.0.0", Value::Null, Some("2026-02-01T10:00:00Z"))],
+        vec![release(
+            "v1.0.0",
+            &Value::Null,
+            Some("2026-02-01T10:00:00Z"),
+        )],
     );
     let path = "/api/v2/releases/owner/kept-releases";
-    assert_eq!(get(path, &[]).status, 200);
+    assert_eq!(get(path, &[]).status, 200, "the list is kept");
     world()
         .worker
         .sql("UPDATE cache SET value = '{\"kind\":\"older\"}' WHERE key = 'releases:owner/kept-releases'");
     let answer = get(path, &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
-    assert_eq!(answer.json()["releases"][0]["tag"], "v1.0.0");
+    assert_eq!(
+        answer.json()["releases"][0]["tag"],
+        "v1.0.0",
+        "asked again, the release is listed"
+    );
 }
 
 /// One page is enough once it holds more than the page shows. Ten pages are the most: past them
@@ -209,23 +263,31 @@ pub(crate) fn releases_are_read_only_as_far_as_they_are_needed() {
     let published = |n: usize| {
         release(
             &format!("v1.{n}.0"),
-            Value::Null,
+            &Value::Null,
             Some("2026-02-01T10:00:00Z"),
         )
     };
     github.set_releases("owner/full-releases", (0..150).map(published).collect());
     let answer = get("/api/v2/releases/owner/full-releases", &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
-    assert_eq!(answer.json()["more"], true);
-    assert_eq!(github.asked("GET", &listed("owner/full-releases")), 1);
+    assert_eq!(answer.json()["more"], true, "there are more than are shown");
+    assert_eq!(
+        github.asked("GET", &listed("owner/full-releases")),
+        1,
+        "one page was enough"
+    );
 
     let mut all: Vec<Value> = (0..1000)
-        .map(|n| release(&format!("v9.{n}.0"), Value::Null, None))
+        .map(|n| release(&format!("v9.{n}.0"), &Value::Null, None))
         .collect();
     all.push(published(0));
     github.set_releases("owner/only-drafts", all);
     let answer = get("/api/v2/releases/owner/only-drafts", &[]);
     assert_eq!(answer.status, 500, "{}", answer.text());
     assert!(!answer.text().contains("draft"), "{}", answer.text());
-    assert_eq!(github.asked("GET", &listed("owner/only-drafts")), 10);
+    assert_eq!(
+        github.asked("GET", &listed("owner/only-drafts")),
+        10,
+        "ten pages and no further"
+    );
 }
