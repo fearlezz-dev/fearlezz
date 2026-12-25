@@ -11,11 +11,11 @@
 //!
 //! A region that never rests because something moves in it is judged pixel by pixel: what of it
 //! holds still for as long, and shows nowhere near in the other film. A film's last picture is
-//! what it ends on, so what came last where nothing moved counts as staying, however soon after
-//! it the recording stopped. The one exception is a blinking cursor, a small place that goes back
-//! and forth between the same two pictures at one pace in both films: a film may stop on either.
-//! A film that ends back on the picture before the one the other film ends on is never only late,
-//! since a late film shows them in the same order.
+//! what it ends on, so what came last counts as staying however soon after it the recording
+//! stopped, unless that was inside a movement. Where the two films' last pictures differ, it is no
+//! excuse that the other film showed the same a moment before: one that is only late ends on it
+//! too. The one exception is a blinking cursor, a small place that goes back and forth between the
+//! same two pictures at one pace in both films until they stop: a film may stop on either.
 #![expect(
     clippy::indexing_slicing,
     reason = "states are indexed by the path and by beats cut from them, which only name states \
@@ -35,15 +35,23 @@ const REST: f64 = 0.4;
 /// Seconds around a moment within which the other film may show the same content: as late as a
 /// film may come without a person looking at it.
 const NEAR: f64 = TIMING_BUDGET;
-/// The longest stretch of a state judged at once, in seconds, which bounds how many states of
-/// the other film are in memory beside a state that holds long.
+/// A state is judged in stretches of about this many seconds, half as long again at most, which
+/// bounds how many states of the other film are in memory beside a state that holds long.
 const BEAT: f64 = 0.5;
+/// Seconds of the other film around the middle of a stretch that are looked at: all that is near
+/// it, but not all of a load that took the other film many times as long.
+const REACH: f64 = 2.0;
+/// Seconds a film's last picture must hold for a movement before it to be over: a film that
+/// stops inside one shows each picture of it shorter.
+const OVER: f64 = 0.15;
 /// Seconds before a film's last picture in which a cursor must have blinked twice.
 const BLINK: f64 = 2.5;
 /// The widest and highest a blinking cursor is, in pixels, with the margin of a region around it.
 const CURSOR: (u32, u32) = (32, 64);
 /// Seconds the halves of a blink may differ by, which a recorder's frames make them do.
 const UNEVEN: f64 = 0.15;
+/// Seconds a recorder may go on with a film's last frame after it stopped, as Playwright does.
+const PADDED: f64 = 1.0;
 /// A pair of states held at least this long, in seconds, ties the films' times together.
 const TIE: f64 = 0.3;
 /// Seconds two times may be apart by rounding alone.
@@ -69,8 +77,28 @@ pub(crate) struct Stay {
     pub(crate) after: (f64, f64),
     /// Where, at the size the films are compared at.
     pub(crate) area: Box4,
-    /// How many pixels of the state's picture differ from its closest match.
+    /// How many pixels were found: of the state's picture against its closest match, or, beside a
+    /// movement, of what holds still there.
     pub(crate) px: usize,
+}
+
+impl Stay {
+    /// What `beat` found in `area` from `from` to `to` of its film.
+    fn of(beat: &Beat, course: &Course, (from, to): (f64, f64), area: Box4, px: usize) -> Stay {
+        let there = (course.there(from), course.there(to));
+        let (before, after) = match beat.side {
+            Side::Before => ((from, to), there),
+            Side::After => (there, (from, to)),
+        };
+        Stay {
+            side: beat.side,
+            state: beat.state,
+            before,
+            after,
+            area,
+            px,
+        }
+    }
 }
 
 /// How one film's time runs in the other's: straight between the moments that marks and held
@@ -209,8 +237,12 @@ fn beats(
                 from + BEAT
             };
             let reach = (from - REST, to + REST);
-            let (lo, hi) = (course.there(reach.0) - NEAR, course.there(reach.1) + NEAR);
-            let around = showing(&other.states, lo, hi);
+            let middle = course.there(from).midpoint(course.there(to));
+            let around = showing(
+                &other.states,
+                (course.there(reach.0) - NEAR).max(middle - REACH),
+                (course.there(reach.1) + NEAR).min(middle + REACH),
+            );
             let mut matched: Vec<usize> = run
                 .iter()
                 .map(|p| p.1)
@@ -296,7 +328,7 @@ fn unmatched<O: Reread, T: Reread>(
         }
         let from = mine[lo].start.max(beat.from - REST);
         let mut to = end(&mine[hi]).min(beat.to + REST);
-        if to - from + EPS < REST && hi + 1 == mine.len() && settled_before(beat, own, lo, area)? {
+        if to - from + EPS < REST && hi + 1 == mine.len() && ends_on(beat, own, lo, area)? {
             to = from + REST;
         }
         if to - from + EPS < REST {
@@ -314,77 +346,59 @@ fn unmatched<O: Reread, T: Reread>(
                 ));
             }
         }
-        if hi + 1 == mine.len() && went_back(beat, own, other, lo, area)? {
-            shown.clear();
-        }
-        let Some((from, to)) = longest_gap(from, to, &shown) else {
+        let found = if hi + 1 == mine.len()
+            && let Some(since) = other_end(beat, own, other, course, area)?
+        {
+            let from = from.max(since);
+            Some((from, to.max(from + REST)))
+        } else {
+            longest_gap(from, to, &shown)
+        };
+        let Some((from, to)) = found else {
             continue;
         };
         if to - from + EPS < REST {
             continue;
         }
-        let there = (course.there(from), course.there(to));
-        if theirs.last().is_some_and(|l| there.0 + EPS >= l.start)
+        if theirs
+            .last()
+            .is_some_and(|l| course.there(from) + EPS >= l.start)
             && blinks(beat, own, other, area)?
         {
             continue;
         }
-        let (before, after) = match beat.side {
-            Side::Before => ((from, to), there),
-            Side::After => (there, (from, to)),
-        };
-        out.push(Stay {
-            side: beat.side,
-            state: i,
-            before,
-            after,
-            area,
-            px: *px,
-        });
+        out.push(Stay::of(beat, course, (from, to), area, *px));
     }
     Ok(out)
 }
 
-/// Whether the film ends in `area` on what it showed there before the picture the other film ends
-/// on, which the other film never goes back to: late or early, it would show them in one order.
-/// `lo` is the state it last came back in.
-fn went_back<O: Reread, T: Reread>(
+/// Since when the other film shows in `area` what it ends on, where that is another picture than
+/// the one `beat` ends its own film on: from then on the films are not in another order or late.
+/// None where they end on the same, or `beat` is over before that.
+fn other_end<O: Reread, T: Reread>(
     beat: &Beat,
     own: &Window<'_, O>,
     other: &Window<'_, T>,
-    lo: usize,
+    course: &Course,
     area: Box4,
-) -> Result<bool, Unfit> {
-    let (first, last) = beat.other;
-    if last + 1 != other.film().states.len() {
-        return Ok(false);
+) -> Result<Option<f64>, Unfit> {
+    let theirs = &other.film().states;
+    let (reach, last) = beat.other;
+    if last + 1 != theirs.len() || same_in(own.image(beat.state)?, other.image(last)?, area) {
+        return Ok(None);
     }
-    let (mine, theirs) = (own.image(beat.state)?, other.image(last)?);
-    if same_in(mine, theirs, area) {
-        return Ok(false);
+    let mut first = last;
+    while first > reach && same_in(other.image(last)?, other.image(first - 1)?, area) {
+        first -= 1;
     }
-    let mut had = false;
-    for k in beat.own.0..lo {
-        had = had || same_in(theirs, own.image(k)?, area);
-    }
-    if !had {
-        return Ok(false);
-    }
-    // Once the other film showed what it ends on, it shows this no more.
-    let mut there = false;
-    for k in first..=last {
-        let picture = other.image(k)?;
-        if there && same_in(mine, picture, area) {
-            return Ok(false);
-        }
-        there = there || same_in(theirs, picture, area);
-    }
-    Ok(true)
+    let (since, total) = (course.first_back(theirs[first].start), own.film().total);
+    Ok((since < beat.to || beat.to + EPS >= total).then_some(since.min(total)))
 }
 
 /// Whether a cursor blinks in `area` in both films, up to where the other one ends: it is as small
 /// as one, shows only what `beat` shows there and what the other film ends on, and goes from one to
-/// the other at the same even pace. A control pressed twice and then stuck is not that.
+/// the other at the same even pace until the film stops. A control pressed twice and then stuck is
+/// not that, nor a light that blinked and then stays on.
 fn blinks<O: Reread, T: Reread>(
     beat: &Beat,
     own: &Window<'_, O>,
@@ -401,7 +415,8 @@ fn blinks<O: Reread, T: Reread>(
 }
 
 /// The seconds between two turns of `area` from one of `halves` to the other in `states` of a film,
-/// when it turns evenly at least four times and shows nothing else there meanwhile.
+/// when it turns evenly at least four times, shows nothing else there meanwhile, and holds the last
+/// half no longer than a recorder makes it.
 fn pace<R: Reread>(
     halves: (&Image, &Image),
     film: &Window<'_, R>,
@@ -428,18 +443,29 @@ fn pace<R: Reread>(
     let (least, most) = gaps
         .iter()
         .fold((f64::MAX, 0.0_f64), |(l, m), g| (l.min(*g), m.max(*g)));
-    Ok((gaps.len() >= 3 && most - least <= UNEVEN).then(|| (least + most) / 2.0))
+    let pace = least.midpoint(most);
+    let held = turns
+        .last()
+        .map_or(0.0, |t| end(&film.film().states[states.1]) - t);
+    Ok(
+        (gaps.len() >= 3 && most - least <= UNEVEN && held <= pace + PADDED + UNEVEN)
+            .then_some(pace),
+    )
 }
 
-/// Whether `area` was still before state `lo` changed it: it held what it showed for [`REST`],
-/// or since the film began. A movement the film stopped in was not.
-fn settled_before<O: Reread>(
+/// Whether what `area` shows from state `lo` to the end of the film is what it ends on, and no
+/// frame of a movement the film stopped in: it holds for [`OVER`], or `area` was still before `lo`
+/// changed it, for [`REST`] or since the film began.
+fn ends_on<O: Reread>(
     beat: &Beat,
     own: &Window<'_, O>,
     lo: usize,
     area: Box4,
 ) -> Result<bool, Unfit> {
     let mine = &own.film().states;
+    if own.film().total - mine[lo].start + EPS >= OVER {
+        return Ok(true);
+    }
     let Some(last) = lo.checked_sub(1).filter(|&k| k >= beat.own.0) else {
         return Ok(lo == 0);
     };
@@ -488,20 +514,7 @@ fn beside_a_movement<O: Reread, T: Reread>(
         shown.into_iter(),
         area,
     );
-    Ok(left.map(|(px, area)| {
-        let (before, after) = match beat.side {
-            Side::Before => ((from, to), there),
-            Side::After => (there, (from, to)),
-        };
-        Stay {
-            side: beat.side,
-            state: beat.state,
-            before,
-            after,
-            area,
-            px,
-        }
-    }))
+    Ok(left.map(|(px, area)| Stay::of(beat, course, (from, to), area, px)))
 }
 
 /// The longest stretch between `from` and `to` that none of `shown`, in order, covers.
@@ -526,8 +539,9 @@ fn turned<T: Copy>(pairs: &[(T, T)]) -> Vec<(T, T)> {
 }
 
 /// Everything that stays in one of the films and shows nowhere near in the other. `matched` are
-/// the pairs of states that are each other's, `path` visits every state of both films, `anchors` are the moments of both that their marks say are the same,
-/// and `free` says which states of a film are not compared.
+/// the pairs of states that are each other's, `path` visits every state of both films, `anchors`
+/// are the moments of both that their marks say are the same, and `free` says which states of a
+/// film are not compared.
 pub(crate) fn stays<B, A>(
     (before, after): &mut (Window<'_, B>, Window<'_, A>),
     matched: &[(usize, usize)],

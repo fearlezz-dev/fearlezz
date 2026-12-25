@@ -28,8 +28,8 @@
 //!
 //! A film is read twice: once, frame by frame, into a [`Cut`] that keeps its states' timing
 //! and thumbnails, and once more in [`compare`], both films in step along their time, through a
-//! [`Reread`] that gives the states' first frames. Only the states within about two seconds of
-//! the moment judged are in memory, however long a film is.
+//! [`Reread`] that gives the states' first frames. Only the states within about three seconds
+//! of the moment judged are in memory, however long a film is.
 
 mod compare;
 mod diff;
@@ -64,6 +64,8 @@ pub enum Unfit {
         /// The frame's size.
         frame: (usize, usize),
     },
+    /// A film without a frame.
+    Empty,
     /// The second read of a film ended before this frame, a state's first.
     Ended {
         /// The frame's index in the film.
@@ -89,6 +91,7 @@ impl std::fmt::Display for Unfit {
                 "a frame of {}x{} in a film of {}x{}",
                 frame.0, frame.1, film.0, film.1
             ),
+            Unfit::Empty => write!(f, "a film without a single frame"),
             Unfit::Ended { frame } => {
                 write!(f, "the film ended before frame {frame} on its second read")
             }

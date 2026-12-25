@@ -1620,3 +1620,112 @@ fn a_film_that_ends_back_on_the_picture_before_is_a_change() {
     assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
     assert!(c.moments.iter().any(|m| m.after.0 >= 2.5), "{c:?}");
 }
+
+/// A page of one box, in the colour `at` gives for each frame.
+fn one_box(n: usize, at: impl Fn(usize) -> Option<[u8; 3]>) -> Frames {
+    drawn(n, |i| {
+        at(i)
+            .map(|colour| ([20, 100, 20, 80], colour))
+            .into_iter()
+            .collect()
+    })
+}
+
+/// What a film ends on is judged however soon it stopped after it, also when it came out of a
+/// fade or a loading picture: a movement that is over is not one the film stopped inside.
+#[test]
+fn another_picture_after_a_fade_or_a_quick_step_at_the_end_is_a_change() {
+    let faded = |to: [u8; 3]| {
+        one_box(26, move |i| {
+            let step = i.checked_sub(20)?.min(3) + 1;
+            Some(to.map(|c| u8::try_from(255 - (255 - usize::from(c)) * step / 4).unwrap()))
+        })
+    };
+    let stepped = |to: [u8; 3]| {
+        one_box(25, move |i| match i {
+            0..20 => None,
+            20..22 => Some([150, 150, 150]),
+            _ => Some(to),
+        })
+    };
+    for (before, after) in [
+        (faded(NAVY), faded(GREEN)),
+        (faded(GREEN), faded(NAVY)),
+        (stepped(NAVY), stepped(GREEN)),
+        (stepped(GREEN), stepped(NAVY)),
+    ] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// A switch pressed once more in one film ends on the other picture, though both films showed
+/// both pictures a moment before.
+#[test]
+fn a_switch_pressed_once_more_at_the_end_is_a_change() {
+    let film = |turns: &'static [usize]| {
+        one_box(26, move |i| {
+            let on = turns.iter().filter(|&&t| t <= i).count() % 2 == 1;
+            Some(if on { GREEN } else { NAVY })
+        })
+    };
+    let (three, two) = (film(&[10, 15, 20]), film(&[10, 15]));
+    for (before, after) in [(&three, &two), (&two, &three)] {
+        let c = compared(before, after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// Small text beside something that never stops moving, such as the label of a spinner.
+#[test]
+fn a_small_word_that_changed_beside_a_movement_is_a_change() {
+    let film = |off: usize, from: usize| {
+        drawn(40, move |i| {
+            let mut boxes = word(off, GREY);
+            let x = 15 + (from + i * 7) % 40;
+            boxes.push(([x, x + 10, 28, 38], NAVY));
+            boxes
+        })
+    };
+    for (before, after) in [(film(0, 0), film(3, 3)), (film(3, 3), film(0, 0))] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+    let c = compared(&film(0, 0), &film(0, 3));
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// A dot that blinks while something connects and then stays on, or goes out for good, says
+/// something about the page: it is no cursor the film stopped at.
+#[test]
+fn a_dot_that_blinked_and_then_settled_is_a_change() {
+    let film = |stops: usize| {
+        drawn(100, move |i| {
+            if i.min(stops) / 5 % 2 == 0 {
+                vec![([40, 48, 20, 28], NAVY)]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+    for (before, after) in [(film(30), film(35)), (film(35), film(30))] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// A recording without a frame shows nothing to compare, and says so.
+#[test]
+fn a_film_without_frames_is_refused() {
+    let film = Frames::boxed(64, 48, 20, 10, 10);
+    let empty = Frames::boxed(64, 48, 0, 10, 10);
+    for (before, after) in [(&film, &empty), (&empty, &film)] {
+        let c = compare(
+            &before.cut(),
+            before.again(None),
+            &after.cut(),
+            after.again(None),
+        );
+        assert!(c.is_err(), "{c:?}");
+    }
+}

@@ -8,10 +8,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::diff::still_diff;
+use crate::diff::{both, still_diff};
 use crate::film::Window;
 use crate::stays::{Side, Stay, stays};
-use crate::{Box4, Comparison, Film, Moment, Pair, Reread, State, Verdict};
+use crate::{Box4, Comparison, Film, Moment, Pair, Reread, State, Unfit, Verdict};
 use fearlezz_proof::media::{Footage, Section};
 
 /// Seconds of timing difference that still count as the same timing.
@@ -136,7 +136,7 @@ fn whole(path: &[(usize, usize)], n: usize, m: usize) -> Vec<(usize, usize)> {
 ///
 /// # Errors
 ///
-/// When a second read fails or gives other frames than the first.
+/// When a film has no frame, or a second read fails or gives other frames than the first.
 pub fn compare<B, A>(
     before: &Film,
     before_again: B,
@@ -147,6 +147,9 @@ where
     B: Reread,
     A: Reread<Error = B::Error>,
 {
+    if before.states.is_empty() || after.states.is_empty() {
+        return Err(Unfit::Empty.into());
+    }
     let still = before.is_still() && after.is_still();
     let mut out = Comparison {
         verdict: Verdict::Same,
@@ -213,20 +216,9 @@ where
     let found = if still {
         still_stays(&mut windows)?
     } else {
-        // A state within a free span of its film, or starting just before it by what a said
-        // moment may read late, looks different each time; only the state the span ends on is
-        // compared, and a film's last state is what it ends on, even while a span such as a
-        // spinner runs on to its end.
-        let free = |side: Side, i: usize| {
-            let film = match side {
-                Side::Before => before,
-                Side::After => after,
-            };
-            let s = &film.states;
-            i + 1 < s.len()
-                && film
-                    .marks
-                    .free_over(s[i].start, s[i].start + s[i].dur, SAID_TOL)
+        let free = |side: Side, i: usize| match side {
+            Side::Before => freed(before, i),
+            Side::After => freed(after, i),
         };
         stays(&mut windows, &matched, &path, &clock.anchors, &free)?
     };
@@ -258,6 +250,18 @@ where
         }
     }
     Ok(out)
+}
+
+/// Whether state `i` of a film is left out: within a free span, or starting just before it by what
+/// a said moment may read late, it looks different each time. Only the state the span ends on is
+/// compared, and a film's last state is what it ends on, even while a span such as a spinner runs
+/// on to its end.
+fn freed(film: &Film, i: usize) -> bool {
+    let s = &film.states;
+    i + 1 < s.len()
+        && film
+            .marks
+            .free_over(s[i].start, s[i].start + s[i].dur, SAID_TOL)
 }
 
 /// What two stills differ in, each region held by both for as long as they show.
@@ -440,7 +444,7 @@ fn moments(mut found: Vec<Stay>, before: &Film, after: &Film) -> Vec<Moment> {
             Some(m) if a.0 <= m.after.1 + JOIN => {
                 m.before = (m.before.0.min(b.0), m.before.1.max(b.1));
                 m.after.1 = m.after.1.max(a.1);
-                m.area = around(m.area, area);
+                m.area = both(m.area, area);
                 m.px = m.px.max(s.px);
             }
             _ => out.push(Moment {
@@ -456,16 +460,6 @@ fn moments(mut found: Vec<Stay>, before: &Film, after: &Film) -> Vec<Moment> {
         m.after = (round3(m.after.0), round3(m.after.1));
     }
     out
-}
-
-/// The box around two boxes.
-fn around(a: Box4, b: Box4) -> Box4 {
-    [
-        a[0].min(b[0]),
-        a[1].min(b[1]),
-        a[2].max(b[2]),
-        a[3].max(b[3]),
-    ]
 }
 
 /// The films' timeline from their matched `anchors` (each one's moment in the before and the

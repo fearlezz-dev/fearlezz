@@ -206,6 +206,17 @@ impl Mask {
         }
     }
 
+    /// What of it is large enough to count: areas that survive an opening and are no speck, and
+    /// with them the `strokes` that count however thin.
+    fn counted(&self, strokes: &Mask) -> Mask {
+        let mut mask = self.open();
+        mask.drop_specks();
+        for (o, s) in mask.on.iter_mut().zip(strokes.strokes().on) {
+            *o |= s;
+        }
+        mask
+    }
+
     /// Only the pixels that with those near them, however thin, make up `STROKE_MIN`.
     fn strokes(&self) -> Mask {
         let mut on = vec![false; self.on.len()];
@@ -401,14 +412,8 @@ fn differing(a: &Image, b: &Image, all: bool) -> Option<(Mask, usize, usize)> {
         h: ch,
         on: vec![false; cw * ch],
     };
-    let mut mask = Mask {
-        w: cw,
-        h: ch,
-        on: vec![false; cw * ch],
-    };
     // Green first: it carries most of the brightness, so it alone finds most changes.
-    let channels = [1, 0, 2];
-    for (k, c) in channels.into_iter().enumerate() {
+    for c in [1, 0, 2] {
         // The blur is linear, so blurring the difference equals differencing the blurs.
         let delta: Vec<f32> = (y0..y1)
             .flat_map(|y| {
@@ -427,36 +432,32 @@ fn differing(a: &Image, b: &Image, all: bool) -> Option<(Mask, usize, usize)> {
         }
         // Without boxes only whether anything differs matters, and the channels seen so far
         // can only grow the areas, so a real area in them is enough.
-        if (!all || k + 1 == channels.len()) && raw.on.contains(&true) {
-            mask = raw.open();
+        if !all && raw.on.contains(&true) {
+            let mut mask = raw.open();
             mask.drop_specks();
-            if !all && mask.on.contains(&true) {
-                break;
+            if mask.on.contains(&true) {
+                return Some((mask, x0, y0));
             }
         }
     }
-    if all || !mask.on.contains(&true) {
-        let apart = |i: usize| {
-            (i * 3..i * 3 + 3).any(|k| i16::from(a.px[k].abs_diff(b.px[k])) > STROKE_THRESH)
-        };
-        let on = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * w + x));
-        let strokes = Mask {
-            w: cw,
-            h: ch,
-            on: on.map(apart).collect(),
-        }
-        .strokes();
-        for (o, s) in mask.on.iter_mut().zip(strokes.on) {
-            *o |= s;
-        }
-    }
+    let on = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * w + x));
+    let mask = raw.counted(&Mask {
+        w: cw,
+        h: ch,
+        on: on.map(|i| stroke(a, b, i)).collect(),
+    });
     mask.on.contains(&true).then_some((mask, x0, y0))
 }
 
+/// Whether pixel `i` of two images of one size is as far apart as a thin stroke must be.
+fn stroke(a: &Image, b: &Image, i: usize) -> bool {
+    (i * 3..i * 3 + 3).any(|k| i16::from(a.px[k].abs_diff(b.px[k])) > STROKE_THRESH)
+}
+
 /// Boxes around where a per pixel and channel difference of a `w` by `h` image really differs,
-/// by the rules of [`diff`]: each channel blurred, more than [`PIX_THRESH`] apart, specks
-/// dropped. For a difference that is not one of two images' pixels, such as their details
-/// without their background.
+/// by the rules [`diff`] has for areas, without the one for thin strokes: each channel
+/// blurred, more than [`PIX_THRESH`] apart, specks dropped. For a difference that is not one of
+/// two images' pixels, such as their details without their background.
 pub(crate) fn delta_boxes(w: usize, h: usize, delta: &[[i16; 3]]) -> Vec<Box4> {
     let far = |d: &[i16; 3]| d.iter().any(|v| v.abs() > PIX_THRESH);
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
@@ -536,9 +537,12 @@ pub(crate) fn left_alone<'a>(
         h: part.h,
         on: vec![true; part.w * part.h],
     };
+    // Of what is left, the pixels far enough from every picture in `shown` to be thin strokes.
+    let mut strokes = vec![true; part.w * part.h];
     for (other, same) in held.map(|x| (x, true)).chain(shown.map(|x| (x, false))) {
         let mut differs = vec![false; part.w * part.h];
-        if let Some((mask, x0, y0)) = differing(&part, &crop(other, area), true) {
+        let other = crop(other, area);
+        if let Some((mask, x0, y0)) = differing(&part, &other, true) {
             for (row, line) in mask.on.chunks(mask.w).enumerate() {
                 differs[(y0 + row) * part.w + x0..][..mask.w].copy_from_slice(line);
             }
@@ -549,22 +553,36 @@ pub(crate) fn left_alone<'a>(
         if !left.on.contains(&true) {
             return None;
         }
+        if !same {
+            for (i, on) in strokes.iter_mut().enumerate() {
+                *on &= stroke(&part, &other, i);
+            }
+        }
     }
-    let mut left = left.open();
-    left.drop_specks();
+    for (on, l) in strokes.iter_mut().zip(&left.on) {
+        *on &= *l;
+    }
+    let left = left.counted(&Mask {
+        w: part.w,
+        h: part.h,
+        on: strokes,
+    });
     let (x, y) = (
         (area[0] as usize).saturating_sub(MARGIN),
         (area[1] as usize).saturating_sub(MARGIN),
     );
-    let around = left.boxes_at(0, x, y).into_iter().reduce(|a, b| {
-        [
-            a[0].min(b[0]),
-            a[1].min(b[1]),
-            a[2].max(b[2]),
-            a[3].max(b[3]),
-        ]
-    })?;
+    let around = left.boxes_at(0, x, y).into_iter().reduce(both)?;
     Some((left.count(), around))
+}
+
+/// The box around two boxes.
+pub(crate) fn both(a: Box4, b: Box4) -> Box4 {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
 
 // ----- stills ------------------------------------------------------------------------------
