@@ -72,6 +72,10 @@ describe("the next step of a proof that did not come out, with no failed check i
     expect(next(gate("r1", 1, weak), "failed", [gate("r2", 2, weak)])).toBe(`The tests of tests do not show the fix. ${sentence(RED_NEXT)}`);
     const unrun: Partial<Check> = { red: { verdict: "did_not_run", why: "no Rust", blocks: true } };
     expect(next(gate("r1", 1, unrun), "failed", [gate("r2", 2, unrun)])).toBe("Red before green did not run for tests: no Rust. Make the check run on the base commit.");
+    // Two jobs of a matrix may block on it for reasons of their own.
+    const both = next(run("r1", {}, weak), "failed", [run("r2", {}, unrun)]);
+    expect(both).toStartWith("The tests of tests do not show the fix.");
+    expect(both).toContain("Red before green did not run for tests: no Rust.");
   });
 
   test("a failure that a rerun took the place of, or of a stopped run, is not to blame", () => {

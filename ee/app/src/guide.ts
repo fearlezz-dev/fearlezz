@@ -37,15 +37,14 @@ function afterStop(run: Run, state: Snapshot): string {
   return "Run its job on GitHub again, or push again.";
 }
 
-/** A fix that `all` leave unproven, each check once by what red before green came to in the first
- * run that says it, with the proof model's own way out. */
-function unproven(all: Check[]): string {
-  const checks = all.filter((c, i) => all.findIndex((o) => o.id === c.id) === i);
-  const unrun = checks.filter((c) => c.red?.verdict === "did_not_run");
-  const passes = checks.filter((c) => c.red?.verdict !== "did_not_run");
+/** A fix that `checks` leave unproven, each by what red before green came to, with the proof
+ * model's own way out. What several runs say of a check stands once. */
+function unproven(checks: Check[]): string {
+  const unrun = new Set(checks.filter((c) => c.red?.verdict === "did_not_run").map((c) => stopped(`Red before green did not run for ${c.id}${c.red?.why ? `: ${c.red.why}` : ""}`)));
+  const passes = new Set(checks.filter((c) => c.red?.verdict !== "did_not_run").map((c) => c.id));
   return [
-    ...(passes.length ? [`The tests of ${list(passes.map((c) => c.id))} do not show the fix.`, sentence(RED_NEXT)] : []),
-    ...unrun.map((c) => stopped(`Red before green did not run for ${c.id}${c.red?.why ? `: ${c.red.why}` : ""}`)),
-    ...(unrun.length ? [sentence(DID_NOT_RUN_FIX)] : []),
+    ...(passes.size ? [`The tests of ${list([...passes])} do not show the fix.`, sentence(RED_NEXT)] : []),
+    ...unrun,
+    ...(unrun.size ? [sentence(DID_NOT_RUN_FIX)] : []),
   ].join(" ");
 }
