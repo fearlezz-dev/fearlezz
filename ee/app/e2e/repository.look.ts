@@ -230,6 +230,38 @@ test("the sections stay once they were shown", async ({ page }) => {
   await expect(page.locator('[data-section="admin"]')).toBeVisible();
 });
 
+test("the sections stay while the health is asked again", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.unloaded!);
+  let asked = 0;
+  // Never answers: the page is left asking.
+  await page.route("**/api/v2/health/**", () => void asked++);
+  await page.locator('[data-section="time"] [data-retry]').click();
+  await expect.poll(() => asked).toBe(1);
+  await expect(page.locator('[data-section="time"] [data-fill]')).toContainText("Loading");
+  await expect(page.locator('[data-section="admin"]')).toBeVisible();
+});
+
+test("Admin is still read again after what was to be accepted is gone", async ({ page }) => {
+  const full = ADMIN_STATES.full!.admin!;
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: full });
+  let end = () => {};
+  const held = new Promise<void>((resolve) => (end = resolve));
+  await page.route("**/api/v2/check", async (route) => {
+    await held;
+    await route.fulfill({ status: 202, json: { checked: false } });
+  });
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: ADMIN_STATES["all-clear"]!.admin! }));
+  // Asked to accept while a check goes on, whose answer no longer lists it.
+  await page.keyboard.press("r");
+  await page.keyboard.press("a");
+  end();
+  const guide = page.locator("[data-guide]");
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: full }));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
+});
+
 test("a listing that is full never says all is well", async ({ page }) => {
   const world = REPOSITORY_STATES["no-open"]!;
   const listing = world.live as Extract<Listing, { kind: "snapshot" }>;

@@ -204,14 +204,15 @@ export function AdminSection(props: {
   };
   // Read again by itself, one read at a time, so that the top of the page stays true. It changes
   // what is shown only once it answers. An answer is let go of when a read somebody asked for
-  // overtook it, or while a weaker proof is being confirmed: what is asked about never changes
-  // under the question. Failed or loading, the section has its own way on.
+  // overtook it, or while a weaker proof shown is being confirmed, so that it never changes what
+  // is asked about. Failed or loading, the section has its own way on.
   let reading = false;
+  const questioned = () => !!admin()?.weaker.some((w) => w.path === confirming());
   whileSeen(
     () => {
-      if (reading || confirming() || read.loading || read.error) return;
+      if (reading || questioned() || read.loading || read.error) return;
       const before = asked;
-      const late = () => asked !== before || !!confirming();
+      const late = () => asked !== before || questioned();
       reading = true;
       adminOf(props.repository)
         .then(

@@ -87,13 +87,14 @@ export function RepositoryPage(props: { repository: string }) {
   document.title = `${props.repository} · Fearlezz`;
   const name = () => list.state?.repository ?? props.repository;
   const shown = () => status() !== "gone" && !!list.state;
+  // Sections once shown stay, whatever is asked again or changes.
+  const [laid, setLaid] = createSignal(false);
   // No open work: the health decides between the sections and a fresh sheet, so neither is
   // drawn until it came.
   const blank = () => !!list.state && openWork(list.state).length === 0;
-  const deciding = () => blank() && health.loading;
+  const deciding = () => !laid() && blank() && health.loading;
   // A repository nothing has proven yet: no open work, no CI run ended with its proof, and
-  // nothing to do about its default branch. Sections once shown stay.
-  const [laid, setLaid] = createSignal(false);
+  // nothing to do about its default branch.
   const fresh = () => !laid() && blank() && !health.loading && !health.error && health()?.runs === 0 && guidance(list.state!, undefined).length === 0;
   const sectioned = () => shown() && !deciding() && !fresh();
   createEffect(() => sectioned() && setLaid(true));
