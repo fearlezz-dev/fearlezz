@@ -28,8 +28,8 @@
 //!
 //! A film is read twice: once, frame by frame, into a [`Cut`] that keeps its states' timing
 //! and thumbnails, and once more in [`compare`], both films in step along their time, through a
-//! [`Reread`] that gives the states' first frames. Only the states within about three seconds
-//! of the moment judged are in memory, however long a film is.
+//! [`Reread`] that gives the states' first frames. Only the states of about four seconds of
+//! each film around the moment judged are in memory, however long a film is.
 
 mod compare;
 mod diff;

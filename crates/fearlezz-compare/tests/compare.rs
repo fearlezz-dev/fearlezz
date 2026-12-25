@@ -1729,3 +1729,67 @@ fn a_film_without_frames_is_refused() {
         assert!(c.is_err(), "{c:?}");
     }
 }
+
+/// What a film ends on counts beside a movement too: a label that goes off again in one film and
+/// stays on in the other, right above something that never stops moving.
+#[test]
+fn another_ending_beside_a_movement_is_a_change() {
+    let film = |from: usize, off: usize| {
+        drawn(42, move |i| {
+            let on = (30..off).contains(&i);
+            vec![
+                slider(i, from),
+                ([20, 60, 50, 82], if on { GREEN } else { NAVY }),
+            ]
+        })
+    };
+    for (before, after) in [(film(0, 33), film(3, 42)), (film(3, 42), film(0, 33))] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+        let area = c.moments.last().unwrap().area;
+        assert!(area[0] <= 20 && area[2] >= 60 && area[3] < 100, "{area:?}");
+    }
+    // Late, but the same in the end.
+    let c = compared(&film(0, 33), &film(3, 36));
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// Which half of its blink a cursor stops in says as little when another part of the page changes
+/// just before the films end.
+#[test]
+fn a_cursor_may_stop_on_either_half_while_something_else_changes() {
+    let film = |first: usize| {
+        drawn(52, move |i| {
+            let mut boxes = Vec::new();
+            if ((i + 60 - first) / 6).is_multiple_of(2) {
+                boxes.push(([20, 28, 20, 44], NAVY));
+            }
+            if i >= 51 {
+                boxes.push(([100, 150, 60, 100], GREEN));
+            }
+            boxes
+        })
+    };
+    // One last turns at 4.9 s, the other at 5.0 s the other way.
+    for (before, after) in [(film(1), film(8)), (film(8), film(1))] {
+        let c = compared(&before, &after);
+        assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// Two films that end on different pictures differ from when one of them no longer shows what the
+/// other holds, not only from when both show their last.
+#[test]
+fn another_ending_starts_when_the_films_part() {
+    let before = one_box(36, |i| (i >= 30).then_some(NAVY));
+    let after = one_box(36, |i| match i {
+        0..30 => None,
+        30..33 => Some([200, 60, 60]),
+        _ => Some(GREEN),
+    });
+    for (b, a) in [(&before, &after), (&after, &before)] {
+        let c = compared(b, a);
+        assert_eq!(c.moments.len(), 1, "{c:?}");
+        assert!((c.moments[0].after.0 - 3.0).abs() < 1e-9, "{c:?}");
+    }
+}

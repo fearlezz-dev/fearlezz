@@ -15,7 +15,8 @@
 //! stopped, unless that was inside a movement. Where the two films' last pictures differ, it is no
 //! excuse that the other film showed the same a moment before: one that is only late ends on it
 //! too. The one exception is a blinking cursor, a small place that goes back and forth between the
-//! same two pictures at one pace in both films until they stop: a film may stop on either.
+//! same two pictures at one pace in both films until they stop: a film may stop on either, and
+//! hold it for as long as a recorder may go on after it.
 #![expect(
     clippy::indexing_slicing,
     reason = "states are indexed by the path and by beats cut from them, which only name states \
@@ -42,7 +43,8 @@ const BEAT: f64 = 0.5;
 /// it, but not all of a load that took the other film many times as long.
 const REACH: f64 = 2.0;
 /// Seconds a film's last picture must hold for a movement before it to be over: a film that
-/// stops inside one shows each picture of it shorter.
+/// stops inside one shows each picture of it shorter. One whose recorder held its last frame this
+/// long asks for a look, since nothing tells it from a movement that ended there.
 const OVER: f64 = 0.15;
 /// Seconds before a film's last picture in which a cursor must have blinked twice.
 const BLINK: f64 = 2.5;
@@ -189,7 +191,8 @@ struct Beat {
     state: usize,
     from: f64,
     to: f64,
-    /// Where it lies on the after film's time, which orders the beats of both films.
+    /// Where its middle lies on the after film's time, which orders the beats of both films: what
+    /// it needs of either lies around that.
     at: f64,
     /// States of its own film that show within its reach.
     own: (usize, usize),
@@ -254,8 +257,8 @@ fn beats(
             }
             let mut own_reach = showing(&own.states, reach.0, reach.1);
             let mut other_reach = around;
-            // Beside the other film's last picture, what came before it says whether it blinks.
-            if course.there(to) > last(other) {
+            // With the other film's last picture in reach, what came before it says whether it blinks.
+            if around.1 + 1 == other.states.len() {
                 let back = |film: &Film, from: f64| {
                     showing(&film.states, from.min(last(film)) - BLINK, f64::MAX).0
                 };
@@ -268,8 +271,8 @@ fn beats(
                 from,
                 to,
                 at: match side {
-                    Side::Before => course.there(from),
-                    Side::After => from,
+                    Side::Before => middle,
+                    Side::After => from.midpoint(to),
                 },
                 own: own_reach,
                 other: other_reach,
@@ -346,10 +349,14 @@ fn unmatched<O: Reread, T: Reread>(
                 ));
             }
         }
-        let found = if hi + 1 == mine.len()
-            && let Some(since) = other_end(beat, own, other, course, area)?
-        {
-            let from = from.max(since);
+        let ended = if hi + 1 == mine.len() {
+            other_end(beat, own, other, course, area)?
+        } else {
+            None
+        };
+        let found = if let Some(since) = ended {
+            // They part where the other film last showed this, at the latest where it ends.
+            let from = shown.last().map_or(from, |s| from.max(s.1.min(since)));
             Some((from, to.max(from + REST)))
         } else {
             longest_gap(from, to, &shown)
@@ -360,11 +367,11 @@ fn unmatched<O: Reread, T: Reread>(
         if to - from + EPS < REST {
             continue;
         }
-        if theirs
-            .last()
-            .is_some_and(|l| course.there(from) + EPS >= l.start)
-            && blinks(beat, own, other, area)?
-        {
+        let at_the_end = ended.is_some()
+            || theirs
+                .last()
+                .is_some_and(|l| course.there(from) + EPS >= l.start);
+        if at_the_end && blinks(beat, own, other, area)? {
             continue;
         }
         out.push(Stay::of(beat, course, (from, to), area, *px));
@@ -478,7 +485,8 @@ fn ends_on<O: Reread>(
 
 /// What of `area` holds still for [`REST`] from the start of `beat` while the rest of it moves,
 /// and shows nowhere near in the other film. A stretch that rests is found from the state it
-/// starts in, so looking ahead is enough.
+/// starts in, so looking ahead is enough. In a film's last picture it is what held still up to the
+/// film's end, against only what the other film shows as long before its own: what both end on.
 fn beside_a_movement<O: Reread, T: Reread>(
     beat: &Beat,
     own: &Window<'_, O>,
@@ -486,18 +494,26 @@ fn beside_a_movement<O: Reread, T: Reread>(
     course: &Course,
     area: Box4,
 ) -> Result<Option<Stay>, Unfit> {
-    let (from, to) = (beat.from, beat.from + REST);
     let (mine, theirs) = (&own.film().states, &other.film().states);
-    if own.film().total + EPS < to {
+    let (total, others) = (own.film().total, other.film().total);
+    let ends = beat.from + REST > total + EPS;
+    if ends && (beat.state + 1 < mine.len() || beat.other.1 + 1 < theirs.len() || total < REST) {
         return Ok(None);
     }
+    let from = if ends { total - REST } else { beat.from };
+    let to = from + REST;
     let there = (course.there(from), course.there(to));
-    let held = (beat.state + 1..=beat.own.1)
-        .take_while(|&k| mine[k].start + EPS < to)
+    let near = if ends {
+        (others - REST, others)
+    } else {
+        (there.0 - NEAR, there.1 + NEAR)
+    };
+    let held = (beat.own.0..=beat.own.1)
+        .filter(|&k| k != beat.state && end(&mine[k]) > from + EPS && mine[k].start + EPS < to)
         .map(|k| own.image(k))
         .collect::<Result<Vec<_>, _>>()?;
     let mut near: Vec<usize> = (beat.other.0..=beat.other.1)
-        .filter(|&x| theirs[x].start < there.1 + NEAR && end(&theirs[x]) > there.0 - NEAR)
+        .filter(|&x| theirs[x].start + EPS < near.1 && end(&theirs[x]) > near.0 + EPS)
         .collect();
     // The nearest first: it most often shows it, and then nothing is left to ask.
     near.sort_by(|&x, &y| {
@@ -514,7 +530,13 @@ fn beside_a_movement<O: Reread, T: Reread>(
         shown.into_iter(),
         area,
     );
-    Ok(left.map(|(px, area)| Stay::of(beat, course, (from, to), area, px)))
+    let Some((px, area)) = left else {
+        return Ok(None);
+    };
+    if ends && blinks(beat, own, other, area)? {
+        return Ok(None);
+    }
+    Ok(Some(Stay::of(beat, course, (from, to), area, px)))
 }
 
 /// The longest stretch between `from` and `to` that none of `shown`, in order, covers.
