@@ -233,7 +233,8 @@ test("when the host answers again by itself the focus of Try again goes on, and 
   await page.locator("[data-retry]").focus();
   await region.evaluate((r) => r.scrollTo({ top: 300, behavior: "instant" }));
   // A read that fails again leaves the focus where it is.
-  await Promise.all([page.waitForResponse("**/api/v2/home"), comeBack(page)]);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-retry]")).toHaveText("Try again");
   await expect(page.locator("[data-retry]")).toBeFocused();
   await page.unroute("**/api/v2/home", down);
   await comeBack(page);
@@ -244,13 +245,30 @@ test("when the host answers again by itself the focus of Try again goes on, and 
 
 test("trying again with the focus elsewhere moves nothing", async ({ page }) => {
   await show(page, LIST, HOME_STATES.waits!);
+  const retry = page.locator("[data-retry]");
   await page.route("**/api/v2/home", down);
   await comeBack(page);
-  await page.locator("[data-retry]").focus();
-  await page.keyboard.press("Enter");
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await expect(page.locator("[data-retry]")).toHaveText("Try again");
-  await expect(page.locator("#section-repositories")).not.toBeFocused();
+  await expect(retry).toBeVisible();
+  await page.unroute("**/api/v2/home", down);
+  // The host fails again, then answers, each held until the focus has left the button.
+  for (const answers of [false, true]) {
+    let answer!: () => void;
+    const held = new Promise<void>((go) => (answer = go));
+    const slow = async (route: Route) => {
+      await held;
+      await (answers ? route.fallback() : down(route));
+    };
+    await page.route("**/api/v2/home", slow);
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(retry).toHaveText("Asking");
+    await retry.evaluate((b: HTMLElement) => b.blur());
+    answer();
+    if (answers) await expect(retry).toHaveCount(0);
+    else await expect(retry).toHaveText("Try again");
+    await expect(page.locator("#section-repositories")).not.toBeFocused();
+    await page.unroute("**/api/v2/home", slow);
+  }
 });
 
 test("signed out, the page is what anyone sees", async ({ page }) => {
