@@ -200,17 +200,25 @@ impl Mask {
 
     /// Bounding boxes of the areas left after growing the mask by `grow` pixels (city block).
     fn boxes(&self, grow: u32) -> Vec<Box4> {
+        self.areas(grow)
+            .into_iter()
+            .map(|area| area.around)
+            .collect()
+    }
+
+    /// The areas left after growing the mask by `grow` pixels (city block).
+    fn areas(&self, grow: u32) -> Vec<Area> {
         let w = self.w;
         self.grown(grow)
             .parts()
             .into_iter()
-            .map(|part| {
+            .map(|near| {
                 let mut b = [u32::MAX, u32::MAX, 0, 0];
-                for i in part {
+                for i in &near {
                     let (x, y) = ((i % w) as u32, (i / w) as u32);
                     b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
                 }
-                b
+                Area { around: b, near }
             })
             .collect()
     }
@@ -527,16 +535,29 @@ pub(crate) fn still_diff(a: &Image, b: &Image) -> Diff {
     }
 }
 
-/// Boxes around every pixel that is not exactly the same in two stills of one size, also those
-/// [`still_diff`] does not count.
-pub(crate) fn unequal(a: &Image, b: &Image) -> Vec<Box4> {
+/// One place in which pixels changed.
+pub(crate) struct Area {
+    /// The box around it.
+    pub(crate) around: Box4,
+    /// The indexes of its pixels, lowest first: those that changed and those within [`BOX_GROW`]
+    /// of them. The box may also hold pixels further from any change.
+    pub(crate) near: Vec<usize>,
+}
+
+/// The areas around every pixel that is not exactly the same in two stills of one size, also
+/// those [`still_diff`] does not count.
+pub(crate) fn unequal(a: &Image, b: &Image) -> Vec<Area> {
     let on = a.px.chunks(3).zip(b.px.chunks(3)).map(|(a, b)| a != b);
-    Mask {
+    let mut areas = Mask {
         w: a.w,
         h: a.h,
         on: on.collect(),
     }
-    .boxes(BOX_GROW)
+    .areas(BOX_GROW);
+    for area in &mut areas {
+        area.near.sort_unstable();
+    }
+    areas
 }
 
 /// Pixel `p` of `a` against pixel `q` of `b`: the squared YIQ distance, negative when `b`'s

@@ -432,6 +432,67 @@ fn a_look_answers_for_a_still_with_less_and_never_for_one_with_more() {
     assert!(!shows((&before, &one), (&before, &faint)));
 }
 
+/// The same edit around or beside other content is the same change: what lies in the rectangle
+/// around it but far from every pixel that changed is not part of it. That content changing too
+/// is, wherever it lies.
+#[test]
+fn what_stayed_far_from_the_change_does_not_keep_a_still_apart() {
+    // A card whose edge changes colour, with a label in its middle, far from the edge.
+    let card = |edge: [u8; 3], label: usize, ink: [u8; 3]| {
+        still(240, 160, PAPER, move |px, w| {
+            fill(px, w, (20, 140), (20, 120), edge);
+            fill(px, w, (22, 138), (22, 118), PAPER);
+            fill(px, w, (60, 60 + label), (64, 74), ink);
+        })
+    };
+    let (grey, blue) = ([150, 150, 150], [0, 90, 230]);
+    let (short, long) = (card(grey, 20, INK), card(grey, 40, INK));
+    let (short_blue, long_blue) = (card(blue, 20, INK), card(blue, 40, INK));
+    assert!(one_change(&[(&short, &short_blue), (&long, &long_blue)]));
+    // Its label turned faint as well, which who saw only the edge change has not seen.
+    let faint = card(blue, 40, [20, 20, 31]);
+    assert!(!shows((&short, &short_blue), (&long, &faint)));
+    // Nor has who saw it turn blue seen it turn back.
+    assert!(!shows((&short, &short_blue), (&long_blue, &long)));
+}
+
+/// The very same pixels may change in other words: what lies close to a change says what it is,
+/// so a still on which that differs keeps its own look.
+#[test]
+fn the_same_pixels_changed_in_another_word_are_another_change() {
+    // An accent that comes above a letter, which has an opening to the right or none.
+    let accented = |open: bool, accent: bool| {
+        still(160, 100, PAPER, move |px, w| {
+            fill(px, w, (40, 52), (40, 52), INK);
+            fill(px, w, (43, if open { 52 } else { 49 }), (43, 49), PAPER);
+            if accent {
+                fill(px, w, (43, 49), (31, 37), INK);
+            }
+        })
+    };
+    // A number of small digits that gets a nought more, its first digit narrow or wide.
+    let number = |first: usize, noughts: usize| {
+        still(160, 100, PAPER, move |px, w| {
+            fill(px, w, (40, 40 + first), (40, 50), INK);
+            for i in 1..=noughts {
+                fill(px, w, (40 + i * 8, 46 + i * 8), (40, 50), INK);
+            }
+        })
+    };
+    for (seen, other) in [
+        (
+            [accented(true, false), accented(true, true)],
+            [accented(false, false), accented(false, true)],
+        ),
+        ([number(2, 1), number(2, 2)], [number(6, 1), number(6, 2)]),
+    ] {
+        let ([a, b], [c, d]) = (&seen, &other);
+        assert!(shows((a, b), (a, b)), "the same word is the same change");
+        assert!(!shows((a, b), (c, d)), "another word is another change");
+        assert!(!shows((c, d), (a, b)), "another word is another change");
+    }
+}
+
 /// What came in one place and went in another may be one thing that moved, also across grounds
 /// of other colours, so a still on which it landed elsewhere is never answered for by one that
 /// shows both ends apart.
