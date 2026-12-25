@@ -94,11 +94,11 @@ runs:
           assert matches "[0-9a-f]{40}" source.rev;
           "github:${source.owner}/${source.repo}/${source.rev}#devenv"
         '); then
-          echo "::error::devenv.lock pins no commit of a nixpkgs on GitHub, which devenv is installed from; give the nixpkgs input a github: URL in devenv.yaml and run devenv update"
+          echo "::error::devenv.lock pins no commit of a nixpkgs on GitHub, which devenv is installed from, see above; mend the lock, or give a nixpkgs from elsewhere a github: URL in devenv.yaml and run devenv update"
           exit 1
         fi
         if ! nix profile install "$package"; then
-          echo "::error::$package did not install, see above; when that nixpkgs is too old to hold a devenv that works, name a newer one in devenv.yaml and run devenv update"
+          echo "::error::$package did not install, see above; it is pinned by devenv.lock, or by the action for a project without one; run devenv update, after naming a newer nixpkgs in devenv.yaml when it is held at an old release"
           exit 1
         fi
     - name: Install Fearlezz

@@ -202,7 +202,7 @@ fn a_lock_that_pins_no_commit_installs_nothing() {
         assert!(
             installed
                 .said
-                .contains("a github: URL in devenv.yaml and run devenv update"),
+                .contains("see above; mend the lock, or give a nixpkgs from elsewhere a github: URL in devenv.yaml and run devenv update"),
             "{what}: {}",
             installed.said
         );
@@ -232,7 +232,9 @@ fn a_devenv_that_does_not_install_fails_the_step_and_says_what_to_change() {
     assert!(
         installed.said.contains(&format!(
             "::error::github:cachix/devenv-nixpkgs/{REV}#devenv did not install"
-        )) && installed.said.contains("in devenv.yaml"),
+        )) && installed.said.contains(
+            "pinned by devenv.lock, or by the action for a project without one; run devenv update"
+        ),
         "{}",
         installed.said
     );
