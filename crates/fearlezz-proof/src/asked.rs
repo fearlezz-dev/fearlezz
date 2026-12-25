@@ -136,6 +136,8 @@ pub struct LinkStands {
     pub why: String,
 }
 
+const NOT_ENDED: &str = "its check has not ended yet";
+
 /// What the runs of one head showed: what a part's links are looked up in.
 #[derive(Clone, Copy, Debug)]
 pub struct Seen<'a> {
@@ -145,6 +147,8 @@ pub struct Seen<'a> {
     pub looks: &'a [&'a Look],
     /// Where review of the head's pictures stands; one it does not hold has no verdict yet.
     pub pictures: &'a [Picture],
+    /// The checks a run has yet to end, also those another platform already has an entry of.
+    pub pending: &'a [&'a str],
     /// Whether more of the head's proof is still to come, so a check without an entry may only
     /// not have ended yet.
     pub going: bool,
@@ -265,8 +269,20 @@ impl Seen<'_> {
     }
 
     /// Where `link` stands, why, and whether it speaks against its part: its check failed, or
-    /// a person wants its picture changed.
+    /// a person wants its picture changed. A check still running somewhere may yet fail there,
+    /// so until then it shows nothing.
     fn link(&self, link: &Link) -> (Standing, String, bool) {
+        let found = self.ended(link);
+        let yet = matches!(found.0, Standing::Shown | Standing::Weak)
+            && self.pending.contains(&link.check.as_str());
+        if yet {
+            return (Standing::Nothing, NOT_ENDED.into(), false);
+        }
+        found
+    }
+
+    /// Where `link` stands by what ended, as [`Seen::link`] says it.
+    fn ended(&self, link: &Link) -> (Standing, String, bool) {
         let entries: Vec<&Check> = self
             .checks
             .iter()
@@ -277,7 +293,7 @@ impl Seen<'_> {
         let weak = |why: &str| (Standing::Weak, why.to_owned(), false);
         if entries.is_empty() {
             return nothing(if self.going {
-                "its check has not ended yet"
+                NOT_ENDED
             } else {
                 "no such check ran"
             });

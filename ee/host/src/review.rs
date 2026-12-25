@@ -116,6 +116,7 @@ fn asked(row: &Row, of: &work::OfHead, review: &Review) -> Option<Shown> {
     let seen = Seen {
         checks: &ci.checks,
         looks: &ci.looks,
+        pending: &ci.pending,
         pictures: &review.pictures,
         going: matches!(review.state, State::Ci | State::Running),
     };

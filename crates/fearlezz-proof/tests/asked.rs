@@ -83,6 +83,7 @@ fn stands(
         checks: &checks,
         looks: &looks,
         pictures,
+        pending: &[],
         going: false,
     };
     let stands = seen.part(&part(links)).unwrap();
@@ -285,6 +286,7 @@ fn a_dropped_part_stands_nowhere() {
         checks: &[],
         looks: &[],
         pictures: &[],
+        pending: &[],
         going: false,
     };
     let dropped = Part {
@@ -400,6 +402,7 @@ fn a_check_that_did_not_end_yet_is_not_called_missing() {
             checks: &[&ended],
             looks: &[],
             pictures: &[],
+            pending: &[],
             going,
         };
         let stands = seen.part(&part(&["unit: saves"])).unwrap();
@@ -408,6 +411,43 @@ fn a_check_that_did_not_end_yet_is_not_called_missing() {
     };
     assert_eq!(why(true), "its check has not ended yet");
     assert_eq!(why(false), "no such check ran");
+}
+
+#[test]
+fn a_check_still_running_on_another_platform_shows_nothing_yet() {
+    let mut tests = check("page");
+    tests.red = Some(red(Verdict::Red, &["a"]));
+    let mut failed = tests.clone();
+    failed.outcome = Ran::Failed;
+    let shot = look("look", &[("home", Change::Changed)]);
+    let look_check = check("look");
+    let noted = [picture("look", "home", PictureStanding::LooksRight)];
+    let stands = |checks: &[&Check], pictures: &[Picture], pending: &[&str], link: &str| {
+        let seen = Seen {
+            checks,
+            looks: &[&shot],
+            pictures,
+            pending,
+            going: true,
+        };
+        let stands = seen.part(&part(&[link])).unwrap();
+        (stands.standing, stands.links[0].why.clone())
+    };
+    let yet = (Standing::Nothing, "its check has not ended yet".to_owned());
+    assert_eq!(stands(&[&tests], &[], &["page"], "page: a"), yet);
+    assert_eq!(stands(&[&tests], &[], &["page"], "page"), yet);
+    assert_eq!(stands(&[&look_check], &noted, &["look"], "look: home"), yet);
+    // Another check's run takes nothing away, and what already speaks against it, or already
+    // waits for a person, does not wait for the rest.
+    let shown = stands(&[&tests], &[], &["other"], "page: a").0;
+    assert_eq!(shown, Standing::Shown);
+    let (standing, why) = stands(&[&tests, &failed], &[], &["page"], "page: a");
+    assert_eq!(
+        (standing, why.as_str()),
+        (Standing::Nothing, "its check failed")
+    );
+    let waits = stands(&[&look_check], &[], &["look"], "look: home").0;
+    assert_eq!(waits, Standing::Waits);
 }
 
 #[test]
@@ -425,6 +465,7 @@ fn a_page_gets_every_part_with_where_it_stands_and_the_pictures_to_open() {
         checks: &[&checks[0]],
         looks: &[&drawn],
         pictures: &[],
+        pending: &[],
         going: false,
     };
     let shown = Shown::of(&asked(), "abc", &seen);
@@ -453,6 +494,7 @@ fn a_part_that_names_every_picture_sends_only_the_first_few() {
         checks: &[&check("look")],
         looks: &[&drawn, &drawn],
         pictures: &[],
+        pending: &[],
         going: false,
     };
     let list = Asked {

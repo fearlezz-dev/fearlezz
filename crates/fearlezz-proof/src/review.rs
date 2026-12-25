@@ -903,6 +903,8 @@ pub struct Evidence<'a> {
     pub checks: Vec<&'a Check>,
     /// Its pictures compared with the base commit.
     pub looks: Vec<&'a Look>,
+    /// The checks one of its runs has yet to end.
+    pub pending: Vec<&'a str>,
 }
 
 /// What CI showed of `head`: the checks and looks of the newest run of each leg that did not end
@@ -955,6 +957,13 @@ pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> 
             .chain(added)
             .collect(),
         looks: own().filter_map(|c| c.look.as_ref()).collect(),
+        pending: proving
+            .iter()
+            .filter(|(_, run)| run.state == RunState::Running)
+            .flat_map(|(_, run)| &run.checks)
+            .filter(|c| c.entry.is_none())
+            .map(|c| c.id.as_str())
+            .collect(),
     }
 }
 

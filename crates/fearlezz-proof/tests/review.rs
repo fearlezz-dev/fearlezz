@@ -2099,6 +2099,19 @@ fn a_gate_speaks_for_a_platform_whose_leg_did_not_take_the_check_up_again() {
             "unit@macos in unit"
         ]
     );
+    let pending = |newer: Vec<(Run, Option<Proof>)>| {
+        let (runs, actions) = (with(newer), Actions::default());
+        let pending = review::evidence("aaa", &runs, &actions).pending;
+        pending.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(pending(vec![unit(going)]), ["unit"], "macOS is not done");
+    for state in [done, RunState::Cancelled] {
+        assert_eq!(
+            pending(vec![unit(state)]),
+            Vec::<String>::new(),
+            "{state:?}"
+        );
+    }
     // A leg never seen before may be any platform, so the gate's word for its check goes.
     let new = split("new", Some("arm"), 2, going, &["unit"]);
     let left = evidence(&with(vec![new]));

@@ -266,6 +266,7 @@ impl Ran {
             checks: &self.checks.iter().collect::<Vec<_>>(),
             looks: &self.looks.iter().collect::<Vec<_>>(),
             pictures: &pictures,
+            pending: &[],
             going: false,
         };
         println!("asked: {}", list.purpose);
