@@ -55,6 +55,9 @@ const GOODBYE: i64 = 60;
 const START: Duration = Duration::from_secs(20);
 
 const PAGE: &str = include_str!("gate/page.html");
+/// The look of every page of the gate's own, and its font, both written into the page.
+const STYLE: &str = include_str!("gate/style.css");
+const FONT: &str = include_str!("gate/font.css");
 const POINT: &str = include_str!("gate/point.js");
 const SCREENSHOT: &str = include_str!("gate/screenshot.js");
 /// Where the gate's page is: under a path no app uses, since the rest is the app's.
@@ -450,7 +453,7 @@ impl Gate {
         };
         match (method.as_str(), path) {
             ("GET", "/") => Ok(Reply::empty(303).with("Location", HOME.to_owned())),
-            ("GET", HOME) => Ok(Reply::new(200, "text/html; charset=utf-8", PAGE)),
+            ("GET", HOME) => Ok(Reply::html(200, PAGE)),
             ("GET", "/__fearlezz/point.js") => {
                 Ok(Reply::new(200, "text/javascript; charset=utf-8", POINT))
             }
@@ -525,7 +528,7 @@ impl Gate {
                 200,
                 &q.text,
                 "<p>Look around, and point at what is wrong.</p>\
-                 <form method=\"post\"><button>Open</button></form>",
+                 <form method=\"post\"><button class=\"filled\">Open</button></form>",
             )),
             _ => Ok(Reply::page(410, "This question is over", "")),
         }
@@ -728,6 +731,13 @@ impl Reply {
         }
     }
 
+    /// The page `html`, in the gate's style.
+    fn html(status: u16, html: &str) -> Reply {
+        let style = format!("<style>{FONT}</style><style id=\"drawing\">{STYLE}</style>");
+        let html = html.replacen("<!--style-->", &style, 1);
+        Reply::new(status, "text/html; charset=utf-8", html)
+    }
+
     fn json(status: u16, value: &serde_json::Value) -> Reply {
         Reply::new(status, "application/json", value.to_string())
     }
@@ -738,15 +748,13 @@ impl Reply {
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
-        Reply::new(
+        Reply::html(
             status,
-            "text/html; charset=utf-8",
-            format!(
+            &format!(
                 "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
-                 <meta name=\"viewport\" content=\"width=device-width\"><title>Fearlezz</title>\
-                 <style>:root{{color-scheme:light dark}}body{{font:18px/1.5 system-ui;\
-                 max-width:30em;margin:15vh auto;padding:1em}}button{{font:inherit;\
-                 padding:.6em 1.2em}}</style><h1>{title}</h1>{more}</html>"
+                 <meta name=\"viewport\" content=\"width=device-width\">\
+                 <title>Fearlezz asks</title><!--style--><main class=\"card\">\
+                 <p class=\"title\">Fearlezz asks</p><h1>{title}</h1>{more}</main></html>"
             ),
         )
     }
@@ -807,8 +815,8 @@ impl Reply {
              X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n\
              Cross-Origin-Opener-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; \
              img-src 'self' data: blob:; script-src 'self'; connect-src 'self' data: blob: https:; \
-             style-src 'unsafe-inline'; frame-src 'self'; form-action 'self'; base-uri 'none'; \
-             frame-ancestors 'self'\r\n\r\n",
+             style-src 'unsafe-inline'; font-src data:; frame-src 'self'; form-action 'self'; \
+             base-uri 'none'; frame-ancestors 'self'\r\n\r\n",
         );
         stream.write_all(head.as_bytes())?;
         stream.write_all(&self.body)?;

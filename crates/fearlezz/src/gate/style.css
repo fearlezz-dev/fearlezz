@@ -1,0 +1,70 @@
+/* The drawing the gate's own pages are on: the colours and the pencil boxes of the shared style
+   (docs/drive/host-foundations/visual-style.md). Nothing here reaches the app, which is in a frame.
+   A pencil box is a border image, so its corners cross the same at every size. Its lines are 7px
+   in from its edge. In light the focus takes the style's key colour, since its yellow is 2.3:1 on
+   the band. */
+:root {
+  color-scheme: light dark;
+  --page: #eef3fa; --grid: rgb(18 53 122 / 0.07); --band: #dce6f4; --band-soft: #4d689e; --sheet: #ffffff;
+  --ink: #12357a; --on-ink: #ffffff; --soft: #4d689e; --pen: #d11f68; --focus: #8a5000; --ok: #137a4b;
+  --box: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%2312357a' stroke-width='1.8' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+  --box-filled: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath fill='%2312357a' d='M7 7H53V53H7Z'/%3E%3Cpath stroke='%2312357a' stroke-width='1.8' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+  --box-focus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%238a5000' stroke-width='2.4' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+  --box-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%23ffffff' stroke-width='6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3Cpath stroke='%23d11f68' stroke-width='2.6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0a2347; --grid: rgb(170 205 255 / 0.055); --band: #051530; --band-soft: #a9c4e8; --sheet: #10305c;
+    --ink: #f2f7ff; --on-ink: #0a2347; --soft: #a9c4e8; --pen: #ff8cbe; --focus: #ffe27a; --ok: #7de3b1;
+    --box: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%23f2f7ff' stroke-width='1.8' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+    --box-filled: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath fill='%23f2f7ff' d='M7 7H53V53H7Z'/%3E%3Cpath stroke='%23f2f7ff' stroke-width='1.8' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+    --box-focus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%23ffe27a' stroke-width='2.4' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+    --box-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%23051530' stroke-width='6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3Cpath stroke='%23ff8cbe' stroke-width='2.6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+  }
+}
+html {
+  font: 16px/1.45 "Atkinson Hyperlegible Next Variable", system-ui, sans-serif; color: var(--ink);
+  background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 20px 20px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 20px 20px, var(--page);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+button {
+  position: relative; min-height: 54px; padding: 4px 12px; font: inherit; font-weight: 800; color: var(--ink); cursor: pointer;
+  background: none; border: 8px solid transparent; border-image: var(--box) 14 / 14px; outline: none;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+button.filled { color: var(--on-ink); border-image: var(--box-filled) 14 fill / 14px; }
+/* Hover shades it in from the left; the words stay above. A finger leaves no hover behind. */
+button::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0.3; clip-path: inset(0 100% 0 0);
+  background: repeating-linear-gradient(-45deg, currentColor 0 1.6px, transparent 1.6px 6px); transition: clip-path 0.14s ease-in;
+}
+button { isolation: isolate; }
+button:active:enabled::before { clip-path: inset(0); transition: clip-path 0.24s ease-out; }
+@media (hover: hover) { button:hover:enabled::before { clip-path: inset(0); transition: clip-path 0.24s ease-out; } }
+button:active:enabled { transform: scale(0.95); transition: transform 0.07s ease-in; }
+button:focus-visible::after { content: ""; position: absolute; inset: -12px; border: 8px solid transparent; border-image: var(--box-focus) 14 / 14px; }
+/* What cannot be pressed now is a hidden line. */
+button:disabled { color: var(--soft); cursor: default; border-image: none; outline: 1.5px dashed var(--soft); outline-offset: -7px; }
+kbd { margin-left: 8px; font: 700 12px ui-monospace, Menlo, monospace; opacity: 0.75; }
+@media (hover: none) { kbd { display: none; } }
+@media (max-width: 360px) { button { padding-inline: 6px; } }
+
+/* A page of a few words: a sheet in a pencil frame, its title on the band. */
+.card { width: min(30em, 100% - 24px); margin: 12vh auto; background: var(--sheet) padding-box; border: 8px solid transparent; border-image: var(--box) 14 / 14px; }
+.card > * { margin: 16px 20px; overflow-wrap: anywhere; }
+.card > .title { margin: 0; padding: 8px 20px; background: var(--band); font-weight: 800; }
+.card h1 { font-size: 1.4em; line-height: 1.25; }
+.card form { margin: 8px 12px 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  button, button::before { transition: none !important; }
+  button:active:enabled { transform: none; }
+}
+/* A person's own colours replace the drawing, whose lines are pictures they cannot reach. */
+@media (forced-colors: active) {
+  button, button.filled, .card { border: 2px solid; border-image: none; }
+  button:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+  button:focus-visible::after { display: none; }
+}

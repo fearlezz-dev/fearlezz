@@ -14,45 +14,74 @@
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
   const root = host.attachShadow({ mode: "open" });
-  root.innerHTML = `<style>
-    * { box-sizing: border-box; font: 16px/1.45 system-ui; }
-    [hidden] { display: none !important; }
-    .panel { position: fixed; pointer-events: auto; background: #17324d; color: #fff;
-      border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 24px #0006; text-align: left; }
-    #bar, #how { left: 50%; bottom: 16px; transform: translateX(-50%); width: min(560px, 100vw - 24px); }
-    p { margin: 0 0 10px; }
-    #question { font-weight: 600; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
-    #said { margin: 8px 0 0; color: #cfe3f5; }
-    button { border: 0; border-radius: 8px; padding: 9px 14px; margin: 0 8px 4px 0; cursor: pointer;
-      background: #fff; color: #17324d; }
-    button.quiet { background: #345877; color: #fff; }
-    button:disabled { opacity: .5; cursor: default; }
-    :focus-visible { outline: 3px solid #ffb454; outline-offset: 2px; }
-    #shade { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair;
-      background: #17324d1f; touch-action: none; }
-    #mark { position: fixed; border: 3px solid #e0582a; border-radius: 4px; }
-    #box { width: min(320px, 100vw - 16px); }
-    textarea { width: 100%; height: 84px; border: 0; border-radius: 8px; padding: 8px;
-      margin-bottom: 8px; background: #fff; color: #111; }
+  root.innerHTML = `<style>${document.getElementById("drawing").textContent}
+    p { margin: 0; }
+    /* The bar and what replaces it while pointing share one band, so the app keeps its size. */
+    #band { position: fixed; inset: auto 0 0; min-height: var(--bar, 0px); pointer-events: auto;
+      background: var(--band); box-shadow: 0 -1px var(--band-soft); }
+    #bar, #how { display: grid; gap: 4px 24px; padding: 12px 16px; }
+    .title { font-size: 14px; font-weight: 800; }
+    #question, #ask { font-weight: 700; overflow-wrap: anywhere; }
+    #question { max-height: 30vh; overflow: auto; outline: none; }
+    #question:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+    /* The words stay in ink, which reads on the band in both themes; a square says how it went. */
+    #said.good, #said.bad { font-weight: 700; }
+    #said.good::before, #said.bad::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px;
+      background: var(--ok); }
+    #said.bad::before { background: var(--pen); }
+    #failed { color: var(--pen); font-weight: 700; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -7px; }
+    @media (min-width: 760px) {
+      #bar, #how { grid-template-columns: 1fr auto; align-items: center; }
+      .buttons { flex-wrap: nowrap; }
+    }
+    /* No tint over what is judged: only a line along its edge, then the mark and the note. */
+    #shade { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; touch-action: none; }
+    #edge { position: fixed; inset: 0 0 var(--bar, 0px); border: 3px dashed var(--pen); }
+    /* The halo keeps the pencil line readable on any picture. */
+    #mark { position: fixed; border: 1px solid transparent; border-image: var(--box-mark) 14 / 14px / 7px; }
+    #box { position: fixed; pointer-events: auto; width: min(340px, 100vw - 16px); padding: 12px; background: var(--sheet);
+      border: 1px solid var(--soft); }
+    label { display: block; margin-bottom: 6px; font-weight: 800; }
+    textarea { display: block; width: 100%; height: 92px; padding: 8px; font: inherit; color: var(--ink); background: var(--page);
+      border: 1px solid var(--soft); border-radius: 0; outline: none; resize: vertical; }
+    textarea:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+    #box .buttons { margin-top: 4px; }
+    #failed { margin-top: 4px; }
+    @media (forced-colors: active) {
+      #band { outline: 2px solid; outline-offset: -2px; }
+      /* Two lines, since a picture keeps its own colours. */
+      #mark { border: 2px solid CanvasText; border-image: none; }
+      #mark, #edge { outline: 2px solid Canvas; outline-offset: -4px; }
+      #question:focus-visible, textarea:focus-visible { outline: 3px solid Highlight; }
+    }
   </style>
-  <div id="shade" hidden></div><div id="mark" hidden></div>
-  <form id="box" class="panel" hidden>
-    <textarea aria-label="What is wrong here?" placeholder="What is wrong here?" maxlength="4000"></textarea>
-    <button id="send">Send</button><button id="drop" type="button" class="quiet">Cancel</button>
+  <div id="shade" hidden><div id="edge"></div></div><div id="mark" hidden></div>
+  <section id="band" aria-label="Fearlezz asks">
+    <div id="bar">
+      <div>
+        <p class="title">Fearlezz asks</p>
+        <p id="question"></p>
+        <p id="said" role="status"></p>
+      </div>
+      <div class="buttons"><button id="point" class="filled" disabled>Point at something</button><button id="yes" disabled>Yes, go on</button></div>
+    </div>
+    <div id="how" hidden>
+      <p id="ask"></p>
+      <div id="ways" class="buttons"><button id="whole" aria-describedby="ask">The whole picture</button><button id="stop">Cancel<kbd aria-hidden="true">Esc</kbd></button></div>
+    </div>
+  </section>
+  <form id="box" aria-label="Your note" hidden>
+    <label for="words">What is wrong here?</label>
+    <textarea id="words" maxlength="4000"></textarea>
+    <div class="buttons"><button id="send" class="filled">Send<kbd aria-hidden="true">${/Mac|iP/.test(navigator.platform) ? "\u2318" : "Ctrl"} Enter</kbd></button><button id="drop" type="button">Cancel<kbd aria-hidden="true">Esc</kbd></button></div>
     <p id="failed" role="alert" hidden></p>
-  </form>
-  <div id="how" class="panel" hidden>
-    <p>Click on what is wrong, or drag around it.</p>
-    <button id="whole">The whole picture</button><button id="stop" class="quiet">Cancel</button>
-  </div>
-  <div id="bar" class="panel">
-    <p id="question"></p>
-    <button id="point" disabled>Point at something</button><button id="yes" class="quiet" disabled>Yes, go on</button>
-    <p id="said" role="status"></p>
-  </div>`;
-  document.documentElement.append(host);
+  </form>`;
+  document.body.before(host); // So the keyboard meets the question before the app.
   const $ = (id) => root.getElementById(id);
-  const words = root.querySelector("textarea");
+  const words = $("words");
+  // What happened, below the question: `good`, `bad` or neither.
+  const say = (text, how = "") => Object.assign($("said"), { textContent: text, className: how });
   let question; // The question the page shows now.
   let away = false; // Whether the gate did not answer last time.
   let failed = 0; // How often in a row it did not; after five minutes the page asks only when looked at.
@@ -80,7 +109,7 @@
     shown.replaceWith(loading);
     shown = loading;
     $("question").textContent = next.text;
-    $("said").textContent = question ? "The agent asked again." : "";
+    say(question ? "The agent asked again." : "");
     $("whole").textContent = next.app ? "The whole screen" : "The whole picture";
     question = next;
   };
@@ -93,18 +122,18 @@
       if (!reply.ok) throw new Error(String(reply.status));
       const next = await reply.json();
       if (next.id !== question?.id && $("shade").hidden) await show(next);
-      if (away) $("said").textContent = "";
+      if (away) say("");
       away = false;
       failed = 0;
       if (next.id !== question?.id) return;
       $("point").disabled = $("yes").disabled = next.yes;
-      if (next.yes) $("said").textContent = "You said yes. The agent goes on.";
+      if (next.yes) say("You said yes. The agent goes on.", "good");
     } catch {
       failed += 1;
       // The gate ends a minute after a yes, which is no failure to tell the person of.
       if (question && $("yes").disabled) return;
       away = true;
-      $("said").textContent = "The agent's machine does not answer. The question may be over.";
+      say("The agent's machine does not answer. The question may be over.", "bad");
     }
   };
   const again = () => follow().finally(() => failed < 100 && setTimeout(again, 3000));
@@ -116,15 +145,22 @@
   });
 
   new ResizeObserver(() => {
-    const { offsetHeight: tall } = $("bar");
-    if (tall) document.documentElement.style.setProperty("--bar", `${tall + 32}px`);
+    const tall = Math.ceil($("bar").getBoundingClientRect().height);
+    if (tall) document.documentElement.style.setProperty("--bar", `${tall}px`);
+    // A question too long for the bar scrolls, by the keyboard too.
+    $("question").toggleAttribute("tabindex", false);
+    if ($("question").scrollHeight > $("question").clientHeight) $("question").tabIndex = 0;
   }).observe($("bar"));
 
   const place = () => {
     if (!spot) return;
     const on = shown.getBoundingClientRect();
     const at = { x: on.left + spot.x * on.width, y: on.top + spot.y * on.height, w: spot.w * on.width, h: spot.h * on.height };
-    Object.assign($("mark").style, { left: `${at.x}px`, top: `${at.y}px`, width: `${at.w}px`, height: `${at.h}px` });
+    // Its line lies around the spot, but never off the picture, where nobody would see it.
+    const [left, top] = [Math.max(at.x, on.left + 7), Math.max(at.y, on.top + 7)];
+    const wide = Math.max(0, Math.min(at.x + at.w, on.right - 7) - left);
+    const tall = Math.max(0, Math.min(at.y + at.h, on.bottom - 7) - top);
+    Object.assign($("mark").style, { left: `${left}px`, top: `${top}px`, width: `${wide}px`, height: `${tall}px` });
     const box = $("box");
     box.style.left = `${Math.max(8, Math.min(at.x, innerWidth - box.offsetWidth - 8))}px`;
     box.style.top = `${Math.max(8, Math.min(at.y + at.h + 10, innerHeight - box.offsetHeight - 8))}px`;
@@ -135,15 +171,21 @@
   const pointing = (on) => {
     $("shade").hidden = $("how").hidden = !on;
     $("bar").hidden = on;
+    shown.inert = on; // Covered, so the keyboard cannot reach into the app either.
     $("mark").hidden = $("box").hidden = $("failed").hidden = true;
     from = spot = undefined;
     if (!on) words.value = "";
     seen = on ? { still: still(), page: page() } : undefined;
+    $("ways").hidden = $("edge").hidden = false;
+    $("ask").textContent = "Click on what is wrong, or drag around it.";
+    // The button that was pressed is gone, so the keyboard goes on from the one in its place.
+    $(on ? "whole" : "point").focus({ preventScroll: true });
   };
   const write = (at) => {
     spot = at;
     $("mark").hidden = $("box").hidden = false;
-    $("how").hidden = true;
+    $("ways").hidden = $("edge").hidden = true;
+    $("ask").textContent = "Say what is wrong at the marked spot.";
     place();
     words.focus({ preventScroll: true });
   };
@@ -284,9 +326,13 @@
       canvas.height = saw.naturalHeight ?? saw.height;
       const pen = canvas.getContext("2d");
       pen.drawImage(saw, 0, 0);
-      pen.strokeStyle = "#e0582a";
-      pen.lineWidth = Math.max(3, canvas.width / 300);
-      pen.strokeRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height);
+      // The page's mark: a white halo keeps the line readable on any picture.
+      const line = Math.max(3, canvas.width / 300);
+      for (const [colour, wide] of [["#ffffff", line * 2.2], ["#d11f68", line]]) {
+        pen.strokeStyle = colour;
+        pen.lineWidth = wide;
+        pen.strokeRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height);
+      }
       canvas.toBlob((blob) => (blob ? ok(blob) : no(new Error("no picture"))), "image/png");
     });
   };
@@ -312,12 +358,12 @@
       sending = words.readOnly = $("send").disabled = $("drop").disabled = false;
     }
     pointing(false);
-    $("said").textContent = "Sent to the agent. Point at more, or keep looking.";
+    say("Sent to the agent. Point at more, or keep looking.", "good");
     try {
       if (!image) throw new Error("no picture");
       await send("PUT", `notes/${note.id}/picture`, image, "image/png");
     } catch {
-      $("said").textContent = "Sent to the agent, but without a picture of the spot.";
+      say("Sent to the agent, but without a picture of the spot.");
     }
   };
   $("yes").onclick = async () => {
@@ -325,7 +371,7 @@
       await send("POST", "yes", JSON.stringify({ question: question.id }));
     } catch (error) {
       if (error.message !== "409") {
-        $("said").textContent = why(error) ?? "Not sent, try again.";
+        say(why(error) ?? "Not sent, try again.", "bad");
         return;
       }
     }
