@@ -149,6 +149,30 @@ test("the top never says all is well while Admin is not known", async ({ page })
   await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
 });
 
+test("Admin asked again after it stopped answering says it is loading, and keeps the keyboard", async ({ page }) => {
+  const guide = page.locator("[data-guide]");
+  const admin = page.locator('[data-section="admin"]');
+  const clear = ADMIN_STATES["all-clear"]!.admin!;
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: clear });
+  // It answered once; reading it again after a check fails.
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await admin.locator("[data-check-all]").click();
+  await expect(guide.locator("p")).toHaveText("No change needs action. What waits in Admin could not be loaded.");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    await held;
+    await route.fulfill({ json: clear });
+  });
+  await admin.locator("[data-retry]").focus();
+  await page.keyboard.press("Enter");
+  await expect(guide.locator("p")).toHaveText("No change needs action. Admin is still loading.");
+  await expect(admin).not.toContainText("could not be loaded");
+  await expect(page.locator("#section-admin")).toBeFocused();
+  answer();
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+});
+
 test("releases that cannot be shown say why, and are never called none", async ({ page }) => {
   const releases = page.locator('[data-section="releases"]');
   await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: { kind: "unavailable" } });

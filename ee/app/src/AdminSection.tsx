@@ -104,13 +104,20 @@ export function AdminSection(props: {
     const r = read.error ? undefined : read();
     return r?.kind === "admin" ? r.admin : undefined;
   };
-  // An error stays on the resource while it is asked again, so loading is asked first, as below.
+  // Nothing to show until the host answers. While it is asked again the resource keeps its error,
+  // and also what it answered before that; read again after a good answer, that stays shown.
+  const asking = () => read.loading && (!!read.error || !read.latest);
   const known = (): AdminRead => {
-    if (read.loading && !read.latest) return { kind: "loading" };
+    if (asking()) return { kind: "loading" };
     if (read.error) return { kind: "failed" };
     return read() ?? { kind: "loading" };
   };
   createEffect(() => props.onRead?.(known()));
+  // The button goes once pressed: the focus it had goes on to its section.
+  const again = () => {
+    document.getElementById("section-admin")?.focus({ preventScroll: true });
+    void refetch();
+  };
   // What Check again said last, by the work it checked, and what is being sent now.
   const [checked, setChecked] = createSignal<{
     path: string;
@@ -263,7 +270,7 @@ export function AdminSection(props: {
 
   return (
     <Switch>
-      <Match when={read.loading && !read.latest}>
+      <Match when={asking()}>
         {props.sheet("Admin", undefined, <Loader rows={3} label="Loading" />)}
       </Match>
       <Match when={read.error}>
@@ -274,7 +281,7 @@ export function AdminSection(props: {
             pen
             icon={<Icon name="alert" />}
             action={
-              <Button kind="text" onClick={() => refetch()} data-retry>
+              <Button kind="text" onClick={again} data-retry>
                 Try again
               </Button>
             }

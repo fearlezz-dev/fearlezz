@@ -203,7 +203,7 @@ pub(crate) fn kept_releases_that_no_longer_read_are_asked_again() {
 }
 
 /// One page is enough once it holds more than the page shows. Ten pages are the most: past them
-/// a published one may be left, so the host says it cannot tell instead of that there is none.
+/// a published one may be left, so the host fails instead of saying there is none.
 pub(crate) fn releases_are_read_only_as_far_as_they_are_needed() {
     let github = &world().github;
     let published = |n: usize| {
