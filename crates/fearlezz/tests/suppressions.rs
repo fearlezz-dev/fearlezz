@@ -427,6 +427,16 @@ fn a_narrower_one_is_not_new_and_a_wider_one_is() {
         ),
         (
             "a.rs",
+            "#[allow(unused)]\nfn a() {}\n",
+            "#[allow(dead_code, unused_variables)]\nfn a() {}\n",
+        ),
+        (
+            "a.rs",
+            "#[allow(clippy::pedantic)]\nfn a() {}\n",
+            "#[allow(clippy::too_many_lines)]\nfn a() {}\n",
+        ),
+        (
+            "a.rs",
             "#![allow(clippy::unwrap_used)]\n\nfn a() {}\n",
             "#[allow(clippy::unwrap_used)]\nfn a() {}\n",
         ),
@@ -444,6 +454,10 @@ fn a_narrower_one_is_not_new_and_a_wider_one_is() {
         assert!(!edit(path, wide, narrow), "{narrow}");
         assert!(edit(path, narrow, wide), "{wide}");
     }
+    // A group makes no room for a rule of another tool.
+    let lint = |name: &str| format!("#[allow({name})]\nfn a() {{}}\n");
+    assert!(edit("a.rs", &lint("unused"), &lint("clippy::unwrap_used")));
+    assert!(edit("a.rs", &lint("clippy::all"), &lint("dead_code")));
     // One wide one makes room for one line, not for more.
     assert!(edit(
         "a.py",
@@ -536,6 +550,25 @@ fn a_copy_and_one_taken_from_elsewhere_are_new() {
         );
         assert_eq!(warned, ["clippy::unwrap_used@b.rs:1"], "{rest}");
     }
+    // Nor is every `mod.rs` test code because one that a `path` names is.
+    let (warned, _) = change(
+        &[
+            ("a.rs", tests),
+            ("c.rs", "#[cfg(test)]\n#[path = \"d/mod.rs\"]\nmod d;\n"),
+        ],
+        &[
+            ("a.rs", Some("fn a() {}\n")),
+            (
+                "c.rs",
+                Some("#[cfg(test)]\n#[path = \"d/mod.rs\"]\nmod e;\n"),
+            ),
+            (
+                "b/mod.rs",
+                Some("#[allow(clippy::unwrap_used)]\nfn t() {}\n"),
+            ),
+        ],
+    );
+    assert_eq!(warned, ["clippy::unwrap_used@b/mod.rs:1"]);
     // A second one in a file names the new one, not the first.
     let (warned, _) = change(
         &[("a.rs", old)],
@@ -547,6 +580,55 @@ fn a_copy_and_one_taken_from_elsewhere_are_new() {
         )],
     );
     assert_eq!(warned, ["clippy::unwrap_used@a.rs:1"]);
+}
+
+#[test]
+fn of_two_on_code_that_reads_the_same_the_new_one_is_told() {
+    // The new one is above the old one, on a line that says nothing of which is which.
+    let go = |name: &str| format!("func {name}() {{\n\tdefer f.Close() //nolint:errcheck\n}}\n");
+    let rust = |name: &str| {
+        format!(
+            "#[allow(clippy::unwrap_used)]\n#[derive(Debug)]\nstruct {name} {{\n    a: u8,\n}}\n"
+        )
+    };
+    let page = |name: &str| {
+        format!(
+            "const {name} = () => (\n  <p>\n    {{/* eslint-disable-next-line no-debugger */}}\n    <{name} />\n  </p>\n);\n"
+        )
+    };
+    for (path, old, new, told) in [
+        ("a.go", go("b"), go("a"), "errcheck@a.go:2"),
+        ("a.rs", rust("B"), rust("A"), "clippy::unwrap_used@a.rs:1"),
+        ("a.tsx", page("B"), page("A"), "no-debugger@a.tsx:3"),
+    ] {
+        let (warned, _) = change(&[(path, &old)], &[(path, Some(&format!("{new}\n{old}")))]);
+        assert_eq!(warned, [told]);
+    }
+    // One taken from other code buys none, in the same file or another.
+    let without = |text: &str, line: &str| text.replace(line, "");
+    for (ext, old, new, line, told) in [
+        (
+            "tsx",
+            page("B"),
+            page("A"),
+            "    {/* eslint-disable-next-line no-debugger */}\n",
+            "no-debugger@b.tsx:3",
+        ),
+        (
+            "rs",
+            rust("B"),
+            rust("A"),
+            "#[allow(clippy::unwrap_used)]\n",
+            "clippy::unwrap_used@b.rs:1",
+        ),
+    ] {
+        let (a, b) = (format!("a.{ext}"), format!("b.{ext}"));
+        let (warned, _) = change(
+            &[(&a, &old), (&b, &without(&new, line))],
+            &[(&a, Some(&without(&old, line))), (&b, Some(&new))],
+        );
+        assert_eq!(warned, [told]);
+    }
 }
 
 #[test]
@@ -590,6 +672,34 @@ fn a_rule_tests_may_break_does_not_block_there() {
             "clippy::expect_used@src/b.rs:10",
             "clippy::expect_used@src/d.rs:4",
             "clippy::expect_used@tests/a.rs:1"
+        ]
+    );
+    // A module of tests in a file of its own, declared where nothing changed or beside it, and
+    // a file by that name that is none.
+    let inner = "#![allow(clippy::expect_used)]\nfn t() {}\n";
+    let (warned, listed) = change(
+        &[
+            ("src/lib.rs", "mod a;\n#[cfg(test)]\nmod checks;\n"),
+            ("src/a.rs", "#[cfg(test)]\nmod checks;\n"),
+        ],
+        &[
+            ("src/checks/mod.rs", Some(inner)),
+            ("src/a/checks.rs", Some(inner)),
+            ("src/b/checks.rs", Some(inner)),
+            (
+                "src/c.rs",
+                Some("#[cfg(test)]\n#[path = \"./c_tests.rs\"]\nmod t;\n"),
+            ),
+            ("src/c_tests.rs", Some(inner)),
+        ],
+    );
+    assert_eq!(warned, ["clippy::expect_used@src/b/checks.rs:1"]);
+    assert_eq!(
+        listed,
+        [
+            "clippy::expect_used@src/a/checks.rs:1",
+            "clippy::expect_used@src/c_tests.rs:1",
+            "clippy::expect_used@src/checks/mod.rs:1"
         ]
     );
 }

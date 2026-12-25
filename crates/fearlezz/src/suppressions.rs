@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::Result;
 use fearlezz_proof::suppressions::{Silences, Suppression};
@@ -551,6 +551,32 @@ struct Silenced {
     rules: Vec<Rule>,
 }
 
+/// The lints of rustc's group `unused`.
+const UNUSED: &[&str] = &[
+    "dead_code",
+    "map_unit_fn",
+    "path_statements",
+    "redundant_semicolons",
+    "unreachable_code",
+    "unreachable_patterns",
+    "unused_allocation",
+    "unused_assignments",
+    "unused_attributes",
+    "unused_braces",
+    "unused_doc_comments",
+    "unused_extern_crates",
+    "unused_features",
+    "unused_imports",
+    "unused_labels",
+    "unused_macro_rules",
+    "unused_macros",
+    "unused_must_use",
+    "unused_mut",
+    "unused_parens",
+    "unused_unsafe",
+    "unused_variables",
+];
+
 #[derive(Clone)]
 struct Rule {
     /// As it is written; none for every rule.
@@ -591,6 +617,9 @@ impl Rule {
         };
         name == group
             || group == "warnings"
+            || (group == "unused" && UNUSED.contains(&name.as_str()))
+            // Which of its groups a lint of clippy's is in is not known here.
+            || (old.every && group.starts_with("clippy::") && name.starts_with("clippy::"))
             || (old.every
                 && name
                     .strip_prefix(group.as_str())
@@ -881,7 +910,7 @@ struct Found {
     file: bool,
     tools: Tools,
     rule: Rule,
-    /// It holds only for tests, under `cfg(test)`.
+    /// It holds only for tests: under `cfg(test)`, or in a file that is all test code.
     test: bool,
     /// The condition of the `cfg_attr` it is in; empty outside one.
     when: String,
@@ -942,17 +971,17 @@ impl Source<'_> {
     }
 
     /// The code a comment or attribute that spans `at` is about: what is before it on its line,
-    /// else the next line with anything on it.
+    /// else the next line with a word on it. The bracket a comment in JSX is in says nothing.
     fn about(&self, at: &Range<usize>) -> String {
         let own = self.own(at.start);
-        if !own.is_empty() {
+        if !own.trim_start_matches(['{', '(', '[']).is_empty() {
             return own.into();
         }
         let after = self.text.get(at.end..).unwrap_or_default();
         after
             .lines()
             .map(str::trim)
-            .find(|l| !l.is_empty())
+            .find(|l| l.contains(is_word))
             .unwrap_or_default()
             .into()
     }
@@ -1039,8 +1068,10 @@ impl Source<'_> {
         found
     }
 
-    /// The modules under `#[cfg(test)]`, each by its name and by the file its `path` names.
-    fn test_modules(&self) -> BTreeSet<String> {
+    /// Where the modules under `#[cfg(test)]` are that this file, the one at `path`, declares:
+    /// each file it may be, without its extension.
+    fn test_modules(&self, path: &Path) -> BTreeSet<PathBuf> {
+        let folder = path.parent().unwrap_or(path);
         let mut found = BTreeSet::new();
         for (at, cfg) in self.code.match_indices("#[cfg(test)]") {
             let item = self.attributes_below(at + cfg.len());
@@ -1050,13 +1081,16 @@ impl Source<'_> {
             let (Some(name), Some("mod")) = (words.next(), words.next()) else {
                 continue;
             };
-            found.insert(name.into());
             let attributes = self.text.get(self.attributes_above(at)..item);
             let file = attributes
                 .and_then(|a| a.split_once("#[path"))
-                .and_then(|(_, path)| path.split('"').nth(1))
-                .and_then(|path| Path::new(path).file_stem()?.to_str());
-            found.extend(file.map(String::from));
+                .and_then(|(_, path)| path.split('"').nth(1));
+            if let Some(file) = file {
+                found.insert(plain(&folder.join(file)).with_extension(""));
+            } else {
+                found.insert(folder.join(name));
+                found.insert(path.with_extension("").join(name));
+            }
         }
         found
     }
@@ -1144,7 +1178,8 @@ impl Source<'_> {
                 let start = inside.end - c.len();
                 self.condition(start).unwrap_or_default()
             });
-            let whole = at..inside.end + 1;
+            // Many items have the same other attributes.
+            let whole = at..self.attributes_below(inside.end + 1);
             for word in ["allow(", "expect("] {
                 for (n, _) in attribute.match_indices(word) {
                     let lead = attribute.get(..n).unwrap_or_default();
@@ -1333,7 +1368,11 @@ fn kept(now: &mut Vec<Found>, mut old: Vec<Found>, was: &str, is: &str) -> Vec<F
         old.file && (!FROM_HERE.contains(&old.by) || at(&was, old.line) <= at(&is, new.line))
     };
     let whole: Vec<Found> = old.iter().filter(|f| f.file).cloned().collect();
-    // One that went with its code first, so that of two alike the new one is left.
+    // One that stayed first, then one that went with its code, so that of two alike the new
+    // one is left.
+    pair(now, &mut old, |new, old| {
+        new.same(old) && new.moved(old) && in_place(new, old)
+    });
     pair(now, &mut old, |new, old| new.same(old) && new.moved(old));
     pair(now, &mut old, |new, old| {
         new.same(old) && (in_place(new, old) || reaches(old, new))
@@ -1358,10 +1397,27 @@ fn beside_the_source(path: &str) -> bool {
     path.split('/').any(|folder| folder == "tests")
 }
 
-/// The modules only tests have that `text`, the file at `path`, declares.
-fn test_modules(path: &str, text: &str) -> BTreeSet<String> {
+/// `path` without the `.` and `..` in it.
+fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            _ => plain.push(part),
+        }
+    }
+    plain
+}
+
+/// Where the modules only tests have are that `text`, the file at `path`, declares.
+fn test_modules(path: &str, text: &str) -> BTreeSet<PathBuf> {
     match syntax(path) {
-        Some(syntax) if syntax.family == Family::Rust => syntax.read(text).test_modules(),
+        Some(syntax) if syntax.family == Family::Rust => {
+            syntax.read(text).test_modules(Path::new(path))
+        }
         _ => BTreeSet::new(),
     }
 }
@@ -1431,26 +1487,27 @@ fn new(config: &Config, wt: &Worktree) -> Result<Vec<Found>> {
             before.append(&mut read(&path, &base(&path)?));
         }
     }
-    // What was in tests may be in a module of them that was there already.
-    if before.iter().any(|old| old.test) {
-        let rust = left.iter().filter(|new| new.by == "rust");
-        for file in rust
-            .flat_map(|new| declaring(&new.path))
-            .collect::<BTreeSet<_>>()
-        {
-            // Most are not there.
-            let text = std::fs::read(wt.git.root.join(&file)).unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
-            for_tests.append(&mut test_modules(&file.to_string_lossy(), &text));
-        }
+    // A module of tests may be declared where nothing changed.
+    let rust = left.iter().filter(|new| new.by == "rust");
+    for file in rust
+        .flat_map(|new| declaring(&new.path))
+        .collect::<BTreeSet<_>>()
+    {
+        // Most are not there.
+        let text = std::fs::read(wt.git.root.join(&file)).unwrap_or_default();
+        let text = String::from_utf8_lossy(&text);
+        for_tests.append(&mut test_modules(&file.to_string_lossy(), &text));
     }
     let in_tests = |path: &str| {
-        let mut modules = path.trim_end_matches(".rs").split('/');
-        beside_the_source(path) || modules.any(|name| for_tests.contains(name))
+        let file = Path::new(path).with_extension("");
+        beside_the_source(path) || file.ancestors().any(|module| for_tests.contains(module))
     };
     pair(&mut left, &mut before, |new, old| {
         new.taken(old, in_tests(&new.path))
     });
+    for new in &mut left {
+        new.test |= in_tests(&new.path);
+    }
     left.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
     Ok(left)
 }
@@ -1464,8 +1521,7 @@ fn silences(config: &Config, found: &Found) -> Silences {
         return Silences::Every;
     };
     // Clippy's settings let tests break it, so there it silences nothing.
-    let in_tests = found.test || beside_the_source(&found.path);
-    if in_tests && config.settings.clippy_in_tests().contains(rule) {
+    if found.test && config.settings.clippy_in_tests().contains(rule) {
         return Silences::Other;
     }
     let read = |tool: &Tool| {
