@@ -30,6 +30,7 @@ import type {
 } from "../src/proof";
 import type { Admin } from "../src/admin";
 import type { Push } from "../src/push";
+import type { Release, Releases } from "../src/releases";
 import type { Settings } from "../src/settings";
 import { NOW, type World } from "./host";
 import { SIZE, SVG, screen } from "./screens";
@@ -1253,10 +1254,25 @@ const REPOSITORY_HEALTH: Health = {
   checks: [...LANDING_HEALTH.checks, quick("actionlint", 2), quick("commits", 1), quick("rules", 1)].map((c) => ({ ...c, platform: c.id === "ee-page-look" ? "looks" : "linux" })),
 };
 
-/** The repository page's states: the still's screen is `repository/<name>`. */
+/** A published release, by its tag, how many days ago, and its name when it has one. */
+const release = (tag: string, days: number, name = tag): Release => ({
+  tag,
+  name,
+  published: NOW - days * 86400,
+  prerelease: tag.includes("-rc"),
+  url: `https://github.com/${REPOSITORY}/releases/tag/${tag}`,
+});
+const RELEASES: Releases = {
+  kind: "listed",
+  releases: [release("v1.5.0-rc.1", 0.1), release("v1.4.0", 6, "Pictures that changed the same way are looked at once"), release("v1.3.2", 21)],
+  more: false,
+};
+const NO_RELEASES: Releases = { kind: "listed", releases: [], more: false };
+
 /** The health of a repository no CI run has ended with its proof in yet. */
 const NO_RUNS: Health = { runs: 0, history: [], checks: [], flips: [], flaky: [], failing: [], reused: 0, saved: 0, time: { attempts: 0, took: 0, lanes: [] } };
 
+/** The repository page's states: the still's screen is `repository/<name>`. */
 export const REPOSITORY_STATES: Record<string, World> = {
   works: {
     live: {
@@ -1285,9 +1301,10 @@ export const REPOSITORY_STATES: Record<string, World> = {
       ],
     },
     health: REPOSITORY_HEALTH,
+    releases: RELEASES,
   },
   // A repository nothing has proven yet: the page is one fresh sheet.
-  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] }, health: NO_RUNS },
+  empty: { live: { kind: "snapshot", repository: REPOSITORY, works: [] }, health: NO_RUNS, releases: NO_RELEASES },
   // Work is open but no CI run ended with its proof yet: sections 2 to 4 are ghosts, said once.
   "no-runs": {
     live: {
@@ -1297,14 +1314,16 @@ export const REPOSITORY_STATES: Record<string, World> = {
       works: [listed(0, "main", null, { latest: { head: HEAD, source: ci("linux", 1301), state: "running", failed: 0 } }), listed(1, "feat/first-proof", "feat: prove the first change", { latest: { head: HEAD, source: ci("linux", 1302), state: "running", failed: 0 } })],
     },
     health: NO_RUNS,
+    releases: NO_RELEASES,
   },
   // Runs ended but nothing is open, no test was flaky and no job of those runs was timed.
   "no-open": {
     live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] },
     health: { ...REPOSITORY_HEALTH, flips: [], flaky: [], time: { attempts: 3, took: 470, lanes: [] }, checks: REPOSITORY_HEALTH.checks.map((c) => ({ ...c, platform: null })) },
+    releases: NO_RELEASES,
   },
   // The host could not answer for its health: one notice says so, once.
-  unloaded: { live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] } },
+  unloaded: { live: { kind: "snapshot", repository: REPOSITORY, main: "main", works: [listed(0, "main", null)] }, releases: RELEASES },
 };
 
 /** Works that conflict with their base: one that passed before its base moved on, one whose
@@ -1435,4 +1454,31 @@ export const SETTINGS_STATES: Record<string, World> = {
   empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] }, push: { browsers: [], off: [] } },
   "push-on": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT },
   "push-not-set-up": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] }, pushOff: true },
+};
+
+// Everything that may need action at once, under names as long as they come: the default branch
+// fails, changes wait and fail, reviews are stuck, and there are more releases than fit.
+REPOSITORY_STATES.attention = {
+  live: {
+    kind: "snapshot",
+    repository: REPOSITORY,
+    main: "main",
+    works: [
+      listed(0, "main", null, { latest: { head: HEAD, source: ci("linux", 1230), state: "done", failed: 2 } }),
+      listed(1, "feat/profile-save", "feat: a title that goes on for longer than a row of the list has room for, on a desktop as well as on a phone", { pictures: 5, notes: 1 }),
+      listed(2, "fix/queue-slot", "fix: a waiter names the check it waits behind", { latest: { head: HEAD, source: ci("linux", 1202), state: "done", failed: 1 } }),
+      listed(10, "feat/share-links", "feat: share a work's page", { conflict: "main", latest: null }),
+    ],
+  },
+  health: REPOSITORY_HEALTH,
+  admin: ADMIN_FULL,
+  releases: {
+    kind: "listed",
+    releases: [
+      release("2026.12.24-nightly-build-of-the-long-lived-maintenance-branch-rc.3", 1),
+      release("v2.0.0", 3, "A release whose name says everything that changed in it, one part after the other, and then some more"),
+      ...Array.from({ length: 8 }, (_, i) => release(`v1.${9 - i}.0`, 10 + i * 20)),
+    ],
+    more: true,
+  },
 };

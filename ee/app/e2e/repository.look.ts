@@ -5,7 +5,8 @@
 // project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { show } from "./host";
+import type { Listing } from "../src/proof";
+import { serve, show } from "./host";
 import { REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -62,12 +63,79 @@ test("the six sections render from what the host stores", async ({ page }) => {
   await expect(checks.locator('[data-check="ee-page-look"] .rp-job')).toHaveText("looks");
   await checks.locator("[data-fold]").click();
   await expect(checks.locator("[data-check]")).toHaveCount(8);
-  // 5: releases, which the host does not keep yet, as a ghost that says so.
-  await expect(page.locator('[data-section="releases"] [data-empty] [data-fill]')).toHaveText("The host keeps no releases yet.");
+  // 5: the published releases, newest first, each leading to its page on GitHub.
+  const releases = page.locator('[data-section="releases"]');
+  expect(await releases.locator("[data-release]").evaluateAll((r) => r.map((e) => (e as HTMLElement).dataset.release))).toEqual(["v1.5.0-rc.1", "v1.4.0", "v1.3.2"]);
+  await expect(releases.locator('[data-release="v1.4.0"] a')).toHaveAttribute("href", "https://github.com/seamlezz/fearlezz/releases/tag/v1.4.0");
+  // Its tag is said once when it has no name of its own.
+  await expect(releases.locator('[data-release="v1.3.2"] a')).toHaveText("v1.3.2");
+  await expect(releases.locator(".bp-mark")).toHaveText(["pre-release"]);
+  await expect(releases.locator("[data-all-releases]")).toHaveCount(0);
+});
+
+/** The steps the top of the page gives, by their kind. */
+const steps = (page: Page) => page.locator("[data-guide] [data-step]").evaluateAll((s) => s.map((e) => (e as HTMLElement).dataset.step));
+
+test("the top says what needs action, and leads there", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.attention! });
+  expect(await steps(page)).toEqual(["branch", "change", "more", "admin"]);
+  const guide = page.locator("[data-guide]");
+  await expect(guide.locator('[data-step="branch"] a')).toHaveAttribute("href", `${REPOSITORY_PATH}/tree/main`);
+  await expect(guide.locator('[data-step="change"]')).toContainText("5 pictures to look at");
+  await expect(guide.locator('[data-step="change"] a')).toHaveAttribute("href", `${REPOSITORY_PATH}/pull/1`);
+  // A link says where it leads by itself, not only "See why".
+  await expect(guide.getByRole("link", { name: "See why: main" })).toBeVisible();
+  // By keyboard: what is on this page is jumped to, and has the focus.
+  await guide.locator('[data-step="more"] a').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#section-work")).toBeFocused();
+  await guide.locator('[data-step="admin"] a').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#section-admin")).toBeFocused();
+  expect(new URL(page.url()).pathname).toBe(REPOSITORY_PATH);
+});
+
+test("the top follows the page as work changes", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const guide = page.locator("[data-guide]");
+  await expect(guide).toContainText("No change needs action.");
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  socket.send({ kind: "work", ...main, seq: main.seq + 1, standing: "failed", word: "failed" });
+  await expect(guide.locator('[data-step="branch"]')).toContainText("failed");
+  await expect(guide).not.toContainText("No change needs action.");
+});
+
+test("releases that cannot be shown say why, and are never called none", async ({ page }) => {
+  const releases = page.locator('[data-section="releases"]');
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: { kind: "unavailable" } });
+  await expect(releases.locator("[data-fill]")).toHaveText("GitHub does not show Fearlezz the releases here.");
+  await expect(releases.locator("[data-retry]")).toHaveCount(0);
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: { kind: "listed", releases: [], more: false } });
+  await expect(releases.locator("[data-fill]")).toHaveText("No release is published yet.");
+
+  // The host cannot say: Try again asks it again, and the keyboard stays in the section.
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: undefined });
+  await expect(releases.locator("[data-fill]")).toContainText("The releases could not be loaded.");
+  await page.route("**/api/v2/releases/**", (route) => route.fulfill({ json: REPOSITORY_STATES.works!.releases }));
+  await releases.locator("[data-retry]").focus();
+  await page.keyboard.press("Enter");
+  await expect(releases.locator("[data-release]")).toHaveCount(3);
+  await expect(page.locator("#section-releases")).toBeFocused();
+});
+
+test("more releases than the page lists are one link away", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.attention!);
+  await expect(page.locator("[data-all-releases]")).toHaveAttribute("href", "https://github.com/seamlezz/fearlezz/releases");
 });
 
 /** What section 6 says to a person not signed in, with its button. */
 const SIGN_IN = "Sign in to see what waits on this repository.Sign in";
+
+/** What section 5 says when nothing is published. */
+const NO_RELEASES = "No release is published yet.";
 
 /** The sentences the page's ghosts carry, in order. */
 const fills = (page: Page) => page.locator("[data-fill]").allTextContents();
@@ -77,7 +145,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
   // Nothing open, no job timed: the shapes they will take, each saying what fills it.
   await expect(page.locator('[data-section="work"] [data-empty]')).toBeVisible();
   await expect(page.locator('[data-section="time"] [data-empty]')).toBeVisible();
-  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No check or test changed its answer by itself.", "The host keeps no releases yet.", SIGN_IN]);
+  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No check or test changed its answer by itself.", NO_RELEASES, SIGN_IN]);
   // No check names its job, so the job column goes.
   await expect(page.locator(".rp-jobless")).toHaveCount(1);
   await expect(page.locator(".rp-jobless .rp-job").first()).toBeHidden();
@@ -86,7 +154,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
 test("one cause is said once, on the first section it empties", async ({ page }) => {
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES["no-runs"]!);
   for (const id of ["time", "health", "checks"]) await expect(page.locator(`[data-section="${id}"] [data-empty]`).first()).toBeVisible();
-  expect(await fills(page)).toEqual(["Fills after the first CI run.", "The host keeps no releases yet.", SIGN_IN]);
+  expect(await fills(page)).toEqual(["Fills after the first CI run.", NO_RELEASES, SIGN_IN]);
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES.unloaded!);
   await expect(page.locator("[data-retry]")).toHaveCount(1);
   await expect(page.locator('[data-section="time"] [data-fill]')).toContainText("The health could not be loaded.");

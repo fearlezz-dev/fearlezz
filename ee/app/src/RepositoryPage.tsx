@@ -1,10 +1,10 @@
-// A repository's page, in the shell: its name and where its default branch stands, then its
-// sections stacked, each in the form that answers it best. 1 open work, live from the listing;
+// A repository's page, in the shell: its name and where its default branch stands, what needs
+// action with the way to it (`guidance.ts`), then its sections stacked, each in the form that answers it best. 1 open work, live from the listing;
 // 2 how a run spends its time, one lane per CI job; 3 health with what is flaky; 4 each check
-// with its time trend; 5 releases; 6 admin, what the automation could not settle by itself
+// with its time trend; 5 published releases (`ReleasesSection.tsx`); 6 admin, what the automation could not settle by itself
 // (`Admin.tsx`). Keys 1 to 6 jump to a section, in the page's one scrolling region; the palette
 // offers the same jumps. Health, time and checks read the host's stored health of the
-// repository; nothing here asks GitHub.
+// repository; only the releases are GitHub's, which the host asks for.
 
 import { For, type JSX, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
@@ -16,10 +16,11 @@ import { AdminSection, adminKeys } from "./AdminSection";
 import type { Admin } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
+import { type Step, calmLine, guidance } from "./guidance";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
-import { Button } from "./parts/Button";
+import { Button, LinkButton } from "./parts/Button";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
@@ -42,6 +43,7 @@ import {
   steps,
   trend,
 } from "./repository";
+import { ReleasesSection } from "./ReleasesSection";
 import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { commands } from "./shell/commands";
 import { Frame } from "./shell/Frame";
@@ -138,6 +140,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
+              <Guide steps={guidance(state(), admin())} live={status() === "live"} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
@@ -165,9 +168,7 @@ export function RepositoryPage(props: { repository: string }) {
                 </Healthy>
               </Section>
               <Section id="releases" n={5}>
-                <Sheet n={5} title="Releases">
-                  <Ghost shape={<GhostRows rows={2} />} fill={<Fill icon={<Icon name="commit" />}>The host keeps no releases yet.</Fill>} />
-                </Sheet>
+                <ReleasesSection repository={name()} now={now()} />
               </Section>
               <Section id="admin" n={6}>
                 <AdminSection
@@ -214,6 +215,48 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
         <Jumps sections={SECTIONS} />
       </Show>
     </header>
+  );
+}
+
+/** What needs action, the most pressing first, each with the way to it; one line when nothing
+ * does. */
+function Guide(props: { steps: Step[]; live: boolean }) {
+  return (
+    <section class="rp-guide" aria-label="What needs action" data-guide>
+      <Sheet title="What needs action">
+        <Show when={props.steps.length > 0} fallback={<p class="rp-note">{calmLine(props.live)}</p>}>
+          <ol class="rp-rows">
+            <For each={props.steps}>{(step) => <GuideRow step={step} />}</For>
+          </ol>
+        </Show>
+      </Sheet>
+    </section>
+  );
+}
+
+function GuideRow(props: { step: Step }) {
+  const step = () => props.step;
+  const go = (e: MouseEvent) => {
+    const s = step();
+    if (!("section" in s)) return;
+    e.preventDefault();
+    jump(s.section);
+  };
+  const href = () => {
+    const s = step();
+    return "path" in s ? s.path : `#section-${s.section}`;
+  };
+  return (
+    <li class="rp-row rp-step-row" data-step={step().kind}>
+      <span class="rp-what">
+        <b>{step().name}</b>
+        <Show when={step().number}>{(n) => <span class="rp-mono"> #{n()}</span>}</Show>
+        <Show when={step().detail}>{(detail) => <span class="rp-why">{detail()}</span>}</Show>
+      </span>
+      <LinkButton kind="outline" href={href()} onClick={go} seed={step().kind} aria-label={`${step().act}: ${step().name}`}>
+        {step().act}
+      </LinkButton>
+    </li>
   );
 }
 

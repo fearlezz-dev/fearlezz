@@ -198,8 +198,15 @@ holds its listing inline (a `<script type="application/json" id="data">` block, 
 escaped), so it draws before its live connection opens.
 
 The page sits in the shell with no sidebar: the repository's name and where its default branch
-stands, then five sections stacked in its one scrolling region, which keys 1 to 5 and the
-palette jump to (a sixth, admin, comes later).
+stands, then what needs action and six sections stacked in its one scrolling region; keys 1 to
+6 and the palette jump to the sections.
+
+- **What needs action** (`ee/app/src/guidance.ts`) comes first, each line with the way there: the
+  default branch when it failed, stopped, conflicts or waits for a person, the first open change
+  that needs something with what it asks, how many more do, and what Admin holds that does not
+  settle by itself (a stuck review, or a record GitHub refused; what is only owed goes out by
+  itself). It reads the same listing and admin answer as the sections below, asks nothing of its
+  own, and says that no change needs action only while the page is connected.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
@@ -244,7 +251,12 @@ palette jump to (a sixth, admin, comes later).
   that sets the pace; section 3 how often a run passed, the checks and tests that are flaky, the check that fails
   most and every run's failed checks; section 4 each check's time trend over the runs, the quick
   steady ones folded.
-- **5 Releases**: the host keeps no releases yet, so it says so.
+- **5 Releases** reads `GET /api/v2/releases/<owner>/<repo>`: the newest ten published releases by
+  when they were published, each leading to its page on GitHub. The host only reads them, as the
+  app, with the Contents access it has, and leaves out drafts, which GitHub lists to an app that
+  may write. None published, releases GitHub does not show the app, and a GitHub that did not
+  answer (try again) are told apart.
+- **6 Admin**: what the automation could not settle by itself.
 
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
 the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
@@ -498,6 +510,7 @@ gets the permission. Its person is asked again.
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
+| `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, newest first, kept 5 minutes; `{"kind": "unavailable"}` when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
 | `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |

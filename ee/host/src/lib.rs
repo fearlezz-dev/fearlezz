@@ -35,6 +35,7 @@ mod outbox;
 mod pages;
 mod push;
 mod reconcile;
+mod releases;
 mod repository;
 mod review;
 mod room;
@@ -125,6 +126,9 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["api", "v2", "landing"]) => health::landing(env, config).await,
         ("GET", ["api", "v2", "health", owner, repo]) => {
             health::health(&req, env, config, owner, repo).await
+        }
+        ("GET", ["api", "v2", "releases", owner, repo]) => {
+            releases::releases(&req, env, config, owner, repo).await
         }
         ("POST", ["api", "v2", "login", "device"]) => cli::device(config).await,
         ("POST", ["api", "v2", "login", "token"]) => cli::token(req, env, config).await,

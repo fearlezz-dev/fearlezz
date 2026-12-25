@@ -141,6 +141,8 @@ pub struct State {
     pub(crate) held_given_up: BTreeMap<String, usize>,
     /// The answers GitHub fails, by what `marks` names of their requests, and how.
     pub(crate) failing: BTreeMap<String, Failure>,
+    /// The releases GitHub lists to the app, drafts among them, by repository.
+    pub(crate) releases: BTreeMap<String, Vec<Value>>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
@@ -365,6 +367,11 @@ impl FakeGitHub {
                     // app so they are served all the same, and private without it so they are not.
                     ("owner/showcase".to_owned(), reviewed(false, 13)),
                     ("owner/unseen".to_owned(), repo(true, Some(14), &[])),
+                    // Whose releases the tests of them read, which no other test touches.
+                    ("owner/releases".to_owned(), reviewed(true, 50)),
+                    ("owner/many-releases".to_owned(), reviewed(false, 51)),
+                    ("owner/private-releases".to_owned(), reviewed(true, 52)),
+                    ("owner/no-releases".to_owned(), reviewed(false, 53)),
                     ("owner/hidden".to_owned(), repo(true, None, &[])),
                     // The home page's GitHub calls: only `quick` reads it, and no other test
                     // touches it, so a test can count every call about it.
@@ -513,6 +520,7 @@ impl FakeGitHub {
             held: BTreeSet::new(),
             held_given_up: BTreeMap::new(),
             failing: BTreeMap::new(),
+            releases: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             bases: BTreeMap::new(),
@@ -952,6 +960,12 @@ impl FakeGitHub {
     pub(crate) fn given_up(&self, repo: &str) -> Vec<(Instant, Instant)> {
         let state = self.state.lock().unwrap();
         state.given_up.get(repo).cloned().unwrap_or_default()
+    }
+
+    /// What GitHub lists as the releases of `repo` from now on.
+    pub(crate) fn set_releases(&self, repo: &str, releases: Vec<Value>) {
+        let mut state = self.state.lock().unwrap();
+        state.releases.insert(repo.to_owned(), releases);
     }
 
     /// GitHub starts each answer `what` names (a path without its query, or the OAuth code a
@@ -1429,6 +1443,13 @@ fn answer(
         }
         ("GET", ["repos", "fearlezz-dev", "fearlezz", "releases", "latest"]) => {
             (200, json!({ "tag_name": format!("v{LATEST}") }))
+        }
+        ("GET", ["repos", owner, name, "releases"]) => {
+            let repo = format!("{owner}/{name}");
+            match state.releases.get(&repo) {
+                Some(releases) if writes_as_app(state, &repo, token) => (200, json!(releases)),
+                _ => (404, json!({"message": "Not Found"})),
+            }
         }
         ("GET", ["repos", owner, name]) => {
             let full = format!("{owner}/{name}");

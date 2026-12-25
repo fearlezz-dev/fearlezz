@@ -1,0 +1,156 @@
+//! A repository's releases, as its page lists them: what GitHub shows the app, never a draft,
+//! for whoever may read the repository, and an honest answer when GitHub gives none.
+
+use super::github::Failure;
+use super::*;
+
+/// A release as GitHub lists it; one without `published` is a draft.
+fn release(tag: &str, name: Value, published: Option<&str>) -> Value {
+    json!({
+        "tag_name": tag,
+        "name": name,
+        "draft": published.is_none(),
+        "prerelease": tag.contains("-rc"),
+        "created_at": "2026-01-01T00:00:00Z",
+        "published_at": published,
+        "html_url": format!("https://github.com/owner/any/releases/tag/{tag}"),
+        "body": "Notes nobody asked the host to pass on.",
+    })
+}
+
+fn listed(repo: &str) -> String {
+    format!("/repos/{repo}/releases")
+}
+
+/// GitHub lists drafts to an app that may write, so the host leaves them out itself, and it
+/// lists what is left by when it was published.
+pub(crate) fn releases_are_the_published_ones_newest_first() {
+    let github = &world().github;
+    let mut all = vec![
+        release("v3.0.0", json!("The next one, still secret"), None),
+        // It says it is no draft, yet nothing says when it was published.
+        json!({"tag_name": "v2.9.0", "draft": false, "published_at": null, "html_url": "https://github.com/x"}),
+        release("v1.0.0", json!("First"), Some("2026-02-01T10:00:00Z")),
+        release("v2.0.0-rc.1", json!(""), Some("2026-03-01T10:00:00Z")),
+        release("v2.0.0", Value::Null, Some("2026-04-01T10:00:00Z")),
+    ];
+    github.set_releases("owner/releases", all.clone());
+    let reader = sign_in("reader-code", "/");
+    let path = "/api/v2/releases/owner/releases";
+    let answer = get(path, &[("Cookie", &reader)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let url = |tag: &str| format!("https://github.com/owner/any/releases/tag/{tag}");
+    assert_eq!(
+        answer.json(),
+        json!({
+            "kind": "listed",
+            "releases": [
+                {"tag": "v2.0.0", "name": "v2.0.0", "published": 1_775_037_600.0, "prerelease": false, "url": url("v2.0.0")},
+                {"tag": "v2.0.0-rc.1", "name": "v2.0.0-rc.1", "published": 1_772_359_200.0, "prerelease": true, "url": url("v2.0.0-rc.1")},
+                {"tag": "v1.0.0", "name": "First", "published": 1_769_940_000.0, "prerelease": false, "url": url("v1.0.0")},
+            ],
+            "more": false,
+        }),
+        "only what is published, newest first, a release without a name by its tag"
+    );
+    assert!(
+        !answer.text().contains("secret"),
+        "nothing says a draft is there: {}",
+        answer.text()
+    );
+
+    // Kept a while: a second look asks GitHub nothing.
+    let asked = github.asked("GET", &listed("owner/releases"));
+    assert_eq!(asked, 1, "asked once so far");
+    all.push(release("v4.0.0", Value::Null, Some("2026-05-01T10:00:00Z")));
+    github.set_releases("owner/releases", all);
+    assert_eq!(get(path, &[("Cookie", &reader)]).status, 200);
+    assert_eq!(github.asked("GET", &listed("owner/releases")), asked);
+
+    // Past ten, the page is told there are more.
+    let many = (1..=12)
+        .map(|n| {
+            release(
+                &format!("v0.{n}.0"),
+                Value::Null,
+                Some(&format!("2026-01-{n:02}T00:00:00Z")),
+            )
+        })
+        .collect();
+    github.set_releases("owner/many-releases", many);
+    let answer = get("/api/v2/releases/owner/many-releases", &[]).json();
+    assert_eq!(answer["releases"].as_array().unwrap().len(), 10);
+    assert_eq!(answer["releases"][0]["tag"], "v0.12.0");
+    assert_eq!(answer["more"], true);
+}
+
+/// A private repository's releases are as hidden as its pages, and asking for them asks GitHub
+/// nothing about them.
+pub(crate) fn a_private_repositorys_releases_show_only_to_who_may_read_it() {
+    let github = &world().github;
+    github.set_releases(
+        "owner/private-releases",
+        vec![release("v1.0.0", Value::Null, Some("2026-02-01T10:00:00Z"))],
+    );
+    let path = "/api/v2/releases/owner/private-releases";
+    let stranger = sign_in("stranger-code", "/");
+    let reader = sign_in("reader-code", "/");
+    // Also once a reader's look has the host keep them.
+    for round in ["before", "after"] {
+        let answer = get(path, &[("Cookie", &stranger)]);
+        assert_eq!(answer.status, 404, "{round}: {}", answer.text());
+        let answer = get(path, &[]);
+        assert_eq!(answer.status, 401, "{round}: {}", answer.text());
+        if round == "before" {
+            assert_eq!(github.asked("GET", &listed("owner/private-releases")), 0);
+            assert_eq!(get(path, &[("Cookie", &reader)]).status, 200);
+        }
+    }
+    let answer = get(path, &[("Cookie", &reader)]);
+    assert_eq!(answer.json()["releases"][0]["tag"], "v1.0.0");
+    assert_eq!(
+        answer.header("cache-control"),
+        Some("no-store"),
+        "a browser keeps none of it"
+    );
+}
+
+/// No release, one GitHub does not show the app, and a GitHub that says nothing are three
+/// answers: only the last is an error, and none of them is kept as a list.
+pub(crate) fn releases_github_does_not_give_are_never_called_none() {
+    let github = &world().github;
+    github.set_releases("owner/no-releases", Vec::new());
+    let path = "/api/v2/releases/owner/no-releases";
+    let list = listed("owner/no-releases");
+    for how in [
+        Failure::Down,
+        Failure::Limited,
+        Failure::Secondary,
+        Failure::Empty,
+    ] {
+        let failing = github.fail(&list, how);
+        let answer = get(path, &[]);
+        assert!(
+            answer.status >= 500,
+            "{how:?}: {} {}",
+            answer.status,
+            answer.text()
+        );
+        drop(failing);
+    }
+    let failing = github.fail(&list, Failure::Refused);
+    let answer = get(path, &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({"kind": "unavailable"}),
+        "the app may not see them"
+    );
+    drop(failing);
+    let answer = get(path, &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!({"kind": "listed", "releases": [], "more": false})
+    );
+}

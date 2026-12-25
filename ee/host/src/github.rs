@@ -273,6 +273,24 @@ pub(crate) async fn latest_release(config: &Config, repo: &str) -> Result<Option
     }
 }
 
+/// The newest releases of `repo` as GitHub lists them to the app, drafts among them; None when
+/// the app is not installed there or GitHub does not show it them. Any other answer is an error.
+pub(crate) async fn releases(config: &Config, repo: &str) -> Result<Option<Vec<Value>>> {
+    let Some(token) = installation_token(config, repo).await? else {
+        return Ok(None);
+    };
+    let url = format!(
+        "{}/repos/{repo}/releases?per_page={PAGE}",
+        config.github_api
+    );
+    let reply = call(Method::Get, &url, Some(&token), None).await?;
+    match (reply.status, reply.body.as_array()) {
+        (200, Some(listed)) => Ok(Some(listed.clone())),
+        (403 | 404 | 451, _) if !reply.silent() => Ok(None),
+        _ => Err(reply.unanswered(&format!("the releases of {repo}"))),
+    }
+}
+
 /// Whether anyone may read a repository. Only the app can tell for someone without a session;
 /// a repository it is not installed on, or that is gone, counts as private. An answer that
 /// does not say is an error.

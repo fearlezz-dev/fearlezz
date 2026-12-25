@@ -39,6 +39,8 @@ mod owner;
 mod push;
 #[path = "host/reconcile.rs"]
 mod reconcile;
+#[path = "host/releases.rs"]
+mod releases;
 #[path = "host/repository.rs"]
 mod repository;
 #[path = "host/share.rs"]
@@ -981,6 +983,18 @@ fn main() {
         (
             "the_policy_decides_who_writes_notes",
             access::the_policy_decides_who_writes_notes,
+        ),
+        (
+            "releases_are_the_published_ones_newest_first",
+            releases::releases_are_the_published_ones_newest_first,
+        ),
+        (
+            "a_private_repositorys_releases_show_only_to_who_may_read_it",
+            releases::a_private_repositorys_releases_show_only_to_who_may_read_it,
+        ),
+        (
+            "releases_github_does_not_give_are_never_called_none",
+            releases::releases_github_does_not_give_are_never_called_none,
         ),
         (
             "the_cli_is_told_the_newest_release_and_the_lowest_version_taken",

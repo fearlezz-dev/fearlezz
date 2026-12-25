@@ -1,0 +1,77 @@
+import { describe, expect, test } from "bun:test";
+import type { Admin } from "./admin";
+import { calmLine, guidance } from "./guidance";
+import type { Listed, ListedStanding } from "./proof";
+
+const listed = (branch: string, standing: ListedStanding, more: Partial<Listed> = {}): Listed => ({
+  work: { repository: "owner/site", branch, pull: { number: 7, title: `feat: ${branch}` } },
+  path: `/owner/site/${branch}`,
+  seq: 1,
+  active: 0,
+  latest: null,
+  pictures: 0,
+  notes: 0,
+  weakened: false,
+  standing,
+  word: standing,
+  waits: [],
+  ...more,
+});
+const main = (standing: ListedStanding, more: Partial<Listed> = {}) => listed("main", standing, { work: { repository: "owner/site", branch: "main" }, path: "/owner/site/main", ...more });
+const works = (...works: Listed[]) => ({ repository: "owner/site", main: "main", works });
+
+const admin = (more: Partial<Admin> = {}): Admin => ({
+  role: "admin",
+  stuck: [],
+  weaker: [],
+  owed: { check_runs: 0, comments: 0, tried_at: null, error: null, next_at: null, blocked: [] },
+  roles: null,
+  swept: { at: null, open: 0 },
+  ...more,
+});
+const stuck = { path: "/owner/site/pull/7", branch: "one", title: "one", stuck: { cause: "proving", since: 0, said: "stuck" } } as Admin["stuck"][number];
+
+describe("what a repository's page says needs action", () => {
+  test("a failing default branch comes first, then the first change with what it asks, then how many more", () => {
+    const steps = guidance(
+      works(main("failed"), listed("red", "failed"), listed("look", "waits", { waits: ["2 pictures to look at", "1 open note"] }), listed("run", "running"), listed("clash", "passed", { conflict: "main" })),
+      undefined,
+    );
+    expect(steps).toEqual([
+      { kind: "branch", name: "main", detail: "failed", act: "See why", path: "/owner/site/main" },
+      { kind: "change", name: "feat: look", number: 7, detail: "2 pictures to look at, 1 open note", act: "Review it", path: "/owner/site/look" },
+      { kind: "more", name: "2 more changes need action", act: "Show them", section: "work" },
+    ]);
+  });
+
+  test("a change is named by what stops it when nothing waits for a look", () => {
+    const only = (l: Listed) => guidance(works(l), undefined)[0];
+    expect(only(listed("clash", "passed", { conflict: "main" }))).toMatchObject({ detail: "conflicts with main", act: "See why" });
+    expect(only(listed("stop", "cancelled", { word: "stopped" }))).toMatchObject({ detail: "stopped", act: "See why" });
+    // A branch without a pull request goes by its name.
+    const branch = only(listed("spike", "failed", { work: { repository: "owner/site", branch: "spike" } }));
+    expect(branch).toMatchObject({ name: "spike", detail: "failed" });
+    expect(branch).not.toHaveProperty("number");
+  });
+
+  test("what runs, passed or closed asks nothing", () => {
+    const closed = listed("gone", "waits", { work: { repository: "owner/site", branch: "gone", closed: true } });
+    expect(guidance(works(main("passed"), listed("run", "running"), listed("green", "passed"), listed("new", "none"), closed), admin())).toEqual([]);
+  });
+
+  test("Admin is named for what does not settle by itself, never for what is only on its way", () => {
+    const owed = { ...admin().owed, check_runs: 2, next_at: 60 };
+    expect(guidance(works(), admin({ owed }))).toEqual([]);
+    expect(guidance(works(), admin({ stuck: [stuck, stuck] }))).toEqual([{ kind: "admin", name: "2 reviews are stuck", act: "Go to Admin", section: "admin" }]);
+    const blocked = [{ kind: "check run", pull: 7, why: "Resource not accessible" }];
+    expect(guidance(works(), admin({ stuck: [stuck], owed: { ...owed, blocked } }))).toEqual([
+      { kind: "admin", name: "1 review is stuck, and GitHub refused what the host sent", act: "Go to Admin", section: "admin" },
+    ]);
+    expect(guidance(works(), admin({ owed: { ...owed, blocked } }))[0]?.name).toBe("GitHub refused what the host sent");
+  });
+
+  test("that nothing needs action is only said of what is known now", () => {
+    expect(calmLine(true)).toBe("No change needs action.");
+    expect(calmLine(false)).toBe("Not connected yet, so this may not be all.");
+  });
+});
