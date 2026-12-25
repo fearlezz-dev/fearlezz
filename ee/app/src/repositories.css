@@ -30,7 +30,7 @@
 .rl-detail:empty { display: none; }
 .rl-ago { color: var(--soft); font-size: 12.5px; white-space: nowrap; text-align: right; }
 .rl-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; min-width: 0; padding-right: 8px; }
-.rl-end code { font-size: 12.5px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-end code { font-size: 12.5px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .rl-end .bp-mark { font-size: 12.5px; padding: 1px 6px; margin-inline-start: 0; }
 .rl-end .rp-conflict { margin-inline-start: 0; max-width: 100%; }
 /* A base branch's name may be longer than any row: its mark wraps instead of running out. */

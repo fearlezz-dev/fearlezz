@@ -3,7 +3,7 @@
 // overview's to list; here one line leads there, by the overview's own count. Keys 1 and 2 jump
 // to the two sections. Someone signed out sees the landing.
 
-import { For, type JSX, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Show, createComputed, createEffect, createMemo, createResource, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
 import { ago } from "./ago";
 import { Fill, Ghost, GhostRows } from "./Ghost";
 import { homeOf } from "./home";
@@ -80,7 +80,7 @@ function Repositories(props: { first: Said }) {
       head={<Head home={home()} stale={why()} read={read} jumps={jumps()} />}
     >
       <Show when={home()} fallback={<Unread why={why() ?? ""} read={read} />}>
-        {(known) => <Lists home={known()} now={now()} />}
+        {(known) => <Lists home={known()} stale={!!why()} now={now()} />}
       </Show>
     </Frame>
   );
@@ -89,11 +89,12 @@ function Repositories(props: { first: Said }) {
 /** The page's name with the way to the overview, how the default branches stand, the jumps, and
  * why what is shown may be old (`stale`) or not all. */
 function Head(props: { home: Home | undefined; stale: string | undefined; read: () => Promise<void>; jumps: boolean }) {
+  const known = (home: Home) => !props.stale && !gapLine(home);
   return (
     <header class="rl-head">
       <div class="rl-title">
         <Title />
-        <Show when={props.home}>{(home) => <Inbox asks={home().asks.length} known={!props.stale && !gapLine(home())} />}</Show>
+        <Show when={props.home}>{(home) => <Inbox asks={home().asks.length} known={known(home())} />}</Show>
         <Show when={props.jumps}>
           <Jumps sections={SECTIONS} />
         </Show>
@@ -102,7 +103,7 @@ function Head(props: { home: Home | undefined; stale: string | undefined; read: 
         {(home) => (
           <>
             <Show when={home().repositories.length > 0}>
-              <Measure>{healthLine(home().repositories)}</Measure>
+              <Measure>{healthLine(home().repositories, known(home()))}</Measure>
             </Show>
             <Show
               when={props.stale}
@@ -186,7 +187,21 @@ function Section(props: { id: (typeof SECTIONS)[number]["id"]; name: string; chi
   );
 }
 
-function Lists(props: { home: Home; now: number }) {
+/** Keeps the focus in a row that moves as `changed` does: moving puts the row in the page again,
+ * and the browser then drops the focus. */
+function keepFocus(changed: () => unknown) {
+  let held: Element | null = null;
+  // Before the rows move, then after.
+  createComputed(on(changed, () => (held = document.activeElement)));
+  createEffect(
+    on(changed, () => {
+      if (held instanceof HTMLElement && held.isConnected && document.activeElement === document.body) held.focus({ preventScroll: true });
+    }),
+  );
+}
+
+function Lists(props: { home: Home; stale: boolean; now: number }) {
+  keepFocus(() => props.home);
   const repositories = () => props.home.repositories;
   const mine = () => props.home.mine;
   const numbered = (n: number) => (mine().length ? n : undefined);
@@ -232,8 +247,8 @@ function Lists(props: { home: Home; now: number }) {
           </Sheet>
         </Section>
       </Show>
-      {/* With no repository known there is nothing to count, and the sheet says why. */}
-      <Show when={repositories().length > 0}>
+      {/* The footer counts what is known now: nothing when no repository is, or the host did not answer. */}
+      <Show when={!props.stale && repositories().length > 0}>
         <TitleFooter
           cells={[
             { label: "signed in", value: props.home.login },
@@ -251,20 +266,21 @@ function Lists(props: { home: Home; now: number }) {
  * stands. The whole row leads to its page. */
 function RepositoryRow(props: { watched: Watched; now: number }) {
   const main = () => props.watched.main;
+  const about = createUniqueId();
   return (
     <li class="rl-row" data-repository={props.watched.repository} data-state={main()?.standing ?? "none"}>
       <span class="rl-what">
-        <a class="rl-name" href={`/${props.watched.repository}`}>
+        <a class="rl-name" href={`/${props.watched.repository}`} aria-describedby={`${about}-detail ${about}-end`}>
           <RepositoryName repository={props.watched.repository} />
         </a>
-        <span class="rl-detail">{openLine(props.watched)}</span>
+        <span class="rl-detail" id={`${about}-detail`}>{openLine(props.watched)}</span>
       </span>
       <span class="rl-ago">{ago(props.now - props.watched.active)}</span>
-      <span class="rl-end">
+      <span class="rl-end" id={`${about}-end`}>
         <Show when={main()} fallback={<span class="rl-detail">no run of its default branch yet</span>}>
           {(m) => (
             <>
-              <code title={m().work.branch}>{m().work.branch}</code>
+              <code>{m().work.branch}</code>
               <Standing listed={m()} />
             </>
           )}
@@ -277,17 +293,18 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
 /** One open work of the person's: its title, where it is and what waits on it, and where it
  * stands. The whole row leads to its page. */
 function WorkRow(props: { listed: Listed; now: number }) {
+  const about = createUniqueId();
   return (
     <li class="rl-row" data-listed={props.listed.path} data-state={props.listed.standing}>
       <span class="rl-what">
-        <a class="rl-name" href={props.listed.path}>
+        <a class="rl-name" href={props.listed.path} aria-describedby={`${about}-detail ${about}-end`}>
           {props.listed.work.pull?.title || props.listed.work.branch}
           <Show when={props.listed.work.pull}>{(pull) => <span class="rp-mono"> #{pull().number}</span>}</Show>
         </a>
-        <span class="rl-detail">{detailOf(props.listed)}</span>
+        <span class="rl-detail" id={`${about}-detail`}>{detailOf(props.listed)}</span>
       </span>
       <span class="rl-ago">{ago(props.now - props.listed.active)}</span>
-      <span class="rl-end">
+      <span class="rl-end" id={`${about}-end`}>
         <Standing listed={props.listed} />
         <Conflict listed={props.listed} />
       </span>

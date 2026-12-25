@@ -16,13 +16,14 @@ export function asksKnown(home: Pick<Home, "asks" | "unsure" | "finding">): stri
 }
 
 /** How many repositories there are and how their default branches stand: how many fail, or that
- * every one passed, which is only said when each has a run that did. */
-export function healthLine(repositories: readonly Watched[]): string {
+ * every one here passed, which is only said when each has a run that did and all of them are
+ * `known` now: one that is missing may be the one that fails. */
+export function healthLine(repositories: readonly Watched[], known: boolean): string {
   const n = repositories.length;
   const count = `${n} ${n === 1 ? "repository" : "repositories"}`;
   const failing = repositories.filter((r) => r.main?.standing === "failed").length;
   if (failing) return `${count} · ${failing} default ${failing === 1 ? "branch fails" : "branches fail"}`;
-  return n > 0 && repositories.every((r) => r.main?.standing === "passed") ? `${count} · every default branch passed` : count;
+  return known && n > 0 && repositories.every((r) => r.main?.standing === "passed") ? `${count} · every default branch here passed` : count;
 }
 
 /** What of a repository's open work waits for a person, whoever that is, or fails; empty when

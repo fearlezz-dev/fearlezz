@@ -4,6 +4,7 @@
 // (pages.look.ts); those only a test can reach are `repositories/<state>/<theme>`.
 
 import { type Page, type Route, expect, test } from "@playwright/test";
+import type { Home } from "../src/proof";
 import { cutOff } from "./fit";
 import { serve, settled, show } from "./host";
 import { HOME_STATES, NEEDS_STATES, REPOSITORY, REPOSITORY_STATES } from "./states";
@@ -81,6 +82,30 @@ test("the page is read again when a person returns to it, and keeps the focus", 
   await expect(link).toBeFocused();
 });
 
+test("a row that moves as it is read again keeps the focus", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.waits!);
+  const home = HOME_STATES.waits!.home as Home;
+  const last = row(page, "seamlezz/infra").getByRole("link");
+  await last.focus();
+  // Its work moved on, so it comes first now.
+  await serve(page, { home: { ...home, repositories: [...home.repositories].reverse() } });
+  await comeBack(page);
+  await expect(page.locator("[data-repository]").first()).toHaveAttribute("data-repository", "seamlezz/infra");
+  await expect(last).toBeFocused();
+});
+
+test("a row's link says where it stands to a screen reader", async ({ page }) => {
+  await show(page, LIST, HOME_STATES.waits!);
+  await expect(row(page, "seamlezz/site").getByRole("link")).toHaveAccessibleDescription(/1 waits for a person.*main.*failed/);
+  await expect(page.locator("[data-section='mine'] [data-listed] a").first()).toHaveAccessibleDescription(/seamlezz\/fearlezz.*running/);
+});
+
+test("a long branch name is read whole", async ({ page }) => {
+  await show(page, LIST, HOME_STATES["long-names"]!);
+  const cut = await page.locator("[data-repository] code").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow === "hidden").length);
+  expect(cut).toBe(0);
+});
+
 test("the keyboard reaches every part of the page", async ({ page }) => {
   await show(page, LIST, HOME_STATES.waits!);
   await page.keyboard.press("2");
@@ -122,6 +147,10 @@ test("GitHub not answering is said, beside what is known too", async ({ page }) 
   await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");
   await expect(page.locator("[data-inbox]")).toHaveCount(0);
   await expect(page.getByText("No repository has sent a proof yet")).toHaveCount(0);
+  // The repository that is missing may be the one that fails.
+  const calm = HOME_STATES.calm!.home as Home;
+  await show(page, LIST, { home: { ...calm, unsure: 1 } });
+  await expect(page.locator(".bp-measure")).toHaveText("1 repository");
   await show(page, LIST, NEEDS_STATES["unsure-some"]!);
   await expect(page.locator("[data-unsure]")).toBeVisible();
   await expect(page.locator("[data-repository]")).toHaveCount(3);
@@ -173,6 +202,8 @@ test("a host that cannot say offers to try again, and keeps what it said before"
   await comeBack(page);
   await expect(page.locator("[data-stale]")).toBeVisible();
   await expect(page.locator("[data-inbox]")).toHaveCount(0);
+  await expect(page.locator(".bp-measure")).toHaveText("1 repository");
+  await expect(page.locator(".bp-footer")).toHaveCount(0);
 });
 
 test("signed out, the page is what anyone sees", async ({ page }) => {

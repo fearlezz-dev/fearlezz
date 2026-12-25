@@ -38,15 +38,20 @@ describe("the repositories page", () => {
   });
 
   test("says how the default branches stand", () => {
-    expect(healthLine([watched("failed"), watched("passed"), watched()])).toBe("3 repositories · 1 default branch fails");
-    expect(healthLine([watched("failed"), watched("failed")])).toBe("2 repositories · 2 default branches fail");
-    expect(healthLine([watched("passed")])).toBe("1 repository · every default branch passed");
+    expect(healthLine([watched("failed"), watched("passed"), watched()], true)).toBe("3 repositories · 1 default branch fails");
+    expect(healthLine([watched("failed"), watched("failed")], true)).toBe("2 repositories · 2 default branches fail");
+    expect(healthLine([watched("passed")], true)).toBe("1 repository · every default branch here passed");
   });
 
   test("never says every default branch passed when one did not, or has no run", () => {
     for (const other of [watched(), watched("running"), watched("cancelled"), watched("waits")]) {
-      expect(healthLine([watched("passed"), other])).toBe("2 repositories");
+      expect(healthLine([watched("passed"), other], true)).toBe("2 repositories");
     }
+  });
+
+  test("never says every default branch passed when not all is known, but still says one fails", () => {
+    expect(healthLine([watched("passed")], false)).toBe("1 repository");
+    expect(healthLine([watched("passed"), watched("failed")], false)).toBe("2 repositories · 1 default branch fails");
   });
 
   test("a repository's open work waits for a person, not always this one", () => {

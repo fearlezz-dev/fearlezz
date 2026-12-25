@@ -101,7 +101,8 @@ request:
 
 | Path | Shows |
 | --- | --- |
-| `/` | The home page: what waits for a person signed in, their own work and their repositories; for anyone else what Fearlezz is and a way to sign in (see below). |
+| `/` | The overview: what needs the person signed in; for anyone else what Fearlezz is and a way to sign in (see below). |
+| `/repositories` | Their repositories, with where each default branch stands, and their own open work; signed out the same as `/`. |
 | `/<owner>/<repo>` | The repository page: its default branch, its works, its pictures and its proof's health (see below). |
 | `/<owner>/<repo>/work/<branch>` | The work's page (a branch with slashes keeps them, each segment escaped). |
 | `/<owner>/<repo>/pull/<n>` | The same page, by its pull request. |
