@@ -167,19 +167,18 @@ impl Reader {
                     *found.get_or_insert(0) += n;
                 }
                 let mut cases: Vec<Case> = Vec::new();
-                let all: Vec<regex::Captures<'_>> =
-                    failed.iter().flat_map(|f| f.captures_iter(&text)).collect();
-                for (i, caps) in all.iter().enumerate() {
-                    let Some(name) = caps.get(1).map(|m| m.as_str()) else {
-                        continue;
-                    };
-                    if !cases.iter().any(|c| c.name == name) {
-                        let start = caps
-                            .get(0)
-                            .and_then(|m| text.get(..m.start()))
+                let all: Vec<(regex::Match<'_>, &str)> = failed
+                    .iter()
+                    .flat_map(|f| f.captures_iter(&text))
+                    .filter_map(|caps| Some((caps.get(0)?, failed_name(&text, &caps)?)))
+                    .collect();
+                for (i, (matched, name)) in all.iter().enumerate() {
+                    if !cases.iter().any(|c| c.name == *name) {
+                        let start = text
+                            .get(..matched.start())
                             .and_then(|before| before.rfind('\n'))
                             .map_or(0, |n| n + 1);
-                        let next = all.get(i + 1).and_then(|c| c.get(0)).map(|m| m.start());
+                        let next = all.get(i + 1).map(|(m, _)| m.start());
                         cases.push(Case {
                             name: name.to_string(),
                             file: None,
@@ -251,6 +250,20 @@ impl Counted<Result<u64, String>> {
 }
 
 pub(crate) use fearlezz_proof::Case;
+
+/// The failed test a match of a `failed` pattern names: its first capture, or its group called
+/// `listed`, for a line any test could print, which counts only when the runner lists the name
+/// again further on, alone on an indented line, as it does at the end of its run.
+fn failed_name<'t>(text: &'t str, caps: &regex::Captures<'t>) -> Option<&'t str> {
+    let Some(name) = caps.name("listed") else {
+        return Some(caps.get(1)?.as_str());
+    };
+    let listed = text
+        .get(name.end()..)?
+        .lines()
+        .any(|line| line.starts_with(char::is_whitespace) && line.trim() == name.as_str());
+    listed.then_some(name.as_str())
+}
 
 /// How many lines of what a failed test printed its case keeps.
 const SAID: usize = 40;

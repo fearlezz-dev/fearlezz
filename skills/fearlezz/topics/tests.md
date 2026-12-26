@@ -11,6 +11,8 @@ tests = { count = '...', failed = '...', passed = '(?m)^test (.+?) \.\.\. ok$' }
 tests = { count = '...', passed = '...', skipped = '(?m)^test (.+?) \.\.\. ignored' }  # and each skipped test's name, told apart from a lost one
 ```
 
+When any test could print a line that looks like a failure, capture the name as `(?P<listed>...)` instead: it counts only when the runner names it again further on, alone on an indented line, as in the list of failures that ends a run. The rust piece reads `libtest-mimic` (tests with `harness = false`) that way, beside cargo's own tests.
+
 A test that passed on the base commit and no longer runs is told only when the reader names every test it counts: `passed` and `failed` together match exactly as many tests as `count`. It is read from a pass of the base commit that is there already (the base branch's CI proof when the proof is split over CI jobs, an earlier result on this machine otherwise), so when nothing is said and there is no such pass, no one looked.
 
 Only reports written by the run count, so an old report never passes for a new run.

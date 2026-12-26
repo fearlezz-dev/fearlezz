@@ -1221,6 +1221,22 @@ fn a_cargo_check_names_the_tests_that_fail_only_without_the_change() {
     );
 }
 
+/// The same from `libtest-mimic`, which pads each name to the longest and heads a failure
+/// without cargo's `stdout`.
+#[test]
+fn a_libtest_mimic_check_names_the_tests_that_fail_only_without_the_change() {
+    let config = CARGO
+        .replace("test is_two ... ", "test is_two         ... ")
+        .replace("---- is_two stdout ----", "---- is_two ----")
+        .replace(
+            "left: 1\\\\n\\\\n",
+            "left: 1\\\\n\\\\nfailures:\\\\n    is_two\\\\n\\\\n",
+        );
+    assert!(config.contains("    is_two\\\\n"), "{config}");
+    let red = cargo_red(&config, "is two\n");
+    assert!(red.contains("`is_two`"), "{red}");
+}
+
 #[test]
 fn a_cargo_test_that_does_not_build_on_the_base_commit_says_so() {
     let repo = cargo_repo();
