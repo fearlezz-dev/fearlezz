@@ -107,8 +107,8 @@ request:
 | `/<owner>/<repo>/pull/<n>` | The same page, by its pull request. |
 | `/-/share/<token>` | The work's page through a share link: for anyone, view only (see Share links). A GitHub owner never starts with a dash, so `/-/` names no repository. |
 | `/live/...` | A page's live connection, at `/live` before the page's path. |
-| `/settings` | Your settings: where you are signed in, your notifications and the share links you made, for the session's person only; signed out it leads to sign in first. |
-| `/login`, `/callback`, `/logout` | GitHub sign in. A sign in that did not finish stays at `/callback`, which says why in the host's own words, never the address's, and starts it again: back to where it began, or home once the sign in is too old for the host to know. |
+| `/settings` | Your settings: where you are signed in and the share links you made, for the session's person only; signed out it leads to sign in first. |
+| `/login`, `/callback`, `/logout` | GitHub sign in. |
 
 The page is a Solid app (`ee/app`) the worker serves from its static assets: the same
 `index.html` for every page, which draws itself from its live connection. An unknown work, or a
@@ -289,13 +289,6 @@ request on GitHub one click away. With nothing to do it says so, and what CI pro
 is never shown as nothing waiting. The band of the overview, a repository's page, a work's page
 and the settings names how many asks wait. Signed out, `/` is
 the landing; the list of works and repositories is at `/repositories`.
-
-**Jump.** `/` on any page, or the band's Jump, opens one list (`ee/app/src/shell/Palette.tsx`): the
-pages, the settings among them, which a phone's band has no room for; the person's works and
-repositories; and commands. Signed out it offers a sign in that leads back to the page it was
-opened on. When the host could not say who is signed in, it says that the works could not be loaded
-and offers to try again, and never tells a person who may be signed in to sign in. A share link's
-page has none of it.
 
 **Pictures.** A work's page opens with its first changed picture, large, before beside after: the
 first one a part of what was asked names, when the snapshot says what was asked, else the first
@@ -745,8 +738,7 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   the service worker subscribes again by itself when the browser ends or renews one
   (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
-  (`quiet`), so a kind added later pushes from the start. `choice_turns` holds which save of
-  them was each page's last, for at least a day, until the person's next save.
+  (`quiet`), so a kind added later pushes from the start.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
@@ -787,23 +779,12 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
 | `GET /api/v2/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
 | `POST /api/v2/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
 | `POST /api/v2/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the person lacks. |
-| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind], "turn": {"page", "n"}}`, answered as kept, each once in the order pages show them; `400` for a kind there is not or a `turn` that is none. `page` is a name the page made up (32 hex digits) and `n` counts its saves: one that ends after a later one of the same page changes nothing. Without a `turn` a save counts as it comes. |
+| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the order pages show them; `400` for a kind there is not. |
 | `POST /api/v2/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
 with Turn off and this one marked, the note for phones, Send a test (T), What pushes, and how a
-push looks. The page's head says that only you see it, or in its place the one thing that needs
-mending: push that no longer reaches this browser, since the host has a new key (Turn push on
-again), or notifications that could not be loaded (Try again). Push that is off, blocked or not
-to be had here is no fault: its card says how to get it, and notices when a person allowed
-notifications and comes back. A press the host refused says why on its own card, and one refused
-since the sign in ended leads to signing in again. One whose answer got lost goes by what the host
-lists next, and says that it failed only while the host does not show that it worked. The ticks of
-What pushes go out one request at a time, each on top of what the host kept; those that still wait when the
-page is put away go out then, as one list. Each says which save of its page it is, so an earlier one
-the host ends last never takes the newer ticks back. Saves of different pages count as they come,
-also those of a page opened again while its last one is still on its way, and a person who leaves
-the settings within the app and comes back meanwhile may still lose a tick that was on its way. `tests/ee` drives push against a fake push service that decrypts what it got with the
+push looks. `tests/ee` drives it against a fake push service that decrypts what it got with the
 browser's keys.
 
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
