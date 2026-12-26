@@ -100,6 +100,15 @@ test("a film's timeline draws what its check said happened: its steps, and a loa
   const box = (await timeline.boundingBox())!;
   await timeline.click({ position: { x: box.width * 0.45, y: 4 } });
   await expect(page.locator("[data-stage] [data-step]")).toHaveText("paid");
+  // On a phone the step takes no room of its own, so the controls stay put as it comes and goes.
+  if (test.info().project.name !== "mobile") return;
+  const places = () => page.locator("[data-stage] :is([data-play], [data-speed], .timeline)").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON()));
+  const shown = await places();
+  await page.locator("[data-stage] [data-step]").evaluate((step) => (step.textContent = "paid ".repeat(40)));
+  expect(await places(), "a long step").toEqual(shown);
+  expect((await page.locator("[data-stage] [data-step]").boundingBox())!.height, "on one line").toBeLessThan(20);
+  await page.locator("[data-stage] [data-step]").evaluate((step) => (step.style.display = "none"));
+  expect(await places(), "no step").toEqual(shown);
 });
 
 test("two films play on one timeline aligned at their marks, each holding dimmed where it has no footage", async ({ page }) => {

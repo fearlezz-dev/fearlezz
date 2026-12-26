@@ -191,6 +191,29 @@ impl Lints {
         self.0.get(&tool)
     }
 
+    /// Whether a finding of `written`, a rule of `tool` as a comment that silences it names it,
+    /// blocks.
+    pub(crate) fn blocks(&self, tool: Tool, written: &str) -> bool {
+        let last = |name: &str| name.rsplit(['/', ':', '.']).next().map(str::to_owned);
+        self.of(tool).into_iter().flatten().any(|(rule, level)| {
+            level.finding() == Some(findings::Level::Gate)
+                && match tool {
+                    // Its comments name a rule without its group, or with ESLint's prefix.
+                    Tool::Oxlint | Tool::Detekt => last(rule) == last(written),
+                    Tool::Ktlint => written.strip_prefix("ktlint:").unwrap_or(written) == rule,
+                    Tool::Clippy
+                    | Tool::Rustc
+                    | Tool::Dart
+                    | Tool::Biome
+                    | Tool::Eslint
+                    | Tool::Ruff
+                    | Tool::Golangci
+                    | Tool::Coverage
+                    | Tool::Fearlezz => tool.rule(written).as_ref() == Some(rule),
+                }
+        })
+    }
+
     /// How `head` judges the rules of `tool` more mildly than these tables: a rule at a lower
     /// level, or no longer set. Each as `lints.<tool>.<rule>` and how it weakened.
     pub(crate) fn weakenings(&self, head: &Lints, tool: Tool) -> Vec<(String, Change)> {

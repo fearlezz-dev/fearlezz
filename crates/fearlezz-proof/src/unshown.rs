@@ -3,9 +3,12 @@
 //! a commit from being proven is a blocker ([`Proof::blockers`]) and is never said here too.
 //! Derived from the proof, never stored.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::look::Change;
+use crate::suppressions::Suppression;
 use crate::{DID_NOT_RUN_FIX, Item, Proof, Ran, Verdict, plural, test_names};
 
 /// What a change says it does, by its title or commits, when a test should show it.
@@ -61,6 +64,11 @@ pub enum Unshown {
         /// Those its runner skips now.
         skipped: Vec<String>,
     },
+    /// The change tells a linter to say nothing of a rule that blocks, or of any rule.
+    Silenced {
+        /// Each place it does.
+        suppressions: Vec<Suppression>,
+    },
     /// A check did not run, so nothing says whether it holds.
     NotRun {
         /// The check.
@@ -95,8 +103,9 @@ pub enum Because {
 
 impl Proof {
     /// What the proof does not show: a claim no test bears out, then the tests that no longer
-    /// run, then the checks that did not run. Empty when it leaves nothing open that Fearlezz knows of, and for one leg of a
-    /// split run, which knows only its own checks: the gate's proof says it over every leg.
+    /// run, then what a linter was told not to say, then the checks that did not run. Empty
+    /// when it leaves nothing open that Fearlezz knows of, and for one leg of a split run,
+    /// which knows only its own checks: the gate's proof says it over every leg.
     pub fn unshown(&self) -> Vec<Unshown> {
         if self.leg.is_some() {
             return Vec::new();
@@ -134,7 +143,21 @@ impl Proof {
                 None
             }
         });
-        claim.into_iter().chain(gone).chain(not_run).collect()
+        let silenced: Vec<Suppression> = self
+            .suppressions
+            .iter()
+            .filter(|s| s.warns())
+            .cloned()
+            .collect();
+        let silenced = (!silenced.is_empty()).then_some(Unshown::Silenced {
+            suppressions: silenced,
+        });
+        claim
+            .into_iter()
+            .chain(gone)
+            .chain(silenced)
+            .chain(not_run)
+            .collect()
     }
 
     /// Whether nothing but a test could show the claim: no check failed that may hold one, and
@@ -271,6 +294,20 @@ impl Unshown {
                     what,
                     why,
                     fix: "bring them back, or say in the pull request why they can go".into(),
+                }
+            }
+            Unshown::Silenced { suppressions } => {
+                let places: BTreeSet<_> = suppressions.iter().map(|s| (&s.file, s.line)).collect();
+                let said: Vec<String> = suppressions.iter().map(Suppression::said).collect();
+                Item {
+                    what: format!(
+                        "the change silences a lint rule that blocks, or every rule, in {}",
+                        plural(places.len() as u64, "place")
+                    ),
+                    why: test_names(&said, ""),
+                    fix: "fix what the rule finds there, or say in the pull request why it has to \
+                          stay silent"
+                        .into(),
                 }
             }
             Unshown::NotRun { check, why } => Item {
