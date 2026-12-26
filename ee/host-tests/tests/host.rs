@@ -1074,6 +1074,11 @@ fn main() {
             "observing_an_unchanged_pull_request_asks_with_its_etag",
             reconcile::observing_an_unchanged_pull_request_asks_with_its_etag,
         ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_worker_never_waits_for_a_disk",
+            worker::the_worker_never_waits_for_a_disk,
+        ),
     ];
     let mut trials: Vec<Trial> = tests
         .iter()

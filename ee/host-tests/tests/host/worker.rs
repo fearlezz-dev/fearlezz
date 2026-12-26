@@ -205,3 +205,22 @@ fn free_port() -> u16 {
         .unwrap()
         .port()
 }
+
+/// The worker syncs its database on every commit, on the one thread that also serves requests and
+/// reads GitHub's answers, so its state must lie where a sync has no disk to wait for.
+#[cfg(target_os = "linux")]
+pub(crate) fn the_worker_never_waits_for_a_disk() {
+    let state = crate::world().worker.state.path();
+    let said = Command::new("stat")
+        .args(["--file-system", "--format=%T"])
+        .arg(state)
+        .output()
+        .unwrap();
+    assert!(said.status.success(), "stat failed: {said:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&said.stdout).trim(),
+        "tmpfs",
+        "the worker's state is on a disk, at {}",
+        state.display()
+    );
+}
