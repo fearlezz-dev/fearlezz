@@ -200,19 +200,8 @@ impl Mask {
 
     /// Bounding boxes of the areas left after growing the mask by `grow` pixels (city block).
     fn boxes(&self, grow: u32) -> Vec<Box4> {
-        let w = self.w;
-        self.grown(grow)
-            .parts()
-            .into_iter()
-            .map(|part| {
-                let mut b = [u32::MAX, u32::MAX, 0, 0];
-                for i in part {
-                    let (x, y) = ((i % w) as u32, (i / w) as u32);
-                    b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
-                }
-                b
-            })
-            .collect()
+        let parts = self.grown(grow).parts();
+        parts.iter().map(|part| bounds(part, self.w)).collect()
     }
 
     /// The mask grown by `by` pixels (city block).
@@ -527,16 +516,156 @@ pub(crate) fn still_diff(a: &Image, b: &Image) -> Diff {
     }
 }
 
-/// Boxes around every pixel that is not exactly the same in two stills of one size, also those
+/// The box around the pixels `part` of a picture `w` wide.
+fn bounds(part: &[usize], w: usize) -> Box4 {
+    let mut b = [u32::MAX, u32::MAX, 0, 0];
+    for i in part {
+        let (x, y) = ((i % w) as u32, (i / w) as u32);
+        b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+    }
+    b
+}
+
+/// Some pixels of one row: the row, the first across and the one after the last.
+pub(crate) type Run = [usize; 3];
+
+/// `runs`, in order, with those of a row that touch or overlap as one.
+fn joined(runs: impl IntoIterator<Item = Run>) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
+    for [y, x0, x1] in runs {
+        match out.last_mut() {
+            Some(last) if last[0] == y && x0 <= last[2] => last[2] = last[2].max(x1),
+            _ => out.push([y, x0, x1]),
+        }
+    }
+    out
+}
+
+/// One place in which pixels changed.
+pub(crate) struct Area {
+    /// The box around its changed pixels and those within [`BOX_GROW`] of them.
+    pub(crate) around: Box4,
+    /// The pixels that changed.
+    pub(crate) changed: Vec<Run>,
+    /// What says what changed: the whole box, and what is [`beside`] each piece of the change no
+    /// higher than [`TEXT_HEIGHT`], which may be past the box.
+    pub(crate) near: Vec<Run>,
+}
+
+/// How far to the left and right of a change its line says what it is, in times its height: past
+/// two letters of its size.
+const LINE: usize = 3;
+
+/// How far above and below a change its own letter is looked for, in times its height: an accent
+/// or a comma is that much lower than the letter it is on.
+const LETTER: usize = 6;
+
+/// How far to the left and right of a mark a row must be plain to end the letter it is on, in
+/// times the mark's height: past the ends of a bar up to about five times as wide as the mark, as
+/// on a T.
+const BAR: usize = 2;
+
+/// A connected piece of a change higher than this is taken for no text, so only the box around it
+/// says what it is: an edge around a card, say. Text higher than this is told apart by that alone.
+const TEXT_HEIGHT: usize = 96;
+
+/// The places in which any pixel is not exactly the same in two stills of one size, also those
 /// [`still_diff`] does not count.
-pub(crate) fn unequal(a: &Image, b: &Image) -> Vec<Box4> {
+pub(crate) fn unequal(a: &Image, b: &Image) -> Vec<Area> {
+    let w = a.w;
     let on = a.px.chunks(3).zip(b.px.chunks(3)).map(|(a, b)| a != b);
-    Mask {
-        w: a.w,
+    let mask = Mask {
+        w,
         h: a.h,
         on: on.collect(),
+    };
+    let run = |i: &usize| [i / w, i % w, i % w + 1];
+    // The area each pixel is in.
+    let mut of = vec![0u32; mask.on.len()];
+    let mut areas = Vec::new();
+    for mut grown in mask.grown(BOX_GROW).parts() {
+        grown.sort_unstable();
+        for &i in &grown {
+            of[i] = areas.len() as u32;
+        }
+        let around = bounds(&grown, w);
+        areas.push(Area {
+            around,
+            changed: joined(grown.iter().filter(|i| mask.on[**i]).map(run)),
+            near: whole(around),
+        });
     }
-    .boxes(BOX_GROW)
+    // Pieces that touch at a corner, or all but touch, are one.
+    for mut piece in mask.grown(1).parts() {
+        piece.retain(|&i| mask.on[i]);
+        let around = bounds(&piece, w);
+        if (around[3] - around[1]) as usize <= TEXT_HEIGHT {
+            let area = &mut areas[of[piece[0]] as usize];
+            area.near.extend(beside([a, b], around));
+        }
+    }
+    for area in &mut areas {
+        area.near.sort_unstable();
+        area.near = joined(std::mem::take(&mut area.near));
+    }
+    areas
+}
+
+/// Every pixel of a box, row by row.
+pub(crate) fn whole(around: Box4) -> Vec<Run> {
+    let [x0, y0, x1, y1] = around.map(|side| side as usize);
+    (y0..y1).map(|y| [y, x0, x1]).collect()
+}
+
+/// What says which word the `piece` of a change is in: what stands on its rows as far as [`LINE`]
+/// reaches, and on those of the letter right above or below it, when it is a mark on one. The
+/// letter begins within the piece's own height and ends at the first row that is plain as far as
+/// [`BAR`] reaches, so the next line of text is no part of it.
+fn beside(stills: [&Image; 2], piece: Box4) -> Vec<Run> {
+    let (w, h) = (stills[0].w, stills[0].h);
+    let [x0, y0, x1, y1] = piece.map(|side| side as usize);
+    let high = y1 - y0;
+    // Whether the pixel at `x` of the row is as the one before it, before and after.
+    let same = |y: usize, x: usize| {
+        let i = (y * w + x) * 3;
+        stills
+            .iter()
+            .all(|img| img.px[i - 3..i] == img.px[i..i + 3])
+    };
+    let row = |y: usize| {
+        // Plain ground at either end says no more than the still's own edge would, so the line
+        // ends at the last thing on it.
+        let mut from = x0.saturating_sub(LINE * high);
+        let mut to = (x1 + LINE * high).min(w);
+        while from < x0 && same(y, from + 1) {
+            from += 1;
+        }
+        while to > x1 && same(y, to - 1) {
+            to -= 1;
+        }
+        [y, from, to]
+    };
+    let plain = |y: usize| {
+        let mut strip = x0.saturating_sub(BAR * high) + 1..(x1 + BAR * high).min(w);
+        strip.all(|x| same(y, x))
+    };
+    let letter = |rows: &mut dyn Iterator<Item = usize>| {
+        let mut said = Vec::new();
+        let mut met = false;
+        for (away, y) in rows.take(LETTER * high).enumerate() {
+            let plain = plain(y);
+            if plain && (met || away >= high) {
+                break;
+            }
+            met |= !plain;
+            said.push(row(y));
+        }
+        if met { said } else { Vec::new() }
+    };
+    let mut said: Vec<Run> = (y0..y1).map(row).collect();
+    said.extend(letter(&mut (0..y0).rev()));
+    said.extend(letter(&mut (y1..h)));
+    said
 }
 
 /// Pixel `p` of `a` against pixel `q` of `b`: the squared YIQ distance, negative when `b`'s

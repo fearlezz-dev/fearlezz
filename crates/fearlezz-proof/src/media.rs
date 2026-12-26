@@ -126,9 +126,9 @@ pub struct Comparison {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Spot {
-    /// What changed, as one word: a hash of the exact pixels of its boxes before and after, and
-    /// of how the boxes lie to each other. The same word is the same change, wherever it is on
-    /// the page.
+    /// What changed, as one word: a hash of the exact pixels of its boxes and of what is beside
+    /// the change, before and after, and of how its boxes lie to each other. The same word is
+    /// the same change, wherever it is on the page and whatever stands further off.
     pub change: String,
     /// Where it is: one box, or several that may be the ends of one move, since a thing that moved
     /// went in one place and came in another.
