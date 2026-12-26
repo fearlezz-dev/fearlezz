@@ -11,7 +11,7 @@
 // between sheets, and the index pulls up from the bottom.
 
 import { checksAgainOnR } from "./StuckSheet";
-import { For, Match, Show, Switch, batch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import { For, Match, Show, Switch, batch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { fitting } from "./fit";
 import { type Menu, Reach } from "./Reach";
@@ -652,6 +652,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return refused;
   };
   const [keysShown, setKeysShown] = createSignal(false);
+  // A phone's layout has no button to close the keys with, and a desk's no index to pull up.
+  createEffect(on(phone, (is) => (is ? setKeysShown(false) : setIndexOpen(false)), { defer: true }));
   // The choice of how far a looks right reaches (Shift+Y), floating over the stage.
   const [menu, setMenu] = createSignal<Menu>(false);
   /** The items of `list` after the one at `at`, then those before it. */
@@ -829,10 +831,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
         if (!e.repeat) press("[data-stage] [data-play]");
       }
       // Esc closes what is open first, then leaves the review for the work page.
+      else if (e.key === "Escape" && indexOpen()) setIndexOpen(false);
       else if (e.key === "Escape" && keysShown()) setKeysShown(false);
       else if (e.key === "Escape" && proof()) setProof(false);
       else if (e.key === "Escape" && grown()) setGrown(false);
-      else if (e.key === "Escape" && indexOpen()) setIndexOpen(false);
       else if (e.key === "Escape" && draft() && !written()) drop();
       // Words a person wrote in the review and has not sent keep it open.
       else if (e.key === "Escape") holds() || close();
@@ -907,6 +909,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     </Show>
   );
   const sheetOf = () => `${position()} of ${of()}`;
+  const steps = (): Stepping => ({ position: position(), of: of(), unit: pass() === "changes" ? "change" : "picture", onStep: step });
 
   return (
     <div
@@ -927,9 +930,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
           fallback={
             <p class="rv-sheet-name">
               <b>{current() ? [current()!.parts.screen, current()!.parts.state].filter(Boolean).join(" · ") || current()!.picture.name : ""}</b>
-              <span class="num">
-                {position()} / {of()}
-              </span>
+              <span data-variant>{current() ? variantOf(current()!) : ""}</span>
             </p>
           }
         >
@@ -950,9 +951,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
           <button type="button" class="rv-text" data-open-proof aria-pressed={proof()} title="The rest of the proof (p)" onClick={() => setProof((v) => !v)}>
             Proof <kbd>P</kbd>
           </button>
-          <button type="button" class="rv-icon" aria-label="Show the keys" title="Keys (?)" onClick={() => setKeysShown((v) => !v)}>
-            <kbd>?</kbd>
-          </button>
+          {/* A phone has no keys to list. */}
+          <Show when={!phone()}>
+            <button type="button" class="rv-icon" aria-label="Show the keys" title="Keys (?)" onClick={() => setKeysShown((v) => !v)}>
+              <kbd>?</kbd>
+            </button>
+          </Show>
           <button type="button" class="rv-icon" data-close-review aria-label="Close the review" title="Back to the work (Esc)" onClick={close}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" />
@@ -1100,9 +1104,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
               </ol>
             )}
           </Show>
-          <Show when={phone() && current() && !isText(current()!.picture)}>
+          <Show when={phone() && current() && !isText(current()!.picture) && !isFilm(current()!.picture)}>
             <p class="rv-gestures" aria-hidden="true">
-              <span>← swipe: sheets →</span>
+              <span>swipe: next</span>
               <span>tap: before ↔ after · hold: only changes</span>
             </p>
           </Show>
@@ -1120,10 +1124,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 onlyNow={!!against()}
                 draft={composing() ? draft() : undefined}
                 time={isFilm(p().picture) ? time() : undefined}
-                position={position()}
-                of={of()}
-                unit={pass() === "changes" ? "change" : "picture"}
-                onStep={step}
+                steps={!phone() && steps()}
                 onSaid={said}
                 shows={shows()}
                 onUndo={undo}
@@ -1182,14 +1183,56 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
             </dl>
           </Show>
         </div>
+        {/* A phone steps along its foot, one place whatever the verdict's row holds. */}
         <Show when={phone()}>
-          <button type="button" class="rv-index-handle" data-open-index aria-expanded={indexOpen()} onClick={() => setIndexOpen((v) => !v)}>
-            <span class="grab" aria-hidden="true" />
-            Sheet index
-          </button>
+          <nav class="rv-foot" aria-label="Sheets">
+            <Steps
+              {...steps()}
+              between={(place) => (
+                <button type="button" class="rv-index-handle" data-open-index aria-expanded={indexOpen()} onClick={() => setIndexOpen((v) => !v)}>
+                  <span class="grab" aria-hidden="true" />
+                  Sheet index
+                  {place}
+                </button>
+              )}
+            />
+          </nav>
         </Show>
       </div>
     </div>
+  );
+}
+
+/** Which of a picture's variants it is, as the phone's band says it under its name. */
+const variantOf = (p: Shown) => [p.parts.viewport, p.parts.theme, isFilm(p.picture) ? "film" : ""].filter(Boolean).join(", ");
+
+/** Where the review is among its pictures or changes, and what steps through them. */
+interface Stepping {
+  position: number;
+  of: number;
+  /** What `position` counts: changes in the first pass, pictures in the second. */
+  unit: "change" | "picture";
+  onStep: (by: number) => void;
+}
+
+/** A step back, the place, a step on; `between` draws what holds the place. */
+function Steps(props: Stepping & { between?: ((place: JSX.Element) => JSX.Element) | undefined }) {
+  const place = (
+    <span class="num" data-position>
+      {props.unit === "change" ? "Change " : ""}
+      {props.position} of {props.of}
+    </span>
+  );
+  return (
+    <>
+      <Button kind="text" class="rv-step" aria-label={`Previous ${props.unit}`} title="Previous (k)" data-step onClick={() => props.onStep(-1)} disabled={props.position <= 1}>
+        ‹
+      </Button>
+      {props.between ? props.between(place) : place}
+      <Button kind="text" class="rv-step" aria-label={`Next ${props.unit}`} title="Next (j)" data-step onClick={() => props.onStep(1)} disabled={props.position >= props.of}>
+        ›
+      </Button>
+    </>
   );
 }
 
@@ -1424,7 +1467,8 @@ function Spot(props: { shown: Shown; files: string; phone: boolean }) {
 }
 
 /** Under the picture on the stage: what this person can say about it and where it stands, the
- * way to the next picture, the notes on it, and the note being written. */
+ * way to the next picture (a phone has that in its foot), the notes on it, and the note being
+ * written. */
 function ReviewBar(props: {
   shown: Shown;
   run: Run;
@@ -1438,11 +1482,8 @@ function ReviewBar(props: {
   onlyNow: boolean;
   draft: Draft | undefined;
   time: number | undefined;
-  position: number;
-  of: number;
-  /** What `position` counts: changes in the first pass, pictures in the second. */
-  unit: "change" | "picture";
-  onStep: (by: number) => void;
+  /** The steps through the pictures, unless they are elsewhere, as on a phone. */
+  steps: Stepping | false;
   /** Looks right was said on these, and whether the host took all of it: on to the next picture
    * that waits. */
   onSaid: (list: Shown[], taken: Promise<boolean>) => void;
@@ -1811,18 +1852,13 @@ function ReviewBar(props: {
             </p>
           )}
         </Show>
-        <span class="step">
-          <Button kind="text" class="rv-step" aria-label={`Previous ${props.unit}`} title="Previous (k)" data-step onClick={() => props.onStep(-1)} disabled={props.position <= 1}>
-            ‹
-          </Button>
-          <span class="num" data-position>
-            {props.unit === "change" ? "Change " : ""}
-            {props.position} of {props.of}
-          </span>
-          <Button kind="text" class="rv-step" aria-label={`Next ${props.unit}`} title="Next (j)" data-step onClick={() => props.onStep(1)} disabled={props.position >= props.of}>
-            ›
-          </Button>
-        </span>
+        <Show when={props.steps}>
+          {(steps) => (
+            <span class="step">
+              <Steps {...steps()} />
+            </span>
+          )}
+        </Show>
       </div>
       <Show when={props.notes.length}>
         <ol class="note-list" data-notes aria-label="Notes on this picture">
