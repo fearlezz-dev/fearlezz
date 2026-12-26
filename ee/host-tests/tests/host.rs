@@ -40,6 +40,8 @@ mod repository;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/state.rs"]
+mod state;
 #[path = "host/versions.rs"]
 mod versions;
 #[path = "host/worker.rs"]
@@ -1074,6 +1076,26 @@ fn main() {
             "observing_an_unchanged_pull_request_asks_with_its_etag",
             reconcile::observing_an_unchanged_pull_request_asks_with_its_etag,
         ),
+        #[cfg(unix)]
+        (
+            "stopping_waits_for_every_process_of_the_worker",
+            worker::stopping_waits_for_every_process_of_the_worker,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_workers_state_lies_in_memory",
+            worker::the_workers_state_lies_in_memory,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_state_goes_to_disk_when_memory_cannot_hold_it",
+            state::the_state_goes_to_disk_when_memory_cannot_hold_it,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "only_the_state_of_an_ended_run_is_cleared",
+            state::only_the_state_of_an_ended_run_is_cleared,
+        ),
     ];
     let mut trials: Vec<Trial> = tests
         .iter()
@@ -1089,6 +1111,7 @@ fn main() {
             eprintln!("wrangler dev said:\n{}", world.worker.log());
         }
         world.worker.stop();
+        world.worker.clear(conclusion.has_failed());
     }
     conclusion.exit();
 }
