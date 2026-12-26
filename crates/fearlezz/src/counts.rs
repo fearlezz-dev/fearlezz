@@ -4,6 +4,8 @@
 //! Two readers cover every runner: JUnit reports, which most runners write, and a pattern for
 //! the summary line a runner prints. The language pieces set the right one.
 
+use std::collections::HashMap;
+
 use anyhow::{Context as _, Result, bail};
 use fearlezz_proof::floor::Change;
 use quick_xml::events::{BytesStart, Event};
@@ -167,21 +169,19 @@ impl Reader {
                     *found.get_or_insert(0) += n;
                 }
                 let mut cases: Vec<Case> = Vec::new();
-                let all: Vec<regex::Captures<'_>> =
-                    failed.iter().flat_map(|f| f.captures_iter(&text)).collect();
-                for (i, caps) in all.iter().enumerate() {
-                    let Some(name) = caps.get(1).map(|m| m.as_str()) else {
-                        continue;
-                    };
-                    if !cases.iter().any(|c| c.name == name) {
-                        let start = caps
-                            .get(0)
-                            .and_then(|m| text.get(..m.start()))
+                let named = failed
+                    .as_ref()
+                    .map_or_else(Vec::new, |f| failures(&text, f));
+                for (i, (at, name)) in named.iter().enumerate() {
+                    let Some(name) = name else { continue };
+                    if !cases.iter().any(|c| c.name == *name) {
+                        let start = text
+                            .get(..*at)
                             .and_then(|before| before.rfind('\n'))
                             .map_or(0, |n| n + 1);
-                        let next = all.get(i + 1).and_then(|c| c.get(0)).map(|m| m.start());
+                        let next = named.get(i + 1).map(|(at, _)| *at);
                         cases.push(Case {
-                            name: name.to_string(),
+                            name: (*name).to_string(),
                             file: None,
                             failed: true,
                             flaky: false,
@@ -251,6 +251,72 @@ impl Counted<Result<u64, String>> {
 }
 
 pub(crate) use fearlezz_proof::Case;
+
+/// The failed tests a `failed` pattern names in `text`, each with where its match starts. A match
+/// names one by its first capture; one without it only ends what the test before it printed.
+///
+/// A group called `listed` is for a line any test can print too: it counts only below a line
+/// `failures:` that opens a run's messages, for a name that a list of failures further on holds
+/// and no other match names. Of several such lines, the first below the last opening before that
+/// list is the runner's own; when a message quoted an opening, and so none is, the last before the
+/// list stands in.
+fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, Option<&'t str>)> {
+    let mut sure = Vec::new();
+    let mut maybe: HashMap<&str, Vec<usize>> = HashMap::new();
+    for caps in pattern.captures_iter(text) {
+        let Some(at) = caps.get(0).map(|m| m.start()) else {
+            continue;
+        };
+        if let Some(name) = caps.name("listed") {
+            maybe.entry(name.as_str()).or_default().push(at);
+        } else {
+            sure.push((at, caps.get(1).map(|m| m.as_str())));
+        }
+    }
+    for name in sure.iter().filter_map(|(_, name)| *name) {
+        maybe.remove(name);
+    }
+    let (opens, lists) = listed(text);
+    for (list, name) in lists {
+        let before = opens.iter().take_while(|open| **open < list);
+        let (Some(first), Some(last)) = (before.clone().next(), before.last()) else {
+            continue;
+        };
+        let lines = maybe.get(name).into_iter().flatten();
+        let mut lines = lines.filter(|at| (*first..list).contains(at));
+        let own = lines.clone().find(|at| *at > last);
+        if let Some(at) = own.or_else(|| lines.next_back()) {
+            sure.push((*at, Some(name)));
+        }
+    }
+    sure.sort_unstable();
+    // A list can hold a name twice, and a message can quote one.
+    sure.dedup();
+    sure
+}
+
+/// What Rust's test runners say of a run's failures below a line `failures:`: where each such line
+/// that opens the messages is, and each name of a list (right below the line, behind four spaces)
+/// with where it is.
+fn listed(text: &str) -> (Vec<usize>, Vec<(usize, &str)>) {
+    let (mut opens, mut names) = (Vec::new(), Vec::new());
+    // Where the line `failures:` right above is, and whether a list goes on.
+    let (mut at, mut above, mut inside) = (0, None, false);
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let above_this = above.take();
+        inside |= above_this.is_some();
+        if let Some(name) = line.strip_prefix("    ").filter(|_| inside) {
+            names.push((at, name));
+        } else {
+            opens.extend(above_this);
+            inside = false;
+            above = (line == "failures:").then_some(at);
+        }
+        at += raw.len();
+    }
+    (opens, names)
+}
 
 /// How many lines of what a failed test printed its case keeps.
 const SAID: usize = 40;
