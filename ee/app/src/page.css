@@ -103,8 +103,8 @@
 /* A panel: the page's surface with an edge of light. */
 .glass { border: 1px solid transparent; background: var(--glass); }
 /* What a panel stands for, as a glow from its top edge and a line of light along it. */
-[data-state="passed"], .is-good { --tone: var(--ok); }
-[data-state="failed"], .is-poor { --tone: var(--bad); }
+[data-state="passed"] { --tone: var(--ok); }
+[data-state="failed"] { --tone: var(--bad); }
 [data-state="waits"], [data-state="running"] { --tone: var(--accent); }
 html { -webkit-text-size-adjust: 100%; }
 body::before { content: ""; position: absolute; inset: 0 0 auto; z-index: -1; height: 900px; background: var(--aurora); pointer-events: none; }
