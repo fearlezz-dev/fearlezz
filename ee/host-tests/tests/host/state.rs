@@ -188,7 +188,7 @@ pub(crate) fn only_the_state_of_an_ended_run_is_cleared() {
     std::os::unix::fs::symlink(&other, &link).unwrap();
 
     let next = State::in_memory_or_on_disk(base, 1);
-    assert_eq!(next.on_disk, None);
+    assert_eq!(next.on_disk, None, "the next run still finds room");
     assert!(!ended.exists(), "the ended run's state is gone");
     for kept in [
         live.folder.path(),

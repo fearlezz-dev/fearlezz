@@ -247,7 +247,9 @@ fn end_group(leader: &mut Child, patience: Duration) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = leader.wait();
+    if let Err(error) = leader.wait() {
+        eprintln!("the worker could not be waited for: {error}");
+    }
 }
 
 fn wrangler(host: &Path) -> Command {
