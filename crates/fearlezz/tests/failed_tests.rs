@@ -585,6 +585,43 @@ fn a_heading_a_failed_test_prints_is_no_failed_test_of_its_own() {
 }
 
 #[test]
+fn a_heading_said_again_on_an_indented_line_is_no_failed_test() {
+    let repo = rust_piece(
+        "\nrunning 1 test\n---- request ----\n    request\ntest sends_a_request ... ok\n\n\
+         test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+        0,
+    );
+    let out = repo.fz(&["run", "tests"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+/// A test may print its own name as a heading, before the runner does or after.
+#[test]
+fn a_failed_test_that_prints_its_own_name_keeps_why_it_failed() {
+    let list = "\n\nfailures:\n    two\n\ntest result: FAILED. 0 passed; 1 failed\n";
+    let mimic = format!(
+        "running 1 test\n---- two ----\nconnecting\ntest two ... FAILED\n\nfailures:\n\n\
+         ---- two ----\nthe reason\n{list}---- two ----\nstopped\n"
+    );
+    let cargo = format!(
+        "running 1 test\ntest two ... FAILED\n\nfailures:\n\n\
+         ---- two stdout ----\n---- two ----\nthe reason\n{list}"
+    );
+    for (printed, heading) in [
+        (mimic, "---- two ----\n"),
+        (cargo, "---- two stdout ----\n---- two ----\n"),
+    ] {
+        let (_, _, check) = prove(&rust_piece(&printed, 101));
+        assert_eq!(cases(&check), [("two".to_string(), true, false)]);
+        let output = output_of(&check, "two");
+        assert!(
+            output.starts_with(&format!("{heading}the reason")),
+            "{output}"
+        );
+    }
+}
+
+#[test]
 fn the_go_piece_names_the_tests_and_subtests_go_says_failed() {
     let repo = repo(
         r#"use = ["go"]

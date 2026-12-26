@@ -4,6 +4,8 @@
 //! Two readers cover every runner: JUnit reports, which most runners write, and a pattern for
 //! the summary line a runner prints. The language pieces set the right one.
 
+use std::collections::HashMap;
+
 use anyhow::{Context as _, Result, bail};
 use fearlezz_proof::floor::Change;
 use quick_xml::events::{BytesStart, Event};
@@ -167,20 +169,18 @@ impl Reader {
                     *found.get_or_insert(0) += n;
                 }
                 let mut cases: Vec<Case> = Vec::new();
-                let all: Vec<(regex::Match<'_>, &str)> = failed
-                    .iter()
-                    .flat_map(|f| f.captures_iter(&text))
-                    .filter_map(|caps| Some((caps.get(0)?, failed_name(&text, &caps)?)))
-                    .collect();
-                for (i, (matched, name)) in all.iter().enumerate() {
+                let named = failed
+                    .as_ref()
+                    .map_or_else(Vec::new, |f| failures(&text, f));
+                for (i, (at, name)) in named.iter().enumerate() {
                     if !cases.iter().any(|c| c.name == *name) {
                         let start = text
-                            .get(..matched.start())
+                            .get(..*at)
                             .and_then(|before| before.rfind('\n'))
                             .map_or(0, |n| n + 1);
-                        let next = all.get(i + 1).map(|(m, _)| m.start());
+                        let next = named.get(i + 1).map(|(at, _)| *at);
                         cases.push(Case {
-                            name: name.to_string(),
+                            name: (*name).to_string(),
                             file: None,
                             failed: true,
                             flaky: false,
@@ -251,18 +251,46 @@ impl Counted<Result<u64, String>> {
 
 pub(crate) use fearlezz_proof::Case;
 
-/// The failed test a match of a `failed` pattern names: its first capture, or its group called
-/// `listed`, for a line any test could print, which counts only when the runner lists the name
-/// again further on, alone on an indented line, as it does at the end of its run.
-fn failed_name<'t>(text: &'t str, caps: &regex::Captures<'t>) -> Option<&'t str> {
-    let Some(name) = caps.name("listed") else {
-        return Some(caps.get(1)?.as_str());
-    };
-    let listed = text
-        .get(name.end()..)?
-        .lines()
-        .any(|line| line.starts_with(char::is_whitespace) && line.trim() == name.as_str());
-    listed.then_some(name.as_str())
+/// The failed tests a `failed` pattern names in `text`, each with where its match starts. A match
+/// names one by its first capture. A group called `listed` is for a line any test can print too:
+/// it counts only for a name that a list of failures further on holds and no other match names,
+/// and only the last one before that list, which is the runner's own.
+fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, &'t str)> {
+    let lists = listed(text);
+    let (mut sure, mut last) = (Vec::new(), HashMap::new());
+    for caps in pattern.captures_iter(text) {
+        let Some(at) = caps.get(0) else { continue };
+        if let Some(name) = caps.name("listed").map(|m| m.as_str()) {
+            if lists.get(name).is_some_and(|list| *list >= at.end()) {
+                last.insert(name, at.start());
+            }
+        } else if let Some(name) = caps.get(1) {
+            sure.push((at.start(), name.as_str()));
+        }
+    }
+    for (_, name) in &sure {
+        last.remove(name);
+    }
+    sure.extend(last.into_iter().map(|(name, at)| (at, name)));
+    sure.sort_unstable();
+    sure
+}
+
+/// Each name in the lists of failures Rust's test runners end a run with (a line `failures:`,
+/// then right below it each name behind four spaces), with where the last one holding it is.
+fn listed(text: &str) -> HashMap<&str, usize> {
+    let mut names = HashMap::new();
+    let (mut at, mut inside) = (0, false);
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let name = line.strip_prefix("    ").filter(|_| inside);
+        if let Some(name) = name {
+            names.insert(name, at);
+        }
+        inside = name.is_some() || line == "failures:";
+        at += raw.len();
+    }
+    names
 }
 
 /// How many lines of what a failed test printed its case keeps.
