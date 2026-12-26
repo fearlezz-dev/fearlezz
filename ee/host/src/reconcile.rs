@@ -1,12 +1,12 @@
 //! Keeping each work's picture of GitHub right without depending on a webhook arriving.
 //!
 //! Every work has a `due` time (`works.due`) at which its room observes it (`observe`): it asks
-//! GitHub again for the work's pull request (open or closed, its head, title and author, whether
-//! it merges into its base), or for a work without one whether its branch is still there, then
-//! for the workflow runs of its branch, their attempts and their jobs, and keeps what changed.
-//! A job that ended closes, as cancelled, its own run if that never said done; a local run that
-//! said nothing for an hour is closed too, as it has no job. Then the review is derived again
-//! from what GitHub said, and what it asks GitHub to show is owed (`outbox.rs`).
+//! GitHub again for the work's pull request (open or closed, a draft or not, its head, title and
+//! author, whether it merges into its base), or for a work without one whether its branch is
+//! still there, then for the workflow runs of its branch, their attempts and their jobs, and keeps
+//! what changed. A job that ended closes, as cancelled, its own run if that never said done; a
+//! local run that said nothing for an hour is closed too, as it has no job. Then the review is
+//! derived again from what GitHub said, and what it asks GitHub to show is owed (`outbox.rs`).
 //!
 //! When it is due next (`schedule`): half a minute after it last moved, doubling to ten minutes
 //! while its review waits on CI or a run still runs, or its pull request has no head the host knows
@@ -37,7 +37,7 @@ use serde_json::Value;
 use worker::{D1Database, Env};
 
 use crate::work::{Derive, Event, RUNS, RunRow, Statement, Write};
-use crate::{Config, github, jobs, now, room};
+use crate::{Config, github, jobs, now, outbox, room};
 
 /// The first and the longest step while a review waits on CI, then the step while a pull request
 /// is open and otherwise, in seconds.
@@ -70,6 +70,7 @@ struct Watched {
     last_run: Option<f64>,
     closed: f64,
     mergeable: Option<f64>,
+    draft: f64,
     base: Option<String>,
     pull_title: Option<String>,
     pull_url: Option<String>,
@@ -139,7 +140,7 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
     let asked = now() as f64;
     let Some(watched) = db
         .prepare(
-            "SELECT repo, repository, branch, pull, head, gone, mergeable, base, pull_title, pull_url, author, \
+            "SELECT repo, repository, branch, pull, head, gone, mergeable, draft, base, pull_title, pull_url, author, \
              (SELECT MAX(rowid) FROM runs WHERE work = works.id) AS last_run, \
              COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed \
              FROM works WHERE id = ?1",
@@ -252,8 +253,8 @@ pub(crate) fn cancelled(run: &str, local: bool) -> Write {
 }
 
 /// Keeps what GitHub said of pull request `number` of the work: whether it is closed, its head
-/// (unless a CI run moved the head since GitHub was asked), title and author, and whether its
-/// head merges into its base. Answers whether it closed or opened again.
+/// (unless a CI run moved the head since GitHub was asked), title and author, whether it is a
+/// draft and whether its head merges into its base. Answers whether it closed or opened again.
 fn pull(
     watched: &Watched,
     work: &str,
@@ -295,6 +296,16 @@ fn pull(
                 said.author.clone().map_or(Value::Null, Into::into),
             ],
         ));
+    }
+    // Of the pull request, whatever its head: it turns with nothing pushed.
+    if said.draft != (watched.draft != 0.0) {
+        statements.push(Statement::new(
+            "UPDATE works SET draft = ?2 WHERE id = ?1",
+            [work.into(), f64::from(u8::from(said.draft)).into()],
+        ));
+    }
+    if said.draft {
+        statements.push(outbox::withdraw_merge(&watched.repo, number));
     }
     let new_head = !said.head.is_empty() && watched.head.as_deref() != Some(said.head.as_str());
     // What GitHub says of merging this head into its base: 0 conflicts, 1 merges, null while it

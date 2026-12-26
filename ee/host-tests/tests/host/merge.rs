@@ -279,3 +279,144 @@ pub(crate) fn a_merge_githubs_rules_refuse_says_githubs_own_reason() {
         "nothing merged"
     );
 }
+
+/// The review of pull request `pull` on its page once it says whether it is a draft as `draft`.
+fn once_draft(pull: u64, draft: bool) -> Value {
+    eventually(|| {
+        let review = review_of(pull);
+        if review["draft"].as_bool().unwrap_or(false) == draft {
+            Ok(review)
+        } else {
+            Err(format!("draft is not {draft}: {review:#}"))
+        }
+    })
+}
+
+/// The merge pull request `pull` owes or owed GitHub, as stored.
+fn owed_merge(pull: u64) -> Vec<Value> {
+    world().worker.query(&format!(
+        "SELECT tries FROM outbox WHERE repo = 'owner/review' AND pull = {pull} AND kind = 'merge'"
+    ))
+}
+
+/// The kinds of what pull request `pull` asks `cookie`'s person on the overview.
+fn asked_of(cookie: &str, pull: u64) -> Vec<Value> {
+    let home = get("/api/v2/home", &[("Cookie", cookie)]).json();
+    let path = format!("/owner/review/pull/{pull}");
+    home["asks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no asks: {home:#}"))
+        .iter()
+        .filter(|a| a["path"] == path.as_str())
+        .map(|a| a["kind"].clone())
+        .collect()
+}
+
+pub(crate) fn a_draft_is_not_merged_until_it_is_ready_for_review() {
+    let github = &world().github;
+    github.draft("owner/review", 847, true);
+    let head = passed(847, "merge/draft");
+    let writer = sign_in("writer-code", "/");
+    let review = once_draft(847, true);
+    assert_eq!(review["state"], "approved", "its proof stands: {review:#}");
+    assert_eq!(review["merging"], Value::Null, "{review:#}");
+    assert_eq!(check_run(&head).state(), "success", "its check stands");
+    assert_eq!(asked_of(&writer, 847), Vec::<Value>::new(), "asks nobody");
+    let answer = press(&writer, 847);
+    assert_eq!(answer.status, 409, "{}", answer.text());
+    assert!(answer.text().contains("draft"), "{}", answer.text());
+    assert_eq!(owed_merge(847), Vec::<Value>::new(), "nothing owed GitHub");
+
+    // Marked ready on GitHub, with nothing pushed.
+    github.draft("owner/review", 847, false);
+    webhook(
+        "pull_request",
+        &pull_request("ready_for_review", 847, "merge/draft", &head),
+    );
+    merging(847, "ready");
+    let review = once_draft(847, false);
+    assert_eq!(review["head"], json!(head), "{review:#}");
+    assert_eq!(asked_of(&writer, 847), [json!("merge")], "asks for it now");
+
+    // A draft again, and ready once more.
+    github.draft("owner/review", 847, true);
+    webhook(
+        "pull_request",
+        &pull_request("converted_to_draft", 847, "merge/draft", &head),
+    );
+    let review = once_draft(847, true);
+    assert_eq!(review["merging"], Value::Null, "{review:#}");
+    assert_eq!(asked_of(&writer, 847), Vec::<Value>::new(), "asks nobody");
+    github.draft("owner/review", 847, false);
+    webhook(
+        "pull_request",
+        &pull_request("ready_for_review", 847, "merge/draft", &head),
+    );
+    merging(847, "ready");
+    assert_eq!(press(&writer, 847).status, 202, "asked");
+    merging(847, "merged");
+    assert_eq!(github.merges("owner/review", 847).len(), 1, "merged once");
+}
+
+pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft() {
+    let head = passed(848, "merge/drafted");
+    merging(848, "ready");
+    let writer = sign_in("writer-code", "/");
+    let github = &world().github;
+    // GitHub fails for now, so the merge stays owed.
+    github.refuse_merge("owner/review", 848, 502, "Server Error");
+    assert_eq!(press(&writer, 848).status, 202, "asked");
+    eventually(|| match owed_merge(848).as_slice() {
+        [merge] if merge["tries"].as_f64() > Some(0.0) => Ok(()),
+        rows => Err(format!("no merge tried: {rows:?}")),
+    });
+    github.draft("owner/review", 848, true);
+    webhook(
+        "pull_request",
+        &pull_request("converted_to_draft", 848, "merge/drafted", &head),
+    );
+    let review = once_draft(848, true);
+    assert_eq!(review["merging"], Value::Null, "{review:#}");
+    assert_eq!(owed_merge(848), Vec::<Value>::new(), "nothing owed GitHub");
+
+    // Ready again: a person is asked again, and the old yes merges nothing.
+    github.merges_again("owner/review", 848);
+    github.draft("owner/review", 848, false);
+    webhook(
+        "pull_request",
+        &pull_request("ready_for_review", 848, "merge/drafted", &head),
+    );
+    merging(848, "ready");
+    wakes(848);
+    merging(848, "ready");
+    assert_eq!(
+        github.merges("owner/review", 848),
+        Vec::<Value>::new(),
+        "never merged"
+    );
+}
+
+pub(crate) fn a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one() {
+    let head = passed(849, "merge/unheard");
+    merging(849, "ready");
+    let writer = sign_in("writer-code", "/");
+    let github = &world().github;
+    // It became a draft and the webhook was lost: the page still offers the merge.
+    github.draft("owner/review", 849, true);
+    assert_eq!(press(&writer, 849).status, 202, "asked");
+    let review = once_draft(849, true);
+    assert_eq!(review["merging"], Value::Null, "{review:#}");
+    assert_eq!(owed_merge(849), Vec::<Value>::new(), "nothing owed GitHub");
+    assert_eq!(
+        github.merges("owner/review", 849),
+        Vec::<Value>::new(),
+        "nothing merged"
+    );
+    // Once ready it offers the merge afresh, with no old refusal.
+    github.draft("owner/review", 849, false);
+    webhook(
+        "pull_request",
+        &pull_request("ready_for_review", 849, "merge/unheard", &head),
+    );
+    merging(849, "ready");
+}

@@ -24,7 +24,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
-| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
+| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, a draft or not, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging) |
 
@@ -256,8 +256,8 @@ avatars on every page load from `https://avatars.githubusercontent.com`, which t
 `img-src` allows. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: what waits for this
 person (`asks`, the longest waiting first), each an open pull request whose newest head asks
-something their role lets them do (`Review::asks`): merge it (proven, looked at, and GitHub says
-it merges), look at its pictures, accept a weaker proof (an admin, and only when nothing else
+something their role lets them do (`Review::asks`): merge it (proven, looked at, no draft, and
+GitHub says it merges), look at its pictures, accept a weaker proof (an admin, and only when nothing else
 failed), a review stuck past the sweep, or a conflict with its base. What CI or an agent has to
 do first (a failed proof, an open note, a run still going) asks nobody. Beside them the open
 works those asks are of, their own open works (pull requests the `pull_request` webhook names them
@@ -373,7 +373,8 @@ longer installed, or GitHub answering `400`, `404` when it creates, `410` or `42
 `blocked` with its reason, until the review asks for another body. The outbox also holds the
 merge a person asked for: owed until GitHub says it merged, and one GitHub refuses is blocked
 with its reason in plain words, until a person asks again (the app gaining access never sends an
-old one). A merge whose review no longer passes when it is due is withdrawn, never sent.
+old one). A merge whose review no longer passes when it is due, or whose pull request became a
+draft, is withdrawn, never sent.
 
 **Merging.** A head that is proven, looked at and, as GitHub says, merges shows a Merge button on
 its work's page to who may write (`Review::merging`: ready, asked, merged, or refused with why). Pressing
@@ -384,6 +385,15 @@ asked to merge it, and a refusal shows on the page and on the overview's card. I
 request on GitHub stays one click away. A merge never lands long after it was asked: one GitHub
 cannot take within a few minutes is given up, and one the app may not make is not sent when it
 gets the permission. Its person is asked again.
+
+GitHub merges no draft, so a draft's page says it is still one where the button would be, nobody
+is asked to merge it, and `POST .../merge` answers `409`. Its review, check run and comment stay as
+for any other (`Review::draft` is said beside them). The host reads `draft` with the pull request
+each time it observes the work, which the `converted_to_draft` and `ready_for_review` actions of
+`pull_request` make due, so both ways show with nothing pushed. A merge asked for before it became a
+draft, owed or refused, is taken back; once it is ready for review a person is asked afresh. Pressing
+Merge makes the work due at once, so a draft the host did not hear of is usually noticed before the
+merge is sent; GitHub refuses it otherwise.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is
@@ -478,7 +488,7 @@ gets the permission. Its person is asked again.
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
-| `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or it is not ready. |
+| `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or a draft, or it is not ready. |
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
@@ -640,7 +650,8 @@ keeps the attempts of proof workflows the **Workflow run** event names, and
 `0022_asks.sql`, whose tables `places` and `asked` nothing reads or writes any more: they stay
 until a migration of their own drops them. The deploy also applies the
 watchdog schedule (`[triggers]` in `wrangler.toml`), and `0017_outbox_and_due.sql`, which moves
-the records the app wrote into the outbox and makes every work due once. After that, every push to `main` whose proof passes
+the records the app wrote into the outbox and makes every work due once, and `0025_drafts.sql`, which
+keeps whether a pull request is a draft and makes the works of open ones due once. After that, every push to `main` whose proof passes
 deploys itself (`.github/workflows/deploy-host.yml`, the same `host-deploy`, in the GitHub
 environment `production`, whose secret `OP_DEPLOY_TOKEN` is a 1Password service account that
 reads the Seamlezz Production vault); the Worker's secrets stay a manual `host-push-secrets`.

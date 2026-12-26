@@ -24,7 +24,8 @@
 //! merged; one GitHub refuses (not mergeable, the head moved, the app may not) is blocked with
 //! GitHub's reason in plain words, which the review says (`Review::merging`), until a person asks
 //! again: a merge is never sent by itself later, whatever the app may do by then. One whose
-//! review no longer passes when it is due is withdrawn, never sent.
+//! review no longer passes when it is due, or whose pull request became a draft, is withdrawn,
+//! never sent.
 //!
 //! Every query of the outbox is here, so the store under it can move.
 
@@ -211,6 +212,17 @@ pub(crate) async fn merge(of: &Of<'_>, head: &str, title: &str) -> worker::Resul
     .to_string();
     let hash = hash(&[head, &desired]).await?;
     Ok(upsert(of, Kind::Merge, head, 0, true, &desired, &hash))
+}
+
+/// The statement that takes back the merge asked of pull request `number` of `repo`, owed or
+/// refused, since it is a draft now: once ready for review a person is asked afresh. One GitHub
+/// made stays.
+pub(crate) fn withdraw_merge(repo: &str, number: u64) -> Statement {
+    Statement::new(
+        "DELETE FROM outbox WHERE repo = ?1 AND pull = ?2 AND kind = 'merge' \
+         AND (sent_hash IS NULL OR sent_hash != desired_hash)",
+        [repo.into(), (number as f64).into()],
+    )
 }
 
 /// A merge the pull request of work `work` owes or owed GitHub at its head, as it stands.
@@ -471,7 +483,7 @@ fn merge_refused(refused: &github::Unwritten) -> String {
 }
 
 /// Whether the merge `row` owes is still wanted: the review of the work's head, the head it is
-/// of, still passes. GitHub alone judges whether it merges.
+/// of, still passes and is no draft. GitHub alone judges whether it merges.
 async fn still_merges(db: &D1Database, work: &str, row: &Row) -> worker::Result<bool> {
     #[derive(Deserialize)]
     struct Found {
@@ -493,10 +505,11 @@ async fn still_merges(db: &D1Database, work: &str, row: &Row) -> worker::Result<
     let review: Review = serde_json::from_str(&review)?;
     Ok(row.head.as_deref() == Some(head.as_str())
         && review.head == head
-        && review.state == State::Approved)
+        && review.state == State::Approved
+        && !review.draft)
 }
 
-/// The records of `due` still to send: a merge whose review no longer passes is taken back,
+/// The records of `due` still to send: a merge no longer wanted (`still_merges`) is taken back,
 /// since the yes it was given no longer stands, and a person is asked again once it passes.
 async fn withdrawn(db: &D1Database, work: &str, due: Vec<Row>) -> worker::Result<Vec<Row>> {
     let mut kept = Vec::with_capacity(due.len());

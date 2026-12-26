@@ -64,6 +64,7 @@ fn review(state: State) -> Review {
         preview: None,
         missing: Vec::new(),
         conflict: None,
+        draft: false,
         title: Title::default(),
         stuck: None,
         merging: None,

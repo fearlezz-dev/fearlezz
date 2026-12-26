@@ -151,6 +151,8 @@ pub struct State {
     pub mergeable: BTreeMap<(String, u64), (String, Option<bool>)>,
     /// The base branch of each pull request into another one than `main`.
     pub bases: BTreeMap<(String, u64), String>,
+    /// The pull requests that are drafts, by repository and number; every other one is ready.
+    pub drafts: BTreeSet<(String, u64)>,
     /// The pull requests the webhooks a test sent brought, by repository and number.
     pub pulls: BTreeMap<(String, u64), Pull>,
     /// Where each attempt of a workflow run stands, by repository, run and attempt. GitHub
@@ -514,6 +516,7 @@ impl FakeGitHub {
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             bases: BTreeMap::new(),
+            drafts: BTreeSet::new(),
             pulls: BTreeMap::new(),
             attempts: BTreeMap::new(),
             merges: Vec::new(),
@@ -997,6 +1000,17 @@ impl FakeGitHub {
             .insert((repo.to_owned(), number), (head.to_owned(), mergeable));
     }
 
+    /// Pull request `number` of `repo` is a draft, or ready for review, while no webhook said so.
+    pub(crate) fn draft(&self, repo: &str, number: u64, draft: bool) {
+        let mut state = self.state.lock().unwrap();
+        let key = (repo.to_owned(), number);
+        if draft {
+            state.drafts.insert(key);
+        } else {
+            state.drafts.remove(&key);
+        }
+    }
+
     /// Pull request `number` of `repo` goes into `base` instead of `main`.
     pub(crate) fn goes_into(&self, repo: &str, number: u64, base: &str) {
         let mut state = self.state.lock().unwrap();
@@ -1471,12 +1485,14 @@ fn answer(
                 .bases
                 .get(&(repo.clone(), number))
                 .map_or("main", String::as_str);
+            let draft = state.drafts.contains(&(repo.clone(), number));
             let (head, mergeable) = state
                 .mergeable
                 .get(&(repo, number))
                 .cloned()
                 .unwrap_or((pull.head.clone(), Some(true)));
             let mergeable_state = match mergeable {
+                Some(true) if draft => "draft",
                 Some(true) => "clean",
                 Some(false) => "dirty",
                 None => "unknown",
@@ -1487,6 +1503,7 @@ fn answer(
                     "number": number,
                     "state": open,
                     "merged": merged,
+                    "draft": draft,
                     "mergeable": mergeable,
                     "mergeable_state": mergeable_state,
                     "title": pull.title,
@@ -1755,6 +1772,9 @@ fn answer(
             }
             if state.closed.contains(&key) {
                 return (405, json!({"message": "Pull Request is not mergeable"}));
+            }
+            if state.drafts.contains(&key) {
+                return (405, json!({"message": "Pull Request is still a draft"}));
             }
             let pull = state.pulls.get(&key).cloned().unwrap_or_default();
             let head = state

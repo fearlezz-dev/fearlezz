@@ -13,12 +13,12 @@ import type { Merging, Review, Run, Snapshot } from "./proof";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
 import { short } from "./short";
 import type { Looks } from "./rounds";
-import { type Headline, conflictBeside, headline } from "./standing";
+import { type Headline, conflictBeside, draftHeld, headline } from "./standing";
 import { StuckSheet, stuckShown } from "./StuckSheet";
 import { LookList, looksSaid } from "./WorkLooks";
 import { lastOf, webAddress } from "./work";
 
-type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "merge" | "calm";
+type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "draft" | "merge" | "calm";
 
 /** Names in a list as a sentence says them: `a`, `a and b`, `a, b and c`. */
 const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
@@ -59,6 +59,7 @@ export function Now(props: {
   };
   const kind = (): Kind => {
     if (props.state.review?.state === "conflict") return "conflict";
+    if (draftHeld(props.review, props.state.work.closed)) return "draft";
     if (toMerge()) return "merge";
     if (props.run.state === "running") return "running";
     const r = props.review;
@@ -199,6 +200,9 @@ export function Now(props: {
                 <div class="wk-act">{review("outline")}</div>
               </Sheet>
             </Match>
+            <Match when={kind() === "draft"}>
+              <Draft head={props.review!.head} pull={props.state.work.pull?.url} review={review("outline")} />
+            </Match>
             <Match when={kind() === "merge" && toMerge()}>
               {(run) => <Merge merging={props.review!.merging!} run={run()} line={headline(run(), props.review, props.viewer)} pull={props.state.work.pull?.url} review={review("outline")} />}
             </Match>
@@ -234,6 +238,28 @@ function Conflict(props: { base: string; review: Review }) {
           {props.review.state === "approved" ? `The proof of ${short(props.review.head)} stands, but` : "Until that is resolved"} GitHub cannot merge it. Rebase on {props.base} or merge it in; the push is
           proven again.
         </p>
+      </Sheet>
+    </div>
+  );
+}
+
+/** A proven change whose pull request is a draft: what holds the merge, and where to lift it. */
+function Draft(props: { head: string; pull: string | null | undefined; review: JSX.Element }) {
+  return (
+    <div data-draft-held>
+      <Sheet title="Now" end="draft">
+        <p class="wk-big">Still a draft.</p>
+        <p class="wk-soft">The proof of {short(props.head)} stands, but GitHub does not merge a draft. Mark it ready for review there first.</p>
+        <div class="wk-act">
+          {props.review}
+          <Show when={webAddress(props.pull)}>
+            {(url) => (
+              <LinkButton kind="text" href={url()} target="_blank" rel="noopener noreferrer">
+                Open on GitHub
+              </LinkButton>
+            )}
+          </Show>
+        </div>
       </Sheet>
     </div>
   );

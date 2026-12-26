@@ -1919,6 +1919,42 @@ fn an_approved_head_asks_for_a_merge_only_once_github_says_it_merges() {
 }
 
 #[test]
+fn a_draft_keeps_its_review_and_asks_for_no_merge() {
+    let draft = Actions {
+        draft: true,
+        ..Actions::default()
+    };
+    let runs = [run("r1", "aaa", RunState::Done, &[])];
+    let ready = judged("aaa", &runs, &Actions::default(), &[], &[], None);
+    let approved = judged("aaa", &runs, &draft, &[], &[], None);
+    assert!(approved.draft);
+    assert_eq!(approved.state, State::Approved, "its proof stands");
+    assert_eq!(approved.title(), ready.title());
+    assert_eq!(asked(&ready), [AskKind::Merge]);
+    assert_eq!(asked(&approved), []);
+    // Nor for one GitHub refused before it became a draft.
+    let refused = Review {
+        merging: Some(Merging::Refused { why: "no".into() }),
+        ..approved.clone()
+    };
+    assert_eq!(asked(&refused), []);
+
+    // What else it asks stays: its conflict here, its pictures below.
+    let conflicts = approved.asks(Merges::Conflicts("main"), 0.0);
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind, AskKind::Conflict);
+    let changed = [still("home", Change::Changed)];
+    let runs = [run("r1", "aaa", RunState::Done, &changed)];
+    let waits = judged("aaa", &runs, &draft, &[], &[], None);
+    assert_eq!(asked(&waits), [AskKind::Look]);
+
+    // Said only of a draft, so a review stored or read by an older version stays as it was.
+    let said = |review: &Review| serde_json::to_value(review).unwrap().get("draft").cloned();
+    assert_eq!(said(&approved), Some(serde_json::Value::Bool(true)));
+    assert_eq!(said(&ready), None);
+}
+
+#[test]
 fn a_merge_under_way_asks_nobody_and_one_github_refused_asks_again_with_why() {
     let runs = [run("r1", "aaa", RunState::Done, &[])];
     let approved = judged("aaa", &runs, &Actions::default(), &[], &[], None);
