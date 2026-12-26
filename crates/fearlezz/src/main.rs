@@ -49,6 +49,7 @@ mod showcase;
 mod sops;
 mod state;
 mod store;
+mod suppressions;
 mod tap;
 mod text;
 mod title;
@@ -782,6 +783,7 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
     } else {
         untested::note(&ctx.config, &wt, &mut proof)?;
     }
+    suppressions::note(&ctx.config, &wt, &mut proof)?;
     for leg in &found {
         proof.looks.extend(legs::looks_of(leg));
     }

@@ -325,6 +325,11 @@ impl Settings {
         })
     }
 
+    /// The lint tables, whether or not a check reads them.
+    pub(crate) fn lints(&self) -> &Lints {
+        &self.lints
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.tools.is_empty() && self.shipped.is_empty()
     }

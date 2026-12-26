@@ -6,9 +6,18 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, openIndex, pick, serve, settled, show } from "./host";
-import { MANY, REVIEW_PATH, WORK, WORK_PATH } from "./states";
+import { MANY, REVIEW_PATH, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
+/** The buttons and check boxes shown that are too small for a thumb. Not the runs' dots, which sit
+ * close together on a line that scrolls. */
+const small = (page: Page) =>
+  page.locator("[data-review] :is(button, .bp-check):visible:not(.strip button)").evaluateAll((all) =>
+    all
+      .map((b) => ({ is: b.getAttribute("aria-label") ?? b.textContent, box: b.getBoundingClientRect() }))
+      .filter(({ box }) => box.width < 44 || box.height < 44)
+      .map(({ is, box }) => `${is} ${Math.round(box.width)}x${Math.round(box.height)}`),
+  );
 const phoneOnly = () => test.skip(test.info().project.name !== "mobile", "only a phone has this layout");
 const deskOnly = () => test.skip(test.info().project.name === "mobile", "a phone has a layout of its own");
 
@@ -496,6 +505,135 @@ test("on a phone the board of how far looks right reaches leaves the index handl
   await handle.click();
   await expect(page.locator("[data-sidebar]")).toHaveAttribute("data-open", "");
   await expect(page.locator("[data-say-menu]")).toBeHidden();
+});
+
+test("on a phone the band says which variant is shown, and the place is said once, in the foot", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await pick(page, "ee-page-look/profile/mobile/dark.png");
+  await expect(page.locator(".rv-sheet-name b")).toHaveText("profile");
+  await expect(page.locator("[data-variant]")).toHaveText("mobile, dark");
+  await expect(page.locator("[data-position]")).toHaveCount(1);
+  await expect(page.locator("[data-open-index] [data-position]")).toHaveText(/^\d+ of \d+$/);
+  await expect(page.getByRole("button", { name: "Show the keys" }), "a phone has no keys").toHaveCount(0);
+});
+
+test("on a phone the steps keep their place when the verdict's row grows and when the picture does", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["needs-change"]!.world);
+  const next = page.getByRole("button", { name: "Next picture" });
+  await pick(page, "ee-page-look/profile/desktop/light.png");
+  const before = await next.boundingBox();
+  // One that looks right: Undo joins the row.
+  await pick(page, "ee-page-look/profile/desktop/dark.png");
+  await expect(page.locator("[data-withdraw]")).toBeVisible();
+  expect(await next.boundingBox()).toEqual(before);
+  const shown = await stage(page).getAttribute("data-key");
+  await next.click();
+  await expect(stage(page)).not.toHaveAttribute("data-key", shown!);
+  await page.locator("[data-full-screen]").click();
+  expect(await next.boundingBox()).toEqual(before);
+  await page.getByRole("button", { name: "Previous picture" }).click();
+  await expect(stage(page)).toHaveAttribute("data-key", shown!);
+  // The index pulls up over a grown picture too.
+  await page.locator("[data-open-index]").click();
+  await expect(page.locator("[data-sidebar] [data-picture]").first()).toBeVisible();
+  // Esc closes the index on top first, then shrinks the picture.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-open-index]")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("[data-review]")).toHaveAttribute("data-grown", "");
+});
+
+test("on a phone Esc closes the index first, then what it lay over", async ({ page }) => {
+  phoneOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  const index = page.locator("[data-open-index]");
+  for (const [key, under] of [["?", page.locator("[data-keys]")], ["p", page.locator(".rv-proof")]] as const) {
+    await page.keyboard.press(key);
+    await expect(under).toBeVisible();
+    await index.click();
+    await expect(index).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(index).toHaveAttribute("aria-expanded", "false");
+    await expect(under).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(under).toHaveCount(0);
+  }
+});
+
+test("what only one layout can close goes when the window turns into the other", async ({ page }) => {
+  deskOnly();
+  await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
+  await page.getByRole("button", { name: "Show the keys" }).click();
+  await expect(page.locator("[data-keys]")).toBeVisible();
+  await page.setViewportSize({ width: 412, height: 839 });
+  await expect(page.locator("[data-keys]")).toHaveCount(0);
+  // Nor does the index a phone pulled up stay open where nobody sees it, to take an Esc.
+  await page.locator("[data-full-screen]").click();
+  await page.locator("[data-open-index]").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator("[data-review]")).not.toHaveAttribute("data-phone");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).not.toHaveAttribute("data-grown");
+});
+
+test("on a phone every button around the picture is big enough for a thumb", async ({ page }) => {
+  phoneOnly();
+  for (const [state, key] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/light.png"], [WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png"], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png"], [WORK["no-before"]!.world, "ee-page-look/checkout/desktop.webm"]] as const) {
+    // The same address again would keep the page of the state before.
+    await page.goto("about:blank");
+    await show(page, REVIEW_PATH, state);
+    await pick(page, key);
+    if (key.endsWith(".webm")) await expect(stage(page).locator("[data-play]")).toBeVisible();
+    expect(await small(page), key).toEqual([]);
+    await page.locator("[data-whole]").click();
+    await expect(page.locator("form[data-compose]")).toBeVisible();
+    expect(await small(page), `a note on ${key}`).toEqual([]);
+    await page.locator("[data-say-more]").click();
+    await expect(page.locator("[data-say-menu]")).toBeVisible();
+    expect(await small(page), `the board of ${key}`).toEqual([]);
+  }
+});
+
+test("on a phone the stamp is on the picture, also under a strip of runs, over a film's controls in a low window, and on a text", async ({ page }) => {
+  phoneOnly();
+  for (const [state, key, height] of [[WORK["needs-change"]!.world, "ee-page-look/profile/desktop/dark.png", 839], [UNSTABLE_WORLD, "ee-page-look/profile/desktop/dark.png", 839], [WORK["no-before"]!.world, "ee-page-look/checkout/desktop.webm", 553], [WORK["waits-for-you"]!.world, "ee-page-look/manifests/deployment.yaml", 839]] as const) {
+    await page.setViewportSize({ width: 412, height });
+    // The same address again would keep the page of the state before.
+    await page.goto("about:blank");
+    await show(page, REVIEW_PATH, state);
+    await pick(page, key);
+    if (await page.locator('[data-say="looks_right"][aria-pressed="false"]').count()) {
+      // Said, the review moves on: back to it.
+      await onScreen(page);
+      await page.locator('[data-say="looks_right"]').click();
+      await expect(stage(page)).not.toHaveAttribute("data-key", key);
+      await pick(page, key);
+    }
+    await expect(page.locator("[data-stamp]")).toBeVisible();
+    // Once the drawing is fitted, the stamp stands within the picture.
+    await expect
+      .poll(async () => {
+        const sheet = (await stage(page).locator("figure.plate > .frame:visible, .diff-lines").boundingBox())!;
+        const stamp = (await page.locator("[data-stamp]").boundingBox())!;
+        // How far it is inside on each side: the least of them.
+        return Math.min(stamp.y - sheet.y, sheet.y + sheet.height - stamp.y - stamp.height, stamp.x - sheet.x, sheet.x + sheet.width - stamp.x - stamp.width);
+      }, key)
+      .toBeGreaterThanOrEqual(0);
+    // The board opens over the stamp.
+    await page.locator("[data-say-more]").click();
+    // It takes its place a moment after it opens. The stamp is moved to where the board is, and takes
+    // presses, so what is on top there can be asked.
+    const covered = () =>
+      page.locator("[data-say-menu]").evaluate((menu) => {
+        const stamp = document.querySelector<HTMLElement>("[data-stamp]")!;
+        stamp.style.pointerEvents = "auto";
+        stamp.style.top = `${menu.getBoundingClientRect().y - stamp.parentElement!.getBoundingClientRect().y + 8}px`;
+        const s = stamp.getBoundingClientRect();
+        return menu.contains(document.elementFromPoint(s.x + s.width / 2, s.y + s.height / 2));
+      });
+    await expect.poll(covered, `the board is over the stamp on ${key}`).toBe(true);
+  }
 });
 
 test("on a phone the sheet index pulls up from the bottom and closes once a picture is picked", async ({ page }) => {

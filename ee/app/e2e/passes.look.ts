@@ -30,6 +30,18 @@ test("the work page opens the review, which fills the window and never scrolls",
   await expect(page).not.toHaveURL(/#review$/);
 });
 
+test("a narrow phone's foot keeps the place among the changes on one line", async ({ page }) => {
+  test.skip(test.info().project.name !== "mobile", "only a phone has the foot");
+  await page.setViewportSize({ width: 360, height: 740 });
+  await show(page, REVIEW_PATH, CHANGES);
+  const place = page.locator("[data-open-index] [data-position]");
+  await expect(place).toHaveText("Change 1 of 2");
+  expect((await place.boundingBox())!.height, "one line").toBeLessThan(30);
+  const [handle, first, last] = await Promise.all([page.locator("[data-open-index]"), page.locator("[data-open-index] .grab"), place].map((l) => l.boundingBox()));
+  expect(first!.x, "nothing runs out on the left").toBeGreaterThanOrEqual(handle!.x);
+  expect(last!.x + last!.width, "nor on the right").toBeLessThanOrEqual(handle!.x + handle!.width);
+});
+
 test("pass 1 lists changes biggest first and y judges every picture of one", async ({ page }) => {
   await show(page, REVIEW_PATH, CHANGES);
   await expect(page.locator("[data-review]")).toHaveAttribute("data-pass", "changes");
