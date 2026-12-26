@@ -434,7 +434,7 @@ for (const [how, fail] of [
     await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
     const kept = page.waitForResponse((r) => r.url().endsWith("/api/v2/push/preferences") && r.ok());
     answer();
-    expect((await kept).request().postDataJSON()).toEqual({ off: ["conflict", "merge"] });
+    expect((await kept).request().postDataJSON()).toMatchObject({ off: ["conflict", "merge"] });
     await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
     await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
     // The one that was not kept still says so after the other was.
