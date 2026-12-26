@@ -17,7 +17,7 @@ import { Measure } from "./parts/Measure";
 import { TitleFooter } from "./parts/TitleBlock";
 import type { Home, Listed, Watched } from "./proof";
 import { type Said, keepReading } from "./reading";
-import { asksKnown, detailOf, healthLine, inboxLine, openLine } from "./repositories";
+import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine } from "./repositories";
 import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -277,7 +277,7 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
   const main = () => props.watched.main;
   const about = createUniqueId();
   return (
-    <li class="rl-row" data-repository={props.watched.repository} data-state={main()?.standing ?? "none"}>
+    <li class="rl-row" data-repository={props.watched.repository} data-state={mainStands(props.watched)}>
       <span class="rl-what">
         <a class="rl-name" href={`/${props.watched.repository}`} aria-describedby={`${about}-detail ${about}-end`}>
           <RepositoryName repository={props.watched.repository} />
@@ -291,7 +291,11 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
           {(m) => (
             <>
               <code>{m().work.branch}</code>
-              <Standing listed={m()} />
+              <Show when={mainStands(props.watched) === "local"} fallback={<Standing listed={m()} />}>
+                <Mark level="quiet" seed={m().path}>
+                  local run
+                </Mark>
+              </Show>
             </>
           )}
         </Show>

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Listed, ListedStanding, Waiting, Watched } from "./proof";
-import { asksKnown, detailOf, healthLine, inboxLine, openLine } from "./repositories";
+import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine } from "./repositories";
 
 const listed = (standing: ListedStanding, more: Partial<Listed> = {}): Listed => ({
   work: { repository: "owner/site", branch: "feat/one", pull: { number: 1, title: "feat: one" } },
@@ -54,12 +54,21 @@ describe("the repositories page", () => {
     expect(healthLine([watched("passed"), watched("failed")], false)).toBe("2 repositories · 1 default branch fails");
   });
 
-  test("a local run of a default branch neither passes nor fails it, and its row says it is one", () => {
-    const local = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 0 } as NonNullable<Listed["latest"]>;
-    const here = (standing: ListedStanding): Watched => ({ ...watched("passed", 1), main: listed(standing, { latest: local }) });
-    expect(healthLine([watched("passed"), here("passed")], true)).toBe("2 repositories");
-    expect(healthLine([watched("passed"), here("failed")], true)).toBe("2 repositories");
-    expect(openLine(here("passed"))).toBe("local run, not reviewed · 1 waits for a person");
+  test("a local run of a default branch neither passes nor fails it", () => {
+    const run = { head: "a", state: "done", failed: 0 } as const;
+    const by = (source: NonNullable<Listed["latest"]>["source"]) => (standing: ListedStanding): Watched => ({
+      ...watched(standing, 1),
+      main: listed(standing, { latest: { ...run, source } as NonNullable<Listed["latest"]> }),
+    });
+    const local = by({ kind: "local", login: "mara" });
+    const ci = by({ kind: "ci" } as NonNullable<Listed["latest"]>["source"]);
+    for (const standing of ["passed", "failed", "running", "waits", "cancelled"] as const) {
+      expect(mainStands(local(standing))).toBe("local");
+      expect(mainStands(ci(standing))).toBe(standing);
+      expect(healthLine([watched("passed"), local(standing)], true)).toBe("2 repositories");
+    }
+    expect(mainStands(watched())).toBe("none");
+    expect(healthLine([ci("passed"), ci("failed")], true)).toBe("2 repositories · 1 default branch fails");
   });
 
   test("a repository's open work waits for a person, not always this one", () => {

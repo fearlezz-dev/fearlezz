@@ -70,14 +70,29 @@ test("repositories come first with where each default branch stands, then the pe
   await expect(page.locator("[data-inbox]")).toHaveText("2 asks need you");
 });
 
-test("a local run of a default branch is said, and never counts as passed", async ({ page }) => {
+test("a local run of a default branch says only that, passed or failed, where CI's says how it went", async ({ page }) => {
   const home = HOME_STATES.waits!.home as Home;
-  const [first] = home.repositories;
-  const main = first!.main!;
-  const local = { ...first!, main: { ...main, latest: { ...main.latest!, source: { kind: "local" as const, login: "mara" } } } };
-  await show(page, LIST, { home: { ...home, repositories: [local] } });
-  await expect(row(page, REPOSITORY)).toContainText("local run, not reviewed · 2 wait for a person, 1 failing");
-  await expect(page.locator(".bp-measure")).toHaveText("1 repository");
+  const passed = home.repositories.find((r) => r.main?.standing === "passed")!;
+  const failed = home.repositories.find((r) => r.main?.standing === "failed")!;
+  const mark = (repository: string) => row(page, repository).locator(".bp-mark");
+  const locally = (r: Home["repositories"][number]) => ({ ...r, main: { ...r.main!, latest: { ...r.main!.latest!, source: { kind: "local" as const, login: "mara" } } } });
+
+  await show(page, LIST, { home: { ...home, repositories: [passed, failed] } });
+  await expect(mark(passed.repository)).toHaveText("passed");
+  await expect(mark(passed.repository)).toHaveClass(/bp-mark-strong is-ok/);
+  await expect(mark(failed.repository)).toHaveText("failed");
+  await expect(mark(failed.repository)).toHaveClass(/bp-mark-strong is-pen/);
+  await expect(page.locator(".bp-measure")).toHaveText("2 repositories · 1 default branch fails");
+
+  await show(page, LIST, { home: { ...home, repositories: [locally(passed), locally(failed)] } });
+  for (const { repository } of [passed, failed]) {
+    await expect(row(page, repository)).toHaveAttribute("data-state", "local");
+    await expect(mark(repository)).toHaveText("local run");
+    await expect(mark(repository)).toHaveClass(/bp-mark-quiet/);
+    await expect(row(page, repository).getByRole("link")).toHaveAccessibleDescription(/local run$/);
+    await expect(row(page, repository)).not.toContainText(/passed|failed/);
+  }
+  await expect(page.locator(".bp-measure")).toHaveText("2 repositories");
   await stills(page, "repositories/local-run");
 });
 
