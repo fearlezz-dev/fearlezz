@@ -241,24 +241,8 @@ Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository
 work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
 overview page; `fearlezz --all` prints text.
 
-**The home page** is the same app for anyone. Signed out it is the landing page
-(`ee/app/src/Landing.tsx`, its parts in `ee/app/src/landing/`), which scrolls as any page does
-and looks the same in light and dark. It asks whether a person got what they asked for, one point
-at a time, each with a picture of its own from a made up shop. What an agent says stands on paper
-with an arrow from each claim to what the proof shows of it on blueprint: one shown, one that
-waits for a person's look, one test that was skipped. That list is an example, and says so: no run
-sends the host the parts of a request. Then a checkout before and after, side by side, or on a
-phone on each other with two buttons that flip them in place: what the customer typed falls out of
-the old one letter by letter and lies on the edge of the next sheet (`landing/heap.ts`), and
-paying again there loses it again; a recording stopped at its bad moment with a note on it, what
-the agent gets of that, and the next run's recording; a test that fails on the old code, with the
-bug drawn under a glass there, beside one that passes on it too, which the bug walks past
-(`landing/Bug.tsx`); a skipped test (a warning), still on its list, and a removed check (needs
-approval), cut out of it; and how to start (the setup line, with a button that copies it, or
-selects it when the browser refuses), where a copy puts a glass over the bug that got away. Its
-pencil strokes, its letters, its bug and its recording play once when they are reached
-(`landing/play.ts`); its words never wait for them, and without motion everything stands there
-whole. `G` signs in from anywhere on it. Its foot says how the host's own newest proof stands,
+**The home page** is the same app for anyone. Signed out it is the landing page, where `G` signs
+in. Its examples are made up; its foot says how the host's own newest proof stands,
 from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
 `SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
 cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'
