@@ -621,6 +621,52 @@ fn a_failed_test_that_prints_its_own_name_keeps_why_it_failed() {
     }
 }
 
+/// Cargo runs every test program into one log, so an earlier one may have failed already, and a
+/// message may quote what another runner printed.
+#[test]
+fn each_failed_program_keeps_why_its_own_test_failed() {
+    let list = |name: &str| {
+        format!("\n\nfailures:\n    {name}\n\ntest result: FAILED. 0 passed; 1 failed\n\n")
+    };
+    let cargo = format!(
+        "running 1 test\ntest one ... FAILED\n\nfailures:\n\n---- one stdout ----\nboom\n{}",
+        list("one")
+    );
+    let mimic = |message: &str| {
+        format!(
+            "running 1 test\n---- two ----\nconnecting\ntest two ... FAILED\n\nfailures:\n\n\
+             ---- two ----\n{message}\n{}",
+            list("two")
+        )
+    };
+    for (printed, named, reason) in [
+        (
+            format!("{cargo}{}", mimic("the reason")),
+            &["one", "two"][..],
+            "the reason",
+        ),
+        (
+            mimic("the reason\nfailures:\n\nquoted"),
+            &["two"][..],
+            "the reason",
+        ),
+        (
+            format!("{}{}", mimic("the reason"), mimic("another")),
+            &["two"][..],
+            "the reason",
+        ),
+    ] {
+        let (_, _, check) = prove(&rust_piece(&printed, 101));
+        let failed: Vec<String> = cases(&check).into_iter().map(|c| c.0).collect();
+        assert_eq!(failed, named, "{printed}");
+        let output = output_of(&check, "two");
+        assert!(
+            output.starts_with(&format!("---- two ----\n{reason}")),
+            "{output}"
+        );
+    }
+}
+
 #[test]
 fn the_go_piece_names_the_tests_and_subtests_go_says_failed() {
     let repo = repo(

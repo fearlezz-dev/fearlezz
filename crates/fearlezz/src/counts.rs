@@ -253,50 +253,64 @@ pub(crate) use fearlezz_proof::Case;
 
 /// The failed tests a `failed` pattern names in `text`, each with where its match starts. A match
 /// names one by its first capture. A group called `listed` is for a line any test can print too:
-/// it counts only for a name that a list of failures further on holds and no other match names,
-/// and only the first one after a line `failures:`, below which the runner says why each failed.
+/// it counts only below a line `failures:` that opens a run's messages, for a name that a list of
+/// failures further on holds and no other match names. Of several such lines, the first below the
+/// last opening before that list is the runner's own; when a message quoted an opening, and so
+/// none is, the last before the list stands in.
 fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, &'t str)> {
-    let (from, lists) = listed(text);
-    let (mut sure, mut first) = (Vec::new(), HashMap::new());
+    let mut sure = Vec::new();
+    let mut maybe: HashMap<&str, Vec<usize>> = HashMap::new();
     for caps in pattern.captures_iter(text) {
-        let Some(at) = caps.get(0) else { continue };
-        if let Some(name) = caps.name("listed").map(|m| m.as_str()) {
-            let below = from.is_some_and(|from| from < at.start());
-            if below && lists.get(name).is_some_and(|list| *list >= at.end()) {
-                first.entry(name).or_insert(at.start());
-            }
+        let Some(at) = caps.get(0).map(|m| m.start()) else {
+            continue;
+        };
+        if let Some(name) = caps.name("listed") {
+            maybe.entry(name.as_str()).or_default().push(at);
         } else if let Some(name) = caps.get(1) {
-            sure.push((at.start(), name.as_str()));
+            sure.push((at, name.as_str()));
         }
     }
     for (_, name) in &sure {
-        first.remove(name);
+        maybe.remove(name);
     }
-    sure.extend(first.into_iter().map(|(name, at)| (at, name)));
+    let (opens, lists) = listed(text);
+    for (list, name) in lists {
+        let before = opens.iter().take_while(|open| **open < list);
+        let (Some(first), Some(last)) = (before.clone().next(), before.last()) else {
+            continue;
+        };
+        let lines = maybe.get(name).into_iter().flatten();
+        let mut lines = lines.filter(|at| (*first..list).contains(at));
+        let own = lines.clone().find(|at| *at > last);
+        if let Some(at) = own.or_else(|| lines.next_back()) {
+            sure.push((*at, name));
+        }
+    }
     sure.sort_unstable();
     sure
 }
 
-/// Each name in the lists of failures Rust's test runners end a run with (a line `failures:`,
-/// then right below it each name behind four spaces), with where the last one holding it is, and
-/// where the first line `failures:` is.
-fn listed(text: &str) -> (Option<usize>, HashMap<&str, usize>) {
-    let (mut first, mut names) = (None, HashMap::new());
-    let (mut at, mut inside) = (0, false);
+/// What Rust's test runners say of a run's failures below a line `failures:`: where each such line
+/// that opens the messages is, and each name of a list (right below the line, behind four spaces)
+/// with where it is.
+fn listed(text: &str) -> (Vec<usize>, Vec<(usize, &str)>) {
+    let (mut opens, mut names) = (Vec::new(), Vec::new());
+    // Where the line `failures:` right above is, and whether a list goes on.
+    let (mut at, mut above, mut inside) = (0, None, false);
     for raw in text.split_inclusive('\n') {
         let line = raw.trim_end_matches(['\n', '\r']);
-        let name = line.strip_prefix("    ").filter(|_| inside);
-        if let Some(name) = name {
-            names.insert(name, at);
+        let above_this = above.take();
+        inside |= above_this.is_some();
+        if let Some(name) = line.strip_prefix("    ").filter(|_| inside) {
+            names.push((at, name));
+        } else {
+            opens.extend(above_this);
+            inside = false;
+            above = (line == "failures:").then_some(at);
         }
-        let opens = line == "failures:";
-        if opens {
-            first.get_or_insert(at);
-        }
-        inside = name.is_some() || opens;
         at += raw.len();
     }
-    (first, names)
+    (opens, names)
 }
 
 /// How many lines of what a failed test printed its case keeps.
