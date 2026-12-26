@@ -182,7 +182,7 @@ pub trait Reread {
 }
 
 /// The first frames of one film's states around the place the comparison has reached: it
-/// reads ahead as asked and forgets states the path has passed.
+/// reads ahead as asked and forgets states no later moment needs.
 pub(crate) struct Window<'f, R> {
     film: &'f Film,
     read: R,
@@ -230,18 +230,6 @@ impl<'f, R: Reread> Window<'f, R> {
             self.images.push_back(image);
         }
         Ok(())
-    }
-
-    /// State `c` and its neighbours.
-    pub(crate) fn near(
-        &self,
-        c: usize,
-        keep: impl Fn(usize) -> bool,
-    ) -> Result<Vec<&Image>, Unfit> {
-        (c.saturating_sub(1)..(c + 2).min(self.film.states.len()))
-            .filter(|&x| x == c || keep(x))
-            .map(|x| self.image(x))
-            .collect()
     }
 
     /// State `i`, which a span must have made available.

@@ -7,8 +7,8 @@
 //! palette) are read as RGB.
 //!
 //! Films are read twice: once for the states' timing and thumbnails, and once more, both
-//! films in step along the matched path, for the pixel diffs. Only a few states are in
-//! memory at a time, however long or busy a film is. The second read asks ffmpeg for the
+//! films in step along their time, for the pixel diffs. Only the states a few seconds around the
+//! moment compared are in memory, however long a film is. The second read asks ffmpeg for the
 //! states' first frames only, so it decodes the film but sends few frames.
 #![expect(
     clippy::indexing_slicing,
