@@ -98,7 +98,7 @@ runs:
           exit 1
         fi
         if ! nix profile install "$package"; then
-          echo "::error::$package did not install, see above; it is pinned by devenv.lock, or by the action for a project without one; run devenv update, after naming a newer nixpkgs in devenv.yaml when it is held at an old release"
+          echo "::error::$package did not install, see above; it is pinned by devenv.lock, or by the action for a project without one; when that nixpkgs is at fault, run devenv update, after naming a newer nixpkgs in devenv.yaml when it is held at an old release"
           exit 1
         fi
     - name: Install Fearlezz

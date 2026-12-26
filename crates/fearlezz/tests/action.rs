@@ -233,7 +233,7 @@ fn a_devenv_that_does_not_install_fails_the_step_and_says_what_to_change() {
         installed.said.contains(&format!(
             "::error::github:cachix/devenv-nixpkgs/{REV}#devenv did not install"
         )) && installed.said.contains(
-            "pinned by devenv.lock, or by the action for a project without one; run devenv update"
+            "pinned by devenv.lock, or by the action for a project without one; when that nixpkgs is at fault, run devenv update"
         ),
         "{}",
         installed.said
