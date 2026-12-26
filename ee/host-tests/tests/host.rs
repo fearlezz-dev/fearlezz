@@ -40,6 +40,8 @@ mod repository;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/state.rs"]
+mod state;
 #[path = "host/versions.rs"]
 mod versions;
 #[path = "host/worker.rs"]

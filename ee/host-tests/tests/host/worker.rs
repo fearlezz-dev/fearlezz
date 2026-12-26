@@ -28,12 +28,15 @@ pub struct Worker {
     /// wrangler, the leader of a process group that holds workerd too.
     child: Mutex<Child>,
     state: tempfile::TempDir,
+    logs: tempfile::TempDir,
 }
 
 impl Worker {
     pub(crate) fn start(github: &str, app_key_pem: &str, vapid_pem: &str) -> Worker {
         let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host");
-        let state = state_dir();
+        let state = crate::state::folder();
+        // On disk, where it outlives a run that is killed.
+        let logs = tempfile::tempdir().unwrap();
         let persist = state.path().to_str().unwrap().to_owned();
         let migrated = wrangler(&host)
             .args([
@@ -99,7 +102,7 @@ impl Worker {
         for (name, value) in vars {
             cmd.arg("--var").arg(format!("{name}:{value}"));
         }
-        let log = std::fs::File::create(state.path().join("wrangler.log")).unwrap();
+        let log = std::fs::File::create(logs.path().join("wrangler.log")).unwrap();
         let child = cmd
             .stdout(log.try_clone().unwrap())
             .stderr(log)
@@ -110,6 +113,7 @@ impl Worker {
             files,
             child: Mutex::new(child),
             state,
+            logs,
         };
         worker.wait_ready();
         worker
@@ -171,7 +175,7 @@ impl Worker {
     }
 
     pub fn log(&self) -> String {
-        std::fs::read_to_string(self.state.path().join("wrangler.log")).unwrap_or_default()
+        std::fs::read_to_string(self.logs.path().join("wrangler.log")).unwrap_or_default()
     }
 
     /// Stops wrangler and the workerd it runs, which share its process group.
@@ -183,28 +187,13 @@ impl Worker {
         let _ = child.wait();
     }
 
-    /// Deletes the stopped worker's state, about 100 MB which would stay in memory: the world
-    /// that holds it is never dropped.
+    /// Deletes what the stopped worker kept: the world that holds it is never dropped.
     pub(crate) fn clear(&self) {
-        if let Err(error) = std::fs::remove_dir_all(self.state.path()) {
-            eprintln!(
-                "the worker's state stays at {}: {error}",
-                self.state.path().display()
-            );
+        for folder in [&self.state, &self.logs] {
+            if let Err(error) = std::fs::remove_dir_all(folder.path()) {
+                eprintln!("{} stays: {error}", folder.path().display());
+            }
         }
-    }
-}
-
-/// A folder for the worker's state, in memory where the machine has such a place. On a disk that
-/// other work keeps busy one sync can take longer than the 10 seconds the host gives GitHub, and
-/// nothing the worker serves moves on meanwhile. The state only has to outlive this run, so it
-/// loses nothing by never reaching a disk.
-fn state_dir() -> tempfile::TempDir {
-    let memory = Path::new("/dev/shm");
-    if memory.is_dir() {
-        tempfile::tempdir_in(memory).unwrap()
-    } else {
-        tempfile::tempdir().unwrap()
     }
 }
 
@@ -231,9 +220,12 @@ fn free_port() -> u16 {
 }
 
 /// The worker syncs its database on every commit, on the one thread that also serves requests and
-/// reads GitHub's answers, so its state must lie where a sync has no disk to wait for.
+/// reads GitHub's answers, so its state must lie where a sync has no disk to wait for, on a machine that has such a place.
 #[cfg(target_os = "linux")]
 pub(crate) fn the_worker_never_waits_for_a_disk() {
+    if crate::state::memory().is_none() {
+        return;
+    }
     let state = crate::world().worker.state.path();
     let said = Command::new("stat")
         .args(["--file-system", "--format=%T"])
