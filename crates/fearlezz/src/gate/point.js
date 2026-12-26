@@ -343,9 +343,9 @@
       canvas.height = saw.naturalHeight ?? saw.height;
       const pen = canvas.getContext("2d");
       pen.drawImage(saw, 0, 0);
-      // The page's mark, in its light colours in both themes: the halo keeps it readable on any picture.
+      // The page's mark, in its light colours in both themes: the halo and its rim keep it readable on any picture.
       const line = Math.max(3, canvas.width / 300);
-      for (const [colour, wide] of [["#ffffff", line * 2.2], ["#d11f68", line]]) {
+      for (const [colour, wide] of [["#12357a", line * 3.4], ["#ffffff", line * 2.2], ["#d11f68", line]]) {
         pen.strokeStyle = colour;
         pen.lineWidth = wide;
         pen.strokeRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height);

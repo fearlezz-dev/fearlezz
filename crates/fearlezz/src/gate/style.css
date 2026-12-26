@@ -1,7 +1,8 @@
 /* The drawing the gate's own pages are on: the colours and the pencil boxes of the shared style
    (docs/drive/host-foundations/visual-style.md). Nothing here reaches the app, which is in a frame.
    A pencil box is a border image, so its corners cross the same at every size. Its lines are 7px
-   in from its edge. In light the focus takes the style's key colour, since its yellow is 2.3:1 on
+   in from its edge. The mark lies on any picture: in light an ink rim holds its white halo, since
+   neither the halo nor the pink is 3:1 on middle tones. In light the focus takes the style's key colour, since its yellow is 2.3:1 on
    the band. */
 :root {
   color-scheme: light dark;
@@ -10,7 +11,7 @@
   --box: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%2312357a' stroke-width='1.8' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
   --box-filled: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath fill='%2312357a' d='M7 7H53V53H7Z'/%3E%3Cpath stroke='%2312357a' stroke-width='1.8' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
   --box-focus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%238a5000' stroke-width='2.4' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
-  --box-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%23ffffff' stroke-width='6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3Cpath stroke='%23d11f68' stroke-width='2.6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
+  --box-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%2312357a' stroke-width='9' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3Cpath stroke='%23ffffff' stroke-width='6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3Cpath stroke='%23d11f68' stroke-width='2.6' d='M1.5 7.3Q15 6.2 30 7.1T57 6.8M53 2.5Q54 15 52.8 30T53.2 58.5M58.5 53Q45 54 30 52.9T3 53.2M7 57Q6.2 45 7.2 30T6.8 1.5'/%3E%3C/svg%3E");
 }
 @media (prefers-color-scheme: dark) {
   :root {

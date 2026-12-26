@@ -11,6 +11,7 @@ const SILENT = "The agent's machine does not answer. The question may be over.";
 /** A picture of 240 by 180 in one colour. */
 const flat = (colour: Colour) => png(240, 180, () => colour);
 const PINK: Colour = [209, 31, 104]; // The pencil that marks a spot, in light.
+const ROSE: Colour = [255, 140, 190]; // The same in dark, and in light too near to both the pencil and its halo.
 
 /** What a screenshot shows of the app or picture, without its rim, where the dashed edge of pointing lies. */
 async function look(asks: Asks): Promise<Buffer> {
@@ -168,7 +169,7 @@ for (const scheme of ["light", "dark", "forced"] as const) {
   test(`a mark can be seen on any colour, ${scheme}`, async ({ asks }) => {
     await asks.page.emulateMedia(scheme === "forced" ? { forcedColors: "active" } : { colorScheme: scheme });
     // The pencil's own pinks among them, where the line alone would be lost.
-    const grounds: Colour[] = [[255, 255, 255], [0, 0, 0], PINK, [255, 140, 190], [119, 119, 119]];
+    const grounds: Colour[] = [[255, 255, 255], [0, 0, 0], PINK, ROSE, [119, 119, 119]];
     const scale = await asks.page.evaluate(() => devicePixelRatio);
     for (const [i, ground] of grounds.entries()) {
       const question = `Colour ${i + 1}?`;
@@ -224,23 +225,25 @@ test("a mark stays on its spot and inside the picture", async ({ asks }) => {
   expect(Math.min(all.x, all.y, 240 - all.x - all.width, 1400 - all.y - all.height), "the line around all of it lies on it").toBeGreaterThan(0);
 });
 
-test("the picture the agent gets shows the mark", async ({ asks }) => {
-  await asks.open("And this picture?", flat(PINK));
-  await asks.point.click();
-  const area = { x: 40, y: 40, width: 140, height: 80 };
-  await asks.drag(area);
-  await asks.page.mouse.up();
-  await asks.words.fill("Too close.");
-  await asks.page.getByRole("button", { name: /^Send/ }).click();
-  await expect(asks.said).toHaveText("Sent to the agent. Point at more, or keep looking.");
-  // The words go first, so the picture may arrive a moment later.
-  let image: Buffer | undefined;
-  await expect(() => {
-    const file = /(\S+\.png) +the picture, the spot drawn/.exec(asks.agent.notes())?.[1];
-    expect(file).toBeDefined();
-    image = readFileSync(file!);
-  }).toPass();
-  expect(await visible(asks.page, image!, area, 1, PINK)).toBeGreaterThan(0.9);
-  const middle = await pixels(asks.page, image!, { x: 110, y: 80, width: 1, height: 1 });
-  expect(contrast(middle[0]![0]!, PINK), "what lies inside is left as it was").toBeLessThan(1.05);
-});
+for (const [name, ground] of [["the pencil's own pink", PINK], ["a middle tone", ROSE]] as const) {
+  test(`the picture the agent gets shows the mark on ${name}`, async ({ asks }) => {
+    await asks.open("And this picture?", flat(ground));
+    await asks.point.click();
+    const area = { x: 40, y: 40, width: 140, height: 80 };
+    await asks.drag(area);
+    await asks.page.mouse.up();
+    await asks.words.fill("Too close.");
+    await asks.page.getByRole("button", { name: /^Send/ }).click();
+    await expect(asks.said).toHaveText("Sent to the agent. Point at more, or keep looking.");
+    // The words go first, so the picture may arrive a moment later.
+    let image: Buffer | undefined;
+    await expect(() => {
+      const file = /(\S+\.png) +the picture, the spot drawn/.exec(asks.agent.notes())?.[1];
+      expect(file).toBeDefined();
+      image = readFileSync(file!);
+    }).toPass();
+    expect(await visible(asks.page, image!, area, 1, ground)).toBeGreaterThan(0.9);
+    const middle = await pixels(asks.page, image!, { x: 110, y: 80, width: 1, height: 1 });
+    expect(contrast(middle[0]![0]!, ground), "what lies inside is left as it was").toBeLessThan(1.05);
+  });
+}
