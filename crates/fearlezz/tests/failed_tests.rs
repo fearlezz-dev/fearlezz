@@ -672,6 +672,47 @@ fn each_failed_program_keeps_why_its_own_test_failed() {
     }
 }
 
+/// Two test programs may each have a test of the same name: cargo's heading for one never takes the
+/// place of the other runner's.
+#[test]
+fn programs_whose_failed_tests_share_a_name_keep_what_each_test_printed() {
+    let cargo = "running 1 test\ntest two ... FAILED\n\nfailures:\n\n\
+                 ---- two stdout ----\n---- two ----\ncargo's reason\n\n\n\
+                 failures:\n    two\n\ntest result: FAILED. 0 passed; 1 failed\n\n";
+    let mimic = "running 2 tests\ntest one ... FAILED\ntest two ... FAILED\n\nfailures:\n\n\
+                 ---- one ----\none's reason\n\n---- two ----\nmimic's reason\n\n\n\
+                 failures:\n    one\n    two\n\ntest result: FAILED. 0 passed; 2 failed\n\n";
+    // What a test's own child printed is not captured, so it comes before cargo's heading.
+    let loud = cargo.replace("test two ...", "---- two ----\nconnecting\ntest two ...");
+    let only_one = mimic
+        .replace("---- two ----\nmimic's reason\n\n", "")
+        .replace("    two\n", "");
+    for (printed, two) in [
+        (
+            format!("{cargo}{mimic}"),
+            "---- two stdout ----\n---- two ----\ncargo's reason",
+        ),
+        (format!("{mimic}{cargo}"), "---- two ----\nmimic's reason"),
+        (
+            format!("{only_one}{loud}"),
+            "---- two stdout ----\n---- two ----\ncargo's reason",
+        ),
+    ] {
+        let (_, _, check) = prove(&rust_piece(&printed, 101));
+        let mut failed: Vec<String> = cases(&check).into_iter().map(|c| c.0).collect();
+        failed.sort();
+        assert_eq!(failed, ["one", "two"], "{printed}");
+        let output = output_of(&check, "one");
+        assert!(
+            output.starts_with("---- one ----\none's reason"),
+            "{output}"
+        );
+        assert!(!output.contains("mimic's reason"), "{output}");
+        let output = output_of(&check, "two");
+        assert!(output.starts_with(two), "{output}");
+    }
+}
+
 #[test]
 fn a_match_that_names_no_test_ends_what_the_one_before_it_printed() {
     let repo = repo(

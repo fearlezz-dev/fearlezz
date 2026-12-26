@@ -256,10 +256,16 @@ pub(crate) use fearlezz_proof::Case;
 /// names one by its first capture; one without it only ends what the test before it printed.
 ///
 /// A group called `listed` is for a line any test can print too: it counts only below a line
-/// `failures:` that opens a run's messages, for a name that a list of failures further on holds
-/// and no other match names. Of several such lines, the first below the last opening before that
-/// list is the runner's own; when a message quoted an opening, and so none is, the last before the
-/// list stands in.
+/// `failures:` that opens a run's messages, for a name that a list of failures further on holds.
+/// Each list answers for what is below the one before it that holds the name, since several test
+/// programs may each have a test of that name, and not for a name another match gives there. Of
+/// several such lines, the first below the last opening before the list is taken for the runner's
+/// own; when a message quoted an opening, and so none is, the last before the list stands in.
+///
+/// Text alone cannot settle two cases. A message that prints the heading of a test that fails
+/// after it hands the rest of itself to that test. And a test that prints the output of another
+/// failed run with its list has that run's failures named too, where one of the same name can take
+/// the place of a test's own reason.
 fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, Option<&'t str>)> {
     let mut sure = Vec::new();
     let mut maybe: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -273,17 +279,26 @@ fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, Option<&'t str>)>
             sure.push((at, caps.get(1).map(|m| m.as_str())));
         }
     }
-    for name in sure.iter().filter_map(|(_, name)| *name) {
-        maybe.remove(name);
+    let mut given: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, name) in &sure {
+        if let Some(name) = name {
+            given.entry(name).or_default().push(*at);
+        }
     }
     let (opens, lists) = listed(text);
+    let mut answered: HashMap<&str, usize> = HashMap::new();
     for (list, name) in lists {
+        let since = answered.insert(name, list).unwrap_or(0);
+        let mut named = given.get(name).into_iter().flatten();
+        if named.any(|at| (since..list).contains(at)) {
+            continue;
+        }
         let before = opens.iter().take_while(|open| **open < list);
         let (Some(first), Some(last)) = (before.clone().next(), before.last()) else {
             continue;
         };
         let lines = maybe.get(name).into_iter().flatten();
-        let mut lines = lines.filter(|at| (*first..list).contains(at));
+        let mut lines = lines.filter(|at| (since.max(*first)..list).contains(at));
         let own = lines.clone().find(|at| *at > last);
         if let Some(at) = own.or_else(|| lines.next_back()) {
             sure.push((*at, Some(name)));
