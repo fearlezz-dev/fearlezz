@@ -1078,8 +1078,18 @@ fn main() {
         ),
         #[cfg(target_os = "linux")]
         (
-            "the_worker_never_waits_for_a_disk",
-            worker::the_worker_never_waits_for_a_disk,
+            "the_workers_state_lies_in_memory",
+            worker::the_workers_state_lies_in_memory,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_state_goes_to_disk_when_memory_cannot_hold_it",
+            state::the_state_goes_to_disk_when_memory_cannot_hold_it,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "only_the_state_of_an_ended_run_is_cleared",
+            state::only_the_state_of_an_ended_run_is_cleared,
         ),
     ];
     let mut trials: Vec<Trial> = tests
@@ -1096,7 +1106,7 @@ fn main() {
             eprintln!("wrangler dev said:\n{}", world.worker.log());
         }
         world.worker.stop();
-        world.worker.clear();
+        world.worker.clear(conclusion.has_failed());
     }
     conclusion.exit();
 }

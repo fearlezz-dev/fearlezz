@@ -8,6 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::state::State;
+
 /// The audience CI asks its OIDC token for: the host's origin in production.
 pub const AUDIENCE: &str = "https://proof.test";
 /// The issuer of Actions OIDC tokens.
@@ -26,18 +28,21 @@ pub struct Worker {
     /// The files origin: the same worker under another host name, as a browser sees another site.
     pub files: String,
     /// wrangler, the leader of a process group that holds workerd too.
-    child: Mutex<Child>,
-    state: tempfile::TempDir,
+    child: Mutex<Option<Child>>,
+    state: State,
+    /// On disk, where it outlives a run that is killed.
     logs: tempfile::TempDir,
 }
 
 impl Worker {
     pub(crate) fn start(github: &str, app_key_pem: &str, vapid_pem: &str) -> Worker {
         let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host");
-        let state = crate::state::folder();
-        // On disk, where it outlives a run that is killed.
-        let logs = tempfile::tempdir().unwrap();
-        let persist = state.path().to_str().unwrap().to_owned();
+        let state = State::new();
+        let logs = tempfile::Builder::new()
+            .prefix("fearlezz-host-tests-log-")
+            .tempdir()
+            .unwrap();
+        let persist = state.folder.path().to_str().unwrap().to_owned();
         let migrated = wrangler(&host)
             .args([
                 "d1",
@@ -111,7 +116,7 @@ impl Worker {
         let worker = Worker {
             url,
             files,
-            child: Mutex::new(child),
+            child: Mutex::new(Some(child)),
             state,
             logs,
         };
@@ -175,25 +180,44 @@ impl Worker {
     }
 
     pub fn log(&self) -> String {
-        std::fs::read_to_string(self.logs.path().join("wrangler.log")).unwrap_or_default()
+        match std::fs::read(self.logs.path().join("wrangler.log")) {
+            Ok(log) => String::from_utf8_lossy(&log).into_owned(),
+            Err(error) => format!("its log cannot be read: {error}"),
+        }
     }
 
     /// Stops wrangler and the workerd it runs, which share its process group.
     pub fn stop(&self) {
-        let mut child = self.child.lock().unwrap();
+        let Some(mut child) = self.child.lock().unwrap().take() else {
+            return;
+        };
         let _ = Command::new("kill")
             .args(["-TERM", &format!("-{}", child.id())])
             .status();
         let _ = child.wait();
     }
 
-    /// Deletes what the stopped worker kept: the world that holds it is never dropped.
-    pub(crate) fn clear(&self) {
-        for folder in [&self.state, &self.logs] {
-            if let Err(error) = std::fs::remove_dir_all(folder.path()) {
-                eprintln!("{} stays: {error}", folder.path().display());
+    /// Deletes what the stopped worker kept, but for its log when a test `failed`: the world that
+    /// holds it is never dropped.
+    pub(crate) fn clear(&self, failed: bool) {
+        let folders = [self.state.folder.path(), self.logs.path()];
+        for folder in &folders[..if failed { 1 } else { 2 }] {
+            if let Err(error) = std::fs::remove_dir_all(folder) {
+                eprintln!("{} stays: {error}", folder.display());
             }
         }
+        if failed {
+            eprintln!("wrangler's log is kept in {}", self.logs.path().display());
+        }
+    }
+}
+
+/// Only a world that could not start drops its worker: nothing else stops it or keeps its log.
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop();
+        self.logs.disable_cleanup(true);
+        eprintln!("wrangler's log is kept in {}", self.logs.path().display());
     }
 }
 
@@ -220,13 +244,15 @@ fn free_port() -> u16 {
 }
 
 /// The worker syncs its database on every commit, on the one thread that also serves requests and
-/// reads GitHub's answers, so its state must lie where a sync has no disk to wait for, on a machine that has such a place.
+/// reads GitHub's answers, so where the machine has memory to keep files in, its state lies there.
 #[cfg(target_os = "linux")]
-pub(crate) fn the_worker_never_waits_for_a_disk() {
-    if crate::state::memory().is_none() {
+pub(crate) fn the_workers_state_lies_in_memory() {
+    let state = &crate::world().worker.state;
+    if let Some(why) = &state.on_disk {
+        eprintln!("the worker's state is on disk: {why}");
         return;
     }
-    let state = crate::world().worker.state.path();
+    let state = state.folder.path();
     let said = Command::new("stat")
         .args(["--file-system", "--format=%T"])
         .arg(state)
