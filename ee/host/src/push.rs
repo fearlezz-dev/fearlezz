@@ -9,6 +9,7 @@
 use fearlezz_proof::review::AskKind;
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::JsValue;
 use worker::{D1Database, Env, Fetch, Headers, Method, Request, RequestInit, Response};
 
 use crate::crypto::{self, Vapid};
@@ -16,6 +17,10 @@ use crate::{Answer, Config, Refusal, access, now, session};
 
 /// The most browsers one person may push to.
 pub(crate) const MOST_BROWSERS: usize = 20;
+
+/// How long the host knows which save of what pushes was a page's last, in milliseconds: far longer
+/// than an earlier one is still on its way.
+const TURN_MS: f64 = 24.0 * 3600.0 * 1000.0;
 
 /// The most a subscription the settings page sends may be, in bytes.
 const MOST_SUBSCRIPTION_BYTES: usize = 8 * 1024;
@@ -78,6 +83,11 @@ pub(crate) async fn id_of(endpoint: &str) -> worker::Result<String> {
     let mut hex = crypto::sha256_hex(endpoint.as_bytes()).await?;
     hex.truncate(32);
     Ok(hex)
+}
+
+/// Whether `text` is written as a browser's id is, which a page names itself like too.
+fn is_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// What the service worker is told (`ee/app/public/sw.js`): show a notification, or close the
@@ -393,7 +403,7 @@ pub(crate) async fn subscribe(mut req: Request, env: &Env, config: &Config) -> A
 /// `POST /api/v2/push/browsers/<id>/off`: turns push off in the person's browser `id`; `404` for
 /// one they do not have.
 pub(crate) async fn off(req: Request, env: &Env, config: &Config, id: &str) -> Answer {
-    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_id(id) {
         return Err(crate::not_found());
     }
     let person = access::speaker(&req, env, config, "turn push off").await?;
@@ -410,28 +420,86 @@ pub(crate) async fn off(req: Request, env: &Env, config: &Config, id: &str) -> A
     Ok(Response::from_json(&serde_json::json!({ "off": id }))?)
 }
 
-/// `POST /api/v2/push/preferences`: which kinds of ask do not push, `{"off": [kind]}`; answers
-/// them as kept, each once and in the order pages show them.
+/// Which save of a page's one of what pushes is: `n` counts up over the saves `page` sends, a
+/// name each page makes up for itself.
+#[derive(Deserialize)]
+struct Turn {
+    page: String,
+    n: u32,
+}
+
+/// `POST /api/v2/push/preferences`: which kinds of ask do not push, `{"off": [kind], "turn":
+/// {"page", "n"}}`; answers them as kept, each once and in the order pages show them. A page puts
+/// the whole list in each save, so one that ends after a later one of the same page changes
+/// nothing. Saves of other pages, and those that say no turn, count as they come.
 pub(crate) async fn prefer(mut req: Request, env: &Env, config: &Config) -> Answer {
+    #[derive(Deserialize)]
+    struct Given {
+        #[serde(default)]
+        off: Vec<AskKind>,
+        turn: Option<Turn>,
+    }
     let person = access::speaker(&req, env, config, "choose what pushes").await?;
-    let Ok(mut preferences) = req.json::<Preferences>().await else {
+    let Ok(Given { mut off, turn }) = req.json::<Given>().await else {
         return Err(Refusal::new(
             400,
-            "send {\"off\": [kind]}, each kind one of merge, look, accept, stuck, conflict",
+            "send {\"off\": [kind]}, each kind one of merge, look, accept, stuck, conflict, and as \
+             \"turn\" the page's name with the number of this save",
         ));
     };
-    preferences.off.sort();
-    preferences.off.dedup();
-    let user = person.id(env, config).await? as f64;
+    if let Some(turn) = &turn
+        && !is_id(&turn.page)
+    {
+        return Err(Refusal::new(400, "a page's name is 32 hex digits"));
+    }
+    off.sort();
+    off.dedup();
+    let user = person.id(env, config).await?;
     let db = env.d1("DB")?;
+    choose(&db, user, &off, turn).await?;
+    Ok(Response::from_json(&Preferences {
+        off: quiet(&db, user).await?,
+    })?)
+}
+
+/// Keeps `off` as the kinds that do not push to `user`, unless a later save of the page of `turn`
+/// was taken already. D1 runs a batch as one transaction, so no other save comes in between.
+async fn choose(
+    db: &D1Database,
+    user: u64,
+    off: &[AskKind],
+    turn: Option<Turn>,
+) -> worker::Result<()> {
+    let user = user as f64;
+    let (page, n) = turn.map_or((JsValue::NULL, JsValue::NULL), |t| {
+        (t.page.into(), t.n.into())
+    });
+    let now = js_sys::Date::now();
+    // Without a turn `page` is NULL, which no row has, so the save counts.
+    let counts =
+        "NOT EXISTS (SELECT 1 FROM choice_turns WHERE user_id = ?1 AND page = ?2 AND n >= ?3)";
     db.batch(vec![
-        db.prepare("DELETE FROM quiet WHERE user_id = ?1")
-            .bind(&[user.into()])?,
-        db.prepare("INSERT INTO quiet (user_id, kind) SELECT ?1, value FROM json_each(?2)")
-            .bind(&[user.into(), serde_json::to_string(&preferences.off)?.into()])?,
+        db.prepare(format!("DELETE FROM quiet WHERE user_id = ?1 AND {counts}"))
+            .bind(&[user.into(), page.clone(), n.clone()])?,
+        db.prepare(format!(
+            "INSERT INTO quiet (user_id, kind) SELECT ?1, value FROM json_each(?4) WHERE {counts}"
+        ))
+        .bind(&[
+            user.into(),
+            page.clone(),
+            n.clone(),
+            serde_json::to_string(off)?.into(),
+        ])?,
+        db.prepare(
+            "INSERT INTO choice_turns (user_id, page, n, at) SELECT ?1, ?2, ?3, ?4 WHERE ?2 IS NOT NULL \
+             ON CONFLICT (user_id, page) DO UPDATE SET n = excluded.n, at = excluded.at WHERE excluded.n > n",
+        )
+        .bind(&[user.into(), page, n, now.into()])?,
+        db.prepare("DELETE FROM choice_turns WHERE user_id = ?1 AND at < ?2")
+            .bind(&[user.into(), (now - TURN_MS).into()])?,
     ])
     .await?;
-    Ok(Response::from_json(&preferences)?)
+    Ok(())
 }
 
 /// `POST /api/v2/push/test`: pushes a test to every browser of the person, forgetting those

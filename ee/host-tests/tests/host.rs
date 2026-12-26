@@ -988,6 +988,14 @@ fn main() {
         ),
         ("which_kinds_push_is_kept", push::which_kinds_push_is_kept),
         (
+            "choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last",
+            push::choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last,
+        ),
+        (
+            "only_an_earlier_save_of_the_same_page_comes_too_late",
+            push::only_an_earlier_save_of_the_same_page_comes_too_late,
+        ),
+        (
             "the_service_worker_and_manifest_are_served_from_the_root",
             push::the_service_worker_and_manifest_are_served_from_the_root,
         ),

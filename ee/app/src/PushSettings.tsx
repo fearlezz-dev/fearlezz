@@ -101,6 +101,14 @@ async function forgetHere(): Promise<void> {
   await (await registration?.pushManager.getSubscription())?.unsubscribe();
 }
 
+// What this page calls itself beside each save of what pushes, and how many it sent: also when the
+// person leaves the settings and comes back, so the host never puts an earlier save over a later.
+const PAGE = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+let saves = 0;
+
+/** Has the host keep `off` as the kinds that do not push; what it keeps then. */
+const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off, turn: { page: PAGE, n: ++saves } }, true);
+
 /** A kind of ask the person ticked, or unticked, to push. */
 type Tick = { kind: AskKind; value: boolean };
 
@@ -241,7 +249,6 @@ export function pushState(onSignedOut: () => void) {
   };
   /** What the host keeps once it took `ticks` too. */
   const withTicks = (ticks: Tick[]) => ticks.reduce((off, { kind, value }) => toggled(off, kind, value), kept());
-  const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off }, true);
   /** Sends the host `ticks`, on top of what it kept. Whether that is known to be kept or not, so the
    * ticks after them can go on. */
   const send = async (ticks: Tick[]): Promise<boolean> => {

@@ -493,6 +493,114 @@ pub(crate) fn which_kinds_push_is_kept() {
     assert_eq!(listed(&cookie)["off"], json!([]), "every kind pushes again");
 }
 
+/// The page sends the ticks that still wait as it is put away, beside the save it has out. The
+/// host may then end the earlier one last, with nobody left on the page to send the newer again.
+pub(crate) fn choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last() {
+    let cookie = person("push-leaver");
+    let mut browser = browser::Browser::start();
+    browser.sign_in(&world().worker.url, &cookie);
+    browser.open(&format!("{}/settings", world().worker.url));
+    browser.wait_for("!!document.querySelector(\"[data-kind='look'] input:not([disabled])\")");
+    // What the page saves goes no further, so this test says which of it the host ends last.
+    browser.eval(
+        "window.saves = []; const ask = window.fetch.bind(window); \
+         window.fetch = (path, init) => String(path).endsWith('/push/preferences') \
+           ? (window.saves.push(JSON.parse(init.body)), new Promise(() => {})) : ask(path, init); true",
+    );
+    browser.eval("document.querySelector(\"[data-kind='look'] label\").click()");
+    browser.wait_for("window.saves.length === 1");
+    browser.eval("document.querySelector(\"[data-kind='merge'] label\").click()");
+    browser.eval(
+        "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); \
+         document.dispatchEvent(new Event('visibilitychange'))",
+    );
+    browser.wait_for("window.saves.length === 2");
+    let saves = browser.eval("window.saves");
+    drop(browser);
+    assert_eq!(saves[0]["off"], json!(["look"]), "{saves:#}");
+    assert_eq!(saves[1]["off"], json!(["look", "merge"]), "{saves:#}");
+
+    for save in [&saves[1], &saves[0]] {
+        let answer = say(&cookie, "/api/v2/push/preferences", save);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(
+            answer.json(),
+            json!({"off": ["merge", "look"]}),
+            "it answers what is kept"
+        );
+    }
+    assert_eq!(
+        listed(&cookie)["off"],
+        json!(["merge", "look"]),
+        "the newest choices stand"
+    );
+}
+
+/// Saves of other pages and browsers count as they come, and so does one that says no turn, as
+/// pages opened before there were turns send it.
+pub(crate) fn only_an_earlier_save_of_the_same_page_comes_too_late() {
+    let cookie = person("push-two-pages");
+    let (one, other) = ("1".repeat(32), "2".repeat(32));
+    let save = |cookie: &str, off: Value, turn: Option<(&str, u32)>| {
+        let mut body = json!({"off": off});
+        if let Some((page, n)) = turn {
+            body["turn"] = json!({"page": page, "n": n});
+        }
+        let answer = say(cookie, "/api/v2/push/preferences", &body);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(
+            answer.json()["off"],
+            listed(cookie)["off"],
+            "it answers what is kept"
+        );
+        answer.json()["off"].clone()
+    };
+    let look = json!(["look"]);
+    let merge = json!(["merge"]);
+    assert_eq!(save(&cookie, look.clone(), Some((&one, 2))), look);
+    assert_eq!(
+        save(&cookie, merge.clone(), Some((&other, 1))),
+        merge,
+        "another page's save is newer, whatever its number"
+    );
+    assert_eq!(
+        save(&cookie, json!([]), Some((&one, 1))),
+        merge,
+        "too late, also once another page saved since"
+    );
+    assert_eq!(
+        save(&cookie, look.clone(), Some((&one, 2))),
+        merge,
+        "a save that arrives twice counts once"
+    );
+    assert_eq!(
+        save(&cookie, look.clone(), Some((&one, 3))),
+        look,
+        "the next save of the same page counts"
+    );
+    assert_eq!(save(&cookie, merge.clone(), None), merge, "no turn");
+    let someone = person("push-same-page");
+    assert_eq!(
+        save(&someone, look.clone(), Some((&one, 1))),
+        look,
+        "turns are the person's own"
+    );
+
+    for turn in [
+        json!({"page": "a page", "n": 9}),
+        json!({"page": one, "n": -1}),
+        json!({"page": one}),
+    ] {
+        let answer = say(
+            &cookie,
+            "/api/v2/push/preferences",
+            &json!({"off": [], "turn": turn}),
+        );
+        assert_eq!(answer.status, 400, "{turn}: {}", answer.text());
+    }
+    assert_eq!(listed(&cookie)["off"], merge, "a refusal keeps what was");
+}
+
 pub(crate) fn the_service_worker_and_manifest_are_served_from_the_root() {
     let answer = get("/sw.js", &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());

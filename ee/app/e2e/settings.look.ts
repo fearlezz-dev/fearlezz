@@ -134,7 +134,7 @@ test("each kind of ask has a box of its own, and a tick is kept as it is set", a
   await expect(kinds.locator("[data-kind='merge'] input")).toBeChecked();
   const kept = page.waitForRequest((r) => r.url().endsWith("/api/v2/push/preferences"));
   await kinds.locator("[data-kind='look'] label").click();
-  expect((await kept).postDataJSON()).toEqual({ off: ["conflict", "look"] });
+  expect((await kept).postDataJSON()).toMatchObject({ off: ["conflict", "look"] });
   await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
 });
 

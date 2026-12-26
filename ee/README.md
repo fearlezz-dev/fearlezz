@@ -745,7 +745,8 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   the service worker subscribes again by itself when the browser ends or renews one
   (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
-  (`quiet`), so a kind added later pushes from the start.
+  (`quiet`), so a kind added later pushes from the start. `choice_turns` holds each page's last save
+  of them for a day.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
@@ -786,7 +787,7 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
 | `GET /api/v2/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
 | `POST /api/v2/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
 | `POST /api/v2/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the person lacks. |
-| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the order pages show them; `400` for a kind there is not. |
+| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind], "turn": {"page", "n"}}`, answered as kept, each once in the order pages show them; `400` for a kind there is not. `page` is a name the page made up (32 hex digits) and `n` counts its saves: one that ends after a later one of the same page changes nothing. Without a `turn` a save counts as it comes. |
 | `POST /api/v2/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
@@ -799,8 +800,9 @@ notifications and comes back. A press the host refused says why on its own card,
 since the sign in ended leads to signing in again. One whose answer got lost goes by what the host
 lists next, and says that it failed only while the host does not show that it worked. The ticks of
 What pushes go out one request at a time, each on top of what the host kept; those that still wait when the
-page is put away go out then, as one list. A host that is still at work on an earlier tick may
-write that one last, and then the newer ones are lost. `tests/ee` drives push against a fake push service that decrypts what it got with the
+page is put away go out then, as one list. Each says which save of its page it is, so an earlier one
+the host ends last never takes the newer ticks back. Saves of different pages count as they come,
+also those of a page opened again while its last one is still on its way. `tests/ee` drives push against a fake push service that decrypts what it got with the
 browser's keys.
 
 **Deploying push.** Make the key with `openssl genpkey -algorithm EC -pkeyopt
