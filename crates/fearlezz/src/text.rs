@@ -1,7 +1,7 @@
 //! Comparing two texts line by line: the one diff generated code and text looks share.
 
 use fearlezz_proof::look::DiffLine;
-use similar::{ChangeTag, TextDiff};
+use similar::{ChangeTag, DiffTag, TextDiff};
 
 /// How many lines `after` adds and removes compared with `before`.
 pub(crate) fn counts(before: &str, after: &str) -> (usize, usize) {
@@ -16,6 +16,28 @@ pub(crate) fn counts(before: &str, after: &str) -> (usize, usize) {
         }
     }
     (added, removed)
+}
+
+/// The place of each line of `before` and of `after`: a line kept has the same one in both, and
+/// lines changed for others in one spot share theirs with those.
+pub(crate) fn places(before: &str, after: &str) -> (Vec<usize>, Vec<usize>) {
+    let diff = TextDiff::from_lines(before, after);
+    let (mut was, mut now) = (Vec::new(), Vec::new());
+    let mut place = 0;
+    for op in diff.ops() {
+        if op.tag() == DiffTag::Equal {
+            for _ in op.new_range() {
+                was.push(place);
+                now.push(place);
+                place += 1;
+            }
+        } else {
+            was.extend(op.old_range().map(|_| place));
+            now.extend(op.new_range().map(|_| place));
+            place += 1;
+        }
+    }
+    (was, now)
 }
 
 /// The unified diff from `before` to `after` of the file called `name`, with three lines of

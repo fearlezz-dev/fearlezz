@@ -94,6 +94,19 @@ function hug(table: HTMLElement, fit: number) {
   if (grow.style.right !== right) grow.style.right = right;
 }
 
+/** Says on the room of `table`'s sheets, as `--shot-top` and `--shot-right`, where the stamp of
+ * looks right goes: near the top right corner of the picture, or of a text, whatever controls stand
+ * above or under it. It moves nothing that `fitOf` or `hug` read. */
+function stampAt(table: HTMLElement) {
+  const room = table.querySelector<HTMLElement>(".stage-hold");
+  const shot = [...table.querySelectorAll<HTMLElement>("figure.plate > .frame, .plates > .diff-lines")].filter((e) => e.getClientRects().length > 0).at(-1);
+  if (!room) return;
+  const at = shot && laid(shot, room);
+  const set = (name: string, v: number | undefined) => (v === undefined ? room.style.removeProperty(name) : room.style.setProperty(name, `${Math.round(v)}px`));
+  set("--shot-top", at && at.top + shot.offsetHeight * 0.12);
+  set("--shot-right", at && room.clientWidth - at.right + shot.offsetWidth * 0.06);
+}
+
 /** Keeps `--fit` on full screen `table` as its pictures' height while it is laid out anew: a
  * picture or note arriving, the window resized. Stops when the returned function is called. */
 export function fitting(table: HTMLElement): () => void {
@@ -102,11 +115,13 @@ export function fitting(table: HTMLElement): () => void {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       const h = fitOf(table);
-      if (h === undefined) return;
-      const was = Number.parseFloat(table.style.getPropertyValue("--fit"));
-      // The room does not depend on the pictures' height, so this settles at once.
-      if (!(Math.abs(was - h) < 1)) table.style.setProperty("--fit", `${h}px`);
-      hug(table, h);
+      if (h !== undefined) {
+        const was = Number.parseFloat(table.style.getPropertyValue("--fit"));
+        // The room does not depend on the pictures' height, so this settles at once.
+        if (!(Math.abs(was - h) < 1)) table.style.setProperty("--fit", `${h}px`);
+        hug(table, h);
+      }
+      stampAt(table);
     });
   };
   const sizes = new ResizeObserver(fit);

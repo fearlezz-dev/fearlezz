@@ -1,5 +1,6 @@
 //! This repository's own workflows: what they tell a person when a deploy or a release fails,
-//! which release merges itself, and which run starts again because GitHub had no Mac for it, and what the Mac checks say they read.
+//! which release merges itself, which run starts again because GitHub had no Mac for it, what the
+//! Mac checks say they read, and which devenv a job installs.
 
 // Clippy applies its test allowances (unwrap, expect, panic) only to cfg(test) code.
 #![cfg(test)]
@@ -214,15 +215,20 @@ fn path_with(dir: &Path) -> String {
     format!("{}:{}", dir.display(), std::env::var("PATH").unwrap())
 }
 
-/// The release workflow, as JSON.
-fn release_workflow() -> serde_json::Value {
+/// A YAML file of this repository, as JSON.
+fn yaml(path: &str) -> serde_json::Value {
     let out = Command::new("yq")
         .args(["-o=json", "."])
-        .arg(root().join(".github/workflows/release.yml"))
+        .arg(root().join(path))
         .output()
         .unwrap();
     assert!(out.status.success());
     serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// The release workflow, as JSON.
+fn release_workflow() -> serde_json::Value {
+    yaml(".github/workflows/release.yml")
 }
 
 /// The position and the command of the one step of `job` whose command holds `text`.
@@ -770,7 +776,7 @@ fn files_with(folder: &str, differs: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 /// A change to a file these checks do not name keeps an older Mac pass, so one that can break on
-/// a Mac alone has to be named.
+/// a Mac alone has to be named. Of CI's own files that is only the action that sets their job up.
 #[test]
 fn the_mac_checks_name_the_files_that_differ_on_a_mac() {
     let config: toml::Table = std::fs::read_to_string(root().join("fearlezz.toml"))
@@ -799,4 +805,117 @@ fn the_mac_checks_name_the_files_that_differ_on_a_mac() {
     assert_eq!(missing("clippy/macos", source.clone()), none);
     assert_eq!(missing("clippy/macos", tests), none);
     assert_eq!(missing("tests/macos", source), none);
+    for check in ["clippy/macos", "tests/macos"] {
+        let inputs = config["check"][check]["inputs"].as_array().unwrap();
+        let of_ci: Vec<&str> = inputs
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .filter(|input| input.starts_with('.') || input.starts_with('*'))
+            .collect();
+        assert_eq!(of_ci, [".github/actions/devenv/action.yml"], "{check}");
+    }
+}
+
+/// Runs the step of the shared devenv action that installs devenv, in a checkout with `lock` as
+/// its devenv.lock and a `nix` and `devenv` that only say how they were called. Returns whether
+/// it passed and the calls.
+fn installs_devenv(lock: &str) -> (bool, String) {
+    let action = yaml(".github/actions/devenv/action.yml");
+    let installs: Vec<_> = action["runs"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .filter(|run| run.contains("nix profile"))
+        .collect();
+    assert_eq!(installs.len(), 1, "one step installs devenv");
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for name in ["nix", "devenv"] {
+        executable(
+            &bin.join(name),
+            format!("#!/usr/bin/env bash\necho \"{name} $*\" >> calls\n"),
+        );
+    }
+    std::fs::write(dir.path().join("devenv.lock"), lock).unwrap();
+    // As GitHub runs a step with `shell: bash`.
+    let out = Command::new("bash")
+        .args([
+            "--noprofile",
+            "--norc",
+            "-eo",
+            "pipefail",
+            "-c",
+            installs[0],
+        ])
+        .env("PATH", path_with(&bin))
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+    (out.status.success(), calls)
+}
+
+/// The newest nixpkgs may hold a devenv nobody built yet, or one that does not build, which
+/// stops every job of every workflow at once with nothing changed here.
+#[test]
+fn a_job_installs_devenv_from_the_nixpkgs_that_devenv_lock_pins() {
+    let lock = std::fs::read_to_string(root().join("devenv.lock")).unwrap();
+    let locked: serde_json::Value = serde_json::from_str(&lock).unwrap();
+    let rev = locked["nodes"]["nixpkgs"]["locked"]["rev"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        installs_devenv(&lock),
+        (
+            true,
+            format!("nix profile add github:NixOS/nixpkgs/{rev}#devenv\ndevenv shell -- true\n")
+        )
+    );
+}
+
+/// The lock says which node is the project and which nixpkgs is its own, beside those of its
+/// other inputs. Whatever pins no one commit installs nothing: a branch would move like the
+/// newest one, which is what broke.
+#[test]
+fn a_job_takes_the_projects_own_nixpkgs_and_only_a_commit_of_it() {
+    let rev = "0123456789abcdef0123456789abcdef01234567";
+    let lock = serde_json::json!({"root": "project", "nodes": {
+        "nixpkgs": {"locked": {"type": "github", "owner": "other", "repo": "nixpkgs", "rev": "a".repeat(40)}},
+        "nixpkgs_2": {"locked": {"type": "github", "owner": "acme", "repo": "nixpkgs", "rev": rev}},
+        "root": {"inputs": {"nixpkgs": "nixpkgs"}},
+        "project": {"inputs": {"nixpkgs": "nixpkgs_2"}},
+    }});
+    assert_eq!(
+        installs_devenv(&lock.to_string()),
+        (
+            true,
+            format!("nix profile add github:acme/nixpkgs/{rev}#devenv\ndevenv shell -- true\n")
+        )
+    );
+    let longer = format!("{rev}0");
+    for (at, value) in [
+        ("/nodes/nixpkgs_2/locked/rev", serde_json::json!("main")),
+        (
+            "/nodes/nixpkgs_2/locked/rev",
+            serde_json::json!("0123456789ab"),
+        ),
+        ("/nodes/nixpkgs_2/locked/rev", serde_json::json!(longer)),
+        ("/nodes/nixpkgs_2/locked/rev", serde_json::Value::Null),
+        ("/nodes/nixpkgs_2/locked/type", serde_json::json!("git")),
+        ("/nodes/nixpkgs_2/locked/owner", serde_json::Value::Null),
+        ("/nodes/nixpkgs_2/locked/repo", serde_json::json!("a/b")),
+        ("/nodes/project/inputs", serde_json::json!({})),
+        ("/root", serde_json::Value::Null),
+    ] {
+        let mut wrong = lock.clone();
+        *wrong.pointer_mut(at).unwrap() = value.clone();
+        assert_eq!(
+            installs_devenv(&wrong.to_string()),
+            (false, String::new()),
+            "{at} is {value}"
+        );
+    }
+    assert_eq!(installs_devenv(""), (false, String::new()));
 }

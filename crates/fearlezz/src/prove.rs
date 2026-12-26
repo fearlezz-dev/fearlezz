@@ -605,6 +605,7 @@ impl Run<'_> {
                 for (check, _) in &green {
                     crate::gone::here(ctx, &self.wt, check, proof)?;
                 }
+                crate::suppressions::note(&ctx.config, &self.wt, proof)?;
             }
         }
         let not_run = if skipped > 0 {
