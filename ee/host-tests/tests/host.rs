@@ -1076,6 +1076,11 @@ fn main() {
             "observing_an_unchanged_pull_request_asks_with_its_etag",
             reconcile::observing_an_unchanged_pull_request_asks_with_its_etag,
         ),
+        #[cfg(unix)]
+        (
+            "stopping_waits_for_every_process_of_the_worker",
+            worker::stopping_waits_for_every_process_of_the_worker,
+        ),
         #[cfg(target_os = "linux")]
         (
             "the_workers_state_lies_in_memory",

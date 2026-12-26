@@ -174,7 +174,9 @@ pub(crate) fn only_the_state_of_an_ended_run_is_cleared() {
     // A run that was killed: its folder stays, its lock went with it.
     let State { folder, lock, .. } = State::in_memory_or_on_disk(base, 1);
     let ended = folder.keep();
-    drop(lock);
+    // Unlocked, not just closed: a browser another test starts at this moment holds a copy of
+    // every open file until it runs its own program.
+    lock.unwrap().unlock().unwrap();
     // One that is just starting, and what other programs keep there.
     let starting = named().tempdir_in(base).unwrap();
     std::fs::write(starting.path().join("locking"), "").unwrap();

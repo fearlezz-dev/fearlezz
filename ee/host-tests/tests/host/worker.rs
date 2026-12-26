@@ -30,7 +30,7 @@ pub struct Worker {
     /// wrangler, the leader of a process group that holds workerd too.
     child: Mutex<Option<Child>>,
     state: State,
-    /// On disk, where it outlives a run that is killed.
+    /// Apart from the state, so that it outlives a run that is killed.
     logs: tempfile::TempDir,
 }
 
@@ -38,6 +38,9 @@ impl Worker {
     pub(crate) fn start(github: &str, app_key_pem: &str, vapid_pem: &str) -> Worker {
         let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host");
         let state = State::new();
+        if let Some(why) = &state.on_disk {
+            eprintln!("the worker's state is on disk, where a slow sync holds it up: {why}");
+        }
         let logs = tempfile::Builder::new()
             .prefix("fearlezz-host-tests-log-")
             .tempdir()
@@ -191,10 +194,7 @@ impl Worker {
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return;
         };
-        let _ = Command::new("kill")
-            .args(["-TERM", &format!("-{}", child.id())])
-            .status();
-        let _ = child.wait();
+        end_group(&mut child, SHUTDOWN);
     }
 
     /// Deletes what the stopped worker kept, but for its log when a test `failed`: the world that
@@ -212,13 +212,41 @@ impl Worker {
     }
 }
 
-/// Only a world that could not start drops its worker: nothing else stops it or keeps its log.
+/// Only a world that could not start drops its worker. It is stopped here when nothing did so
+/// before, and its log is kept.
 impl Drop for Worker {
     fn drop(&mut self) {
         self.stop();
         self.logs.disable_cleanup(true);
         eprintln!("wrangler's log is kept in {}", self.logs.path().display());
     }
+}
+
+/// How long the worker gets to end by itself.
+const SHUTDOWN: Duration = Duration::from_secs(10);
+
+/// Ends the process group `leader` leads and returns once none of it is left, so nothing still
+/// writes what is deleted next. What has not ended after `patience` is killed.
+fn end_group(leader: &mut Child, patience: Duration) {
+    let group = format!("-{}", leader.id());
+    let signal = |name: &str| {
+        Command::new("kill")
+            .args([name, &group])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let started = Instant::now();
+    signal("-TERM");
+    // The leader counts as part of its group until it is waited for.
+    while matches!(leader.try_wait(), Ok(None)) || signal("-0") {
+        if started.elapsed() > patience {
+            signal("-KILL");
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = leader.wait();
 }
 
 fn wrangler(host: &Path) -> Command {
@@ -248,8 +276,8 @@ fn free_port() -> u16 {
 #[cfg(target_os = "linux")]
 pub(crate) fn the_workers_state_lies_in_memory() {
     let state = &crate::world().worker.state;
-    if let Some(why) = &state.on_disk {
-        eprintln!("the worker's state is on disk: {why}");
+    // Said when the worker started.
+    if state.on_disk.is_some() {
         return;
     }
     let state = state.folder.path();
@@ -264,5 +292,43 @@ pub(crate) fn the_workers_state_lies_in_memory() {
         "tmpfs",
         "the worker's state is on a disk, at {}",
         state.display()
+    );
+}
+
+#[cfg(unix)]
+pub(crate) fn stopping_waits_for_every_process_of_the_worker() {
+    use std::io::{BufRead as _, BufReader};
+    use std::os::unix::process::CommandExt as _;
+    // Says when it is ready for the signal.
+    let start = |script: &str| {
+        let mut leader = Command::new("sh")
+            .args(["-c", script])
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(leader.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        leader
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let written = folder.path().join("written");
+    // Its child writes a file a second after the leader ended.
+    let mut leader = start(&format!(
+        "(trap '' TERM; echo ready; sleep 1; echo late > '{}') & wait",
+        written.display()
+    ));
+    end_group(&mut leader, Duration::from_secs(30));
+    assert!(written.exists(), "a process of the group still ran");
+
+    // One that never ends by itself.
+    let mut leader = start("trap '' TERM; echo ready; sleep 600");
+    let asked = Instant::now();
+    end_group(&mut leader, Duration::from_millis(200));
+    assert!(
+        asked.elapsed() < Duration::from_secs(60),
+        "a process that ignores the signal was waited for"
     );
 }
