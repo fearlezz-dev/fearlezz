@@ -85,6 +85,16 @@ export function jump(id: string) {
   section.focus({ preventScroll: true });
 }
 
+/** Slides the row of `link` until all of it shows, once the keyboard is on it: a browser leaves a
+ * link that shows in part where it is. A press never slides it, so nothing moves under a finger. */
+function slideTo(link: HTMLElement) {
+  const row = link.parentElement;
+  if (!row || !link.matches(":focus-visible")) return;
+  const [at, room] = [link.getBoundingClientRect(), row.getBoundingClientRect()];
+  if (at.left < room.left) row.scrollLeft -= Math.ceil(room.left - at.left);
+  else if (at.right > room.right) row.scrollLeft += Math.ceil(at.right - room.right);
+}
+
 /** The page's sections as links beside its name, each with the key that jumps to it. */
 export function Jumps(props: { sections: readonly { id: string; short: string }[] }) {
   return (
@@ -93,6 +103,7 @@ export function Jumps(props: { sections: readonly { id: string; short: string }[
         <a
           href={`#section-${s.id}`}
           data-jump={s.id}
+          onFocus={(e) => slideTo(e.currentTarget)}
           onClick={(e) => {
             e.preventDefault();
             jump(s.id);

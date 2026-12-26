@@ -129,6 +129,9 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .rp-jumps { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   /* What a thumb presses is 44px. */
   .rp-jumps a { flex: none; align-items: center; min-height: 44px; }
+  /* The row cuts off what reaches past it, so the outline is drawn inside the link, in a
+     colour that reads on the band in both themes. */
+  .rp-jumps a:focus-visible { outline-color: var(--key); outline-offset: -2px; }
   .rp-two { grid-template-columns: minmax(0, 1fr); }
   .rp-time { --name: 0px; }
   .rp-lane { grid-template-columns: minmax(0, 1fr); gap: 2px; }
