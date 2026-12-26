@@ -94,7 +94,8 @@
     if ($("shade").hidden) Object.assign($("said"), told);
   };
   let question; // The question the page shows now.
-  let away = false; // Whether the gate did not answer last time.
+  // Said while the gate does not answer, and the only message its next answer takes back.
+  const SILENT = "The agent's machine does not answer. The question may be over.";
   let failed = 0; // How often in a row it did not; after five minutes the page asks only when looked at.
   let sending = false; // Whether a note is on its way.
   let from; // Where the drag began, in fractions of the picture, as every place here is.
@@ -133,8 +134,7 @@
       if (!reply.ok) throw new Error(String(reply.status));
       const next = await reply.json();
       if (next.id !== question?.id && $("shade").hidden) await show(next);
-      if (away) say("");
-      away = false;
+      if (told.textContent === SILENT) say("");
       failed = 0;
       if (next.id !== question?.id) return;
       $("point").disabled = $("yes").disabled = next.yes;
@@ -143,8 +143,7 @@
       failed += 1;
       // The gate ends a minute after a yes, which is no failure to tell the person of.
       if (question && $("yes").disabled) return;
-      away = true;
-      say("The agent's machine does not answer. The question may be over.", "bad");
+      say(SILENT, "bad");
     }
   };
   const again = () => follow().finally(() => failed < 100 && setTimeout(again, 3000));
@@ -370,6 +369,8 @@
     } catch (error) {
       $("failed").textContent = why(error) ?? "Not sent: the agent's machine does not answer. Your words are kept here.";
       $("failed").hidden = false;
+      // What it says of an earlier note would pass for this one once the person cancels.
+      if (told.textContent !== SILENT) say("");
       return;
     } finally {
       sending = words.readOnly = $("send").disabled = $("drop").disabled = false;
