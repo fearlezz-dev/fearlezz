@@ -77,6 +77,10 @@ function kept<T>(first: T): Signal<T> {
   return [() => store.said, set as Setter<T>];
 }
 
+/** What an accept of `w` is of: its run, its commit and exactly what it weakens. */
+const proofOf = (w: Admin["weaker"][number]) =>
+  JSON.stringify([w.run, w.head, w.weakened]);
+
 /** The roles GitHub gives and what each may do here. */
 const ROLES: {
   role: "admin" | "write" | "read";
@@ -184,8 +188,7 @@ export function AdminSection(props: {
     if (!said.ok) setError(said.error);
     reload();
   };
-  const acceptOf = async (run: string | undefined, path: string) => {
-    if (!run) return;
+  const acceptOf = async (run: string, path: string) => {
     setBusy(path);
     setError((await accept(run)) ?? "");
     setBusy("");
@@ -193,47 +196,66 @@ export function AdminSection(props: {
   };
 
   // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
-  // button and /accept only ask; Enter accepts and Esc takes the ask back.
-  const [confirming, setConfirming] = createSignal<string>();
+  // button and /accept only ask; Enter accepts and Esc takes the ask back. The question is of the
+  // proof shown when it was asked, copied since reading again changes a row in place, and only
+  // that run is ever accepted.
+  const [confirming, setConfirming] = createSignal<{
+    path: string;
+    run: string;
+    proof: string;
+  }>();
   const askAccept = (w: Admin["weaker"][number]) => {
     if (!w.run) return;
-    setConfirming(w.path);
+    setConfirming({ path: w.path, run: w.run, proof: proofOf(w) });
     document
       .querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`)
       ?.scrollIntoView({ block: "nearest" });
   };
+  // Ends a question nobody answered: the focus its buttons had goes on to the section.
+  const endQuestion = () => {
+    if (document.activeElement?.closest("[data-accept-confirm]"))
+      document.getElementById("section-admin")?.focus({ preventScroll: true });
+    setConfirming(undefined);
+  };
+  // The question ends once that very proof is no longer shown, whoever had Admin read again, and
+  // does not come back with it.
+  createEffect(() => {
+    const c = confirming();
+    if (c && !admin()?.weaker.some((w) => w.path === c.path && proofOf(w) === c.proof))
+      endQuestion();
+  });
   // Read again by itself, one read at a time, so that the top of the page stays true. It changes
   // what is shown only once it answers. An answer is let go of when a read somebody asked for
-  // overtook it, or while a weaker proof shown is being confirmed, so that it never changes what
-  // is asked about. Failed or loading, the section has its own way on.
+  // overtook it. Failed or loading, the section has its own way on.
   let reading = false;
-  const questioned = () => !!admin()?.weaker.some((w) => w.path === confirming());
   whileSeen(
     () => {
-      if (reading || questioned() || read.loading || read.error) return;
+      if (reading || read.loading || read.error) return;
       const before = asked;
-      const late = () => asked !== before || questioned();
+      const late = () => asked !== before;
       reading = true;
       adminOf(props.repository)
         .then(
           (said) => {
             if (late()) return;
-            // A question whose proof is no longer shown ends here, so that it never comes back by
-            // itself on a newer run.
-            setConfirming(undefined);
             setOld(false);
             mutate(said);
           },
-          () => late() || setOld(true),
+          () => {
+            if (late()) return;
+            // What is shown stays, but may no longer be what waits.
+            endQuestion();
+            setOld(true);
+          },
         )
         .finally(() => (reading = false));
     },
     () => EVERY,
   );
   const confirmed = () => {
-    const w = admin()?.weaker.find((x) => x.path === confirming());
+    const c = confirming();
     setConfirming(undefined);
-    if (w) void acceptOf(w.run, w.path);
+    if (c) void acceptOf(c.run, c.path);
   };
   createEffect(() => {
     if (!confirming()) return;
@@ -401,7 +423,7 @@ export function AdminSection(props: {
               <Weaker
                 admin={a()}
                 busy={busy()}
-                confirming={confirming()}
+                confirming={confirming()?.path}
                 onAccept={askAccept}
                 onConfirm={confirmed}
                 onCancel={() => setConfirming(undefined)}
