@@ -684,10 +684,27 @@ test.describe("with motion", () => {
     await expect.poll(fallen).toBe(29);
     if (await page.locator(".l-flips").isVisible()) await page.locator("[data-to='before']").click();
     const again = page.getByRole("button", { name: "Pay again on the old page" });
+    // They stand in their fields for a moment only, so the page looks itself: a second after the
+    // press, just before they are lost again, at where each letter's way back ends.
+    await again.evaluate((e) => {
+      const typedIn = new Promise<number>((done) =>
+        e.addEventListener(
+          "click",
+          () =>
+            setTimeout(() => {
+              const all = [...document.querySelectorAll(".is-before .l-letter")];
+              for (const motion of all.flatMap((letter) => letter.getAnimations())) motion.finish();
+              const form = document.querySelector(".is-before .l-shop")!.getBoundingClientRect().bottom;
+              done(all.filter((letter) => letter.getBoundingClientRect().top > form).length);
+            }, 1000),
+          { once: true },
+        ),
+      );
+      Object.assign(window, { typedIn });
+    });
     await again.focus();
     await page.keyboard.press("Enter");
-    // They stand there for a second at most.
-    await expect.poll(fallen, { message: "typed in again", intervals: [40] }).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { typedIn: Promise<number> }).typedIn), "typed in again").toBe(0);
     await expect.poll(fallen, "and lost again").toBe(29);
     await expect(page.locator(".is-before [role=status]")).toHaveText("The payment failed again. The details are gone again.");
     if (await page.locator(".l-flips").isVisible()) await page.locator("[data-to='after']").click();
@@ -700,10 +717,21 @@ test.describe("with motion", () => {
     await show(page, "/", LANDING);
     const glass = page.locator("[data-test='catches'] .l-glass");
     await expect(glass).toHaveCSS("opacity", "0");
-    await page.locator(".l-prove table").evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+    // Where the bug is in the very frame in which the glass first shows.
+    const past = await page.locator(".l-prove table").evaluate(
+      (table) =>
+        new Promise<number>((done) => {
+          table.scrollIntoView({ block: "center", behavior: "instant" });
+          const of = (s: string) => table.querySelector(`[data-test='catches'] ${s}`)!;
+          const look = () => {
+            if (getComputedStyle(of(".l-glass")).opacity === "0") requestAnimationFrame(look);
+            else done(of(".l-bug").getBoundingClientRect().left - of("td").getBoundingClientRect().left);
+          };
+          look();
+        }),
+    );
+    expect(past, "at the old code").toBeGreaterThan(0);
     await expect(glass).toHaveCSS("opacity", "1");
-    const at = await shown(page, { bug: "[data-test='catches'] .l-bug", old: "[data-test='catches'] td" });
-    expect(at.bug.left).toBeGreaterThan(at.old.left);
   });
 
   test("the keyboard also reaches what only moves", async ({ page, isMobile }) => {
