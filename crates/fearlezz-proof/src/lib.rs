@@ -18,6 +18,7 @@ pub mod look;
 pub mod media;
 pub mod notes;
 pub mod review;
+pub mod suppressions;
 pub mod unshown;
 pub mod version;
 pub mod why;
@@ -30,6 +31,7 @@ use crate::findings::Finding;
 use crate::floor::Weakening;
 use crate::look::Look;
 use crate::review::Accept;
+use crate::suppressions::Suppression;
 use crate::unshown::Claim;
 
 /// The version of `proof.json`; a reader refuses one it does not know.
@@ -66,6 +68,10 @@ pub struct Proof {
     /// would be expected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untested: Vec<String>,
+    /// What the change newly tells a linter not to say, by file and line; none for one leg of a
+    /// split run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressions: Vec<Suppression>,
     /// The CI run's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_url: Option<String>,
@@ -362,6 +368,7 @@ impl Proof {
             base,
             claim: None,
             untested: Vec::new(),
+            suppressions: Vec::new(),
             run_url: None,
             leg: None,
             checks: Vec::new(),
