@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
+use fearlezz_proof::suppressions::Suppression;
 use fearlezz_proof::unshown::Unshown;
 use serde_json::Value;
 
@@ -261,6 +262,9 @@ pub(crate) fn summary(
             )?;
         }
         writeln!(text)?;
+    }
+    for line in Suppression::lines(&proof.suppressions) {
+        writeln!(text, "{line}\n")?;
     }
     for note in proof.notes() {
         writeln!(text, "{note}\n")?;
