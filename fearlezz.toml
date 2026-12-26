@@ -88,7 +88,8 @@ inputs = ["ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crate
 # and look, the keyboard and a small screen are enough, and a mark can be seen on any colour. It
 # proves by what it measures and takes no pictures. The gate comes from the binary built here, so
 # it runs beside the other check that needs a browser. Its inputs are the gate and what it serves;
-# the rest of the command line has the tests in crates/fearlezz/tests/ask.rs.
+# the rest of the command line has the tests in crates/fearlezz/tests/ask.rs. What the tests import
+# counts as tests too, or a new helper would keep them from building on the base commit.
 [check.asks-page]
 on = ["linux"]
 job = "pages"
@@ -96,7 +97,7 @@ run = ["tsc -p .", "cargo build --quiet --package fearlezz", "playwright test"]
 dir = "crates/fearlezz/e2e"
 stage = "working"
 tests = "junit"
-test_files = ["crates/fearlezz/e2e/*.spec.ts"]
+test_files = ["crates/fearlezz/e2e/*.ts"]
 inputs = ["crates/fearlezz/e2e/**", "crates/fearlezz/src/gate.rs", "crates/fearlezz/src/gate/**", "crates/fearlezz/src/question.rs", "Cargo.lock", "devenv.nix", "devenv.lock"]
 
 # .gitleaks.toml leaves these folders out of the secret scan because git ignores them, so no

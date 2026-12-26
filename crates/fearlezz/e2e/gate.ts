@@ -43,6 +43,10 @@ export class Agent {
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
     };
+  }
+
+  /** Makes the repository, with a branch at work. */
+  begin(): void {
     mkdirSync(this.#repo);
     writeFileSync(join(this.#repo, "fearlezz.toml"), '[check.tests]\nrun = "true"\nstage = "working"\n\n[host]\noff = true\n');
     this.#run("git", "init", "--quiet", "--initial-branch=main");
@@ -166,6 +170,7 @@ export const test = base.extend<{ app: string; asks: Asks }>({
     page.on("pageerror", (error) => wrong.push(error));
     const agent = new Agent();
     try {
+      agent.begin();
       await use(new Asks(page, agent));
     } finally {
       agent.end();

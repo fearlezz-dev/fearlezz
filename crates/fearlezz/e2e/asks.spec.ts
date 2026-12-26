@@ -57,6 +57,10 @@ test("the app looks the same while a person points and after", async ({ asks, ap
   await asks.point.focus(); // So no caret or focus of the app's own comes and goes.
   await asks.drawn();
   const before = await look(asks);
+  // What is said after may make the bar taller, so then only the top is compared.
+  const { width } = await asks.at(asks.shown);
+  const top = () => asks.page.screenshot({ clip: { x: 8, y: 8, width: Math.floor(width) - 16, height: 160 } });
+  const topBefore = await top();
   await asks.point.click();
   await asks.drawn();
   expect(await look(asks), "pointing").toEqual(before);
@@ -67,15 +71,9 @@ test("the app looks the same while a person points and after", async ({ asks, ap
   await asks.drawn();
   await expect(inside.getByLabel("Name")).toHaveValue("Another order");
   expect(await inside.locator("html").evaluate((html) => html.ownerDocument.defaultView!.scrollY)).toBe(300);
-  await asks.page.keyboard.press("Tab"); // Away from the button, whose ring may reach over the app.
-  await asks.point.focus();
-  // What was said may have made the bar taller, so only what both show is compared.
-  const box = await asks.at(asks.shown);
-  const size = { x: 8, y: 48, width: Math.floor(box.width) - 16, height: 120 };
-  const after = await asks.page.screenshot({ clip: size });
-  await asks.point.click();
-  await asks.drawn();
-  expect(await asks.page.screenshot({ clip: size }), "pointing again").toEqual(after);
+  const { height } = await asks.at(asks.shown);
+  expect(height, "the part compared is all of the app").toBeGreaterThanOrEqual(168);
+  expect(await top(), "after").toEqual(topBefore);
 });
 
 test("a picture keeps its size and colours while a person points", async ({ asks }) => {
@@ -168,8 +166,9 @@ test("everything stays in reach on the screen, also with a long question", async
 for (const scheme of ["light", "dark", "forced"] as const) {
   test(`a mark can be seen on any colour, ${scheme}`, async ({ asks }) => {
     await asks.page.emulateMedia(scheme === "forced" ? { forcedColors: "active" } : { colorScheme: scheme });
-    // The pencil's own pinks among them, where the line alone would be lost.
-    const grounds: Colour[] = [[255, 255, 255], [0, 0, 0], PINK, ROSE, [119, 119, 119]];
+    // The pencil's own pinks among them, where the line alone would be lost, and the grey that is
+    // as far from the dark pencil as from its halo.
+    const grounds: Colour[] = [[255, 255, 255], [0, 0, 0], PINK, ROSE, [96, 96, 96]];
     const scale = await asks.page.evaluate(() => devicePixelRatio);
     for (const [i, ground] of grounds.entries()) {
       const question = `Colour ${i + 1}?`;
