@@ -226,7 +226,8 @@ impl Drop for Worker {
 const SHUTDOWN: Duration = Duration::from_secs(10);
 
 /// Ends the process group `leader` leads and returns once none of it is left, so nothing still
-/// writes what is deleted next. What has not ended after `patience` is killed.
+/// writes what is deleted next. What has not ended after `patience` is killed, and of that only
+/// the leader is waited for.
 fn end_group(leader: &mut Child, patience: Duration) {
     let group = format!("-{}", leader.id());
     let signal = |name: &str| {
