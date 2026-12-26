@@ -673,6 +673,43 @@ test.describe("with motion", () => {
     await expect(page.locator(".l-side.is-before")).toBeVisible();
   });
 
+  test("scrolling with a finger on the checkout leaves it to flip by itself, and a tap on it does not", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "a wide page shows both");
+    await show(page, "/", LANDING);
+    const sides = page.locator(".l-sides");
+    const reach = async () => {
+      await sides.evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(sides).toHaveAttribute("data-drawn", "run");
+      const at = (await page.locator(".is-before .l-shop-title").boundingBox())!;
+      return { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+    };
+    // What the page is told of the finger, and which side shows then.
+    await page.evaluate(() => {
+      const told: string[] = [];
+      Object.assign(window, { told });
+      for (const type of ["pointerdown", "pointercancel", "pointerup"]) addEventListener(type, () => told.push(`${type} ${document.querySelector<HTMLElement>(".l-sides")!.dataset.side}`), true);
+    });
+    const told = () => page.evaluate(() => (window as unknown as { told: string[] }).told);
+    const { x, y } = await reach();
+    const from = await page.evaluate(() => scrollY);
+    // A finger of its own, which the browser takes for a scroll, as on a phone.
+    const finger = await page.context().newCDPSession(page);
+    await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let moved = 15; moved <= 120; moved += 15) await finger.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - moved }] });
+    await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => page.evaluate(() => scrollY), "the page moved with the finger").toBeGreaterThan(from + 50);
+    expect(await told()).toEqual(["pointerdown before", "pointercancel before"]);
+    await expect(sides, "it flips all the same").toHaveAttribute("data-side", "after", { timeout: 9000 });
+
+    await page.reload();
+    const tapped = await reach();
+    await page.touchscreen.tap(tapped.x, tapped.y);
+    await expect(sides).toHaveAttribute("data-side", "before");
+    // By the page's own clock, longer than it takes to flip by itself.
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 4000)));
+    await expect(sides).toHaveAttribute("data-side", "before");
+  });
+
   test("the details fall out of the old form when a person is there, and again each time they pay again", async ({ page }) => {
     await show(page, "/", LANDING);
     const fallen = async () => {

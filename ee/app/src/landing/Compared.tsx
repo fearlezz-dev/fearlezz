@@ -66,7 +66,8 @@ export function Compared() {
           )}
         </For>
       </div>
-      <div ref={drawing} onPointerDown={take} class="l-sides" classList={{ "l-flip": flips }} data-side={side()}>
+      {/* On the way up, not down: a touch that scrolls the page is cancelled and never comes up. */}
+      <div ref={drawing} onPointerUp={take} class="l-sides" classList={{ "l-flip": flips }} data-side={side()}>
         <figure class="l-side is-before" onFocusIn={() => show("before")}>
           <figcaption>
             <Tick sign="no" seed="before" at={0.2} />
