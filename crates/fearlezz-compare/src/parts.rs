@@ -1,9 +1,19 @@
 //! What a changed still's change is made of, and what tells it from another.
 //!
-//! Whether two show the same is said by their [`spots`] alone: a hash of the exact pixels of
-//! every box in which any pixel is not equal, before and after. Nothing looser is safe: keyed by
-//! its most common colours, 86 per cent of the changed spots of real stills stayed the same with
-//! one letter replaced, and allowing pixels to lie one apart still missed a letter in small text.
+//! Whether two show the same is said by their [`spots`] alone: a hash of the exact pixels, before
+//! and after, of every box in which any pixel is not equal, and of what stands beside the change
+//! in its line and on the letter it marks ([`Area::near`]). Nothing looser is safe: the pixels
+//! that changed and those within 12 of them are the same for a card's new edge around other
+//! words. Keyed by its most common colours, 86 per cent of the changed spots of real stills
+//! stayed the same with one letter replaced, and allowing pixels to lie one apart still missed a
+//! letter in small text.
+//!
+//! What it does not tell apart: words that differ further off, such as the number before a noun
+//! that became plural, or the words of a box of which only one side changed; letters above or
+//! below a new line much wider than it is high, or that begin with a bar more than about five
+//! times as wide as their mark; what a letter carries on its other side, such as the hat of
+//! an e that gets a point below, from about 56 pixels on; and text whose changed letters are
+//! higher than 96 pixels, but for what their box holds.
 //! Nor is a rule for recolours (each colour became one other, no edge lost) worth it: where it
 //! hides nothing it saved about a fifth of the looks at 78 stills under a new theme, since each
 //! had some twenty spots only it has.
@@ -30,7 +40,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sha2::{Digest as _, Sha256};
 
-use crate::diff::{PIX_THRESH, delta_boxes, unequal};
+use crate::diff::{Area, PIX_THRESH, Run, delta_boxes, unequal, whole};
 use crate::{Box4, Image};
 use fearlezz_proof::media::{Key, Part, Spot};
 
@@ -48,30 +58,39 @@ const TINT_SHARE: usize = 3;
 
 /// Everything that changed on a still `before` to `after`, both of one size: a spot for each box
 /// around pixels that are not equal, also those the comparison does not count (faint ones,
-/// smoothing), said by its exact pixels, wherever it is on the page.
+/// smoothing), said by its exact pixels and what is beside them, wherever it is on the page.
 ///
 /// Boxes that may be the ends of one move are one spot together, said by how they lie to each
 /// other too, so that who saw a thing move is not taken to have seen it go:
 /// - all those in which something only came or went, on plain ground;
-/// - those that show now what another showed before, pixel for pixel, as when the choice in a
-///   row of equal options moves on;
+/// - those that show now what another showed before, pixel for pixel in the whole box or in what
+///   changed of it, as when the choice in a row of equal options moves on, or the mark around one
+///   field to another;
 /// - those that swap their main colours, as when the choice among tabs with labels of their own
 ///   does.
 ///
-/// Ends that are none of these (a thing that changed its look on the way) stay apart.
+/// Ends that are none of these (a thing that changed its look on the way, or one with another
+/// change right beside an end) stay apart.
 pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
-    let boxes = unequal(before, after);
+    let areas = unequal(before, after);
+    let boxes: Vec<Box4> = areas.iter().map(|area| area.around).collect();
     let mut joined = Joined::new(boxes.len());
-    let ends = (0..boxes.len()).filter(|i| came_or_went(before, after, boxes[*i]));
-    joined.join(&ends.collect::<Vec<_>>());
-    // What was in a box and what is in it now, by each word for it: the boxes in which it was,
-    // and those in which it is.
+    let ends: Vec<bool> = boxes
+        .iter()
+        .map(|b| came_or_went(before, after, *b))
+        .collect();
+    joined.join(&(0..ends.len()).filter(|i| ends[*i]).collect::<Vec<_>>());
+    // What was in a box and what is in it now, whole and by its changed pixels alone, since the
+    // two ends of a move may hold other things too: the boxes in which it was, and those in
+    // which it is.
     let mut seen: HashMap<String, [Vec<usize>; 2]> = HashMap::new();
     // Two colours in either order: the boxes that turn the lower into the higher, and back.
     let mut colours: HashMap<[[u8; 3]; 2], [Vec<usize>; 2]> = HashMap::new();
     for (i, b) in boxes.iter().enumerate() {
         for (side, img) in [before, after].into_iter().enumerate() {
-            seen.entry(said(&[img], &[*b])).or_default()[side].push(i);
+            for runs in [&whole(*b), &areas[i].changed] {
+                seen.entry(held(img, runs)).or_default()[side].push(i);
+            }
         }
         if let Some((was, now)) = main_colours(before, after, *b) {
             let pair = [was.min(now), was.max(now)];
@@ -83,15 +102,15 @@ pub(crate) fn spots(before: &Image, after: &Image) -> Vec<Spot> {
             joined.join(&[one, other].concat());
         }
     }
-    let mut spots: BTreeMap<usize, Vec<Box4>> = BTreeMap::new();
-    for (i, b) in boxes.into_iter().enumerate() {
-        spots.entry(joined.first(i)).or_default().push(b);
+    let mut spots: BTreeMap<usize, Vec<(Area, bool)>> = BTreeMap::new();
+    for (i, area) in areas.into_iter().zip(ends).enumerate() {
+        spots.entry(joined.first(i)).or_default().push(area);
     }
     spots
         .into_values()
-        .map(|boxes| Spot {
-            change: said(&[before, after], &boxes),
-            boxes,
+        .map(|areas| Spot {
+            change: said(before, after, &areas),
+            boxes: areas.into_iter().map(|(area, _)| area.around).collect(),
         })
         .collect()
 }
@@ -181,21 +200,43 @@ fn came_or_went(before: &Image, after: &Image, b: Box4) -> bool {
     ground(before) || ground(after)
 }
 
-/// The hash of the exact pixels of `boxes` in each of `stills`, and of how far each box is from
-/// the first, as hex.
-fn said(stills: &[&Image], boxes: &[Box4]) -> String {
-    let mut hash = Sha256::new();
-    for b in boxes {
-        let [x, y, ..] = boxes[0];
-        for (side, from) in b.iter().zip([x, y, x, y]) {
-            hash.update((i64::from(*side) - i64::from(from)).to_le_bytes());
+/// Adds the exact pixels of `runs` in each of `stills` to `hash`, and where they lie from
+/// `(x, y)`.
+fn hashed(hash: &mut Sha256, stills: &[&Image], runs: &[Run], (x, y): (usize, usize)) {
+    hash.update((runs.len() as u64).to_le_bytes());
+    for [row, from, to] in runs {
+        for (at, first) in [(row, y), (from, x), (to, x)] {
+            hash.update((*at as u64).wrapping_sub(first as u64).to_le_bytes());
         }
         for img in stills {
-            for y in b[1] as usize..b[3] as usize {
-                let row = y * img.w;
-                hash.update(&img.px[(row + b[0] as usize) * 3..(row + b[2] as usize) * 3]);
-            }
+            hash.update(&img.px[(row * img.w + from) * 3..(row * img.w + to) * 3]);
         }
+    }
+}
+
+/// What `runs` of a still show, by its exact pixels, wherever they are on it.
+fn held(img: &Image, runs: &[Run]) -> String {
+    let mut hash = Sha256::new();
+    let [y, x, _] = runs[0];
+    hashed(&mut hash, &[img], runs, (x, y));
+    hex::encode(hash.finalize())
+}
+
+/// The word for what changed in `areas`: the hash of the exact pixels that say it, before and
+/// after, and of how the areas lie to the first. Of several it also says in which of them
+/// something only came or went, since that is seen from the ground outside them, which no hash
+/// of theirs holds.
+fn said(before: &Image, after: &Image, areas: &[(Area, bool)]) -> String {
+    let mut hash = Sha256::new();
+    let [x, y, ..] = areas[0].0.around;
+    for (Area { around, near, .. }, end) in areas {
+        if areas.len() > 1 {
+            hash.update([u8::from(*end)]);
+        }
+        for (side, from) in around.iter().zip([x, y, x, y]) {
+            hash.update((i64::from(*side) - i64::from(from)).to_le_bytes());
+        }
+        hashed(&mut hash, &[before, after], near, (x as usize, y as usize));
     }
     hex::encode(hash.finalize())
 }
