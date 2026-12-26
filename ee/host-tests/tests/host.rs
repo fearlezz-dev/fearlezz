@@ -1094,6 +1094,7 @@ fn main() {
             eprintln!("wrangler dev said:\n{}", world.worker.log());
         }
         world.worker.stop();
+        world.worker.clear();
     }
     conclusion.exit();
 }

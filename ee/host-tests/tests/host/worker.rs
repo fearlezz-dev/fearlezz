@@ -33,7 +33,7 @@ pub struct Worker {
 impl Worker {
     pub(crate) fn start(github: &str, app_key_pem: &str, vapid_pem: &str) -> Worker {
         let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host");
-        let state = tempfile::tempdir().unwrap();
+        let state = state_dir();
         let persist = state.path().to_str().unwrap().to_owned();
         let migrated = wrangler(&host)
             .args([
@@ -181,6 +181,30 @@ impl Worker {
             .args(["-TERM", &format!("-{}", child.id())])
             .status();
         let _ = child.wait();
+    }
+
+    /// Deletes the stopped worker's state, about 100 MB which would stay in memory: the world
+    /// that holds it is never dropped.
+    pub(crate) fn clear(&self) {
+        if let Err(error) = std::fs::remove_dir_all(self.state.path()) {
+            eprintln!(
+                "the worker's state stays at {}: {error}",
+                self.state.path().display()
+            );
+        }
+    }
+}
+
+/// A folder for the worker's state, in memory where the machine has such a place. On a disk that
+/// other work keeps busy one sync can take longer than the 10 seconds the host gives GitHub, and
+/// nothing the worker serves moves on meanwhile. The state only has to outlive this run, so it
+/// loses nothing by never reaching a disk.
+fn state_dir() -> tempfile::TempDir {
+    let memory = Path::new("/dev/shm");
+    if memory.is_dir() {
+        tempfile::tempdir_in(memory).unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
     }
 }
 
