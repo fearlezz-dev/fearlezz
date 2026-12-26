@@ -432,6 +432,248 @@ fn a_look_answers_for_a_still_with_less_and_never_for_one_with_more() {
     assert!(!shows((&before, &one), (&before, &faint)));
 }
 
+/// The words in a box say which box it is, however far from its edge they are, and also when the
+/// edge is dashed, so that each dash is a change of its own.
+#[test]
+fn a_box_with_other_words_is_another_change() {
+    let of = |high: usize, dash: usize, edge: [u8; 3], words: usize, ink: [u8; 3]| {
+        let mut all = vec![((160, 160 + words), (44 + high / 2, 56 + high / 2), ink)];
+        for x in (100..300).step_by(12) {
+            all.extend([50, 48 + high].map(|y| ((x, x + dash), (y, y + 2), edge)));
+        }
+        for y in (50..50 + high).step_by(12) {
+            let down = (y, (y + dash).min(50 + high));
+            all.extend([100, 302].map(|x| ((x, x + 2), down, edge)));
+        }
+        blocks(&all)
+    };
+    let (grey, blue) = ([150, 150, 150], [0, 90, 230]);
+    for (high, dash) in [(48, 6), (48, 12), (96, 12), (108, 12), (216, 6), (216, 12)] {
+        let turned = |words: usize| {
+            let still = |edge| of(high, dash, edge, words, INK);
+            compared(&still(grey), &still(blue))
+        };
+        let (one, other) = (turned(40), turned(70));
+        assert!(one.shows(&turned(40)), "{high} high, dashes of {dash}");
+        assert!(!one.shows(&other), "{high} high, dashes of {dash}");
+        assert!(!other.shows(&one), "{high} high, dashes of {dash}");
+    }
+    // Its words turned faint as well, or it turned back, which who saw the first has not seen.
+    let still = |edge, ink| of(216, 12, edge, 40, ink);
+    let (before, after) = (still(grey, INK), still(blue, INK));
+    assert!(!shows(
+        (&before, &after),
+        (&before, &still(blue, [20, 20, 31]))
+    ));
+    assert!(!shows((&before, &after), (&after, &before)));
+}
+
+/// The very same pixels may change in other words: what lies close to a change says what it is,
+/// so a still on which that differs keeps its own look.
+#[test]
+fn the_same_pixels_changed_in_another_word_are_another_change() {
+    // An accent that comes above a letter, which has an opening to the right or none.
+    let accented = |open: bool, accent: bool| {
+        still(160, 100, PAPER, move |px, w| {
+            fill(px, w, (40, 52), (40, 52), INK);
+            fill(px, w, (43, if open { 52 } else { 49 }), (43, 49), PAPER);
+            if accent {
+                fill(px, w, (43, 49), (31, 37), INK);
+            }
+        })
+    };
+    // A number of small digits that gets a nought more, its first digit narrow or wide.
+    let number = |first: usize, noughts: usize| {
+        still(160, 100, PAPER, move |px, w| {
+            fill(px, w, (40, 40 + first), (40, 50), INK);
+            for i in 1..=noughts {
+                fill(px, w, (40 + i * 8, 46 + i * 8), (40, 50), INK);
+            }
+        })
+    };
+    for (seen, other) in [
+        (
+            [accented(true, false), accented(true, true)],
+            [accented(false, false), accented(false, true)],
+        ),
+        ([number(2, 1), number(2, 2)], [number(6, 1), number(6, 2)]),
+    ] {
+        let ([a, b], [c, d]) = (&seen, &other);
+        assert!(shows((a, b), (a, b)), "the same word is the same change");
+        assert!(!shows((a, b), (c, d)), "another word is another change");
+        assert!(!shows((c, d), (a, b)), "another word is another change");
+    }
+}
+
+/// Large text is told apart as small text is: what stands beside a change counts further off the
+/// higher the change is, so another number or word in the same line keeps a still apart.
+#[test]
+fn the_same_letter_changed_in_other_large_words_is_another_change() {
+    // Digits on one line, each a block `scale` times 6 wide and 10 high, the first narrow or wide.
+    let number = |scale: usize, first: usize, digits: usize| {
+        still(700, 160, PAPER, move |px, w| {
+            for i in 0..digits {
+                let (x, wide) = (150 + i * 8 * scale, if i == 0 { first } else { 6 });
+                fill(px, w, (x, x + wide * scale), (40, 40 + 10 * scale), INK);
+            }
+        })
+    };
+    // One digit more after two, three and four, from small text to a headline.
+    for scale in [1, 2, 4, 8] {
+        for digits in [2, 3, 4] {
+            let of = |first: usize| {
+                let (before, after) = (
+                    number(scale, first, digits),
+                    number(scale, first, digits + 1),
+                );
+                compared(&before, &after)
+            };
+            let (narrow, wide) = (of(2), of(6));
+            assert!(narrow.shows(&of(2)), "{scale} {digits}");
+            assert!(!narrow.shows(&wide), "{scale} {digits}");
+            assert!(!wide.shows(&narrow), "{scale} {digits}");
+        }
+    }
+}
+
+/// A mark that is low itself, such as an accent, belongs to a letter higher than it, which says
+/// what it is at every size of text.
+#[test]
+fn an_accent_on_another_large_letter_is_another_change() {
+    let letter = |scale: usize, open: bool, accent: bool| {
+        still(160 * scale, 100 * scale, PAPER, move |px, w| {
+            let mut block = |x: (usize, usize), y: (usize, usize), colour| {
+                let scaled = |(from, to)| (from * scale, to * scale);
+                fill(px, w, scaled(x), scaled(y), colour);
+            };
+            block((40, 52), (40, 52), INK);
+            block((43, if open { 52 } else { 49 }), (43, 49), PAPER);
+            if accent {
+                block((43, 49), (31, 37), INK);
+            }
+        })
+    };
+    for scale in [1, 2, 4] {
+        let of = |open| compared(&letter(scale, open, false), &letter(scale, open, true));
+        assert!(of(true).shows(&of(true)), "{scale}");
+        assert!(!of(true).shows(&of(false)), "{scale}");
+        assert!(!of(false).shows(&of(true)), "{scale}");
+    }
+}
+
+/// A block of one colour: its span across, its span down and the colour.
+type Block = ((usize, usize), (usize, usize), [u8; 3]);
+
+/// A still 400 by 300 with `blocks` on it.
+fn blocks(blocks: &[Block]) -> Frames {
+    still(400, 300, PAPER, |px, w| {
+        for &(x, y, colour) in blocks {
+            fill(px, w, x, y, colour);
+        }
+    })
+}
+
+/// A mark says the letter it is on also when that letter begins with a bar wider than the mark,
+/// as a T does, and when the mark is below its letter, as a cedilla is.
+#[test]
+fn a_mark_above_a_bar_or_below_a_letter_is_told_apart_by_its_letter() {
+    let of = |mark: (usize, usize), letter: &[Block]| {
+        let marked = [letter, &[((96, 104), mark, INK)]].concat();
+        compared(&blocks(letter), &blocks(&marked))
+    };
+    // A bar with a stem in its middle, or at its left.
+    let bar = ((84, 116), (115, 122), INK);
+    let stems = [((96, 104), (122, 160), INK), ((84, 92), (122, 160), INK)];
+    let [middle, left] = stems.map(|stem| of((100, 108), &[bar, stem]));
+    assert!(!middle.shows(&left) && !left.shows(&middle), "above a bar");
+    // The same letters upside down, with the mark below.
+    let bar = ((84, 116), (86, 93), INK);
+    let stems = [((96, 104), (48, 86), INK), ((84, 92), (48, 86), INK)];
+    let [middle, left] = stems.map(|stem| of((100, 108), &[bar, stem]));
+    assert!(!middle.shows(&left) && !left.shows(&middle), "below a bar");
+}
+
+/// Another line of text, apart from the changed word by plain ground, is no part of it.
+#[test]
+fn another_line_of_text_does_not_keep_a_still_apart() {
+    let of = |arm: usize, wide: usize| {
+        blocks(&[
+            ((100, 104), (100, 120), INK),
+            ((100, 116), (100 + arm, 104 + arm), INK),
+            ((100, 100 + wide), (130, 150), INK),
+        ])
+    };
+    let (short, long) = ((of(0, 12), of(12, 12)), (of(0, 90), of(12, 90)));
+    assert!(shows((&short.0, &short.1), (&long.0, &long.1)));
+}
+
+/// Two panels of which one shows now what the other showed, seen to come and go on ground of
+/// their own colours, are not the same two on ground that says neither.
+#[test]
+fn ends_that_came_and_went_are_not_ends_that_only_changed() {
+    let (white, yellow, blue, grey) = ([255; 3], [250, 220, 0], [0, 90, 230], [150; 3]);
+    let of = |ground: [[u8; 3]; 2], panels: [[u8; 3]; 2]| {
+        blocks(&[
+            ((0, 200), (0, 300), ground[0]),
+            ((200, 400), (0, 300), ground[1]),
+            ((20, 144), (50, 174), grey),
+            ((22, 24), (52, 54), INK),
+            ((240, 364), (50, 174), grey),
+            ((32, 132), (62, 162), panels[0]),
+            ((252, 352), (62, 162), panels[1]),
+        ])
+    };
+    let [own, other] = [[white, yellow], [INK, INK]]
+        .map(|ground| compared(&of(ground, [blue, yellow]), &of(ground, [white, blue])));
+    assert!(own.shows(&own) && other.shows(&other));
+    assert!(!own.shows(&other) && !other.shows(&own));
+}
+
+/// Plain ground beside a change says no more than the edge of the still, so the same edit near an
+/// edge and far from one is one change; anything on that ground keeps it apart.
+#[test]
+fn ground_beside_a_change_is_as_good_as_the_edge() {
+    let button = |x: usize, colour: [u8; 3], beside: bool| {
+        still(400, 100, PAPER, move |px, w| {
+            fill(px, w, (x, x + 40), (40, 60), colour);
+            if beside {
+                fill(px, w, (x + 70, x + 80), (45, 55), INK);
+            }
+        })
+    };
+    let (red, blue) = ([230, 0, 0], [0, 0, 230]);
+    let at = |x: usize, beside: bool| compared(&button(x, red, beside), &button(x, blue, beside));
+    for x in [20, 180, 340] {
+        assert!(at(180, false).shows(&at(x, false)), "{x}");
+    }
+    assert!(!at(180, false).shows(&at(180, true)));
+    assert!(!at(180, true).shows(&at(180, false)));
+}
+
+/// A mark that moved from one field to another is one change though the fields hold other words
+/// and the other one had a mark of its own before: who saw it move has not seen it go.
+#[test]
+fn a_mark_that_moved_between_fields_that_differ_is_one_change() {
+    let (grey, blue, red) = ([200, 200, 200], [0, 90, 230], [230, 0, 0]);
+    let fields = |edges: [[u8; 3]; 2], words: [usize; 2]| {
+        still(300, 260, [255, 255, 255], move |px, w| {
+            for (i, (edge, word)) in edges.into_iter().zip(words).enumerate() {
+                let y = 20 + i * 120;
+                fill(px, w, (20, 220), (y, y + 60), edge);
+                fill(px, w, (22, 218), (y + 2, y + 58), [255, 255, 255]);
+                fill(px, w, (40, 40 + word), (y + 24, y + 34), INK);
+            }
+        })
+    };
+    for words in [[30, 50], [30, 30]] {
+        let from = fields([blue, red], words);
+        let moved = fields([grey, blue], words);
+        let gone = fields([grey, red], words);
+        assert!(shows((&from, &moved), (&from, &moved)), "{words:?}");
+        assert!(!shows((&from, &moved), (&from, &gone)), "{words:?}");
+    }
+}
+
 /// What came in one place and went in another may be one thing that moved, also across grounds
 /// of other colours, so a still on which it landed elsewhere is never answered for by one that
 /// shows both ends apart.
