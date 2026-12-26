@@ -67,10 +67,8 @@ export function SettingsPage() {
   };
   const signOut = async (body: SignOut, which: string) => {
     setBusy(which);
-    const before = read();
-    const had = before?.kind === "settings" && before.settings.clis.length > 0;
-    // Everywhere else ends at once or not at all, but of it the page sees only the CLIs.
-    const over = ({ clis }: Settings) => ("cli" in body ? !clis.some((c) => c.id === body.cli) : had && clis.length === 0);
+    // Of everywhere else the host lists only the CLIs, so no list says that it is over.
+    const over = ({ clis }: Settings) => "cli" in body && !clis.some((c) => c.id === body.cli);
     await settle("signed-in", await post("/api/v2/settings/sign-out", body), over);
   };
   const revoke = async (id: string) => {

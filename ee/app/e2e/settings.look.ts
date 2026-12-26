@@ -757,26 +757,34 @@ const endedBy = (what: (typeof ENDS)[number]["what"], had: NonNullable<World["se
 
 for (const end of ENDS) {
   /** Presses `end`, whose answer gets lost, with what the host then says of the settings; the card
-   * it is on, and how often the host heard the press. */
+   * it is on, how often the host heard the press, and how often the settings were read since. */
   const press = async (page: Page, then: (route: Route, had: NonNullable<World["settings"]>) => Promise<void>) => {
     const had = SETTINGS_STATES.full!.settings!;
     let heard = 0;
+    let read = 0;
     await open(page, SETTINGS_STATES.full!, async () => {
-      await page.route((url) => url.pathname === "/api/v2/settings", (route) => (heard ? then(route, had) : route.fulfill({ json: had })));
+      await page.route((url) => url.pathname === "/api/v2/settings", (route) => {
+        if (!heard) return route.fulfill({ json: had });
+        read += 1;
+        return then(route, had);
+      });
       await page.route((url) => url.pathname === end.path, (route) => {
         heard += 1;
         return route.abort();
       });
     });
     await page.locator(end.button).click();
-    return { card: page.locator(end.card), heard: () => heard };
+    return { card: page.locator(end.card), heard: () => heard, read: () => read };
   };
 
   test(`${end.what} that worked though its answer got lost goes by what the host lists, and is sent once`, async ({ page }) => {
-    const { heard } = await press(page, (route, had) => route.fulfill({ json: endedBy(end.what, had) }));
+    const { card, heard } = await press(page, (route, had) => route.fulfill({ json: endedBy(end.what, had) }));
     await expect(page.locator(end.row)).toHaveCount(0);
-    await expect(page.locator(end.button).and(page.locator(":disabled"))).toHaveCount(0);
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    if (end.what === "Sign out everywhere else") {
+      // Other browsers are not listed, so no list says that they were signed out.
+      await expect(card.getByRole("alert")).toHaveText("The host could not be reached; try again.");
+      await expect(page.locator(end.button)).toBeEnabled();
+    } else await expect(page.getByRole("alert")).toHaveCount(0);
     expect(heard()).toBe(1);
   });
 
@@ -785,17 +793,19 @@ for (const end of ENDS) {
     ["the host stays out of reach", (route: Route) => route.abort()],
   ] as const) {
     test(`${end.what} whose answer got lost says so while ${how}, and the page stands`, async ({ page }) => {
-      const { card, heard } = await press(page, then);
+      const { card, heard, read } = await press(page, then);
       await expect(card.getByRole("alert")).toHaveText("The host could not be reached; try again.");
       await expect(page.locator(end.row).first()).toBeVisible();
       await expect(page.locator(end.button)).toBeEnabled();
+      expect(read()).toBe(1);
       expect(heard()).toBe(1);
     });
   }
 
   test(`${end.what} whose answer got lost as the sign in ended leads to signing in again`, async ({ page }) => {
-    await press(page, (route) => route.fulfill({ status: 401, json: { error: "sign in first" } }));
+    const { heard } = await press(page, (route) => route.fulfill({ status: 401, json: { error: "sign in first" } }));
     await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
+    expect(heard()).toBe(1);
   });
 }
 
