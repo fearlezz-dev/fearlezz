@@ -3,10 +3,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Fearlezz asks</title>
+<!--style-->
 <style>
-  :root { color-scheme: light dark; background: light-dark(#e9edf0, #14202b); }
-  body { margin: 0; padding: 16px 16px 200px; text-align: center; }
-  img { max-width: 100%; box-shadow: 0 1px 8px #0004; }
+  body { margin: 0; padding: 16px 16px calc(var(--bar, 184px) + 16px); text-align: center; }
+  /* One flat colour behind a picture that lets it through, not the grid. */
+  img { max-width: 100%; vertical-align: top; background: var(--page); }
   /* The app ends where the bar begins, so nothing of it is ever covered. */
   iframe { position: fixed; inset: 0 0 auto; width: 100%; height: calc(100dvh - var(--bar, 0px)); border: 0; background: #fff; }
 </style>
