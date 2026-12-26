@@ -258,7 +258,7 @@ approval), cut out of it; and how to start (the setup line, with a button that c
 selects it when the browser refuses), where a copy puts a glass over the bug that got away. Its
 pencil strokes, its letters, its bug and its recording play once when they are reached
 (`landing/play.ts`); its words never wait for them, and without motion everything stands there
-whole. Its foot says how the host's own newest proof stands,
+whole. `G` signs in from anywhere on it. Its foot says how the host's own newest proof stands,
 from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
 `SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
 cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'

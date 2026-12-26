@@ -5,7 +5,7 @@
 // and blueprint are the page's idea, so it looks the same in light and dark. Its classes start
 // with `l-`.
 
-import { Show, createResource } from "solid-js";
+import { Show, createResource, onCleanup, onMount } from "solid-js";
 import { ago } from "./ago";
 import { Tests, Yesterday } from "./landing/Checks";
 import { Compared } from "./landing/Compared";
@@ -13,6 +13,7 @@ import { Hero } from "./landing/Hero";
 import { Recording } from "./landing/Recording";
 import { SETUP_GUIDE, Setup } from "./landing/Setup";
 import type { Health } from "./proof";
+import { paletteOpen, typing } from "./shell/Palette";
 import "./landing.css";
 
 /** What the host says of its own proof: the repository and how its checks hold up (`files`,
@@ -33,6 +34,16 @@ const SOURCE = "https://github.com/fearlezz-dev/fearlezz";
 
 export function Landing() {
   const [showcase] = createResource(showcaseOf);
+  // G signs in, from anywhere on the page.
+  onMount(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "g" || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      e.preventDefault();
+      location.assign(SIGN_IN);
+    };
+    window.addEventListener("keydown", keys);
+    onCleanup(() => window.removeEventListener("keydown", keys));
+  });
   return (
     <div class="l-page" data-landing>
       <header class="l-band">
@@ -53,7 +64,7 @@ export function Landing() {
           <a class="l-blue" href={SOURCE}>
             GitHub
           </a>
-          <a class="l-blue" href={SIGN_IN} data-sign-in>
+          <a class="l-blue" href={SIGN_IN} aria-keyshortcuts="G" data-sign-in>
             Sign in
           </a>
         </nav>
@@ -89,7 +100,7 @@ function Foot(props: { showcase: Showcase | null }) {
       </Show>
       <a href={SOURCE}>GitHub</a>
       <a href={SETUP_GUIDE}>Setup guide</a>
-      <a href={SIGN_IN} data-sign-in>
+      <a href={SIGN_IN} aria-keyshortcuts="G" data-sign-in>
         Sign in
       </a>
     </footer>

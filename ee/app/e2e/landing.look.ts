@@ -127,11 +127,50 @@ test("the page scrolls as any page does, and no key takes the scroll", async ({ 
   await show(page, "/", LANDING);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollSnapType)).toBe("none");
   expect(await page.evaluate(() => [...document.querySelectorAll("[data-landing] *")].filter((e) => ["sticky", "fixed"].includes(getComputedStyle(e).position)).length)).toBe(0);
-  for (const key of ["j", "k", "s", "g"]) await page.keyboard.press(key);
+  for (const key of ["j", "k", "s"]) await page.keyboard.press(key);
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await expect(page).toHaveURL((url) => url.pathname === "/");
   await page.keyboard.press("End");
   await expect(page.locator("footer")).toBeInViewport();
+});
+
+test("G signs in, from wherever the page and the focus are", async ({ page }) => {
+  await page.route("**/login**", (route) => route.fulfill({ body: "signing in" }));
+  const signsIn = async (key: string) => {
+    await page.keyboard.press(key);
+    await expect(page).toHaveURL((url) => url.pathname + url.search === SIGN_IN);
+  };
+  await show(page, "/", LANDING);
+  // Nothing on the page names the key, so the links tell it to a screen reader.
+  for (const link of await page.locator("a[data-sign-in]").all()) await expect(link).toHaveAttribute("aria-keyshortcuts", "G");
+  await signsIn("g");
+  await show(page, "/", LANDING);
+  await page.locator("[data-copy-setup]").focus();
+  await signsIn("Shift+G");
+});
+
+test("G stays the browser's with another key, and a letter where a person types", async ({ page }) => {
+  const asked: string[] = [];
+  await page.route("**/login**", (route) => {
+    asked.push(route.request().url());
+    return route.fulfill({ body: "signing in" });
+  });
+  await show(page, "/", LANDING);
+  // Whether the page took the key from the browser, which it does as it signs in.
+  await page.evaluate(() => {
+    window.addEventListener("keydown", (e) => {
+      if (e.key.toLowerCase() === "g") document.body.dataset.took = `${document.body.dataset.took ?? ""}${e.defaultPrevented ? "yes" : "no"} `;
+    });
+  });
+  for (const key of ["Control+g", "Meta+g", "Alt+g"]) await page.keyboard.press(key);
+  // The page has no field of its own; a browser's extension may put one there.
+  await page.evaluate(() => document.querySelector("[data-landing]")!.append(document.createElement("input")));
+  await page.locator("[data-landing] > input").focus();
+  await page.keyboard.press("g");
+  await expect(page.locator("[data-landing] > input")).toHaveValue("g");
+  await expect(page.locator("body")).toHaveAttribute("data-took", "no no no no ");
+  expect(asked).toEqual([]);
+  await expect(page).toHaveURL((url) => url.pathname === "/");
 });
 
 test("at every width all words are at least 11 pixels, inside the gutters and clear of each other", async ({ page }) => {
@@ -320,6 +359,40 @@ test("the ring holds the covered button, and the arrows run from the note to it,
     expect(Math.abs(at.toNext.top - at.got.bottom - 11), `${width}: from the agent`).toBeLessThan(8);
     expect(Math.abs(at.next.top - at.toNext.bottom - 9), `${width}: to the next run`).toBeLessThan(8);
   }
+});
+
+test("no arrow crosses a word", async ({ page }) => {
+  await show(page, "/", LANDING);
+  const crossed: string[] = [];
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 860 });
+    await drawn(page);
+    // Points along each arrow and its head, two pixels apart.
+    const arrows = await page.evaluate(() =>
+      Object.entries({ claims: ".l-open", note: ".l-film", check: ".l-guards" }).map(([name, over]) => {
+        // All that is drawn over the three but the ring, which goes around a button's words.
+        const paths = [...document.querySelectorAll<SVGPathElement>(`${over} > .sketch > g:not(.l-ring) > path`)];
+        const points = paths.flatMap((path) => {
+          const long = path.getTotalLength();
+          const to = path.getScreenCTM()!;
+          return Array.from({ length: Math.ceil(long / 2) + 1 }, (_, n) => {
+            const at = path.getPointAtLength(Math.min(long, n * 2)).matrixTransform(to);
+            return { x: at.x, y: at.y + scrollY };
+          });
+        });
+        return { name, points };
+      }),
+    );
+    // On a narrow page the claims have none: what is said stands above what shows it.
+    for (const { name, points } of arrows) if (name !== "claims" || width > 860) expect(points.length, `${width}: ${name}`).toBeGreaterThan(20);
+    for (const w of await words(page)) {
+      // A line's box is taller than its letters, and half of an arrow's 2.6 pixels lies on each side.
+      const middle = (w.top + w.bottom) / 2;
+      for (const { name, points } of arrows)
+        if (points.some((p) => p.x > w.left - 1.3 && p.x < w.right + 1.3 && Math.abs(p.y - middle) < w.size * 0.4 + 1.3)) crossed.push(`${width}: ${name} / "${w.text}"`);
+    }
+  }
+  expect(crossed).toEqual([]);
 });
 
 test("an arrow starts from the words of the note also when a narrower font comes in late", async ({ page, isMobile }) => {
