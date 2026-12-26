@@ -12,10 +12,10 @@ export default defineConfig({
   testMatch: "*.spec.ts",
   fullyParallel: true,
   forbidOnly: true,
-  // The page asks every three seconds for the next question, and one test asks five. A note is
-  // sent once the app is drawn, which takes a busy machine a while.
+  // The page asks every three seconds for the next question, and one test asks five. "Sent" is
+  // said once the app is drawn, which the page gives 20 seconds.
   timeout: 90_000,
-  expect: { timeout: 15_000 },
+  expect: { timeout: 25_000 },
   workers: Math.max(1, Math.floor(availableParallelism() / 2)),
   // The full Chromium in its headless mode, which nixpkgs ships. Each tile drawn whole and text
   // smoothed in grey, so the same page gives the same pixels each time.

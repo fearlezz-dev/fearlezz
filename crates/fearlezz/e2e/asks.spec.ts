@@ -166,8 +166,8 @@ test("everything stays in reach on the screen, also with a long question", async
 for (const scheme of ["light", "dark", "forced"] as const) {
   test(`a mark can be seen on any colour, ${scheme}`, async ({ asks }) => {
     await asks.page.emulateMedia(scheme === "forced" ? { forcedColors: "active" } : { colorScheme: scheme });
-    // The pencil's own pinks among them, where the line alone would be lost, and the grey that is
-    // as far from the dark pencil as from its halo.
+    // The pencil's own pinks among them, where the line alone would be lost, and a grey
+    // that the dark pencil is not 3:1 on, so its black halo has to be.
     const grounds: Colour[] = [[255, 255, 255], [0, 0, 0], PINK, ROSE, [96, 96, 96]];
     const scale = await asks.page.evaluate(() => devicePixelRatio);
     for (const [i, ground] of grounds.entries()) {
