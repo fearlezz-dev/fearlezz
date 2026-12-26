@@ -173,6 +173,7 @@ impl Reader {
                     .as_ref()
                     .map_or_else(Vec::new, |f| failures(&text, f));
                 for (i, (at, name)) in named.iter().enumerate() {
+                    let Some(name) = name else { continue };
                     if !cases.iter().any(|c| c.name == *name) {
                         let start = text
                             .get(..*at)
@@ -252,12 +253,14 @@ impl Counted<Result<u64, String>> {
 pub(crate) use fearlezz_proof::Case;
 
 /// The failed tests a `failed` pattern names in `text`, each with where its match starts. A match
-/// names one by its first capture. A group called `listed` is for a line any test can print too:
-/// it counts only below a line `failures:` that opens a run's messages, for a name that a list of
-/// failures further on holds and no other match names. Of several such lines, the first below the
-/// last opening before that list is the runner's own; when a message quoted an opening, and so
-/// none is, the last before the list stands in.
-fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, &'t str)> {
+/// names one by its first capture; one without it only ends what the test before it printed.
+///
+/// A group called `listed` is for a line any test can print too: it counts only below a line
+/// `failures:` that opens a run's messages, for a name that a list of failures further on holds
+/// and no other match names. Of several such lines, the first below the last opening before that
+/// list is the runner's own; when a message quoted an opening, and so none is, the last before the
+/// list stands in.
+fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, Option<&'t str>)> {
     let mut sure = Vec::new();
     let mut maybe: HashMap<&str, Vec<usize>> = HashMap::new();
     for caps in pattern.captures_iter(text) {
@@ -266,11 +269,11 @@ fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, &'t str)> {
         };
         if let Some(name) = caps.name("listed") {
             maybe.entry(name.as_str()).or_default().push(at);
-        } else if let Some(name) = caps.get(1) {
-            sure.push((at, name.as_str()));
+        } else {
+            sure.push((at, caps.get(1).map(|m| m.as_str())));
         }
     }
-    for (_, name) in &sure {
+    for name in sure.iter().filter_map(|(_, name)| *name) {
         maybe.remove(name);
     }
     let (opens, lists) = listed(text);
@@ -283,10 +286,12 @@ fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, &'t str)> {
         let mut lines = lines.filter(|at| (*first..list).contains(at));
         let own = lines.clone().find(|at| *at > last);
         if let Some(at) = own.or_else(|| lines.next_back()) {
-            sure.push((*at, name));
+            sure.push((*at, Some(name)));
         }
     }
     sure.sort_unstable();
+    // A list can hold a name twice, and a message can quote one.
+    sure.dedup();
     sure
 }
 

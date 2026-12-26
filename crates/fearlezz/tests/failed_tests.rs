@@ -651,6 +651,11 @@ fn each_failed_program_keeps_why_its_own_test_failed() {
             "the reason",
         ),
         (
+            mimic("the reason\nfailures:\n    two\n"),
+            &["two"][..],
+            "the reason",
+        ),
+        (
             format!("{}{}", mimic("the reason"), mimic("another")),
             &["two"][..],
             "the reason",
@@ -665,6 +670,24 @@ fn each_failed_program_keeps_why_its_own_test_failed() {
             "{output}"
         );
     }
+}
+
+#[test]
+fn a_match_that_names_no_test_ends_what_the_one_before_it_printed() {
+    let repo = repo(
+        r#"
+[check.tests]
+run = "cat src/said.txt; exit 1"
+stage = "working"
+tests = { count = '(\d+) failed', failed = '(?m)^(?:FAIL (.+)|=====)$' }
+"#,
+        &[(
+            "src/said.txt",
+            "FAIL adds\nthe reason\n=====\nother output\n1 failed\n",
+        )],
+    );
+    let (_, _, check) = prove(&repo);
+    assert_eq!(output_of(&check, "adds"), "FAIL adds\nthe reason");
 }
 
 #[test]
