@@ -286,7 +286,8 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
       </span>
       <span class="rl-ago">{ago(props.now - props.watched.active)}</span>
       <span class="rl-end" id={`${about}-end`}>
-        <Show when={main()} fallback={<span class="rl-detail">no run of its default branch yet</span>}>
+        {/* The host may not know which branch that is just now, so this never says there is no run. */}
+        <Show when={main()} fallback={<span class="rl-detail">no run of its default branch is known</span>}>
           {(m) => (
             <>
               <code>{m().work.branch}</code>

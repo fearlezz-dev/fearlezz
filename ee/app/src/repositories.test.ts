@@ -54,6 +54,14 @@ describe("the repositories page", () => {
     expect(healthLine([watched("passed"), watched("failed")], false)).toBe("2 repositories · 1 default branch fails");
   });
 
+  test("a local run of a default branch neither passes nor fails it, and its row says it is one", () => {
+    const local = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 0 } as NonNullable<Listed["latest"]>;
+    const here = (standing: ListedStanding): Watched => ({ ...watched("passed", 1), main: listed(standing, { latest: local }) });
+    expect(healthLine([watched("passed"), here("passed")], true)).toBe("2 repositories");
+    expect(healthLine([watched("passed"), here("failed")], true)).toBe("2 repositories");
+    expect(openLine(here("passed"))).toBe("local run, not reviewed · 1 waits for a person");
+  });
+
   test("a repository's open work waits for a person, not always this one", () => {
     expect(openLine(watched("passed", 2, 1))).toBe("2 wait for a person, 1 failing");
     expect(openLine(watched("passed", 1))).toBe("1 waits for a person");

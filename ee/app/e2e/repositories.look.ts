@@ -62,12 +62,23 @@ test("repositories come first with where each default branch stands, then the pe
   await expect(row(page, REPOSITORY)).toHaveAttribute("data-state", "passed");
   await expect(row(page, REPOSITORY)).toContainText("2 wait for a person, 1 failing");
   await expect(row(page, "seamlezz/site")).toHaveAttribute("data-state", "failed");
-  await expect(row(page, "seamlezz/infra")).toContainText("no run of its default branch yet");
+  await expect(row(page, "seamlezz/infra")).toContainText("no run of its default branch is known");
   await expect(page.locator(".bp-measure")).toHaveText("3 repositories · 1 default branch fails");
   await expect(page.locator("[data-section='mine'] [data-listed]")).toHaveCount(2);
   // What waits is the overview's to list: here is only the way to it.
   await expect(page.locator("[data-section='waits']")).toHaveCount(0);
   await expect(page.locator("[data-inbox]")).toHaveText("2 asks need you");
+});
+
+test("a local run of a default branch is said, and never counts as passed", async ({ page }) => {
+  const home = HOME_STATES.waits!.home as Home;
+  const [first] = home.repositories;
+  const main = first!.main!;
+  const local = { ...first!, main: { ...main, latest: { ...main.latest!, source: { kind: "local" as const, login: "mara" } } } };
+  await show(page, LIST, { home: { ...home, repositories: [local] } });
+  await expect(row(page, REPOSITORY)).toContainText("local run, not reviewed · 2 wait for a person, 1 failing");
+  await expect(page.locator(".bp-measure")).toHaveText("1 repository");
+  await stills(page, "repositories/local-run");
 });
 
 test("the page is read again when a person returns to it, and keeps the focus", async ({ page }) => {
