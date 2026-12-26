@@ -3,69 +3,27 @@
 // to a column, j k h l move, Enter opens, G opens the pull request). What CI or an agent has to
 // do first is no card: with nothing to do the page says so, and what goes on by itself.
 //
-// The host says what waits; the page asks it again every `EVERY` while it is shown, and at once
-// when a person comes back to it.
+// The host says what waits; the page reads it again while it is shown and when a person comes back
+// to it (`keepReading`).
 
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
-import { FINDING, FINDS, type HomeState, readHome } from "./home";
 import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietLine, tabTitle, titleOf } from "./needs";
 import { LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { TitleFooter } from "./parts/TitleBlock";
 import type { AskKind, Home, Waiting } from "./proof";
+import { type Said, keepReading } from "./reading";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./needs.css";
 
-/** How long a shown page keeps what the host said, in milliseconds. */
-const EVERY = 20_000;
-
-/** What the host said of the signed in person: their home, or why it could not say. */
-type Said = Exclude<HomeState, { kind: "signed-out" }>;
-
 /** The overview, starting from what the host said `first`. */
 export function NeedsPage(props: { first: Said }) {
-  const [said, setSaid] = createSignal<Said>(props.first);
   // The last home the host gave: a read that fails keeps it, and the band says Offline.
-  const [home, setHome] = createSignal(props.first.kind === "home" ? props.first.home : undefined);
-  const [now, setNow] = createSignal(Date.now() / 1000);
-  const [reads, setReads] = createSignal(0);
-  let reading = false;
-  const read = async () => {
-    if (reading || document.visibilityState !== "visible") return;
-    reading = true;
-    const next = await readHome();
-    reading = false;
-    setReads((n) => n + 1);
-    setNow(Date.now() / 1000);
-    // Signed out elsewhere: the page opened again is what anyone sees.
-    if (next.kind === "signed-out") return location.reload();
-    setSaid(next);
-    if (next.kind === "home") setHome(next.home);
-  };
-  onMount(() => {
-    const back = () => void read();
-    // A page the browser kept and shows again, as after Back.
-    const kept = (e: PageTransitionEvent) => {
-      if (e.persisted) back();
-    };
-    const every = createMemo(() => (home()?.finding && reads() < FINDS ? FINDING : EVERY));
-    createEffect(() => {
-      const again = setInterval(back, every());
-      onCleanup(() => clearInterval(again));
-    });
-    document.addEventListener("visibilitychange", back);
-    window.addEventListener("focus", back);
-    window.addEventListener("pageshow", kept);
-    onCleanup(() => {
-      document.removeEventListener("visibilitychange", back);
-      window.removeEventListener("focus", back);
-      window.removeEventListener("pageshow", kept);
-    });
-  });
+  const { said, home, now } = keepReading(props.first);
   const cols = createMemo(() => columns(home()?.asks ?? []));
   const asks = () => home()?.asks.length;
   const why = () => {

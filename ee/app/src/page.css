@@ -103,8 +103,8 @@
 /* A panel: the page's surface with an edge of light. */
 .glass { border: 1px solid transparent; background: var(--glass); }
 /* What a panel stands for, as a glow from its top edge and a line of light along it. */
-[data-state="passed"], .is-good { --tone: var(--ok); }
-[data-state="failed"], .is-poor { --tone: var(--bad); }
+[data-state="passed"] { --tone: var(--ok); }
+[data-state="failed"] { --tone: var(--bad); }
 [data-state="waits"], [data-state="running"] { --tone: var(--accent); }
 html { -webkit-text-size-adjust: 100%; }
 body::before { content: ""; position: absolute; inset: 0 0 auto; z-index: -1; height: 900px; background: var(--aurora); pointer-events: none; }
@@ -128,28 +128,6 @@ code, .branch, .id { font-family: var(--mono); font-size: 0.93em; }
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-
-/* The app bar on top: Fearlezz, where the page is, whether it is live, the page's controls. It
-   stays as the page scrolls, over a blur of what passes under it. */
-.appbar {
-  position: sticky; top: 0; z-index: 20; border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--page) 84%, transparent); backdrop-filter: saturate(1.6) blur(14px);
-  -webkit-backdrop-filter: saturate(1.6) blur(14px);
-}
-.appbar-in { max-width: 1280px; margin: 0 auto; padding: 0 24px; height: 56px; display: flex; align-items: center; gap: 10px; }
-.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--accent); flex: none; }
-.brand-name { color: var(--ink); font-weight: 750; letter-spacing: -0.01em; }
-a.brand { text-decoration: none; }
-.crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 0.9rem; }
-.crumbs .sep { color: var(--line-strong); font-size: 1.1rem; }
-.crumb { color: var(--quiet); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.crumb.mono { font-family: var(--mono); font-size: 0.86rem; }
-a.crumb:hover { color: var(--ink); }
-.crumbs > :last-child { color: var(--ink); font-weight: 650; }
-.appbar-end { margin-left: auto; display: flex; align-items: center; gap: 14px; flex: none; }
-.live { display: inline-flex; align-items: center; gap: 7px; font-size: 0.82rem; color: var(--quiet); }
-.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transition: background-color 0.3s; translate: 0 -0.08em; } /* centred on the capitals, not the line box */
-.live.is-live::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
 
 main { max-width: 1280px; margin: 0 auto; padding: 36px 24px 96px; }
 h1 { font-size: clamp(1.6rem, 3vw, 2.15rem); font-weight: 750; letter-spacing: -0.024em; line-height: 1.15; max-width: 42ch; }
@@ -436,34 +414,7 @@ kbd {
 }
 .region.old i { background: var(--raised); color: var(--bad); box-shadow: inset 0 0 0 2px var(--bad); }
 
-/* Nothing to show: why, in a dashed frame where the content would be. */
-.empty {
-  display: grid; justify-items: center; gap: 12px; padding: 64px 24px; text-align: center; color: var(--faint);
-  border: 1px dashed var(--line-strong); border-radius: var(--card);
-}
-.empty .note { color: var(--quiet); max-width: 44ch; }
-
-/* While a page connects: the shape of what comes, shimmering. */
-.placeholder { display: grid; gap: 14px; }
-.ph { display: block; border-radius: 10px; background: var(--sunk); }
-.ph.title { height: 36px; width: min(560px, 70%); }
-.ph.strip { height: 64px; border-radius: var(--card); margin-top: 8px; }
-.ph-cols { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 28px; margin-top: 14px; }
-.ph-main { display: grid; gap: 14px; }
-.ph.block { height: 160px; border-radius: var(--card); }
-.ph.side { height: 260px; border-radius: var(--card); }
-.ph.row { height: 72px; border-radius: var(--card); }
-
-/* Narrow, the runs come first: with passes folded they take a few lines, and say at once
-   whether anything failed or still runs. */
-@media (max-width: 960px) {
-   .ph-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .ph.side { display: none; }
-}
 @media (max-width: 700px) {
-  .appbar-in { padding: 0 16px; gap: 8px; }
-  .appbar-in:has(.crumbs > *) .brand-name { display: none; } /* the crumbs need the room; with none, the name stays */
-  .appbar-end { gap: 10px; }
   main { padding: 24px 16px 72px; }
   .stage, .verdict { margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
   .layers.side { grid-template-columns: 1fr; }
@@ -492,16 +443,12 @@ kbd {
    that settles pops, a run fills, a picture fades in, a panel opens from where it was asked. */
 @media (prefers-reduced-motion: no-preference) {
   :root { interpolate-size: allow-keywords; }
-  /* Backwards, not both: a transform kept after it ends makes the column the box that the
-     fixed board and full screen are placed in, instead of the window. */
-   .empty, .placeholder { animation: rise 0.55s var(--out) backwards; }
   .stage .layers, .stage .diff-lines { animation: fade 0.28s var(--ease) both; }
   .mark { animation: mark-in 0.45s var(--out) 0.1s both; }
   .region:not(.draft) { animation: mark-in 0.3s var(--out) both; }
   .said .right, .said .needs { animation: pop 0.35s var(--out) both; }
    .compose { animation: rise 0.25s var(--out) both; }
   .timeline[data-measured] .lane i { transform-origin: left; animation: grow 0.5s var(--out) both; }
-  .ph { background: linear-gradient(90deg, var(--sunk) 0% 35%, color-mix(in srgb, var(--sunk) 35%, var(--raised)) 50%, var(--sunk) 65% 100%) 100% 0 / 250% 100%; animation: shimmer 1.5s linear infinite; }
   details::details-content {
     height: 0; overflow: clip; transition: height 0.3s var(--out), content-visibility 0.3s allow-discrete;
   }
@@ -515,7 +462,6 @@ kbd {
 @keyframes unfold { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
 @keyframes mark-in { from { opacity: 0; transform: scale(1.15); } }
 @keyframes grow { from { transform: scaleX(0); } }
-@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

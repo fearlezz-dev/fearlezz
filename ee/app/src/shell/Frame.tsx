@@ -13,9 +13,10 @@ import { homeOnce } from "../home";
 import { openPalette } from "./Palette";
 import "./shell.css";
 
-/** The page shown: the overview of what needs the person, where Esc leads, a repository's page,
- * under Repositories, or the person's settings, which their name in the band leads to. */
-export type Page = "overview" | "repository" | "settings";
+/** The page shown: the overview of what needs the person, where Esc leads, the list of
+ * repositories, a repository's page or a work's, under Repositories, or the person's settings,
+ * which their name in the band leads to. */
+export type Page = "overview" | "repositories" | "repository" | "settings";
 
 /** A key and what it does, for the foot. */
 export type Key = [key: string, does: string];
@@ -32,7 +33,7 @@ const PAGES: { href: string; pages: Page[]; name: string; tab: string; icon: str
   // A bell.
   { href: "/", pages: ["overview"], name: "Needs you", tab: "Needs you", icon: "M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0" },
   // A folder.
-  { href: "/repositories", pages: ["repository"], name: "Repositories", tab: "Repos", icon: "M3 6.5A1.5 1.5 0 014.5 5h4.5l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" },
+  { href: "/repositories", pages: ["repositories", "repository"], name: "Repositories", tab: "Repos", icon: "M3 6.5A1.5 1.5 0 014.5 5h4.5l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" },
 ];
 
 /** Whether `place` is where `page` is: the one rule the band and the phone's tabs mark it by. */
@@ -89,13 +90,14 @@ function Tabs(props: { page: Page; asks?: number | undefined }) {
 }
 
 /** A page in the shell; `asks` is how many asks wait for the person, for the badge beside Needs
- * you, from the page that keeps reading them; any other page shows what the host said first. A `shared` page is opened through a share link, mostly by
+ * you, and `login` who is signed in, from the page that keeps reading them; any other page shows what the host said first. A `shared` page is opened through a share link, mostly by
  * someone not signed in: no places, no Jump, no tabs, and only the keys the page answers itself. */
 export function Frame(props: {
   page: Page;
   shared?: boolean | undefined;
   live?: boolean | undefined;
   asks?: number | undefined;
+  login?: string | undefined;
   head?: JSX.Element;
   keys?: Key[];
   children?: JSX.Element;
@@ -105,6 +107,7 @@ export function Frame(props: {
   // Who is signed in: their name leads to their settings.
   const [home] = createResource(homeOnce);
   const asks = () => props.asks ?? home()?.asks.length;
+  const login = () => props.login ?? home()?.login;
   const keys = () => [...(props.keys ?? []), ...(props.shared ? [] : SHARED)];
   return (
     <div class="bp-drawing bp-shell">
@@ -122,12 +125,12 @@ export function Frame(props: {
         }
         end={
           <Show when={!props.shared}>
-            <Show when={home()?.login}>
-              {(login) => (
+            <Show when={login()}>
+              {(name) => (
                 // On a phone the band has no room for it; /settings in the palette goes there.
                 <span class="bp-band-me">
                   <MenuItem href="/settings" current={props.page === "settings"}>
-                    <span data-me>{login()}</span>
+                    <span data-me>{name()}</span>
                   </MenuItem>
                 </span>
               )}
