@@ -182,6 +182,13 @@ test("work page: a looks right held on the same inputs", async ({ page }) => {
   await stills(page, "work/unstable");
 });
 
+// The block is longer than what the window shows under the rest.
+test("work page: all that its proof does not show", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["proof-limits"]!.world);
+  await page.locator("[data-unshown] li").last().evaluate((e) => e.scrollIntoView({ block: "end" }));
+  await stills(page, "work/proof-limits-all", false);
+});
+
 test("work page: a weakening's change opened", async ({ page }) => {
   await show(page, WORK_PATH, WORK["weaker-proof"]!.world);
   await page.locator("[data-show-change]").first().click();

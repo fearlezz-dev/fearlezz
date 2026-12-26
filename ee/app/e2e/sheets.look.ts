@@ -401,14 +401,18 @@ test("a very tall picture is cut large to where it changed, and keeps its room w
   expect(inside).toBeLessThanOrEqual(outside!);
 });
 
-test("the work page says so when no picture changed", async ({ page }) => {
+test("with no picture changed, what the work is for leads, and no empty pictures sheet follows", async ({ page }) => {
   const world = structuredClone(WORK.changes!.world);
   for (const check of (world.live as Snapshot).runs.flatMap((r) => r.checks)) if (check.look) check.look.items = check.look.items.filter((p) => p.change === "same");
+  Object.assign(world.live as Snapshot, { asked: { purpose: "A profile saves on its own", parts: [] } });
   await serve(page, world);
   await page.goto(WORK_PATH);
-  await expect(page.locator("[data-pictures]")).toHaveText("No picture changed. 2 stayed the same.");
-  await expect(page.locator("[data-first]")).toHaveCount(0);
-  // A flaky picture that changed is not the same, and a run that goes on may still change one.
+  // The purpose comes right after what the page asks now.
+  await expect(page.locator(".wk-main > section").first()).toHaveAttribute("data-asked", "");
+  await expect(page.locator("[data-pictures], [data-first]")).toHaveCount(0);
+  // The pictures that stayed the same are still one key away.
+  await expect(page.locator("[data-open-review]")).toBeVisible();
+  // Nor while it still runs, with a flaky picture that differs and asks nothing.
   const live = world.live as Snapshot;
   const flaky = structuredClone(live);
   flaky.runs.flatMap((r) => r.checks).find((c) => c.look)!.look!.items.push({ ...(WORK.changes!.world.live as Snapshot).runs[0]!.checks.find((c) => c.look)!.look!.items[0]!, flaky: true });
@@ -416,7 +420,18 @@ test("the work page says so when no picture changed", async ({ page }) => {
   await page.unrouteAll();
   await serve(page, { ...world, live: { ...flaky, kind: "snapshot" } });
   await page.goto(WORK_PATH);
-  await expect(page.locator("[data-pictures]")).toHaveText("No picture needs a look so far. 2 stayed the same.");
+  await expect(page.locator("[data-asked]")).toBeVisible();
+  await expect(page.locator("[data-pictures]")).toHaveCount(0);
+  // Only a run that took none yet says they are to come; one that ended without any says nothing.
+  for (const check of flaky.runs.flatMap((r) => r.checks)) delete check.look;
+  for (const [state, sheets] of [["running", 1], ["done", 0]] as const) {
+    flaky.runs[0]!.state = state;
+    await page.unrouteAll();
+    await serve(page, { ...world, live: { ...flaky, kind: "snapshot" } });
+    await page.goto(WORK_PATH);
+    await expect(page.locator("[data-asked]")).toBeVisible();
+    await expect(page.locator("[data-pictures]")).toHaveCount(sheets);
+  }
 });
 
 test("on a phone each way to compare fits its button, big enough for a finger", async ({ page }) => {

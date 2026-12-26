@@ -143,6 +143,16 @@ button.wk-part:hover b, .wk-shared-changes button:hover b { text-decoration: und
 .wk-part-text { display: grid; flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .wk-part-text > span { color: var(--soft); font-size: 13.5px; }
 .wk-part .bp-mark, .wk-shared-changes .bp-mark { flex: none; font-size: 13px; }
+
+/* What the proof does not show: each with why and what would show it. */
+.wk-limits { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.wk-limits > li { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.wk-limits > li + li { padding-top: 10px; border-top: 1px solid var(--hatch); }
+.wk-limits p { margin: 0; max-width: 72ch; }
+.wk-limit { font-size: 14.5px; font-weight: 700; line-height: 1.4; }
+.wk-limit-fix { font-size: 13.5px; }
+.wk-limits code { font-size: 0.94em; }
+
 .wk-looks { margin: 4px 0 0; }
 .wk-looks .wk-part { padding-inline-end: 6px; }
 .wk-ask + .wk-looks { margin: -4px 0 10px; }

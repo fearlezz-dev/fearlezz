@@ -83,6 +83,11 @@ pub struct Proof {
     pub accepted: Option<Accept>,
     /// Every comparison of pictures with the base commit, unchanged ones too.
     pub looks: Vec<Look>,
+    /// Whether a picture or text of the change is new or other than before, said by a gate that
+    /// left `looks` to its legs' runs on the proof host ([`Proof::leave_looks`]); none for any
+    /// other proof, whose looks say it, and from a gate older than this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<bool>,
     /// Where the preview deploy of the proven tree lives, when a check needed one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
@@ -368,6 +373,7 @@ impl Proof {
             weakened: Vec::new(),
             accepted: None,
             looks: Vec::new(),
+            seen: None,
             preview: None,
         }
     }

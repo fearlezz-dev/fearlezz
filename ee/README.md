@@ -160,13 +160,22 @@ early yes is asked before its write, and every call to GitHub gives up after 10 
   once compared);
 - then `{"kind": "event", "seq", "run", "change"}` for each write, where `change` is `opened`
   (a new run), `started`, `finished` (with the check's look, its pictures' content keys and its
-  `since`, if any), `done` (with every look and key) or `cancelled` (its job ended without done);
+  `since`, if any), `done` (with every look and key, and what its proof does not show) or `cancelled` (its job ended without done);
 - and `{"kind": "work", "seq", "change"}` for what belongs to the work, not one run: a
   `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), the head's `review`
   as it now stands, or the CI jobs `waiting` for a runner.
 
 The snapshot also carries the work's `review`, its `verdicts`, its `early` yeses and its `waiting`
 jobs.
+
+A done run carries what its proof does not show (`unshown`, from `Proof::unshown`, in the words
+the terminal and the job summary use), derived from the stored proof each time it is read, so a
+proof stored before says what it holds and no more. A leg's proof never says any: the page takes
+them from the newest gate of the same head that opened after the leg and did not stop
+(`ee/app/src/limits.ts`), so they stand once. A gate or whole run that stopped shows what the run
+standing in its place says. A gate leaves its legs' pictures out of the proof
+it sends, and says in `seen` whether one or a text changed, since that may show what no test
+does. From an older gate, which does not say, the host leaves out that no test shows a claim.
 
 A look reaches pages, in a snapshot or an event, only once every picture it names is held: CI
 sends a check's end before the pictures the host lacks, so until then a page could only show
@@ -293,8 +302,8 @@ the landing; the list of works and repositories is at `/repositories`.
 **Pictures.** A work's page opens with its first changed picture, large, before beside after: the
 first one a part of what was asked names, when the snapshot says what was asked, else the first
 that changed on its own, else one of the biggest shared change. Under it stand the others that
-changed on their own and one row per change many pictures share. When none changed, one line says
-so. The page shows every look of the run it shows as it arrives, so a person can
+changed on their own and one row per change many pictures share. When none changed, nothing is
+said of them; only a run still going that took none yet says they are to come. The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a
 picture's name (screen, viewport, theme), changed pictures first, then new and gone, then
 timing, and the same ones folded. The picture on the stage compares its before and after in

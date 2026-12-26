@@ -16,7 +16,7 @@ use crate::floor::Weakening;
 use crate::look::Look;
 use crate::notes::Note;
 use crate::review::{Accept, AskKind, Job, Review, Since, State as ReviewState, Verdict};
-use crate::{Check, Proof, Pull};
+use crate::{Check, Item, Proof, Pull};
 
 /// The content keys of a look's pictures (`review::key`), by picture name.
 pub type Keys = BTreeMap<String, String>;
@@ -246,6 +246,10 @@ pub struct Run {
     pub opened: f64,
     /// Its checks, planned ones first in their order, then any it ran besides.
     pub checks: Vec<RunCheck>,
+    /// What its proof does not show ([`Proof::unshown`]), once done: none for a leg, whose gate
+    /// says it over every leg.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshown: Vec<Item>,
 }
 
 /// Everything the host holds of a work, as a page needs it: the work and its runs, newest
@@ -320,6 +324,9 @@ pub enum Change {
         /// What each picture of each look shows, by check.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         keys: BTreeMap<String, Keys>,
+        /// What its proof does not show, as [`Run::unshown`] keeps it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unshown: Vec<Item>,
     },
     /// Its job ended without closing it.
     Cancelled {},

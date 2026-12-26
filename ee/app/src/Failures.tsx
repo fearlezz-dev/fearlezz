@@ -7,12 +7,10 @@ import { For, Show, createSignal } from "solid-js";
 import { namedTests } from "./live";
 import { BreakLine } from "./parts/BreakLine";
 import { Mark } from "./parts/Mark";
-import type { Check, Finding, Run } from "./proof";
+import type { Check, Finding } from "./proof";
 import { dur } from "./repository";
 import { Sheet } from "./WorkNow";
-
-/** The run's failed checks, in its order. */
-export const failedOf = (run: Run): Check[] => run.checks.flatMap((c) => (c.entry?.outcome === "failed" ? [c.entry] : []));
+import { capital } from "./words";
 
 export function Failures(props: { checks: Check[] }) {
   return (
@@ -21,9 +19,6 @@ export function Failures(props: { checks: Check[] }) {
     </section>
   );
 }
-
-/** The first letter up, as a sentence starts. */
-const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The last `n` lines of `text`. */
 const tail = (text: string, n = 40) => text.trimEnd().split("\n").slice(-n).join("\n");
@@ -53,10 +48,10 @@ function Failure(props: { check: Check }) {
         {(item) => (
           <>
             <p class="wk-big" data-why>
-              {sentence(item().why)}
+              {capital(item().why)}
             </p>
             <p class="wk-soft" data-fix>
-              {sentence(item().fix)}
+              {capital(item().fix)}
             </p>
           </>
         )}

@@ -499,7 +499,11 @@ looks: Array<Look>,
 /**
  * What each picture of each look shows, by check.
  */
-keys?: { [key in string]: { [key in string]: string } }, } | { "kind": "cancelled", };
+keys?: { [key in string]: { [key in string]: string } }, 
+/**
+ * What its proof does not show, as [`Run::unshown`] keeps it.
+ */
+unshown?: Array<Item>, } | { "kind": "cancelled", };
 
 export type WorkChange = { "kind": "verdict", 
 /**
@@ -1047,7 +1051,12 @@ opened: number,
 /**
  * Its checks, planned ones first in their order, then any it ran besides.
  */
-checks: Array<RunCheck>, };
+checks: Array<RunCheck>, 
+/**
+ * What its proof does not show ([`Proof::unshown`]), once done: none for a leg, whose gate
+ * says it over every leg.
+ */
+unshown?: Array<Item>, };
 
 export type RunState = "running" | "done" | "cancelled";
 
@@ -1725,3 +1734,9 @@ why?: string | null,
 blocks?: boolean, };
 
 export type Verdict = "red" | "unbuilt" | "base_fails" | "not_red" | "new" | "did_not_run";
+
+export const UNSHOWN_HEAD = "What this proof does not show";
+
+export const RED_NEXT = "change a test so it fails without the fix; when the change fixes no bug, its pull request title does not start with fix: (nor, before there is one, any of its commits)";
+
+export const DID_NOT_RUN_FIX = "make the check run on the base commit";
