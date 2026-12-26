@@ -3,7 +3,7 @@
 // push (`PushSettings.tsx`). Only you see it. Its head says so, or the one thing that needs
 // mending; what went wrong with a press is said on the card it was made on.
 
-import { For, Match, Show, Switch, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Match, type ResourceFetcherInfo, Show, Switch, createResource, createSignal, onCleanup } from "solid-js";
 import { type Said, isGone, post, signedOut } from "./api";
 import { Fill } from "./Ghost";
 import { Icon } from "./icons";
@@ -25,7 +25,17 @@ import "./settings.css";
 /** What the host answers: the settings, or that the person must sign in first. */
 type Read = { kind: "settings"; settings: Settings } | { kind: "signed-out" };
 
-async function settingsOf(): Promise<Read> {
+/** What a press signs out: one CLI, or everywhere but here. */
+type SignOut = { cli: number } | { others: true };
+
+/** What the host answers now. Asked again to `keep` what the page shows, a read that fails answers
+ * that. */
+async function settingsOf(_: true, { value, refetching }: ResourceFetcherInfo<Read, "keep">): Promise<Read> {
+  if (refetching !== "keep" || !value) return readSettings();
+  return readSettings().catch(() => value);
+}
+
+async function readSettings(): Promise<Read> {
   const answer = await fetch("/api/v2/settings", { credentials: "same-origin" });
   if (answer.status === 401) return { kind: "signed-out" };
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
@@ -45,19 +55,25 @@ export function SettingsPage() {
   const errorOn = (card: "signed-in" | "shares") => (error()?.card === card ? error()?.why : undefined);
   const [busy, setBusy] = createSignal("");
   /** Keeps why the host refused to end what `card` lists. When it is gone, now or already before,
-   * or the sign in here ended, the page is read again; any other refusal leaves it as it stands. */
-  const settle = async (card: "signed-in" | "shares", said: Said<unknown>) => {
+   * or the sign in here ended, the page is read again; any other refusal leaves it as it stands.
+   * One whose answer got lost may have ended it all the same: then what the host lists says
+   * whether it is `over`, and the press is never sent again. */
+  const settle = async (card: "signed-in" | "shares", said: Said<unknown>, over: (settings: Settings) => boolean) => {
+    const listed = !said.ok && said.status === undefined ? await refetch("keep") : undefined;
     setBusy("");
-    setError(said.ok || isGone(said) ? undefined : { card, why: sentence(said.error) });
+    const gone = isGone(said) || (listed?.kind === "settings" && over(listed.settings));
+    setError(said.ok || gone ? undefined : { card, why: sentence(said.error) });
     if (isGone(said) || signedOut(said)) await refetch();
   };
-  const signOut = async (body: object, which: string) => {
+  const signOut = async (body: SignOut, which: string) => {
     setBusy(which);
-    await settle("signed-in", await post("/api/v2/settings/sign-out", body));
+    // Of everywhere else the host lists only the CLIs, so no list says that it is over.
+    const over = ({ clis }: Settings) => "cli" in body && !clis.some((c) => c.id === body.cli);
+    await settle("signed-in", await post("/api/v2/settings/sign-out", body), over);
   };
   const revoke = async (id: string) => {
     setBusy(id);
-    await settle("shares", await post(`/api/v2/shares/${id}/revoke`, {}));
+    await settle("shares", await post(`/api/v2/shares/${id}/revoke`, {}), ({ shares }) => !shares.some((s) => s.id === id));
   };
   const step = () => (!read.error && read()?.kind === "settings" ? nextStep(push.here(), push.failed()) : undefined);
   return (
@@ -114,7 +130,7 @@ export function SettingsPage() {
   );
 }
 
-function SignedIn(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onSignOut: (body: object, which: string) => void }) {
+function SignedIn(props: { settings: Settings; now: number; busy: string; refused: string | undefined; onSignOut: (body: SignOut, which: string) => void }) {
   return (
     <section class="st-signed" tabindex="-1" aria-label="Signed in places" data-signed-in>
       <Card level="normal" title="Signed in places" count={<code>/sign out</code>}>
