@@ -172,18 +172,11 @@ A look reaches pages, in a snapshot or an event, only once every picture it name
 sends a check's end before the pictures the host lacks, so until then a page could only show
 them broken. The blob upload that completes a look sends it as a `finished` event of its check.
 
-What was asked of the work (`what_for`, `fearlezz_proof::asked::Shown`) comes from the block in its
-pull request's description, which the host reads whenever it observes the pull request, so an edit
-moves it with no CI run. It is kept by pull request (`pulls.asked`), as `Asked::read` takes it:
-anyone who may edit the description writes it, so it is short plain lines that never count as proof.
-Where each part stands is derived with the review and sent with it (`review.rs`), from the checks of
-CI that count for the newest head (`review::evidence`) and the verdicts on its pictures, never from
-an earlier commit, a local run or the words themselves. Until every run that takes a check ended it
-shows no part yet, nor while CI goes on and a leg of the plan gave no proof: it opened no run, or
-stopped. A failure and a picture that waits for a look are said at once. What a leg proved of the
-same commit stands until that leg runs again, also when all jobs are run again. A queued job that no
-plan names, as in a matrix without legs, counts only once it opens its run. Whoever sees the work
-sees it, through a share link too, and it holds nothing.
+**What was asked.** When a pull request's description carries the block `fearlezz --asked` prints, the
+work's page shows what the work is for and where each part stands, also through a share link. An
+edit of the description shows without a new CI run. Where a part stands comes only from CI's checks
+of the newest commit and what people said of its pictures, never from the description, and it never
+blocks.
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the
