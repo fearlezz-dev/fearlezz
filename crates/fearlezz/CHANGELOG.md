@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+
+### Features
+
+* a proof says which lint rules a change newly silences ([#240](https://github.com/fearlezz-dev/fearlezz/issues/240)) ([88b5f87](https://github.com/fearlezz-dev/fearlezz/commit/88b5f8792526d1be00cc99fe6cb5c3f39ec0cd18))
+* a still approved on a local run is not asked again when CI takes exactly the same ([#235](https://github.com/fearlezz-dev/fearlezz/issues/235)) ([ebaef87](https://github.com/fearlezz-dev/fearlezz/commit/ebaef87579a18748736d2b375d04565adb444f58))
+* the agent skill is a page, and setup guide prints the rest one topic at a time ([#238](https://github.com/fearlezz-dev/fearlezz/issues/238)) ([c028eb2](https://github.com/fearlezz-dev/fearlezz/commit/c028eb26383b3d30a243de91871c3b981c6ca26a))
+
+
+### Bug Fixes
+
+* one yes no longer covers the same letters changed in another large word ([#246](https://github.com/fearlezz-dev/fearlezz/issues/246)) ([5ff1747](https://github.com/fearlezz-dev/fearlezz/commit/5ff1747f1b0b69797c8136a0073c89cb46b2a3f8))
+
 ## [0.13.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.12.1...v0.13.0) (2026-12-24)
 
 
