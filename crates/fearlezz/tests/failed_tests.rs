@@ -595,13 +595,13 @@ fn a_heading_said_again_on_an_indented_line_is_no_failed_test() {
     assert!(out.ok, "{}", out.stdout);
 }
 
-/// A test may print its own name as a heading, before the runner does or after.
+/// A test may print its own name as a heading, before the runner does, in its message or after.
 #[test]
 fn a_failed_test_that_prints_its_own_name_keeps_why_it_failed() {
     let list = "\n\nfailures:\n    two\n\ntest result: FAILED. 0 passed; 1 failed\n";
     let mimic = format!(
         "running 1 test\n---- two ----\nconnecting\ntest two ... FAILED\n\nfailures:\n\n\
-         ---- two ----\nthe reason\n{list}---- two ----\nstopped\n"
+         ---- two ----\nthe reason\n---- two ----\nmore\n{list}---- two ----\nstopped\n"
     );
     let cargo = format!(
         "running 1 test\ntest two ... FAILED\n\nfailures:\n\n\

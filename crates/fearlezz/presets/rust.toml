@@ -32,8 +32,9 @@ each = "Cargo.toml"
 # runner of their own (`harness = false`) mostly use libtest-mimic, which pads each name to the
 # longest and heads a failure "---- <name> ----". It captures nothing, so a test can print such
 # a line too: `listed` takes a name only when the list of failures that ends the run has it. The
-# kind it can give a test (`test [ui] a ... ok`) stays in the name of one that passed.
-tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed', failed = '(?m)^---- (?:(.+?) stdout|(?P<listed>.+?)) ----$', passed = '(?m)^test (.+?)(?: - (?:should panic|compile|compile fail))? +\.\.\. ok$', skipped = '(?m)^test (.+?) +\.\.\. ignored' }
+# kind it can give a test (`test [ui] a ... ok`) stays in the name of one that passed,
+# with the spaces behind it.
+tests = { count = 'test result: \w+\. (\d+) passed; (\d+) failed', failed = '(?m)^---- (?:(.+?) stdout|(?P<listed>.+?)) ----$', passed = '(?m)^test +(.+?)(?: - (?:should panic|compile|compile fail))? +\.\.\. ok$', skipped = '(?m)^test +(.+?) +\.\.\. ignored' }
 # Integration tests live in tests folders; unit tests inside src cannot be told apart
 # from the code, so only the former show red before green.
 test_files = ["**/tests/**"]

@@ -254,32 +254,34 @@ pub(crate) use fearlezz_proof::Case;
 /// The failed tests a `failed` pattern names in `text`, each with where its match starts. A match
 /// names one by its first capture. A group called `listed` is for a line any test can print too:
 /// it counts only for a name that a list of failures further on holds and no other match names,
-/// and only the last one before that list, which is the runner's own.
+/// and only the first one after a line `failures:`, below which the runner says why each failed.
 fn failures<'t>(text: &'t str, pattern: &Regex) -> Vec<(usize, &'t str)> {
-    let lists = listed(text);
-    let (mut sure, mut last) = (Vec::new(), HashMap::new());
+    let (from, lists) = listed(text);
+    let (mut sure, mut first) = (Vec::new(), HashMap::new());
     for caps in pattern.captures_iter(text) {
         let Some(at) = caps.get(0) else { continue };
         if let Some(name) = caps.name("listed").map(|m| m.as_str()) {
-            if lists.get(name).is_some_and(|list| *list >= at.end()) {
-                last.insert(name, at.start());
+            let below = from.is_some_and(|from| from < at.start());
+            if below && lists.get(name).is_some_and(|list| *list >= at.end()) {
+                first.entry(name).or_insert(at.start());
             }
         } else if let Some(name) = caps.get(1) {
             sure.push((at.start(), name.as_str()));
         }
     }
     for (_, name) in &sure {
-        last.remove(name);
+        first.remove(name);
     }
-    sure.extend(last.into_iter().map(|(name, at)| (at, name)));
+    sure.extend(first.into_iter().map(|(name, at)| (at, name)));
     sure.sort_unstable();
     sure
 }
 
 /// Each name in the lists of failures Rust's test runners end a run with (a line `failures:`,
-/// then right below it each name behind four spaces), with where the last one holding it is.
-fn listed(text: &str) -> HashMap<&str, usize> {
-    let mut names = HashMap::new();
+/// then right below it each name behind four spaces), with where the last one holding it is, and
+/// where the first line `failures:` is.
+fn listed(text: &str) -> (Option<usize>, HashMap<&str, usize>) {
+    let (mut first, mut names) = (None, HashMap::new());
     let (mut at, mut inside) = (0, false);
     for raw in text.split_inclusive('\n') {
         let line = raw.trim_end_matches(['\n', '\r']);
@@ -287,10 +289,14 @@ fn listed(text: &str) -> HashMap<&str, usize> {
         if let Some(name) = name {
             names.insert(name, at);
         }
-        inside = name.is_some() || line == "failures:";
+        let opens = line == "failures:";
+        if opens {
+            first.get_or_insert(at);
+        }
+        inside = name.is_some() || opens;
         at += raw.len();
     }
-    names
+    (first, names)
 }
 
 /// How many lines of what a failed test printed its case keeps.

@@ -241,7 +241,8 @@ fn rust_reader() -> String {
     piece["check"]["tests"]["tests"].to_string()
 }
 
-/// `libtest-mimic` pads every name to the longest, so a longer one moves all the others.
+/// `libtest-mimic` pads every name to the longest, so a longer one moves all the others, as does
+/// the first test it gives a kind.
 #[test]
 fn a_new_longest_name_renames_no_other_test() {
     let config = format!(
@@ -250,8 +251,8 @@ fn a_new_longest_name_renames_no_other_test() {
     );
     let before = "test adds   ... ok\ntest draws  ... ignored\ntest parses ... ok\n\
                   test result: ok. 2 passed; 0 failed\n";
-    let after = "test adds             ... ok\ntest draws            ... ignored\n\
-                 test parses           ... ok\ntest keeps_everything ... ok\n\
+    let after = "test      adds             ... ok\ntest      draws            ... ignored\n\
+                 test      parses           ... ok\ntest [ui] keeps_everything ... ok\n\
                  test result: ok. 3 passed; 0 failed\n";
     let repo = Repo::new(&config, &[("list.txt", before)]);
     let out = repo.fz(&["run", "--ci"]);

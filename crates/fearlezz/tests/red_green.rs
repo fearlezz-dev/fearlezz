@@ -1227,7 +1227,10 @@ fn a_cargo_check_names_the_tests_that_fail_only_without_the_change() {
 fn a_libtest_mimic_check_names_the_tests_that_fail_only_without_the_change() {
     let config = CARGO
         .replace("test is_two ... ", "test is_two         ... ")
-        .replace("---- is_two stdout ----", "---- is_two ----")
+        .replace(
+            "---- is_two stdout ----",
+            "failures:\\\\n\\\\n---- is_two ----",
+        )
         .replace(
             "left: 1\\\\n\\\\n",
             "left: 1\\\\n\\\\nfailures:\\\\n    is_two\\\\n\\\\n",
