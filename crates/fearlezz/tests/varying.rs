@@ -165,6 +165,8 @@ impl Work {
         assert_eq!(text.contains("#### Changed looks"), !to_agent, "{text}");
         let run = "https://github.com/acme/widget/actions/runs/41";
         assert_eq!(text.contains(run), to_agent, "{text}");
+        let fix = "Fix: freeze what varies there";
+        assert_eq!(text.contains(fix), to_agent, "{text}");
         !to_agent
     }
 
@@ -305,7 +307,10 @@ fn a_film_put_over_main_s_is_no_evidence() {
     let (film, said) = work.film(&varies("red"), &varies("blue"));
     assert_ne!(std::fs::read(&saved).unwrap(), mains, "it was put over");
     assert!(film.get("varies").is_none(), "{film:#}");
-    assert!(said.contains("is not the film main saved"), "{said}");
+    assert!(
+        said.contains("is not the film the base branch saved"),
+        "{said}"
+    );
 }
 
 type Edit = fn(&mut Value);
@@ -316,7 +321,7 @@ type Edit = fn(&mut Value);
 fn main_s_film_counts_only_when_it_is_surely_the_same() {
     let work = Work::new(&varies("blue"));
     let ask = || work.asks(&varies("red"), &varies("blue"));
-    let edits: [(&str, Edit); 18] = [
+    let edits: [(&str, Edit); 19] = [
         ("a run of another repository", |p| {
             p["run_url"] = json!("https://github.com/acme/other/actions/runs/41");
         }),
@@ -345,6 +350,14 @@ fn main_s_film_counts_only_when_it_is_surely_the_same() {
         ("another platform", |p| {
             p["checks"][0]["platform"] = json!("mac");
         }),
+        (
+            "two platforms, whose one set of pictures may be either's",
+            |p| {
+                let mut other = p["checks"][0].clone();
+                other["platform"] = json!("mac");
+                p["checks"].as_array_mut().unwrap().push(other);
+            },
+        ),
         ("a failed check", |p| {
             p["checks"][0]["outcome"] = json!("failed");
         }),
@@ -419,10 +432,13 @@ fn a_film_that_asks_nobody_is_not_compared_with_main_s() {
     let (film, said) = work.film(&varies("red"), &varies("red"));
     assert_eq!(film["change"], "same", "{film:#}");
     assert!(film.get("varies").is_none(), "{film:#}");
-    assert!(!said.contains("film of main"), "{said}");
+    assert!(!said.contains("film of the base branch"), "{said}");
     // One that asks says how long that took.
     let (_, said) = work.film(&varies("red"), &varies("blue"));
-    assert!(said.contains("compared with the film of main"), "{said}");
+    assert!(
+        said.contains("compared with the film of the base branch"),
+        "{said}"
+    );
 }
 
 /// The run of the action's step `name`, as a script.
@@ -812,5 +828,8 @@ fn films_that_cannot_be_read_leave_a_person_to_look() {
         ],
     );
     assert!(!said.contains("varies by itself"), "{said}");
-    assert!(said.contains("no film of main to compare"), "{said}");
+    assert!(
+        said.contains("no film of the base branch to compare"),
+        "{said}"
+    );
 }

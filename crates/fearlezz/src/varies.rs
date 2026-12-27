@@ -23,8 +23,8 @@ use crate::files::sha256_hex;
 use crate::media::{self, Verdict};
 
 /// The variable the action names the base's proof in, a folder with its `proof.json` and the
-/// films of the leg's checks. Not an option,
-/// since an older Fearlezz the action may run would refuse one it does not know.
+/// films of the leg's checks. Not an option, since an older Fearlezz the action may run would refuse
+/// one it does not know.
 const DIR: &str = "FEARLEZZ_BASE_PROOF";
 
 /// The proof of the base branch, with the films it saved, for a run of this repository on a
@@ -96,7 +96,9 @@ impl Saved {
         let (run, saved) = match self.films(&check, &base, key) {
             Ok(found) => found,
             Err(why) => {
-                println!("look {check}: no film of main to compare {films} with: {why:#}");
+                println!(
+                    "look {check}: no film of the base branch to compare {films} with: {why:#}"
+                );
                 return;
             }
         };
@@ -121,14 +123,14 @@ impl Saved {
                 match told {
                     Ok(evidence) => item.varies = evidence,
                     Err(why) => println!(
-                        "look {check}: {} has no film of main to compare with: {why:#}",
+                        "look {check}: {} has no film of the base branch to compare with: {why:#}",
                         item.name
                     ),
                 }
             }
         }
         println!(
-            "look {check}: {films} compared with the film of main in {:.1} s",
+            "look {check}: {films} compared with the film of the base branch in {:.1} s",
             started.elapsed().as_secs_f64()
         );
     }
@@ -165,12 +167,16 @@ impl Saved {
             "its run is not one of this repository"
         );
         let run = run.parse().context("its run has no number")?;
-        let mut ran = checks
-            .iter()
-            .filter(|c| c.id == check && c.platform == self.platform);
+        // A look names no platform, and one that recorded nothing leaves none, so the pictures
+        // are surely this platform's only when the check ran on no other.
+        let mut ran = checks.iter().filter(|c| c.id == check);
         let (Some(ran), None) = (ran.next(), ran.next()) else {
-            bail!("the check did not run there on this platform");
+            bail!("the check did not run there on one platform alone");
         };
+        ensure!(
+            ran.platform == self.platform,
+            "the check ran there on another platform"
+        );
         ensure!(
             ran.key.as_deref() == Some(key),
             "the check read other inputs there"
@@ -179,7 +185,6 @@ impl Saved {
             ran.outcome == Ran::Passed && !ran.unstable && ran.reused.is_none(),
             "the check did not itself run and pass there"
         );
-        // A look names no platform, so of two it is not known which is this one's.
         let mut looks = looks.iter().filter(|l| l.check == check);
         let (Some(look), None) = (looks.next(), looks.next()) else {
             bail!("the check did not leave one set of pictures there");
@@ -218,7 +223,7 @@ impl Saved {
                 .context("it was not there when this run started")?
                 .clone(),
         };
-        file.ensure("the film main saved")?;
+        file.ensure("the film the base branch saved")?;
         let (Some(before), Some(after)) = (&item.before, &item.after) else {
             bail!("one side of it is missing here");
         };
@@ -250,7 +255,7 @@ impl Saved {
             item.comparison == Some(media::compare(&before_film, &after_film)?),
             "what changed was found in other files"
         );
-        file.ensure("the film main saved")?;
+        file.ensure("the film the base branch saved")?;
         before.ensure("the film of the base commit")?;
         after.ensure("the film of the change")?;
         Ok(told.varies)

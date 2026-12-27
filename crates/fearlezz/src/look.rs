@@ -115,14 +115,17 @@ pub(crate) fn lines(look: &Look) -> Vec<String> {
     lines
 }
 
+/// How many places where the base varies a line names before it counts the rest.
+const PLACES: usize = 5;
+
 /// What the agent reads of a film that varies by itself: where and when, with what shows it, and
 /// what to do. None for any other picture.
 pub(crate) fn varying(item: &Item) -> Option<(String, &'static str)> {
     let varies = item.varies.as_ref().filter(|_| item.varies_by_itself())?;
-    let places: Vec<String> = varies
-        .differs
-        .moments
+    let moments = &varies.differs.moments;
+    let mut places: Vec<String> = moments
         .iter()
+        .take(PLACES)
         .map(|m| {
             let [x0, y0, x1, y1] = m.area;
             format!(
@@ -131,6 +134,9 @@ pub(crate) fn varying(item: &Item) -> Option<(String, &'static str)> {
             )
         })
         .collect();
+    if moments.len() > PLACES {
+        places.push(format!("in {} more", moments.len() - PLACES));
+    }
     Some((
         format!(
             "varies by itself {}: the base commit showed the same in Actions run {}",

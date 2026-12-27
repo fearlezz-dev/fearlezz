@@ -32,7 +32,8 @@ inputs:
   leg:
     description: >-
       For a proof split over several jobs: the leg this job runs, as its matrix entry
-      (`toJSON(matrix)` in an expression). Its bundle is kept for the gate.
+      (`toJSON(matrix)` in an expression). Its bundle is kept for the gate. Comparing its films
+      with those the base branch saved needs `actions: read`.
     default: ""
   gate:
     description: >-
