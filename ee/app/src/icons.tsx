@@ -11,7 +11,6 @@ const PATHS = {
   branch: "M6 4v10M6 14a3 3 0 103 3M18 10a3 3 0 10-3-3M18 10c0 4-4 4-9 7",
   commit: "M12 15a3 3 0 100-6 3 3 0 000 6zM3 12h6M15 12h6",
   stop: "M7 7h10v10H7z",
-  minus: "M7 12h10",
   clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2",
   expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   shrink: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
