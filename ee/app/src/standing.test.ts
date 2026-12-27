@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Check, Review, ReviewPicture, Run, RunCheck } from "./proof";
-import { conflictBeside, conflictLine, headline } from "./standing";
+import { conflictBeside, conflictLine, draftHeld, headline } from "./standing";
 
 const passed = (id: string): RunCheck => ({ id, entry: { id, outcome: "passed", seconds: 1 } as Check });
 const failed = (id: string): RunCheck => ({ id, entry: { id, outcome: "failed", seconds: 1 } as Check });
@@ -130,5 +130,17 @@ describe("conflictLine", () => {
     expect(conflictBeside(approved, true)).toBeUndefined();
     expect(conflictBeside(review("approved"), false)).toBeUndefined();
     expect(conflictBeside(undefined, false)).toBeUndefined();
+  });
+
+  test("a proven draft is held as one while it is open, and its line stays", () => {
+    const draft = review("approved", { draft: true });
+    expect(draftHeld(draft, false)).toBe(true);
+    expect(headline(run([passed("lint")]), draft, writer)).toMatchObject({ tone: "ok", word: "Proved" });
+    // What it waits for first is said instead, and nothing of one that closed, merged or is ready.
+    expect(draftHeld(review("waits", { draft: true }), false)).toBe(false);
+    expect(draftHeld(draft, true)).toBe(false);
+    expect(draftHeld(review("approved", { draft: true, merging: { kind: "merged" } }), false)).toBe(false);
+    expect(draftHeld(review("approved"), false)).toBe(false);
+    expect(draftHeld(undefined, false)).toBe(false);
   });
 });
