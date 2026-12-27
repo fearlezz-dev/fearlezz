@@ -40,7 +40,11 @@ fetched afresh for each call. The host checks its signature against GitHub's key
 audience and expiry, and takes the repository from its `repository` claim. A token only ever
 acts for its own repository. A run for a pull request needs a token whose `head_ref` is the
 run's branch (and whose `ref` is `refs/pull/<n>/merge`); a run for a push needs `ref` =
-`refs/heads/<branch>`. Only a token for the ref that opened a run writes it.
+`refs/heads/<branch>`. To open a run its `run_id` and `run_attempt` claims must be the workflow
+run and attempt the run's source names, and only a token for the same ref, workflow run and
+attempt writes the run (`401` for one that names none): another workflow, a later push or a retry
+opens a run of its own. What a token reads of a run goes by its repository and ref, the files it
+sends by its repository.
 
 A developer's machine speaks the same protocol for a **local run**, with the CLI's host token
 (`fzh_…`, see The CLI) instead: `fearlezz run` streams every run once the developer signed in
@@ -69,11 +73,11 @@ The bodies are the serde types of `crates/fearlezz-proof/src/events.rs`.
 | `POST /api/v2/runs/<run>/done` | Body `{"proof": <proof.json>, "files": {...}}`: every file of the bundle. `409 {"error", "missing": [...]}` while a blob is missing (send them and say done again), and `409 {"error"}` once the run is closed or when a local run shows another still, or another content of a picture, than it already did; otherwise the run is done, the proof's entries and looks are the checks' final word, and it answers `200 {"url": "<page url>"}`. |
 
 A refusal answers `{"error": "<what to do>"}` with `401` for a token that does not pass, `403`
-for a repository without the app or a token for another repository or ref, `400` for a body
-the host cannot read (an unknown `proof.json` schema, bytes that do not hash to their name, a
-`Content-Length` other than the file's size), `404` for a run of another repository, `409`
-for a run that is done, or a blob no run of the repository names, and `426` when `POST
-/api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
+for a repository without the app or a token for another repository, ref, workflow run or
+attempt, `400` for a body the host cannot read (an unknown `proof.json` schema, bytes that do
+not hash to their name, a `Content-Length` other than the file's size), `404` for a run of
+another repository, `409` for a run that is done, or a blob no run of the repository names, and
+`426` when `POST /api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
 
 Every call of the CLI names its version in its `User-Agent` (`fearlezz/0.5.4`); one that names
 none, as every CLI before 0.5.4, counts as `0.0.0`. `CLI_MINIMUM` (`wrangler.toml`, `0.0.0`

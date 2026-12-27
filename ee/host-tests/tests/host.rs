@@ -35,6 +35,8 @@ mod merge;
 mod network;
 #[path = "host/notes.rs"]
 mod notes;
+#[path = "host/owner.rs"]
+mod owner;
 #[path = "host/push.rs"]
 mod push;
 #[path = "host/reconcile.rs"]
@@ -262,6 +264,18 @@ fn main() {
         (
             "a_run_takes_calls_only_from_its_own_repository_and_ref",
             a_run_takes_calls_only_from_its_own_repository_and_ref,
+        ),
+        (
+            "a_run_is_written_only_by_its_own_workflow_run_and_attempt",
+            owner::a_run_is_written_only_by_its_own_workflow_run_and_attempt,
+        ),
+        (
+            "a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token",
+            owner::a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token,
+        ),
+        (
+            "legs_the_gate_and_a_retry_write_their_own_runs",
+            owner::legs_the_gate_and_a_retry_write_their_own_runs,
         ),
         (
             "a_closed_run_takes_nothing_more",
@@ -5690,6 +5704,8 @@ impl Job {
             "head_ref": head_ref,
             "event_name": event,
             "sha": self.sha.as_deref().unwrap_or(&self.head),
+            "run_id": self.workflow_run.to_string(),
+            "run_attempt": self.attempt.to_string(),
             "iat": now,
             "nbf": now,
             "exp": now + 300,
