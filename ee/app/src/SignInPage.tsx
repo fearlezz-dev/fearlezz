@@ -8,7 +8,7 @@ import { inlined } from "./inline";
 import { LinkButton } from "./parts/Button";
 import { Frame } from "./shell/Frame";
 import { signInFrom } from "./place";
-import { sentence } from "./sentence";
+import { sentence } from "./words";
 import "./settings.css";
 
 /** What the host puts in the page: why the sign in did not finish, and the path it began at. */

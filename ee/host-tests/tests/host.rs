@@ -28,8 +28,13 @@ mod local;
 mod media;
 #[path = "host/merge.rs"]
 mod merge;
+#[cfg(target_os = "linux")]
+#[path = "host/network.rs"]
+mod network;
 #[path = "host/notes.rs"]
 mod notes;
+#[path = "host/owner.rs"]
+mod owner;
 #[path = "host/push.rs"]
 mod push;
 #[path = "host/reconcile.rs"]
@@ -40,6 +45,8 @@ mod repository;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/state.rs"]
+mod state;
 #[path = "host/versions.rs"]
 mod versions;
 #[path = "host/worker.rs"]
@@ -172,6 +179,11 @@ const AT_ONCE: usize = 4;
 
 fn main() {
     let mut args = Arguments::from_args();
+    // Before anything starts, so all of it is on it. A list starts nothing.
+    #[cfg(target_os = "linux")]
+    if !args.list {
+        network::own(worker::build);
+    }
     // `--test-threads` still decides, to measure with another number.
     args.test_threads.get_or_insert_with(|| {
         std::thread::available_parallelism().map_or(AT_ONCE, |cores| cores.get().min(AT_ONCE))
@@ -250,6 +262,18 @@ fn main() {
         (
             "a_run_takes_calls_only_from_its_own_repository_and_ref",
             a_run_takes_calls_only_from_its_own_repository_and_ref,
+        ),
+        (
+            "a_run_is_written_only_by_its_own_workflow_run_and_attempt",
+            owner::a_run_is_written_only_by_its_own_workflow_run_and_attempt,
+        ),
+        (
+            "a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token",
+            owner::a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token,
+        ),
+        (
+            "legs_the_gate_and_a_retry_write_their_own_runs",
+            owner::legs_the_gate_and_a_retry_write_their_own_runs,
         ),
         (
             "a_closed_run_takes_nothing_more",
@@ -489,6 +513,10 @@ fn main() {
         (
             "a_gate_with_nothing_to_run_proves_the_head",
             a_gate_with_nothing_to_run_proves_the_head,
+        ),
+        (
+            "what_a_proof_does_not_show_reaches_its_page_once",
+            what_a_proof_does_not_show_reaches_its_page_once,
         ),
         (
             "a_rerun_whose_gate_plans_nothing_proves_the_head",
@@ -765,6 +793,18 @@ fn main() {
         (
             "a_merge_githubs_rules_refuse_says_githubs_own_reason",
             merge::a_merge_githubs_rules_refuse_says_githubs_own_reason,
+        ),
+        (
+            "a_draft_is_not_merged_until_it_is_ready_for_review",
+            merge::a_draft_is_not_merged_until_it_is_ready_for_review,
+        ),
+        (
+            "a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft",
+            merge::a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft,
+        ),
+        (
+            "a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one",
+            merge::a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one,
         ),
         (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
@@ -1086,6 +1126,31 @@ fn main() {
             "observing_an_unchanged_pull_request_asks_with_its_etag",
             reconcile::observing_an_unchanged_pull_request_asks_with_its_etag,
         ),
+        #[cfg(unix)]
+        (
+            "stopping_waits_for_every_process_of_the_worker",
+            worker::stopping_waits_for_every_process_of_the_worker,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_tests_settled_which_network_they_run_on",
+            the_tests_settled_which_network_they_run_on,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_workers_state_lies_in_memory",
+            worker::the_workers_state_lies_in_memory,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_state_goes_to_disk_when_memory_cannot_hold_it",
+            state::the_state_goes_to_disk_when_memory_cannot_hold_it,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "only_the_state_of_an_ended_run_is_cleared",
+            state::only_the_state_of_an_ended_run_is_cleared,
+        ),
     ];
     let mut trials: Vec<Trial> = tests
         .iter()
@@ -1101,8 +1166,22 @@ fn main() {
             eprintln!("wrangler dev said:\n{}", world.worker.log());
         }
         world.worker.stop();
+        world.worker.clear(conclusion.has_failed());
     }
     conclusion.exit();
+}
+
+/// Their own has only loopback; the machine's is used only when it allows no other, which is said.
+#[cfg(target_os = "linux")]
+fn the_tests_settled_which_network_they_run_on() {
+    let settled = network::settled().expect("main settles it before any test");
+    if settled == network::Network::Own {
+        assert_eq!(
+            network::interfaces(),
+            ["lo"],
+            "their own network has only loopback"
+        );
+    }
 }
 
 /// Runs one test once the world is up. Starting the worker builds it, which can take minutes,
@@ -1511,9 +1590,9 @@ fn the_work_page_is_served_for_a_navigation() {
         ] {
             assert!(policy.contains(&directive), "{policy}");
         }
-        // Owners' avatars load from GitHub's avatar host, beside a repository's name.
+        // No page shows a picture from anywhere else.
         assert!(
-            policy.contains("data: https://avatars.githubusercontent.com;"),
+            policy.contains(&format!("img-src {files} 'self' data:;")),
             "{policy}"
         );
     }
@@ -4348,6 +4427,110 @@ fn a_gate_with_nothing_to_run_proves_the_head() {
     );
 }
 
+/// What a proof does not show reaches its page in the proof model's words, live and in the
+/// snapshot, from the gate of a split proof alone: a leg says nothing for the whole. The gate
+/// sends no pictures, so that no test shows a claim is said only when it says none changed. A
+/// proof written before proofs named a claim says only what it holds.
+fn what_a_proof_does_not_show_reaches_its_page_once() {
+    let head = commit("a165");
+    let branch = "review/unshown";
+    let page = "/owner/review/pull/165";
+    webhook("pull_request", &pull_request("opened", 165, branch, &head));
+    let linux = Job::pull("owner/review", 165, branch)
+        .at(&head, 1165)
+        .on("runner-linux")
+        .leg("linux", &["linux"]);
+    let window = json!({
+        "id": "window", "run": "run window", "stage": "look", "outcome": "not_run", "seconds": 0.0,
+        "not_run": "nothing here can record it",
+    });
+    let leg = linux.open(&["tests"]);
+    let checks = [entry("tests", "passed"), window];
+    let answer = linux.close_with(&leg.id, &checks, &[], &[], &json!({"leg": "linux"}));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let shown = live(page, &[]).json();
+    assert!(shown["runs"][0].get("unshown").is_none(), "{shown:#}");
+
+    let gate = linux.gate(&["linux"]);
+    let run = gate.open(&[]);
+    let mut browser = browser::Browser::start();
+    browser.open(&format!("{}{page}", world().worker.url));
+    browser.wait_for(&format!(
+        "location.pathname === '{page}' && document.readyState === 'complete'"
+    ));
+    browser.eval(&format!(
+        "new Promise((done) => {{ window.seen = []; \
+         const socket = new WebSocket(`ws://${{location.host}}/live{page}`); \
+         socket.onmessage = (m) => window.seen.push(JSON.parse(m.data)); \
+         socket.onopen = () => done(true); }})",
+    ));
+    browser.wait_for("window.seen.length === 1");
+    let mut weak = entry("tests", "passed");
+    weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
+    let answer = gate.close_with(
+        &run.id,
+        &[weak],
+        &[],
+        &[],
+        &json!({"claim": "feature", "seen": false}),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let said = json!([{
+        "what": "no test shows the new behavior",
+        "why": "the changed tests of `tests` pass on the base commit too: `saves`",
+        "fix": "add a test that runs on the base commit and fails there",
+    }]);
+    // An open page hears it with the run's end, and one opened later reads the same.
+    let done = "window.seen.map((m) => m.change ?? m).find((c) => c.kind === 'done')";
+    browser.wait_for(&format!("!!{done}"));
+    let event = browser.eval(done);
+    assert_eq!(event["unshown"], said, "{event:#}");
+    let shown = live(page, &[]).json();
+    assert_eq!(shown["runs"][0]["id"], run.id.as_str(), "{shown:#}");
+    assert_eq!(shown["runs"][0]["unshown"], said, "{shown:#}");
+    assert!(shown["runs"][1].get("unshown").is_none(), "{shown:#}");
+
+    // A picture that changed on a leg may show it, and an older Fearlezz's gate does not say
+    // whether one did; what else is not shown is said all the same.
+    for (n, more) in [
+        json!({"claim": "feature", "seen": true}),
+        json!({"claim": "feature"}),
+        json!({"claim": "feature", "untested": ["src/more.rs"]}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let branch = format!("review/unshown-{n}");
+        let gate = Job::push("owner/review", &branch).gate(&["linux"]);
+        let run = gate.open(&[]);
+        let mut weak = entry("tests", "passed");
+        if more.get("untested").is_none() {
+            weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
+        }
+        weak["gone"] = json!({"lost": ["loads"]});
+        let answer = gate.close_with(&run.id, &[weak], &[], &[], &more);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let shown = live(&format!("/owner/review/work/{branch}"), &[]).json();
+        let said = shown["runs"][0]["unshown"].as_array().unwrap();
+        assert_eq!(said.len(), 1, "{more}: {shown:#}");
+        assert_eq!(
+            said[0]["what"], "1 test of `tests` no longer runs",
+            "{more}"
+        );
+    }
+
+    // Without a claim, as an older Fearlezz writes its proof, the same tests say nothing of one.
+    let old = Job::push("owner/review", "review/unshown-old");
+    let run = old.open(&["tests"]);
+    let mut weak = entry("tests", "passed");
+    weak["red"] = json!({"verdict": "not_red", "tests": ["saves"]});
+    let answer = old.done(&run.id, &[weak], &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let shown = live("/owner/review/work/review/unshown-old", &[]).json();
+    assert_eq!(shown["runs"][0]["state"], "done", "{shown:#}");
+    assert!(shown["runs"][0].get("unshown").is_none(), "{shown:#}");
+}
+
 /// The gate's run, which the host keeps with every check of its proof once done, failing for a
 /// leg that never opened leaves that leg named. Running every job again plans anew: when the
 /// new attempt reuses every pass, only its gate runs, and its empty plan proves the head.
@@ -5586,6 +5769,8 @@ impl Job {
             "head_ref": head_ref,
             "event_name": event,
             "sha": self.sha.as_deref().unwrap_or(&self.head),
+            "run_id": self.workflow_run.to_string(),
+            "run_attempt": self.attempt.to_string(),
             "iat": now,
             "nbf": now,
             "exp": now + 300,

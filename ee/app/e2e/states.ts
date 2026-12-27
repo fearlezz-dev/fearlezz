@@ -36,6 +36,7 @@ import { SIZE, SVG, screen } from "./screens";
 export const REPOSITORY = "seamlezz/fearlezz";
 const HEAD = "8f3c2a1d9e7b4c6a5f0e1d2c3b4a59687f6e5d4c";
 const OLD_HEAD = "2b7e91c04d8a3f6e5c1b0a9d8e7f6c5b4a392817";
+const NEXT_HEAD = "5d1c07be92f4a6383b0e7c4d1a9f8e2b6c5d4a30";
 export const WORK_PATH = `/${REPOSITORY}/pull/61`;
 /** The work page with its pictures under review. */
 export const REVIEW_PATH = `${WORK_PATH}#review`;
@@ -363,6 +364,34 @@ export function mergeAfterLocalWorld(): World {
   };
 }
 
+/** A proven draft, shown to `viewer`: GitHub merges none. */
+export function draftWorld(viewer: Viewer = WRITER): World {
+  return {
+    viewer,
+    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }) })),
+  };
+}
+
+/** The proven draft, whose newest run is an agent's local one of the commit after it, which failed. */
+export function draftAfterLocalWorld(): World {
+  const local = run("l1", NEXT_HEAD, "done", allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }), { kind: "local", login: "claude" }, NOW - 60);
+  return {
+    viewer: WRITER,
+    live: live(
+      snapshot([local, run("r2", HEAD, "done", allPassed()), earlierRun], {
+        review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }),
+      }),
+    ),
+  };
+}
+
+/** The live event that says a proven work's pull request became a draft. */
+export const drafted = (seq: number): Live => ({
+  kind: "work",
+  seq,
+  change: { kind: "review", review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }) },
+});
+
 /** The live event that says a proven work's merge stands as `merging`. */
 export const reviewed = (seq: number, merging: Merging): Live => ({
   kind: "work",
@@ -564,7 +593,51 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       ),
     },
   },
+  // A split proof that passed and still leaves three things open, which its gate says: the head
+  // may merge all the same. No picture changed, so what the work is for leads.
+  "proof-limits": {
+    world: {
+      viewer: WRITER,
+      // Only the work page's own tests say what was asked yet; the host does not send it.
+      live: Object.assign(
+        live(
+          snapshot(
+            [
+              {
+                ...run("r4", HEAD, "done", allPassed(), { ...ci("gate", 1201, "gate"), leg: null, gate: true } as Source, NOW - 20),
+                unshown: [
+                  {
+                    what: "no test shows the new behavior",
+                    why: "the changed tests of `tests` pass on the base commit too: `profile::saves_in_one_step`, `profile::says_it_saved`",
+                    fix: "add a test that runs on the base commit and fails there",
+                  },
+                  {
+                    what: "2 tests of `tests/ee` no longer run",
+                    why: "they passed on `main`: `host::a_note_on_a_profile_with_a_very_long_name_stays_with_its_picture_across_pushes`, `host::a_team_saves`",
+                    fix: "bring them back, or say in the pull request why they can go",
+                  },
+                  { what: "`window-look` did not run", why: "it records an app's window, and nothing here can record it", fix: "run it on a developer's machine" },
+                ],
+              },
+              run("r3", HEAD, "done", [{ id: "tests/macos", started: NOW - 200, entry: passed("tests/macos") }], ci("macos", 1201), NOW - 230),
+              run("r2", HEAD, "done", allPassed()),
+              earlierRun,
+            ],
+            { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }) },
+          ),
+        ),
+        { asked: {
+          purpose: "A profile saves in one step, and says so",
+          parts: [
+            { text: "The form saves without a second page", standing: "weak", why: "its test passes without the change too" },
+            { text: "It says when it saved", standing: "nothing" },
+          ],
+        } },
+      ),
+    },
+  },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
+  draft: { world: draftWorld() },
   merging: { world: mergeWorld({ kind: "asked" }) },
   merged: { world: mergeWorld({ kind: "merged" }) },
   "merge-refused": {
@@ -1080,7 +1153,10 @@ const ASKS = [
   ask("conflict", 10, "feat: share a work's page", "It conflicts with main, so no CI proves it.", 26 * 60),
 ];
 
-/** The home page's states: the still's screen is `home/<name>`. */
+/** A repository whose owner and name are as long as GitHub takes them. */
+const LONG_REPOSITORY = `an-organization-with-a-very-long-name-39/${"a-repository-name-that-uses-every-character-".repeat(3).slice(0, 100)}`;
+
+/** The states of the home page and the list at `/repositories`: the still's screen is `home/<name>`. */
 export const HOME_STATES: Record<string, World> = {
   "signed-out": { home: "signed-out", landing: { repository: SHOWCASE, files: "/files", health: LANDING_HEALTH } },
   "signed-out-quiet": { home: "signed-out" },
@@ -1127,6 +1203,37 @@ export const HOME_STATES: Record<string, World> = {
   },
   // GitHub did not answer about the only repository they read before.
   unsure: { home: { login: "mara", asks: [], unsure: 1, finding: false, waits: [], mine: [], repositories: [] } },
+  // Someone whose repositories have sent no proof, and someone whose are still being found.
+  empty: { home: { login: "mara", asks: [], unsure: 0, finding: false, waits: [], mine: [], repositories: [] } },
+  finding: { home: { login: "mara", asks: [], unsure: 0, finding: true, waits: [], mine: [], repositories: [] } },
+  // Names as long as GitHub takes them, and every way a default branch may stand.
+  "long-names": {
+    home: {
+      login: "a-developer-with-a-login-of-39-characters",
+      asks: LOOKS,
+      unsure: 1,
+      finding: false,
+      waits: [],
+      mine: [
+        other(31, LONG_REPOSITORY, "feat/a-branch-that-says-everything-the-change-does-and-then-some-more", "feat: a title that goes on for longer than a row of the list has room for, on a desktop as well as on a phone", {
+          pictures: 12,
+          notes: 3,
+          conflict: "release/2026-12-maintenance-of-the-long-lived-branch",
+        }),
+      ],
+      repositories: [
+        {
+          repository: LONG_REPOSITORY,
+          main: { ...listed(0, "release/2026-12-maintenance-of-the-long-lived-branch", null, { latest: { head: HEAD, source: ci("linux", 1231), state: "done", failed: 2 } }) },
+          waiting: 12,
+          failing: 7,
+          active: NOW - 60,
+        },
+        { repository: "seamlezz/site", main: listed(21, "main", null, { latest: { head: HEAD, source: ci("linux", 1221), state: "running", failed: 0 } }), waiting: 0, failing: 0, active: NOW - 120 },
+        { repository: "seamlezz/infra", main: listed(22, "main", null, { latest: { head: HEAD, source: ci("linux", 1222), state: "cancelled", failed: 0 } }), waiting: 1, failing: 0, active: NOW - 86400 * 40 },
+      ],
+    },
+  },
 };
 
 /** The repository's health: the landing's, with a few quick checks more, which fold away. */

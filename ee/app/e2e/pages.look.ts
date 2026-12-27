@@ -102,7 +102,7 @@ for (const [name, { path, world }] of Object.entries(WORK)) {
 
 for (const [name, world] of Object.entries(HOME_STATES)) {
   test(`home page: ${name}`, async ({ page }) => {
-    // Signed in, `/` is what needs the person; the home page's list is at `/repositories`.
+    // Signed in, `/` is what needs the person; the list of repositories is at `/repositories`.
     await show(page, world.home === "signed-out" ? "/" : "/repositories", world);
     // Signed out the window holds the landing's story, which only scrolling plays, so a still of
     // the whole page shows only its first frame drawn tall; the window shows that frame as it is.
@@ -180,6 +180,13 @@ test("work page: a looks right held on the same inputs", async ({ page }) => {
   await pick(page, "ee-page-look/profile/desktop/dark.png");
   await expect(page.locator("[data-unstable-note]")).toBeVisible();
   await stills(page, "work/unstable");
+});
+
+// The block is longer than what the window shows under the rest.
+test("work page: all that its proof does not show", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["proof-limits"]!.world);
+  await page.locator("[data-unshown] li").last().evaluate((e) => e.scrollIntoView({ block: "end" }));
+  await stills(page, "work/proof-limits-all", false);
 });
 
 test("work page: a weakening's change opened", async ({ page }) => {

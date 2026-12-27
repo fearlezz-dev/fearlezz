@@ -12,7 +12,7 @@ import { CheckBox } from "./parts/CheckBox";
 import { Mark } from "./parts/Mark";
 import { type Browser, type Here, KINDS, type Push, type Tested, browserWords, idOf, keyBytes, testWords, toggled, whyNot } from "./push";
 import { retrying } from "./retrying";
-import { sentence } from "./sentence";
+import { sentence } from "./words";
 import { paletteOpen, typing } from "./shell/Palette";
 import { until } from "./until";
 import type { AskKind } from "./proof";

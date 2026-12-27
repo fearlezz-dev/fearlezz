@@ -191,11 +191,26 @@ impl Browser {
         {
             assert!(
                 started.elapsed() < Duration::from_secs(20),
-                "{url} never loaded"
+                "{url} never loaded: {}",
+                self.stands()
             );
             std::thread::sleep(Duration::from_millis(50));
         }
         page
+    }
+
+    /// How far the page came, for a test that gives up on it: a page still at `about:blank` got no
+    /// answer, one that is loading waits for a file it does not list.
+    fn stands(&mut self) -> String {
+        let far = json!({
+            "expression": "JSON.stringify({at: location.href, state: document.readyState, \
+                came: performance.getEntriesByType('resource').map((e) => e.name)})",
+            "returnByValue": true,
+        });
+        match self.call("Runtime.evaluate", far, true) {
+            Ok(answer) => answer["result"]["value"].to_string(),
+            Err(error) => error.to_string(),
+        }
     }
 
     /// Holds a signed in person's session, as `Cookie: <pair>` names it, for every page of `url`

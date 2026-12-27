@@ -40,7 +40,7 @@ inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
 on = ["linux"]
 job = "host"
 alone = true
-inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
+inputs = ["crates/fearlezz/e2e/own-network.sh", "ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
 
 # The picture comparison runs in the proof host's page too, so it must keep building for wasm:
 # no I/O, no dependency that needs an operating system.
@@ -55,7 +55,7 @@ inputs = ["crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "Cargo.toml"
 [check.ee-page-types]
 run = "tsc -p ee/app"
 stage = "working"
-inputs = ["ee/app/**"]
+inputs = ["crates/fearlezz/e2e/network.ts", "ee/app/**"]
 
 [check.ee-page-tests]
 run = "bun test ee/app --reporter=junit --reporter-outfile=\"$FEARLEZZ_OUT/junit.xml\""
@@ -63,7 +63,7 @@ stage = "working"
 tests = "junit"
 test_files = ["ee/app/src/**/*.test.ts"]
 # The demuxer's tests read the CLI's fixture film.
-inputs = ["ee/app/**", "crates/fearlezz/tests/fixtures/compare/**"]
+inputs = ["crates/fearlezz/e2e/network.ts", "crates/fearlezz/e2e/own-network.sh", "ee/app/**", "crates/fearlezz/tests/fixtures/compare/**"]
 
 # The proof host's pages in every state worth seeing (ee/app/e2e/states.ts), on desktop and
 # mobile, light and dark, against a stand in host. Fearlezz compares each still with the same
@@ -81,7 +81,24 @@ films = "films/**/*.webm"
 texts = "texts/**/*.txt"
 # The page builds and runs the comparison (ee/compare over crates/fearlezz-compare) and compares
 # the CLI's fixtures with it.
-inputs = ["ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "crates/fearlezz/tests/fixtures/compare/**", "devenv.nix", "devenv.lock"]
+inputs = ["crates/fearlezz/e2e/network.ts", "crates/fearlezz/e2e/own-network.sh", "ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "crates/fearlezz/tests/fixtures/compare/**", "devenv.nix", "devenv.lock"]
+
+# The page a person answers on (`say ask --show`), driven in a browser on a desktop, a phone and a
+# small phone, against the real gate and made up things to ask about: what they judge keeps its size
+# and look, the keyboard and a small screen are enough, and a mark can be seen on any colour. It
+# proves by what it measures and takes no pictures. The gate comes from the binary built here, so
+# it runs beside the other check that needs a browser. Its inputs are the gate and what it serves;
+# the rest of the command line has the tests in crates/fearlezz/tests/ask.rs. What the tests import
+# counts as tests too, or a new helper would keep them from building on the base commit.
+[check.asks-page]
+on = ["linux"]
+job = "pages"
+run = ["tsc -p .", "cargo build --quiet --package fearlezz", "playwright test"]
+dir = "crates/fearlezz/e2e"
+stage = "working"
+tests = "junit"
+test_files = ["crates/fearlezz/e2e/*.ts"]
+inputs = ["crates/fearlezz/e2e/**", "crates/fearlezz/src/gate.rs", "crates/fearlezz/src/gate/**", "crates/fearlezz/src/question.rs", "Cargo.lock", "devenv.nix", "devenv.lock"]
 
 # .gitleaks.toml leaves these folders out of the secret scan because git ignores them, so no
 # change may put a file there (`git add -f`, or an edit to .gitignore).

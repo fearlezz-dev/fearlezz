@@ -21,7 +21,7 @@ import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
 import { Button } from "./parts/Button";
 import { Loader } from "./parts/Loader";
-import { Mark, type MarkLevel, type MarkTone } from "./parts/Mark";
+import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { ScaleBar } from "./parts/ScaleBar";
 import { TitleFooter } from "./parts/TitleBlock";
@@ -31,7 +31,6 @@ import {
   SECTIONS,
   type SectionId,
   type Works,
-  conflictOf,
   dur,
   failsMost,
   openSummary,
@@ -43,27 +42,15 @@ import {
   steps,
   trend,
 } from "./repository";
+import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { commands } from "./shell/commands";
 import { Frame } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
-import "./repository.css";
 
 async function healthOf(repository: string): Promise<Health> {
   const answer = await fetch(`/api/v2/health/${repository}`, { credentials: "same-origin" });
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return (await answer.json()) as Health;
-}
-
-/** Scrolls the page's region to section `id` and hands it the focus, so a screen reader says
- * where it is; at once under reduced motion. */
-function jump(id: SectionId) {
-  const section = document.getElementById(`section-${id}`);
-  const region = section?.closest<HTMLElement>(".bp-shell-content");
-  if (!section || !region) return;
-  const top = section.getBoundingClientRect().top - region.getBoundingClientRect().top + region.scrollTop;
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  region.scrollTo({ top, behavior: still ? "auto" : "smooth" });
-  section.focus({ preventScroll: true });
 }
 
 export function RepositoryPage(props: { repository: string }) {
@@ -207,13 +194,11 @@ export function RepositoryPage(props: { repository: string }) {
 
 /** The repository's name on the page colour, where its default branch stands, and the jumps. */
 function Head(props: { repository: string; main: Listed | undefined; now: number; jumps: boolean }) {
-  const at = () => props.repository.indexOf("/");
   return (
     <header class="rp-head">
       <div class="rp-title">
         <h1 data-headline>
-          <span class="rp-owner">{props.repository.slice(0, at() + 1)}</span>
-          {props.repository.slice(at() + 1)}
+          <RepositoryName repository={props.repository} />
         </h1>
         <Show when={props.main}>
           {(main) => (
@@ -226,23 +211,7 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
         </Show>
       </div>
       <Show when={props.jumps}>
-        <nav class="rp-jumps" aria-label="Sections">
-          <For each={SECTIONS}>
-            {(s, i) => (
-              <a
-                href={`#section-${s.id}`}
-                data-jump={s.id}
-                onClick={(e) => {
-                  e.preventDefault();
-                  jump(s.id);
-                }}
-              >
-                <kbd>{i() + 1}</kbd>
-                {s.short}
-              </a>
-            )}
-          </For>
-        </nav>
+        <Jumps sections={SECTIONS} />
       </Show>
     </header>
   );
@@ -255,26 +224,6 @@ function Section(props: { id: SectionId; n: number; wide?: boolean; children: JS
     <section class="rp-section" classList={{ "rp-two": !!props.wide }} id={`section-${props.id}`} data-section={props.id} tabindex="-1" aria-label={SECTIONS[props.n - 1]!.title}>
       {props.children}
     </section>
-  );
-}
-
-/** A sheet with its title strip: the section's number in chalk, its title, and a summary. */
-function Sheet(props: { n?: number; title: string; sum?: JSX.Element; children: JSX.Element }) {
-  return (
-    <div class="rp-sheet">
-      <h2 class="rp-strip">
-        <span>
-          <Show when={props.n}>
-            <span class="rp-n">{props.n}</span>
-          </Show>
-          {props.title}
-        </span>
-        <Show when={props.sum}>
-          <span class="rp-sum">{props.sum}</span>
-        </Show>
-      </h2>
-      <div class="rp-in">{props.children}</div>
-    </div>
   );
 }
 
@@ -378,25 +327,6 @@ function Fresh(props: { repository: string; live: boolean }) {
 
 // 1. Open work.
 
-/** How a work's label is drawn, by the style's marks: filled in pen for what asks for attention
- * (it waits on a person, or it failed, stopped or conflicts), filled in ok when it passed, and
- * corner ticks for what is not important yet (running, nothing yet). */
-function standingMark(standing: Listed["standing"]): { level: MarkLevel; tone: MarkTone } {
-  if (standing === "passed") return { level: "strong", tone: "ok" };
-  if (standing === "running" || standing === "none") return { level: "quiet", tone: "pen" };
-  return { level: "strong", tone: "pen" };
-}
-
-/** Where a work stands, as a mark. */
-function Standing(props: { listed: Listed }) {
-  const mark = () => standingMark(props.listed.standing);
-  return (
-    <Mark level={mark().level} tone={mark().tone} seed={props.listed.path}>
-      {props.listed.word}
-    </Mark>
-  );
-}
-
 function OpenWork(props: { works: Listed[]; now: number }) {
   return (
     <Sheet n={1} title="Open work" sum={openSummary(props.works)}>
@@ -412,15 +342,7 @@ function OpenWork(props: { works: Listed[]; now: number }) {
                 <span class="rp-mono rp-detail">{w.waits.length ? w.waits.join(", ") : ago(props.now - w.active)}</span>
                 <span class="rp-end">
                   <Standing listed={w} />
-                  <Show when={conflictOf(w)}>
-                    {(base) => (
-                      <span class="rp-conflict" data-conflict={base()} title={`GitHub cannot merge it into ${base()} until a push resolves the conflict`}>
-                        <Mark level="strong" seed={`${w.path} conflict`}>
-                          conflicts with {base()}
-                        </Mark>
-                      </span>
-                    )}
-                  </Show>
+                  <Conflict listed={w} />
                 </span>
               </li>
             )}

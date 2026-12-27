@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.16.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.15.0...v0.16.0) (2026-12-27)
+
+
+### Features
+
+* a work's page says what its proof does not show ([#248](https://github.com/fearlezz-dev/fearlezz/issues/248)) ([b8c6124](https://github.com/fearlezz-dev/fearlezz/commit/b8c612494f41009884e02a3fc80cc72fcfed2491))
+
+
+### Bug Fixes
+
+* Fearlezz asks keeps saying what happened to a note, and only of the right one ([#255](https://github.com/fearlezz-dev/fearlezz/issues/255)) ([48a76db](https://github.com/fearlezz-dev/fearlezz/commit/48a76db8b785ef8f7337941156c6a81d910293d2))
+
+## [0.15.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.14.0...v0.15.0) (2026-12-27)
+
+
+### Features
+
+* a film asks for a look only when something that stays on screen changed ([#244](https://github.com/fearlezz-dev/fearlezz/issues/244)) ([0abb47e](https://github.com/fearlezz-dev/fearlezz/commit/0abb47ec08908aa643e2fb09cf7e9e082ad469bc))
+* the local Fearlezz asks page is drawn in the blueprint style ([#249](https://github.com/fearlezz-dev/fearlezz/issues/249)) ([9c4d9f0](https://github.com/fearlezz-dev/fearlezz/commit/9c4d9f0eba1e6d6cddd9ad496c8869a7ccde14dc))
+
+
+### Bug Fixes
+
+* failed tests run by libtest-mimic are named, as cargo's own are ([#252](https://github.com/fearlezz-dev/fearlezz/issues/252)) ([6b95a3e](https://github.com/fearlezz-dev/fearlezz/commit/6b95a3e15731bbf0a9c12933cbc7969ff7b34cfb))
+
 ## [0.14.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.13.0...v0.14.0) (2026-12-26)
 
 
