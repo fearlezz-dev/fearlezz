@@ -57,6 +57,7 @@ pub(crate) fn a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token() {
     let job = Job::pull("owner/review", 942, "owner/opened").at(&commit("e942"), 94_200);
     let kept = job.open(&["tests"]);
     let before = runs(942);
+    assert_eq!(before[0]["state"], "running", "{before:#}");
 
     for (claim, value) in [("run_id", 94_201), ("run_attempt", 2)] {
         let mut body = job.opening(&["tests"]);

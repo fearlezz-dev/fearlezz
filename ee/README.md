@@ -72,11 +72,10 @@ The bodies are the serde types of `crates/fearlezz-proof/src/events.rs`.
 
 A refusal answers `{"error": "<what to do>"}` with `401` for a token that does not pass, `403`
 for a repository without the app or a token for another repository, ref, workflow run or
-attempt, `400` for a body
-the host cannot read (an unknown `proof.json` schema, bytes that do not hash to their name, a
-`Content-Length` other than the file's size), `404` for a run of another repository, `409`
-for a run that is done, or a blob no run of the repository names, and `426` when `POST
-/api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
+attempt, `400` for a body the host cannot read (an unknown `proof.json` schema, bytes that do
+not hash to their name, a `Content-Length` other than the file's size), `404` for a run of
+another repository, `409` for a run that is done, or a blob no run of the repository names, and
+`426` when `POST /api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
 
 Every call of the CLI names its version in its `User-Agent` (`fearlezz/0.5.4`); one that names
 none, as every CLI before 0.5.4, counts as `0.0.0`. `CLI_MINIMUM` (`wrangler.toml`, `0.0.0`

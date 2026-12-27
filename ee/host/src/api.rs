@@ -572,8 +572,8 @@ pub(crate) async fn approved(req: &Request, env: &Env, config: &Config, id: &str
 }
 
 /// `GET /api/v2/runs/<run>/blobs/<sha256>`: a file the run's repository holds, by its SHA-256,
-/// for the run to compare a picture with one a person approved. Only the writer of the run may
-/// ask, and only for its own repository's files; `404` for any other.
+/// for the run to compare a picture with one a person approved. Only a token of the run's
+/// repository and ref may ask, and only for that repository's files; `404` for any other.
 pub(crate) async fn approved_blob(
     req: &Request,
     env: &Env,
