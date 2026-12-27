@@ -231,6 +231,42 @@ fn losing_one_of_two_tests_of_one_name_is_told() {
     );
 }
 
+/// The rust piece's own reader of what cargo printed.
+fn rust_reader() -> String {
+    let piece = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("presets/rust.toml"),
+    )
+    .unwrap();
+    let piece: toml::Value = toml::from_str(&piece).unwrap();
+    piece["check"]["tests"]["tests"].to_string()
+}
+
+/// `libtest-mimic` pads every name to the longest, so a longer one moves all the others, as does
+/// the first test it gives a kind.
+#[test]
+fn a_new_longest_name_renames_no_other_test() {
+    let config = format!(
+        "[check.tests]\nrun = \"cat list.txt\"\nstage = \"working\"\ntests = {}\n",
+        rust_reader()
+    );
+    let before = "test adds   ... ok\ntest draws  ... ignored\ntest parses ... ok\n\
+                  test result: ok. 2 passed; 0 failed\n";
+    let after = "test      adds             ... ok\ntest      draws            ... ignored\n\
+                 test      parses           ... ok\ntest [ui] keeps_everything ... ok\n\
+                 test result: ok. 3 passed; 0 failed\n";
+    let repo = Repo::new(&config, &[("list.txt", before)]);
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    repo.branch("change");
+    repo.write("list.txt", after);
+    repo.commit("refactor: a");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    for said in ["counts as renamed", "no longer run", "skipped now"] {
+        assert!(!out.stdout.contains(said), "{}", out.stdout);
+    }
+}
+
 /// What cargo prints of a test `#[ignore]` skips, and a JUnit report of a skipped one.
 #[test]
 fn cargo_and_junit_name_the_tests_they_skip() {
@@ -249,12 +285,7 @@ fn cargo_and_junit_name_the_tests_they_skip() {
             ),
         )
     };
-    let rust = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("presets/rust.toml"),
-    )
-    .unwrap();
-    let rust: toml::Value = toml::from_str(&rust).unwrap();
-    let rust = rust["check"]["tests"]["tests"].to_string();
+    let rust = rust_reader();
     for (reader, (run, before), (_, after)) in [
         (
             rust.as_str(),
