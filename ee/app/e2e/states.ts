@@ -665,6 +665,25 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       return world;
     })(),
   },
+  // Before CI's first run the host already knows what was asked, and has each part stand on nothing.
+  "asked-no-runs": {
+    world: {
+      viewer: WRITER,
+      live: live(
+        snapshot([], {
+          what_for: {
+            head: HEAD,
+            purpose: "A profile saves on its own, so nobody loses what they typed",
+            parts: [
+              { text: "The form saves as you type", stands: stands("nothing", ["tests", "profile::saves_as_you_type", "its check has not ended yet"]) },
+              { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("nothing", ["ee-page-look", "profile/mobile/*", "its check has not ended yet"]) },
+              { text: "It works on paper too", dropped: "it needs its own change" },
+            ],
+          },
+        }),
+      ),
+    },
+  },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
   draft: { world: draftWorld() },
   merging: { world: mergeWorld({ kind: "asked" }) },

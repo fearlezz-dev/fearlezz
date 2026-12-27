@@ -149,12 +149,15 @@ export function App(props: { shared?: string | undefined }) {
               <Show
                 when={state().runs.length > 0}
                 fallback={
-                  <div class="bp-hatched wk-quiet" data-empty>
-                    <section class="wk-sheet wk-in">
-                      <p class="wk-big">No runs yet.</p>
-                      <p class="wk-soft">The page fills as CI proves the work.</p>
-                    </section>
-                  </div>
+                  <>
+                    <div class="bp-hatched wk-quiet" data-empty>
+                      <section class="wk-sheet wk-in">
+                        <p class="wk-big">No runs yet.</p>
+                        <p class="wk-soft">The page fills as CI proves the work.</p>
+                      </section>
+                    </div>
+                    <Show when={state().what_for}>{(asked) => <WhatFor asked={asked()} />}</Show>
+                  </>
                 }
               >
                 <div class="wk-cols">

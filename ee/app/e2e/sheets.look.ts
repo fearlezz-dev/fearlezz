@@ -441,13 +441,49 @@ test("a part that waits says your look to nobody who may only read, nor once the
   await expect(waits).toHaveText(/waits for a look$/);
 });
 
-test("a purpose that is one long word stays within its sheet", async ({ page }) => {
-  const world = structuredClone(WORK.asked!.world);
-  (world.live as Snapshot).what_for!.purpose = "a_very_long_name_without_any_space_".repeat(8);
-  await show(page, WORK_PATH, world);
-  const [inside, outside] = await page.locator(".wk-purpose").evaluate((e) => [e.scrollWidth, e.clientWidth]);
-  expect(inside).toBeLessThanOrEqual(outside!);
+for (const [name, path] of [["a work's page", WORK_PATH], ["a share link", SHARE_PATH]] as const) {
+  test(`before the first run ${name} says what was asked in its words alone, and where it stands once a run opens`, async ({ page }) => {
+    const world = structuredClone(WORK["asked-no-runs"]!.world);
+    const socket = await serve(page, world);
+    await page.goto(path);
+    await settled(page, false);
+    await expect(page.locator("[data-empty]")).toContainText("No runs yet.");
+    const asked = page.getByRole("region", { name: "What it is for" });
+    await expect(asked).toContainText("A profile saves on its own, so nobody loses what they typed");
+    // Neither where a part stands nor the checks it leans on: nothing ran that could say it.
+    const parts = asked.locator("[data-part]");
+    await expect(parts).toHaveText([
+      "The form saves as you type",
+      "The page says when it savedIt said before: A box says when it saved",
+      /^It works on paper tooit needs its own change\s*dropped$/,
+    ]);
+    await expect(asked.locator("[data-part=nothing], code")).toHaveCount(0);
+    await expect(asked.getByRole("button")).toHaveCount(0);
+    const live = world.live as Snapshot;
+    const run = structuredClone((WORK.asked!.world.live as Snapshot).runs[0]!);
+    run.state = "running";
+    for (const check of run.checks) check.entry = check.look = null;
+    socket.send({ kind: "event", seq: live.seq + 1, run: run.id, change: { kind: "opened", work: live.work, run } });
+    await expect(page.getByText("No runs yet.", { exact: true })).toHaveCount(0);
+    await expect(parts.first()).toHaveText(/profile::saves_as_you_type: its check has not ended yet\s*nothing shows this$/);
+  });
+}
+
+test("before the first run a work nothing was asked of says only that there are no runs", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["no-runs"]!.world);
+  await expect(page.locator("[data-empty]")).toContainText("No runs yet.");
+  await expect(page.locator("[data-asked]")).toHaveCount(0);
 });
+
+for (const state of ["asked", "asked-no-runs"]) {
+  test(`a purpose that is one long word stays within its sheet: ${state}`, async ({ page }) => {
+    const world = structuredClone(WORK[state]!.world);
+    (world.live as Snapshot).what_for!.purpose = "a_very_long_name_without_any_space_".repeat(8);
+    await show(page, WORK_PATH, world);
+    const [inside, outside] = await page.locator(".wk-purpose").evaluate((e) => [e.scrollWidth, e.clientWidth]);
+    expect(inside).toBeLessThanOrEqual(outside!);
+  });
+}
 
 test("a very tall picture is cut large to where it changed, and keeps its room while it loads", async ({ page }) => {
   const world = structuredClone(WORK.changes!.world);
