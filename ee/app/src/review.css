@@ -119,8 +119,8 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 /* Rows out of view are not drawn, so an index of hundreds of pictures stays light. Each keeps the
    room it takes, inside its padding: its lines of cells with 3px between them, and 8px between its
    stills and its films when it has both. */
-.rv-sheets .rv-screen { content-visibility: auto; contain-intrinsic-size: auto calc(var(--lines) * 27px - 3px); padding: 4px 6px 4px 4px; }
-.rv-sheets .rv-screen:has(> .rv-line-name) { contain-intrinsic-size: auto calc(var(--lines) * 27px - 6px + 8px); }
+.rv-sheets .rv-screen { content-visibility: auto; contain-intrinsic-height: auto calc(var(--lines) * 27px - 3px); padding: 4px 6px 4px 4px; }
+.rv-sheets .rv-screen:has(> .rv-line-name) { contain-intrinsic-height: auto calc(var(--lines) * 27px - 6px + 8px); }
 .rv-sheets .rv-screen + .rv-screen { box-shadow: 0 -1px 0 color-mix(in srgb, var(--soft) 18%, transparent); }
 .rv-screen-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; }
 .rv-again .bp-mark { font-size: 11px; padding: 0 4px; }

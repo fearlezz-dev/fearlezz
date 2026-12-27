@@ -1349,7 +1349,7 @@ const SHORT: Record<string, string> = { desktop: "desk", mobile: "phone", tablet
 const shortOf = (word: string) => SHORT[word] ?? word.slice(0, 5);
 
 /** The second pass's sheet index: a row per screen of the rest as the tool took it, a cell per
- * variant in a column per theme and viewport, its films on a line of their own under its stills
+ * variant in a column per theme and viewport, its films on lines of their own under its stills
  * in the same columns, so hundreds of pictures stay a short list that never scrolls sideways;
  * what has nothing to look at folds behind a break line after them. */
 function RestList(props: {
