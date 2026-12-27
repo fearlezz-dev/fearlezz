@@ -491,6 +491,17 @@ export const SHARED: World = (() => {
   return { ...world, files };
 })();
 
+/** What was asked before CI started: the host has each part stand on nothing already. */
+const ASKED_EARLY: NonNullable<Snapshot["what_for"]> = {
+  head: HEAD,
+  purpose: "A profile saves on its own, so nobody loses what they typed",
+  parts: [
+    { text: "The form saves as you type", stands: stands("nothing", ["tests", "profile::saves_as_you_type", "its check has not ended yet"]) },
+    { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("nothing", ["ee-page-look", "profile/mobile/*", "its check has not ended yet"]) },
+    { text: "It works on paper too", dropped: "it needs its own change" },
+  ],
+};
+
 export const WORK: Record<string, { path?: string; world: World }> = {
   connecting: { world: {} },
   gone: { world: { gone: "This work is not here." } },
@@ -665,25 +676,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       return world;
     })(),
   },
-  // Before CI's first run the host already knows what was asked, and has each part stand on nothing.
-  "asked-no-runs": {
-    world: {
-      viewer: WRITER,
-      live: live(
-        snapshot([], {
-          what_for: {
-            head: HEAD,
-            purpose: "A profile saves on its own, so nobody loses what they typed",
-            parts: [
-              { text: "The form saves as you type", stands: stands("nothing", ["tests", "profile::saves_as_you_type", "its check has not ended yet"]) },
-              { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("nothing", ["ee-page-look", "profile/mobile/*", "its check has not ended yet"]) },
-              { text: "It works on paper too", dropped: "it needs its own change" },
-            ],
-          },
-        }),
-      ),
-    },
-  },
+  "asked-no-runs": { world: { viewer: WRITER, live: live(snapshot([], { what_for: ASKED_EARLY })) } },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
   draft: { world: draftWorld() },
   merging: { world: mergeWorld({ kind: "asked" }) },
@@ -859,6 +852,14 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       viewer: WRITER,
       files: FILES,
       live: live(snapshot([run("l1", HEAD, "done", looked(allPassed()), { kind: "local", login: "claude" }, NOW - 60)])),
+    },
+  },
+  // The same with what was asked, which only CI can show.
+  "asked-local": {
+    world: {
+      viewer: WRITER,
+      files: FILES,
+      live: live(snapshot([run("l1", HEAD, "done", looked(allPassed()), { kind: "local", login: "claude" }, NOW - 60)], { what_for: ASKED_EARLY })),
     },
   },
   // The check failed on the base, so every picture is new; proved in legs whose job, as on

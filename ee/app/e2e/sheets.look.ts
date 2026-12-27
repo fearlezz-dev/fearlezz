@@ -469,6 +469,53 @@ for (const [name, path] of [["a work's page", WORK_PATH], ["a share link", SHARE
   });
 }
 
+for (const [name, path] of [["a work's page", WORK_PATH], ["a share link", SHARE_PATH]] as const) {
+  test(`with only local runs ${name} says what was asked in its words alone, beside those runs, and where it stands once CI starts`, async ({ page }) => {
+    const world = structuredClone(WORK["asked-local"]!.world);
+    const socket = await serve(page, world);
+    await page.goto(path);
+    await settled(page, true);
+    // The local run is there as it was, so the page never says there is none.
+    const local = page.locator("[data-run=l1]");
+    await expect(local).toBeVisible();
+    await expect(local).toHaveAttribute("data-state", "done");
+    await expect(local.locator("[data-unproven]")).toHaveText("by claude, unproven");
+    await expect(page.getByText("No runs yet.", { exact: true })).toHaveCount(0);
+    const asked = page.getByRole("region", { name: "What it is for" });
+    await expect(asked).toContainText("A profile saves on its own, so nobody loses what they typed");
+    const parts = asked.locator("[data-part]");
+    const words = ["The form saves as you type", "The page says when it savedIt said before: A box says when it saved", /^It works on paper tooit needs its own change\s*dropped$/];
+    await expect(parts).toHaveText(words);
+    await expect(asked.locator("[data-asked-head], [data-part=nothing], code")).toHaveCount(0);
+    await expect(asked.getByRole("button")).toHaveCount(0);
+    // Another local run, also of a commit that is not pushed, changes nothing of that.
+    const live = world.live as Snapshot;
+    const again = { ...structuredClone(live.runs[0]!), id: "l2", head: "0123456789" };
+    socket.send({ kind: "event", seq: live.seq + 1, run: again.id, change: { kind: "opened", work: live.work, run: again } });
+    await expect(page.locator("[data-run=l2]")).toBeVisible();
+    await expect(parts).toHaveText(words);
+    await expect(asked.locator("[data-asked-head]")).toHaveCount(0);
+    // CI starts: each part says where it stands, also beside the local run once that is picked.
+    const run = structuredClone((WORK.asked!.world.live as Snapshot).runs[0]!);
+    run.state = "running";
+    for (const check of run.checks) check.entry = check.look = null;
+    socket.send({ kind: "event", seq: live.seq + 2, run: run.id, change: { kind: "opened", work: live.work, run } });
+    const stands = /profile::saves_as_you_type: its check has not ended yet\s*nothing shows this$/;
+    await expect(parts.first()).toHaveText(stands);
+    await expect(local).toBeVisible();
+    await local.locator("button[aria-pressed]").click();
+    await expect(local).toHaveAttribute("data-shown", "true");
+    await expect(parts.first()).toHaveText(stands);
+  });
+}
+
+test("with only local runs a work nothing was asked of shows them and no more", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.local!.world);
+  await expect(page.locator("[data-run=l1]")).toBeVisible();
+  await expect(page.locator("[data-asked]")).toHaveCount(0);
+  await expect(page.getByText("No runs yet.", { exact: true })).toHaveCount(0);
+});
+
 test("before the first run an edited description shows at once, and one that says nothing more leaves only that there are no runs", async ({ page }) => {
   const world = structuredClone(WORK["asked-no-runs"]!.world);
   const socket = await serve(page, world);
@@ -492,7 +539,7 @@ test("before the first run a work nothing was asked of says only that there are 
   await expect(page.locator("[data-asked]")).toHaveCount(0);
 });
 
-for (const state of ["asked", "asked-no-runs"]) {
+for (const state of ["asked", "asked-no-runs", "asked-local"]) {
   test(`a purpose that is one long word stays within its sheet: ${state}`, async ({ page }) => {
     const world = structuredClone(WORK[state]!.world);
     (world.live as Snapshot).what_for!.purpose = "a_very_long_name_without_any_space_".repeat(8);
