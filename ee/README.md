@@ -136,7 +136,13 @@ strip, and that the page's comparison answers what the CLI answers for the same 
 `fearlezz run ee-page-look`, or with `bunx playwright test --update-snapshots=all` in
 `ee/app`; the stills land in `e2e/stills`, the films in `e2e/films` and the text in `e2e/texts`. The
 tests start one browser for every two processors the run may use, so a CPU quota lowers it too;
-`--workers` sets another number.
+`--workers` sets another number. On Linux they run on a network of their own, with only loopback, the
+page's server and the browsers together (`ee/app/e2e/network.ts`): Chromium gives up what it is
+loading whenever the machine's network changes, so a container starting anywhere on the machine left
+a page blank until its test ran out of time. A machine that allows no such network (it needs
+unprivileged user namespaces, and `unshare`, `setpriv` and `ip`) runs the same tests on its own, and
+the first line they print says so with the reason. A page test can therefore reach nothing outside.
+Playwright's UI mode (`--ui`) stays on the machine's network, so a browser can open it.
 
 **Records.** D1 bills every row written, each index row of it too, so a run's records grow with
 its checks, never with its files: a check's files are one JSON object on its `checks` row,
