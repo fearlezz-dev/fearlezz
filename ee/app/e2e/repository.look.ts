@@ -522,6 +522,70 @@ for (const [name, answer] of [
   });
 }
 
+// The page takes the question away with its buttons, so the focus one of them had must go on first.
+for (const [name, button] of [
+  ["Accept", "[data-accept-yes]"],
+  ["Cancel", "[data-accept-no]"],
+] as const) {
+  test(`${name} hands its focus to the section when the work is no longer listed`, async ({ page }) => {
+    const { full, accepted, told, back, confirm, admin } = await asking(page);
+    await page.keyboard.press("a");
+    await confirm.locator(button).focus();
+    await told({ json: { ...full, weaker: [] } });
+    await back();
+    await expect(admin.locator("[data-weaker-empty]")).toBeVisible();
+    await expect(page.locator("#section-admin")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+  });
+
+  test(`${name} hands its focus to the section when Admin cannot be read after Check again`, async ({ page }) => {
+    const { accepted, end, told, confirm, admin } = await asking(page);
+    await told(FAILED);
+    await page.keyboard.press("r");
+    await page.keyboard.press("a");
+    await confirm.locator(button).focus();
+    end();
+    await expect(admin.locator("[data-retry]")).toBeVisible();
+    await expect(page.locator("#section-admin")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+  });
+}
+
+for (const key of ["Enter", "Escape"] as const) {
+  test(`${key} on Cancel takes the question back and accepts nothing`, async ({ page }) => {
+    const { accepted, confirm } = await asking(page);
+    await page.keyboard.press("a");
+    await confirm.locator("[data-accept-no]").focus();
+    await page.keyboard.press(key);
+    await expect(confirm).toHaveCount(0);
+    await expect(page.locator("#section-admin")).toBeFocused();
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+  });
+}
+
+test("a held Enter asks to accept and never confirms, and a new press does", async ({ page }) => {
+  const { accepted, confirm, admin } = await asking(page);
+  await admin.locator("[data-admin-accept]").focus();
+  // Down again without coming up is the key repeating, as a held one does.
+  await page.keyboard.down("Enter");
+  await expect(confirm).toHaveCount(1);
+  for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+  // Nor on the button itself, where a browser presses it for each repeat.
+  await confirm.locator("[data-accept-yes]").focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  expect(accepted).toEqual([]);
+  await expect(confirm).toHaveCount(1);
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+});
+
 test("a check that ends late never takes the focus off the page", async ({ page }) => {
   const admin = page.locator('[data-section="admin"]');
   await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES.full!.admin! });
