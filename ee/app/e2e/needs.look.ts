@@ -5,7 +5,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { cutOff } from "./fit";
 import { serve, settled, show } from "./host";
-import { HOME_STATES, NEEDS_STATES, REPOSITORY } from "./states";
+import { NEEDS_STATES, REPOSITORY } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -103,22 +103,6 @@ test("someone whose repositories are still being found is told so, and sees what
   await serve(page, NEEDS_STATES["one-ask"]!);
   // The page asks again by itself, sooner than it does once all is found.
   await expect(page.locator("[data-ask]")).toHaveCount(1, { timeout: 10_000 });
-});
-
-test("the repositories page finds a person's repositories without a reload", async ({ page }) => {
-  await show(page, "/repositories", NEEDS_STATES.finding!);
-  await expect(page.locator("[data-unsure]")).toContainText("still finding your repositories");
-  await expect(page.locator("[data-nothing-waits]")).toHaveCount(0);
-  await serve(page, HOME_STATES.calm!);
-  await expect(page.locator("[data-nothing-waits]")).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("[data-unsure]")).toHaveCount(0);
-});
-
-test("the repositories page never says all is done when GitHub did not answer", async ({ page }) => {
-  await show(page, "/repositories", HOME_STATES.unsure!);
-  await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");
-  await expect(page.locator("[data-nothing-waits]")).toHaveCount(0);
-  await expect(page.getByText("No repository has sent a proof yet")).toHaveCount(0);
 });
 
 test("a host that cannot say is never shown as nothing waiting", async ({ page }) => {

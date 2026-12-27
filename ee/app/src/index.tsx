@@ -1,8 +1,8 @@
 import { render } from "solid-js/web";
 import { App } from "./App";
-import { HomePage } from "./HomePage";
 import { Overview } from "./Overview";
 import { placeOf } from "./place";
+import { RepositoriesPage } from "./RepositoriesPage";
 import { RepositoryPage } from "./RepositoryPage";
 import { SettingsPage } from "./SettingsPage";
 import { SignInPage } from "./SignInPage";
@@ -14,7 +14,7 @@ const place = placeOf(location.pathname);
 if (root) {
   const page = () => {
     if (place.kind === "home") return <Overview />;
-    if (place.kind === "repositories") return <HomePage />;
+    if (place.kind === "repositories") return <RepositoriesPage />;
     if (place.kind === "settings") return <SettingsPage />;
     if (place.kind === "sign-in") return <SignInPage />;
     if (place.kind === "repository") return <RepositoryPage repository={place.repository} />;
