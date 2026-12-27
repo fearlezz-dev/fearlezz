@@ -113,17 +113,24 @@ describe("what a repository's page says needs action", () => {
     expect(guidance(works(listed("ci", "running", { ...by({ kind: "ci" }), waits })), undefined)).toEqual([]);
   });
 
-  test("a stuck review is asked for once: with its work when that needs action already, else with Admin", () => {
-    const at = (path: string) => ({ ...stuck, path });
-    const held = admin({ stuck: [at("/owner/site/one"), at("/owner/site/two"), at("/owner/site/main"), at("/owner/site/run")] });
-    const steps = guidance(works(main("cancelled"), listed("one", "cancelled"), listed("two", "cancelled"), listed("run", "running")), held);
-    expect(steps.map((s) => [s.kind, s.name])).toEqual([
+  test("a stuck review is asked for once: with its work when that says it stopped, else with Admin", () => {
+    // Admin was read while the works had no pull request yet: their addresses differ.
+    const at = (branch: string) => ({ ...stuck, branch, path: `/owner/site/work/${branch}` });
+    const names = (state: ReturnType<typeof works>, ...branches: string[]) => guidance(state, admin({ stuck: branches.map(at) })).map((s) => [s.kind, s.name]);
+    expect(names(works(main("cancelled"), listed("one", "cancelled"), listed("two", "cancelled"), listed("run", "running")), "one", "two", "main", "run")).toEqual([
       ["branch", "main"],
       ["change", "feat: one"],
       ["more", "1 more change needs action"],
       ["admin", "1 review is stuck"],
     ]);
-    expect(guidance(works(listed("one", "cancelled")), admin({ stuck: [at("/owner/site/one")] })).map((s) => s.kind)).toEqual(["change"]);
+    // What else a work asks does not say that its review is stuck, nor does a local run that stopped.
+    const local = { latest: { head: "a", source: { kind: "local", login: "mara" }, state: "cancelled", failed: 0 } as NonNullable<Listed["latest"]> };
+    for (const work of [listed("one", "waits", { waits: ["1 open note"] }), listed("one", "failed"), listed("one", "cancelled", local)]) {
+      expect(names(works(work), "one")).toEqual([
+        ["change", "feat: one"],
+        ["admin", "1 review is stuck"],
+      ]);
+    }
   });
 
   test("Admin is named for what does not settle by itself, never for what is only on its way", () => {
