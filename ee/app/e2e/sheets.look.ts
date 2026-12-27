@@ -412,18 +412,24 @@ test("a part that waits says your look only to who can give it, and an older run
   await show(page, SHARE_PATH, world);
   await expect(page.locator("[data-part=waits]")).toHaveText(/waits for a look$/);
   await expect(page.locator("[data-asked-head]")).toHaveCount(0);
-  (world.live as Snapshot).what_for!.head = "0123456789";
+  // CI of a newer commit is what the parts stand on, whichever run is picked.
+  const live = world.live as Snapshot;
+  const older = live.runs[0]!;
+  live.runs.unshift({ ...structuredClone(older), id: "r9", head: "0123456789" });
+  live.what_for!.head = "0123456789";
   await page.unrouteAll();
   await show(page, SHARE_PATH, world);
+  await expect(page.locator("[data-asked-head]")).toHaveCount(0);
+  await page.locator(`[data-run=${older.id}] button[aria-pressed]`).click();
   await expect(page.locator("[data-asked-head]")).toHaveText("Where each part stands is of commit 0123456, not of the one shown here.");
   await expect(page.locator("[data-asked]").getByRole("button")).toHaveCount(0);
   // Nor does a part open the picture of a local run, on which it never stands.
-  const run = (world.live as Snapshot).runs[0]!;
-  (world.live as Snapshot).what_for!.head = run.head;
-  run.source = { kind: "local", login: "claude" };
+  live.runs[0] = { ...structuredClone(older), id: "l9", source: { kind: "local", login: "claude" } };
+  live.what_for!.head = older.head;
   await page.unrouteAll();
   await show(page, SHARE_PATH, world);
-  await expect(page.locator("[data-asked]")).toBeVisible();
+  await expect(page.locator("[data-run=l9]")).toHaveAttribute("data-shown", "true");
+  await expect(page.locator("[data-part=shown]")).toHaveCount(1);
   await expect(page.locator("[data-asked]").getByRole("button")).toHaveCount(0);
 });
 
@@ -506,6 +512,51 @@ for (const [name, path] of [["a work's page", WORK_PATH], ["a share link", SHARE
     await local.locator("button[aria-pressed]").click();
     await expect(local).toHaveAttribute("data-shown", "true");
     await expect(parts.first()).toHaveText(stands);
+  });
+}
+
+for (const local of [false, true]) {
+  test(`after a new push ${local ? "with" : "without"} a local run what was asked is its words alone until CI starts on that commit`, async ({ page }) => {
+    // CI proved an older commit; the parts are about the one just pushed.
+    const world = structuredClone(WORK["asked-local"]!.world);
+    const live = world.live as Snapshot;
+    const pushed = live.runs[0]!;
+    const ofCi = (id: string, head: string, state: "running" | "done") => ({ ...structuredClone(pushed), id, head, state, source: structuredClone((WORK.asked!.world.live as Snapshot).runs[0]!.source) });
+    const older = "0123456789";
+    live.runs = [...(local ? [pushed] : []), { ...ofCi("a1", older, "done"), opened: pushed.opened - 600 }];
+    const socket = await serve(page, world);
+    await page.goto(WORK_PATH);
+    await settled(page, false);
+    const asked = page.getByRole("region", { name: "What it is for" });
+    const parts = asked.locator("[data-part]");
+    const row = (id: string) => page.locator(`[data-run=${id}]`);
+    const pick = async (id: string) => {
+      const fold = page.locator("[data-earlier][aria-expanded=false]");
+      if (await fold.count()) await fold.click();
+      await row(id).locator("button[aria-pressed]").click();
+      await expect(row(id)).toHaveAttribute("data-shown", "true");
+    };
+    const wordsAlone = async () => {
+      await expect(asked).toContainText("A profile saves on its own, so nobody loses what they typed");
+      await expect(parts).toHaveText(["The form saves as you type", "The page says when it savedIt said before: A box says when it saved", /^It works on paper tooit needs its own change\s*dropped$/]);
+      await expect(asked.locator("[data-asked-head], [data-part=nothing], code")).toHaveCount(0);
+      await expect(page.getByText("No runs yet.", { exact: true })).toHaveCount(0);
+    };
+    await expect(row(local ? "l1" : "a1")).toHaveAttribute("data-shown", "true");
+    if (local) await expect(row("l1").locator("[data-unproven]")).toHaveText("by claude, unproven");
+    await wordsAlone();
+    // The older commit's run stays there to pick, and says nothing of the parts either.
+    await pick("a1");
+    await wordsAlone();
+    // CI starts on the commit: each part stands on it, also beside the older run still picked.
+    socket.send({ kind: "event", seq: live.seq + 1, run: "b1", change: { kind: "opened", work: live.work, run: { ...ofCi("b1", pushed.head, "running"), checks: pushed.checks.map(({ id }) => ({ id })) } } });
+    const stands = /profile::saves_as_you_type: its check has not ended yet\s*nothing shows this$/;
+    await expect(parts.first()).toHaveText(stands);
+    await expect(asked.locator("[data-asked-head]")).toHaveText("Where each part stands is of commit 8f3c2a1, not of the one shown here.");
+    await pick("b1");
+    await expect(parts.first()).toHaveText(stands);
+    await expect(asked.locator("[data-asked-head]")).toHaveCount(0);
+    if (local) await expect(row("l1")).toBeVisible();
   });
 }
 
