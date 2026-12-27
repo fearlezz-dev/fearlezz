@@ -84,6 +84,7 @@ fn stands(
         looks: &looks,
         pictures,
         pending: &[],
+        lost: &[],
         going: false,
     };
     let stands = seen.part(&part(links)).unwrap();
@@ -287,6 +288,7 @@ fn a_dropped_part_stands_nowhere() {
         looks: &[],
         pictures: &[],
         pending: &[],
+        lost: &[],
         going: false,
     };
     let dropped = Part {
@@ -403,6 +405,7 @@ fn a_check_that_did_not_end_yet_is_not_called_missing() {
             looks: &[],
             pictures: &[],
             pending: &[],
+            lost: &[],
             going,
         };
         let stands = seen.part(&part(&["unit: saves"])).unwrap();
@@ -411,6 +414,53 @@ fn a_check_that_did_not_end_yet_is_not_called_missing() {
     };
     assert_eq!(why(true), "its check has not ended yet");
     assert_eq!(why(false), "no such check ran");
+}
+
+#[test]
+fn a_check_a_ci_job_ended_without_proving_shows_nothing() {
+    let mut tests = check("page");
+    tests.red = Some(red(Verdict::Red, &["a"]));
+    let mut failed = tests.clone();
+    failed.outcome = Ran::Failed;
+    let shot = look("look", &[("home", Change::Changed)]);
+    let look_check = check("look");
+    let right = [picture("look", "home", PictureStanding::LooksRight)];
+    let stands = |checks: &[&Check], pictures: &[Picture], lost: &[&str], links: &[&str]| {
+        let seen = Seen {
+            checks,
+            looks: &[&shot],
+            pictures,
+            pending: &[],
+            lost,
+            going: false,
+        };
+        let stands = seen.part(&part(links)).unwrap();
+        (stands.standing, stands.links[0].why.clone())
+    };
+    let no_proof = (
+        Standing::Nothing,
+        "a CI job ended without its proof".to_owned(),
+    );
+    assert_eq!(stands(&[&tests], &[], &["page"], &["page: a"]), no_proof);
+    assert_eq!(
+        stands(&[&look_check], &right, &["look"], &["look: home"]),
+        no_proof
+    );
+    assert_eq!(stands(&[], &[], &["page"], &["page: a"]), no_proof);
+    // Another link does not show the part for it.
+    let both = [&tests, &look_check];
+    let links = ["page: a", "look: home"];
+    assert_eq!(stands(&both, &right, &["page"], &links), no_proof);
+    // What is lost of another check takes nothing away, and a failure or a picture that waits
+    // is said as it is.
+    let of = |checks: &[&Check], lost: &str, link: &str| stands(checks, &[], &[lost], &[link]);
+    assert_eq!(of(&[&tests], "other", "page: a").0, Standing::Shown);
+    let (standing, why) = of(&[&tests, &failed], "page", "page: a");
+    assert_eq!(
+        (standing, why.as_str()),
+        (Standing::Nothing, "its check failed")
+    );
+    assert_eq!(of(&[&look_check], "look", "look: home").0, Standing::Waits);
 }
 
 #[test]
@@ -428,6 +478,7 @@ fn a_check_still_running_on_another_platform_shows_nothing_yet() {
             looks: &[&shot],
             pictures,
             pending,
+            lost: &[],
             going: true,
         };
         let stands = seen.part(&part(&[link])).unwrap();
@@ -457,6 +508,7 @@ fn a_check_still_running_on_another_platform_shows_nothing_yet() {
             looks: &[],
             pictures: &[],
             pending,
+            lost: &[],
             going: true,
         };
         seen.part(&part(&["page: a", "look"])).unwrap().standing
@@ -470,6 +522,7 @@ fn a_check_still_running_on_another_platform_shows_nothing_yet() {
             looks: &[],
             pictures: &[],
             pending: &[],
+            lost: &[],
             going,
         };
         seen.part(&part(&["page: a", "look"])).unwrap().standing
@@ -494,6 +547,7 @@ fn a_page_gets_every_part_with_where_it_stands_and_the_pictures_to_open() {
         looks: &[&drawn],
         pictures: &[],
         pending: &[],
+        lost: &[],
         going: false,
     };
     let shown = Shown::of(&asked(), "abc", &seen);
@@ -523,6 +577,7 @@ fn a_part_that_names_every_picture_sends_only_the_first_few() {
         looks: &[&drawn, &drawn],
         pictures: &[],
         pending: &[],
+        lost: &[],
         going: false,
     };
     let list = Asked {

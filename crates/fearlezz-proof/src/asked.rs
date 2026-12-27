@@ -137,6 +137,7 @@ pub struct LinkStands {
 }
 
 const NOT_ENDED: &str = "its check has not ended yet";
+const NO_PROOF: &str = "a CI job ended without its proof";
 
 /// What the runs of one head showed: what a part's links are looked up in.
 #[derive(Clone, Copy, Debug)]
@@ -150,6 +151,9 @@ pub struct Seen<'a> {
     /// The checks that may still come out otherwise, also those another platform already has an
     /// entry of ([`crate::review::Evidence::pending`]).
     pub pending: &'a [&'a str],
+    /// The checks a CI job ended without proving, also those another platform proved
+    /// ([`crate::review::Evidence::lost`]).
+    pub lost: &'a [&'a str],
     /// Whether more of the head's proof is still to come, so a check without an entry may only
     /// not have ended yet.
     pub going: bool,
@@ -232,9 +236,9 @@ impl Seen<'_> {
             })
             .collect();
         let any = |wanted: Standing| found.iter().any(|(l, _)| l.standing == wanted);
-        let yet = part.links.iter().any(|link| self.yet(link));
+        let open = part.links.iter().any(|link| self.open(link).is_some());
         let against = found.iter().any(|(_, against)| *against);
-        let standing = if against || (yet && !any(Standing::Waits)) {
+        let standing = if against || (open && !any(Standing::Waits)) {
             Standing::Nothing
         } else {
             [Standing::Waits, Standing::Shown, Standing::Weak]
@@ -273,20 +277,29 @@ impl Seen<'_> {
     }
 
     /// Where `link` stands, why, and whether it speaks against its part: its check failed, or
-    /// a person wants its picture changed. Until its check ended everywhere it says only that,
-    /// or that a picture waits already.
+    /// a person wants its picture changed. Until its check ended with a proof everywhere it says
+    /// only that, or that a picture waits already.
     fn link(&self, link: &Link) -> (Standing, String, bool) {
         let found = self.ended(link);
-        if self.yet(link) && !found.2 && found.0 != Standing::Waits {
-            return (Standing::Nothing, NOT_ENDED.into(), false);
+        match self.open(link) {
+            Some(why) if !found.2 && found.0 != Standing::Waits => {
+                (Standing::Nothing, why.into(), false)
+            }
+            _ => found,
         }
-        found
     }
 
-    /// Whether the check of `link` may still come out otherwise, or come at all.
-    fn yet(&self, link: &Link) -> bool {
-        self.pending.contains(&link.check.as_str())
-            || (self.going && !self.checks.iter().any(|c| c.id == link.check))
+    /// Why the check of `link` did not end everywhere with a proof: it may still come out
+    /// otherwise, or come at all, or a CI job that was to prove it gave none.
+    fn open(&self, link: &Link) -> Option<&'static str> {
+        let check = link.check.as_str();
+        if self.pending.contains(&check)
+            || (self.going && !self.checks.iter().any(|c| c.id == check))
+        {
+            Some(NOT_ENDED)
+        } else {
+            self.lost.contains(&check).then_some(NO_PROOF)
+        }
     }
 
     /// Where `link` stands by what ended, as [`Seen::link`] says it.

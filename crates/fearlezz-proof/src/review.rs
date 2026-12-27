@@ -969,6 +969,10 @@ pub struct Evidence<'a> {
     /// entry comes before red before green judged it, and every one while CI goes on and a leg
     /// gave no proof yet (it opened no run, or stopped), since nothing says which it takes.
     pub pending: Vec<&'a str>,
+    /// The checks a leg ended without proving, though another may have: those its newest run
+    /// listed, or every one when it opened no run, since nothing says which it takes. None once a
+    /// gate that finished after it speaks for them.
+    pub lost: Vec<&'a str>,
 }
 
 /// What CI showed of `head`: the checks and looks of the newest run of each leg that did not end
@@ -989,6 +993,9 @@ pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> 
         *leg != Leg::Gate && chosen.is_none()
     };
     let waiting = goes_on && (!unopened.is_empty() || seen.iter().any(stopped));
+    let gone: Vec<&Run> = (seen.iter().filter(|leg| !goes_on && stopped(leg)))
+        .map(|(_, newest, _)| *newest)
+        .collect();
     let proving: Vec<(Leg<'_>, &Run)> = seen
         .into_iter()
         .filter_map(|(leg, _, chosen)| Some((leg, &chosen?.0)))
@@ -1036,9 +1043,21 @@ pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> 
         .map(|c| c.id.as_str());
     let any = checks.iter().filter(|_| waiting).map(|c| c.id.as_str());
     let pending: BTreeSet<&str> = going.chain(any).collect();
+    let never = !goes_on
+        && unopened.iter().any(|(_, attempt, _)| {
+            gate.is_none_or(|(gate, _)| attempt_of(gate).is_none_or(|a| a < *attempt))
+        });
+    let lost: BTreeSet<&str> = gone
+        .into_iter()
+        .filter(|run| gate.is_none_or(|(gate, _)| at(run) < at(gate)))
+        .flat_map(|run| &run.checks)
+        .map(|c| c.id.as_str())
+        .chain(checks.iter().filter(|_| never).map(|c| c.id.as_str()))
+        .collect();
     Evidence {
         looks: own().filter_map(|c| c.look.as_ref()).collect(),
         pending: pending.into_iter().collect(),
+        lost: lost.into_iter().collect(),
         checks,
     }
 }

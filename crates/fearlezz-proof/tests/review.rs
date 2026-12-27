@@ -2229,3 +2229,53 @@ fn a_leg_that_stopped_keeps_every_check_open_while_ci_goes_on() {
     ];
     assert_eq!(pending(&both, &next), none, "both legs proved it");
 }
+
+#[test]
+fn a_leg_that_ended_without_its_proof_leaves_its_checks_unproven() {
+    let (done, stopped) = (RunState::Done, RunState::Cancelled);
+    let of = |id, leg, attempt, state, checks: &[&str]| {
+        let mut run = split(id, leg, attempt, state, checks);
+        if let Source::Ci { planned, .. } = &mut run.0.source {
+            *planned = vec!["linux".into(), "macos".into()];
+        }
+        run
+    };
+    let lost = |runs: &[(Run, Option<Proof>)], actions: &Actions| {
+        let lost = review::evidence("aaa", runs, actions).lost;
+        lost.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let none = Vec::<String>::new();
+    let first = attempts(&[(1, 1)], &[]);
+    let second = attempts(&[(1, 1), (1, 2)], &[]);
+    let linux = of("linux", Some("linux"), 1, done, &["fmt", "unit"]);
+    let macos = |id, attempt, state| of(id, Some("macos"), attempt, state, &["unit", "ui"]);
+    let cut = macos("macos", 1, stopped);
+    let gate = |attempt, state| of("gate", None, attempt, state, &["fmt", "unit", "ui"]);
+
+    // Its run named them, whether or not the gate stopped with it.
+    let runs = vec![cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &first), ["ui", "unit"]);
+    let runs = vec![gate(1, stopped), cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &first), ["ui", "unit"]);
+    // One that opened no run may have been to prove any of them.
+    let unopened = [linux.clone()];
+    assert_eq!(lost(&unopened, &first), ["fmt", "unit"]);
+
+    // A gate that finished after it says what came of them, one before it does not.
+    let runs = vec![gate(1, done), cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &first), none);
+    let runs = vec![gate(1, done), linux.clone()];
+    assert_eq!(lost(&runs, &first), none);
+    // A leg proved before, or again, lost nothing.
+    let runs = vec![macos("again", 2, done), cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &second), none);
+    let runs = vec![
+        macos("again", 2, stopped),
+        macos("macos", 1, done),
+        linux.clone(),
+    ];
+    assert_eq!(lost(&runs, &second), none);
+    // While CI goes on nothing is lost yet.
+    let on = attempts(&[(1, 1)], &[(1, 2)]);
+    assert_eq!(lost(&[cut, linux], &on), none);
+}

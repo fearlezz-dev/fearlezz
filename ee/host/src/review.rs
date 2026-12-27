@@ -117,6 +117,7 @@ fn asked(row: &Row, of: &work::OfHead, review: &Review) -> Option<Shown> {
         checks: &ci.checks,
         looks: &ci.looks,
         pending: &ci.pending,
+        lost: &ci.lost,
         pictures: &review.pictures,
         going: matches!(review.state, State::Ci | State::Running),
     };

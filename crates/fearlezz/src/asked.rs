@@ -267,6 +267,7 @@ impl Ran {
             looks: &self.looks.iter().collect::<Vec<_>>(),
             pictures: &pictures,
             pending: &[],
+            lost: &[],
             going: false,
         };
         println!("asked: {}", list.purpose);
