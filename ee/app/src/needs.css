@@ -51,11 +51,26 @@
 .ny-empty h1 { margin: 0; font-size: 24px; font-weight: 800; }
 .ny-empty p { margin: 0 0 6px; color: var(--soft); }
 
+/* Workflows to start on GitHub: one quiet line on the page colour, under what weighs more. */
+.ny-starts { justify-self: start; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 4px 6px; background: var(--page); color: var(--soft); font-size: 13px; }
+.ny-alone .ny-starts { justify-self: center; max-width: 640px; }
+.ny-starts h2 { margin: 0; font-size: inherit; font-weight: 600; }
+.ny-starts ul { margin: 0; padding: 0; display: contents; list-style: none; }
+.ny-starts li { min-width: 0; overflow-wrap: anywhere; }
+.ny-starts a { color: inherit; text-underline-offset: 3px; }
+.ny-starts summary { cursor: pointer; }
+.ny-starts details[open] { flex-basis: 100%; }
+.ny-starts details li { padding: 2px 0; }
+.ny-starts details ul { display: block; }
+.ny-starts :is(a, summary):focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+
 /* A phone: the overview is one list grouped by kind, its links wide enough for a thumb. */
 @media (max-width: 720px) {
   .ny-overview { padding: 2px 2px 16px; }
   .ny-title h1 { font-size: 22px; }
   .ny-cols { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .ny-link { padding: 8px 0 8px 12px; }
+  .ny-starts { gap: 0 14px; }
+  .ny-starts :is(a, summary) { display: inline-block; padding: 12px 0; }
   .ny-overview .bp-footer { grid-template-columns: 1fr 1fr; }
 }

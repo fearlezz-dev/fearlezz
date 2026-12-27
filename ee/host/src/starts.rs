@@ -1,0 +1,257 @@
+//! Pull requests whose workflows GitHub holds until someone who may write starts them
+//! (`fearlezz_proof::starts` says which count), for the home page of the people who may. The host
+//! only leads to GitHub: it starts none, and none is an ask, so nothing counts or notifies them.
+//!
+//! Pages read what is stored and never ask GitHub. The schedule asks it, for at most `PER_RUN`
+//! repositories the host holds works of: one a webhook said holds a run is due at once, one with
+//! some stored every hour, any other once a day, for a webhook that never came. A repository
+//! that holds none costs one call. A webhook that says such a pull request moved on (its
+//! workflows run, it got a new commit, it closed) drops it at once. What was not read again for
+//! `TRUSTED` is not shown.
+
+use std::collections::HashMap;
+
+use fearlezz_proof::starts::{self, Start};
+use futures_util::future::join_all;
+use serde::Deserialize;
+use worker::{D1Database, Env};
+
+use crate::{Config, github, now};
+
+/// How many repositories one run of the schedule reads at most.
+const PER_RUN: u32 = 5;
+/// How many pull requests of a repository are looked at in one read, the most recently updated.
+const PULLS: usize = 10;
+/// How many held runs of a pull request are looked at until one is found with no job.
+const RUNS: usize = 3;
+/// How long until a repository is read again: with some stored, with none, after GitHub failed,
+/// in seconds.
+const STANDING: i64 = 3_600;
+const NONE: i64 = 86_400;
+const FAILED: i64 = 1_800;
+/// How old a read may be for pages to show what it found, in seconds.
+const TRUSTED: i64 = 7_200;
+
+/// The repositories due, those a webhook named first (`due` 0), then those never read.
+const DUE: &str = "SELECT r.repo, COALESCE(s.hinted, 0) AS hinted, \
+     (SELECT w.repository FROM works w WHERE w.repo = r.repo LIMIT 1) AS repository \
+     FROM repositories r LEFT JOIN start_reads s ON s.repo = r.repo \
+     WHERE COALESCE(s.due, 1) <= ?1 AND EXISTS (SELECT 1 FROM works w WHERE w.repo = r.repo) \
+     ORDER BY COALESCE(s.due, 1), r.repo LIMIT ?2";
+
+/// What pages show of the repositories `?1` (a JSON list), read since `?2`.
+const SHOWN: &str = "SELECT s.repo, s.repository, s.pull, s.title, s.url, s.since \
+     FROM starts s JOIN start_reads r ON r.repo = s.repo \
+     WHERE s.repo IN (SELECT value FROM json_each(?1)) AND r.read > ?2";
+
+/// Every query a page reads here, for the plans the tests check (`test_hooks::plans`).
+#[cfg(feature = "test-hooks")]
+pub(crate) fn queries() -> Vec<String> {
+    vec![SHOWN.to_owned()]
+}
+
+/// What waits to be started in each of `repos` (lowercased) that has any.
+pub(crate) async fn of(
+    db: &D1Database,
+    repos: &[String],
+) -> worker::Result<HashMap<String, Vec<Start>>> {
+    #[derive(Deserialize)]
+    struct Row {
+        repo: String,
+        #[serde(flatten)]
+        start: Start,
+    }
+    let rows = db
+        .prepare(SHOWN)
+        .bind(&[
+            serde_json::to_string(repos)?.into(),
+            ((now() - TRUSTED) as f64).into(),
+        ])?
+        .all()
+        .await?
+        .results::<Row>()?;
+    let mut found: HashMap<String, Vec<Start>> = HashMap::new();
+    for row in rows {
+        found.entry(row.repo).or_default().push(row.start);
+    }
+    Ok(found)
+}
+
+/// What a webhook says moved on, so it no longer waits.
+pub(crate) enum Moved<'a> {
+    /// A workflow of the pull request at this commit runs or ended.
+    Head(&'a str),
+    /// The pull request got a new commit or closed.
+    Pull(u64),
+}
+
+/// A webhook said GitHub holds a run of the repository `repo` (lowercased): it is read when the
+/// schedule next runs.
+pub(crate) async fn hint(env: &Env, repo: &str) -> worker::Result<()> {
+    env.d1("DB")?
+        .prepare(
+            "INSERT INTO start_reads (repo, due, hinted) \
+             SELECT ?1, 0, 1 WHERE EXISTS (SELECT 1 FROM works WHERE repo = ?1) \
+             ON CONFLICT (repo) DO UPDATE SET due = 0, hinted = hinted + 1",
+        )
+        .bind(&[repo.into()])?
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// Drops what `moved` on in the repository `repo` (lowercased), which is then read again soon,
+/// and what a read under way found: GitHub may have answered it before.
+pub(crate) async fn drop_moved(env: &Env, repo: &str, moved: Moved<'_>) -> worker::Result<()> {
+    let db = env.d1("DB")?;
+    let (column, value) = match moved {
+        Moved::Head(head) => ("head", head.into()),
+        Moved::Pull(pull) => ("pull", (pull as f64).into()),
+    };
+    let bound = [repo.into(), value];
+    db.batch(vec![
+        db.prepare(format!(
+            "UPDATE start_reads SET hinted = hinted + 1, \
+             due = CASE WHEN EXISTS (SELECT 1 FROM starts WHERE repo = ?1 AND {column} = ?2) THEN 0 ELSE due END \
+             WHERE repo = ?1"
+        ))
+        .bind(&bound)?,
+        db.prepare(format!("DELETE FROM starts WHERE repo = ?1 AND {column} = ?2"))
+            .bind(&bound)?,
+    ])
+    .await?;
+    Ok(())
+}
+
+/// A repository to read.
+#[derive(Deserialize)]
+struct Due {
+    repo: String,
+    repository: String,
+    hinted: f64,
+}
+
+/// Reads the repositories that are due, all at once. One GitHub fails keeps what it had, until
+/// that is too old to show, and is tried again later.
+pub(crate) async fn refresh(env: &Env, config: &Config) -> worker::Result<()> {
+    let db = env.d1("DB")?;
+    let due = db
+        .prepare(DUE)
+        .bind(&[(now() as f64).into(), PER_RUN.into()])?
+        .all()
+        .await?
+        .results::<Due>()?;
+    // Each has its row before GitHub is asked, so a webhook that comes meanwhile is counted.
+    db.prepare("INSERT OR IGNORE INTO start_reads (repo, due) SELECT value, 1 FROM json_each(?1)")
+        .bind(&[
+            serde_json::to_string(&due.iter().map(|d| d.repo.as_str()).collect::<Vec<_>>())?.into(),
+        ])?
+        .run()
+        .await?;
+    for kept in join_all(due.iter().map(|due| one(&db, config, due))).await {
+        kept?;
+    }
+    Ok(())
+}
+
+async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> {
+    let at = now();
+    let found = match read(config, &due.repository).await {
+        Ok(found) => Some(found),
+        Err(error) => {
+            worker::console_error!(
+                "the workflows {} holds were not read: {error}",
+                due.repository
+            );
+            None
+        }
+    };
+    let (next, read) = match &found {
+        None => (at + FAILED, None),
+        Some(found) if found.is_empty() => (at + NONE, Some(at)),
+        Some(_) => (at + STANDING, Some(at)),
+    };
+    // One batch is one transaction. Each statement holds only while no webhook came meanwhile;
+    // else the repository stays due.
+    let mut statements = Vec::new();
+    const SAME: &str = "EXISTS (SELECT 1 FROM start_reads WHERE repo = ?1 AND hinted = ?2)";
+    if found.is_some() {
+        statements.push(
+            db.prepare(format!("DELETE FROM starts WHERE repo = ?1 AND {SAME}"))
+                .bind(&[due.repo.as_str().into(), due.hinted.into()])?,
+        );
+    }
+    for (head, start) in found.iter().flatten() {
+        statements.push(
+            db.prepare(format!(
+                "INSERT INTO starts (repo, repository, pull, head, title, url, since) \
+                 SELECT ?1, ?3, ?4, ?5, ?6, ?7, ?8 WHERE {SAME}"
+            ))
+            .bind(&[
+                due.repo.as_str().into(),
+                due.hinted.into(),
+                start.repository.as_str().into(),
+                (start.pull as f64).into(),
+                head.as_str().into(),
+                start.title.as_str().into(),
+                start.url.as_str().into(),
+                start.since.into(),
+            ])?,
+        );
+    }
+    statements.push(
+        db.prepare(
+            "UPDATE start_reads SET due = ?3, read = COALESCE(?4, read) WHERE repo = ?1 AND hinted = ?2",
+        )
+        .bind(&[
+            due.repo.as_str().into(),
+            due.hinted.into(),
+            (next as f64).into(),
+            read.map_or(wasm_bindgen::JsValue::NULL, |at| (at as f64).into()),
+        ])?,
+    );
+    db.batch(statements).await?;
+    Ok(())
+}
+
+/// What GitHub holds now in `repository`, each with the commit it is held at. None where the app
+/// is not installed.
+async fn read(config: &Config, repository: &str) -> worker::Result<Vec<(String, Start)>> {
+    let Some(token) = github::installation_token(config, repository).await? else {
+        return Ok(Vec::new());
+    };
+    let some = github::pull_runs(&token, config, repository, github::Runs::Held).await?;
+    if some.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pulls = github::open_pulls(&token, config, repository).await?;
+    let mut found = Vec::new();
+    for pull in starts::may_wait(&some, &pulls).into_iter().take(PULLS) {
+        // Every run at its commit, since a newer one may have replaced the one held.
+        let runs =
+            github::pull_runs(&token, config, repository, github::Runs::At(&pull.head)).await?;
+        let held = starts::held(pull, &runs);
+        // One that waits to start has no job yet; anything else that ended so has.
+        let mut waits = false;
+        for run in held.iter().take(RUNS) {
+            if !github::has_jobs(&token, config, repository, run.id).await? {
+                waits = true;
+                break;
+            }
+        }
+        if waits {
+            let since = held.iter().map(|r| r.since).fold(f64::INFINITY, f64::min);
+            found.push((
+                pull.head.clone(),
+                Start {
+                    repository: repository.to_owned(),
+                    pull: pull.number,
+                    title: pull.title.clone(),
+                    url: pull.url.clone(),
+                    since,
+                },
+            ));
+        }
+    }
+    Ok(found)
+}

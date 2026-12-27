@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use worker::{AbortSignal, Fetch, Headers, Method, Request, RequestInit, Result};
 
 use fearlezz_proof::review::Role;
+use fearlezz_proof::starts;
 
 use crate::{Config, crypto, now};
 
@@ -925,6 +926,104 @@ pub(crate) async fn workflow_runs(
             })
         })
         .collect())
+}
+
+/// Which workflow runs of a repository's pull requests to list.
+pub(crate) enum Runs<'a> {
+    /// Those that ended as `action_required`, as GitHub says of one it holds until someone starts
+    /// it.
+    Held,
+    /// Every one at this commit.
+    At(&'a str),
+}
+
+/// The newest hundred workflow runs of `repo` a pull request started, a fork's too, asked as the
+/// app (Actions read). An answer that leaves out what tells them apart is an error, never a
+/// shorter list.
+pub(crate) async fn pull_runs(
+    token: &str,
+    config: &Config,
+    repo: &str,
+    which: Runs<'_>,
+) -> Result<Vec<starts::Run>> {
+    let which = match which {
+        Runs::Held => "status=action_required".to_owned(),
+        Runs::At(head) => format!("head_sha={head}"),
+    };
+    let url = format!(
+        "{}/repos/{repo}/actions/runs?event=pull_request&{which}&per_page={PAGE}",
+        config.github_api
+    );
+    let run = |run: &Value| {
+        let owned = |at: &str| text(run, at).map(str::to_owned);
+        Some(starts::Run {
+            id: run.get("id")?.as_u64()?,
+            workflow: run.get("workflow_id")?.as_u64()?,
+            event: owned("/event")?,
+            status: owned("/status")?,
+            conclusion: owned("/conclusion"),
+            head: owned("/head_sha")?,
+            branch: owned("/head_branch"),
+            from: owned("/head_repository/full_name"),
+            since: seconds(text(run, "/created_at")?)?,
+        })
+    };
+    listing(&url, token, Some("workflow_runs"))
+        .await?
+        .iter()
+        .map(run)
+        .collect::<Option<_>>()
+        .ok_or_else(|| unclear(&url))
+}
+
+/// The hundred most recently updated open pull requests of `repo`, asked as the app (Pull requests
+/// read).
+pub(crate) async fn open_pulls(
+    token: &str,
+    config: &Config,
+    repo: &str,
+) -> Result<Vec<starts::Open>> {
+    let url = format!(
+        "{}/repos/{repo}/pulls?state=open&sort=updated&direction=desc&per_page={PAGE}",
+        config.github_api
+    );
+    let pull = |pull: &Value| {
+        let owned = |at: &str| text(pull, at).map(str::to_owned);
+        Some(starts::Open {
+            number: pull.get("number")?.as_u64()?,
+            title: owned("/title")?,
+            url: owned("/html_url")?,
+            head: owned("/head/sha")?,
+            branch: owned("/head/ref")?,
+            from: owned("/head/repo/full_name"),
+        })
+    };
+    listing(&url, token, None)
+        .await?
+        .iter()
+        .map(pull)
+        .collect::<Option<_>>()
+        .ok_or_else(|| unclear(&url))
+}
+
+/// Whether the newest attempt of workflow run `run` on `repo` has any job.
+pub(crate) async fn has_jobs(token: &str, config: &Config, repo: &str, run: u64) -> Result<bool> {
+    let url = format!(
+        "{}/repos/{repo}/actions/runs/{run}/jobs?per_page=1",
+        config.github_api
+    );
+    Ok(!listing(&url, token, Some("jobs")).await?.is_empty())
+}
+
+/// GitHub answered `url` without something it always says.
+fn unclear(url: &str) -> worker::Error {
+    worker::Error::RustError(format!("GitHub's answer for {url} says too little"))
+}
+
+/// A time as GitHub writes it (`2026-12-27T10:00:00Z`), in seconds since the epoch.
+fn seconds(at: &str) -> Option<f64> {
+    let at = js_sys::Date::parse(at) / 1000.0;
+    at.is_finite().then_some(at)
 }
 
 /// An Actions job: its id, its name, the runner that took it, where it stands and how it

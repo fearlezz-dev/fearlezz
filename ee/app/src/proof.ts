@@ -52,6 +52,11 @@ login: string,
  */
 asks: Array<Waiting>, 
 /**
+ * Pull requests whose workflows wait for someone to start them on GitHub, where this person
+ * may, the longest waiting first. They are no asks: nothing counts them or notifies of them.
+ */
+starts: Array<Start>, 
+/**
  * How many repositories GitHub did not answer about, so what waits there is not known.
  */
 unsure: number, 
@@ -91,6 +96,28 @@ path: string,
 words: string, 
 /**
  * Since when it waits, in seconds since the epoch.
+ */
+since: number, };
+
+export type Start = { 
+/**
+ * `owner/name` as GitHub spells it.
+ */
+repository: string, 
+/**
+ * The pull request's number.
+ */
+pull: number, 
+/**
+ * Its title.
+ */
+title: string, 
+/**
+ * Its page on GitHub, where they are started.
+ */
+url: string, 
+/**
+ * Since when the oldest of them waits, in seconds since the epoch.
  */
 since: number, };
 

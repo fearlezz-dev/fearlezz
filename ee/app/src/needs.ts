@@ -1,7 +1,7 @@
 // What the overview knows, apart from the DOM: what waits for the person in one column per kind,
 // the order the keys walk it in, what each says on its card and where it leads.
 
-import type { AskKind, Home, Waiting } from "./proof";
+import type { AskKind, Home, Start, Waiting } from "./proof";
 
 /** A kind of ask: its column's name, and what a person does with one, which its card says. */
 type Kind = { name: string; does: string };
@@ -126,6 +126,16 @@ export function quietLine(mine: Home["mine"]): string {
   ];
   return said.filter(Boolean).join(" ") || "Nothing of yours is being proven.";
 }
+
+/** What the pages say with no ask left: that nothing needs the person only when no workflow waits
+ * for them to start it on GitHub either. */
+export const quietHead = (starts: readonly Start[]): string => (starts.length ? "Only workflows to start" : "Nothing needs you");
+
+/** How many pull requests with workflows to start the overview's line names before the rest. */
+const NAMED = 5;
+
+/** The ones the line names, and `more`, which it opens. */
+export const startsShown = (starts: readonly Start[]): { first: Start[]; more: Start[] } => ({ first: starts.slice(0, NAMED), more: starts.slice(NAMED) });
 
 /** The page's title, with how many asks wait, so a tab in the background says it too. */
 export const tabTitle = (n: number): string => (n ? `(${n}) Needs you · Fearlezz` : "Needs you · Fearlezz");

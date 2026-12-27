@@ -3,18 +3,21 @@
 // to a column, j k h l move, Enter opens, G opens the pull request). What CI or an agent has to
 // do first is no card: with nothing to do the page says so, and what goes on by itself.
 //
+// Pull requests whose workflows wait to be started on GitHub are one quiet line below, no card and
+// in no count (`Starts`).
+//
 // The host says what waits; the page reads it again while it is shown and when a person comes back
 // to it (`keepReading`).
 
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
-import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietLine, tabTitle, titleOf } from "./needs";
+import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietHead, quietLine, startsShown, tabTitle, titleOf } from "./needs";
 import { LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { TitleFooter } from "./parts/TitleBlock";
-import type { AskKind, Home, Waiting } from "./proof";
+import type { AskKind, Home, Start, Waiting } from "./proof";
 import { type Said, keepReading } from "./reading";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -49,10 +52,10 @@ export function NeedsPage(props: { first: Said }) {
         {(known) => (
           <Switch fallback={<Overview cols={cols()} home={known()} now={now()} />}>
             <Match when={!asks() && known().unsure > 0}>
-              <Unread why={`${gapLine(known())} If this stays, sign out and in again.`} />
+              <Unread why={`${gapLine(known())} If this stays, sign out and in again.`} starts={known().starts} />
             </Match>
             <Match when={!asks() && known().finding}>
-              <Finding />
+              <Finding starts={known().starts} />
             </Match>
             <Match when={!asks()}>
               <Empty home={known()} />
@@ -148,6 +151,7 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
           }}
         </For>
       </div>
+      <Starts starts={props.home.starts} />
       <TitleFooter
         cells={[
           { label: "signed in", value: props.home.login },
@@ -186,6 +190,42 @@ function AskCard(props: { ask: Waiting; now: number; current: boolean }) {
   );
 }
 
+/** The pull requests whose workflows GitHub holds until someone starts them: one quiet line, apart
+ * from the asks and their count, each link leading to where GitHub starts them. */
+function Starts(props: { starts: Start[] }) {
+  const shown = createMemo(() => startsShown(props.starts));
+  // Named by their address, so a read that changes nothing keeps the links and the focus in them.
+  const links = (starts: () => Start[]) => (
+    <For each={starts().map((s) => s.url)}>
+      {(url) => {
+        const start = createMemo<Start>((had) => props.starts.find((s) => s.url === url) ?? had!);
+        return (
+          <li>
+            <a href={url} target="_blank" rel="noopener noreferrer" title={start().title} data-start>
+              {start().repository} #{start().pull}
+              <span class="visually-hidden">: {start().title}</span>
+            </a>
+          </li>
+        );
+      }}
+    </For>
+  );
+  return (
+    <Show when={props.starts.length > 0}>
+      <section class="ny-starts" aria-labelledby="ny-starts" data-starts>
+        <h2 id="ny-starts">Workflows to start on GitHub</h2>
+        <ul role="list">{links(() => shown().first)}</ul>
+        <Show when={shown().more.length > 0}>
+          <details>
+            <summary>{shown().more.length} more</summary>
+            <ul role="list">{links(() => shown().more)}</ul>
+          </details>
+        </Show>
+      </section>
+    </Show>
+  );
+}
+
 /** Nothing for the person to do, and what goes on by itself. */
 function Empty(props: { home: Home }) {
   onKeys((e) => {
@@ -197,37 +237,40 @@ function Empty(props: { home: Home }) {
     <div class="ny-alone" data-empty>
       <div class="bp-hatched ny-empty-cut">
         <div class="ny-empty">
-          <h1 data-headline>Nothing needs you</h1>
+          <h1 data-headline>{quietHead(props.home.starts)}</h1>
           <p>{quietLine(props.home.mine)}</p>
           <LinkButton kind="outline" keyHint="R" href="/repositories">
             Your repositories
           </LinkButton>
         </div>
       </div>
+      <Starts starts={props.home.starts} />
     </div>
   );
 }
 
 /** The host has not found every repository of the person yet, and none it has asks for them. */
-function Finding() {
+function Finding(props: { starts: Start[] }) {
   return (
     <div class="ny-alone" data-finding>
       <div class="ny-empty" role="status">
         <h1 data-headline>Finding your repositories</h1>
         <p>What waits for you shows here as they are found.</p>
       </div>
+      <Starts starts={props.starts} />
     </div>
   );
 }
 
 /** The host could not say what waits, which is not the same as nothing waiting. */
-function Unread(props: { why: string }) {
+function Unread(props: { why: string; starts?: Start[] }) {
   return (
     <div class="ny-alone" data-unread>
       <div class="ny-empty" role="alert">
         <h1 data-headline>Not known right now</h1>
         <p>{props.why} This page keeps asking.</p>
       </div>
+      <Starts starts={props.starts ?? []} />
     </div>
   );
 }

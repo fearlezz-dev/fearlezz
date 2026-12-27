@@ -18,6 +18,8 @@
 //! - `delete` of a branch, `workflow_job` and `workflow_run`: name the work of their branch. A
 //!   workflow run a push started says that branch moved on, so the pull requests into it are
 //!   observed again.
+//!   One a pull request started, a fork's too, also says that GitHub holds it until someone starts
+//!   it, or that what it held runs now (`starts`); so does a pull request that moved on or closed.
 //! - `installation` and `installation_repositories`, of any action: the stored repositories and
 //!   their default branches are listed again at once (`repository::store`). When created,
 //!   unsuspended, new permissions accepted or repositories added, the app may also write where
@@ -30,7 +32,8 @@
 use serde::Deserialize;
 use worker::{D1Database, Env, Request, Response};
 
-use crate::{Answer, Config, Refusal, crypto, reconcile};
+use crate::starts::{self, Moved};
+use crate::{Answer, Config, Refusal, crypto, github, reconcile};
 
 #[derive(Deserialize)]
 struct Repository {
@@ -123,6 +126,12 @@ struct WorkflowRun {
     event: Option<String>,
     /// The repository its commit is from: a fork's for a pull request from one.
     head_repository: Option<Repository>,
+    #[serde(default)]
+    head_sha: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    conclusion: Option<String>,
 }
 
 pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
@@ -179,6 +188,10 @@ pub async fn receive(mut req: Request, env: &Env, config: &Config) -> Answer {
 async fn pull_request(env: &Env, event: PullEvent) -> worker::Result<()> {
     let pull = &event.pull_request;
     let repository = &event.repository.full_name;
+    if matches!(event.action.as_str(), "synchronize" | "closed") {
+        let moved = Moved::Pull(pull.number);
+        logged(starts::drop_moved(env, &repository.to_lowercase(), moved).await);
+    }
     let from = pull.head.repo.as_ref().map(|r| r.full_name.as_str());
     let own = from.is_some_and(|f| f.eq_ignore_ascii_case(repository));
     // Its own work first: the pull requests into a base may be many, and are looked at hourly.
@@ -284,9 +297,25 @@ async fn workflow_job(env: &Env, event: JobEvent) -> worker::Result<()> {
     }
 }
 
+/// Logs that what waits to be started was not kept up: the schedule reads it again, and the rest
+/// of the webhook counts more.
+fn logged(kept: worker::Result<()>) {
+    if let Err(error) = kept {
+        worker::console_error!("the workflows that wait to be started did not move: {error}");
+    }
+}
+
 async fn workflow_run(env: &Env, event: RunEvent) -> worker::Result<()> {
     let run = &event.workflow_run;
     let repository = &event.repository.full_name;
+    if run.event.as_deref() == Some("pull_request") {
+        let repo = repository.to_lowercase();
+        let status = run.status.as_deref().unwrap_or_default();
+        logged(match github::stands(status, run.conclusion.as_deref()) {
+            "action_required" => starts::hint(env, &repo).await,
+            _ => starts::drop_moved(env, &repo, Moved::Head(&run.head_sha)).await,
+        });
+    }
     let from = run.head_repository.as_ref().map(|r| r.full_name.as_str());
     if !from.is_some_and(|f| f.eq_ignore_ascii_case(repository)) {
         return Ok(());

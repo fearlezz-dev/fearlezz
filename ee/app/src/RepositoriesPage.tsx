@@ -94,7 +94,7 @@ function Head(props: { home: Home | undefined; stale: string | undefined; read: 
     <header class="rl-head">
       <div class="rl-title">
         <Title />
-        <Show when={props.home}>{(home) => <Inbox asks={home().asks.length} known={known(home())} />}</Show>
+        <Show when={props.home}>{(home) => <Inbox home={home()} known={known(home())} />}</Show>
         <Show when={props.jumps}>
           <Jumps sections={SECTIONS} />
         </Show>
@@ -132,13 +132,15 @@ function Head(props: { home: Home | undefined; stale: string | undefined; read: 
 
 /** The way to the overview, with its count of asks. That nothing waits is only said when all of
  * it is `known` now; until then the head says what is missing. */
-function Inbox(props: { asks: number; known: boolean }) {
+function Inbox(props: { home: Home; known: boolean }) {
+  const asks = () => props.home.asks.length;
+  const line = () => inboxLine(asks(), props.home);
   return (
-    <Show when={props.asks > 0 || props.known}>
+    <Show when={asks() > 0 || props.known}>
       <a class="rl-inbox" href="/" data-inbox>
-        <Show when={props.asks > 0} fallback={inboxLine(0)}>
+        <Show when={asks() > 0} fallback={line()}>
           <Mark level="strong" seed="inbox">
-            {inboxLine(props.asks)}
+            {line()}
           </Mark>
         </Show>
       </a>

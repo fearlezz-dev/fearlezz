@@ -79,6 +79,7 @@ pub(crate) async fn plans(env: &Env) -> Answer {
     for query in crate::repository::queries()
         .into_iter()
         .chain(crate::home::queries())
+        .chain(crate::starts::queries())
     {
         // D1 takes a query only with each of its parameters bound: `?1` to `?n`.
         let params = (1..=9)

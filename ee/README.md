@@ -321,6 +321,21 @@ request on GitHub one click away. With nothing to do it says so, and what CI pro
 is never shown as nothing waiting. The band of every page names how many asks wait. Signed out,
 `/` is the landing.
 
+**Workflows to start.** GitHub holds the workflows of some pull requests until someone who may write
+starts them: one from a fork by someone new, one a bot opened. The overview names those pull requests
+in one quiet line below everything else (`Home::starts`), each linking to its page on GitHub, for the
+people who may write there. They are no asks: no count, badge or notification has them, and the host
+never starts one. With nothing else to do the overview says "Only workflows to start" instead of
+"Nothing needs you". What counts is `fearlezz_proof::starts`: GitHub calls such a run `completed` as
+`action_required`, which its docs do not explain, so it must also be started by `pull_request`, at the
+newest commit of exactly one open pull request, the newest of its workflow there, and without a job.
+A run waiting for an environment or its timer is `waiting`, and Fearlezz's own review is a check run,
+so neither counts. Pages read what is stored (`ee/host/src/starts.rs`); the ten minute schedule asks
+GitHub for at most 5 repositories each time: those a `workflow_run` said hold one, then those with
+some shown every hour, then any other the host holds works of once a day. One that holds none costs
+one call. A `workflow_run` that runs, a new commit or a closed pull request drops its own at once, and
+what was not read for two hours is not shown.
+
 `/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
 branch stands and how much of its open work waits for a person or fails, then the person's own
 open work; keys 1 and 2 jump between them. What waits for the person is not listed again: one
@@ -693,7 +708,7 @@ not read GitHub does not count as one for Check again.
   `head_sha`, its workflow file `path`, its `status`, and when the host `heard` it) is kept in
   `attempts` when it is of a proof workflow (a file a CI run of the repository named as its
   `workflow`, or the workflow run of a run that reached the host), and the review of its
-  branch's work is derived again. The status is the run's own, except that an attempt waiting
+  branch's work is derived again. A fork's only says whether its pull request has workflows to start. The status is the run's own, except that an attempt waiting
   for a person to approve it, which GitHub says is `completed` as `action_required`, is kept as
   `action_required`: it has not ended. An attempt has also ended once a newer attempt of its
   workflow run is known, since GitHub runs a workflow again only once its attempt ended, and
