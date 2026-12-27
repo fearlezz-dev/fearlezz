@@ -77,6 +77,7 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-what b { font-size: 15px; }
 .rp-why { display: block; color: var(--pen); font-size: 13px; font-weight: 600; }
 .rp-step-row .bp-btn { padding: 5px 12px; font-size: 13.5px; margin-inline-end: 6px; white-space: nowrap; }
+.rp-part { padding: 8px 0 2px; border-top: 1px solid var(--hatch); font-size: 13.5px; }
 
 /* 5. A release's name wraps; its tag stays whole where it fits. */
 .rp-release { padding: 8px 0; }

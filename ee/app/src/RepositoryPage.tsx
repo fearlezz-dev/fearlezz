@@ -16,7 +16,7 @@ import { AdminSection, adminKeys } from "./AdminSection";
 import type { AdminRead } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
-import { type Step, calmLine, guidance } from "./guidance";
+import { type Step, calmLine, guidance, partLine } from "./guidance";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
@@ -149,7 +149,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
-              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut)} />
+              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut)} part={partLine(adminRead(), state().cut)} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
@@ -228,9 +228,9 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
 }
 
 /** What needs action, the most pressing first, each with the way to it; the line `calm` when
- * nothing does. A step keeps its row, and so the focus on it, while what it says changes; once
+ * nothing does, and `part` below the steps when they may not be all. A step keeps its row, and so the focus on it, while what it says changes; once
  * the first change is settled, its row names the next one. */
-function Guide(props: { steps: Step[]; calm: string }) {
+function Guide(props: { steps: Step[]; calm: string; part: string | undefined }) {
   const [kept, keep] = createStore<{ steps: Step[] }>({ steps: [] });
   createComputed(() => keep("steps", reconcile(props.steps, { key: "kind" })));
   return (
@@ -240,6 +240,13 @@ function Guide(props: { steps: Step[]; calm: string }) {
           <ol class="rp-rows">
             <For each={kept.steps}>{(step) => <GuideRow step={step} />}</For>
           </ol>
+          <Show when={props.part}>
+            {(part) => (
+              <p class="rp-note rp-part" data-part>
+                {part()}
+              </p>
+            )}
+          </Show>
         </Show>
       </Sheet>
     </section>

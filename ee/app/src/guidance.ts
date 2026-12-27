@@ -88,12 +88,14 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
   return steps;
 }
 
+const LOST = "What waits in Admin could not be loaded.";
+
 /** What the page says when no step is left: all is well only as far as it knows now, from its
  * connection (`live`), from what it read of Admin, and from a listing that is not `cut`. */
 export function calmLine(live: boolean, admin: AdminRead, cut = false): string {
   if (!live) return "Not connected now, so this may not be all.";
   const calm = cut ? "No change listed here needs action, but more may be open than fit here." : "No change needs action.";
-  const lost = `${calm} What waits in Admin could not be loaded.`;
+  const lost = `${calm} ${LOST}`;
   switch (admin.kind) {
     case "admin":
       if (admin.old) return lost;
@@ -105,4 +107,13 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false): string {
     case "signed-out":
       return `${calm} Sign in to see what waits in Admin.`;
   }
+}
+
+/** What the page says below its steps when they may not be all: the listing is `cut`, or what
+ * waits in Admin could not be read, or only of some changes. Nothing when they are. */
+export function partLine(admin: AdminRead, cut = false): string | undefined {
+  const lost = admin.kind === "failed" || (admin.kind === "admin" && admin.old);
+  const some = admin.kind === "admin" && admin.admin.swept.cut;
+  const said = [cut && "More may be open than fit here.", lost ? LOST : some && !cut && "Admin looks only at the most active changes."];
+  return said.filter(Boolean).join(" ") || undefined;
 }
