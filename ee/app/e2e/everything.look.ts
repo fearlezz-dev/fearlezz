@@ -186,6 +186,38 @@ test("an Undo the host refuses says so, and what it was of still looks right", a
   await expect(page.locator(panel).getByRole("alert")).toContainText("Could not take back 2 pictures: admin said it looks right since");
   await expect(page.locator(right)).toHaveCount(2);
   expect(sent.map((s) => !!s.rest)).toEqual([true, true, true, true]);
+  // What still stands can be taken back again.
+  await page.locator("[data-everything-undo]").click();
+  await expect.poll(() => sent.slice(4).map((s) => s.said.map((x) => x.say))).toEqual([["take_back", "take_back"]]);
+});
+
+test("U after a single looks right is of that one, not of everything else", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone has no keys");
+  const sent = asks(page);
+  const live = structuredClone(MANY.live as Snapshot);
+  const [run, ...older] = live.runs;
+  const at = run!.checks.findIndex((c) => c.look);
+  const full = run!.checks[at]!;
+  const held = (n: number) => ({ ...run!, checks: run!.checks.map((c, k) => (k === at ? { ...full, look: { ...full.look!, items: full.look!.items.slice(0, n) } } : c)) });
+  const socket = await serve(page, { ...MANY, live: { ...live, kind: "snapshot", runs: [held(8), ...older] } });
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await onScreen(page);
+  await ask(page, false);
+  await page.locator("[data-everything-say]").click();
+  await expect.poll(() => sent.length).toBe(1);
+  // One more arrives, and the person says it looks right by itself.
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, verdicts: sent[0]!.said.map(({ check, picture, key }) => ({ check, picture, key: key!, by: "mara", at: 1, run: run!.id, head: run!.head })), runs: [held(9), ...older] });
+  await expect(page.locator("[data-item]")).toHaveCount(9);
+  await page.locator("[data-item][data-verdict=none]").click();
+  await onScreen(page);
+  await page.keyboard.press("y");
+  await expect(page.locator(panel), "it is of what was said before").toHaveCount(0);
+  await expect(page.locator(right)).toHaveCount(9);
+  await page.keyboard.press("u");
+  await expect(page.locator(right)).toHaveCount(8);
+  await expect.poll(() => sent.at(-1)!.said.map((s) => s.say)).toEqual(["take_back"]);
+  expect(sent.at(-1)!.rest).toBeFalsy();
 });
 
 test("a stale count is refused whole, and everything waits as before", async ({ page, isMobile }) => {

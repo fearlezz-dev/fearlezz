@@ -1,7 +1,8 @@
 // What the page sends the host: JSON from this page with its session, which every write needs.
 
-/** What the host said to a write: its answer, or why it refused. */
-export type Said<T> = { ok: true; answer: T } | { ok: false; error: string };
+/** What the host said to a write: its answer, or why it refused. `unsure` when it said neither: it may
+ * have taken it, or still take it. */
+export type Said<T> = { ok: true; answer: T } | { ok: false; error: string; unsure?: boolean };
 
 /** Whether the page is being left: what is sent then must outlive it. */
 let leaving = false;
@@ -35,9 +36,9 @@ export async function send<T = unknown>(method: "POST" | "PATCH" | "DELETE", pat
     });
     if (answer.ok) return { ok: true, answer: (await answer.json().catch(() => ({}))) as T };
     const refused = (await answer.json().catch(() => ({}))) as { error?: string };
-    return { ok: false, error: refused.error ?? `the host answered ${answer.status}` };
+    return { ok: false, error: refused.error ?? `the host answered ${answer.status}`, unsure: answer.status >= 500 };
   } catch {
-    return { ok: false, error: "the host could not be reached; try again" };
+    return { ok: false, error: "the host could not be reached; try again", unsure: true };
   }
 }
 

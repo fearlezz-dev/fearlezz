@@ -29,7 +29,7 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         )
     })?;
     let words = said(&ask.words)?;
-    say::fits(ask.after.as_deref())?;
+    say::fits(None, &ask.after)?;
     if !ask.region.fits() {
         return Err(Refusal::new(
             400,
@@ -184,7 +184,7 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         .chain(take_back)
         .chain(early)
         .collect();
-    if let Some(after) = &ask.after {
+    if !ask.after.is_empty() {
         let named: Vec<Named> = note
             .pictures()
             .map(|picture| Named {
@@ -192,7 +192,7 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
                 picture: picture.to_owned(),
             })
             .collect();
-        statements.extend(say::overtake(&run.work, &note.by, after, &named)?);
+        statements.extend(say::overtake(&run.work, &note.by, &ask.after, &named)?);
     }
     changed(env, &run.work, statements, &note).await?;
     Ok(Response::from_json(&json!({ "note": note }))?.with_status(201))

@@ -37,6 +37,7 @@ import {
   toLookAt,
   looksRight,
   takeBack,
+  takeBackOwn,
   unstableOf,
   verdictOf,
 } from "./review";
@@ -588,6 +589,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     void taken.then(() => asking.delete(taken));
     const key = currentKey();
     if (!key) return;
+    doneAll();
     setGave({ list, pass: pass(), key });
     const next = upNext();
     setFresh(next ? undefined : key);
@@ -627,8 +629,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   /** Whether the looks right that stands on `p` is the viewer's own, given on this run. */
   const own = (p: Shown) => {
     const v = verdictOf(props.state, props.run, p);
-    return !!v && v.by === signedIn(props.viewer)?.login && v.run === props.run.id;
+    return !!v && v.by === me() && v.run === props.run.id;
   };
+  const me = () => signedIn(props.viewer)?.login ?? "";
   /** Those of the last looks right given that Undo can take back. */
   const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => right(p) && (!g.rest || own(p)));
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
@@ -652,22 +655,23 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const undo = async () => {
     const g = gave();
     const { list, last } = toUndo();
+    doneAll();
     if (g && last) {
       show(g.pass, g.key);
       setGave(undefined);
     }
-    const refused = (await takeBack(props.run, list, last && !!g?.rest))[0]?.error;
+    const refused = (await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.run, list)))[0]?.error;
     // Refused, it stands again, so the next Undo is of all of it too.
     if (refused && last) setGave((now) => now ?? g);
     return refused;
   };
   // Everything that is left, said to look right in one go: a step of its own, never part of Y.
-  /** The pictures a note not sent yet would be on: the one it is written on, and those of its change
-   * that show the same. */
+  /** The pictures a note not sent yet would be on: the one it is written on, also with only its place
+   * drawn, and those of its change that show the same. */
   const drafted = createMemo(() => {
     const on = new Set<string>();
     for (const p of pictures()) {
-      if (!unsaidOn(p.key)) continue;
+      if (!unsaidOn(p.key) && !(composing() && draft() && p.key === currentKey())) continue;
       const of = changes().find((c) => c.members.some((m) => m.key === p.key));
       for (const q of of ? alikeOf(p, of) : [p]) on.add(q.key);
     }
@@ -687,32 +691,43 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     setEverything(undefined);
     root.focus({ preventScroll: true });
   };
+  /** Closes what the panel says of how it went: something else was said or taken back since. */
+  const doneAll = () => {
+    if (everything() && everything()?.step !== "ask") closeAll();
+  };
   const sayAll = async (list: Shown[]) => {
     const key = currentKey();
-    const by = signedIn(props.viewer)?.login ?? "";
-    let mine: Everything = { step: "said", list, refused: [] };
-    const taken = looksRight(props.state, props.run, list, by, true);
+    const mine: Everything = { step: "said", list, refused: [] };
+    const taken = looksRight(props.state, props.run, list, me(), true);
     batch(() => {
       setEverything(mine);
       if (key) setGave({ list, pass: pass(), key, rest: true });
     });
+    // What the host refused is not right on the page, so neither counted nor taken back; one whose
+    // answer was lost still is both, once the page hears that the host took it.
     const refused = await taken;
-    if (!refused.length) return;
-    const not = new Set(refused.map((r) => r.shown.key));
-    const held = list.filter((p) => !not.has(p.key));
-    const told = mine;
-    mine = { ...mine, list: held, refused };
-    setEverything((now) => (now === told ? mine : now));
-    setGave((now) => (now?.list === list ? (held.length ? { ...now, list: held } : undefined) : now));
+    if (refused.length) setEverything((now) => (now === mine ? { ...mine, refused } : now));
   };
-  /** Takes back what saying it of everything else gave, and nothing another person said since. */
-  const undoAll = async () => {
+  /** Those the panel is of that one's own looks right stands on, which Undo takes back. */
+  const ownAll = createMemo(() => {
     const now = everything();
-    if (now?.step !== "said") return;
+    if (!now || now.step === "ask") return [];
+    return (now.step === "said" ? now.list : now.refused.map((r) => r.shown)).filter(own);
+  });
+  /** Takes back what saying it of everything else gave, and nothing another person said. */
+  const undoAll = async () => {
+    const list = ownAll();
+    if (!list.length) return;
+    const g = gave();
     closeAll();
-    setGave((g) => (g?.list === now.list ? undefined : g));
-    const refused = await takeBack(props.run, now.list.filter(own), true);
-    if (refused.length) setEverything((is) => is ?? { step: "undone", refused });
+    if (g?.rest) setGave(undefined);
+    const refused = await takeBackOwn(props.run, list, me());
+    if (!refused.length) return;
+    // It stands again, so another Undo is of it too.
+    batch(() => {
+      setGave((now) => now ?? g);
+      setEverything((now) => now ?? { step: "undone", refused });
+    });
   };
   const [keysShown, setKeysShown] = createSignal(false);
   // A phone's layout has no button to close the keys with, and a desk's no index to pull up.
@@ -1243,6 +1258,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
               <EverythingElse
                 now={now()}
                 left={left()}
+                own={ownAll()}
                 where={`${props.state.work.pull ? `pull ${props.state.work.pull.number}` : props.state.work.branch} at ${short(props.run.head)}`}
                 onSay={(list) => void sayAll(list)}
                 onAgain={askAll}

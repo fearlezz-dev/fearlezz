@@ -123,7 +123,7 @@ export function makeNote(run: Run, ask: Ask, by: string): Promise<string | undef
   const on = [ask.picture, ...(ask.also ?? [])].map((picture) => pictureOf(run.id, ask.check, picture));
   return hoping(
     { kind: "note", note },
-    () => inLine((after) => post<{ note?: Note }>(`/api/v2/runs/${encodeURIComponent(run.id)}/notes`, after ? { ...ask, after } : ask), on),
+    () => inLine((after) => post<{ note?: Note }>(`/api/v2/runs/${encodeURIComponent(run.id)}/notes`, after.length ? { ...ask, after } : ask), { on, body: ask }),
     (answer) => (answer.note ? { kind: "note", note: answer.note } : undefined),
   );
 }
@@ -136,7 +136,7 @@ export const pending = (note: Note) => note.id.startsWith("pending-");
  * once. The error the host gave, if it refused. */
 export function editNote(state: Snapshot, note: Note, words: string, linked: boolean): Promise<string | undefined> {
   const notes = [note, ...(linked ? linkedWith(state, note) : [])].map((n) => ({ ...n, words }));
-  return hoping({ kind: "edited", notes }, () => inLine(() => send("PATCH", `/api/v2/notes/${encodeURIComponent(note.id)}`, { words, linked })));
+  return hoping({ kind: "edited", notes }, () => inLine(() => send("PATCH", `/api/v2/notes/${encodeURIComponent(note.id)}`, { words, linked }), { body: { words } }));
 }
 
 /** The other open notes linked with `note`: made from it, from the note it was made from, or

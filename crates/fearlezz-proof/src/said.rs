@@ -19,6 +19,9 @@ pub const MOST: usize = 1000;
 /// The longest id of an ask.
 pub const ID_MAX: usize = 64;
 
+/// The most earlier asks one names in `after`.
+pub const AFTER_MOST: usize = 20;
+
 /// One thing a person said of one picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -56,18 +59,19 @@ pub struct Ask {
     /// Whether they are everything that was left to look at: a looks right the person gave without
     /// opening each picture. It then settles no note, says nothing again of a picture that looks
     /// right already, and holds for the newest head only. Or, all of them [`Say::TakeBack`], that
-    /// taken back: what another person said of a picture since then stands.
+    /// taken back: only the person's own word on what each shows, never another person's or an early
+    /// yes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rest: bool,
     /// The page's own id of this ask, which a later one may name in `after`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub id: Option<String>,
-    /// The ask under way this one was said after, when the page was left before that was answered.
-    /// It may arrive after this one, and then says nothing of the pictures named here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub after: Option<String>,
+    /// The asks this one was said after whose answer the page did not wait for or never got, at
+    /// most [`AFTER_MOST`]. Each may arrive after this one, and then says nothing of the pictures
+    /// named here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
 }
 
 /// A saying the host refused.
@@ -98,7 +102,21 @@ pub struct Named {
     pub picture: String,
 }
 
-/// What sayings on one work come to: first every looks right on `withdrawn` goes, then `verdicts`
+/// One person's verdict on what a picture shows, taken back by themselves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Undone {
+    /// The check that took the picture.
+    pub check: String,
+    /// Its name in the look.
+    pub picture: String,
+    /// What it shows (`review::key`).
+    pub key: String,
+    /// Whose verdict it was.
+    pub by: String,
+}
+
+/// What sayings on one work come to: first every looks right on `withdrawn` and those `undone` go, then `verdicts`
 /// are kept.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -109,6 +127,9 @@ pub struct Said {
     /// The pictures whose every verdict, and early yes, was taken back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withdrawn: Vec<Named>,
+    /// The verdicts a person took back of their own, with nothing else on those pictures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undone: Vec<Undone>,
     /// The notes the verdicts resolved, as they are now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resolved: Vec<Note>,
@@ -124,6 +145,8 @@ pub enum Taken {
     Right(Verdict),
     /// Taken back.
     Back(Named),
+    /// The person's own taken back, and nothing else.
+    Own(Undone),
 }
 
 impl Said {
@@ -133,6 +156,7 @@ impl Said {
     pub fn of(taken: impl IntoIterator<Item = Taken>, mut open: Vec<Note>) -> Said {
         let mut verdicts = BTreeMap::new();
         let mut withdrawn = BTreeSet::new();
+        let mut undone = Vec::new();
         let mut resolved = Vec::new();
         let mut narrowed = BTreeSet::new();
         for one in taken {
@@ -140,6 +164,10 @@ impl Said {
                 Taken::Back(named) => {
                     verdicts.remove(&named);
                     withdrawn.insert(named);
+                    continue;
+                }
+                Taken::Own(own) => {
+                    undone.push(own);
                     continue;
                 }
                 Taken::Right(verdict) => verdict,
@@ -168,6 +196,7 @@ impl Said {
         Said {
             verdicts: verdicts.into_values().collect(),
             withdrawn: withdrawn.into_iter().collect(),
+            undone,
             resolved,
             narrowed: open
                 .into_iter()
@@ -178,7 +207,7 @@ impl Said {
 
     /// Whether nothing came of it.
     pub fn is_empty(&self) -> bool {
-        self.verdicts.is_empty() && self.withdrawn.is_empty()
+        self.verdicts.is_empty() && self.withdrawn.is_empty() && self.undone.is_empty()
     }
 
     /// What pages hear of it. One saying alone is the event a page opened before asks held several
@@ -262,6 +291,22 @@ mod tests {
         assert_eq!(said.withdrawn, [named("a")]);
         assert_eq!(said.resolved.len(), 1, "{said:?}");
         assert_eq!(said.resolved[0].resolved_by.as_deref(), Some("writer"));
+    }
+
+    #[test]
+    fn taking_back_ones_own_is_of_that_verdict_alone() {
+        let own = Undone {
+            check: "screens".into(),
+            picture: "a".into(),
+            key: "a shows".into(),
+            by: "writer".into(),
+        };
+        let said = Said::of([Taken::Own(own.clone())], vec![note("n1", "a", &[])]);
+        assert_eq!(said.undone, [own]);
+        assert!(!said.is_empty(), "{said:?}");
+        // Neither every verdict on the picture, nor its early yes.
+        assert!(said.withdrawn.is_empty(), "{said:?}");
+        assert!(matches!(said.change(), WorkChange::Said(_)));
     }
 
     #[test]

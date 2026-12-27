@@ -14,34 +14,48 @@ export const MOST = 250;
  * that wait. */
 const OUTLIVES = 56 * 1024;
 
+/** The most earlier asks one names, as the host takes them. */
+const AFTER_MOST = 20;
+
 /** One that waits for those before it: what it says of pictures, which leaving may still thin out
- * (`fold`), or the pictures the note it makes is on. `after` names the ask under way it must come
- * after, when it no longer waits for it. */
-type Waiting = { ask: (after?: string) => Promise<void>; says?: Says; noted?: readonly string[] | undefined };
+ * (`fold`), or the note it makes: the pictures it is `on` (`pictureOf`) and the `body` it sends. It
+ * names in `after` the asks on its pictures it must come after though they may arrive later. */
+type Waiting = { ask: (after: string[]) => Promise<void>; says?: Says; on?: readonly string[]; body?: object };
 type Says = { id: string; run: string; said: Saying[]; dropped: Set<number> };
 const waiting: Waiting[] = [];
-/** The one under way. */
-let current: Waiting | undefined;
+let busy = false;
+
+/** The pictures of each ask that left and that the host may still take: under way, or without any
+ * answer. */
+const open = new Map<string, ReadonlySet<string>>();
 
 /** A picture of a run, as the line tells them apart. */
 export const pictureOf = (run: string, check: string, picture: string) => JSON.stringify([run, check, picture]);
 
 const next = async () => {
-  if (current) return;
+  if (busy) return;
   const first = waiting.shift();
   if (!first) return;
-  current = first;
-  await first.ask();
-  current = undefined;
+  busy = true;
+  await first.ask(after(first));
+  busy = false;
   void next();
 };
 
-/** Asks once everything said before it is answered, or sooner when the page is left: with `after`
- * then the ask under way it must come after. `noted` are the pictures (`pictureOf`) a note it
- * makes is on. */
-export const inLine = <T>(ask: (after?: string) => Promise<T>, noted?: readonly string[]): Promise<T> => join(ask, { noted });
+/** The pictures `of` says something of. */
+const picturesOf = ({ says, on }: Waiting): readonly string[] =>
+  on ?? says?.said.flatMap((s, k) => (says.dropped.has(k) ? [] : [pictureOf(says.run, s.check, s.picture)])) ?? [];
 
-function join<T>(ask: (after?: string) => Promise<T>, of: Omit<Waiting, "ask">): Promise<T> {
+/** The asks still open on a picture of `of`. */
+function after(of: Waiting): string[] {
+  const pictures = picturesOf(of);
+  return [...open].flatMap(([id, on]) => (pictures.some((p) => on.has(p)) ? [id] : [])).slice(-AFTER_MOST);
+}
+
+/** Asks once everything said before it is answered, or sooner when the page is left. */
+export const inLine = <T>(ask: (after: string[]) => Promise<T>, of: Pick<Waiting, "on" | "body"> = {}): Promise<T> => join(ask, of);
+
+function join<T>(ask: (after: string[]) => Promise<T>, of: Omit<Waiting, "ask">): Promise<T> {
   // What is said after this one must not leave before it.
   filling = undefined;
   return new Promise<T>((done, fail) => {
@@ -84,13 +98,16 @@ function begin(run: string, rest: boolean): Filling {
   const said: Saying[] = [];
   const dropped = new Set<number>();
   const id = crypto.randomUUID();
-  const send = async (after?: string): Promise<Refusals> => {
+  const send = async (after: string[]): Promise<Refusals> => {
     if (filling?.said === said) filling = undefined;
     const places = said.flatMap((_, k) => (dropped.has(k) ? [] : [k]));
     if (!places.length) return new Map();
     const left = places.map((k) => said[k]!);
-    const ask: SaidAsk = { said: left, id, ...(rest ? { rest } : {}), ...(after ? { after } : {}) };
+    const ask: SaidAsk = { said: left, id, ...(rest ? { rest } : {}), ...(after.length ? { after } : {}) };
+    open.set(id, new Set(left.map((s) => pictureOf(run, s.check, s.picture))));
     const answered = await post<SaidAnswer>(`/api/v2/runs/${encodeURIComponent(run)}/said`, ask);
+    // Without an answer the host may still take it, so what is said later of these names it.
+    if (answered.ok || !answered.unsure) open.delete(id);
     if (!answered.ok) return new Map(places.map((k) => [k, answered.error] as const));
     return new Map((answered.answer.refused ?? []).map((r) => [places[r.at]!, r.error] as const));
   };
@@ -101,11 +118,11 @@ function begin(run: string, rest: boolean): Filling {
 
 /** Drops what still waits that something said later answers: requests sent at once may arrive in
  * any order, so of each picture only the last word is sent, and no looks right that a note said
- * after it would have to follow. */
+ * after it would have to follow. A note such a looks right would have settled stays open. */
 function fold(): void {
   const later = new Set<string>();
   const noted = new Set<string>();
-  for (const { says, noted: on } of [...waiting].reverse()) {
+  for (const { says, on } of [...waiting].reverse()) {
     for (const picture of on ?? []) noted.add(picture);
     for (let k = (says?.said.length ?? 0) - 1; says && k >= 0; k--) {
       const { check, picture, say } = says.said[k]!;
@@ -116,25 +133,19 @@ function fold(): void {
   }
 }
 
-/** The pictures `of` says something of. */
-const saidOn = ({ says, noted }: Waiting): readonly string[] =>
-  noted ?? says?.said.flatMap((s, k) => (says.dropped.has(k) ? [] : [pictureOf(says.run, s.check, s.picture)])) ?? [];
-
 /** The page is left: what still waits is sent now, all at once, without waiting for what is under
  * way. One on a picture that is part of that names it, so the host keeps the later word whichever
  * arrives first. */
 export function leave(): void {
   fold();
-  const under = current?.says;
-  const on = new Set(current && under ? saidOn(current) : []);
   outliving(() => {
-    for (const w of waiting.splice(0)) void w.ask(saidOn(w).some((p) => on.has(p)) ? under?.id : undefined);
+    for (const w of waiting.splice(0)) void w.ask(after(w));
   });
 }
 
 /** Whether more waits than a browser sends for a page that is left. */
 export function tooMuchToLeave(): boolean {
-  const bytes = waiting.reduce((sum, { says }) => sum + (says ? new Blob([JSON.stringify(says.said)]).size : 0), 0);
+  const bytes = waiting.reduce((sum, { says, body }) => sum + new Blob([JSON.stringify(says?.said ?? body ?? "")]).size, 0);
   return bytes > OUTLIVES;
 }
 

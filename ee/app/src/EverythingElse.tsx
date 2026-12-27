@@ -5,8 +5,8 @@ import type { Refused } from "./review";
 import { Button } from "./parts/Button";
 import { paletteOpen, typing } from "./shell/Palette";
 
-/** Where saying it of everything else stands: asked, of what was left then; said, on those the host
- * has not refused; or taken back, but for those it refused. */
+/** Where saying it of everything else stands: asked, of what was left then; said, of `list`, but for
+ * those the host refused; or taken back, but for those it refused. */
 export type Everything = { step: "ask"; kept: Kept[] } | { step: "said"; list: Shown[]; refused: Refused[] } | { step: "undone"; refused: Refused[] };
 
 /** How many screens the panel names before it only counts them. */
@@ -19,6 +19,8 @@ export function EverythingElse(props: {
   now: Everything;
   /** What is left of the run shown. */
   left: Left;
+  /** Those it was said of on which that stands, for Undo. */
+  own: Shown[];
   /** What the pictures are of, in words. */
   where: string;
   onSay: (list: Shown[]) => void;
@@ -44,6 +46,15 @@ export function EverythingElse(props: {
   // Once said, the focus is on no button, so an Enter pressed twice never takes it back.
   createEffect(on(() => props.now.step, (step) => queueMicrotask(() => ((step === "ask" && main?.isConnected && main) || panel).focus({ preventScroll: true }))));
 
+  /** Those of `refused` that do not look right by the person's own word after all. */
+  const not = (refused: Refused[]) => refused.filter((r) => !props.own.some((p) => p.key === r.shown.key));
+  const Undo = (of: { again: boolean }) => (
+    <Show when={props.own.length}>
+      <Button kind="outline" keyHint="U" data-everything-undo onClick={() => props.onUndo()}>
+        {of.again ? "Try again" : `Undo ${props.own.length > 1 ? `all ${props.own.length}` : ""}`}
+      </Button>
+    </Show>
+  );
   /** Tab stays among the panel's buttons while it asks. */
   const within = (e: KeyboardEvent) => {
     const buttons = [...panel.querySelectorAll("button")];
@@ -61,7 +72,7 @@ export function EverythingElse(props: {
       if (paletteOpen() || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || e.key === "Shift") return;
       if (e.key === "Tab") return asks() && within(e);
       if (e.key === "Escape" || (asks() && e.key === "E" && !e.repeat)) props.onClose();
-      else if (said() && e.key === "u") !e.repeat && props.onUndo();
+      else if (!asks() && props.own.length && e.key === "u") !e.repeat && props.onUndo();
       else if (!asks()) return;
       // A button under the focus is pressed as any button, once per press.
       else if ((e.key === "Enter" || e.key === " ") && !e.repeat) return e.stopImmediatePropagation();
@@ -83,23 +94,21 @@ export function EverythingElse(props: {
             {(s) => (
               <>
                 <p class="rv-else-count" role="status" data-everything-count>
-                  <b>{countOf(s().list)}</b> {s().list.length === 1 ? "looks" : "look"} right
+                  <b>{countOf(props.own)}</b> {props.own.length === 1 ? "looks" : "look"} right
                 </p>
-                <Show when={s().refused.length}>
-                  <p class="said bad" role="alert">
-                    Not on {countOf(s().refused.map((r) => r.shown))}: {s().refused[0]!.error}
-                  </p>
+                <Show when={not(s().refused)[0]}>
+                  {(first) => (
+                    <p class="said bad" role="alert">
+                      Not on {countOf(not(s().refused).map((r) => r.shown))}: {first().error}
+                    </p>
+                  )}
                 </Show>
                 {/* Never where the button that said it was: a second click must not take it back. */}
                 <div class="act rv-else-after">
                   <Button kind="text" onClick={() => props.onClose()}>
                     Close
                   </Button>
-                  <Show when={s().list.length}>
-                    <Button kind="outline" keyHint="U" data-everything-undo onClick={() => props.onUndo()}>
-                      Undo {s().list.length > 1 ? `all ${s().list.length}` : ""}
-                    </Button>
-                  </Show>
+                  <Undo again={false} />
                 </div>
               </>
             )}
@@ -114,6 +123,7 @@ export function EverythingElse(props: {
                   <Button kind="text" onClick={() => props.onClose()}>
                     Close
                   </Button>
+                  <Undo again />
                 </div>
               </>
             )}

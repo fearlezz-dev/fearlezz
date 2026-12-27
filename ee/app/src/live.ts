@@ -91,17 +91,18 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
 }
 
 /** The work after what a person said of its pictures: first every looks right on those taken back
- * goes, then the new verdicts are kept, each in place of one on the same content. */
+ * goes, or only the one a person took back of their own, then the new verdicts are kept, each in place of one on the same content. */
 function withSaid(state: Snapshot, said: Said): Snapshot {
   const of = (o: { check: string; picture: string }) => `${o.check}/${o.picture}`;
   const back = new Set((said.withdrawn ?? []).map(of));
+  const undone = new Set((said.undone ?? []).map((v) => `${of(v)} ${v.key} ${v.by}`));
   const given = new Set((said.verdicts ?? []).map((v) => `${of(v)} ${v.key}`));
   // Looks right resolved the notes made on its picture, and the others on it let go of it.
   const resolved = new Set((said.resolved ?? []).map((n) => n.id));
   const narrowed = new Map((said.narrowed ?? []).map((n) => [n.id, n]));
   return {
     ...state,
-    verdicts: [...(state.verdicts ?? []).filter((o) => !back.has(of(o)) && !given.has(`${of(o)} ${o.key}`)), ...(said.verdicts ?? [])],
+    verdicts: [...(state.verdicts ?? []).filter((o) => !back.has(of(o)) && !given.has(`${of(o)} ${o.key}`) && !undone.has(`${of(o)} ${o.key} ${o.by}`)), ...(said.verdicts ?? [])],
     ...(back.size
       ? { early: (state.early ?? []).filter((o) => !back.has(of(o)) && !(o.looked && back.has(of({ check: o.check, picture: o.looked })))) }
       : {}),

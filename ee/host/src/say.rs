@@ -15,7 +15,7 @@ use fearlezz_proof::events::Source;
 use fearlezz_proof::look::{Item, Look};
 use fearlezz_proof::notes::Note;
 use fearlezz_proof::review::{self, Verdict};
-use fearlezz_proof::said::{self, Named, Refused, Said, Say, Saying, Taken};
+use fearlezz_proof::said::{self, Named, Refused, Said, Say, Saying, Taken, Undone};
 use fearlezz_proof::{Proof, events::RunState};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -128,8 +128,8 @@ pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &
 /// in the order they said it, taken in one write: one read of the run, one event, one review. A
 /// saying that no longer fits (the picture shows something else, or waits for no look) is refused
 /// by itself and named in the answer; the rest hold. With `rest` they are everything that was left
-/// to look at, and `409` once the work has a newer head; or that taken back, which leaves what
-/// another person said since.
+/// to look at, and `409` once the work has a newer head; or that taken back, which is of the
+/// person's own words on what the pictures show, and of nothing else on them.
 pub(crate) async fn said(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "give a verdict").await?;
     let ask: said::Ask = req.json().await.map_err(|_not_json| {
@@ -154,8 +154,7 @@ pub(crate) async fn said(mut req: Request, env: &Env, config: &Config, id: &str)
             ));
         }
     }
-    fits(ask.id.as_deref())?;
-    fits(ask.after.as_deref())?;
+    fits(ask.id.as_deref(), &ask.after)?;
     let db = env.d1("DB")?;
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
@@ -183,7 +182,7 @@ async fn one(
         }],
         rest: false,
         id: None,
-        after: None,
+        after: Vec::new(),
     };
     let (said, refused) = take(env, db, run, login, &ask).await?;
     match refused.into_iter().next() {
@@ -192,9 +191,16 @@ async fn one(
     }
 }
 
-/// Refuses an id of an ask that is too long to keep.
-pub(crate) fn fits(id: Option<&str>) -> Result<(), Refusal> {
-    if id.is_some_and(|id| id.is_empty() || id.len() > said::ID_MAX) {
+/// Refuses ids of asks that are too long, or too many, to keep.
+pub(crate) fn fits(id: Option<&str>, after: &[String]) -> Result<(), Refusal> {
+    if after.len() > said::AFTER_MOST {
+        return Err(Refusal::new(
+            400,
+            format!("name at most {} asks in `after`", said::AFTER_MOST),
+        ));
+    }
+    let mut ids = id.into_iter().chain(after.iter().map(String::as_str));
+    if ids.any(|id| id.is_empty() || id.len() > said::ID_MAX) {
         return Err(Refusal::new(
             400,
             format!("an ask's id has 1 to {} characters", said::ID_MAX),
@@ -206,12 +212,12 @@ pub(crate) fn fits(id: Option<&str>) -> Result<(), Refusal> {
 /// How long what overtook an ask is kept, in seconds: far longer than a request is under way.
 const OVERTAKEN_FOR: f64 = 24.0 * 60.0 * 60.0;
 
-/// What `login` said of the pictures `named` of work `work` after their ask `after`, which may
-/// arrive later than this write and then says nothing of them.
+/// What `login` said of the pictures `named` of work `work` after their asks `after`, which
+/// may arrive later than this write and then say nothing of them.
 pub(crate) fn overtake(
     work: &str,
     login: &str,
-    after: &str,
+    after: &[String],
     named: &[Named],
 ) -> Result<[Statement; 2], Refusal> {
     let at = now() as f64;
@@ -222,12 +228,12 @@ pub(crate) fn overtake(
         ),
         Statement::new(
             "INSERT INTO overtaken (work, login, ask, check_id, picture, at) \
-             SELECT ?1, ?2, ?3, json_extract(s.value, '$.check'), json_extract(s.value, '$.picture'), ?5 \
-             FROM json_each(?4) s WHERE true ON CONFLICT DO NOTHING",
+             SELECT ?1, ?2, a.value, json_extract(s.value, '$.check'), json_extract(s.value, '$.picture'), ?5 \
+             FROM json_each(?3) a, json_each(?4) s WHERE true ON CONFLICT DO NOTHING",
             [
                 work.into(),
                 login.into(),
-                after.into(),
+                serde_json::to_string(after)?.into(),
                 serde_json::to_string(named)?.into(),
                 at.into(),
             ],
@@ -318,6 +324,12 @@ async fn take(
                             run: run.id.clone(),
                             head: run.head.clone(),
                         }),
+                        Say::TakeBack if ask.rest => Taken::Own(Undone {
+                            check: named.check,
+                            picture: named.picture,
+                            key,
+                            by: login.to_owned(),
+                        }),
                         Say::TakeBack => Taken::Back(named),
                     });
                 }
@@ -328,7 +340,7 @@ async fn take(
             return Ok((said, refused));
         }
         let mut statements = statements(&run.work, login, &said)?;
-        if let Some(after) = &ask.after {
+        if !ask.after.is_empty() {
             let named: Vec<Named> = ask
                 .said
                 .iter()
@@ -337,7 +349,7 @@ async fn take(
                     picture: s.picture.clone(),
                 })
                 .collect();
-            statements.extend(overtake(&run.work, login, after, &named)?);
+            statements.extend(overtake(&run.work, login, &ask.after, &named)?);
         }
         let write = Write {
             statements,
@@ -505,6 +517,18 @@ fn statements(work: &str, login: &str, said: &Said) -> Result<Vec<Statement>, Re
             [work.into(), withdrawn.as_str().into()],
         ));
         statements.push(early::take_back_all(work, &withdrawn));
+    }
+    if !said.undone.is_empty() {
+        statements.push(Statement::new(
+            "DELETE FROM verdicts WHERE work = ?1 AND login = ?2 AND (check_id, picture, key) IN \
+             (SELECT json_extract(s.value, '$.check'), json_extract(s.value, '$.picture'), \
+             json_extract(s.value, '$.key') FROM json_each(?3) s)",
+            [
+                work.into(),
+                login.into(),
+                serde_json::to_string(&said.undone)?.into(),
+            ],
+        ));
     }
     if !said.verdicts.is_empty() {
         statements.push(Statement::new(

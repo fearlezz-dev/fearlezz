@@ -145,6 +145,16 @@ describe("review", () => {
     expect(next.notes?.map((n) => [n.id, n.also])).toEqual([["n2", []]]);
   });
 
+  test("one's own taken back leaves every other verdict on the picture, and its early yes", () => {
+    const on = (key: string, by: string) => ({ check: "screens", picture: "a.png", key, by, at: 1, run: "r1", head: "abc1234" });
+    const early = { check: "screens", picture: "a.png", key: "old", by: "x", at: 1, run: "local", head: "abc1234" };
+    const before = { ...snapshot, verdicts: [on("old", "x"), on("new", "w")], early: [early] };
+    const undone = (by: string) => applyWork(before, 4, { kind: "said", undone: [{ check: "screens", picture: "a.png", key: "new", by }] });
+    expect(undone("w").verdicts?.map((v) => [v.key, v.by])).toEqual([["old", "x"]]);
+    expect(undone("w").early).toEqual([early]);
+    expect(undone("z").verdicts?.length).toBe(2);
+  });
+
   test("an early yes is kept apart from the verdicts, one per picture, until it is taken back or noted", () => {
     const early = (picture: string, by: string) => ({ check: "screens", picture, key: "a", by, at: 1, run: "local", head: "abc1234" });
     const one = applyWork(snapshot, 4, { kind: "early", early: early("card.png", "writer") });

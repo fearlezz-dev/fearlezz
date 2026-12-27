@@ -75,6 +75,30 @@ describe("tell", () => {
     expect((await later).size).toBe(0);
   });
 
+  test("a later word on one that got no answer names it, since the host may still take it", async () => {
+    const answers = globalThis.fetch;
+    let fail = (_: Error) => {};
+    globalThis.fetch = ((path: string, init: RequestInit) => {
+      void answers(path, init);
+      return new Promise((_, no) => (fail = no));
+    }) as unknown as typeof fetch;
+    const lost = tell("r1", [yes("a")]);
+    await settle();
+    globalThis.fetch = answers;
+    const undone = tell("r1", [back("a")]);
+    const other = tell("r2", [yes("a")]);
+    fail(new Error("timed out"));
+    expect((await lost).size).toBe(1);
+    await settle();
+    expect(sent[1]!.body.after).toEqual([sent[0]!.body.id!]);
+    sent[1]!.answer();
+    await undone;
+    await settle();
+    expect(sent[2]!.body.after).toBeUndefined();
+    sent[2]!.answer();
+    await other;
+  });
+
   test("another run, or everything that was left, is an ask of its own", async () => {
     const all = [tell("r1", [yes("a")]), tell("r2", [yes("a")]), tell("r2", [yes("b"), yes("c")], true), tell("r2", [yes("d")])];
     for (let k = 0; k < 4; k++) {
@@ -162,7 +186,7 @@ describe("leaving the page", () => {
   test("a looks right a later note is on stays unsaid, so it never settles the note", async () => {
     const then = await left(() => [
       tell("r1", [yes("a"), yes("b")]),
-      inLine(async () => {}, [pictureOf("r1", "screens", "a")]),
+      inLine(async () => {}, { on: [pictureOf("r1", "screens", "a")] }),
       tell("r2", [yes("a")]),
     ]);
     expect(then.map(names)).toEqual([["b"], ["a"]]);
@@ -182,18 +206,49 @@ describe("leaving the page", () => {
   });
 
   test("a later word on what is under way names that ask, so the host keeps it whichever arrives first", async () => {
-    let noted: string | undefined = "not asked";
+    let noted: readonly string[] = [];
     const then = await left(() => [
       tell("r1", [yes("b")], true),
       tell("r1", [back("first")]),
-      inLine(async (after) => void (noted = after), [pictureOf("r1", "screens", "first")]),
+      inLine(async (after) => void (noted = after), { on: [pictureOf("r1", "screens", "first")] }),
     ]);
     const under = sent[0]!.body.id;
     expect(under).toBeTruthy();
-    expect(then.map((s) => s.body.after)).toEqual([undefined, under]);
-    expect(noted).toBe(under!);
+    expect(then.map((s) => s.body.after)).toEqual([undefined, [under!]]);
+    expect(noted).toContain(under!);
     // In turn, nothing has to be named.
     expect(sent[0]!.body.after).toBeUndefined();
+  });
+
+  test("a page that comes back names what it sent on leaving, until that is answered", async () => {
+    const first = tell("r1", [yes("first")]);
+    await settle();
+    const waited = tell("r1", [yes("returned")]);
+    leave();
+    sent[0]!.answer();
+    await first;
+    await settle();
+    const undone = tell("r1", [back("returned")]);
+    await settle();
+    expect(sent[2]!.body.after).toEqual([sent[1]!.body.id!]);
+    sent[1]!.answer();
+    sent[2]!.answer();
+    await Promise.all([waited, undone]);
+    const again = tell("r1", [yes("returned")]);
+    await settle();
+    expect(sent[3]!.body.after).toBeUndefined();
+    sent[3]!.answer();
+    await again;
+  });
+
+  test("the words of notes that wait count too", async () => {
+    const first = tell("r1", [yes("first")]);
+    await settle();
+    const notes = Array.from({ length: 15 }, () => inLine(async () => {}, { body: { words: "é".repeat(2000) } }));
+    expect(tooMuchToLeave()).toBe(true);
+    leave();
+    sent[0]!.answer();
+    await Promise.all([first, ...notes]);
   });
 
   test("the page is held while more waits than a browser sends for one that is gone", async () => {

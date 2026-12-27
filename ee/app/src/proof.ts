@@ -561,6 +561,10 @@ verdicts?: Array<PictureVerdict>,
  */
 withdrawn?: Array<NamedPicture>, 
 /**
+ * The verdicts a person took back of their own, with nothing else on those pictures.
+ */
+undone?: Array<Undone>, 
+/**
  * The notes the verdicts resolved, as they are now.
  */
 resolved?: Array<Note>, 
@@ -579,6 +583,24 @@ check: string,
  */
 picture: string, };
 
+export type Undone = { 
+/**
+ * The check that took the picture.
+ */
+check: string, 
+/**
+ * Its name in the look.
+ */
+picture: string, 
+/**
+ * What it shows (`review::key`).
+ */
+key: string, 
+/**
+ * Whose verdict it was.
+ */
+by: string, };
+
 export type SaidAsk = { 
 /**
  * The sayings, in the order they were said, at most [`MOST`].
@@ -588,7 +610,8 @@ said: Array<Saying>,
  * Whether they are everything that was left to look at: a looks right the person gave without
  * opening each picture. It then settles no note, says nothing again of a picture that looks
  * right already, and holds for the newest head only. Or, all of them [`Say::TakeBack`], that
- * taken back: what another person said of a picture since then stands.
+ * taken back: only the person's own word on what each shows, never another person's or an early
+ * yes.
  */
 rest?: boolean, 
 /**
@@ -596,10 +619,11 @@ rest?: boolean,
  */
 id?: string, 
 /**
- * The ask under way this one was said after, when the page was left before that was answered.
- * It may arrive after this one, and then says nothing of the pictures named here.
+ * The asks this one was said after whose answer the page did not wait for or never got, at
+ * most [`AFTER_MOST`]. Each may arrive after this one, and then says nothing of the pictures
+ * named here.
  */
-after?: string, };
+after?: Array<string>, };
 
 export type Saying = { 
 /**

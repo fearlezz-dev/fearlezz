@@ -218,11 +218,25 @@ export async function looksRight(state: Snapshot, run: Run, list: readonly Shown
 }
 
 /** Takes back every verdict on pictures `list` of CI run `run`, as the host does, shown at once. Those
- * the host refused. With `rest` it takes back what saying it of everything else gave, which the host
- * refuses on a picture another person said it of since. */
-export async function takeBack(run: Run, list: readonly Shown[], rest = false): Promise<Refused[]> {
-  const back = (ps: readonly Shown[]): WorkChange => ({ kind: "said", withdrawn: ps.map((p) => ({ check: p.check, picture: p.picture.name })) });
-  return told(list, back, () => tell(run.id, list.map((p) => ({ check: p.check, picture: p.picture.name, say: "take_back" })), rest));
+ * the host refused. */
+export function takeBack(run: Run, list: readonly Shown[]): Promise<Refused[]> {
+  return back(run, list, false, (ps) => ({ kind: "said", withdrawn: ps.map((p) => ({ check: p.check, picture: p.picture.name })) }));
+}
+
+/** Takes back only what `by` said themselves of pictures `list` as run `run` shows them: what saying it
+ * of everything else gave. What another person said, of this or of what they showed before, stands. */
+export function takeBackOwn(run: Run, list: readonly Shown[], by: string): Promise<Refused[]> {
+  return back(run, list, true, (ps) => ({
+    kind: "said",
+    undone: ps.flatMap((p) => {
+      const key = keyOf(run, p);
+      return key ? [{ check: p.check, picture: p.picture.name, key, by }] : [];
+    }),
+  }));
+}
+
+function back(run: Run, list: readonly Shown[], rest: boolean, change: (ps: readonly Shown[]) => WorkChange): Promise<Refused[]> {
+  return told(list, change, () => tell(run.id, list.map((p) => ({ check: p.check, picture: p.picture.name, say: "take_back" })), rest));
 }
 
 /** Shows `change` of `list` at once and tells the host with `ask`; what it refused no longer shows. */

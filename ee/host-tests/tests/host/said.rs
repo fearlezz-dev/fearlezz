@@ -335,11 +335,11 @@ pub fn a_late_ask_never_undoes_what_was_said_after_it() {
 
     // The page was left while its first ask was under way: an undo, a note and a looks right on
     // another picture reach the host before it.
-    let undo = json!({ "said": [back(0)], "id": "second", "after": "first" });
+    let undo = json!({ "said": [back(0)], "id": "second", "after": ["first"] });
     assert_eq!(ask(&writer, &undo), NONE);
     let noted = json!({
         "check": "screens", "picture": picture(1), "side": "after",
-        "region": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}, "words": "Too tight", "after": "first",
+        "region": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}, "words": "Too tight", "after": ["first"],
     });
     assert_eq!(say(&run, "notes", Some(&writer), &[], &noted).status, 201);
     let first: Vec<Value> = (0..3).map(|k| right(k, "late")).collect();
@@ -352,7 +352,7 @@ pub fn a_late_ask_never_undoes_what_was_said_after_it() {
     // In order it comes to the same, and what is said later still holds.
     let third = json!({ "said": [right(3, "late")], "id": "third" });
     assert_eq!(ask(&writer, &third), NONE);
-    let undo = json!({ "said": [back(3)], "id": "fourth", "after": "third" });
+    let undo = json!({ "said": [back(3)], "id": "fourth", "after": ["none", "third"] });
     assert_eq!(ask(&writer, &undo), NONE);
     assert_eq!(rights(&snapshot(180)), [picture(2)]);
     let again = json!({ "said": [right(3, "late")], "id": "fifth" });
@@ -360,11 +360,42 @@ pub fn a_late_ask_never_undoes_what_was_said_after_it() {
 
     // Everything that was left, arriving after its Undo, comes to nothing too; an id is only of
     // the person who gave it.
-    let undo = json!({ "said": [back(0)], "rest": true, "after": "sixth" });
+    let undo = json!({ "said": [back(0)], "rest": true, "after": ["sixth"] });
     assert_eq!(ask(&writer, &undo), NONE);
     let rest = json!({ "said": [right(0, "late")], "rest": true, "id": "sixth" });
     assert_eq!(ask(&writer, &rest), [0]);
     assert_eq!(ask(&admin, &rest), NONE);
     let long = json!({ "said": [back(0)], "id": "x".repeat(65) });
     assert_eq!(say(&run, "said", Some(&writer), &[], &long).status, 400);
+    let many = json!({ "said": [back(0)], "after": vec!["x"; 21] });
+    assert_eq!(say(&run, "said", Some(&writer), &[], &many).status, 400);
+}
+
+pub fn taking_everything_back_leaves_words_on_other_content() {
+    let first = Job::pull("owner/review", 181, "review/undo-older").at(&commit("a181"), 1181);
+    let run = proven_stills(&first, "older", 2);
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let theirs = json!({ "said": [right(0, "older"), right(1, "older")] });
+    assert_eq!(
+        refused(&say(&run, "said", Some(&admin), &[], &theirs)),
+        NONE
+    );
+
+    // The next push shows something else, which the writer says all looks right, and takes back.
+    let run = proven_stills(&first.at(&commit("b181"), 2181), "newer", 2);
+    let said = json!({ "said": [right(0, "newer"), right(1, "newer")], "rest": true });
+    assert_eq!(refused(&say(&run, "said", Some(&writer), &[], &said)), NONE);
+    assert_eq!(rights(&snapshot(181)).len(), 4);
+    let undo = json!({ "said": [back(0), back(1)], "rest": true });
+    assert_eq!(refused(&say(&run, "said", Some(&writer), &[], &undo)), NONE);
+    let now = snapshot(181);
+    assert_eq!(rights(&now), [picture(0), picture(1)]);
+    let by: Vec<&Value> = now["verdicts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| &v["by"])
+        .collect();
+    assert_eq!(by, ["admin", "admin"], "{now:#}");
 }
