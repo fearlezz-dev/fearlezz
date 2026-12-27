@@ -390,7 +390,7 @@ pub(crate) fn gate_done(stream: &mut Option<host::Stream>, proof: &Proof) -> Res
     }
     let dir = tempfile::tempdir()?;
     let mut hosted = proof.clone();
-    hosted.looks.clear();
+    hosted.leave_looks();
     proof::write(&hosted, dir.path())?;
     sent(stream, |s| s.done(dir.path()));
     Ok(())
