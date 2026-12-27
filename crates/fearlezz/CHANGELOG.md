@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.14.0...v0.15.0) (2026-12-27)
+
+
+### Features
+
+* a film asks for a look only when something that stays on screen changed ([#244](https://github.com/fearlezz-dev/fearlezz/issues/244)) ([0abb47e](https://github.com/fearlezz-dev/fearlezz/commit/0abb47ec08908aa643e2fb09cf7e9e082ad469bc))
+* the local Fearlezz asks page is drawn in the blueprint style ([#249](https://github.com/fearlezz-dev/fearlezz/issues/249)) ([9c4d9f0](https://github.com/fearlezz-dev/fearlezz/commit/9c4d9f0eba1e6d6cddd9ad496c8869a7ccde14dc))
+
+
+### Bug Fixes
+
+* failed tests run by libtest-mimic are named, as cargo's own are ([#252](https://github.com/fearlezz-dev/fearlezz/issues/252)) ([6b95a3e](https://github.com/fearlezz-dev/fearlezz/commit/6b95a3e15731bbf0a9c12933cbc7969ff7b34cfb))
+
 ## [0.14.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.13.0...v0.14.0) (2026-12-26)
 
 

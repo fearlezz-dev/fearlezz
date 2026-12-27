@@ -1060,18 +1060,17 @@ impl Frames {
 }
 
 /// The marks cut both films into sections, and a state is only matched with one of the other
-/// film's in the same section: the box shown before the press never answers for the box shown
-/// after it, however alike they look, once it ended longer before the press than a said moment
-/// may be off by.
+/// film's in the same section: a box that goes before the press and one that comes with it and
+/// stays are two things, however alike they look.
 #[test]
 fn a_state_is_matched_only_within_its_marked_section() {
     let c = marked(
         (
-            &Frames::runs(64, 48, &[(3, None), (5, Some(10)), (12, None)]),
+            &Frames::runs(64, 48, &[(3, None), (5, Some(10)), (32, None)]),
             marks(&[("pressed", 1.0)]),
         ),
         (
-            &Frames::runs(64, 48, &[(15, None), (5, Some(10))]),
+            &Frames::runs(64, 48, &[(15, None), (25, Some(10))]),
             marks(&[("pressed", 1.5)]),
         ),
     );
@@ -1310,25 +1309,22 @@ fn a_scroll_caught_at_other_moments_is_no_change() {
     assert!(c.moments.is_empty(), "{c:?}");
 }
 
+/// What only shows for a moment asks nobody to look: a film is compared by what stays on screen.
 #[test]
-fn a_flash_during_a_scroll_is_a_change_at_its_moment() {
+fn a_flash_during_a_scroll_is_no_change() {
     let (before, after) = scrolls();
     let c = compared(&scrolled(&before, None), &scrolled(&after, Some(6)));
-    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
-    assert!(
-        c.moments.iter().any(|m| (m.after.0 - 0.6).abs() < 1e-9),
-        "{c:?}"
-    );
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
 }
 
 #[test]
-fn a_part_of_a_scroll_gone_blank_for_a_frame_is_a_change() {
+fn a_part_of_a_scroll_gone_blank_for_a_frame_is_no_change() {
     let (before, after) = scrolls();
     let mut film = scrolled(&after, None);
     let w = film.w;
     fill(&mut film.each[6], w, (20, 140), (40, 64), [255; 3]);
     let c = compared(&scrolled(&before, None), &film);
-    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
 }
 
 #[test]
@@ -1459,4 +1455,630 @@ fn what_a_slower_free_load_ends_on_is_still_compared() {
         (&answered(40, 40, 20), loading(&[], &[(0.0, 4.05)])),
     );
     assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// A white film of `n` frames of 160 by 120 pixels, on which `draw` fills the boxes it gives for
+/// each frame: x from, x to, y from, y to, and a colour.
+fn drawn(n: usize, draw: impl Fn(usize) -> Vec<([usize; 4], [u8; 3])>) -> Frames {
+    let (w, h) = (160, 120);
+    let each = (0..n)
+        .map(|i| {
+            let mut px = vec![255u8; w * h * 3];
+            for ([x0, x1, y0, y1], colour) in draw(i) {
+                fill(&mut px, w, (x0, x1), (y0, y1), colour);
+            }
+            px
+        })
+        .collect();
+    Frames {
+        format: Format::Rgb,
+        w,
+        h,
+        each,
+    }
+}
+
+const NAVY: [u8; 3] = [20, 30, 90];
+const GREEN: [u8; 3] = [20, 140, 60];
+
+/// A box that slides without rest along the bottom, `from` pixels into its way at the start.
+fn slider(i: usize, from: usize) -> ([usize; 4], [u8; 3]) {
+    let x = (from + i * 7) % 130;
+    ([x, x + 20, 90, 110], NAVY)
+}
+
+/// Two parts of a page load on their own: which comes first differs from run to run, so for a
+/// while each film shows a whole picture the other never shows, and no part of it is new.
+#[test]
+fn two_parts_that_load_in_another_order_are_no_change() {
+    let page = |left: usize, right: usize| {
+        drawn(40, move |i| {
+            let mut boxes = Vec::new();
+            if i >= left {
+                boxes.push(([10, 50, 10, 40], NAVY));
+            }
+            if i >= right {
+                boxes.push(([100, 150, 10, 40], GREEN));
+            }
+            boxes
+        })
+    };
+    let c = compared(&page(10, 16), &page(16, 10));
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// Something that never stops moving is caught at other places in each run.
+#[test]
+fn a_movement_caught_at_other_moments_is_no_change() {
+    let film = |from: usize| drawn(40, move |i| vec![slider(i, from)]);
+    let c = compared(&film(0), &film(3));
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// While something else keeps moving no two frames are alike, and a part that stays still counts.
+#[test]
+fn a_part_that_changed_beside_a_movement_is_a_change_in_its_place() {
+    let film = |from: usize, colour: [u8; 3]| {
+        drawn(40, move |i| {
+            vec![slider(i, from), ([20, 60, 10, 40], colour)]
+        })
+    };
+    let c = compared(&film(0, NAVY), &film(3, GREEN));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert_eq!(c.moments.len(), 1, "{c:?}");
+    let area = c.moments[0].area;
+    assert!(
+        area[0] <= 20 && area[2] >= 60 && area[3] < 90,
+        "only the part that changed, not the movement: {area:?}"
+    );
+}
+
+/// The same with the movement a few pixels away, where one box would hold both.
+#[test]
+fn a_part_that_changed_right_beside_a_movement_is_a_change_in_its_place() {
+    let film = |from: usize, colour: [u8; 3]| {
+        drawn(40, move |i| {
+            vec![slider(i, from), ([20, 60, 50, 82], colour)]
+        })
+    };
+    let c = compared(&film(0, NAVY), &film(3, GREEN));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert_eq!(c.moments.len(), 1, "{c:?}");
+    let area = c.moments[0].area;
+    assert!(
+        area[0] <= 20 && area[2] >= 60 && area[1] <= 50 && area[3] < 100,
+        "only the part that changed and the margin of a box, not the movement: {area:?}"
+    );
+}
+
+/// The whole page in another colour, with the movement in the middle of it: no box is still.
+#[test]
+fn a_page_in_another_colour_around_a_movement_is_a_change() {
+    let film = |from: usize, colour: [u8; 3]| {
+        drawn(40, move |i| {
+            vec![([0, 160, 0, 120], colour), slider(i, from)]
+        })
+    };
+    let c = compared(&film(0, [250, 240, 200]), &film(3, [200, 240, 250]));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// A film's last picture is what it ends on, however soon after it the recording stopped.
+#[test]
+fn another_picture_at_the_very_end_is_a_change() {
+    let film = |colour: [u8; 3]| {
+        drawn(20, move |i| {
+            if i >= 19 {
+                vec![([20, 60, 10, 40], colour)]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+    let c = compared(&film(NAVY), &film(GREEN));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    let after = c.moments[0].after;
+    assert!((after.0 - 1.9).abs() < 1e-9 && after.1 <= 2.0, "{c:?}");
+}
+
+/// A cursor that blinks every 0.6 s and stops blinking at frame `stops`, as a recorder that holds
+/// a film's last frame makes it, with what it `ends` on drawn in its place.
+fn blinking(stops: usize, ends: Option<[u8; 3]>) -> Frames {
+    drawn(stops + 16, move |i| {
+        let place = [40, 48, 20, 44];
+        match ends {
+            Some(colour) if i >= stops => vec![(place, colour)],
+            _ if i.min(stops) / 6 % 2 == 0 => vec![(place, NAVY)],
+            _ => Vec::new(),
+        }
+    })
+}
+
+/// Which half of its blink a cursor stops in says nothing about the page.
+#[test]
+fn a_blinking_cursor_may_stop_on_either_half() {
+    for (before, after) in [(30, 36), (36, 30), (30, 24)] {
+        let c = compared(&blinking(before, None), &blinking(after, None));
+        assert_ne!(c.verdict, Verdict::Changed, "{before} {after}: {c:?}");
+    }
+}
+
+/// A place that blinked and ends on something else is a change like any other.
+#[test]
+fn something_else_where_a_cursor_blinked_is_a_change() {
+    let c = compared(&blinking(30, None), &blinking(30, Some(GREEN)));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// A control pressed a few times and then stuck is no cursor, however even the presses: it is
+/// larger than one. A small mark is none when it comes and goes unevenly.
+#[test]
+fn a_control_that_stops_on_its_other_picture_is_a_change() {
+    let film = |place: [usize; 4], turns: &'static [usize]| {
+        drawn(80, move |i| {
+            let turned = turns.iter().filter(|&&t| t <= i).count();
+            vec![(place, if turned % 2 == 0 { NAVY } else { GREEN })]
+        })
+    };
+    let button = [40, 100, 20, 50];
+    let mark = [40, 48, 20, 44];
+    for (place, stuck, turned) in [
+        (button, &[10, 15, 20][..], &[10, 15, 20, 25][..]),
+        (mark, &[8, 17, 20], &[8, 17, 20, 25]),
+    ] {
+        for (before, after) in [(stuck, turned), (turned, stuck)] {
+            let c = compared(&film(place, before), &film(place, after));
+            assert_eq!(c.verdict, Verdict::Changed, "{before:?} {after:?}: {c:?}");
+        }
+    }
+}
+
+/// What came once and went is no blink: a message that stays in one film and leaves in the
+/// other is a change.
+#[test]
+fn a_message_that_leaves_in_one_film_only_is_a_change() {
+    let film = |until: usize| {
+        drawn(46, move |i| {
+            if (24..until).contains(&i) {
+                vec![([20, 60, 10, 40], NAVY)]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+    for (before, after) in [(46, 30), (30, 46)] {
+        let c = compared(&film(before), &film(after));
+        assert_eq!(c.verdict, Verdict::Changed, "{before} {after}: {c:?}");
+    }
+}
+
+/// A mark says which moments of the films are the same, not that nothing may cross it: what
+/// shows within a second on the other side of a press is only a little early.
+#[test]
+fn what_shows_a_little_before_its_mark_in_one_film_only_is_no_change() {
+    let film = |note: std::ops::Range<usize>| {
+        drawn(40, move |i| {
+            if note.contains(&i) {
+                vec![([20, 60, 10, 40], NAVY)]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+    let c = marked(
+        (&film(13..19), marks(&[("pressed", 2.0)])),
+        (&film(21..27), marks(&[("pressed", 2.0)])),
+    );
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// Something shown for `frames` tenths of a second in one film only.
+fn shown_for(frames: usize) -> Comparison {
+    compared(
+        &drawn(40, |_| Vec::new()),
+        &drawn(40, move |i| {
+            if (15..15 + frames).contains(&i) {
+                vec![([20, 60, 10, 40], NAVY)]
+            } else {
+                Vec::new()
+            }
+        }),
+    )
+}
+
+#[test]
+fn what_one_film_shows_for_less_than_four_tenths_of_a_second_is_no_change() {
+    let c = shown_for(3);
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+#[test]
+fn what_one_film_shows_for_four_tenths_of_a_second_is_a_change_at_its_moment() {
+    let c = shown_for(4);
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert_eq!(c.moments.len(), 1, "{c:?}");
+    let after = c.moments[0].after;
+    assert!(
+        (after.0 - 1.5).abs() < 1e-9 && (after.1 - 1.9).abs() < 1e-9,
+        "{c:?}"
+    );
+}
+
+/// What a film no longer shows is a change as much as what it adds, also when it goes away again
+/// by itself in the film that has it.
+#[test]
+fn what_only_the_before_film_shows_is_a_change_at_its_moment() {
+    let note = |i: usize| {
+        if (10..20).contains(&i) {
+            vec![([20, 60, 10, 40], NAVY)]
+        } else {
+            Vec::new()
+        }
+    };
+    let c = compared(&drawn(40, note), &drawn(40, |_| Vec::new()));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    let before = c.moments[0].before;
+    assert!((before.0 - 1.0).abs() < 1e-9, "{c:?}");
+}
+
+/// The same pictures, but for longer than a second one part waits on its own: a person is asked,
+/// and told that it is the timing.
+#[test]
+fn a_part_that_comes_much_later_than_the_rest_is_timing_past_its_budget() {
+    let film = |part: usize| {
+        drawn(60, move |i| {
+            let mut boxes = Vec::new();
+            if i >= 10 {
+                boxes.push(([10, 50, 10, 40], NAVY));
+            }
+            if i >= part {
+                boxes.push(([100, 150, 10, 40], GREEN));
+            }
+            boxes
+        })
+    };
+    let c = compared(&film(10), &film(35));
+    assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+    assert!(!c.within_budget(), "{c:?}");
+}
+
+/// A change is at the same moment in both films, also in the one that shows nothing new there.
+#[test]
+fn a_change_between_two_states_both_films_show_is_at_one_moment_in_both() {
+    let film = |part: bool| {
+        drawn(60, move |i| {
+            let mut boxes = Vec::new();
+            if i >= 40 {
+                boxes.push(([10, 60, 10, 80], NAVY));
+            }
+            if part && (20..40).contains(&i) {
+                boxes.push(([100, 150, 10, 40], GREEN));
+            }
+            boxes
+        })
+    };
+    let c = compared(&film(false), &film(true));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert_eq!(c.moments.len(), 1, "{c:?}");
+    let m = &c.moments[0];
+    for (from, to) in [m.before, m.after] {
+        assert!(
+            (from - 2.0).abs() < 1e-9 && (to - 4.0).abs() < 1e-9,
+            "{m:?}"
+        );
+    }
+}
+
+/// A film that stands still all along is not shown changing at its start when the other film
+/// changes later: both run at the same pace. The part is small enough that the picture with it
+/// is still matched with the one without.
+#[test]
+fn a_part_added_to_a_film_that_stands_still_is_at_the_same_moment_in_both() {
+    let c = compared(
+        &drawn(20, |_| Vec::new()),
+        &drawn(20, |i| {
+            if i >= 8 {
+                vec![([20, 36, 10, 26], NAVY)]
+            } else {
+                Vec::new()
+            }
+        }),
+    );
+    assert_eq!(c.moments.len(), 1, "{c:?}");
+    let m = &c.moments[0];
+    for (from, to) in [m.before, m.after] {
+        assert!(
+            (from - 0.8).abs() < 1e-9 && (to - 2.0).abs() < 1e-9,
+            "{m:?}"
+        );
+    }
+}
+
+/// Small text: five thin grey strokes, `off` pixels further for another word.
+fn word(off: usize, ink: [u8; 3]) -> Vec<([usize; 4], [u8; 3])> {
+    (0..5)
+        .map(|k| ([20 + k * 6 + off, 21 + k * 6 + off, 10, 20], ink))
+        .collect()
+}
+
+const GREY: [u8; 3] = [150, 150, 150];
+
+/// The next picture's name in small letters: its strokes are thinner than what the blur leaves.
+#[test]
+fn a_small_word_that_stays_old_is_a_change_at_its_moment_and_place() {
+    let before = drawn(36, |i| word(if i < 20 { 0 } else { 3 }, GREY));
+    let after = drawn(35, |_| word(0, GREY));
+    for (b, a) in [(&before, &after), (&after, &before)] {
+        let c = compared(b, a);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+        let [x0, y0, x1, y1] = c.moments[0].area;
+        assert!(x0 <= 20 && x1 >= 45 && y0 <= 10 && y1 >= 20, "{c:?}");
+        assert!(x1 <= 60 && y1 <= 30, "{c:?}");
+        assert!(c.moments[0].before.0 >= 1.9, "{c:?}");
+    }
+}
+
+/// A film that changes only a small word starts a state there, or nothing after it is seen.
+#[test]
+fn a_small_word_that_changes_starts_a_state() {
+    let film = drawn(40, |i| word(if i < 20 { 0 } else { 3 }, GREY)).cut();
+    assert_eq!(film.states.len(), 2);
+    assert_eq!(film.states[1].frame, 20);
+}
+
+/// A recorder draws the same letters a little lighter or darker from run to run.
+#[test]
+fn a_small_word_drawn_a_little_lighter_is_the_same() {
+    let film = |ink| drawn(40, move |_| word(0, ink));
+    let c = compared(&film(GREY), &film([185, 185, 185]));
+    assert_eq!(c.verdict, Verdict::Same, "{c:?}");
+}
+
+/// A page may draw an icon a fraction of a pixel further from run to run: its thin edges change,
+/// though nobody sees it.
+#[test]
+fn an_icon_drawn_a_fraction_of_a_pixel_apart_is_the_same() {
+    let film = |left, right| {
+        drawn(40, move |_| {
+            vec![
+                ([20, 21, 10, 34], left),
+                ([21, 24, 10, 34], NAVY),
+                ([24, 25, 10, 34], right),
+            ]
+        })
+    };
+    let (light, dark) = ([200, 200, 200], [130, 130, 130]);
+    let c = compared(&film(light, dark), &film(dark, light));
+    assert_eq!(c.verdict, Verdict::Same, "{c:?}");
+}
+
+/// Late or early, a film never goes back to a picture the other film has left for good.
+#[test]
+fn a_film_that_ends_back_on_the_picture_before_is_a_change() {
+    let page = |second: bool| vec![([20, 60, 20, 40], if second { GREEN } else { NAVY })];
+    let before = drawn(36, |i| page(i >= 20));
+    let after = drawn(33, |i| page((20..26).contains(&i)));
+    let c = compared(&before, &after);
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    assert!(c.moments.iter().any(|m| m.after.0 >= 2.5), "{c:?}");
+}
+
+/// A page of one box, in the colour `at` gives for each frame.
+fn one_box(n: usize, at: impl Fn(usize) -> Option<[u8; 3]>) -> Frames {
+    drawn(n, |i| {
+        at(i)
+            .map(|colour| ([20, 100, 20, 80], colour))
+            .into_iter()
+            .collect()
+    })
+}
+
+/// What a film ends on is judged however soon it stopped after it, also when it came out of a
+/// fade or a loading picture: a movement that is over is not one the film stopped inside.
+#[test]
+fn another_picture_after_a_fade_or_a_quick_step_at_the_end_is_a_change() {
+    let faded = |to: [u8; 3]| {
+        one_box(26, move |i| {
+            let step = i.checked_sub(20)?.min(3) + 1;
+            Some(to.map(|c| u8::try_from(255 - (255 - usize::from(c)) * step / 4).unwrap()))
+        })
+    };
+    let stepped = |to: [u8; 3]| {
+        one_box(25, move |i| match i {
+            0..20 => None,
+            20..22 => Some([150, 150, 150]),
+            _ => Some(to),
+        })
+    };
+    for (before, after) in [
+        (faded(NAVY), faded(GREEN)),
+        (faded(GREEN), faded(NAVY)),
+        (stepped(NAVY), stepped(GREEN)),
+        (stepped(GREEN), stepped(NAVY)),
+    ] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// A switch pressed once more in one film ends on the other picture, though both films showed
+/// both pictures a moment before.
+#[test]
+fn a_switch_pressed_once_more_at_the_end_is_a_change() {
+    let film = |turns: &'static [usize]| {
+        one_box(26, move |i| {
+            let on = turns.iter().filter(|&&t| t <= i).count() % 2 == 1;
+            Some(if on { GREEN } else { NAVY })
+        })
+    };
+    let (three, two) = (film(&[10, 15, 20]), film(&[10, 15]));
+    for (before, after) in [(&three, &two), (&two, &three)] {
+        let c = compared(before, after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// Small text beside something that never stops moving, such as the label of a spinner.
+#[test]
+fn a_small_word_that_changed_beside_a_movement_is_a_change() {
+    let film = |off: usize, from: usize| {
+        drawn(40, move |i| {
+            let mut boxes = word(off, GREY);
+            let x = 15 + (from + i * 7) % 40;
+            boxes.push(([x, x + 10, 28, 38], NAVY));
+            boxes
+        })
+    };
+    for (before, after) in [(film(0, 0), film(3, 3)), (film(3, 3), film(0, 0))] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+    let c = compared(&film(0, 0), &film(0, 3));
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// A dot that blinks while something connects and then stays on, or goes out for good, says
+/// something about the page: it is no cursor the film stopped at.
+#[test]
+fn a_dot_that_blinked_and_then_settled_is_a_change() {
+    let film = |stops: usize| {
+        drawn(100, move |i| {
+            if i.min(stops) / 5 % 2 == 0 {
+                vec![([40, 48, 20, 28], NAVY)]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+    for (before, after) in [(film(30), film(35)), (film(35), film(30))] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// A recording without a frame shows nothing to compare, and says so.
+#[test]
+fn a_film_without_frames_is_refused() {
+    let film = Frames::boxed(64, 48, 20, 10, 10);
+    let empty = Frames::boxed(64, 48, 0, 10, 10);
+    for (before, after) in [(&film, &empty), (&empty, &film)] {
+        let c = compare(
+            &before.cut(),
+            before.again(None),
+            &after.cut(),
+            after.again(None),
+        );
+        assert!(c.is_err(), "{c:?}");
+    }
+}
+
+/// What a film ends on counts beside a movement too: a label that goes off again in one film and
+/// stays on in the other, right above something that never stops moving.
+#[test]
+fn another_ending_beside_a_movement_is_a_change() {
+    let film = |from: usize, off: usize| {
+        drawn(42, move |i| {
+            let on = (30..off).contains(&i);
+            vec![
+                slider(i, from),
+                ([20, 60, 50, 82], if on { GREEN } else { NAVY }),
+            ]
+        })
+    };
+    for (before, after) in [(film(0, 33), film(3, 42)), (film(3, 42), film(0, 33))] {
+        let c = compared(&before, &after);
+        assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+        let area = c.moments.last().unwrap().area;
+        assert!(area[0] <= 20 && area[2] >= 60 && area[3] < 100, "{area:?}");
+    }
+    // Late, but the same in the end.
+    let c = compared(&film(0, 33), &film(3, 36));
+    assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// Which half of its blink a cursor stops in says as little when another part of the page changes
+/// just before the films end.
+#[test]
+fn a_cursor_may_stop_on_either_half_while_something_else_changes() {
+    let film = |first: usize| {
+        drawn(52, move |i| {
+            let mut boxes = Vec::new();
+            if ((i + 60 - first) / 6).is_multiple_of(2) {
+                boxes.push(([20, 28, 20, 44], NAVY));
+            }
+            if i >= 51 {
+                boxes.push(([100, 150, 60, 100], GREEN));
+            }
+            boxes
+        })
+    };
+    // One last turns at 4.9 s, the other at 5.0 s the other way.
+    for (before, after) in [(film(1), film(8)), (film(8), film(1))] {
+        let c = compared(&before, &after);
+        assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// Two films that end on different pictures differ from when one of them no longer shows what the
+/// other holds, not only from when both show their last.
+#[test]
+fn another_ending_starts_when_the_films_part() {
+    let before = one_box(36, |i| (i >= 30).then_some(NAVY));
+    let after = one_box(36, |i| match i {
+        0..30 => None,
+        30..33 => Some([200, 60, 60]),
+        _ => Some(GREEN),
+    });
+    for (b, a) in [(&before, &after), (&after, &before)] {
+        let c = compared(b, a);
+        assert_eq!(c.moments.len(), 1, "{c:?}");
+        assert!((c.moments[0].after.0 - 3.0).abs() < 1e-9, "{c:?}");
+    }
+}
+
+/// The page is there at once in one film and after a load in the other, which its check called
+/// free: the films meet where the load ends, not at their first frames.
+#[test]
+fn a_free_load_at_the_start_of_one_film_only_is_no_change() {
+    let film = |load: usize| {
+        drawn(load + 30, move |i| {
+            if i >= load {
+                vec![([20, 60, 10, 40], NAVY)]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+    let (slow, quick) = (film(40), film(0));
+    let load = || loading(&[], &[(0.0, 4.0)]);
+    for (before, after) in [
+        ((&slow, load()), (&quick, Marks::default())),
+        ((&quick, Marks::default()), (&slow, load())),
+    ] {
+        let c = marked(before, after);
+        assert_ne!(c.verdict, Verdict::Changed, "{c:?}");
+    }
+}
+
+/// A film that runs on for longer than the other, with the same spinner still turning, is late:
+/// what lies still around the spinner is what the other ended on. Something new beside it is not.
+#[test]
+fn a_spinner_that_turns_for_longer_is_only_timing() {
+    let film = |n: usize, label: usize| {
+        drawn(n, move |i| {
+            let x = 20 + (i % 3) * 14;
+            let mut boxes = vec![([x, x + 12, 60, 72], NAVY)];
+            if i >= label {
+                boxes.push(([20, 60, 76, 82], GREEN));
+            }
+            boxes
+        })
+    };
+    let (short, long) = (film(40, usize::MAX), film(60, usize::MAX));
+    for (before, after) in [(&short, &long), (&long, &short)] {
+        let c = compared(before, after);
+        assert_eq!(c.verdict, Verdict::Timing, "{c:?}");
+        assert!(!c.within_budget(), "{c:?}");
+    }
+    assert_eq!(compared(&short, &film(60, 52)).verdict, Verdict::Changed);
 }
