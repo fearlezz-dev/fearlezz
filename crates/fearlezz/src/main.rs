@@ -54,6 +54,7 @@ mod tap;
 mod text;
 mod title;
 mod untested;
+mod varies;
 mod version;
 mod wait;
 mod workarounds;
@@ -590,10 +591,37 @@ fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let kept = Kept::read(reuse, &workflow, &report::ci_proof(&ctx, &workflow)?);
     let planned = legs_planned(&ctx, &mut wt, &kept)?;
     let ids: Vec<String> = planned.iter().map(|l| l.id.clone()).collect();
-    let entries: Vec<serde_json::Value> = planned.iter().map(|l| legs::entry(l, &ids)).collect();
+    let entries: Vec<serde_json::Value> = planned
+        .iter()
+        .map(|l| legs::entry(l, &ids, films_for(&ctx, &wt, l, reuse, &workflow)))
+        .collect();
     // Output for a program: the JSON alone, with no next: line.
     println!("{}", serde_json::to_string(&entries)?);
     Ok(true)
+}
+
+/// The run of the base branch whose proof, in `reuse`, holds films of exactly the base commit
+/// that a check of `leg` can be compared with. None costs only that a person looks, so nothing
+/// that goes wrong here fails the plan.
+fn films_for(
+    ctx: &Ctx,
+    wt: &Worktree,
+    leg: &legs::Leg<'_>,
+    reuse: Option<&Path>,
+    workflow: &action::Workflow,
+) -> Option<String> {
+    workflow.pull()?;
+    let dir = reuse.filter(|d| d.join("proof.json").is_file())?;
+    let saved = varies::Saved::in_dir(dir.to_path_buf(), workflow, leg.platform_name());
+    let base = ctx.bases.at(&wt.git, &wt.base).ok()?;
+    let mut plain = base.plain(&ctx.config).ok()?;
+    leg.checks
+        .iter()
+        .filter(|c| ctx.config.takes_pictures(c))
+        .find_map(|c| {
+            let key = plain.wt.inputs(c).ok()?.key.clone();
+            saved.run_with_films(&c.id, &wt.base, &key)
+        })
 }
 
 /// The CI proofs a run keeps passes of. A pull request: the base branch's, and the one an

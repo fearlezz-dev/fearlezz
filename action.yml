@@ -269,6 +269,21 @@ runs:
         mkdir -p "$RUNNER_TEMP/fearlezz-legs"
         fearlezz run --ci --gate "$RUNNER_TEMP/fearlezz-legs" --proof "$RUNNER_TEMP/fearlezz-proof" \
           --reuse "$RUNNER_TEMP/fearlezz-base"
+    # A leg compares a film that would ask for a look with the one the exact base commit's proof
+    # holds. The plan names that proof's run in the entry of a leg with such films, and only their
+    # bytes are read out of the proof that run kept: nothing is uploaded, and no other leg nor
+    # the gate downloads them. The token stays in this step, before any check runs. Whatever goes
+    # wrong leaves the films to a person.
+    - name: The base's films
+      if: contains(inputs.leg, '"base-films"')
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        LEG: ${{ inputs.leg }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/.github/scripts/base-films.py" "$(jq -r '."base-films"' <<< "$LEG")" \
+          "$(jq -r '.checks' <<< "$LEG")" "$RUNNER_TEMP/fearlezz-films"
     # The ffmpeg Fearlezz installs when a check records pictures.
     - if: inputs.plan != 'true' && inputs.gate != 'true'
       uses: actions/cache@v4
@@ -282,6 +297,7 @@ runs:
       env:
         LEG: ${{ inputs.leg }}
         SCHEDULED: ${{ inputs.scheduled }}
+        FEARLEZZ_BASE_PROOF: ${{ runner.temp }}/fearlezz-films
       run: |
         if [ -z "$LEG" ]; then
           echo "bundle=fearlezz-proof-${GITHUB_JOB}" >> "$GITHUB_OUTPUT"
