@@ -1686,39 +1686,6 @@ fn run_on(id: &str, head: &str, inputs: &str, items: &[Item]) -> (Run, Option<Pr
     (run, proof)
 }
 
-/// A review that passed stands while the evidence of a film cannot be checked, which then waits
-/// for a look nobody was asked for, and for that alone.
-#[test]
-fn a_passed_review_stands_only_beside_films_it_asked_nobody_about() {
-    let card = still("card.png", Change::Changed);
-    let one = run("r1", "aaa", RunState::Done, std::slice::from_ref(&card));
-    let yes = verdict("card.png", &one.0.checks[0].keys["card.png"], "aaa");
-    let of = |head: &str, state: RunState, items: &[Item], yes: &[Verdict]| {
-        let runs = [run("r1", head, state, items)];
-        judged(head, &runs, &Actions::default(), yes, &[], None)
-    };
-    let passed = of(
-        "aaa",
-        RunState::Done,
-        std::slice::from_ref(&card),
-        std::slice::from_ref(&yes),
-    );
-    assert_eq!(passed.state, State::Approved);
-    // The film it left out, as varying by itself, is there to look at now.
-    let both = [card.clone(), film(&[1])];
-    let now = of("aaa", RunState::Done, &both, std::slice::from_ref(&yes));
-    assert_eq!(now.state, State::Waits);
-    assert!(passed.stands_beside(&now), "only the film waits");
-
-    let taken_back = of("aaa", RunState::Done, &both, &[]);
-    assert!(!passed.stands_beside(&taken_back), "a yes was taken back");
-    let runs = of("aaa", RunState::Running, &both, std::slice::from_ref(&yes));
-    assert!(!passed.stands_beside(&runs), "a run goes on");
-    let other = of("bbb", RunState::Done, &both, &[yes]);
-    assert!(!passed.stands_beside(&other), "another head");
-    assert!(!now.stands_beside(&now), "it never passed");
-}
-
 #[test]
 fn a_verdict_holds_on_the_same_inputs_and_marks_a_picture_that_differs_unstable() {
     // Two runs of the same code record the film a little differently: the check read the

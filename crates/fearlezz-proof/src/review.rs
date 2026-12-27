@@ -1148,21 +1148,6 @@ impl<'a> Leg<'a> {
 }
 
 impl Review {
-    /// Whether this review, which passed, still stands beside `now`, one of the same head derived
-    /// while evidence that films vary by themselves could not be checked: all `now` waits for are
-    /// pictures this one asked nobody about. One a person said yes to and that waits again, an
-    /// open note, a failure or a run that goes on takes it back as ever.
-    pub fn stands_beside(&self, now: &Review) -> bool {
-        let asked = |p: &Picture| {
-            let same = |q: &Picture| q.check == p.check && q.name == p.name;
-            self.pictures.iter().any(same)
-        };
-        self.head == now.head
-            && self.state == State::Approved
-            && now.state == State::Waits
-            && !now.waiting().any(asked)
-    }
-
     /// The pictures that wait for a look.
     pub fn waiting(&self) -> impl Iterator<Item = &Picture> {
         self.standing(Standing::Waits)
