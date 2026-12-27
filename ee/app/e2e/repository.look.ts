@@ -253,7 +253,7 @@ test("a local run of the default branch says only that, passed or failed, where 
     await expect(top).not.toContainText(/passed|failed/);
     expect([pen, ok]).not.toContain(await color());
     await expect(guide.locator('[data-step="branch"]')).toHaveCount(0);
-    await expect(guide).toContainText("No change needs action. The newest run of main is a local one, so how CI left it is not known here.");
+    await expect(guide).toContainText("No change needs action. The newest run of main is a local one, so whether it passes in CI is not known here.");
   }
   await settled(page, false);
   await stills(page, "repository/local-run");

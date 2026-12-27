@@ -44,19 +44,25 @@ function ask(listed: Listed): { detail: string; act: string } {
     case "cancelled":
     case "conflict":
       return { detail: [listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
-    // Its conflict stops it, or without one, what waits does while a local run goes.
     case "running":
     case "passed":
     case "none":
-      return { detail: [...conflict, ...listed.waits].join(", "), act: base ? "See why" : "Review it" };
+      return besides(listed);
   }
 }
 
+/** What a work asks besides where its newest run stands: its conflict stops it, or without one,
+ * what waits on it does. */
+function besides(listed: Listed): { detail: string; act: string } {
+  const base = conflictOf(listed);
+  return { detail: [...(base ? [`conflicts with ${base}`] : []), ...listed.waits].join(", "), act: base ? "See why" : "Review it" };
+}
+
 /** What the default branch asks, if anything. A local run proves nothing of it, so how that went
- * asks nothing, but it moves no review either: what waited before it still does. */
+ * asks nothing, but it moves no review and resolves no conflict: what stood before it still does. */
 function branchAsks(main: Listed): { detail: string; act: string } | undefined {
-  if (!isLocal(main)) return needsAction(main) ? ask(main) : undefined;
-  return main.waits.length > 0 ? { detail: main.waits.join(", "), act: "Review it" } : undefined;
+  if (!isLocal(main) || main.standing === "conflict") return needsAction(main) ? ask(main) : undefined;
+  return main.waits.length > 0 || conflictOf(main) ? besides(main) : undefined;
 }
 
 /** What Admin holds that a person must settle, in a few words, but for the stuck reviews of the
@@ -89,14 +95,14 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
 }
 
 /** The default branch's name while its newest run is a local one: the listing then says how that
- * went, and no longer how CI left the branch. */
+ * went, and no longer whether the branch passes in CI. */
 export function localMain(state: Works): string | undefined {
   const { main } = sections(state);
   return main && isLocal(main) ? main.work.branch : undefined;
 }
 
 const LOST = "What waits in Admin could not be loaded.";
-const unproven = (branch: string) => `The newest run of ${branch} is a local one, so how CI left it is not known here.`;
+const unproven = (branch: string) => `The newest run of ${branch} is a local one, so whether it passes in CI is not known here.`;
 
 /** What the page says when no step is left: all is well only as far as it knows now, from its
  * connection (`live`), from what it read of Admin, from a listing that is not `cut`, and from a
@@ -109,7 +115,7 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false, local?: s
   switch (admin.kind) {
     case "admin":
       if (admin.old) return lost;
-      return admin.admin.swept.cut ? `${calm} Admin looks only at the most active ones.` : calm;
+      return admin.admin.swept.cut ? `${calm} Admin looks only at the most active changes.` : calm;
     case "loading":
       return `${calm} Admin is still loading.`;
     case "failed":
@@ -119,9 +125,9 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false, local?: s
   }
 }
 
-/** What the page says below its steps when they may not be all: the listing is `cut`, how CI left
- * the default branch is behind a `local` run, or what waits in Admin could not be read, or only
- * of some changes. Nothing when they are. */
+/** What the page says below its steps when they may not be all: the listing is `cut`, whether
+ * the default branch passes in CI is behind a `local` run, or what waits in Admin could not be
+ * read, or only of some changes. Nothing when they are. */
 export function partLine(admin: AdminRead, cut = false, local?: string): string | undefined {
   const lost = admin.kind === "failed" || (admin.kind === "admin" && admin.old);
   const some = admin.kind === "admin" && admin.admin.swept.cut;

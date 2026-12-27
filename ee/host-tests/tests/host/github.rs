@@ -974,8 +974,7 @@ impl FakeGitHub {
         state.releases.insert(repo.to_owned(), releases);
     }
 
-    /// GitHub starts each answer `what` names (a path without its query, or the OAuth code a
-    /// sign in trades) and never sends its body, until `finish`.
+    /// GitHub starts each answer `what` names (see `marks`) and never sends its body, until `finish`.
     pub(crate) fn hold(&self, what: &str) {
         let mut state = self.state.lock().unwrap();
         state.held.insert(what.to_owned());
@@ -988,8 +987,7 @@ impl FakeGitHub {
         state.failing.remove(what);
     }
 
-    /// GitHub fails each answer `what` names (see `marks`; a path with its query names only that
-    /// one page) as `how` says, until the answer
+    /// GitHub fails each answer `what` names (see `marks`) as `how` says, until the answer
     /// is dropped: a test that panics first never leaves it failing for the others.
     pub(crate) fn fail(&self, what: &str, how: Failure) -> Failing<'_> {
         let mut state = self.state.lock().unwrap();
@@ -1105,7 +1103,7 @@ fn hang(mut stream: TcpStream, state: &Mutex<State>, repo: &str) {
 }
 
 /// What a test may name a request by, to hold or fail it alone: its path without its query,
-/// the OAuth code, refresh token or device code it trades, and `@<login>` for the person whose
+/// or with it for that one page, the OAuth code, refresh token or device code it trades, and `@<login>` for the person whose
 /// token asks or whose refresh token or approved device code it trades.
 fn marks(state: &State, path: &str, body: &Value, token: &str) -> Vec<String> {
     let bare = path.split_once('?').map_or(path, |(p, _)| p);

@@ -98,7 +98,13 @@ describe("what a repository's page says needs action", () => {
       expect(waiting()).toEqual([]);
       expect(waiting("1 open note")).toEqual([{ kind: "branch", name: "main", detail: "1 open note", act: "Review it", path: "/owner/site/main" }]);
       expect(waiting("5 pictures to look at", "a weakening to accept")).toMatchObject([{ detail: "5 pictures to look at, a weakening to accept", act: "Review it" }]);
+      // Nor does it resolve a conflict.
+      const clash = (waits: string[]) => guidance(works(main(standing, { latest, waits, conflict: "release" })), undefined);
+      expect(clash([])).toMatchObject([{ kind: "branch", detail: "conflicts with release", act: "See why" }]);
+      expect(clash(["1 open note"])).toMatchObject([{ detail: "conflicts with release, 1 open note", act: "See why" }]);
     }
+    // One no CI ran for, as it conflicts.
+    expect(guidance(works(main("conflict", { latest, word: "merge conflict", conflict: "release" })), undefined)).toMatchObject([{ kind: "branch", detail: "merge conflict", act: "See why" }]);
   });
 
   test("what waits on a change still asks while a local run of it goes, since that moves no review", () => {
@@ -154,15 +160,15 @@ describe("what a repository's page says needs action", () => {
     expect(calmLine(true, { kind: "signed-out" })).toBe("No change needs action. Sign in to see what waits in Admin.");
     // Admin looks only at so many.
     const some = { kind: "admin", admin: admin({ swept: { at: null, open: 100, cut: true } }) } as const;
-    expect(calmLine(true, some)).toBe("No change needs action. Admin looks only at the most active ones.");
+    expect(calmLine(true, some)).toBe("No change needs action. Admin looks only at the most active changes.");
     // More works are open than the host lists.
     expect(calmLine(true, known, true)).toBe("No change listed here needs action, but more may be open than fit here.");
     expect(calmLine(true, { kind: "failed" }, true)).toBe("No change listed here needs action, but more may be open than fit here. What waits in Admin could not be loaded.");
   });
 
-  test("after a local run of the default branch it says that how CI left it is not known", () => {
+  test("after a local run of the default branch it says that whether it passes in CI is not known", () => {
     const known = { kind: "admin", admin: admin() } as const;
-    const said = "The newest run of main is a local one, so how CI left it is not known here.";
+    const said = "The newest run of main is a local one, so whether it passes in CI is not known here.";
     const by = (source: object) => works(main("passed", { latest: { head: "a", source, state: "done", failed: 0 } as unknown as NonNullable<Listed["latest"]> }));
     const local = localMain(by({ kind: "local", login: "mara" }));
     expect(local).toBe("main");

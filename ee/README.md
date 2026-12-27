@@ -203,15 +203,15 @@ stands, then what needs action and six sections stacked in its one scrolling reg
 
 - **What needs action** (`ee/app/src/guidance.ts`) comes first, each line with the way there: the
   default branch when it failed, stopped, conflicts or waits for a person (after a local
-  run only for what waited before it, since that moves no review; beside the name it says only
+  run only for its conflict and what waited before it, since that moves no review; beside the name it says only
   that it is one, as `/repositories` does), the first open change that needs something with what it asks (also while a local run of
   it goes, which moves no review; while its newest run is CI's and still going, what waits is known once
   that is done), how many more do, and what Admin holds that does not settle by itself (a stuck
   review, unless its work is counted already as stopped, whose own page says why, or a record GitHub refused; what is only owed goes out by
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
   own, and says that no change needs action only while the page is connected, with beside it that
-  more works may be open than are listed, that how CI left the default branch is not known while
-  its newest run is a local one, or that what waits in Admin is not known (still loading,
+  more works may be open than are listed, that whether the default branch passes in CI is not known
+  while its newest run is a local one, or that what waits in Admin is not known (still loading,
   not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
   says when they may not be all: the same of open works and the default branch, or Admin could not be
   loaded or looks only at some. Admin is read again every
