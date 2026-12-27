@@ -218,7 +218,15 @@ pub(crate) fn an_open_page_hears_only_evidence_of_files_the_host_knows() {
     let main = Job::push("owner/review", "main").at(&base, 90_010);
     saved(&main, "passed", SAVED);
     // A film that varies by itself shows no feature; one a person looks at may.
-    assert_eq!(heard(931, &base, |_| {}), (true, true, true));
+    assert_eq!(
+        heard(931, &base, |_| {}),
+        (true, true, true),
+        "the very same files"
+    );
     let other = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
-    assert_eq!(heard(932, &base, other), (false, false, false));
+    assert_eq!(
+        heard(932, &base, other),
+        (false, false, false),
+        "a film main did not save"
+    );
 }
