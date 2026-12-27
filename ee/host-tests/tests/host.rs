@@ -42,6 +42,8 @@ mod share;
 mod showcase;
 #[path = "host/state.rs"]
 mod state;
+#[path = "host/varying.rs"]
+mod varying;
 #[path = "host/versions.rs"]
 mod versions;
 #[path = "host/worker.rs"]
@@ -871,6 +873,14 @@ fn main() {
         (
             "the_schedule_closes_a_work_whose_pull_request_closed_unheard",
             repository::the_schedule_closes_a_work_whose_pull_request_closed_unheard,
+        ),
+        (
+            "a_film_varies_by_itself_only_as_the_very_files_the_host_knows",
+            varying::a_film_varies_by_itself_only_as_the_very_files_the_host_knows,
+        ),
+        (
+            "an_open_note_holds_a_film_that_varies_by_itself",
+            varying::an_open_note_holds_a_film_that_varies_by_itself,
         ),
         (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",

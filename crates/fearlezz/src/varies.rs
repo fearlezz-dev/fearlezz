@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use fearlezz_proof::look::{Change, FILM, Item, Look, Varies};
+use fearlezz_proof::look::{Change, FILM, Films, Item, Look, Varies};
 use fearlezz_proof::media::{Marks, Timing};
 use fearlezz_proof::{Proof, Ran};
 
@@ -242,6 +242,11 @@ impl Saved {
             varies: Some(Varies {
                 run,
                 commit: base.to_string(),
+                films: Films {
+                    saved: file.print.clone(),
+                    before: before.print.clone(),
+                    after: after.print.clone(),
+                },
                 shows,
                 differs,
             }),

@@ -24,6 +24,7 @@ use serde_json::Value;
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, D1Result, Env};
 
+use crate::evidence::Saved;
 use crate::room::Pages;
 use crate::{Config, early, jobs, repository, review as reviews};
 
@@ -279,11 +280,13 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
             let change = match *change {
                 Change::Finished {
                     check,
-                    look: Some(look),
+                    look: Some(mut look),
                     since,
                     ..
                 } => {
                     let held = held(db, &run, &look.items).await?;
+                    let saved = Saved::of(db, work, [&*look]).await?;
+                    saved.check(&mut look, &held);
                     let (look, keys) = shown(*look, &held).unzip();
                     Change::Finished {
                         check,
@@ -294,11 +297,15 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                 }
                 Change::Done {
                     checks,
-                    looks,
+                    mut looks,
                     unshown,
                     ..
                 } => {
                     let held = held(db, &run, looks.iter().flat_map(|look| &look.items)).await?;
+                    let saved = Saved::of(db, work, &looks).await?;
+                    for look in &mut looks {
+                        saved.check(look, &held);
+                    }
                     let keys = looks
                         .iter()
                         .map(|look| (look.check.clone(), review::keys(&look.items, &held)))
@@ -652,8 +659,13 @@ pub(crate) fn unshown(source: &Source, proof: &Proof) -> Vec<fearlezz_proof::Ite
         .collect()
 }
 
-/// The runs `run_statements` read, newest first, each with its proof once done.
-fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
+/// The runs of work `work` that `run_statements` read, newest first, each with its proof once
+/// done, with only the evidence of a film that varies by itself that is of files the host knows.
+async fn assemble(
+    db: &D1Database,
+    work: &str,
+    results: &[D1Result],
+) -> worker::Result<Vec<(Run, Option<Proof>)>> {
     let [runs, checks, held] = results else {
         return Err(worker::Error::RustError(
             "D1 answered another number of results".into(),
@@ -661,7 +673,8 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
     };
     let checks = checks.results::<CheckRow>()?;
     let held = held.results::<HeldRow>()?;
-    runs.results::<ShownRun>()?
+    let mut read_back = runs
+        .results::<ShownRun>()?
         .into_iter()
         .map(|run| {
             let files: Files = held
@@ -691,23 +704,42 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
                 })
                 .collect::<worker::Result<Vec<_>>>()?;
             let proof = run.proof.as_deref().map(read::<Proof>).transpose()?;
-            let source = read::<Source>(&run.source)?;
-            let unshown = proof.as_ref().map(|p| unshown(&source, p));
             Ok((
                 Run {
-                    source,
+                    source: read(&run.source)?,
                     state: state(&run.state),
                     id: run.id,
                     head: run.head,
                     base: run.base,
                     opened: run.opened,
                     checks,
-                    unshown: unshown.unwrap_or_default(),
+                    unshown: Vec::new(),
                 },
                 proof,
+                files,
             ))
         })
-        .collect()
+        .collect::<worker::Result<Vec<_>>>()?;
+    let looks = read_back.iter().flat_map(|(run, proof, _)| {
+        let of_checks = run.checks.iter().filter_map(|c| c.look.as_ref());
+        of_checks.chain(proof.iter().flat_map(|p| &p.looks))
+    });
+    let saved = Saved::of(db, work, looks).await?;
+    for (run, proof, files) in &mut read_back {
+        for look in run.checks.iter_mut().filter_map(|c| c.look.as_mut()) {
+            saved.check(look, files);
+        }
+        if let Some(proof) = proof {
+            for look in &mut proof.looks {
+                saved.check(look, files);
+            }
+            run.unshown = unshown(&run.source, proof);
+        }
+    }
+    Ok(read_back
+        .into_iter()
+        .map(|(run, proof, _)| (run, proof))
+        .collect())
 }
 
 /// Everything a page needs of a work, read in one batch so it is one consistent moment: the
@@ -760,7 +792,11 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
     Ok(Some(Snapshot {
         seq,
         work: row.work(),
-        runs: assemble(runs)?.into_iter().map(|(run, _)| run).collect(),
+        runs: assemble(db, work, runs)
+            .await?
+            .into_iter()
+            .map(|(run, _)| run)
+            .collect(),
         review,
         verdicts,
         early: early::yeses(yeses)?,
@@ -836,7 +872,7 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         .collect();
     let pull = pull.results::<PullRow>()?.into_iter().next();
     Ok(OfHead {
-        runs: assemble(runs)?,
+        runs: assemble(db, work, runs).await?,
         actions: Actions {
             legs: jobs::legs(legs)?,
             attempts: jobs::attempts(attempts)?,

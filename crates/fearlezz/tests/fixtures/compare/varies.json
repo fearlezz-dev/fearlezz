@@ -49,6 +49,11 @@
   "varies": {
    "run": 41,
    "commit": "b",
+   "films": {
+    "saved": "5555555555555555555555555555555555555555555555555555555555555555",
+    "before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
    "shows": {
     "verdict": "same",
     "still": false,
@@ -1046,6 +1051,59 @@
     "varies": {
      "differs": {
       "states_after": 4
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which files it is of",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": null
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which file is the base's other film",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "saved": null
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which file is the base's film of this run",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "before": null
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which file is this film",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "after": null
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's two films one and the same file, yet found to differ",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "saved": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
      }
     }
    }

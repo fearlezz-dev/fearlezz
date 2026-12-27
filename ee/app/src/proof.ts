@@ -1254,6 +1254,10 @@ run: number,
  */
 commit: string, 
 /**
+ * The three films it is found in, by what is in their files.
+ */
+films: Films, 
+/**
  * That film, as the before, against the whole film of the change.
  */
 shows: Comparison, 
@@ -1261,6 +1265,20 @@ shows: Comparison,
  * The base's film of this run, as the before, against that film.
  */
 differs: Comparison, };
+
+export type Films = { 
+/**
+ * The base commit's, as the base branch's own run saved it.
+ */
+saved: string, 
+/**
+ * The base commit's of this run, the picture's before.
+ */
+before: string, 
+/**
+ * The change's, the picture's after.
+ */
+after: string, };
 
 export type PictureParts = { 
 /**

@@ -53,7 +53,10 @@ export function variesByItself({ look, picture: p }: Shown): boolean {
   if (!c || p.flaky || p.kind !== "film" || p.change !== "changed") return false;
   // Older evidence names no commit, or lacks a comparison.
   if (varies?.commit !== look.base_commit || !Number.isInteger(varies.run) || !varies.shows || !varies.differs) return false;
-  const { shows, differs } = varies;
+  const { shows, differs, films } = varies;
+  // Older evidence does not say which files it is of, and a film never differs from itself. That
+  // they are the very files is the host's to check, before a page gets it.
+  if (!films?.saved || !films.before || !films.after || films.before === films.saved || films.before === films.after) return false;
   return (
     [c, shows, differs].every(isSure) &&
     before(differs) === before(c) &&
