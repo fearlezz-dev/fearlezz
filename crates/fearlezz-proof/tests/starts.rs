@@ -146,16 +146,11 @@ fn a_run_of_an_older_commit_or_another_branch_is_not_the_pull_requests() {
         from: None,
         ..open(1)
     };
-    assert!(
-        ids(
-            &gone,
-            &[Run {
-                from: None,
-                ..run(1)
-            }]
-        )
-        .is_empty()
-    );
+    let run = Run {
+        from: None,
+        ..run(1)
+    };
+    assert_eq!(ids(&gone, &[run]), Vec::<u64>::new());
 }
 
 #[test]
@@ -166,8 +161,8 @@ fn a_newer_run_of_the_same_workflow_replaces_a_held_one() {
         ..run(2)
     };
     // Whatever order GitHub lists them in.
-    assert!(ids(&open(1), &[going.clone(), run(1)]).is_empty());
-    assert!(ids(&open(1), &[run(1), going.clone()]).is_empty());
+    assert_eq!(ids(&open(1), &[going.clone(), run(1)]), Vec::<u64>::new());
+    assert_eq!(ids(&open(1), &[run(1), going.clone()]), Vec::<u64>::new());
     // Another workflow's run replaces nothing.
     let other = Run {
         workflow: 8,
@@ -180,7 +175,7 @@ fn a_newer_run_of_the_same_workflow_replaces_a_held_one() {
 
 #[test]
 fn two_pull_requests_from_one_branch_leave_it_unclear_which_waits() {
-    assert!(numbers(&[run(1)], &[open(1), open(2)]).is_empty());
+    assert_eq!(numbers(&[run(1)], &[open(1), open(2)]), Vec::<u64>::new());
     let other = Open {
         branch: "more".into(),
         ..open(3)

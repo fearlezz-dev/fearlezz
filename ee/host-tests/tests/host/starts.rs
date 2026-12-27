@@ -22,9 +22,9 @@ fn fork_pull(action: &str, repo: &str, number: u64, head: &str) -> Value {
 }
 
 /// The `workflow_run` webhook of run `run` of that pull request's commit `head`.
-fn fork_run(repo: &str, number: u64, run: u64, head: &str, status: &str, ended: Value) -> Value {
+fn fork_run(repo: &str, number: u64, run: u64, head: &str, status: &str, ended: &Value) -> Value {
     json!({
-        "action": if status == "completed" && ended != "action_required" { "completed" } else { "requested" },
+        "action": if status == "completed" && *ended != "action_required" { "completed" } else { "requested" },
         "workflow_run": {
             "id": run,
             "run_attempt": 1,
@@ -51,7 +51,7 @@ fn hold(repo: &str, number: u64, run: u64) -> String {
         run,
         &head,
         "completed",
-        json!("action_required"),
+        &json!("action_required"),
     ));
     head
 }
@@ -105,7 +105,11 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
     let sweep = Sweep::hold();
     let asked = github.asked("GET", &listed);
     let seen = home(&writer);
-    assert_eq!(github.asked("GET", &listed), asked);
+    assert_eq!(
+        github.asked("GET", &listed),
+        asked,
+        "a page asked GitHub for them"
+    );
     drop(sweep);
     let start = &seen["starts"]
         .as_array()
@@ -113,14 +117,22 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
         .iter()
         .find(|s| s["pull"] == 801)
         .unwrap();
-    assert_eq!(start["url"], format!("https://github.com/{repo}/pull/801"));
+    assert_eq!(
+        start["url"],
+        format!("https://github.com/{repo}/pull/801"),
+        "{start:#}"
+    );
     // It is no ask, and nobody who may not start it hears of it.
     let asks = seen["asks"].as_array().unwrap();
     assert!(
         asks.iter().all(|a| a["work"]["repository"] != repo),
         "{seen:#}"
     );
-    assert!(starts(&reader, repo).is_empty());
+    assert_eq!(
+        starts(&reader, repo),
+        Vec::<u64>::new(),
+        "a reader may start none"
+    );
 
     // Someone started it on GitHub: it goes with the webhook, before the schedule runs.
     send_run(&fork_run(
@@ -129,9 +141,12 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
         8010,
         &head,
         "in_progress",
-        Value::Null,
+        &Value::Null,
     ));
-    assert!(!starts(&writer, repo).contains(&801));
+    assert!(
+        !starts(&writer, repo).contains(&801),
+        "it runs, and still shows"
+    );
 
     // Another one, closed while it waits.
     let head = hold(repo, 802, 8020);
@@ -140,14 +155,19 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
         false => Err(format!("{:#}", home(&writer))),
     });
     webhook("pull_request", &fork_pull("closed", repo, 802, &head));
-    assert!(!starts(&writer, repo).contains(&802));
+    assert!(
+        !starts(&writer, repo).contains(&802),
+        "it closed, and still shows"
+    );
     assert_eq!(
         github.asked("POST", &format!("/repos/{repo}/actions/runs/8010/approve")),
-        0
+        0,
+        "the host started one"
     );
     assert_eq!(
         github.asked("POST", &format!("/repos/{repo}/actions/runs/8020/approve")),
-        0
+        0,
+        "the host started one"
     );
 }
 
@@ -159,7 +179,7 @@ pub(crate) fn only_a_workflow_that_waits_to_start_is_shown() {
     // run, one is of a commit pushed over since.
     let head = commit("f811");
     webhook("pull_request", &fork_pull("opened", repo, 811, &head));
-    send_run(&fork_run(repo, 811, 8110, &head, "waiting", Value::Null));
+    send_run(&fork_run(repo, 811, 8110, &head, "waiting", &Value::Null));
     let head = hold(repo, 812, 8120);
     webhook(
         "workflow_job",
@@ -173,7 +193,7 @@ pub(crate) fn only_a_workflow_that_waits_to_start_is_shown() {
         }),
     );
     let head = hold(repo, 813, 8130);
-    send_run(&fork_run(repo, 813, 8131, &head, "queued", Value::Null));
+    send_run(&fork_run(repo, 813, 8131, &head, "queued", &Value::Null));
     hold(repo, 814, 8140);
     let pushed = commit("f814b");
     webhook(
@@ -200,7 +220,7 @@ pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long
     let sql = |set: &str| {
         world().worker.sql(&format!(
             "UPDATE start_reads SET {set} WHERE repo = '{repo}'"
-        ))
+        ));
     };
     let failing = world().github.fail(
         &format!("/repos/{repo}/actions/runs"),
@@ -214,8 +234,9 @@ pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long
         "one failed read drops nothing"
     );
     sql("read = unixepoch() - 7300");
-    assert!(
-        starts(&writer, repo).is_empty(),
+    assert_eq!(
+        starts(&writer, repo),
+        Vec::<u64>::new(),
         "nobody knows that it still waits"
     );
     drop(failing);
