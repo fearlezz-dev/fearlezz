@@ -1,5 +1,5 @@
 //! Which network the host tests run on (`host/network.rs`), asked of a program that settles it as
-//! they do: this one, started with `settle`.
+//! they do: this one, started with `SETTLE`.
 
 #[cfg(target_os = "linux")]
 #[path = "host/network.rs"]
@@ -8,12 +8,17 @@ mod network;
 #[cfg(target_os = "linux")]
 use std::process::ExitCode;
 
+/// The first argument that starts this program to settle its network, no word a person filters
+/// the tests by.
+#[cfg(target_os = "linux")]
+const SETTLE: &str = "__settle-network";
+
 #[cfg(not(target_os = "linux"))]
 fn main() {}
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("settle") {
+    if std::env::args().nth(1).as_deref() == Some(SETTLE) {
         return settle();
     }
     let args = libtest_mimic::Arguments::from_args();
@@ -61,7 +66,7 @@ mod linux {
     /// its errors, and its process.
     fn settled(tools: Option<&Path>) -> (String, String, u32) {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["settle", "a b", "--c"])
+        cmd.args([super::SETTLE, "a b", "--c"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if let Some(tools) = tools {

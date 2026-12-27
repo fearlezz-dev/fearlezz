@@ -1,8 +1,9 @@
-// Page tests on a network of their own, those here and the proof host's (ee/app). Chromium gives up everything it is loading when the
-// machine's network changes (ERR_NETWORK_CHANGED), also what comes over loopback, and a container
-// that starts or stops anywhere on the machine changes it: the page then stays blank until its
-// test runs out of time. On Linux a program may have a network with nothing but loopback, which
-// nothing else changes, so the tests, the page's server and the browsers go there together.
+// Page tests on a network of their own, those here and the proof host's (ee/app). Chromium gives up
+// everything it is loading when the machine's network changes (ERR_NETWORK_CHANGED), also what
+// comes over loopback, and a container that starts or stops anywhere on the machine changes it: the
+// page then stays blank until its test runs out of time. On Linux a program may have a network with
+// nothing but loopback, which nothing else changes, so the tests, the page's server and the
+// browsers go there together.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
