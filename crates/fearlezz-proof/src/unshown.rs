@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::events::{Run, RunState, Source};
 use crate::look::{Change, Item as Picture};
 use crate::suppressions::Suppression;
 use crate::{DID_NOT_RUN_FIX, Item, Proof, Ran, Verdict, plural, test_names};
@@ -219,6 +220,33 @@ impl Proof {
         self.seen = Some(self.seen());
         self.blank = self.blanks();
         self.looks.clear();
+    }
+
+    /// Takes back a gate's word that no picture may show the claim ([`Proof::leave_looks`]) when
+    /// one of its legs has one that may. The gate said so by evidence that a film varies by
+    /// itself, and a reader that leaves some of it out ([`Look::keep_evidence`]) asks a person to
+    /// look at that film, who may see the change there. `older` are the runs that opened before
+    /// the gate's, newest first, with only the evidence the reader believes: of each leg of
+    /// `head` the newest that was not cancelled counts, as in its review.
+    ///
+    /// [`Look::keep_evidence`]: crate::look::Look::keep_evidence
+    pub fn hear_legs<'a>(&mut self, head: &str, older: impl IntoIterator<Item = &'a Run>) {
+        if self.seen != Some(false) {
+            return;
+        }
+        let mut heard = BTreeSet::new();
+        let shows = older
+            .into_iter()
+            .filter(|run| run.head == head && run.state != RunState::Cancelled)
+            .filter(|run| match &run.source {
+                Source::Ci { leg: Some(leg), .. } => heard.insert(leg),
+                Source::Ci { .. } | Source::Local { .. } => false,
+            })
+            .flat_map(|run| &run.checks)
+            .filter_map(|check| check.look.as_ref())
+            .flat_map(|look| &look.items)
+            .any(may_show);
+        self.seen = Some(shows);
     }
 
     /// The checks whose changed tests should show what the change claims and do not. None when

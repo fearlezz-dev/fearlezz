@@ -329,6 +329,8 @@ fn a_film_put_over_main_s_is_no_evidence() {
         said.contains("is not the film the base branch saved"),
         "{said}"
     );
+    // Nothing was compared, so the log does not say it was.
+    assert!(!said.contains("compared with the film of"), "{said}");
 }
 
 type Edit = fn(&mut Value);

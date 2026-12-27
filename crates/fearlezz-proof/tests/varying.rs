@@ -3,6 +3,7 @@
 
 use fearlezz_proof::Proof;
 use fearlezz_proof::asked::{Link, Part, Seen, Standing};
+use fearlezz_proof::events::Run;
 use fearlezz_proof::look::Look;
 use serde_json::{Value, json};
 
@@ -145,4 +146,73 @@ fn a_film_that_varies_by_itself_shows_no_part_of_the_work() {
         ..Part::new("a part")
     };
     assert_eq!(seen.part(&part).unwrap().standing, Standing::Weak);
+}
+
+/// A run of head `head` whose check took `film`, on the leg `leg`.
+fn leg(leg: &str, head: &str, state: &str, film: &Value) -> Run {
+    serde_json::from_value(json!({
+        "id": leg, "head": head, "base": "main", "state": state, "opened": 1.0,
+        "source": {
+            "kind": "ci", "job": "leg", "run_id": 1, "run_attempt": 1, "runner_name": "r",
+            "leg": leg, "planned": [leg],
+        },
+        "checks": [{"id": "screens", "look": {
+            "check": "screens", "base_commit": "b", "base_result": "r", "items": [film],
+        }}],
+    }))
+    .unwrap()
+}
+
+/// A gate says that no picture may show the claim before the host judged the evidence its legs
+/// found. A film whose evidence the host left out asks a person, who may see the change there.
+#[test]
+fn a_gate_warns_of_a_claim_no_picture_shows_only_while_the_evidence_holds() {
+    let varies = cases()["film"].clone();
+    let mut asks = varies.clone();
+    merge(&mut asks, &json!({"varies": null}));
+    let mut same = asks.clone();
+    merge(&mut same, &json!({"change": "same"}));
+    let mut flaky = asks.clone();
+    merge(&mut flaky, &json!({"flaky": true}));
+    let mut gate = proof(&varies);
+    gate.leave_looks();
+    assert_eq!(gate.seen, Some(false));
+    let hears = |older: &[Run]| {
+        let mut gate = gate.clone();
+        gate.hear_legs("h", older);
+        said(&gate)
+    };
+    let done = |name: &str, film: &Value| leg(name, "h", "done", film);
+
+    assert_eq!(hears(&[done("linux", &asks)]), [""; 0], "a person is asked");
+    assert_eq!(
+        hears(&[done("mac", &same), done("linux", &asks)]),
+        [""; 0],
+        "of any leg"
+    );
+    for (what, older) in [
+        ("no leg", vec![]),
+        ("the evidence holds", vec![done("linux", &varies)]),
+        ("nothing changed", vec![done("linux", &same)]),
+        ("a flaky film", vec![done("linux", &flaky)]),
+        ("another head", vec![leg("linux", "g", "done", &asks)]),
+        (
+            "a run that was cancelled",
+            vec![leg("linux", "h", "cancelled", &asks)],
+        ),
+        (
+            "a run a newer one of its leg replaced",
+            vec![done("linux", &same), done("linux", &asks)],
+        ),
+    ] {
+        assert_eq!(hears(&older), [CLAIM], "{what}");
+    }
+
+    // A gate that saw a picture, or is too old to say, is not judged by its legs.
+    for seen in [Some(true), None] {
+        let mut gate = gate.clone();
+        gate.seen = seen;
+        gate.hear_legs("h", &[done("linux", &asks)]);
+        assert_eq!(gate.seen, seen);
+    }
 }

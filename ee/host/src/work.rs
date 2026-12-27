@@ -729,10 +729,15 @@ async fn assemble(
         for look in run.checks.iter_mut().filter_map(|c| c.look.as_mut()) {
             saved.check(look, files);
         }
-        if let Some(proof) = proof {
-            for look in &mut proof.looks {
-                saved.check(look, files);
-            }
+        for look in proof.iter_mut().flat_map(|p| &mut p.looks) {
+            saved.check(look, files);
+        }
+    }
+    // Only once every look is checked: a gate's proof is also read by its legs' looks.
+    for at in 0..read_back.len() {
+        let (newer, older) = read_back.split_at_mut(at + 1);
+        if let Some((run, Some(proof), _)) = newer.last_mut() {
+            proof.hear_legs(&run.head, older.iter().map(|(run, ..)| run));
             run.unshown = unshown(&run.source, proof);
         }
     }

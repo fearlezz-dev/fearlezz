@@ -909,6 +909,10 @@ fn main() {
             varying::an_open_page_hears_only_evidence_of_files_the_host_knows,
         ),
         (
+            "a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs",
+            varying::a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),

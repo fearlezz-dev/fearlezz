@@ -103,6 +103,7 @@ impl Saved {
             }
         };
         let started = Instant::now();
+        let mut compared = 0;
         for some in asking.chunks_mut(crate::look::at_once()) {
             let told: Vec<_> = std::thread::scope(|s| {
                 let told: Vec<_> = some
@@ -121,7 +122,10 @@ impl Saved {
                     ))
                 });
                 match told {
-                    Ok(evidence) => item.varies = evidence,
+                    Ok(evidence) => {
+                        item.varies = evidence;
+                        compared += 1;
+                    }
                     Err(why) => println!(
                         "look {check}: {} has no film of the base branch to compare with: {why:#}",
                         item.name
@@ -129,10 +133,13 @@ impl Saved {
                 }
             }
         }
-        println!(
-            "look {check}: {films} compared with the film of the base branch in {:.1} s",
-            started.elapsed().as_secs_f64()
-        );
+        if compared > 0 {
+            println!(
+                "look {check}: {} compared with the film of the base branch in {:.1} s",
+                fearlezz_proof::plural(compared, "film"),
+                started.elapsed().as_secs_f64()
+            );
+        }
     }
 
     /// The run that saved the pictures of `check`, and those pictures, when they are surely of

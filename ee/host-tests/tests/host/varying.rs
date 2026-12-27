@@ -207,6 +207,28 @@ fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool)
     let (job, look) = (job(pull), look(&LIVE, base, 90_010, edit));
     let files = LIVE.files();
     let run = job.open(&["screens"]);
+    let mut browser = listening(pull);
+    let ended = entry("screens", "passed");
+    let answer = job.finished_with_look(&run.id, &ended, &files, &look);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    for (_, bytes) in files {
+        job.send(bytes);
+    }
+    let claim = json!({"claim": "feature", "untested": ["src/lib.rs"]});
+    let answer = job.close_with(&run.id, &[ended], &[look], &files, &claim);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let finished = hear(&mut browser, "c.kind === 'finished' && c.look");
+    let done = hear(&mut browser, "c.kind === 'done'");
+    let varies = |look: &Value| look["items"][0]["varies"].is_object();
+    (
+        varies(&finished["look"]),
+        varies(&done["looks"][0]),
+        done.get("unshown").is_some(),
+    )
+}
+
+/// The page of pull request `pull`, open, which keeps what it hears.
+fn listening(pull: u64) -> browser::Browser {
     let page = format!("/owner/review/pull/{pull}");
     let mut browser = browser::Browser::start();
     browser.open(&format!("{}{page}", world().worker.url));
@@ -220,28 +242,14 @@ fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool)
          socket.onopen = () => done(true); }})",
     ));
     browser.wait_for("window.seen.length > 0");
-    let ended = entry("screens", "passed");
-    let answer = job.finished_with_look(&run.id, &ended, &files, &look);
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    for (_, bytes) in files {
-        job.send(bytes);
-    }
-    let claim = json!({"claim": "feature", "untested": ["src/lib.rs"]});
-    let answer = job.close_with(&run.id, &[ended], &[look], &files, &claim);
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    let mut hear = |which: &str| {
-        let event = format!("window.seen.map((m) => m.change ?? m).find((c) => {which})");
-        browser.wait_for(&format!("!!{event}"));
-        browser.eval(&event)
-    };
-    let finished = hear("c.kind === 'finished' && c.look");
-    let done = hear("c.kind === 'done'");
-    let varies = |look: &Value| look["items"][0]["varies"].is_object();
-    (
-        varies(&finished["look"]),
-        varies(&done["looks"][0]),
-        done.get("unshown").is_some(),
-    )
+    browser
+}
+
+/// The first change `browser` heard, or still hears, that is as `which` says of `c`.
+fn hear(browser: &mut browser::Browser, which: &str) -> Value {
+    let event = format!("window.seen.map((m) => m.change ?? m).find((c) => {which})");
+    browser.wait_for(&format!("!!{event}"));
+    browser.eval(&event)
 }
 
 pub(crate) fn an_open_page_hears_only_evidence_of_files_the_host_knows() {
@@ -260,4 +268,38 @@ pub(crate) fn an_open_page_hears_only_evidence_of_files_the_host_knows() {
         (false, false, false),
         "a film main did not save"
     );
+}
+
+/// A gate says that no picture shows its claim by the evidence its legs found, which it cannot
+/// check. While the host believes it the page warns of the claim; where the host asks a person
+/// to look at the film it does not, live and read later alike.
+pub(crate) fn a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs() {
+    let base = commit("ba5eb");
+    let main = Job::push("owner/review", "main").at(&base, 90_011);
+    saved(&main, "passed", SAVED);
+    let unknown = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let cases: [(u64, Edit, bool); 2] = [
+        (933, Box::new(|_| {}), true),
+        (934, Box::new(unknown), false),
+    ];
+    for (pull, edit, warns) in cases {
+        let leg = job(pull).leg("linux", &["linux"]);
+        let files = FILMS.files().map(|(path, bytes)| (path, bytes.to_vec()));
+        let look = look(&FILMS, &base, 90_011, edit);
+        proven(&leg, &look, &files, &json!({"leg": "linux"}));
+        let gate = leg.gate(&["linux"]);
+        let run = gate.open(&[]);
+        let mut browser = listening(pull);
+        let claim = json!({"claim": "feature", "untested": ["src/lib.rs"], "seen": false});
+        let answer = gate.close_with(&run.id, &[entry("screens", "passed")], &[], &[], &claim);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let done = hear(&mut browser, "c.kind === 'done'");
+        assert_eq!(done.get("unshown").is_some(), warns, "{pull}: {done:#}");
+        let waits = review_of(pull)["state"] == "waits";
+        assert_eq!(waits, !warns, "{pull}: a person is asked, or warned of");
+        let shown = live(&format!("/owner/review/pull/{pull}"), &[]).json();
+        assert_eq!(shown["runs"][0]["id"], run.id.as_str(), "{shown:#}");
+        let said = shown["runs"][0].get("unshown").is_some();
+        assert_eq!(said, warns, "{pull}: {shown:#}");
+    }
 }
