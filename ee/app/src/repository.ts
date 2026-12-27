@@ -4,7 +4,7 @@
 // lays out its sections: which key jumps to which, and the shapes its drawings take from the
 // repository's health (how a run spends its time, each check's trend).
 
-import type { CheckHealth, LaneCheck, Lane, Listed, Listing } from "./proof";
+import type { CheckHealth, LaneCheck, Lane, Listed, ListedStanding, Listing } from "./proof";
 
 /** The works of a repository as its page shows them, with its default branch when known. */
 export type Works = { repository: string; main?: string | null | undefined; works: Listed[]; cut?: boolean };
@@ -23,6 +23,13 @@ export function conflictOf(listed: Listed): string | undefined {
   if (listed.work.closed || listed.standing === "conflict") return undefined;
   return listed.conflict ?? undefined;
 }
+
+/** Whether its newest run is a local one, the word of whoever ran it. */
+export const isLocal = (listed: Listed): boolean => listed.latest?.source.kind === "local";
+
+/** Where a default branch stands by its work: `local` when its newest run was a local one, however
+ * that went, since it proves nothing of the branch. */
+export const branchStands = (main: Listed): ListedStanding | "local" => (isLocal(main) ? "local" : main.standing);
 
 /** Which group a work is in: a closed pull request's is done whatever its run said, and a head
  * that conflicts with its base needs a push, also one that passed. What waits for a person is

@@ -32,6 +32,7 @@ import {
   SECTIONS,
   type SectionId,
   type Works,
+  branchStands,
   dur,
   failsMost,
   openSummary,
@@ -211,9 +212,9 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
         </h1>
         <Show when={props.main}>
           {(main) => (
-            <a class={`rp-main is-${main().standing}`} href={main().path} data-main data-state={main().standing}>
+            <a class={`rp-main is-${branchStands(main())}`} href={main().path} data-main data-state={branchStands(main())}>
               <code>{main().work.branch}</code>
-              <span class="rp-main-word">{main().word}</span>
+              <span class="rp-main-word">{branchStands(main()) === "local" ? "local run" : main().word}</span>
               <span class="rp-quiet">{ago(props.now - main().active)}</span>
             </a>
           )}

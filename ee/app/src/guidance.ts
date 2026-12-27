@@ -5,7 +5,7 @@
 
 import type { Admin, AdminRead } from "./admin";
 import type { Listed } from "./proof";
-import { type Works, type SectionId, conflictOf, sections } from "./repository";
+import { type Works, type SectionId, conflictOf, isLocal, sections } from "./repository";
 
 /** Where a step leads: another page, or a section of this one. */
 type Way = { path: string } | { section: SectionId };
@@ -63,7 +63,8 @@ function held(admin: Admin): string {
 export function guidance(state: Works, admin: Admin | undefined): Step[] {
   const { main, groups } = sections(state);
   const steps: Step[] = [];
-  if (main && needsAction(main)) steps.push({ kind: "branch", name: main.work.branch, ...ask(main), path: main.path });
+  // A local run proves nothing of the default branch, so it asks nothing of anyone either.
+  if (main && !isLocal(main) && needsAction(main)) steps.push({ kind: "branch", name: main.work.branch, ...ask(main), path: main.path });
   const [first, ...more] = groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works.filter(needsAction));
   if (first) {
     const pull = first.work.pull;
