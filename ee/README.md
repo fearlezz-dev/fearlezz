@@ -303,7 +303,8 @@ differ; films play on one clock, the comparison's timeline aligned at their mark
 footage in a stretch holds its frame, under a veil when the stretch is long enough to see), with a lane per film and a jump to each change. A text shows as
 its diff, line by line with the words that differ marked, read from the files origin. Flaky
 pictures show, marked. So does a changed film that varies by itself, with where and when the base
-commit's own films differ there and a link to the run that filmed it. `j` and `k` step between pictures, `1` to `5` pick the way to compare.
+commit's own films differ there and a link to the run that filmed it. `j` and `k` step between
+pictures, `1` to `5` pick the way to compare.
 After the last looks right the review goes back to the work, once its stamp was seen and the host
 took every answer; a refusal, or anything a person does meanwhile, keeps it open.
 

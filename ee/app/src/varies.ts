@@ -40,9 +40,9 @@ function covers(v: Moment, m: Moment): boolean {
  * same marks, and neither later than a film may be. */
 const isSure = (c: Comparison) => !c.still && !c.marks_changed && c.size_before[0] === c.size_after[0] && c.size_before[1] === c.size_after[1] && withinBudget(c);
 
-/** What a comparison says its films are: their size and length. */
-const before = (c: Comparison) => `${c.size_before.join("x")} ${c.total_before}`;
-const after = (c: Comparison) => `${c.size_after.join("x")} ${c.total_after}`;
+/** What a comparison says its films are: their size, length and number of states. */
+const before = (c: Comparison) => `${c.size_before.join("x")} ${c.total_before} ${c.states_before}`;
+const after = (c: Comparison) => `${c.size_after.join("x")} ${c.total_after} ${c.states_after}`;
 
 /** Whether a changed film shows nothing the base commit did not show by itself. Whatever is
  * missing, unclear, at odds with itself or of another commit than the look's base leaves the film
@@ -61,6 +61,8 @@ export function variesByItself({ look, picture: p }: Shown): boolean {
     after(shows) === after(c) &&
     shows.verdict !== "changed" &&
     shows.moments.length === 0 &&
+    shows.pairs.every((p) => p.px === 0) &&
+    c.verdict === "changed" &&
     differs.verdict === "changed" &&
     c.moments.length > 0 &&
     c.moments.every((m) => differs.moments.some((v) => covers(v, m)))

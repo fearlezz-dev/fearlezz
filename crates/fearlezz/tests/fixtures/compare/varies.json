@@ -989,6 +989,66 @@
      ]
     }
    }
+  },
+  {
+   "what": "a changed film whose comparison calls it the same",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "verdict": "same"
+    }
+   }
+  },
+  {
+   "what": "the base's other film called the same, with states that differ",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "pairs": [
+       {
+        "before": 1,
+        "after": 1,
+        "before_frame": 30,
+        "after_frame": 30,
+        "before_at": 1.0,
+        "after_at": 1.0,
+        "px": 900,
+        "boxes": [
+         [
+          10,
+          10,
+          70,
+          50
+         ]
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared with a film of other states",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "states_after": 4
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films, the second of other states than the one that looks like this",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "states_after": 4
+     }
+    }
+   }
   }
  ]
 }

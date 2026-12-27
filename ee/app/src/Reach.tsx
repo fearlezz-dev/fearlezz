@@ -3,7 +3,7 @@ import { notesOn } from "./notes";
 import { isPhone } from "./phone";
 import { type Screen, type Shown, isFilm, title } from "./pictures";
 import type { Run, Snapshot } from "./proof";
-import { MOVES, type Standing, moved, shape, shapeOf, standingFrom, tally, toggled } from "./board";
+import { MOVES, type Standing, moved, neverWord, shape, shapeOf, standingFrom, tally, toggled } from "./board";
 import { SCOPES, type Scope, standingOf } from "./review";
 import { Thumb } from "./Thumb";
 import { Button } from "./parts/Button";
@@ -176,7 +176,7 @@ export function Reach(props: {
   const tag = (q: Shown) => {
     const s = standing(q);
     if (picked().has(q.key)) return s === "right" ? "already right" : s === "note" ? "resolves note" : "to mark";
-    return s === "right" ? "looks right" : s === "note" ? "has a note" : s === "never" ? (q.picture.change === "same" ? "unchanged" : "asks for no look") : q.key === props.shown.key ? "on the stage" : "waits";
+    return s === "right" ? "looks right" : s === "note" ? "has a note" : s === "never" ? neverWord(q, standingOf(props.state, props.run, q)) : q.key === props.shown.key ? "on the stage" : "waits";
   };
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 

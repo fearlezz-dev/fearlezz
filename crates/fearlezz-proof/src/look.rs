@@ -147,6 +147,8 @@ impl Varies {
             && after(shows) == after(c)
             && shows.verdict != Verdict::Changed
             && shows.moments.is_empty()
+            && shows.pairs.iter().all(|p| p.px == 0)
+            && c.verdict == Verdict::Changed
             && differs.verdict == Verdict::Changed
             && !c.moments.is_empty()
             && c.moments
@@ -155,14 +157,14 @@ impl Varies {
     }
 }
 
-/// What a comparison says its before film is: its size and length.
-fn before(c: &Comparison) -> ((usize, usize), f64) {
-    (c.size_before, c.total_before)
+/// What a comparison says its before film is: its size, length and number of states.
+fn before(c: &Comparison) -> ((usize, usize), f64, usize) {
+    (c.size_before, c.total_before, c.states_before)
 }
 
 /// The same of its after film.
-fn after(c: &Comparison) -> ((usize, usize), f64) {
-    (c.size_after, c.total_after)
+fn after(c: &Comparison) -> ((usize, usize), f64, usize) {
+    (c.size_after, c.total_after, c.states_after)
 }
 
 /// A picture's name in parts, as its check's `names` pattern splits it, so a review lists
