@@ -12,6 +12,7 @@ import {
   Match,
   Show,
   Switch,
+  createComputed,
   createEffect,
   createResource,
   createSignal,
@@ -196,9 +197,9 @@ export function AdminSection(props: {
   };
 
   // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
-  // button and /accept only ask; Enter accepts and Esc takes the ask back. The question is of the
-  // proof shown when it was asked, copied since reading again changes a row in place, and only
-  // that run is ever accepted.
+  // button and /accept only ask; Enter accepts, and Esc or Enter on Cancel takes the ask back. The
+  // question is of the proof shown when it was asked, copied since reading again changes a row in
+  // place, and only that run is ever accepted.
   const [confirming, setConfirming] = createSignal<{
     path: string;
     run: string;
@@ -218,8 +219,9 @@ export function AdminSection(props: {
     setConfirming(undefined);
   };
   // The question ends once that very proof is no longer shown, whoever had Admin read again, and
-  // does not come back with it.
-  createEffect(() => {
+  // does not come back with it. Computed, so before the page takes its buttons away: an effect
+  // comes after, when the focus is lost already.
+  createComputed(() => {
     const c = confirming();
     if (c && !admin()?.weaker.some((w) => w.path === c.path && proofOf(w) === c.proof))
       endQuestion();
@@ -265,8 +267,11 @@ export function AdminSection(props: {
       if (e.key !== "Enter" && e.key !== "Escape") return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (e.key === "Enter") confirmed();
-      else setConfirming(undefined);
+      // A held key repeats, also the Enter that asked: only a press of its own answers.
+      if (e.repeat) return;
+      const onCancel = e.target instanceof Element && e.target.closest("[data-accept-no]");
+      if (e.key === "Escape" || onCancel) endQuestion();
+      else confirmed();
     };
     document.addEventListener("keydown", keys, true);
     onCleanup(() => document.removeEventListener("keydown", keys, true));
@@ -426,7 +431,7 @@ export function AdminSection(props: {
                 confirming={confirming()?.path}
                 onAccept={askAccept}
                 onConfirm={confirmed}
-                onCancel={() => setConfirming(undefined)}
+                onCancel={endQuestion}
               />
               <Owed
                 admin={a()}
@@ -700,6 +705,7 @@ function Weaker(props: {
                         kind="text"
                         keyHint="Esc"
                         onClick={() => props.onCancel()}
+                        data-accept-no
                       >
                         Cancel
                       </Button>

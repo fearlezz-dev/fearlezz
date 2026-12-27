@@ -218,7 +218,9 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   minute while the page is seen, and when the person comes back to it, but not once a read
   somebody asked for failed, until Try again. The question to accept a weaker proof is of exactly
   the proof shown when it was asked (its run, commit and weakenings): it ends when Admin read
-  again shows another or cannot be read, so Enter never accepts one nobody was asked about.
+  again shows another or cannot be read, so Enter never accepts one nobody was asked about. Enter
+  on Cancel cancels, a held Enter answers nothing, and the focus a button of an ended question had
+  goes on to the section.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it.
 
