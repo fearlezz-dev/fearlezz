@@ -121,9 +121,13 @@ test("many workflows to start stay one line, the rest a step away", async ({ pag
   const rest = page.locator("[data-starts]").getByRole("button");
   await expect(rest).toHaveText("3 more");
   await expect(rest).toHaveAttribute("aria-expanded", "false");
+  // It looks like something to press, as the links beside it do, closed and open.
+  await expect(rest).toHaveCSS("text-decoration-line", "underline");
   await rest.press("Enter");
   await expect(page.locator("[data-start]:visible")).toHaveCount(8);
   await expect(rest).toHaveAttribute("aria-expanded", "true");
+  await expect(rest).toHaveText("Show fewer");
+  await expect(rest).toHaveCSS("text-decoration-line", "underline");
   await expect(rest).toBeFocused();
   await expect(page).toHaveURL((url) => url.pathname === "/");
   await stills(page, "needs/starts-open");
