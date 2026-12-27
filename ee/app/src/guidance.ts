@@ -114,6 +114,6 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false): string {
 export function partLine(admin: AdminRead, cut = false): string | undefined {
   const lost = admin.kind === "failed" || (admin.kind === "admin" && admin.old);
   const some = admin.kind === "admin" && admin.admin.swept.cut;
-  const said = [cut && "More may be open than fit here.", lost ? LOST : some && !cut && "Admin looks only at the most active changes."];
+  const said = [cut && "More may be open than fit here.", lost ? LOST : some && "Admin looks only at the most active changes."];
   return said.filter(Boolean).join(" ") || undefined;
 }
