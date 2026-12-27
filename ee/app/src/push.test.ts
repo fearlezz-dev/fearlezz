@@ -8,6 +8,11 @@ describe("push", () => {
     expect(kinds).toEqual(["merge", "look", "accept", "stuck", "conflict"]);
   });
 
+  test("the merge row says a draft pushes nothing, as the host asks to merge none", () => {
+    const merge = KINDS.find((k) => k.kind === "merge");
+    expect(merge?.when).toBe("its proof passed, every picture looks right and it is not a draft");
+  });
+
   test("a browser's row says its platform and when push was turned on", () => {
     const now = 1_795_000_000_000;
     expect(browserWords({ id: "a", name: "Firefox", platform: "Linux", added: now - 3 * 86_400_000 }, now)).toBe("Linux · added 3 days ago");

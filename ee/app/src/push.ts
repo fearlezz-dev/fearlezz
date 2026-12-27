@@ -15,7 +15,7 @@ export type Push = { browsers: Browser[]; off: AskKind[] };
 /** Every kind of ask, in the order the table lists them, with what it is called and when it
  * pushes. */
 export const KINDS: { kind: AskKind; name: string; when: string }[] = [
-  { kind: "merge", name: "Merge", when: "its proof passed and every picture looks right" },
+  { kind: "merge", name: "Merge", when: "its proof passed, every picture looks right and it is not a draft" },
   { kind: "look", name: "Look", when: "a picture changed and waits for your look" },
   { kind: "accept", name: "Accept", when: "a change weakens the proof and waits for an admin" },
   { kind: "stuck", name: "Stuck", when: "a review stayed stuck after the host looked again" },
