@@ -101,6 +101,31 @@ describe("what a repository's page says needs action", () => {
     }
   });
 
+  test("what waits on a change still asks while a local run of it goes, since that moves no review", () => {
+    const by = (source: object) => ({ latest: { head: "a", source, state: "running", failed: 0 } as unknown as NonNullable<Listed["latest"]> });
+    const waits = ["a weakening to accept"];
+    const local = by({ kind: "local", login: "mara" });
+    expect(guidance(works(listed("weaker", "running", { ...local, weakened: true, waits })), undefined)).toEqual([
+      { kind: "change", name: "feat: weaker", number: 7, detail: "a weakening to accept", act: "Review it", path: "/owner/site/weaker" },
+    ]);
+    expect(guidance(works(listed("clean", "running", local)), undefined)).toEqual([]);
+    // CI is making the proof anew: what waits is known once it is there.
+    expect(guidance(works(listed("ci", "running", { ...by({ kind: "ci" }), waits })), undefined)).toEqual([]);
+  });
+
+  test("a stuck review is asked for once: with its work when that needs action already, else with Admin", () => {
+    const at = (path: string) => ({ ...stuck, path });
+    const held = admin({ stuck: [at("/owner/site/one"), at("/owner/site/two"), at("/owner/site/main"), at("/owner/site/run")] });
+    const steps = guidance(works(main("cancelled"), listed("one", "cancelled"), listed("two", "cancelled"), listed("run", "running")), held);
+    expect(steps.map((s) => [s.kind, s.name])).toEqual([
+      ["branch", "main"],
+      ["change", "feat: one"],
+      ["more", "1 more change needs action"],
+      ["admin", "1 review is stuck"],
+    ]);
+    expect(guidance(works(listed("one", "cancelled")), admin({ stuck: [at("/owner/site/one")] })).map((s) => s.kind)).toEqual(["change"]);
+  });
+
   test("Admin is named for what does not settle by itself, never for what is only on its way", () => {
     const owed = { ...admin().owed, check_runs: 2, next_at: 60 };
     expect(guidance(works(), admin({ owed }))).toEqual([]);
