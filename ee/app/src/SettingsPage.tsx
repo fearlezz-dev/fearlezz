@@ -18,7 +18,7 @@ import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } 
 import { Frame } from "./shell/Frame";
 import { signInFrom } from "./place";
 import { retrying } from "./retrying";
-import { sentence } from "./sentence";
+import { sentence } from "./words";
 import { signOutHere } from "./signout";
 import "./settings.css";
 

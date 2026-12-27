@@ -15,7 +15,7 @@ import { type Entry, type Kind, commands, jumps, matching, mending, personal } f
 import { kept, leadsHome, opensPalette } from "./keys";
 import "../parts/drawing.css";
 import "./shell.css";
-import { stopped } from "../sentence";
+import { stopped } from "../words";
 import { signOutHere } from "../signout";
 
 const [open, setOpen] = createSignal(false);

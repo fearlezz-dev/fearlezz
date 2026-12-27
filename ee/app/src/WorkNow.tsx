@@ -5,7 +5,8 @@
 
 import { For, type JSX, Match, Show, Switch, createSignal } from "solid-js";
 import { dur } from "./repository";
-import { failedOf } from "./Failures";
+import { failedOf } from "./failed";
+import { nextOf } from "./guide";
 import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
@@ -13,16 +14,13 @@ import type { Merging, Review, Run, Snapshot } from "./proof";
 import { type Looker, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
 import { short } from "./short";
 import type { Looks } from "./rounds";
-import { sentence, stopped } from "./sentence";
 import { type Headline, conflictBeside, draftHeld, headline } from "./standing";
 import { StuckSheet, stuckShown } from "./StuckSheet";
 import { LookList, looksSaid } from "./WorkLooks";
 import { lastOf, webAddress } from "./work";
+import { list, sentence, stopped } from "./words";
 
 type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "draft" | "merge" | "calm";
-
-/** Names in a list as a sentence says them: `a`, `a and b`, `a, b and c`. */
-const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** The newest finished CI run of the head `review` is of: what an accept or a merge is asked on,
  * since a local run proves nothing. */
@@ -168,7 +166,9 @@ export function Now(props: {
                   fallback={
                     <>
                       <p class="wk-big">{sentence(props.line.detail)}</p>
-                      <p class="wk-soft">The agent reads the notes on its pictures and pushes again; the proof runs on that push.</p>
+                      <p class="wk-soft" data-next>
+                        {nextOf(props.run, props.state)}
+                      </p>
                       <div class="wk-act">{review("outline")}</div>
                     </>
                   }
@@ -206,6 +206,11 @@ export function Now(props: {
                 <section class="wk-sheet wk-in">
                   <p class="wk-big">{props.line.word}</p>
                   <p class="wk-soft">{sentence(props.line.detail)}</p>
+                  <Show when={props.line.tone === "look"}>
+                    <p class="wk-soft" data-next>
+                      A newer push took its place, so nobody needs to look.
+                    </p>
+                  </Show>
                   <Show when={pictured()}>
                     <div class="wk-act">{review("outline")}</div>
                   </Show>
