@@ -437,10 +437,13 @@ export const MANY: World = (() => {
   };
 })();
 
-/** `MANY` with a film in every fifth screen, which gives its row in the index a second line. */
+/** `MANY` with a film in every fifth screen, which gives its row in the index a second line, and
+ * only dark stills in its first, so the index's columns start with dark ones. */
 export const MANY_FILMS: World = (() => {
   const world = structuredClone(MANY);
-  const items = (world.live as Snapshot).runs[0]!.checks.find((c) => c.id === "ee-page-look")!.look!.items;
+  const look = (world.live as Snapshot).runs[0]!.checks.find((c) => c.id === "ee-page-look")!.look!;
+  const items = look.items.filter((p) => !/^screen-001\/.*light/.test(p.name));
+  look.items = items;
   for (let n = 5; n <= 125; n += 5)
     items.push({ name: `screen-${String(n).padStart(3, "0")}/desktop/light.webm`, kind: "film", change: "new", summary: "New: the base took no such film.", before: null, after: "looks/checkout/after.webm", comparison: null });
   return world;

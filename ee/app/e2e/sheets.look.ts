@@ -47,13 +47,23 @@ test("the sheet index keeps the room each row takes, with or without films, befo
   await openIndex(page);
   const rows = page.locator("[data-sidebar] [data-screen]");
   await expect(rows).toHaveCount(125);
-  await expect(rows.filter({ has: page.locator(".rv-cell.film") })).toHaveCount(25);
-  const heights = () => rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().height)));
-  const kept = await heights();
+  const all = () =>
+    rows.evaluateAll((all) =>
+      all.map((r) => ({
+        films: !!r.querySelector(".rv-cell.film"),
+        height: Math.round(r.getBoundingClientRect().height),
+        drawn: r.querySelector("[data-picture]")!.checkVisibility({ contentVisibilityAuto: true }),
+      })),
+    );
+  const kept = await all();
+  for (const films of [true, false]) expect(kept.some((r) => r.films === films && !r.drawn), "rows of each kind not drawn yet").toBe(true);
   await page.addStyleTag({ content: "[data-sidebar] [data-screen] { content-visibility: visible !important; }" });
-  const drawn = await heights();
-  expect(new Set(drawn).size, "rows of one line and of two").toBe(2);
-  const moved = drawn.flatMap((h, i) => (h === kept[i] ? [] : [`row ${i + 1}: ${kept[i]}px, then ${h}px`]));
+  const drawn = await all();
+  const [plain, films] = [false, true].map((films) => [...new Set(drawn.filter((r) => r.films === films).map((r) => r.height))]);
+  expect(plain, "a screen's stills on one line, whichever the first screen has").toHaveLength(1);
+  expect(films, "and its films on one more").toHaveLength(1);
+  expect(films![0]!).toBeGreaterThan(plain![0]!);
+  const moved = drawn.flatMap((r, i) => (r.height === kept[i]!.height ? [] : [`row ${i + 1}: ${kept[i]!.height}px, then ${r.height}px`]));
   expect(moved, "nothing in the index moves as it scrolls").toEqual([]);
 });
 

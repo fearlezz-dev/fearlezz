@@ -123,7 +123,8 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
 .rv-sheets .rv-screen + .rv-screen { box-shadow: 0 -1px 0 color-mix(in srgb, var(--soft) 18%, transparent); }
 .rv-screen-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; }
 .rv-again .bp-mark { font-size: 11px; padding: 0 4px; }
-.rv-row { display: grid; gap: 3px; grid-column: 3; }
+/* Dense, so a cell whose column is before the last one's still goes on the same line. */
+.rv-row { display: grid; grid-auto-flow: dense; gap: 3px; grid-column: 3; }
 .rv-line-name { grid-column: 1; justify-self: end; color: var(--soft); font: 700 9.5px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; }
 .rv-columns { position: sticky; top: 28px; z-index: 1; padding: 6px 8px 4px 10px; background: var(--sheet); }
 .rv-column { display: grid; justify-items: center; color: var(--soft); font: 700 9.5px/1.15 var(--sans); }
