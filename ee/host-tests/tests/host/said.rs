@@ -215,10 +215,10 @@ pub(crate) fn everything_left_leaves_notes_and_others_words_alone() {
 }
 
 pub(crate) fn everything_left_is_of_the_newest_head_only() {
-    let first = Job::pull("owner/review", 175, "review/moved").at(&commit("a175"), 1175);
+    let first = Job::pull("owner/review", 182, "review/moved").at(&commit("a182"), 1182);
     let run = proven_stills(&first, "moved", 2);
     let writer = sign_in("writer-code", "/");
-    let second = first.at(&commit("b175"), 2175);
+    let second = first.at(&commit("b182"), 2182);
     let newer = proven_stills(&second, "moved on", 2);
     let said = json!([right(0, "moved"), right(1, "moved")]);
     let answer = say(
@@ -230,7 +230,7 @@ pub(crate) fn everything_left_is_of_the_newest_head_only() {
     );
     assert_eq!(answer.status, 409, "{}", answer.text());
     assert!(answer.text().contains("newer push"), "{}", answer.text());
-    right_on(&snapshot(175), &[]);
+    right_on(&snapshot(182), &[]);
 
     // What was seen on the older push says nothing of the newer one, whose pictures show other.
     let answer = say(
@@ -241,7 +241,7 @@ pub(crate) fn everything_left_is_of_the_newest_head_only() {
         &json!({ "said": said, "rest": true }),
     );
     assert_eq!(refused(&answer), [0, 1], "{}", answer.text());
-    review_is(175, "waits");
+    review_is(182, "waits");
 }
 
 pub(crate) fn many_at_once_need_what_one_verdict_needs() {
