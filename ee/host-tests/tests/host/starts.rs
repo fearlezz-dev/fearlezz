@@ -96,14 +96,17 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
     let head = hold(repo, 801, 8010);
     let github = &world().github;
     // A page reads what the schedule stored, and asks GitHub nothing for it.
-    let listed = format!("/repos/{repo}/actions/runs");
+    // Only the schedule lists the open pull requests; the work's room lists runs too.
+    let listed = format!("/repos/{repo}/pulls");
     swept(|| match starts(&writer, repo).contains(&801) {
         true => Ok(()),
         false => Err(format!("{:#}", home(&writer))),
     });
+    let sweep = Sweep::hold();
     let asked = github.asked("GET", &listed);
     let seen = home(&writer);
     assert_eq!(github.asked("GET", &listed), asked);
+    drop(sweep);
     let start = &seen["starts"]
         .as_array()
         .unwrap()
@@ -138,8 +141,14 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
     });
     webhook("pull_request", &fork_pull("closed", repo, 802, &head));
     assert!(!starts(&writer, repo).contains(&802));
-    assert_eq!(github.asked("POST", &format!("{listed}/8010/approve")), 0);
-    assert_eq!(github.asked("POST", &format!("{listed}/8020/approve")), 0);
+    assert_eq!(
+        github.asked("POST", &format!("/repos/{repo}/actions/runs/8010/approve")),
+        0
+    );
+    assert_eq!(
+        github.asked("POST", &format!("/repos/{repo}/actions/runs/8020/approve")),
+        0
+    );
 }
 
 pub(crate) fn only_a_workflow_that_waits_to_start_is_shown() {

@@ -105,8 +105,8 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
       follow(current(), "[data-pull]");
       return true;
     }
-    // A focused link or button takes its own Enter.
-    if (e.key !== "Enter" || (e.target instanceof Element && e.target.closest("a, button"))) return false;
+    // A focused link or button, or a list that opens, takes its own Enter.
+    if (e.key !== "Enter" || (e.target instanceof Element && e.target.closest("a, button, summary"))) return false;
     follow(current(), "[data-open]");
     return true;
   });

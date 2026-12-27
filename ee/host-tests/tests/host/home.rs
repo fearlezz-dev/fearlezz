@@ -645,6 +645,8 @@ pub(crate) fn a_home_page_load_asks_github_nothing_while_its_word_is_fresh() {
         .sql("DELETE FROM cache WHERE key LIKE 'showcase:%'");
 
     let github = &world().github;
+    // Nor does the schedule, which reads what waits to be started there, run meanwhile.
+    let sweep = Sweep::hold();
     let before = github.asked_about("owner/quick", Some("quick"));
     let loaded = home(&quick);
     let listing = live("/owner/quick", &[("Cookie", &quick)]);
@@ -654,6 +656,7 @@ pub(crate) fn a_home_page_load_asks_github_nothing_while_its_word_is_fresh() {
         Vec::<String>::new(),
         "a load asks GitHub nothing about a repository whose word is fresh"
     );
+    drop(sweep);
     let quick = loaded["repositories"]
         .as_array()
         .unwrap()

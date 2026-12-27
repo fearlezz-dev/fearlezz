@@ -2,7 +2,8 @@
 //! (`fearlezz_proof::starts` says which count), for the home page of the people who may. The host
 //! only leads to GitHub: it starts none, and none is an ask, so nothing counts or notifies them.
 //!
-//! Pages read what is stored and never ask GitHub. The schedule asks it, for at most `PER_RUN`
+//! Pages read what is stored and never ask GitHub for it, only what role the person has there,
+//! which is kept a few minutes. The schedule asks it, for at most `PER_RUN`
 //! repositories the host holds works of: one a webhook said holds a run is due at once, one with
 //! some stored every hour, any other once a day, for a webhook that never came. A repository
 //! that holds none costs one call. A webhook that says such a pull request moved on (its
