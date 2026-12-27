@@ -1161,6 +1161,49 @@ fn the_gate_opens_and_closes_a_run_of_its_own() {
     );
 }
 
+/// A picture or text that changed may show what no test does, so the terminal does not say that
+/// nothing shows it. The gate leaves the looks to the legs' runs, so it says that one changed:
+/// else the host, which has only the gate's proof to judge by, would say so on its page.
+#[test]
+fn the_gate_says_that_a_picture_changed_though_it_leaves_them_to_its_legs() {
+    for (shows, seen) in [("cat src/value", true), ("echo same", false)] {
+        let host = FakeHost::start();
+        let config = format!(
+            "[check.tests]\nrun = \"sh tests/value.sh\"\nstage = \"working\"\n\
+             test_files = [\"tests/**\"]\n\n\
+             [check.render]\nrun = \"{shows} > \\\"$FEARLEZZ_OUT/shown.txt\\\"\"\n\
+             stage = \"look\"\ntexts = \"*.txt\"\n\n[host]\nurl = \"{}\"\n",
+            host.url
+        );
+        let files = [
+            (".gitignore", ".runs/\n"),
+            ("src/value", "1\n"),
+            ("tests/value.sh", "true\n"),
+        ];
+        let repo = Repo::new(&config, &files);
+        std::fs::create_dir_all(repo.path(".runs")).unwrap();
+        repo.branch("feat/x");
+        repo.write("src/value", "2\n");
+        repo.write("tests/value.sh", "test -e src/value\n");
+        repo.commit("feat: the value is two");
+        let dir = repo.path(".runs/legs/proof");
+        let entry = r#"{"leg":"proof","checks":"tests render","planned":"proof"}"#;
+        let leg = ["--leg", entry, "--proof", dir.to_str().unwrap()];
+        let out = ci_with(&repo, &leg, &[]);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        let legs = repo.path(".runs/legs");
+        let gate = ["--gate", legs.to_str().unwrap()];
+        let out = ci_with(&repo, &gate, &host.token_env());
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        let told = out.stdout.contains("no test shows the new behavior");
+        assert_eq!(told, !seen, "{}", out.stdout);
+        let proof = &host.sent("POST", "/api/v2/runs/r1/done")["proof"];
+        assert_eq!(proof["claim"], "feature", "{proof:#}");
+        assert_eq!(proof["looks"], json!([]), "{proof:#}");
+        assert_eq!(proof["seen"], json!(seen), "{proof:#}");
+    }
+}
+
 /// A check that takes one film, `home.webm`, 96 by 64 at 10 frames a second: the test pattern
 /// for as long as `src/seconds.txt` says, with a box in the colour `src/color.txt` names, after
 /// as many seconds of black as `src/lead.txt` says.
