@@ -79,7 +79,7 @@ describe("what a repository's page says needs action", () => {
     expect(guidance(works(main("passed"), listed("run", "running"), listed("green", "passed"), listed("new", "none"), closed), admin())).toEqual([]);
   });
 
-  test("a local run of the default branch asks nothing, however it went, where CI's does", () => {
+  test("a local run of the default branch without open notes asks nothing, however it went, where CI's does", () => {
     const by = (source: NonNullable<Listed["latest"]>["source"]) => ({ latest: { head: "a", source, state: "done", failed: 1 } as NonNullable<Listed["latest"]> });
     const local = by({ kind: "local", login: "mara" });
     const ci = by({ kind: "ci" } as NonNullable<Listed["latest"]>["source"]);
@@ -89,6 +89,16 @@ describe("what a repository's page says needs action", () => {
     }
     // A change is not a default branch: its own local run still says what stopped it.
     expect(guidance(works(main("failed", local), listed("red", "failed", local)), undefined)).toMatchObject([{ kind: "change", name: "feat: red" }]);
+  });
+
+  test("open notes on the default branch still ask for a look after a local run, which itself says nothing", () => {
+    const latest = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 1 } as NonNullable<Listed["latest"]>;
+    for (const standing of ["passed", "failed", "cancelled", "running", "waits"] as const) {
+      const noted = (notes: number) => guidance(works(main(standing, { latest, pictures: 5, notes, waits: ["5 pictures to look at", "open notes"] })), undefined);
+      expect(noted(0)).toEqual([]);
+      expect(noted(1)).toEqual([{ kind: "branch", name: "main", detail: "1 open note", act: "Review it", path: "/owner/site/main" }]);
+      expect(noted(2)).toMatchObject([{ detail: "2 open notes" }]);
+    }
   });
 
   test("Admin is named for what does not settle by itself, never for what is only on its way", () => {
