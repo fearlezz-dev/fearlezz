@@ -65,15 +65,15 @@ fn a_leg_leaves_it_to_the_gate() {
     let mut leg = proof(&[new("a", true)], false);
     assert_eq!(said(leg.clone()), [BLANK]);
     leg["leg"] = json!("linux");
-    assert!(said(leg).is_empty());
+    assert_eq!(said(leg), [""; 0]);
 }
 
 #[test]
 fn a_flaky_picture_and_an_older_proof_say_nothing() {
     let mut flaky = new("a", true);
     flaky["flaky"] = json!(true);
-    assert!(said(proof(&[flaky], false)).is_empty());
-    assert!(said(proof(&[new("a", false)], false)).is_empty());
+    assert_eq!(said(proof(&[flaky], false)), [""; 0]);
+    assert_eq!(said(proof(&[new("a", false)], false)), [""; 0]);
 }
 
 #[test]
