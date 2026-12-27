@@ -310,6 +310,51 @@ for (const how of ["a newer run took its place", "the review was closed", "it is
   });
 }
 
+test("a refusal just shown goes on to the run that takes its place, until a person closes it", async ({ page, isMobile }) => {
+  const live = structuredClone(MANY.live as Snapshot);
+  const [run, ...older] = live.runs;
+  const socket = await serve(page, { ...MANY, live: { ...live, kind: "snapshot" } });
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await page.route("**/said", (route) => route.fulfill({ status: 409, json: { error: "a newer push came since you opened this" } }));
+  await onScreen(page);
+  await ask(page, isMobile);
+  await page.locator("[data-everything-say]").click();
+  const refused = page.locator(panel).getByRole("alert");
+  await expect(refused).toContainText("a newer push came");
+  socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, runs: [{ ...run!, id: "r9" }, ...older] });
+  await expect(refused).toContainText("Not on 500 pictures of another run: a newer push came");
+  await page.locator(panel).getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(panel)).toHaveCount(0);
+});
+
+test("an Undo from the bar that is refused once its review is closed is still said", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone has no keys");
+  await show(page, REVIEW_PATH, MANY);
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  await page.route("**/said", async (route) => {
+    const back = saidIn(route.request()).some((s) => s.say === "take_back");
+    if (back) await answered;
+    await route.fulfill(back ? { status: 409, json: { error: "the host is busy" } } : { json: { refused: [] } });
+  });
+  await onScreen(page);
+  await ask(page, false);
+  await page.locator("[data-everything-say]").click();
+  await expect(page.locator(panel)).toHaveAttribute("data-everything", "said");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(panel)).toHaveCount(0);
+  await page.keyboard.press("u");
+  await expect(page.locator(right)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-review]")).toHaveCount(0);
+  const heard = page.waitForResponse("**/said");
+  answer();
+  await heard;
+  await page.keyboard.press("r");
+  await expect(page.locator(panel).getByRole("alert")).toContainText("Could not take back 500 pictures: the host is busy");
+});
+
 test("a run of a head that a newer push replaced is not offered it", async ({ page, isMobile }) => {
   const live = structuredClone(MANY.live as Snapshot);
   await show(page, REVIEW_PATH, { ...MANY, live: { ...live, kind: "snapshot", review: { ...live.review!, head: "c".repeat(40) } } });

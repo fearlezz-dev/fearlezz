@@ -663,7 +663,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       show(g.pass, g.key);
       setGave(undefined);
     }
-    const refused = (await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.run, list)))[0]?.error;
+    const all = await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.run, list));
+    const refused = all[0]?.error;
+    if (refused && gone && last && g?.rest) keepUnheard({ ...origin, now: { step: "undone", refused: all } });
     // Refused, it stands again, so the next Undo is of all of it too.
     if (refused && last) setGave((now) => now ?? g);
     return refused;
@@ -685,8 +687,14 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const newest = () => !props.state.review || props.state.review.head === props.run.head;
   const mayAll = () => canSay(props.viewer) && !localBy(props.run) && newest() && left().list.length > 0;
   const [everything, setEverything] = createSignal<Everything>();
+  /** The work and the run this review is of, for what the host refuses once the review is gone. */
+  const origin = untrack(() => ({ work: workOf(props.state), of: props.run.id }));
   let gone = false;
-  onCleanup(() => (gone = true));
+  onCleanup(() => {
+    gone = true;
+    const now = everything();
+    if (now && now.step !== "ask" && now.refused.length) keepUnheard({ work: origin.work, of: now.run ?? origin.of, now });
+  });
   const askAll = () => {
     if (!mayAll()) return;
     setMenu(false);
@@ -706,12 +714,11 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   // one is gone before the host answers.
   createEffect(() => {
     if (everything()) return;
-    const now = hear(workOf(props.state), props.run.id);
+    const now = hear(origin.work, origin.of);
     if (now) setEverything(now);
   });
   const sayAll = async (list: Shown[]) => {
     const key = currentKey();
-    const [work, of] = [workOf(props.state), props.run.id];
     const mine = { step: "said" as const, list, refused: [] };
     const taken = looksRight(props.state, props.run, list, me(), true);
     batch(() => {
@@ -724,7 +731,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     if (!refused.length) return;
     const now = { ...mine, refused };
     if (!gone && everything() === mine) setEverything(now);
-    else keepUnheard({ work, of, now });
+    else keepUnheard({ ...origin, now });
   };
   /** Those the panel is of that one's own looks right stands on, which Undo takes back. */
   const ownAll = createMemo(() => {
@@ -737,7 +744,6 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const list = ownAll();
     if (!list.length) return;
     const g = gave();
-    const [work, of] = [workOf(props.state), props.run.id];
     closeAll();
     if (g?.rest) setGave(undefined);
     const refused = await takeBackOwn(props.run, list, me());
@@ -745,7 +751,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     // It stands again, so another Undo is of it too.
     batch(() => {
       setGave((now) => now ?? g);
-      keepUnheard({ work, of, now: { step: "undone", refused } });
+      keepUnheard({ ...origin, now: { step: "undone", refused } });
     });
   };
   const [keysShown, setKeysShown] = createSignal(false);

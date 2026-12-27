@@ -14,8 +14,8 @@ export type Everything =
   | { step: "undone"; refused: Refused[]; run?: string };
 
 /** A refusal nobody heard yet, of run `of` of work `work`: its review was closed, or a newer run
- * took its place, before the host answered. The next review of the work that has nothing else open
- * says it. */
+ * took its place, before the host answered or before a person closed what it said. The next review of
+ * the work that has nothing else open says it. */
 type Unheard = { work: string; of: string; now: Exclude<Everything, { step: "ask" }> };
 const [unheard, setUnheard] = createSignal<Unheard[]>([]);
 
@@ -132,7 +132,7 @@ export function EverythingElse(props: {
                 <Show when={not(s().refused)[0]}>
                   {(first) => (
                     <p class="said bad" role="alert">
-                      Not on {countOf(not(s().refused).map((r) => r.shown))}{s().run ? " of an earlier run" : ""}: {first().error}
+                      Not on {countOf(not(s().refused).map((r) => r.shown))}{s().run ? " of another run" : ""}: {first().error}
                     </p>
                   )}
                 </Show>
@@ -150,7 +150,7 @@ export function EverythingElse(props: {
             {(u) => (
               <>
                 <p class="said bad" role="alert">
-                  Could not take back {countOf(u().refused.map((r) => r.shown))}{u().run ? " of an earlier run" : ""}: {u().refused[0]!.error}
+                  Could not take back {countOf(u().refused.map((r) => r.shown))}{u().run ? " of another run" : ""}: {u().refused[0]!.error}
                 </p>
                 <div class="act rv-else-after">
                   <Button kind="text" onClick={() => props.onClose()}>

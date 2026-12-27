@@ -4,9 +4,8 @@
  * have taken it, or still take it. */
 export type Said<T> = { ok: true; answer: T } | { ok: false; error: string; unsure?: boolean };
 
-/** What a browser sends in all for a page that is gone is 64 KiB; below it, with room for what each
- * ask says beside its pictures. */
-export const OUTLIVES = 56 * 1024;
+/** What a browser sends in all for a page that is gone. */
+export const OUTLIVES = 64 * 1024;
 
 /** The bytes of every write under way, and of those among them that reach the host though the page
  * is gone. */

@@ -10,6 +10,10 @@ import type { SaidAnswer, SaidAsk, Saying } from "./proof";
  * sends for a page that is left. */
 export const MOST = 250;
 
+/** Room, of what a browser sends for a page that is gone, for what each ask that waits says beside its
+ * pictures or words: its own id and those it names. */
+const BESIDE = 8 * 1024;
+
 /** The most earlier asks one names, as the host takes them. */
 const AFTER_MOST = 20;
 
@@ -152,7 +156,7 @@ export function leave(): void {
 
 /** Whether more waits, or is under way, than a browser sends for a page that is left. */
 export function tooMuchToLeave(): boolean {
-  return waiting.reduce((sum, { says, body }) => sum + bytesOf(says?.said ?? body ?? {}), underWay()) > OUTLIVES;
+  return waiting.reduce((sum, { says, body }) => sum + bytesOf(says?.said ?? body ?? {}), underWay()) > OUTLIVES - BESIDE;
 }
 
 if (typeof addEventListener === "function") {

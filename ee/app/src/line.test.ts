@@ -172,6 +172,24 @@ describe("leaving the page", () => {
     expect(tooMuchToLeave()).toBe(false);
   });
 
+  test("what the browser lets go without a word fits whole, with all an ask says beside its pictures", async () => {
+    const many = (tag: string, n: number) => Array.from({ length: n }, (_, k) => yes(`${tag}-${"x".repeat(70)}-${k}`));
+    const first = tell("r1", many("a", 130));
+    await settle();
+    // As much more as may still leave without asking the person to stay, to the byte or two.
+    const lots = many("b", 100);
+    const more = tell("r1", lots, true);
+    for (let step = 16_384; step >= 1; step /= 2) {
+      lots[0]!.picture += "x".repeat(step);
+      if (tooMuchToLeave()) lots[0]!.picture = lots[0]!.picture.slice(0, -step);
+    }
+    expect(tooMuchToLeave()).toBe(false);
+    leave();
+    expect(sent.map((s) => s.keepalive)).toEqual([true, true]);
+    for (const s of sent) s.answer();
+    await Promise.all([first, more]);
+  });
+
   test("an undo of anyone's word is not lost to a later one of only one's own", async () => {
     const then = await left(() => [tell("r1", [back("a")]), tell("r1", [yes("a"), yes("b")], true), tell("r1", [back("a"), back("b")], true)]);
     expect(then.map((s) => [names(s), !!s.body.rest])).toEqual([[["undo a"], false], [["undo b"], true]]);
