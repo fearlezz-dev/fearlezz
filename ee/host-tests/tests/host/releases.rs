@@ -30,6 +30,8 @@ pub(crate) fn releases_are_the_published_ones_newest_first() {
         release("v3.0.0", &json!("The next one, still secret"), None),
         // It says it is no draft, yet nothing says when it was published.
         json!({"tag_name": "v2.9.0", "draft": false, "published_at": null, "html_url": "https://github.com/x"}),
+        // A draft that carries a date is still a draft.
+        json!({"tag_name": "v2.8.0", "name": "Also secret", "draft": true, "published_at": "2026-04-02T10:00:00Z", "html_url": "https://github.com/x"}),
         release("v1.0.0", &json!("First"), Some("2026-02-01T10:00:00Z")),
         release("v2.0.0-rc.1", &json!(""), Some("2026-03-01T10:00:00Z")),
         release("v2.0.0", &Value::Null, Some("2026-04-01T10:00:00Z")),
@@ -218,6 +220,13 @@ pub(crate) fn releases_behind_many_drafts_are_still_found() {
     ));
     all.extend(drafts(100, 150));
     github.set_releases("owner/drafted-releases", all);
+    // Its first page answers and the next one fails: that is an error, never a list cut short.
+    let next = "/repos/owner/drafted-releases/releases?per_page=100&page=2";
+    let failing = github.fail(next, Failure::Down);
+    let answer = get("/api/v2/releases/owner/drafted-releases", &[]);
+    assert!(answer.status >= 500, "{} {}", answer.status, answer.text());
+    drop(failing);
+    let before = github.asked("GET", &listed("owner/drafted-releases"));
     let answer = get("/api/v2/releases/owner/drafted-releases", &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     let said = answer.json();
@@ -228,7 +237,7 @@ pub(crate) fn releases_behind_many_drafts_are_still_found() {
     );
     assert_eq!(said["more"], false, "only drafts are left");
     let asked = github.asked("GET", &listed("owner/drafted-releases"));
-    assert_eq!(asked, 2, "both pages, and no further");
+    assert_eq!(asked - before, 2, "both pages, and no further");
 }
 
 /// What an older host kept in another shape is asked again, never an error.

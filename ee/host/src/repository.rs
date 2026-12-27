@@ -163,8 +163,9 @@ impl Row {
 }
 
 /// The works of the repository `repo` (lowercased), newest activity first, with its default
-/// branch as the schedule stored it: the open ones, and closed ones while there is room; none when the host holds no work of it. It needs no
-/// config: the parameter stays only while the repository's room (`room.rs`) passes one.
+/// branch as the schedule stored it: the open ones, and closed ones while there is room; none
+/// when the host holds no work of it. It needs no config: the parameter stays only while the
+/// repository's room (`room.rs`) passes one.
 pub(crate) async fn listing(
     env: &Env,
     _config: &Config,

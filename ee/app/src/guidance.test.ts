@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Admin } from "./admin";
-import { calmLine, guidance, partLine } from "./guidance";
+import { calmLine, guidance, localMain, partLine } from "./guidance";
 import type { Listed, ListedStanding } from "./proof";
 
 const listed = (branch: string, standing: ListedStanding, more: Partial<Listed> = {}): Listed => ({
@@ -79,7 +79,7 @@ describe("what a repository's page says needs action", () => {
     expect(guidance(works(main("passed"), listed("run", "running"), listed("green", "passed"), listed("new", "none"), closed), admin())).toEqual([]);
   });
 
-  test("a local run of the default branch without open notes asks nothing, however it went, where CI's does", () => {
+  test("a local run of the default branch where nothing waits asks nothing, however it went, where CI's does", () => {
     const by = (source: NonNullable<Listed["latest"]>["source"]) => ({ latest: { head: "a", source, state: "done", failed: 1 } as NonNullable<Listed["latest"]> });
     const local = by({ kind: "local", login: "mara" });
     const ci = by({ kind: "ci" } as NonNullable<Listed["latest"]>["source"]);
@@ -91,13 +91,13 @@ describe("what a repository's page says needs action", () => {
     expect(guidance(works(main("failed", local), listed("red", "failed", local)), undefined)).toMatchObject([{ kind: "change", name: "feat: red" }]);
   });
 
-  test("open notes on the default branch still ask for a look after a local run, which itself says nothing", () => {
+  test("what waits on the default branch still asks after a local run, which moves no review and itself says nothing", () => {
     const latest = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 1 } as NonNullable<Listed["latest"]>;
     for (const standing of ["passed", "failed", "cancelled", "running", "waits"] as const) {
-      const noted = (notes: number) => guidance(works(main(standing, { latest, pictures: 5, notes, waits: ["5 pictures to look at", "open notes"] })), undefined);
-      expect(noted(0)).toEqual([]);
-      expect(noted(1)).toEqual([{ kind: "branch", name: "main", detail: "1 open note", act: "Review it", path: "/owner/site/main" }]);
-      expect(noted(2)).toMatchObject([{ detail: "2 open notes" }]);
+      const waiting = (...waits: string[]) => guidance(works(main(standing, { latest, waits })), undefined);
+      expect(waiting()).toEqual([]);
+      expect(waiting("1 open note")).toEqual([{ kind: "branch", name: "main", detail: "1 open note", act: "Review it", path: "/owner/site/main" }]);
+      expect(waiting("5 pictures to look at", "a weakening to accept")).toMatchObject([{ detail: "5 pictures to look at, a weakening to accept", act: "Review it" }]);
     }
   });
 
@@ -158,6 +158,21 @@ describe("what a repository's page says needs action", () => {
     // More works are open than the host lists.
     expect(calmLine(true, known, true)).toBe("No change listed here needs action, but more may be open than fit here.");
     expect(calmLine(true, { kind: "failed" }, true)).toBe("No change listed here needs action, but more may be open than fit here. What waits in Admin could not be loaded.");
+  });
+
+  test("after a local run of the default branch it says that how CI left it is not known", () => {
+    const known = { kind: "admin", admin: admin() } as const;
+    const said = "The newest run of main is a local one, so how CI left it is not known here.";
+    const by = (source: object) => works(main("passed", { latest: { head: "a", source, state: "done", failed: 0 } as unknown as NonNullable<Listed["latest"]> }));
+    const local = localMain(by({ kind: "local", login: "mara" }));
+    expect(local).toBe("main");
+    expect(localMain(by({ kind: "ci" }))).toBeUndefined();
+    expect(localMain(works())).toBeUndefined();
+    expect(calmLine(true, known, false, local)).toBe(`No change needs action. ${said}`);
+    expect(calmLine(true, { kind: "loading" }, false, local)).toBe(`No change needs action. ${said} Admin is still loading.`);
+    // Beside steps too: a default branch that CI left failed is not among them.
+    expect(partLine(known, false, local)).toBe(said);
+    expect(partLine({ kind: "failed" }, true, local)).toBe(`More may be open than fit here. ${said} What waits in Admin could not be loaded.`);
   });
 
   test("beside steps it says what they may leave out, and nothing when they are all", () => {

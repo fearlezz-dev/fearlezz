@@ -53,10 +53,10 @@ function ask(listed: Listed): { detail: string; act: string } {
 }
 
 /** What the default branch asks, if anything. A local run proves nothing of it, so how that went
- * asks nothing, but a person's open notes on the branch still do. */
+ * asks nothing, but it moves no review either: what waited before it still does. */
 function branchAsks(main: Listed): { detail: string; act: string } | undefined {
   if (!isLocal(main)) return needsAction(main) ? ask(main) : undefined;
-  return main.notes > 0 ? { detail: `${main.notes} open ${main.notes === 1 ? "note" : "notes"}`, act: "Review it" } : undefined;
+  return main.waits.length > 0 ? { detail: main.waits.join(", "), act: "Review it" } : undefined;
 }
 
 /** What Admin holds that a person must settle, in a few words, but for the stuck reviews of the
@@ -88,13 +88,23 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
   return steps;
 }
 
+/** The default branch's name while its newest run is a local one: the listing then says how that
+ * went, and no longer how CI left the branch. */
+export function localMain(state: Works): string | undefined {
+  const { main } = sections(state);
+  return main && isLocal(main) ? main.work.branch : undefined;
+}
+
 const LOST = "What waits in Admin could not be loaded.";
+const unproven = (branch: string) => `The newest run of ${branch} is a local one, so how CI left it is not known here.`;
 
 /** What the page says when no step is left: all is well only as far as it knows now, from its
- * connection (`live`), from what it read of Admin, and from a listing that is not `cut`. */
-export function calmLine(live: boolean, admin: AdminRead, cut = false): string {
+ * connection (`live`), from what it read of Admin, from a listing that is not `cut`, and from a
+ * default branch whose newest run is not a `local` one (see `localMain`). */
+export function calmLine(live: boolean, admin: AdminRead, cut = false, local?: string): string {
   if (!live) return "Not connected now, so this may not be all.";
-  const calm = cut ? "No change listed here needs action, but more may be open than fit here." : "No change needs action.";
+  const listed = cut ? "No change listed here needs action, but more may be open than fit here." : "No change needs action.";
+  const calm = local ? `${listed} ${unproven(local)}` : listed;
   const lost = `${calm} ${LOST}`;
   switch (admin.kind) {
     case "admin":
@@ -109,11 +119,12 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false): string {
   }
 }
 
-/** What the page says below its steps when they may not be all: the listing is `cut`, or what
- * waits in Admin could not be read, or only of some changes. Nothing when they are. */
-export function partLine(admin: AdminRead, cut = false): string | undefined {
+/** What the page says below its steps when they may not be all: the listing is `cut`, how CI left
+ * the default branch is behind a `local` run, or what waits in Admin could not be read, or only
+ * of some changes. Nothing when they are. */
+export function partLine(admin: AdminRead, cut = false, local?: string): string | undefined {
   const lost = admin.kind === "failed" || (admin.kind === "admin" && admin.old);
   const some = admin.kind === "admin" && admin.admin.swept.cut;
-  const said = [cut && "More may be open than fit here.", lost ? LOST : some && "Admin looks only at the most active changes."];
+  const said = [cut && "More may be open than fit here.", local && unproven(local), lost ? LOST : some && "Admin looks only at the most active changes."];
   return said.filter(Boolean).join(" ") || undefined;
 }

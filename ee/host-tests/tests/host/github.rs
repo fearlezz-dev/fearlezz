@@ -988,7 +988,8 @@ impl FakeGitHub {
         state.failing.remove(what);
     }
 
-    /// GitHub fails each answer `what` names (see `marks`) as `how` says, until the answer
+    /// GitHub fails each answer `what` names (see `marks`; a path with its query names only that
+    /// one page) as `how` says, until the answer
     /// is dropped: a test that panics first never leaves it failing for the others.
     pub(crate) fn fail(&self, what: &str, how: Failure) -> Failing<'_> {
         let mut state = self.state.lock().unwrap();
@@ -1116,6 +1117,7 @@ fn marks(state: &State, path: &str, body: &Value, token: &str) -> Vec<String> {
         .or_else(|| state.devices.get(field("device_code")?)?.1.as_ref());
     [
         Some(bare),
+        path.contains('?').then_some(path),
         field("code"),
         field("refresh_token"),
         field("device_code"),
