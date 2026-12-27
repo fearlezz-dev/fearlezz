@@ -57,9 +57,8 @@
 .ny-starts h2 { margin: 0; font-size: inherit; font-weight: 600; }
 .ny-starts ul { margin: 0; padding: 0; display: contents; list-style: none; }
 .ny-starts li { min-width: 0; overflow-wrap: anywhere; }
-.ny-starts a { color: inherit; text-underline-offset: 3px; }
-.ny-starts button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.ny-starts button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ny-starts :is(a, button) { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.ny-starts button { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
 .ny-starts :is(a, button):focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
 
 /* A phone: the overview is one list grouped by kind, its links wide enough for a thumb. */
