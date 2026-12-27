@@ -1,8 +1,8 @@
 // What the work is for, in the agent's words from its pull request's description, and where each
 // part of it stands on the newest head. The words are anyone's who may edit the description, so
 // they show as plain text, and each part names the tests and pictures it leans on beside what
-// those showed. Until CI starts nothing could show anything, a local run being the agent's word, so
-// it is the words alone.
+// those showed. Until CI starts on that head nothing could show anything, a local run being the
+// agent's word, so it is the words alone.
 
 import { For, type JSX, Show } from "solid-js";
 import { opens, standsAs } from "./asked";
@@ -13,7 +13,7 @@ import { Sheet } from "./WorkNow";
 
 export function WhatFor(props: {
   asked: AskedShown;
-  /** The run shown; none until CI starts. */
+  /** The run shown; none until CI starts on the head the parts stand on. */
   run?: Run | undefined;
   /** Whether the person looking can give the look a part waits for. */
   mine?: boolean;
@@ -48,7 +48,7 @@ export function WhatFor(props: {
   );
 }
 
-/** A part in its words and, once CI `ran`, where it stands and what its links showed. */
+/** A part in its words and, once CI `ran` on its head, where it stands and what its links showed. */
 function line(part: AskedShownPart, ran: boolean, mine: boolean): JSX.Element {
   const stand = part.stands?.standing;
   return (

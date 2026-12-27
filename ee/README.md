@@ -180,10 +180,11 @@ them broken. The blob upload that completes a look sends it as a `finished` even
 
 **What was asked.** When a pull request's description carries the block `fearlezz --asked` prints, the
 work's page shows what the work is for and where each part stands, also through a share link. Until
-CI starts it shows the words alone, below "No runs yet." or beside the local runs there are. An edit
-of the description shows without a new CI run. Whoever may edit the description chooses the words and
-which tests and pictures a part links; what those show comes only from CI's checks of the newest
-commit and what people said of the pictures. It never blocks.
+CI starts on the newest commit it shows the words alone, below "No runs yet." or beside the local
+runs and the runs of older commits there are, also when CI never starts. An edit of the description
+shows without a new CI run. Whoever may edit the description chooses the words and which tests and
+pictures a part links; what those show comes only from CI's checks of the newest commit and what
+people said of the pictures. It never blocks.
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the

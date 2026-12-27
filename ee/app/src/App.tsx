@@ -122,8 +122,9 @@ export function App(props: { shared?: string | undefined }) {
       setPicked(l.run.id);
       door.show(true, l.pictures[0]!.key);
     });
-  // A local run is the agent's word: until CI starts no part of what was asked stands anywhere.
-  const ciStarted = createMemo(() => !!work.state?.runs.some((r) => r.source.kind === "ci"));
+  // Until CI starts on the commit the parts of what was asked are about, none stands anywhere: a
+  // local run is the agent's word, and CI of an older commit says nothing of this one.
+  const ciStarted = createMemo(() => !!work.state?.runs.some((r) => r.source.kind === "ci" && r.head === work.state?.what_for?.head));
   const pictured = () => !!shown()?.checks.some((c) => c.look);
   const keys = (): Key[] => {
     const k: Key[] = [];
