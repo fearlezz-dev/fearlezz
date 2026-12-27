@@ -300,7 +300,7 @@ test("an Undo sent as the page is left names the looks right still under way", a
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1]!.said).toEqual(sent[0]!.said.map(({ check, picture }) => ({ check, picture, say: "take_back" })));
   // The host may get it first: naming the other, it is the last word either way.
-  expect(sent[1]!.after).toBe(sent[0]!.id!);
+  expect(sent[1]!.after).toEqual([sent[0]!.id!]);
   answer();
 });
 
