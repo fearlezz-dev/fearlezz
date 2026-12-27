@@ -4,7 +4,8 @@
 //! A film whose frames are `yuv420p` (what VP9 and H.264 recordings hold) is read as those
 //! planes at its own size, so ffmpeg neither converts nor scales it: the comparison does both,
 //! the same way here, on CI and in the proof host's page. Other pictures (a PNG still, a GIF's
-//! palette) are read as RGB.
+//! palette) are read as RGB. Whether nothing is on one ([`blank`]) is read apart from that, at
+//! its own size and, but for such a film, with what is see through.
 //!
 //! Films are read twice: once for the states' timing and thumbnails, and once more, both
 //! films in step along their time, for the pixel diffs. Only the states a few seconds around the
@@ -204,19 +205,23 @@ impl Reread for Again<'_> {
     }
 }
 
-/// How far apart the samples of one frame of a compressed film may be, of 255, when nothing is on
-/// it. Plain white, black, grey and near black films of VP8, VP9 and H.264 came out at most 1
-/// apart, while a card only 2 shades off its page came out 2 or more. A strong colour can come
-/// out 5 apart, so such a film is not called blank rather than take a faint card for noise.
-const NOISE: u8 = 1;
+/// How far apart the samples of one frame of a compressed film may be, of 255, and for how many
+/// frames in a row, before that is something on it: a frame that is coded anew comes out rough
+/// and settles. Plain films as Playwright records them (VP8) came out up to 6 apart for at most 2
+/// frames, those of H.264 not at all, while a card one or two shades off its page, no further
+/// apart, stays. What is that faint and that short is not told from noise, and VP9 made in a
+/// hurry leaves noise that stays, so a plain one may not be called blank.
+const ROUGH: u8 = 8;
+const SETTLES: usize = 3;
 
-/// How far the same films wander from their first frame to their last with nothing on them,
-/// of 255: a recorder's first frames are rough, and VP8 took up to 3 to settle.
-const DRIFT: u8 = 3;
+/// How far the brightness and the colour of the same films wander from first to last frame: at
+/// most 2 and 8.
+const DRIFT: [u8; 3] = [3, 8, 8];
 
 /// Whether a still or film shows one colour from edge to edge and from start to end, so nothing
 /// is on it. It reads no further than the first frame that shows something. Exact, what is see
-/// through included, but for what compression does to a film ([`NOISE`], [`DRIFT`]).
+/// through included, but for what compression does to a film ([`ROUGH`], [`SETTLES`],
+/// [`DRIFT`]), which is read without what is see through, as the comparison reads it.
 pub(crate) fn blank(path: &Path) -> Result<bool> {
     let Probe {
         w,
@@ -224,44 +229,60 @@ pub(crate) fn blank(path: &Path) -> Result<bool> {
         format,
         times,
     } = probe(path)?;
-    let compressed = format == "yuv420p";
-    let (pix_fmt, len) = if compressed {
-        (pix_fmt(Format::Yuv420), Format::Yuv420.len(w, h))
+    if format == "yuv420p" {
+        blank_planes(path, (w, h), times)
     } else {
-        ("rgba", w * h * 4)
-    };
-    let (noise, drift) = if compressed { (NOISE, DRIFT) } else { (0, 0) };
-    let mut frames = Frames::open(path, pix_fmt, len, times, None)?;
-    let mut film: Option<Vec<(u8, u8)>> = None;
+        blank_exactly(path, w * h * 4, times)
+    }
+}
+
+/// [`blank`] of pictures read as they are: each frame is the first pixel of the first one.
+fn blank_exactly(path: &Path, len: usize, times: Vec<(f64, f64)>) -> Result<bool> {
+    let mut frames = Frames::open(path, "rgba", len, times, None)?;
+    let mut first: Option<Vec<u8>> = None;
     while frames.advance()?.is_some() {
-        let frame: Option<Vec<_>> = if compressed {
-            let (luma, chroma) = frames.buf.split_at(w * h);
-            let (blue, red) = chroma.split_at(chroma.len() / 2);
-            [luma, blue, red]
-                .iter()
-                .map(|plane| spread(plane, noise))
-                .collect()
-        } else {
-            // Every pixel is the one before it, so the first stands for all.
-            let same = frames.buf.get(4..) == frames.buf.get(..len - 4);
-            same.then(|| frames.buf.iter().take(4).map(|v| (*v, *v)).collect())
-        };
-        let Some(frame) = frame else {
+        let pixel = &frames.buf[..4];
+        // Every pixel is the one before it, so the first stands for all.
+        if frames.buf[4..] != frames.buf[..len - 4]
+            || *first.get_or_insert_with(|| pixel.to_vec()) != pixel
+        {
             return Ok(false);
-        };
-        let so_far = film.get_or_insert_with(|| frame.clone());
-        for (all, now) in so_far.iter_mut().zip(&frame) {
-            *all = (all.0.min(now.0), all.1.max(now.1));
-            if all.1 - all.0 > drift {
-                return Ok(false);
-            }
         }
     }
     Ok(true)
 }
 
-/// The least and the most of `samples`, or none as soon as they are more than `noise` apart.
-fn spread(samples: &[u8], noise: u8) -> Option<(u8, u8)> {
+/// [`blank`] of a compressed film.
+fn blank_planes(path: &Path, (w, h): (usize, usize), times: Vec<(f64, f64)>) -> Result<bool> {
+    let yuv = Format::Yuv420;
+    let mut frames = Frames::open(path, pix_fmt(yuv), yuv.len(w, h), times, None)?;
+    let mut film = [(u8::MAX, u8::MIN); 3];
+    let mut rough = 0;
+    while frames.advance()?.is_some() {
+        let (luma, chroma) = frames.buf.split_at(w * h);
+        let (blue, red) = chroma.split_at(chroma.len() / 2);
+        let mut even = true;
+        for ((plane, all), drift) in [luma, blue, red].iter().zip(&mut film).zip(DRIFT) {
+            let Some((lo, hi)) = spread(plane, ROUGH) else {
+                return Ok(false);
+            };
+            even &= lo == hi;
+            *all = (all.0.min(lo), all.1.max(hi));
+            if all.1 - all.0 > drift.max(hi - lo) {
+                return Ok(false);
+            }
+        }
+        rough = if even { 0 } else { rough + 1 };
+        if rough > SETTLES {
+            return Ok(false);
+        }
+    }
+    // One that ends before it settled may as well have something on it.
+    Ok(rough == 0)
+}
+
+/// The least and the most of `samples`, or none as soon as they are more than `most` apart.
+fn spread(samples: &[u8], most: u8) -> Option<(u8, u8)> {
     let first = *samples.first()?;
     // Most plain planes hold one value, which comparing them as a whole tells at once.
     if samples.get(1..) == samples.get(..samples.len() - 1) {
@@ -269,7 +290,7 @@ fn spread(samples: &[u8], noise: u8) -> Option<(u8, u8)> {
     }
     samples.iter().try_fold((first, first), |(lo, hi), v| {
         let (lo, hi) = (lo.min(*v), hi.max(*v));
-        (hi - lo <= noise).then_some((lo, hi))
+        (hi - lo <= most).then_some((lo, hi))
     })
 }
 

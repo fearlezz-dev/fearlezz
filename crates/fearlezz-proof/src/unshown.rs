@@ -115,9 +115,10 @@ pub enum Because {
 
 impl Proof {
     /// What the proof does not show: a claim no test bears out, then the pictures with nothing on
-    /// them, then the tests that no longer run, then what a linter was told not to say, then the checks that did not run. Empty
-    /// when it leaves nothing open that Fearlezz knows of, and for one leg of a split run,
-    /// which knows only its own checks: the gate's proof says it over every leg.
+    /// them, then the tests that no longer run, then what a linter was told not to say, then the
+    /// checks that did not run. Empty when it leaves nothing open that Fearlezz knows of, and for
+    /// one leg of a split run, which knows only its own checks: the gate's proof says it over
+    /// every leg.
     pub fn unshown(&self) -> Vec<Unshown> {
         if self.leg.is_some() {
             return Vec::new();
@@ -190,7 +191,11 @@ impl Proof {
     fn blanks(&self) -> Vec<Blank> {
         let mut all = self.blank.clone();
         for look in &self.looks {
-            for item in look.items.iter().filter(|i| i.blank && !i.flaky) {
+            for item in look
+                .items
+                .iter()
+                .filter(|i| i.blank == Some(true) && !i.flaky)
+            {
                 let at = all.iter().position(|b| b.check == look.check);
                 let at = at.unwrap_or_else(|| {
                     all.push(Blank {
@@ -254,7 +259,7 @@ impl Proof {
 /// be the change.
 fn may_show(item: &Picture) -> bool {
     let new = item.change == Change::New;
-    !item.flaky && (new && !item.blank || item.change == Change::Changed)
+    !item.flaky && (new && item.blank != Some(true) || item.change == Change::Changed)
 }
 
 impl Weak {

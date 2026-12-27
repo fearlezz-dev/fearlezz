@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::fmt::Write as _;
+
 use common::Repo;
 
 const CONFIG: &str = r#"
@@ -38,6 +40,8 @@ recorded() {
 /// A screen with something on it, on both sides of every change here.
 const HOME: &str = "still home.png white drawbox=x=20:y=30:w=50:h=40:color=blue:t=fill\n";
 
+/// Of one blank picture.
+const BLANK: &str = "1 picture of `screens` is blank";
 const HEAD: &str = "What this proof does not show";
 const WHY: &str = "one colour from edge to edge, where the base has no picture or one with \
                    something on it";
@@ -109,6 +113,83 @@ fn the_bundle_names_the_blank_pictures_whatever_recorded_them() {
         "a.png", "b.png", "c.jpg", "d.gif", "e.webm", "f.webm", "g.webm", "h.webm", "i.webm",
     ];
     assert_eq!(found(HOME, &after), blank);
+}
+
+/// At the size of a real recording VP8 leaves more noise on a plain screen, most on a colour,
+/// for a frame or two before it settles.
+#[test]
+fn a_plain_recording_at_a_real_size_is_blank_in_any_colour() {
+    let mut after = HOME.to_string();
+    for (name, colour) in [
+        ("a", "black"),
+        ("b", "0x1F2937"),
+        ("c", "0x0F172A"),
+        ("d", "0xFEF3C7"),
+        ("e", "0x2563EB"),
+        ("f", "white"),
+    ] {
+        writeln!(after, "recorded {name}.webm {colour} \"scale=640:360\"").unwrap();
+    }
+    let blank = ["a.webm", "b.webm", "c.webm", "d.webm", "e.webm", "f.webm"];
+    assert_eq!(found(HOME, &after), blank);
+}
+
+/// A card a few shades off its page leaves no more than compression does, but it stays. (One the
+/// encoder itself drops, such as F3F3F3 on F5F5F5 at the larger size, is not in the film at all.)
+#[test]
+fn the_faintest_card_that_stays_is_never_blank() {
+    let mut after = HOME.to_string();
+    for (n, (page, card)) in [
+        ("0xF5F5F5", "0xF2F2F2"),
+        ("0x101010", "0x121212"),
+        ("0xFFFFFF", "0xFEFEFE"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for size in ["160:120", "640:360"] {
+            let drawn = format!(
+                "\"scale={size},format=rgb24,drawbox=x=20:y=30:w=60:h=40:color={card}:t=fill\""
+            );
+            let name = size.replace(':', "x");
+            writeln!(after, "recorded vp8-{n}-{name}.webm {page} {drawn}").unwrap();
+            writeln!(after, "film vp9-{n}-{name}.webm {page} {drawn}").unwrap();
+        }
+    }
+    assert_eq!(found(HOME, &after), Vec::<String>::new());
+}
+
+/// A comparison an older Fearlezz saved does not say whether a picture is blank. Taken for "no",
+/// it would hide the warning for as long as the results are reused.
+#[test]
+fn a_comparison_saved_without_it_is_told_when_it_is_reused() {
+    let repo = repo(CONFIG, HOME, &format!("{HOME}still empty.png white\n"));
+    repo.fz(&["run", "--stage", "merge", "--no-run"]);
+    let out = repo.fz(&["run"]);
+    assert!(out.stdout.contains(BLANK), "{}", out.stdout);
+    let saved = saved_look(&repo);
+    let mut look: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    let told = look.clone();
+    for item in look["items"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("blank");
+    }
+    std::fs::write(&saved, look.to_string()).unwrap();
+    let out = repo.fz(&["run"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("1 reused"), "{}", out.stdout);
+    assert!(out.stdout.contains(BLANK), "{}", out.stdout);
+    let again: serde_json::Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(again, told);
+}
+
+/// The one comparison `repo` saved.
+fn saved_look(repo: &Repo) -> std::path::PathBuf {
+    let looks = std::fs::read_dir(repo.path(".git/fearlezz/looks")).unwrap();
+    let mut saved = looks.map(|l| l.unwrap().path().join("look.json"));
+    let look = saved.next().unwrap();
+    assert!(saved.next().is_none());
+    look
 }
 
 /// What a person can barely see is still something on the screen, also after compression.
@@ -303,4 +384,7 @@ fn a_new_picture_that_cannot_be_read_is_not_called_blank() {
         all.contains("could not tell whether broken.png is blank"),
         "{all}"
     );
+    // Not saved as a no, so the next run that reuses it tries again.
+    let look = std::fs::read_to_string(saved_look(&repo)).unwrap();
+    assert!(!look.contains("\"blank\""), "{look}");
 }

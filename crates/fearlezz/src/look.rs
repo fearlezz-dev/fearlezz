@@ -593,7 +593,11 @@ pub(crate) fn look(
             before.log.display()
         )
     });
-    let look = if let Some(look) = saved {
+    let look = if let Some(mut look) = saved {
+        // One an older Fearlezz saved does not say it, nor one whose pictures could not be read.
+        if tell_blank(check, &mut look.items, &dir)? {
+            crate::files::write_atomic(&dir.join("look.json"), serde_json::to_vec_pretty(&look)?)?;
+        }
         // Reusing an old look gives out its links again. Its base result can expire
         // today, in which case the next run will point at a different comparison.
         if let Err(e) =
@@ -684,7 +688,7 @@ fn build(
             diff: None,
             webp: None,
             marks: marks_of(&after.proofs, &a.file),
-            blank: false,
+            blank: None,
             before_marks: b.and_then(|(run, b)| marks_of(&run.proofs, &b.file)),
             parts: check.pictures.parts(a),
         };
@@ -715,7 +719,7 @@ fn build(
                 diff: None,
                 webp: None,
                 marks: None,
-                blank: false,
+                blank: None,
                 before_marks: before.and_then(|run| marks_of(&run.proofs, &b.file)),
                 parts: check.pictures.parts(b),
             },
@@ -723,8 +727,10 @@ fn build(
         ));
     }
 
-    let shown = matches!(no_before, Some(NoBefore::Pushed(_)));
-    let mut items = compare_all(check, &pending, (!shown).then_some(stage))?;
+    let mut items = compare_all(check, &pending)?;
+    if !matches!(no_before, Some(NoBefore::Pushed(_))) {
+        tell_blank(check, &mut items, stage)?;
+    }
     items.sort_by(|a, b| a.change.cmp(&b.change).then(a.name.cmp(&b.name)));
 
     let look = Look {
@@ -765,32 +771,11 @@ fn publish<'f>(stage: &Path, dir: &Path, files: impl Iterator<Item = &'f String>
     Ok(())
 }
 
-/// Compares every item that has a before, a few at a time, and with `media`, the folder their
-/// files are in, tells which are blank.
-fn compare_all(
-    check: &Check,
-    pending: &[(Item, Option<(PathBuf, PathBuf)>)],
-    media: Option<&Path>,
-) -> Result<Vec<Item>> {
-    // Without ffmpeg none can be told, which is said once rather than of each.
-    let media = media.filter(|_| {
-        let missing = pending
-            .iter()
-            .any(|(item, _)| may_be_blank(item))
-            .then(crate::ffmpeg::missing)
-            .flatten();
-        if let Some(missing) = &missing {
-            eprintln!("could not tell whether a picture is blank: {missing}");
-        }
-        missing.is_none()
-    });
+/// Compares every item that has a before, a few at a time.
+fn compare_all(check: &Check, pending: &[(Item, Option<(PathBuf, PathBuf)>)]) -> Result<Vec<Item>> {
     // Decoding and comparing is heavy work, so it waits its turn on this machine, unless the
     // check says it is light.
-    let _slot = if !check.light
-        && pending
-            .iter()
-            .any(|(item, pair)| pair.is_some() || media.is_some() && may_be_blank(item))
-    {
+    let _slot = if !check.light && pending.iter().any(|(_, pair)| pair.is_some()) {
         crate::queue::slot(&format!("look {}", check.id))?
     } else {
         None
@@ -804,15 +789,7 @@ fn compare_all(
         let done: Result<Vec<Item>> = std::thread::scope(|s| {
             let handles: Vec<_> = chunk
                 .iter()
-                .map(|(item, pair)| {
-                    s.spawn(move || {
-                        let mut item = compare_one(item, pair.as_ref());
-                        if let Some(media) = media {
-                            item.blank = went_blank(&item, media);
-                        }
-                        item
-                    })
-                })
+                .map(|(item, pair)| s.spawn(move || compare_one(item, pair.as_ref())))
                 .collect();
             handles
                 .into_iter()
@@ -872,26 +849,55 @@ fn compare_one(item: &Item, pair: Option<&(PathBuf, PathBuf)>) -> Item {
     item
 }
 
-/// Whether an item is a picture that may have nothing on it which its before, if any, had.
-fn may_be_blank(item: &Item) -> bool {
-    item.kind != TEXT && matches!(item.change, Change::New | Change::Changed)
+/// Tells of each new or changed picture that does not say so yet whether it is blank, from its
+/// files in `dir`; whether that told anything. What cannot be read stays untold, so it is never
+/// taken for a no, and a later run tries again.
+fn tell_blank(check: &Check, items: &mut [Item], dir: &Path) -> Result<bool> {
+    let mut untold: Vec<&mut Item> = items
+        .iter_mut()
+        .filter(|i| {
+            i.kind != TEXT && matches!(i.change, Change::New | Change::Changed) && i.blank.is_none()
+        })
+        .collect();
+    if untold.is_empty() {
+        return Ok(false);
+    }
+    if let Some(missing) = crate::ffmpeg::missing() {
+        eprintln!("could not tell whether a picture is blank: {missing}");
+        return Ok(false);
+    }
+    let _slot = if check.light {
+        None
+    } else {
+        crate::queue::slot(&format!("look {}", check.id))?
+    };
+    let width = std::thread::available_parallelism()
+        .map_or(2, std::num::NonZero::get)
+        .clamp(1, 4);
+    for some in untold.chunks_mut(width) {
+        std::thread::scope(|s| {
+            for item in some {
+                s.spawn(move || match went_blank(item, dir) {
+                    Ok(blank) => item.blank = Some(blank),
+                    Err(e) => eprintln!("could not tell whether {} is blank: {e:#}", item.name),
+                });
+            }
+        });
+    }
+    Ok(untold.iter().any(|i| i.blank.is_some()))
 }
 
-/// Whether nothing is on a new or changed picture, while its before, if any, had something on
-/// it: a screen that is plain on purpose was plain before. One that cannot be read is not called
-/// blank, and says so.
-fn went_blank(item: &Item, dir: &Path) -> bool {
-    let (true, Some(after)) = (may_be_blank(item), &item.after) else {
-        return false;
-    };
-    let told = media::blank(&dir.join(after)).and_then(|now| match &item.before {
-        Some(before) if now => Ok(!media::blank(&dir.join(before))?),
-        _ => Ok(now),
-    });
-    told.unwrap_or_else(|e| {
-        eprintln!("could not tell whether {} is blank: {e:#}", item.name);
-        false
-    })
+/// Whether nothing is on a picture, while its before, if any, had something on it: a screen that
+/// is plain on purpose was plain before.
+fn went_blank(item: &Item, dir: &Path) -> Result<bool> {
+    let after = item.after.as_ref().context("it has no after")?;
+    if !media::blank(&dir.join(after))? {
+        return Ok(false);
+    }
+    match &item.before {
+        Some(before) => Ok(!media::blank(&dir.join(before))?),
+        None => Ok(true),
+    }
 }
 
 #[cfg(test)]
