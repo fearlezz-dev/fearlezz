@@ -144,7 +144,7 @@ impl Pages {
     /// Sends `text` to every open page whose viewer may still see it, as the cache says. When
     /// it cannot say, the page gets it and the alarm asks GitHub right after. A page opened from an
     /// older version that does not know the kind `new` of the event opens again instead.
-    pub async fn send(&self, text: &str, new: Option<&str>) {
+    pub(crate) async fn send(&self, text: &str, new: Option<&str>) {
         let (open, unknown) = self.admitted(Asking::Cache).await;
         for socket in open {
             if new.is_some_and(|new| !self.state.get_tags(&socket).iter().any(|tag| tag == new)) {
