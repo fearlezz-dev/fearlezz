@@ -27,7 +27,8 @@ export function hear(work: string, run: string): Everything | undefined {
   const it = unheard().find((u) => u.work === work);
   if (!it) return undefined;
   setUnheard((all) => all.filter((u) => u !== it));
-  return it.of === run ? it.now : { ...it.now, run: it.of };
+  const { run: _, ...now } = it.now;
+  return it.of === run ? now : { ...now, run: it.of };
 }
 
 /** How many screens the panel names before it only counts them. */
@@ -35,7 +36,7 @@ const NAMED = 6;
 
 /** The panel over the review that says all that is left looks right. It first says exactly what
  * that is, and only its own button says it, never Y; then it says how it went and takes it back.
- * It is of the run shown: another run draws the review anew, without it. */
+ * It is of the run shown: another run draws the review anew, with only a refusal nobody closed. */
 export function EverythingElse(props: {
   now: Everything;
   /** What is left of the run shown. */

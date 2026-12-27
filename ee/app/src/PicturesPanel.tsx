@@ -710,8 +710,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const doneAll = () => {
     if (everything() && everything()?.step !== "ask") closeAll();
   };
-  // A refusal is always said: here once nothing else is open, or by the work's next review when this
-  // one is gone before the host answers.
+  // A refusal is said whatever became of its panel: here once nothing else is open, or by the work's
+  // next review when this one is gone before the host answers.
   createEffect(() => {
     if (everything()) return;
     const now = hear(origin.work, origin.of);

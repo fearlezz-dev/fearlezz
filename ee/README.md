@@ -469,15 +469,15 @@ gets the permission. Its person is asked again.
   yet would be on, or one with files still arriving. Only its own button then says it. It is of
   exactly what was counted: each picture goes with the key of what it showed, what comes later is
   not in it, what changed or was judged meanwhile falls out, and another run closes it. A refusal is
-  always said: the panel opens again for one that comes after it was closed, and the work's next
-  review says one that came when its review was closed or that a newer run took from the screen
-  before the person closed it. The host takes it on a CI run of the work's newest head only, settles
-  no note with it, never says again what looks right already, and checks all of this once more in
-  the work's room, so a note made at the same moment wins. It accepts no weakening and merges
-  nothing. Undo takes back what it gave, on any head: only the person's own word on what each
-  picture showed. What another person said, of that or of what it showed before, stands, and so does
-  an early yes. U is of the last thing said: a single looks right after it closes the panel that
-  offers to undo it all.
+  said as long as the page is open: the panel opens again for one that comes after it was closed,
+  and the work's next review says one that came when its review was closed or that a newer run took
+  from the screen before the person closed it. The host takes it on a CI run of the work's newest
+  head only, settles no note with it, never says again what looks right already, and checks all of
+  this once more in the work's room, so a note made at the same moment wins. It accepts no weakening
+  and merges nothing. Undo takes back what it gave, on any head: only the person's own word on what
+  each picture showed. What another person said, of that or of what it showed before, stands, and so
+  does an early yes. U is of the last thing said: a single looks right after it closes the panel
+  that offers to undo it all.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
