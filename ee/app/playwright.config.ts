@@ -4,6 +4,12 @@
 // two worktrees, or a worktree and its base, never collide.
 import { availableParallelism } from "node:os";
 import { defineConfig, devices } from "@playwright/test";
+import { buildCompare } from "./compare";
+import { ownNetwork } from "./e2e/network";
+
+// Before anything starts, so the page's server and every browser are on it. The comparison is built
+// first, since cargo may have to fetch what it needs.
+if (process.argv[2] === "test" && !process.versions.bun) ownNetwork(buildCompare);
 
 const port = Number(process.env.FEARLEZZ_PORT ?? 5174);
 const out = process.env.FEARLEZZ_OUT;
