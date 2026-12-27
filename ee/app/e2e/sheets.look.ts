@@ -474,7 +474,7 @@ for (const [name, path] of [["a work's page", WORK_PATH], ["a share link", SHARE
     const world = structuredClone(WORK["asked-local"]!.world);
     const socket = await serve(page, world);
     await page.goto(path);
-    await settled(page, true);
+    await settled(page, false);
     // The local run is there as it was, so the page never says there is none.
     const local = page.locator("[data-run=l1]");
     await expect(local).toBeVisible();

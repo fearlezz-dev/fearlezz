@@ -854,12 +854,11 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       live: live(snapshot([run("l1", HEAD, "done", looked(allPassed()), { kind: "local", login: "claude" }, NOW - 60)])),
     },
   },
-  // The same with what was asked, which only CI can show.
+  // One without pictures, so what was asked, which only CI can show, is in sight.
   "asked-local": {
     world: {
       viewer: WRITER,
-      files: FILES,
-      live: live(snapshot([run("l1", HEAD, "done", looked(allPassed()), { kind: "local", login: "claude" }, NOW - 60)], { what_for: ASKED_EARLY })),
+      live: live(snapshot([run("l1", HEAD, "done", allPassed(), { kind: "local", login: "claude" }, NOW - 60)], { what_for: ASKED_EARLY })),
     },
   },
   // The check failed on the base, so every picture is new; proved in legs whose job, as on
