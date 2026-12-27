@@ -1,0 +1,9 @@
+{
+  "name": "fearlezz-asks-page-tests",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/node": "24.10.1"
+  }
+}
