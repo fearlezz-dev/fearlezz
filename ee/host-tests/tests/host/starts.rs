@@ -73,6 +73,14 @@ fn starts(cookie: &str, repo: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Whether the home of `cookie` says that pull request `pull` of `repo` waits, else what it says.
+fn shows(cookie: &str, repo: &str, pull: u64) -> Result<(), String> {
+    if starts(cookie, repo).contains(&pull) {
+        return Ok(());
+    }
+    Err(format!("{:#}", home(cookie)))
+}
+
 /// Runs the schedule until `ready` holds: it reads a few repositories each time.
 fn swept(ready: impl Fn() -> Result<(), String>) {
     eventually(|| {
@@ -98,10 +106,7 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
     // A page reads what the schedule stored, and asks GitHub nothing for it.
     // Only the schedule lists the open pull requests; the work's room lists runs too.
     let listed = format!("/repos/{repo}/pulls");
-    swept(|| match starts(&writer, repo).contains(&801) {
-        true => Ok(()),
-        false => Err(format!("{:#}", home(&writer))),
-    });
+    swept(|| shows(&writer, repo, 801));
     let sweep = Sweep::hold();
     let asked = github.asked("GET", &listed);
     let seen = home(&writer);
@@ -150,10 +155,7 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
 
     // Another one, closed while it waits.
     let head = hold(repo, 802, 8020);
-    swept(|| match starts(&writer, repo).contains(&802) {
-        true => Ok(()),
-        false => Err(format!("{:#}", home(&writer))),
-    });
+    swept(|| shows(&writer, repo, 802));
     webhook("pull_request", &fork_pull("closed", repo, 802, &head));
     assert!(
         !starts(&writer, repo).contains(&802),
