@@ -61,18 +61,6 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         &of.notes,
         accept.as_ref(),
     );
-    if of.unread {
-        // A person is asked about a film that may need none, and could not answer for it once
-        // its evidence is back, so the work is looked at again soon.
-        let again = vec![reconcile::again(work)];
-        work::commit(env, &db, pages, work, again, None).await?;
-        let stored = row.review.as_deref();
-        let stored = stored.and_then(|r| serde_json::from_str::<Review>(r).ok());
-        // Neither a review that passed nor a merge asked for with it is taken back.
-        if stored.is_some_and(|stored| stored.stands_beside(&review)) {
-            return Ok(());
-        }
-    }
     review.merging = merging(&db, &row, &review).await?;
     let text = serde_json::to_string(&review)?;
     // What the review asks GitHub to show, owed until GitHub confirms it.
@@ -89,6 +77,12 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         }
         None => Vec::new(),
     };
+    if of.unread {
+        // A person is asked about a film that may need none, also where the review passed: what
+        // passed before may not be what is there now. No yes on it is taken while its evidence
+        // cannot be read, nor needed once it can, so the work is looked at again soon.
+        statements.push(reconcile::again(work));
+    }
     let changed = row.review.as_deref() != Some(text.as_str());
     if changed {
         statements.push(Statement::new(

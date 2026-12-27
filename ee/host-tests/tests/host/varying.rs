@@ -339,25 +339,35 @@ fn observed_again(pull: u64) {
     observed_pull(pull);
 }
 
-/// A review that passed is not taken back, nor a merge asked for with it, because the host could
-/// not read the evidence for a moment.
-pub(crate) fn a_passed_review_stands_while_its_evidence_cannot_be_read() {
+/// A review that passed never rests on evidence the host cannot read: a person is asked, though
+/// no yes is taken on what may ask nobody, and it passes again by the evidence alone.
+pub(crate) fn a_passed_review_never_rests_on_evidence_that_cannot_be_read() {
     let base = commit("ba5ef");
     let main = Job::push("owner/review", "main").at(&base, 90_015);
     saved(&main, "passed", SAVED);
     let (head, branch) = (commit("e916"), "varying/916");
     webhook("pull_request", &pull_request("opened", 916, branch, &head));
-    changed(916, &base, 90_015, |_| {});
+    let run = changed(916, &base, 90_015, |_| {});
     observed_again(916);
     assert_eq!(review_of(916)["state"], "approved", "it varies by itself");
     assert!(!looks_again_soon(916), "nothing is wrong");
+    let writer = sign_in("writer-code", "/");
     unreadable(&base, || {
         observed_again(916);
-        assert_eq!(review_of(916)["state"], "approved", "its yes stands");
-        assert!(looks_again_soon(916), "it was read again, in vain");
+        assert_eq!(standing(916), (false, true), "a person is asked");
+        assert!(looks_again_soon(916), "and it is read again soon");
+        let right = looks_right("home.webm");
+        let answer = say(&run, "verdicts", Some(&writer), &[], &right);
+        assert_eq!(answer.status, 500, "no yes is taken: {}", answer.text());
+        assert_eq!(standing(916), (false, true), "so it still waits");
     });
     observed_again(916);
     assert_eq!(standing(916), (true, false), "the page has it back");
+    let shown = live("/owner/review/pull/916", &[]).json();
+    assert!(
+        shown.get("verdicts").is_none(),
+        "nobody said yes: {shown:#}"
+    );
     assert!(!looks_again_soon(916), "all is well again");
 }
 
