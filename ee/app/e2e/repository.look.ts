@@ -325,6 +325,43 @@ test("a listing that is full never says all is well", async ({ page }) => {
   await expect(page.locator("[data-guide] p")).toHaveText("No change listed here needs action, but more may be open than fit here.");
 });
 
+for (const [name, state, line] of [
+  ["a full listing", "cut-list", "More may be open than fit here."],
+  ["Admin not loaded", "admin-lost", "What waits in Admin could not be loaded."],
+] as const) {
+  test(`with ${name}, the steps say below them that they may not be all`, async ({ page }) => {
+    const world = REPOSITORY_STATES.attention!;
+    const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+    await serve(page, state === "cut-list" ? { ...world, live: { ...listing, cut: true } } : world);
+    if (state === "admin-lost") await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+    await page.goto(REPOSITORY_PATH);
+    const guide = page.locator("[data-guide]");
+    await expect(guide.locator("[data-part]")).toHaveText(line);
+    await expect(guide.locator('[data-step="change"]')).toBeVisible();
+    const last = (await guide.locator("[data-step]").last().boundingBox())!;
+    const part = (await guide.locator("[data-part]").boundingBox())!;
+    expect(part.y, "below the last step").toBeGreaterThanOrEqual(last.y + last.height);
+    await settled(page, false);
+    await stills(page, `repository/${state}`);
+  });
+}
+
+test("steps that are all there is say nothing below them, and the line goes once Admin loads", async ({ page }) => {
+  const world = REPOSITORY_STATES.attention!;
+  await show(page, REPOSITORY_PATH, world);
+  const guide = page.locator("[data-guide]");
+  await expect(guide.locator('[data-step="admin"]')).toBeVisible();
+  await expect(guide.locator("[data-part]")).toHaveCount(0);
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await back();
+  await expect(guide.locator("[data-part]")).toHaveText("What waits in Admin could not be loaded.");
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: world.admin! }));
+  await back();
+  await expect(guide.locator("[data-part]")).toHaveCount(0);
+  await expect(guide.locator('[data-step="admin"]')).toBeVisible();
+});
+
 test("Admin is read again each minute, once at a time", async ({ page }) => {
   await page.clock.install();
   await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES["all-clear"]!.admin! });
