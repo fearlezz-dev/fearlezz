@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { opensPages } from "../e2e/network";
+import { opensPages } from "../../../crates/fearlezz/e2e/network";
 
 const program = fileURLToPath(new URL("../e2e/fixtures/network.ts", import.meta.url));
 const node = Bun.which("node")!;

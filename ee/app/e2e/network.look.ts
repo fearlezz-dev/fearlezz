@@ -1,4 +1,4 @@
-// The page tests run where playwright.config.ts put them (network.ts): on a network of their own, or on
+// The page tests run where playwright.config.ts put them (crates/fearlezz/e2e/network.ts): on a network of their own, or on
 // the machine's when it allows none, which is then said. Never on the machine's without a word.
 import { networkInterfaces } from "node:os";
 import { expect, test } from "@playwright/test";
