@@ -228,8 +228,9 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
 }
 
 /** What needs action, the most pressing first, each with the way to it; the line `calm` when
- * nothing does, and `part` below the steps when they may not be all. A step keeps its row, and so the focus on it, while what it says changes; once
- * the first change is settled, its row names the next one. */
+ * nothing does, and `part` below the steps when they may not be all. A step keeps its row, and so
+ * the focus on it, while what it says changes; once the first change is settled, its row names the
+ * next one. */
 function Guide(props: { steps: Step[]; calm: string; part: string | undefined }) {
   const [kept, keep] = createStore<{ steps: Step[] }>({ steps: [] });
   createComputed(() => keep("steps", reconcile(props.steps, { key: "kind" })));
