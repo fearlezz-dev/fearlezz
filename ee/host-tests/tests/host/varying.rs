@@ -4,9 +4,38 @@
 
 use super::*;
 
-const BEFORE: &[u8] = b"varying: the base, filmed by this run";
-const AFTER: &[u8] = b"varying: the change";
 const SAVED: &[u8] = b"varying: the base, as main filmed it";
+
+/// The three films evidence is found in.
+struct Films {
+    saved: &'static [u8],
+    before: &'static [u8],
+    after: &'static [u8],
+}
+
+impl Films {
+    /// The files of the changed film.
+    fn files(&self) -> [(&'static str, &'static [u8]); 2] {
+        [(BEFORE, self.before), (AFTER, self.after)]
+    }
+}
+
+const BEFORE: &str = "looks/screens/before/home.webm";
+const AFTER: &str = "looks/screens/after/home.webm";
+
+const FILMS: Films = Films {
+    saved: SAVED,
+    before: b"varying: the base, filmed by this run",
+    after: b"varying: the change",
+};
+
+/// The films of the open page alone: what it hears depends on when the host first gets a file,
+/// so no other test may send the same bytes meanwhile.
+const LIVE: Films = Films {
+    saved: b"varying live: the base, as main filmed it",
+    before: b"varying live: the base, filmed by this run",
+    after: b"varying live: the change",
+};
 
 /// The film of the cases the proof model and the page answer too, which varies by itself.
 fn film() -> Value {
@@ -33,25 +62,21 @@ fn saved(job: &Job, outcome: &str, bytes: &[u8]) {
     assert_eq!(answer.status, 200, "{}", answer.text());
 }
 
-/// The files of the changed film.
-const FILES: [(&str, &[u8]); 2] = [
-    ("looks/screens/before/home.webm", BEFORE),
-    ("looks/screens/after/home.webm", AFTER),
-];
-
 /// What a case changes about the evidence.
 type Edit = Box<dyn Fn(&mut Value)>;
 
-/// The look of a film that changed against commit `base`, with evidence of main's run `run`,
-/// `edit` made to it.
-fn look(base: &str, run: u64, edit: impl Fn(&mut Value)) -> Value {
+/// The look of a film that changed against commit `base`, with evidence of main's run `run`
+/// found in `films`, `edit` made to it.
+fn look(films: &Films, base: &str, run: u64, edit: impl Fn(&mut Value)) -> Value {
     let mut film = film();
-    film["before"] = json!(FILES[0].0);
-    film["after"] = json!(FILES[1].0);
+    film["before"] = json!(BEFORE);
+    film["after"] = json!(AFTER);
     film["varies"]["run"] = json!(run);
     film["varies"]["commit"] = json!(base);
     film["varies"]["films"] = json!({
-        "saved": sha256(SAVED), "before": sha256(BEFORE), "after": sha256(AFTER),
+        "saved": sha256(films.saved),
+        "before": sha256(films.before),
+        "after": sha256(films.after),
     });
     edit(&mut film["varies"]);
     let mut look = look_of("screens", &[film]);
@@ -67,8 +92,13 @@ fn job(pull: u64) -> Job {
 
 /// A done run of pull request `pull` whose film is as `look` says.
 fn changed(pull: u64, base: &str, run: u64, edit: impl Fn(&mut Value)) -> String {
-    let files = FILES.map(|(path, bytes)| (path, bytes.to_vec()));
-    proven(&job(pull), &look(base, run, edit), &files, &json!({}))
+    let files = FILMS.files().map(|(path, bytes)| (path, bytes.to_vec()));
+    proven(
+        &job(pull),
+        &look(&FILMS, base, run, edit),
+        &files,
+        &json!({}),
+    )
 }
 
 /// Whether the page gets the evidence of the film of `pull`, and whether its review waits.
@@ -127,7 +157,7 @@ pub(crate) fn a_film_varies_by_itself_only_as_the_very_files_the_host_knows() {
         move |v: &mut Value| v["films"][which] = json!(sha256(b"varying: another film"))
     };
     let cases: Vec<(&str, Edit)> = vec![
-        ("a film main did not save", Box::new(of_file("saved"))),
+        ("a film that run did not save", Box::new(of_file("saved"))),
         ("another before", Box::new(of_file("before"))),
         ("another after", Box::new(of_file("after"))),
         (
@@ -174,7 +204,8 @@ pub(crate) fn an_open_note_holds_a_film_that_varies_by_itself() {
 /// What an open page hears of the film of pull request `pull` as its check ends and as its run
 /// is done: whether the evidence comes with each, and whether nothing shows the feature.
 fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool) {
-    let (job, look) = (job(pull), look(base, 90_010, edit));
+    let (job, look) = (job(pull), look(&LIVE, base, 90_010, edit));
+    let files = LIVE.files();
     let run = job.open(&["screens"]);
     let page = format!("/owner/review/pull/{pull}");
     let mut browser = browser::Browser::start();
@@ -190,13 +221,13 @@ fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool)
     ));
     browser.wait_for("window.seen.length > 0");
     let ended = entry("screens", "passed");
-    let answer = job.finished_with_look(&run.id, &ended, &FILES, &look);
+    let answer = job.finished_with_look(&run.id, &ended, &files, &look);
     assert_eq!(answer.status, 200, "{}", answer.text());
-    for (_, bytes) in FILES {
+    for (_, bytes) in files {
         job.send(bytes);
     }
     let claim = json!({"claim": "feature", "untested": ["src/lib.rs"]});
-    let answer = job.close_with(&run.id, &[ended], &[look], &FILES, &claim);
+    let answer = job.close_with(&run.id, &[ended], &[look], &files, &claim);
     assert_eq!(answer.status, 200, "{}", answer.text());
     let mut hear = |which: &str| {
         let event = format!("window.seen.map((m) => m.change ?? m).find((c) => {which})");
@@ -216,14 +247,14 @@ fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool)
 pub(crate) fn an_open_page_hears_only_evidence_of_files_the_host_knows() {
     let base = commit("ba5ea");
     let main = Job::push("owner/review", "main").at(&base, 90_010);
-    saved(&main, "passed", SAVED);
+    saved(&main, "passed", LIVE.saved);
     // A film that varies by itself shows no feature; one a person looks at may.
     assert_eq!(
         heard(931, &base, |_| {}),
         (true, true, true),
         "the very same files"
     );
-    let other = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let other = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying live: another film"));
     assert_eq!(
         heard(932, &base, other),
         (false, false, false),
