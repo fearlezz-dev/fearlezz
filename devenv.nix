@@ -42,12 +42,13 @@ in
   # secretspec reads 1Password through op (CI pushes the shell to Cachix with a token kept there).
   # oxlint, prettier and stylua are the tools the language pieces' tests run; kustomize through sops the infra pieces'.
   # gh fills a release of Fearlezz and makes it public (the github piece).
-  # nodejs runs Playwright, which takes the page's pictures (ee/app/e2e).
+  # nodejs runs Playwright, which takes the page's pictures (ee/app/e2e) and drives the page
+  # `say ask --show` opens (crates/fearlezz/e2e).
   packages = [ pkgs.git pkgs.gh pkgs.ffmpeg pkgs.ast-grep pkgs.actionlint pkgs.shellcheck pkgs.jq pkgs.yq-go pkgs.gitleaks pkgs.trufflehog pkgs.betterleaks pkgs.osv-scanner pkgs.zizmor pkgs.kustomize pkgs.kubeconform pkgs.kubernetes-helm pkgs.opentofu pkgs.yamllint pkgs.sops pkgs.wrangler worker-build pkgs.secretspec pkgs._1password-cli pkgs.bun pkgs.typescript pkgs.oxlint pkgs.prettier pkgs.stylua pkgs.nodejs ];
 
   # Playwright's browsers come from nixpkgs, so no download on any machine. They only fit the
-  # same Playwright version: @playwright/test in ee/app/package.json pins the version of
-  # pkgs.playwright-driver, and moves with it.
+  # same Playwright version: @playwright/test in ee/app/package.json and in
+  # crates/fearlezz/e2e/package.json pins the version of pkgs.playwright-driver, and moves with it.
   env.PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers-chromium}";
   env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
 
@@ -96,6 +97,13 @@ in
   # lockfile met it takes a few milliseconds.
   tasks."app:install" = {
     exec = ''bun install --frozen-lockfile --silent --cwd "$DEVENV_ROOT/ee/app"'';
+    before = [ "devenv:enterShell" ];
+  };
+
+  # The same for the tests of the page `say ask --show` opens, a package of the core's own, since
+  # the core takes nothing from ee/.
+  tasks."asks:install" = {
+    exec = ''bun install --frozen-lockfile --silent --cwd "$DEVENV_ROOT/crates/fearlezz/e2e"'';
     before = [ "devenv:enterShell" ];
   };
 

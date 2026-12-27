@@ -42,6 +42,8 @@ mod repository;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/state.rs"]
+mod state;
 #[path = "host/versions.rs"]
 mod versions;
 #[path = "host/worker.rs"]
@@ -789,6 +791,18 @@ fn main() {
             merge::a_merge_githubs_rules_refuse_says_githubs_own_reason,
         ),
         (
+            "a_draft_is_not_merged_until_it_is_ready_for_review",
+            merge::a_draft_is_not_merged_until_it_is_ready_for_review,
+        ),
+        (
+            "a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft",
+            merge::a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft,
+        ),
+        (
+            "a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one",
+            merge::a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one,
+        ),
+        (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
             home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
         ),
@@ -1100,6 +1114,26 @@ fn main() {
             "observing_an_unchanged_pull_request_asks_with_its_etag",
             reconcile::observing_an_unchanged_pull_request_asks_with_its_etag,
         ),
+        #[cfg(unix)]
+        (
+            "stopping_waits_for_every_process_of_the_worker",
+            worker::stopping_waits_for_every_process_of_the_worker,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_workers_state_lies_in_memory",
+            worker::the_workers_state_lies_in_memory,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "the_state_goes_to_disk_when_memory_cannot_hold_it",
+            state::the_state_goes_to_disk_when_memory_cannot_hold_it,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "only_the_state_of_an_ended_run_is_cleared",
+            state::only_the_state_of_an_ended_run_is_cleared,
+        ),
     ];
     let mut trials: Vec<Trial> = tests
         .iter()
@@ -1115,6 +1149,7 @@ fn main() {
             eprintln!("wrangler dev said:\n{}", world.worker.log());
         }
         world.worker.stop();
+        world.worker.clear(conclusion.has_failed());
     }
     conclusion.exit();
 }

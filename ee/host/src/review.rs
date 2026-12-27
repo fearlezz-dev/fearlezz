@@ -124,7 +124,8 @@ fn asked(row: &Row, of: &work::OfHead, review: &Review) -> Option<Shown> {
 }
 
 /// Where merging the head `review` is of stands: nothing to say until it is approved and GitHub
-/// says it merges, unless a merge was asked for that GitHub made or is still owed.
+/// says it merges, unless a merge was asked for that GitHub made or is still owed. Of a draft only
+/// that it merged: GitHub merges none, so what was asked of it is withdrawn.
 async fn merging(db: &D1Database, row: &Row, review: &Review) -> worker::Result<Option<Merging>> {
     let (State::Approved, Some(pull)) = (review.state, row.pull) else {
         return Ok(None);
@@ -135,6 +136,7 @@ async fn merging(db: &D1Database, row: &Row, review: &Review) -> worker::Result<
     let merges = row.mergeable == Some(1.0);
     Ok(match merge {
         Some(outbox::Merge { merged: true, .. }) => Some(Merging::Merged {}),
+        _ if review.draft => None,
         Some(outbox::Merge {
             refused: Some(why), ..
         }) => merges.then_some(Merging::Refused { why }),
