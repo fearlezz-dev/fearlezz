@@ -833,6 +833,22 @@ pub(crate) fn wake_by(work: &str, at: f64) -> Statement {
     )
 }
 
+/// The statement that makes work `work` due again on its cadence, half a minute doubling to ten,
+/// since something its review needs could not be read. It counts as a hint, so an observing that
+/// goes on keeps this time instead of its own.
+pub(crate) fn again(work: &str) -> Statement {
+    Statement::new(
+        "UPDATE works SET hinted = hinted + 1, due = ?2 + COALESCE(due_step, ?3), \
+         due_step = MIN(2 * COALESCE(due_step, ?3), ?4) WHERE id = ?1",
+        [
+            work.into(),
+            (now() as f64).into(),
+            FIRST_STEP.into(),
+            LONGEST_STEP.into(),
+        ],
+    )
+}
+
 /// A webhook's hint that GitHub has news of work `work`: it is due now, and its room wakes to
 /// observe it.
 pub(crate) async fn hint(env: &Env, work: &str) -> worker::Result<()> {

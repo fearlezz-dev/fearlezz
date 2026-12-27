@@ -24,7 +24,7 @@ use worker::{D1Database, Env};
 
 use crate::room::Pages;
 use crate::work::{self, Event, Statement};
-use crate::{Config, outbox};
+use crate::{Config, outbox, reconcile};
 
 /// The check run's name on GitHub.
 pub const NAME: &str = "Fearlezz review";
@@ -61,6 +61,18 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         &of.notes,
         accept.as_ref(),
     );
+    if of.unread {
+        // A person is asked about a film that may need none, and could not answer for it once
+        // its evidence is back, so the work is looked at again soon.
+        let again = vec![reconcile::again(work)];
+        work::commit(env, &db, pages, work, again, None).await?;
+        let stored = row.review.as_deref();
+        let stored = stored.and_then(|r| serde_json::from_str::<Review>(r).ok());
+        // Neither a review that passed nor a merge asked for with it is taken back.
+        if stored.is_some_and(|stored| stored.stands_beside(&review)) {
+            return Ok(());
+        }
+    }
     review.merging = merging(&db, &row, &review).await?;
     let text = serde_json::to_string(&review)?;
     // What the review asks GitHub to show, owed until GitHub confirms it.
