@@ -7,6 +7,7 @@ import { picturesOf } from "./pictures";
 import type { Review, Run } from "./proof";
 import { type Looker, canAccept, canSay, localBy, roleOf, toLookAt } from "./review";
 import { short } from "./short";
+import { list } from "./words";
 
 /** The tone of the line: a local run, running, passed, failed, or waiting for a person. */
 export type Tone = "local" | "run" | "ok" | "bad" | "look";
@@ -21,12 +22,6 @@ export type Headline = {
   /** The sentence the word shortens, its title. */
   title: string;
 };
-
-/** Names in a list as a sentence says them: `a`, `a and b`, `a, b and c`. */
-function list(names: string[]): string {
-  if (names.length <= 1) return names.join("");
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-}
 
 const pictures = (n: number) => `${n} ${n === 1 ? "picture" : "pictures"}`;
 
