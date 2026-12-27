@@ -147,6 +147,37 @@ test("a workflow to start keeps the focus when one before it leaves", async ({ p
   await expect(fifth).toBeFocused();
 });
 
+for (const opened of [false, true]) {
+  test(`the focus goes to the last of the workflows to start when "${opened ? "Show fewer" : "more"}" leaves, and only then`, async ({ page }) => {
+    const world = NEEDS_STATES["starts-many"]!;
+    const home = world.home as Home;
+    const links = page.locator("[data-start]");
+    const rest = page.locator("[data-starts]").getByRole("button");
+    /** The page reads again, and only the first `n` still wait. */
+    const left = async (n: number, shown: number) => {
+      await serve(page, { home: { ...home, starts: home.starts.slice(0, n) } });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(links).toHaveCount(shown);
+      await expect(rest).toHaveCount(n > 5 ? 1 : 0);
+    };
+    await show(page, "/", world);
+    if (opened) await rest.click();
+    await rest.focus();
+    // One less, and the control stays with its focus.
+    await left(7, opened ? 7 : 5);
+    if (!opened) await expect(rest).toHaveText("2 more");
+    await expect(rest).toBeFocused();
+    await left(5, 5);
+    await expect(links.last()).toBeFocused();
+    // Somebody elsewhere on the page stays there when it leaves.
+    await left(8, opened ? 8 : 5);
+    const elsewhere = page.locator("[data-ask] [data-pull]").first();
+    await elsewhere.focus();
+    await left(5, 5);
+    await expect(elsewhere).toBeFocused();
+  });
+}
+
 test("repositories GitHub did not answer about are said, never shown as nothing waiting", async ({ page }) => {
   await show(page, "/", NEEDS_STATES["unsure-some"]!);
   await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");
