@@ -122,6 +122,8 @@ export function App(props: { shared?: string | undefined }) {
       setPicked(l.run.id);
       door.show(true, l.pictures[0]!.key);
     });
+  // A local run is the agent's word: until CI starts no part of what was asked stands anywhere.
+  const ciStarted = createMemo(() => !!work.state?.runs.some((r) => r.source.kind === "ci"));
   const pictured = () => !!shown()?.checks.some((c) => c.look);
   const keys = (): Key[] => {
     const k: Key[] = [];
@@ -186,7 +188,7 @@ export function App(props: { shared?: string | undefined }) {
                             <Failures checks={failedOf(run)} />
                           </Show>
                           <Show when={review()?.weakened.length ? review() : undefined}>{(r) => <Weakenings review={r()} />}</Show>
-                          <Show when={state().what_for}>{(asked) => <WhatFor asked={asked()} run={run} mine={!props.shared && !state().work.closed && canSay(viewer())} onOpen={(key) => door.show(true, key)} />}</Show>
+                          <Show when={state().what_for}>{(asked) => <WhatFor asked={asked()} run={ciStarted() ? run : undefined} mine={!props.shared && !state().work.closed && canSay(viewer())} onOpen={(key) => door.show(true, key)} />}</Show>
                           <Show when={limitsOf(run, state().runs).length}>
                             <Unshown items={limitsOf(run, state().runs)} />
                           </Show>
