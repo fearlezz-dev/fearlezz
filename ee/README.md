@@ -390,7 +390,11 @@ gets the permission. Its person is asked again.
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
   A picture to look at is changed, new, gone, timing or unreadable, and not flaky,
   nor a film that varies by itself (`Item::varies_by_itself`), on which an open note still holds
-  review until it is resolved. A verdict is
+  review until it is resolved. The evidence names the three films it was found in by SHA-256, and
+  each time the host reads it, it asks whether they are the run's own before and after and the film
+  a done push of the default branch saved in the run it names, of the look's base commit, by the
+  same check, which passed (`evidence.rs`). Evidence of any other file, or of a run the host does
+  not know, is left out and a person is asked. A verdict is
   kept by check, picture and the picture's own file: its SHA-256 (`gone:<before>` for a gone
   one). It holds for a later picture with the same file, or one its run found the same: before a
   CI run says a check finished, its CLI fetches each picture a person said something about

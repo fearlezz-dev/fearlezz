@@ -1007,7 +1007,7 @@ export const VARIES: { world: World; film: string } = {
             ...(c.look && {
               look: {
                 ...c.look,
-                items: c.look.items.map((p) => ({ ...p, ...(p.kind === "film" && { varies: { run: 9120, commit: c.look!.base_commit, shows: { ...p.comparison!, verdict: "same", moments: [], pairs: [] }, differs: p.comparison! } }) })),
+                items: c.look.items.map((p) => ({ ...p, ...(p.kind === "film" && { varies: { run: 9120, commit: c.look!.base_commit, films: { saved: "5".repeat(64), before: "b".repeat(64), after: "a".repeat(64) }, shows: { ...p.comparison!, verdict: "same", moments: [], pairs: [] }, differs: p.comparison! } }) })),
               },
             }),
           })),

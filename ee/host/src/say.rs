@@ -19,7 +19,10 @@ use serde_json::json;
 use worker::{D1Database, Env, Request, Response};
 
 use crate::access::{self, Action, Viewer};
-use crate::work::{self, Derive, Event, NOTE_COLUMNS, NoteRow, RunRow, Statement, Write, read};
+use crate::evidence::Saved;
+use crate::work::{
+    self, Derive, Event, Files, NOTE_COLUMNS, NoteRow, RunRow, Statement, Write, read,
+};
 use crate::{Answer, Config, Refusal, early, github, jobs, not_found, notes, now, room, session};
 
 #[derive(Deserialize)]
@@ -174,7 +177,13 @@ async fn content(
         .bind(&[run.id.as_str().into(), check.into()])?
         .first(Some("look"))
         .await?;
-    let look = look.map(|l| read::<Look>(&l)).transpose()?;
+    let mut look = look.map(|l| read::<Look>(&l)).transpose()?;
+    let mut held = Files::new();
+    if let Some(look) = &mut look {
+        held = work::held(db, &run.id, &look.items).await?;
+        let saved = Saved::of(db, &run.work, [&*look]).await?;
+        saved.check(look, &held);
+    }
     let mut named = look
         .into_iter()
         .flat_map(|l| l.items)
@@ -194,7 +203,6 @@ async fn content(
             format!("no picture {picture} of `{check}` waits for a look in this run"),
         )
     })?;
-    let held = work::held(db, &run.id, [&item]).await?;
     let key = review::key(&item, |path| held.get(path).cloned())
         .ok_or_else(|| Refusal::new(409, "its pictures are not all in yet; wait for them"))?;
     Ok((item, key))

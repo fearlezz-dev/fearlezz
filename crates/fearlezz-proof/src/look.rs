@@ -114,10 +114,25 @@ pub struct Varies {
     pub run: u64,
     /// The commit that film is of, which has to be the one the look compares with.
     pub commit: String,
+    /// The three films it is found in, by what is in their files.
+    pub films: Films,
     /// That film, as the before, against the whole film of the change.
     pub shows: Comparison,
     /// The base's film of this run, as the before, against that film.
     pub differs: Comparison,
+}
+
+/// The films [`Varies`] was found in, each by the SHA-256 of its file in lowercase hex, as the
+/// proof host names a file: two films of one size and length are still told apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Films {
+    /// The base commit's, as the base branch's own run saved it.
+    pub saved: String,
+    /// The base commit's of this run, the picture's before.
+    pub before: String,
+    /// The change's, the picture's after.
+    pub after: String,
 }
 
 /// The evidence as this version writes it, else none: one of another shape explains nothing, and
@@ -138,10 +153,13 @@ fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Varies>, D::Err
 impl Varies {
     /// Whether this explains all that `c`, the film's own comparison, found: the base's two films
     /// differ wherever it changed, and the saved one looks like the change's from start to end.
-    /// The three comparisons have to be of the same three films.
+    /// The three comparisons have to be of the same three films, and a film never differs from
+    /// itself.
     fn explains(&self, c: &Comparison) -> bool {
-        let (shows, differs) = (&self.shows, &self.differs);
+        let (shows, differs, films) = (&self.shows, &self.differs, &self.films);
         [c, shows, differs].into_iter().all(Comparison::is_sure)
+            && films.before != films.saved
+            && films.before != films.after
             && before(differs) == before(c)
             && after(differs) == before(shows)
             && after(shows) == after(c)
@@ -360,6 +378,25 @@ impl Look {
             parts.push(format!("{flaky} flaky"));
         }
         parts.join(", ")
+    }
+
+    /// Drops the evidence that a film varies by itself unless it is of the very files a reader
+    /// knows: `file` gives the SHA-256 of the file at a path of this proof, and `saved` whether
+    /// the base branch's run it names saved exactly that film of the picture's name. For a reader
+    /// that did not make the proof, before it asks which pictures wait for a person.
+    pub fn keep_evidence(
+        &mut self,
+        file: impl Fn(&str) -> Option<String>,
+        saved: impl Fn(&str, &Varies) -> bool,
+    ) {
+        let is = |path: Option<&str>, print: &str| path.and_then(&file).as_deref() == Some(print);
+        for item in &mut self.items {
+            item.varies = item.varies.take().filter(|v| {
+                is(item.before.as_deref(), &v.films.before)
+                    && is(item.after.as_deref(), &v.films.after)
+                    && saved(&item.name, v)
+            });
+        }
     }
 
     /// How many of its pictures a person looks at (see [`Item::to_look_at`]).

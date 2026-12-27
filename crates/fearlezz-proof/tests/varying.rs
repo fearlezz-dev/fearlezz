@@ -49,6 +49,39 @@ fn a_changed_film_waits_for_nobody_only_when_the_base_explains_all_of_it() {
     assert_eq!(wrong, [""; 0]);
 }
 
+/// A reader that did not make the proof believes it only of files it knows itself.
+#[test]
+fn evidence_counts_only_for_the_very_files_a_reader_knows() {
+    let film = &cases()["film"];
+    let print = |which: &str| film["varies"]["films"][which].as_str().map(str::to_owned);
+    let asks = |before: Option<String>, after: Option<String>, saved: Option<String>| {
+        let mut look = proof(film).looks.remove(0);
+        look.keep_evidence(
+            |path| match path {
+                p if film["before"] == p => before.clone(),
+                p if film["after"] == p => after.clone(),
+                _ => None,
+            },
+            |name, varies| name == "home.webm" && Some(&varies.films.saved) == saved.as_ref(),
+        );
+        assert_eq!(look.items[0].varies.is_none(), look.to_look_at() == 1);
+        look.to_look_at() == 1
+    };
+    let (before, after, saved) = (print("before"), print("after"), print("saved"));
+    let other = Some("0".repeat(64));
+    let all = |b: &Option<String>, a: &Option<String>, s: &Option<String>| {
+        asks(b.clone(), a.clone(), s.clone())
+    };
+    assert!(!all(&before, &after, &saved), "the very files");
+    assert!(all(&other, &after, &saved), "another before");
+    assert!(all(&before, &other, &saved), "another after");
+    assert!(all(&before, &after, &other), "another saved film");
+    assert!(all(&None, &after, &saved), "a before nobody holds");
+    assert!(all(&before, &None, &saved), "an after nobody holds");
+    assert!(all(&before, &after, &None), "a saved film nobody knows");
+    assert!(all(&after, &before, &saved), "the two sides swapped");
+}
+
 /// A proof of a feature that touches no test, whose check took `film`.
 fn proof(film: &Value) -> Proof {
     serde_json::from_value(json!({
