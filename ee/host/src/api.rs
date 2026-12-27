@@ -756,8 +756,9 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     }
     statements.push(touch(id));
     statements.extend(early::counted(config, &db, &run, &done.proof, &done.files).await);
-    let (checks, looks) = (done.proof.checks.clone(), done.proof.looks.clone());
-    let proof = evidence::checked(&db, &run, *done.proof, &done.files).await?;
+    let proof = evidence::checked(&db, &run, *done.proof, &done.files).await;
+    // The looks as checked, so a page asks about a film wherever `unshown` counts on that.
+    let (checks, looks) = (proof.checks.clone(), proof.looks.clone());
     let change = Change::Done {
         checks,
         looks,

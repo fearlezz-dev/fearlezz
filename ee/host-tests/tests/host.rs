@@ -921,6 +921,10 @@ fn main() {
             varying::a_gate_hears_legs_its_page_no_longer_shows,
         ),
         (
+            "a_run_is_done_and_asks_though_its_evidence_cannot_be_read",
+            varying::a_run_is_done_and_asks_though_its_evidence_cannot_be_read,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),

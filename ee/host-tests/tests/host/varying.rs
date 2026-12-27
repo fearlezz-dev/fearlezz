@@ -268,6 +268,49 @@ pub(crate) fn an_open_page_hears_only_evidence_of_files_the_host_knows() {
         (false, false, false),
         "a film main did not save"
     );
+    unreadable(&base, || {
+        assert_eq!(
+            heard(915, &base, |_| {}),
+            (false, false, false),
+            "films that cannot be read"
+        );
+    });
+}
+
+/// Does `then` while what main's run of `base` saved cannot be read, so asking for it fails.
+fn unreadable(base: &str, then: impl FnOnce()) {
+    let set = |look: &str| {
+        let run = format!("SELECT id FROM runs WHERE head = '{base}' AND event = 'push'");
+        let of = format!("UPDATE checks SET look = {look} WHERE run IN ({run})");
+        world().worker.sql(&of);
+    };
+    set("'x' || look");
+    then();
+    set("substr(look, 2)");
+}
+
+/// Evidence only says that nobody needs to look. When the host cannot read what it is checked
+/// against, the run is done all the same and a person is asked; once it can, the page has it back,
+/// with the warning that nothing shows the claim.
+pub(crate) fn a_run_is_done_and_asks_though_its_evidence_cannot_be_read() {
+    let base = commit("ba5ee");
+    let main = Job::push("owner/review", "main").at(&base, 90_014);
+    saved(&main, "passed", SAVED);
+    let warned = || {
+        let shown = live("/owner/review/pull/914", &[]).json();
+        assert_eq!(shown["runs"][0]["state"], "done", "{shown:#}");
+        shown["runs"][0].get("unshown").is_some()
+    };
+    unreadable(&base, || {
+        let files = FILMS.files().map(|(path, bytes)| (path, bytes.to_vec()));
+        let look = look(&FILMS, &base, 90_014, |_| {});
+        let claim = json!({"claim": "feature", "untested": ["src/lib.rs"]});
+        proven(&job(914), &look, &files, &claim);
+        assert_eq!(standing(914), (false, true), "a person is asked");
+        assert!(!warned(), "that person may see the change");
+    });
+    assert!(standing(914).0, "the page has the evidence back");
+    assert!(warned(), "and nothing shows the claim");
 }
 
 /// The done leg of pull request `pull`, whose film is as `look` says, and the job of its gate.
