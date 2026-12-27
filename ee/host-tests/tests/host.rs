@@ -1036,6 +1036,10 @@ fn main() {
             push::only_an_earlier_save_of_the_same_page_comes_too_late,
         ),
         (
+            "turns_older_than_a_day_go_with_the_persons_next_save",
+            push::turns_older_than_a_day_go_with_the_persons_next_save,
+        ),
+        (
             "the_service_worker_and_manifest_are_served_from_the_root",
             push::the_service_worker_and_manifest_are_served_from_the_root,
         ),

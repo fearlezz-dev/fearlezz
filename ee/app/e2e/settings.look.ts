@@ -622,6 +622,37 @@ test("what went out as the page was put away stays kept when the page lives on",
   for (const kind of all) await expect(kinds.locator(`[data-kind='${kind}'] input`)).not.toBeChecked();
 });
 
+test("each tick is newer to the host than those before it, also after leaving the settings and coming back", async ({ page }) => {
+  const turns: { page: string; n: number }[] = [];
+  await open(page, SETTINGS_STATES["push-on"]!, () =>
+    page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => {
+      turns.push(route.request().postDataJSON().turn);
+      return route.fallback();
+    }).then(() => {}),
+  );
+  const tick = async (kind: string) => {
+    const kept = page.waitForResponse((r) => r.url().endsWith("/api/v2/push/preferences"));
+    await page.locator(`[data-what-pushes] [data-kind='${kind}'] label`).click();
+    await (await kept).finished();
+  };
+  await tick("look");
+  await tick("merge");
+  await page.locator("a[href='/']:visible").first().click();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  await page.goBack();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings");
+  await settled(page, false);
+  await tick("accept");
+  expect(turns).toHaveLength(3);
+  expect(turns[1]!.page, "one page's saves are told apart by their number").toBe(turns[0]!.page);
+  // The host passes over a save whose number is not above the last one of the same page.
+  const last = new Map<string, number>();
+  for (const { page: name, n } of turns) {
+    expect(n, `${name} in ${JSON.stringify(turns)}`).toBeGreaterThan(last.get(name) ?? 0);
+    last.set(name, n);
+  }
+});
+
 test("ticks that change nothing still lead to signing in again once the sign in ended", async ({ page }) => {
   let ended = false;
   let answer = () => {};

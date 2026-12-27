@@ -101,8 +101,9 @@ async function forgetHere(): Promise<void> {
   await (await registration?.pushManager.getSubscription())?.unsubscribe();
 }
 
-// What this page calls itself beside each save of what pushes, and how many it sent: also when the
-// person leaves the settings and comes back, so the host never puts an earlier save over a later.
+// What this page calls itself beside each save of what pushes, and how many it sent, so the host
+// never puts an earlier save over a later. Each load of the page counts from one again, so it needs
+// a name of its own: under an old one the host would take its saves for ones that come too late.
 const PAGE = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 let saves = 0;
 

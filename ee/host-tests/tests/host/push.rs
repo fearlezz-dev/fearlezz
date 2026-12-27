@@ -605,6 +605,56 @@ pub(crate) fn only_an_earlier_save_of_the_same_page_comes_too_late() {
     assert_eq!(listed(&cookie)["off"], merge, "a refusal keeps what was");
 }
 
+/// A page's last turn is kept for a day after it came, then cleared by the person's next save, so
+/// pages long gone leave no rows behind.
+pub(crate) fn turns_older_than_a_day_go_with_the_persons_next_save() {
+    let cookie = person("push-old-pages");
+    let someone = person("push-old-page-too");
+    let [old, recent, new, theirs] = ["3", "4", "5", "6"].map(|digit| digit.repeat(32));
+    let save = |cookie: &str, page: &str, n: u32, off: Value| {
+        let body = json!({"off": off, "turn": {"page": page, "n": n}});
+        let answer = say(cookie, "/api/v2/push/preferences", &body);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json()["off"].clone()
+    };
+    let kept = || -> Vec<Value> {
+        world()
+            .worker
+            .query(&format!(
+                "SELECT page FROM choice_turns \
+                 WHERE page IN ('{old}', '{recent}', '{new}', '{theirs}') ORDER BY page"
+            ))
+            .into_iter()
+            .map(|row| row["page"].clone())
+            .collect()
+    };
+    save(&cookie, &old, 2, json!(["look"]));
+    save(&cookie, &recent, 2, json!(["merge"]));
+    save(&someone, &theirs, 2, json!(["look"]));
+    for (page, hours) in [(&old, 25), (&theirs, 25), (&recent, 23)] {
+        world().worker.sql(&format!(
+            "UPDATE choice_turns SET at = at - {hours} * 3600000 WHERE page = '{page}'"
+        ));
+    }
+    assert_eq!(
+        json!(kept()),
+        json!([old, recent, theirs]),
+        "time alone clears nothing"
+    );
+
+    save(&cookie, &new, 1, json!(["accept"]));
+    assert_eq!(
+        json!(kept()),
+        json!([recent, new, theirs]),
+        "only the person's own, once a day old"
+    );
+    assert_eq!(
+        save(&cookie, &recent, 1, json!([])),
+        json!(["accept"]),
+        "an earlier save of a page within the day still comes too late"
+    );
+}
+
 pub(crate) fn the_service_worker_and_manifest_are_served_from_the_root() {
     let answer = get("/sw.js", &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
