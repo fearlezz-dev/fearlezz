@@ -468,6 +468,269 @@ run = "cat cargo.txt; exit 101"
     );
 }
 
+/// The rust piece on a project whose test command prints `printed` and exits with `exit`.
+fn rust_piece(printed: &str, exit: i32) -> Repo {
+    repo(
+        &format!("use = [\"rust\"]\n\n[check.tests]\nrun = \"cat cargo.txt; exit {exit}\"\n"),
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+            ),
+            ("cargo.txt", printed),
+        ],
+    )
+}
+
+/// What the proof host's own tests printed when two of them failed. Their runner is
+/// `libtest-mimic`: it pads each name to the longest, captures nothing a test prints, and heads
+/// a failure without cargo's `stdout`.
+const MIMIC: &str = "
+running 4 tests
+test a_private_work_sends_a_stranger_to_sign_in                  ... ok
+test long_line_pictures                                          ... ignored
+test releases_are_the_published_ones_newest_first                ... FAILED
+
+thread '<unnamed>' (3625369) panicked at host-tests/tests/host/releases.rs:126:9:
+test releases_github_does_not_give_are_never_called_none         ... FAILED
+
+failures:
+
+---- releases_are_the_published_ones_newest_first ----
+assertion `left == right` failed: {\"error\":\"not found\"}
+  left: 404
+ right: 200
+
+---- releases_github_does_not_give_are_never_called_none ----
+Down: 404 {\"error\":\"not found\"}
+
+
+failures:
+    releases_are_the_published_ones_newest_first
+    releases_github_does_not_give_are_never_called_none
+
+test result: FAILED. 1 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 575.82s
+
+";
+
+#[test]
+fn the_rust_piece_names_the_tests_libtest_mimic_says_failed() {
+    let repo = rust_piece(MIMIC, 101);
+    let (out, _, check) = prove(&repo);
+    assert!(!out.ok, "{}", out.stdout);
+    assert_eq!(
+        cases(&check),
+        [
+            (
+                "releases_are_the_published_ones_newest_first".to_string(),
+                true,
+                false
+            ),
+            (
+                "releases_github_does_not_give_are_never_called_none".to_string(),
+                true,
+                false
+            ),
+            // Without the spaces that line it up with the others.
+            (
+                "a_private_work_sends_a_stranger_to_sign_in".to_string(),
+                false,
+                false
+            ),
+        ],
+        "{check}"
+    );
+    assert_eq!(
+        output_of(&check, "releases_are_the_published_ones_newest_first"),
+        "---- releases_are_the_published_ones_newest_first ----\n\
+         assertion `left == right` failed: {\"error\":\"not found\"}\n  left: 404\n right: 200"
+    );
+}
+
+#[test]
+fn a_heading_a_passing_test_prints_is_no_failed_test() {
+    let repo = rust_piece(
+        "\nrunning 1 test\ntest sends_a_request ... ---- request ----\n\
+         ---- request ----\nGET /\nok\n\n\
+         test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+        0,
+    );
+    let out = repo.fz(&["run", "tests"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+#[test]
+fn a_heading_a_failed_test_prints_is_no_failed_test_of_its_own() {
+    let mimic = MIMIC.replace("Down: 404", "---- the answer ----\nDown: 404");
+    let cargo = "running 1 test\ntest tests::two ... FAILED\n\nfailures:\n\n\
+                 ---- tests::two stdout ----\n---- the answer ----\nDown: 404\n\n\n\
+                 failures:\n    tests::two\n\ntest result: FAILED. 0 passed; 1 failed\n";
+    for (printed, last, failed) in [
+        (
+            mimic.as_str(),
+            "releases_github_does_not_give_are_never_called_none",
+            2,
+        ),
+        (cargo, "tests::two", 1),
+    ] {
+        let (_, _, check) = prove(&rust_piece(printed, 101));
+        let named = cases(&check);
+        assert_eq!(named.iter().filter(|c| c.1).count(), failed, "{named:?}");
+        let output = output_of(&check, last);
+        assert!(
+            output.contains("---- the answer ----\nDown: 404"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn a_heading_said_again_on_an_indented_line_is_no_failed_test() {
+    let repo = rust_piece(
+        "\nrunning 1 test\n---- request ----\n    request\ntest sends_a_request ... ok\n\n\
+         test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+        0,
+    );
+    let out = repo.fz(&["run", "tests"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+/// A test may print its own name as a heading, before the runner does, in its message or after.
+#[test]
+fn a_failed_test_that_prints_its_own_name_keeps_why_it_failed() {
+    let list = "\n\nfailures:\n    two\n\ntest result: FAILED. 0 passed; 1 failed\n";
+    let mimic = format!(
+        "running 1 test\n---- two ----\nconnecting\ntest two ... FAILED\n\nfailures:\n\n\
+         ---- two ----\nthe reason\n---- two ----\nmore\n{list}---- two ----\nstopped\n"
+    );
+    let cargo = format!(
+        "running 1 test\ntest two ... FAILED\n\nfailures:\n\n\
+         ---- two stdout ----\n---- two ----\nthe reason\n{list}"
+    );
+    for (printed, heading) in [
+        (mimic, "---- two ----\n"),
+        (cargo, "---- two stdout ----\n---- two ----\n"),
+    ] {
+        let (_, _, check) = prove(&rust_piece(&printed, 101));
+        assert_eq!(cases(&check), [("two".to_string(), true, false)]);
+        let output = output_of(&check, "two");
+        assert!(
+            output.starts_with(&format!("{heading}the reason")),
+            "{output}"
+        );
+    }
+}
+
+/// Cargo runs every test program into one log, so an earlier one may have failed already, and a
+/// message may quote what another runner printed.
+#[test]
+fn each_failed_program_keeps_why_its_own_test_failed() {
+    let list = |name: &str| {
+        format!("\n\nfailures:\n    {name}\n\ntest result: FAILED. 0 passed; 1 failed\n\n")
+    };
+    let cargo = format!(
+        "running 1 test\ntest one ... FAILED\n\nfailures:\n\n---- one stdout ----\nboom\n{}",
+        list("one")
+    );
+    let mimic = |message: &str| {
+        format!(
+            "running 1 test\n---- two ----\nconnecting\ntest two ... FAILED\n\nfailures:\n\n\
+             ---- two ----\n{message}\n{}",
+            list("two")
+        )
+    };
+    for (printed, named, reason) in [
+        (
+            format!("{cargo}{}", mimic("the reason")),
+            &["one", "two"][..],
+            "the reason",
+        ),
+        (
+            mimic("the reason\nfailures:\n\nquoted"),
+            &["two"][..],
+            "the reason",
+        ),
+        (
+            mimic("the reason\nfailures:\n    two\n"),
+            &["two"][..],
+            "the reason",
+        ),
+        (
+            format!("{}{}", mimic("the reason"), mimic("another")),
+            &["two"][..],
+            "the reason",
+        ),
+    ] {
+        let (_, _, check) = prove(&rust_piece(&printed, 101));
+        let failed: Vec<String> = cases(&check).into_iter().map(|c| c.0).collect();
+        assert_eq!(failed, named, "{printed}");
+        let output = output_of(&check, "two");
+        assert!(
+            output.starts_with(&format!("---- two ----\n{reason}")),
+            "{output}"
+        );
+    }
+}
+
+/// Two test programs may each have a test of the same name: cargo's heading for one never takes the
+/// place of the other runner's.
+#[test]
+fn programs_whose_failed_tests_share_a_name_keep_what_each_test_printed() {
+    let cargo = "running 1 test\ntest two ... FAILED\n\nfailures:\n\n\
+                 ---- two stdout ----\n---- two ----\ncargo's reason\n\n\n\
+                 failures:\n    two\n\ntest result: FAILED. 0 passed; 1 failed\n\n";
+    let mimic = "running 2 tests\ntest one ... FAILED\ntest two ... FAILED\n\nfailures:\n\n\
+                 ---- one ----\none's reason\n\n---- two ----\nmimic's reason\n\n\n\
+                 failures:\n    one\n    two\n\ntest result: FAILED. 0 passed; 2 failed\n\n";
+    // What a test's own child printed is not captured, so it comes before cargo's heading.
+    let loud = cargo.replace("test two ...", "---- two ----\nconnecting\ntest two ...");
+    let only_one = mimic
+        .replace("---- two ----\nmimic's reason\n\n", "")
+        .replace("    two\n", "");
+    for (printed, two) in [
+        (
+            format!("{cargo}{mimic}"),
+            "---- two stdout ----\n---- two ----\ncargo's reason",
+        ),
+        (format!("{mimic}{cargo}"), "---- two ----\nmimic's reason"),
+        (
+            format!("{only_one}{loud}"),
+            "---- two stdout ----\n---- two ----\ncargo's reason",
+        ),
+    ] {
+        let (_, _, check) = prove(&rust_piece(&printed, 101));
+        let mut failed: Vec<String> = cases(&check).into_iter().map(|c| c.0).collect();
+        failed.sort();
+        assert_eq!(failed, ["one", "two"], "{printed}");
+        let output = output_of(&check, "one");
+        assert!(
+            output.starts_with("---- one ----\none's reason"),
+            "{output}"
+        );
+        assert!(!output.contains("mimic's reason"), "{output}");
+        let output = output_of(&check, "two");
+        assert!(output.starts_with(two), "{output}");
+    }
+}
+
+#[test]
+fn a_match_that_names_no_test_ends_what_the_one_before_it_printed() {
+    let repo = repo(
+        r#"
+[check.tests]
+run = "cat src/said.txt; exit 1"
+stage = "working"
+tests = { count = '(\d+) failed', failed = '(?m)^(?:FAIL (.+)|=====)$' }
+"#,
+        &[(
+            "src/said.txt",
+            "FAIL adds\nthe reason\n=====\nother output\n1 failed\n",
+        )],
+    );
+    let (_, _, check) = prove(&repo);
+    assert_eq!(output_of(&check, "adds"), "FAIL adds\nthe reason");
+}
+
 #[test]
 fn the_go_piece_names_the_tests_and_subtests_go_says_failed() {
     let repo = repo(
