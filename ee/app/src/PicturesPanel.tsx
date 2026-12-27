@@ -1337,6 +1337,13 @@ const columnOf = (columns: string[], p: Shown) => {
   return at < 0 ? 0 : at;
 };
 
+/** How many lines the cells of `variants` take: as many as the most that share a column. */
+const linesOf = (columns: string[], variants: Shown[]) => {
+  const taken = columns.map(() => 0);
+  for (const p of variants) taken[columnOf(columns, p)]!++;
+  return Math.max(...taken);
+};
+
 /** A column's head in a few letters: the viewport over the theme. */
 const SHORT: Record<string, string> = { desktop: "desk", mobile: "phone", tablet: "tab", light: "light", dark: "dark" };
 const shortOf = (word: string) => SHORT[word] ?? word.slice(0, 5);
@@ -1387,8 +1394,11 @@ function RestList(props: {
     const stills = s.variants.filter((p) => !isFilm(p.picture));
     return stills.length ? stills : s.variants;
   };
+  // Its films on lines of their own, when it has stills too.
+  const filmsUnder = (s: Screen) => (stillsOr(s) === s.variants ? [] : s.variants.filter((p) => isFilm(p.picture)));
+  const lines = (s: Screen) => linesOf(columns(), stillsOr(s)) + linesOf(columns(), filmsUnder(s));
   const screen = (s: Screen) => (
-    <li class="rv-screen" data-screen={s.key}>
+    <li class="rv-screen" data-screen={s.key} style={{ "--lines": lines(s) }}>
       <span class="rv-screen-name" title={s.label}>
         {s.label}
       </span>
@@ -1398,9 +1408,9 @@ function RestList(props: {
         </span>
       </Show>
       <Line variants={stillsOr(s)} />
-      <Show when={stillsOr(s) !== s.variants && s.variants.some((p) => isFilm(p.picture))}>
+      <Show when={filmsUnder(s).length}>
         <span class="rv-line-name">film</span>
-        <Line variants={s.variants.filter((p) => isFilm(p.picture))} />
+        <Line variants={filmsUnder(s)} />
       </Show>
     </li>
   );
