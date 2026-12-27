@@ -169,7 +169,9 @@ describe("what a repository's page says needs action", () => {
     expect(partLine({ ...known, old: true })).toBe("What waits in Admin could not be loaded.");
     expect(partLine({ kind: "failed" }, true)).toBe("More may be open than fit here. What waits in Admin could not be loaded.");
     // Admin looks only at so many.
-    expect(partLine({ kind: "admin", admin: admin({ swept: { at: null, open: 100, cut: true } }) })).toBe("Admin looks only at the most active changes.");
+    const some = { kind: "admin", admin: admin({ swept: { at: null, open: 100, cut: true } }) } as const;
+    expect(partLine(some)).toBe("Admin looks only at the most active changes.");
+    expect(partLine(some, true)).toBe("More may be open than fit here. Admin looks only at the most active changes.");
     // Nothing went wrong: Admin says so itself, in its section.
     expect(partLine({ kind: "loading" })).toBeUndefined();
     expect(partLine({ kind: "signed-out" })).toBeUndefined();

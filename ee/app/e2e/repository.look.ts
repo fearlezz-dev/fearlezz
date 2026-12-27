@@ -221,7 +221,13 @@ test("a local run of the default branch says only that, passed or failed, where 
   const main = listing.works[0]!;
   const top = page.locator("[data-main]");
   const guide = page.locator("[data-guide]");
-  const color = () => top.locator(".rp-main-word").evaluate((e) => getComputedStyle(e).color);
+  // Without motion each change still takes a moment of transition, which ends with a frame: until
+  // then the colour is the one before.
+  const color = () =>
+    top.locator(".rp-main-word").evaluate(async (e) => {
+      await Promise.all(e.getAnimations().map((a) => a.finished));
+      return getComputedStyle(e).color;
+    });
   const socket = await serve(page, world);
   await page.goto(REPOSITORY_PATH);
   let seq = main.seq;
