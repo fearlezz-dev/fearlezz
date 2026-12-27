@@ -3,6 +3,22 @@
 /** What the host said to a write: its answer, or why it refused. */
 export type Said<T> = { ok: true; answer: T } | { ok: false; error: string };
 
+/** Whether the page is being left: what is sent then must outlive it. */
+let leaving = false;
+
+/** How long the host has to answer a write, so one that hangs does not hold up what is said after it. */
+const ANSWERS_MS = 60_000;
+
+/** Runs `sends`, whose every `send` still reaches the host once the page is gone. */
+export function outliving(sends: () => void): void {
+  leaving = true;
+  try {
+    sends();
+  } finally {
+    leaving = false;
+  }
+}
+
 /** Sends `body` to `path` as JSON with the page's session. */
 export const post = <T = unknown>(path: string, body: object) => send<T>("POST", path, body);
 
@@ -14,6 +30,8 @@ export async function send<T = unknown>(method: "POST" | "PATCH" | "DELETE", pat
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ANSWERS_MS),
+      ...(leaving ? { keepalive: true } : {}),
     });
     if (answer.ok) return { ok: true, answer: (await answer.json().catch(() => ({}))) as T };
     const refused = (await answer.json().catch(() => ({}))) as { error?: string };

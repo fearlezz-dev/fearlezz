@@ -8,6 +8,7 @@ import { type Shown as Picture, title } from "./pictures";
 import { post, send } from "./api";
 import { type Change, answeredBy } from "./changes";
 import { hoping, pendingId, resolvedBy } from "./hopes";
+import { inLine, pictureOf } from "./line";
 import { short } from "./short";
 
 /** One side of a pair of pictures. */
@@ -119,9 +120,10 @@ export type Ask = { check: string; picture: string; side: NoteSide; region: Regi
  * names it. The error the host gave, if it refused. */
 export function makeNote(run: Run, ask: Ask, by: string): Promise<string | undefined> {
   const note: Note = { ...ask, id: pendingId(), run: run.id, head: run.head, by, at: Date.now() / 1000, state: "open" };
+  const on = [ask.picture, ...(ask.also ?? [])].map((picture) => pictureOf(run.id, ask.check, picture));
   return hoping(
     { kind: "note", note },
-    () => post<{ note?: Note }>(`/api/v2/runs/${encodeURIComponent(run.id)}/notes`, ask),
+    () => inLine((after) => post<{ note?: Note }>(`/api/v2/runs/${encodeURIComponent(run.id)}/notes`, after ? { ...ask, after } : ask), on),
     (answer) => (answer.note ? { kind: "note", note: answer.note } : undefined),
   );
 }
@@ -134,7 +136,7 @@ export const pending = (note: Note) => note.id.startsWith("pending-");
  * once. The error the host gave, if it refused. */
 export function editNote(state: Snapshot, note: Note, words: string, linked: boolean): Promise<string | undefined> {
   const notes = [note, ...(linked ? linkedWith(state, note) : [])].map((n) => ({ ...n, words }));
-  return hoping({ kind: "edited", notes }, () => send("PATCH", `/api/v2/notes/${encodeURIComponent(note.id)}`, { words, linked }));
+  return hoping({ kind: "edited", notes }, () => inLine(() => send("PATCH", `/api/v2/notes/${encodeURIComponent(note.id)}`, { words, linked })));
 }
 
 /** The other open notes linked with `note`: made from it, from the note it was made from, or
@@ -148,7 +150,7 @@ export function linkedWith(state: Snapshot, note: Note): Note[] {
  * on other variants), shown at once. The error the host gave, if it refused. */
 export const resolveNote = (state: Snapshot, note: Note, by: string) =>
   hoping({ kind: "resolved", notes: [note, ...linkedWith(state, note)].map((n) => resolvedBy(n, by)) }, () =>
-    post(`/api/v2/notes/${encodeURIComponent(note.id)}/resolve`, { linked: true }),
+    inLine(() => post(`/api/v2/notes/${encodeURIComponent(note.id)}/resolve`, { linked: true })),
   );
 
 /** An open note on another variant of a screen, as a person may make it here too: where it is,

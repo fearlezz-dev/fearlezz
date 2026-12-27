@@ -36,6 +36,8 @@ mod push;
 mod reconcile;
 #[path = "host/repository.rs"]
 mod repository;
+#[path = "host/said.rs"]
+mod said;
 #[path = "host/share.rs"]
 mod share;
 #[path = "host/showcase.rs"]
@@ -399,6 +401,50 @@ fn main() {
         (
             "a_verdict_is_taken_back_by_someone_with_write_access",
             a_verdict_is_taken_back_by_someone_with_write_access,
+        ),
+        (
+            "a_burst_is_one_write_that_holds_after_a_reload",
+            said::a_burst_is_one_write_that_holds_after_a_reload,
+        ),
+        (
+            "sayings_hold_in_order_and_settle_notes_as_each_alone",
+            said::sayings_hold_in_order_and_settle_notes_as_each_alone,
+        ),
+        (
+            "a_saying_that_no_longer_fits_is_refused_by_itself",
+            said::a_saying_that_no_longer_fits_is_refused_by_itself,
+        ),
+        (
+            "everything_left_leaves_notes_and_others_words_alone",
+            said::everything_left_leaves_notes_and_others_words_alone,
+        ),
+        (
+            "everything_left_is_of_the_newest_head_only",
+            said::everything_left_is_of_the_newest_head_only,
+        ),
+        (
+            "many_at_once_need_what_one_verdict_needs",
+            said::many_at_once_need_what_one_verdict_needs,
+        ),
+        (
+            "a_local_run_takes_no_verdicts_at_once",
+            said::a_local_run_takes_no_verdicts_at_once,
+        ),
+        (
+            "taking_everything_back_leaves_what_another_person_said",
+            said::taking_everything_back_leaves_what_another_person_said,
+        ),
+        (
+            "everything_left_and_notes_at_once_never_settle_a_note",
+            said::everything_left_and_notes_at_once_never_settle_a_note,
+        ),
+        (
+            "a_late_ask_never_undoes_what_was_said_after_it",
+            said::a_late_ask_never_undoes_what_was_said_after_it,
+        ),
+        (
+            "a_page_that_does_not_know_many_at_once_opens_again",
+            said::a_page_that_does_not_know_many_at_once_opens_again,
         ),
         (
             "a_bearer_token_never_gives_a_verdict_or_an_accept",

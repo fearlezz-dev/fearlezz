@@ -18,6 +18,7 @@ pub mod look;
 pub mod media;
 pub mod notes;
 pub mod review;
+pub mod said;
 pub mod suppressions;
 pub mod unshown;
 pub mod version;

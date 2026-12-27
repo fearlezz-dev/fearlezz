@@ -187,6 +187,10 @@ pub struct Ask {
     /// The other pictures of the check that show the same change, which it is on too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
+    /// The ask of looks rights under way (`said::Ask::id`) it was made after, when the page was left
+    /// before that was answered: arriving later, that says nothing of the note's pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 /// What a person sends to change a note's words: on that note alone, or with `linked` on every

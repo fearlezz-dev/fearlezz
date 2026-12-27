@@ -130,6 +130,21 @@ describe("review", () => {
     expect(next.verdicts).toEqual([verdict("writer")]);
   });
 
+  test("many things said at once: what was taken back goes first, then each verdict replaces the one on its content", () => {
+    const on = (picture: string, key: string, by: string) => ({ check: "screens", picture, key, by, at: 1, run: "r1", head: "abc1234" });
+    const note = { id: "n1", check: "screens", picture: "a.png", run: "r1", head: "abc1234", side: "after" as const, region: { x: 0, y: 0, w: 1, h: 1 }, words: "tight", by: "w", at: 1, state: "open" as const };
+    const before = { ...snapshot, verdicts: [on("a.png", "old", "x"), on("b.png", "k", "x"), on("c.png", "k", "x")], notes: [note, { ...note, id: "n2", picture: "d.png", also: ["a.png"] }] };
+    const next = applyWork(before, 4, {
+      kind: "said",
+      verdicts: [on("a.png", "new", "w"), on("b.png", "k", "w")],
+      withdrawn: [{ check: "screens", picture: "a.png" }],
+      resolved: [note],
+      narrowed: [{ ...note, id: "n2", picture: "d.png", also: [] }],
+    });
+    expect(next.verdicts?.map((v) => [v.picture, v.key, v.by])).toEqual([["c.png", "k", "x"], ["a.png", "new", "w"], ["b.png", "k", "w"]]);
+    expect(next.notes?.map((n) => [n.id, n.also])).toEqual([["n2", []]]);
+  });
+
   test("an early yes is kept apart from the verdicts, one per picture, until it is taken back or noted", () => {
     const early = (picture: string, by: string) => ({ check: "screens", picture, key: "a", by, at: 1, run: "local", head: "abc1234" });
     const one = applyWork(snapshot, 4, { kind: "early", early: early("card.png", "writer") });

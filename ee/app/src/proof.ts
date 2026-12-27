@@ -525,7 +525,7 @@ check: string,
 /**
  * The picture's name.
  */
-picture: string, } | { "kind": "edited", 
+picture: string, } | { "kind": "said" } & Said | { "kind": "edited", 
 /**
  * The notes as they are now.
  */
@@ -550,6 +550,93 @@ notes: Array<Note>, } | { "kind": "waiting",
  * Every one.
  */
 waiting: Array<Job>, };
+
+export type Said = { 
+/**
+ * The verdicts given, one per picture.
+ */
+verdicts?: Array<PictureVerdict>, 
+/**
+ * The pictures whose every verdict, and early yes, was taken back.
+ */
+withdrawn?: Array<NamedPicture>, 
+/**
+ * The notes the verdicts resolved, as they are now.
+ */
+resolved?: Array<Note>, 
+/**
+ * The notes that let go of a picture and stay open on the others, as they are now.
+ */
+narrowed?: Array<Note>, };
+
+export type NamedPicture = { 
+/**
+ * The check that took it.
+ */
+check: string, 
+/**
+ * Its name in the look.
+ */
+picture: string, };
+
+export type SaidAsk = { 
+/**
+ * The sayings, in the order they were said, at most [`MOST`].
+ */
+said: Array<Saying>, 
+/**
+ * Whether they are everything that was left to look at: a looks right the person gave without
+ * opening each picture. It then settles no note, says nothing again of a picture that looks
+ * right already, and holds for the newest head only. Or, all of them [`Say::TakeBack`], that
+ * taken back: what another person said of a picture since then stands.
+ */
+rest?: boolean, 
+/**
+ * The page's own id of this ask, which a later one may name in `after`.
+ */
+id?: string, 
+/**
+ * The ask under way this one was said after, when the page was left before that was answered.
+ * It may arrive after this one, and then says nothing of the pictures named here.
+ */
+after?: string, };
+
+export type Saying = { 
+/**
+ * The check that took the picture.
+ */
+check: string, 
+/**
+ * The picture's name in its look.
+ */
+picture: string, 
+/**
+ * What was said.
+ */
+say: Say, 
+/**
+ * What the picture showed the person (`review::key`): a looks right is refused when the run
+ * holds something else there.
+ */
+key?: string, };
+
+export type Say = "looks_right" | "take_back";
+
+export type SaidAnswer = { 
+/**
+ * The sayings it refused, in order.
+ */
+refused: Array<SaidRefused>, };
+
+export type SaidRefused = { 
+/**
+ * Its place in the ask, from 0.
+ */
+at: number, 
+/**
+ * Why.
+ */
+error: string, };
 
 export type Review = { 
 /**

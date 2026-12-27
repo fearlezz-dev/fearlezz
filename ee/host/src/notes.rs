@@ -8,6 +8,7 @@
 use fearlezz_proof::events::WorkChange;
 use fearlezz_proof::look::Look;
 use fearlezz_proof::notes::{Ask, Edit, Note, NoteState, Resolve, Side, WORDS_MAX};
+use fearlezz_proof::said::Named;
 use serde_json::json;
 use worker::{Env, Request, Response};
 
@@ -28,6 +29,7 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         )
     })?;
     let words = said(&ask.words)?;
+    say::fits(ask.after.as_deref())?;
     if !ask.region.fits() {
         return Err(Refusal::new(
             400,
@@ -178,10 +180,20 @@ pub async fn make(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     let early = note
         .pictures()
         .map(|picture| early::take_back(&run.work, &note.check, picture));
-    let statements = std::iter::once(insert)
+    let mut statements: Vec<Statement> = std::iter::once(insert)
         .chain(take_back)
         .chain(early)
         .collect();
+    if let Some(after) = &ask.after {
+        let named: Vec<Named> = note
+            .pictures()
+            .map(|picture| Named {
+                check: note.check.clone(),
+                picture: picture.to_owned(),
+            })
+            .collect();
+        statements.extend(say::overtake(&run.work, &note.by, after, &named)?);
+    }
     changed(env, &run.work, statements, &note).await?;
     Ok(Response::from_json(&json!({ "note": note }))?.with_status(201))
 }

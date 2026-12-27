@@ -87,15 +87,20 @@ export async function hoping<T>(
   return undefined;
 }
 
-/** Looks right on `verdict`'s content, as the host says it: of the picture's open notes `open`,
- * those made on it are resolved, and one made on another picture showing the same change only
- * lets go of this one and stays open on the rest. */
-export function verdictChange(verdict: PictureVerdict, open: Note[]): WorkChange {
-  const own = open.filter((n) => n.picture === verdict.picture);
-  const narrowed = open
-    .filter((n) => n.picture !== verdict.picture)
-    .map((n) => ({ ...n, also: (n.also ?? []).filter((p) => p !== verdict.picture) }));
-  return { kind: "verdict", verdict, resolved: own.map((n) => resolvedBy(n, verdict.by)), narrowed };
+/** Looks right on each of `verdicts`, as the host says it: of the open notes `open`, those made on
+ * one of the pictures are resolved, and one made on another picture showing the same change only
+ * lets go of these and stays open on the rest. */
+export function saidRight(verdicts: PictureVerdict[], open: readonly Note[]): WorkChange {
+  const by = new Map(verdicts.map((v) => [`${v.check}/${v.picture}`, v.by]));
+  const resolved: Note[] = [];
+  const narrowed: Note[] = [];
+  for (const n of open) {
+    const own = by.get(`${n.check}/${n.picture}`);
+    const also = (n.also ?? []).filter((p) => !by.has(`${n.check}/${p}`));
+    if (own !== undefined) resolved.push(resolvedBy(n, own));
+    else if (also.length !== (n.also ?? []).length) narrowed.push({ ...n, also });
+  }
+  return { kind: "said", verdicts, resolved, narrowed };
 }
 
 /** Note `note` resolved by `by`. */
