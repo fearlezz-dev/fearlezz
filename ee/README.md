@@ -298,8 +298,8 @@ host that cannot answer keeps what it said before, with Try again. Signed out it
 **Pictures.** A work's page opens with its first changed picture, large, before beside after: the
 first one a part of what was asked names, when the snapshot says what was asked, else the first
 that changed on its own, else one of the biggest shared change. Under it stand the others that
-changed on their own and one row per change many pictures share. When none changed, one line says
-so. The page shows every look of the run it shows as it arrives, so a person can
+changed on their own and one row per change many pictures share. When a run that
+ended changed none, nothing is said of them. The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a
 picture's name (screen, viewport, theme), changed pictures first, then new and gone, then
 timing, and the same ones folded. The picture on the stage compares its before and after in

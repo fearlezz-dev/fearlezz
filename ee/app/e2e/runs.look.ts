@@ -5,7 +5,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, show } from "./host";
-import { REPOSITORY_CONFLICTS, REPOSITORY_PATH, WORK, WORK_PATH } from "./states";
+import { REPOSITORY_CONFLICTS, REPOSITORY_PATH, SHARE_PATH, WORK, WORK_PATH } from "./states";
 
 const row = (page: Page, id: string) => page.locator(`[data-run="${id}"]`);
 const lists = (page: Page) => page.locator("[data-looks-of]");
@@ -122,4 +122,39 @@ test("a repository's row says a conflict beside where the work stands", async ({
     await page.emulateMedia({ colorScheme });
     await expect(page).toHaveScreenshot(["repository", "conflicts", `${colorScheme}.png`]);
   }
+});
+
+test("what the proof does not show is said once, whichever run of a split proof is picked", async ({ page }) => {
+  await show(page, WORK_PATH, WORK["proof-limits"]!.world);
+  const limits = page.getByRole("region", { name: "What this proof does not show" });
+  for (const id of ["r4", "r3", "r2"]) {
+    await row(page, id).click();
+    await expect(row(page, id)).toHaveAttribute("data-shown", "true");
+    await expect(limits).toHaveCount(1);
+    await expect(limits.getByRole("listitem")).toHaveCount(3);
+  }
+  await expect(limits.getByRole("listitem").first()).toContainText("No test shows the new behavior.");
+  await expect(limits.getByRole("listitem").first()).toContainText("To show it: add a test that runs on the base commit and fails there.");
+  // A run stored without any, of an earlier round, says nothing.
+  await page.locator("[data-earlier]").click();
+  await page.locator("[data-run='r0']").click();
+  await expect(limits).toHaveCount(0);
+});
+
+test("through a share link the same is said, with nothing to press", async ({ page }) => {
+  const world = structuredClone(WORK["proof-limits"]!.world);
+  delete world.viewer;
+  await show(page, SHARE_PATH, world);
+  const limits = page.getByRole("region", { name: "What this proof does not show" });
+  await expect(limits.getByRole("listitem")).toHaveCount(3);
+  await expect(limits.locator("button, a, input")).toHaveCount(0);
+});
+
+test("a stopped run says how to get its proof, not that notes wait", async ({ page }) => {
+  const world = structuredClone(WORK.proved!.world);
+  const live = world.live as Snapshot;
+  live.runs = [{ ...live.runs[0]!, state: "cancelled" }];
+  delete live.review;
+  await show(page, WORK_PATH, world);
+  await expect(page.locator("[data-next]")).toHaveText("Run its job on GitHub again, or push again.");
 });
