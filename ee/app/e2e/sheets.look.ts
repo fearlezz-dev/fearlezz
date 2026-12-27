@@ -469,6 +469,23 @@ for (const [name, path] of [["a work's page", WORK_PATH], ["a share link", SHARE
   });
 }
 
+test("before the first run an edited description shows at once, and one that says nothing more leaves only that there are no runs", async ({ page }) => {
+  const world = structuredClone(WORK["asked-no-runs"]!.world);
+  const socket = await serve(page, world);
+  await page.goto(WORK_PATH);
+  await settled(page, false);
+  const live = world.live as Snapshot;
+  const now = structuredClone(live.what_for!);
+  now.parts![0] = { text: "The form saves by itself", was: ["The form saves as you type"], dropped: "it is there already" };
+  socket.send({ kind: "work", seq: live.seq + 1, change: { kind: "review", what_for: now } });
+  const parts = page.locator("[data-asked] [data-part]");
+  await expect(parts.first()).toHaveText(/^The form saves by itselfIt said before: The form saves as you typeit is there already\s*dropped$/);
+  await expect(parts.nth(1)).toHaveAttribute("data-part", "asked");
+  socket.send({ kind: "work", seq: live.seq + 2, change: { kind: "review" } });
+  await expect(page.locator("[data-asked]")).toHaveCount(0);
+  await expect(page.locator("[data-empty]")).toContainText("No runs yet.");
+});
+
 test("before the first run a work nothing was asked of says only that there are no runs", async ({ page }) => {
   await show(page, WORK_PATH, WORK["no-runs"]!.world);
   await expect(page.locator("[data-empty]")).toContainText("No runs yet.");
