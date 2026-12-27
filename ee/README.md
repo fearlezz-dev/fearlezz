@@ -40,7 +40,11 @@ fetched afresh for each call. The host checks its signature against GitHub's key
 audience and expiry, and takes the repository from its `repository` claim. A token only ever
 acts for its own repository. A run for a pull request needs a token whose `head_ref` is the
 run's branch (and whose `ref` is `refs/pull/<n>/merge`); a run for a push needs `ref` =
-`refs/heads/<branch>`. Only a token for the ref that opened a run writes it.
+`refs/heads/<branch>`. To open a run its `run_id` and `run_attempt` claims must be the workflow
+run and attempt the run's source names, and only a token for the same ref, workflow run and
+attempt writes the run (`401` for one that names none): another workflow, a later push or a retry
+opens a run of its own. What a token reads of a run goes by its repository and ref, the files it
+sends by its repository.
 
 A developer's machine speaks the same protocol for a **local run**, with the CLI's host token
 (`fzh_…`, see The CLI) instead: `fearlezz run` streams every run once the developer signed in
@@ -69,11 +73,11 @@ The bodies are the serde types of `crates/fearlezz-proof/src/events.rs`.
 | `POST /api/v2/runs/<run>/done` | Body `{"proof": <proof.json>, "files": {...}}`: every file of the bundle. `409 {"error", "missing": [...]}` while a blob is missing (send them and say done again), and `409 {"error"}` once the run is closed or when a local run shows another still, or another content of a picture, than it already did; otherwise the run is done, the proof's entries and looks are the checks' final word, and it answers `200 {"url": "<page url>"}`. |
 
 A refusal answers `{"error": "<what to do>"}` with `401` for a token that does not pass, `403`
-for a repository without the app or a token for another repository or ref, `400` for a body
-the host cannot read (an unknown `proof.json` schema, bytes that do not hash to their name, a
-`Content-Length` other than the file's size), `404` for a run of another repository, `409`
-for a run that is done, or a blob no run of the repository names, and `426` when `POST
-/api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
+for a repository without the app or a token for another repository, ref, workflow run or
+attempt, `400` for a body the host cannot read (an unknown `proof.json` schema, bytes that do
+not hash to their name, a `Content-Length` other than the file's size), `404` for a run of
+another repository, `409` for a run that is done, or a blob no run of the repository names, and
+`426` when `POST /api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
 
 Every call of the CLI names its version in its `User-Agent` (`fearlezz/0.5.4`); one that names
 none, as every CLI before 0.5.4, counts as `0.0.0`. `CLI_MINIMUM` (`wrangler.toml`, `0.0.0`
@@ -101,7 +105,8 @@ request:
 
 | Path | Shows |
 | --- | --- |
-| `/` | The home page: what waits for a person signed in, their own work and their repositories; for anyone else what Fearlezz is and a way to sign in (see below). |
+| `/` | The overview: what needs the person signed in; for anyone else what Fearlezz is and a way to sign in (see below). |
+| `/repositories` | Their repositories, with where each default branch stands, and their own open work; signed out the same as `/`. |
 | `/<owner>/<repo>` | The repository page: its default branch, its works, its pictures and its proof's health (see below). |
 | `/<owner>/<repo>/work/<branch>` | The work's page (a branch with slashes keeps them, each segment escaped). |
 | `/<owner>/<repo>/pull/<n>` | The same page, by its pull request. |
@@ -135,7 +140,14 @@ strip, and that the page's comparison answers what the CLI answers for the same 
 `fearlezz run ee-page-look`, or with `bunx playwright test --update-snapshots=all` in
 `ee/app`; the stills land in `e2e/stills`, the films in `e2e/films` and the text in `e2e/texts`. The
 tests start one browser for every two processors the run may use, so a CPU quota lowers it too;
-`--workers` sets another number.
+`--workers` sets another number. On Linux they run on a network of their own, with only loopback,
+the page's server and the browsers together (`crates/fearlezz/e2e/network.ts`, which `asks-page`
+uses too): Chromium gives up what it is loading whenever the machine's network changes, so a
+container starting anywhere on the machine left a page blank until its test ran out of time. A
+machine that allows no such network (it needs unprivileged user namespaces, and `unshare`, `setpriv`
+and `ip`) runs the same tests on its own, and the first line they print says so with the reason. A
+page test can therefore reach nothing outside.
+Playwright's UI mode (`--ui`) stays on the machine's network, so a browser can open it.
 
 **Records.** D1 bills every row written, each index row of it too, so a run's records grow with
 its checks, never with its files: a check's files are one JSON object on its `checks` row,
@@ -251,9 +263,7 @@ steps. Without motion each step shows whole. Below the story only how to start (
 in a field, with a button that copies it). Its foot says how the host's own newest proof stands,
 from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
 `SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
-cached five minutes; the page no longer shows the showcase pictures `files` points at. Owners'
-avatars on every page load from `https://avatars.githubusercontent.com`, which the pages'
-`img-src` allows. It asks `GET /api/v2/home` (the session's person,
+cached five minutes; the page no longer shows the showcase pictures `files` points at. It asks `GET /api/v2/home` (the session's person,
 `401` without one, then it shows the landing page) for `events::Home`: what waits for this
 person (`asks`, the longest waiting first), each an open pull request whose newest head asks
 something their role lets them do (`Review::asks`): merge it (proven, looked at, and GitHub says
@@ -279,16 +289,22 @@ asks GitHub, all at once, and none while every word is fresh: each repository's 
 is what the schedule stored, and the repositories are found among the 2000 most recently active
 works. `/` holds the home inline (or that nobody is signed in), so it draws without asking
 `GET /api/v2/home` again; while a word is older than five minutes, that page waits for those
-access questions as the API did. The overview reads it again every 20 seconds while it is shown
-and when a person comes back to it; it and `/repositories` read it every 3 seconds while their
-repositories are still being found.
+access questions as the API did. The overview and `/repositories` read it again every 20 seconds
+while they are shown and when a person comes back to them, and every 3 seconds while their
+repositories are still being found (`ee/app/src/reading.ts`).
 
 `/` is that overview for a signed in person (`ee/app/src/NeedsPage.tsx`), where every page's Esc
 leads: one column per kind of ask, each card leading to where the person does it, with its pull
 request on GitHub one click away. With nothing to do it says so, and what CI proves meanwhile; a host or GitHub that cannot say
-is never shown as nothing waiting. The band of the overview, a repository's page, a work's page
-and the settings names how many asks wait. Signed out, `/` is
-the landing; the list of works and repositories is at `/repositories`.
+is never shown as nothing waiting. The band of every page names how many asks wait. Signed out,
+`/` is the landing.
+
+`/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
+branch stands and how much of its open work waits for a person or fails, then the person's own
+open work; keys 1 and 2 jump between them. What waits for the person is not listed again: one
+line leads to the overview by its own count of `asks`. When GitHub did not answer about a
+repository, or some are still being found, the page says so and never says that nothing waits; a
+host that cannot answer keeps what it said before, with Try again. Signed out it is the landing.
 
 **Pictures.** A work's page opens with its first changed picture, large, before beside after: the
 first one a part of what was asked names, when the snapshot says what was asked, else the first
@@ -943,7 +959,10 @@ read it, and their role on it.
 (Solid, TypeScript and Vite, run with bun; the worker's build builds it into its static
 assets), and `host-tests` drives the worker over HTTP under `wrangler dev --local` against a
 fake GitHub, and its pages in headless Chrome (Google Chrome or Chromium, from `/Applications`
-or `PATH`) over the DevTools protocol on a pipe. Inside `devenv shell`,
+or `PATH`) over the DevTools protocol on a pipe. On Linux these tests, the worker and Chrome run on
+a network of their own as the page tests do (`host-tests/tests/host/network.rs`), once the worker is
+built, since a first build fetches what it needs; a machine that allows none runs them on its own
+network and they say so. Inside `devenv shell`,
 `cargo test --manifest-path ee/Cargo.toml` builds the worker and runs them, and
 `bun test ee/app` runs the page's own tests. Fearlezz proves it with the `fmt/ee`,
 `clippy/ee`, `tests/ee`, `ee-page-types` and `ee-page-tests` checks.

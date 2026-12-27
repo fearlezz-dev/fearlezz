@@ -633,8 +633,13 @@ pub(crate) fn look(
     });
     let look = if let Some(mut look) = saved {
         // One an older Fearlezz saved does not say it, nor one whose pictures could not be read.
-        if tell_blank(check, &mut look.items, &dir)? {
-            crate::files::write_atomic(&dir.join("look.json"), serde_json::to_vec_pretty(&look)?)?;
+        if tell_blank(check, &mut look.items, &dir)?
+            && let Err(e) = crate::files::write_atomic(
+                &dir.join("look.json"),
+                serde_json::to_vec_pretty(&look)?,
+            )
+        {
+            eprintln!("could not save comparison {}: {e:#}", dir.display());
         }
         // Reusing an old look gives out its links again. Its base result can expire
         // today, in which case the next run will point at a different comparison.

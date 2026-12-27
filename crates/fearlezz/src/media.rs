@@ -206,13 +206,15 @@ impl Reread for Again<'_> {
 }
 
 /// How far apart the samples of one frame of a compressed film may be, of 255, and for how many
-/// frames in a row, before that is something on it: a frame that is coded anew comes out rough
-/// and settles. Plain films as Playwright records them (VP8) came out up to 6 apart for at most 2
-/// frames, those of H.264 not at all, while a card one or two shades off its page, no further
-/// apart, stays. What is that faint and that short is not told from noise, and VP9 made in a
-/// hurry leaves noise that stays, so a plain one may not be called blank.
+/// frames in a row and seconds, before that is something on it: a frame that is coded anew comes
+/// out rough and settles. The seconds are for a recorder that keeps only what changed, whose one
+/// frame may be a screen that stood still. Plain films as Playwright records them (VP8) came out
+/// up to 6 apart for at most 2 frames, those of H.264 not at all, while a card one or two shades
+/// off its page, no further apart, stays. What is that faint and that short is not told from
+/// noise, and VP9 made in a hurry leaves noise that stays, so a plain one may not be called blank.
 const ROUGH: u8 = 8;
 const SETTLES: usize = 3;
+const SETTLES_WITHIN: f64 = 0.5;
 
 /// How far the brightness and the colour of the same films wander from first to last frame: at
 /// most 2 and 8.
@@ -221,7 +223,8 @@ const DRIFT: [u8; 3] = [3, 8, 8];
 /// Whether a still or film shows one colour from edge to edge and from start to end, so nothing
 /// is on it. It reads no further than the first frame that shows something. Exact, what is see
 /// through included, but for what compression does to a film ([`ROUGH`], [`SETTLES`],
-/// [`DRIFT`]), which is read without what is see through, as the comparison reads it.
+/// [`SETTLES_WITHIN`], [`DRIFT`]), which is read without what is see through, as the comparison
+/// reads it.
 pub(crate) fn blank(path: &Path) -> Result<bool> {
     let Probe {
         w,
@@ -257,8 +260,13 @@ fn blank_planes(path: &Path, (w, h): (usize, usize), times: Vec<(f64, f64)>) -> 
     let yuv = Format::Yuv420;
     let mut frames = Frames::open(path, pix_fmt(yuv), yuv.len(w, h), times, None)?;
     let mut film = [(u8::MAX, u8::MIN); 3];
-    let mut rough = 0;
-    while frames.advance()?.is_some() {
+    // How many frames in a row were rough, and when the first of them came.
+    let (mut rough, mut since) = (0, 0.0);
+    while let Some((_, start, _)) = frames.advance()? {
+        // By when the next frame comes: a WebM does not say how long each is shown.
+        if rough > 0 && start - since > SETTLES_WITHIN {
+            return Ok(false);
+        }
         let (luma, chroma) = frames.buf.split_at(w * h);
         let (blue, red) = chroma.split_at(chroma.len() / 2);
         let mut even = true;
@@ -271,6 +279,9 @@ fn blank_planes(path: &Path, (w, h): (usize, usize), times: Vec<(f64, f64)>) -> 
             if all.1 - all.0 > drift.max(hi - lo) {
                 return Ok(false);
             }
+        }
+        if rough == 0 {
+            since = start;
         }
         rough = if even { 0 } else { rough + 1 };
         if rough > SETTLES {
