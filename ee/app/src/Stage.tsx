@@ -15,7 +15,7 @@ import { Mark } from "./parts/Mark";
 import { Button, LinkButton } from "./parts/Button";
 import { fileUrl } from "./grant";
 import { type Draft, type Shown as Noted, meant, onSide, regionBetween } from "./notes";
-import { type Box, type Shown, WORDS, filmAt, gaps, hundredths, isFilm, isText, lanes, marksAt, plainSummary, stepAt, stillMarks, timelineAt, timelineEnd, title, variesRun, variesWhere } from "./pictures";
+import { type Box, type Shown, WORDS, filmAt, gaps, hundredths, isFilm, isText, lanes, marksAt, plainSummary, stepAt, stillMarks, timelineAt, timelineEnd, title, variesWhere } from "./pictures";
 import type { Comparison, Marks, Region, Section } from "./proof";
 import { ready } from "./preload";
 import { short } from "./short";
@@ -1167,20 +1167,13 @@ export function Stage(props: {
           Flaky, never waits for you
         </p>
       </Show>
-      <Show when={!picture().flaky && variesByItself(picture()) && picture().varies}>
+      <Show when={variesByItself(picture()) && picture().varies}>
         {(varies) => (
-          <p class="flaky-note" data-varies-note title="The base commit, filmed another time, looked the same as this. Its agent is told to make it hold still">
-            Varies by itself, never waits for you. Without this change it already differs from run to run: {variesWhere(varies().moments)}.
-            <Show when={variesRun(varies(), props.repository)}>
-              {(run) => (
-                <>
-                  {" "}
-                  <LinkButton kind="text" href={run()} rel="noreferrer" data-varies-run title="Open the base branch's run that filmed it">
-                    Open that run
-                  </LinkButton>
-                </>
-              )}
-            </Show>
+          <p class="flaky-note" data-varies-note title="The base commit, filmed another time, looks the same as this film. Making it hold still is for its agent">
+            Varies by itself, so it asks for no look. Without this change it already differs from run to run: {variesWhere(varies().moments)}.{" "}
+            <LinkButton kind="text" href={`https://github.com/${props.repository}/actions/runs/${varies().run}`} rel="noreferrer" data-varies-run title="Open the base branch's run that filmed it">
+              Open that run
+            </LinkButton>
           </p>
         )}
       </Show>

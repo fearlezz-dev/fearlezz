@@ -251,8 +251,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const changes = createMemo(() => changesOf(props.run, pictures(), apart()));
   const rest = createMemo(() => restOf(props.run, pictures(), changes()));
   // The rest's pictures to look at first, those with nothing to look at after them, folded.
-  const restToLook = createMemo(() => rest().filter(toLookAt));
-  const restQuiet = createMemo(() => rest().filter((p) => !toLookAt(p)));
+  // A film that varies by itself asks nobody, but what a person asked for on it stays.
+  const asks = (p: Shown) => toLookAt(p) || (variesByItself(p.picture) && standingOf(props.state, props.run, p) === "needs_change");
+  const restToLook = createMemo(() => rest().filter(asks));
+  const restQuiet = createMemo(() => rest().filter((p) => !asks(p)));
   const at = pictures().find((p) => p.key === first)?.key;
   const atRest = rest().some((p) => p.key === at);
   const [quietOpen, setQuietOpen] = createSignal(restQuiet().some((p) => p.key === at));
@@ -1562,7 +1564,7 @@ function ReviewBar(props: {
   const never = (): [string, string] | undefined => {
     if (localBy(props.run)) return ["Verdicts on CI", "A local run is unproven, so its pictures get a verdict on CI."];
     if (props.shown.picture.flaky) return ["Flaky", "Flaky pictures change from run to run, so they never wait for a verdict."];
-    if (variesByItself(props.shown.picture)) return ["Varies by itself", "The base commit differs there from run to run too, so this film never waits for a verdict."];
+    if (variesByItself(props.shown.picture)) return ["Varies by itself", "The base commit differs there from run to run too, so this film asks for no look."];
     if (!toLookAt(props.shown)) return ["Unchanged", "Unchanged pictures need no verdict."];
     return undefined;
   };

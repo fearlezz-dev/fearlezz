@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::media::{Comparison, Moment};
+use crate::media::{Comparison, Moment, Verdict};
 
 /// The kind of a film in a look.
 pub const FILM: &str = "film";
@@ -61,9 +61,8 @@ pub struct Item {
     pub after: Option<String>,
     /// What comparing them found.
     pub comparison: Option<Comparison>,
-    /// Of a changed film: what the base branch's own run showed of the same base commit, when
-    /// its film looks like this one. Whether that makes this one a film that varies by itself is
-    /// for [`Item::varies_by_itself`] to say.
+    /// Of a changed film: what one more film of the base commit shows. Whether that makes this
+    /// one a film that varies by itself is for [`Item::varies_by_itself`] to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub varies: Option<Varies>,
     /// Named by the check's `flaky`: compared and shown, but never waits for a person's look.
@@ -100,28 +99,29 @@ pub struct Item {
     pub parts: Option<Parts>,
 }
 
-/// Where the base commit's film differs from itself when it is filmed twice: by this run, and by
-/// the base branch's own run, whose film shows the same as the change's.
+/// What one more film of the base commit shows, the one the base branch's own run saved: that it
+/// looks like the change's film, and where it differs from the base's film of this run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Varies {
-    /// The page of the run that saved that film, on GitHub Actions.
-    pub run: String,
+    /// The GitHub Actions run of this repository that saved that film.
+    pub run: u64,
+    /// That film, as the before, against the whole film of the change.
+    pub shows: Comparison,
     /// Where and when the two films of the base commit differ: before is this run's.
     pub moments: Vec<Moment>,
 }
 
 impl Varies {
-    /// Whether it names the run a person can check it at: `https://`, a host, a repository and
-    /// `/actions/runs/` with a number.
-    fn names_its_run(&self) -> bool {
-        let parts: Vec<&str> = self
-            .run
-            .strip_prefix("https://")
-            .map(|r| r.split('/').collect())
-            .unwrap_or_default();
-        matches!(parts[..], [host, owner, repository, "actions", "runs", id]
-            if ![host, owner, repository, id].contains(&"") && id.bytes().all(|b| b.is_ascii_digit()))
+    /// Whether that film looks like the change's from start to end, and is surely no later than
+    /// a film may be.
+    fn looks_alike(&self) -> bool {
+        !self.shows.marks_changed
+            && match self.shows.verdict {
+                Verdict::Same => true,
+                Verdict::Timing => self.shows.within_budget(),
+                Verdict::Changed => false,
+            }
     }
 }
 
@@ -184,19 +184,20 @@ impl Item {
         self.change != Change::Same && !on_time && !self.flaky && !self.varies_by_itself()
     }
 
-    /// Whether a changed film shows nothing the base commit did not show by itself: the base's
-    /// own two films differ at every place and moment this one changed. Judged from what the
-    /// proof shows, and whatever is missing or unclear leaves the film to a person: evidence
-    /// that names no run, a film that is late, whose marks or size changed, or of which one
-    /// change is not explained. What one more film of the base cannot tell is a change that
+    /// Whether a changed film shows nothing the base commit did not show by itself: one more
+    /// film of the base looks like it, and the base's own two films differ at every place and
+    /// moment it changed. Judged from what the proof shows, and whatever is missing or unclear
+    /// leaves the film to a person: a film that is late, whose marks or size changed, or of
+    /// which one change is not explained. Never one called flaky, which is said instead. What one more film of the base cannot tell is a change that
     /// settles a page on a look it already had now and then: that is taken for varying too.
     pub fn varies_by_itself(&self) -> bool {
         let (Some(varies), Some(c)) = (&self.varies, &self.comparison) else {
             return false;
         };
-        self.kind == FILM
+        !self.flaky
+            && self.kind == FILM
             && self.change == Change::Changed
-            && varies.names_its_run()
+            && varies.looks_alike()
             && !c.marks_changed
             && c.size_before == c.size_after
             && c.within_budget()
@@ -260,11 +261,10 @@ impl Look {
     /// For example `1 changed, 2 same, 1 new, 1 varying, 1 flaky`. Films that vary by themselves
     /// and flaky pictures count apart.
     pub fn counts(&self) -> String {
-        let varies = |i: &&Item| !i.flaky && i.varies_by_itself();
         let mut changes: Vec<Change> = self
             .items
             .iter()
-            .filter(|i| !i.flaky && !varies(i))
+            .filter(|i| !i.flaky && !i.varies_by_itself())
             .map(|i| i.change)
             .collect();
         changes.sort();
@@ -276,7 +276,7 @@ impl Look {
                 parts.push(part);
             }
         }
-        let varying = self.items.iter().filter(varies).count();
+        let varying = self.items.iter().filter(|i| i.varies_by_itself()).count();
         if varying > 0 {
             parts.push(format!("{varying} varying"));
         }

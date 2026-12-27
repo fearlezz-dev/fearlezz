@@ -1197,9 +1197,8 @@ after: string | null,
  */
 comparison: Comparison | null, 
 /**
- * Of a changed film: what the base branch's own run showed of the same base commit, when
- * its film looks like this one. Whether that makes this one a film that varies by itself is
- * for [`Item::varies_by_itself`] to say.
+ * Of a changed film: what one more film of the base commit shows. Whether that makes this
+ * one a film that varies by itself is for [`Item::varies_by_itself`] to say.
  */
 varies?: Varies | null, 
 /**
@@ -1246,9 +1245,13 @@ export type PictureChange = "changed" | "timing" | "new" | "gone" | "unreadable"
 
 export type Varies = { 
 /**
- * The page of the run that saved that film, on GitHub Actions.
+ * The GitHub Actions run of this repository that saved that film.
  */
-run: string, 
+run: number, 
+/**
+ * That film, as the before, against the whole film of the change.
+ */
+shows: Comparison, 
 /**
  * Where and when the two films of the base commit differ: before is this run's.
  */

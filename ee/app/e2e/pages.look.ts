@@ -3,10 +3,11 @@
 // (desktop or mobile) is its viewport.
 
 import { type Page, expect, test } from "@playwright/test";
+import type { Snapshot } from "../src/proof";
 import { cutOff } from "./fit";
 import { connecting, openIndex, pick, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
-import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
+import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -271,11 +272,21 @@ test("work page: a film that varies by itself", async ({ page }) => {
   await page.locator("[data-fold-quiet]").click();
   await pick(page, VARIES.film);
   const note = page.locator("[data-varies-note]");
-  await expect(note).toContainText("Varies by itself, never waits for you. Without this change it already differs from run to run: from 0.8 s to 2 s at x 8 to 488, y 1 to 310.");
-  await expect(note.locator("a")).toHaveAttribute("href", /\/actions\/runs\/9120$/);
+  await expect(note).toContainText("Varies by itself, so it asks for no look. Without this change it already differs from run to run: from 0.8 s to 2 s at x 8 to 488, y 1 to 310.");
+  await expect(note.locator("a")).toHaveAttribute("href", `https://github.com/${REPOSITORY}/actions/runs/9120`);
   await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
   await settled(page, true);
   await stills(page, "work/varies-by-itself");
+});
+
+test("work page: an open note on a film that varies by itself is not folded away", async ({ page }) => {
+  const live = structuredClone(VARIES.world.live) as { kind: "snapshot" } & Snapshot;
+  const [check, picture] = [live.runs[0]!.checks.find((c) => c.look)!.id, VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
+  live.notes = [{ ...(WORK["needs-change"]!.world.live as Snapshot).notes![0]!, check, picture, also: [], run: "r3" }];
+  await show(page, REVIEW_PATH, { ...VARIES.world, live });
+  await openIndex(page);
+  await expect(page.locator(`[data-picture="${VARIES.film}"]`)).toBeVisible();
+  await expect(page.locator("[data-fold-quiet]")).toHaveCount(0);
 });
 
 test("work page: the strip of runs in full screen", async ({ page }) => {

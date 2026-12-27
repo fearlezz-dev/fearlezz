@@ -2,7 +2,7 @@
 // (`Item::varies_by_itself`), said once more for the page. Both answer the same made up cases
 // (`varies.json` beside the comparison's fixtures).
 
-import type { Comparison, Moment, Picture } from "./proof";
+import type { Comparison, Moment, Picture, Varies } from "./proof";
 
 /** How late a film with the same pictures may come, in seconds, before a person looks at it:
  * the proof model's `TIMING_BUDGET`. */
@@ -33,17 +33,22 @@ function covers(v: Moment, m: Moment): boolean {
   );
 }
 
+/** Whether the base's other film looks like the change's from start to end, and is surely no
+ * later than a film may be. */
+const looksAlike = ({ shows }: Varies) => !shows.marks_changed && (shows.verdict === "same" || (shows.verdict === "timing" && withinBudget(shows)));
+
 /** Whether a changed film shows nothing the base commit did not show by itself. Whatever is
- * missing or unclear leaves the film to a person. */
+ * missing or unclear leaves the film to a person. Never one called flaky, which is said instead. */
 export function variesByItself(p: Picture): boolean {
   const c = p.comparison;
   const varies = p.varies;
   return (
     !!varies &&
     !!c &&
+    !p.flaky &&
     p.kind === "film" &&
     p.change === "changed" &&
-    /^https:\/\/[^/]+\/[^/]+\/[^/]+\/actions\/runs\/\d+$/.test(varies.run) &&
+    looksAlike(varies) &&
     !c.marks_changed &&
     c.size_before[0] === c.size_after[0] &&
     c.size_before[1] === c.size_after[1] &&

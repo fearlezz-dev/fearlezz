@@ -47,7 +47,29 @@
    "pairs": []
   },
   "varies": {
-   "run": "https://github.com/acme/widget/actions/runs/41",
+   "run": 41,
+   "shows": {
+    "verdict": "same",
+    "still": false,
+    "size_before": [
+     160,
+     120
+    ],
+    "size_after": [
+     160,
+     120
+    ],
+    "total_before": 5.0,
+    "total_after": 5.0,
+    "max_shift": 0.0,
+    "max_shift_at": null,
+    "tail": 0.0,
+    "longer": 0.0,
+    "states_before": 3,
+    "states_after": 3,
+    "moments": [],
+    "pairs": []
+   },
    "moments": [
     {
      "before": [
@@ -224,6 +246,83 @@
    "with": {
     "varies": {
      "moments": []
+    }
+   }
+  },
+  {
+   "what": "the base's other film shows the same a moment later",
+   "asks": false,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "timing",
+      "tail": 0.4
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film does not look like this one",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "changed",
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         10,
+         10,
+         70,
+         50
+        ],
+        "px": 900
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film is too late to be sure",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "timing",
+      "tail": 1.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film does not say how long its end stays",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "timing",
+      "tail": null
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film has other marks",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "marks_changed": true
+     }
     }
    }
   },
@@ -434,51 +533,6 @@
    }
   },
   {
-   "what": "evidence that names no run",
-   "asks": true,
-   "with": {
-    "varies": {
-     "run": ""
-    }
-   }
-  },
-  {
-   "what": "evidence whose run is no page",
-   "asks": true,
-   "with": {
-    "varies": {
-     "run": "the last run"
-    }
-   }
-  },
-  {
-   "what": "evidence whose run is a script",
-   "asks": true,
-   "with": {
-    "varies": {
-     "run": "javascript:alert(1)//github.com/acme/widget/actions/runs/41"
-    }
-   }
-  },
-  {
-   "what": "evidence whose run has no number",
-   "asks": true,
-   "with": {
-    "varies": {
-     "run": "https://github.com/acme/widget/actions/runs/"
-    }
-   }
-  },
-  {
-   "what": "evidence that is no run",
-   "asks": true,
-   "with": {
-    "varies": {
-     "run": "https://github.com/acme/widget/pull/41"
-    }
-   }
-  },
-  {
    "what": "a still",
    "asks": true,
    "with": {
@@ -589,6 +643,13 @@
      "tail": 1.5,
      "moments": []
     }
+   }
+  },
+  {
+   "what": "a flaky film, which never asks",
+   "asks": false,
+   "with": {
+    "flaky": true
    }
   }
  ]

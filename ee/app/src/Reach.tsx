@@ -176,7 +176,7 @@ export function Reach(props: {
   const tag = (q: Shown) => {
     const s = standing(q);
     if (picked().has(q.key)) return s === "right" ? "already right" : s === "note" ? "resolves note" : "to mark";
-    return s === "right" ? "looks right" : s === "note" ? "has a note" : s === "never" ? "unchanged" : q.key === props.shown.key ? "on the stage" : "waits";
+    return s === "right" ? "looks right" : s === "note" ? "has a note" : s === "never" ? (q.picture.change === "same" ? "unchanged" : "asks for no look") : q.key === props.shown.key ? "on the stage" : "waits";
   };
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 

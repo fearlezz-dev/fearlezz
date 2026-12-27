@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { apply } from "./live";
-import { counts, filmAt, gaps, grouped, groupings, hundredths, lanes, marksAt, parts, picturesOf, plainSummary, screensOf, stepAt, stillMarks, timelineAt, timelineEnd, variesWhere, variesRun } from "./pictures";
+import { counts, filmAt, gaps, grouped, groupings, hundredths, lanes, marksAt, parts, picturesOf, plainSummary, screensOf, stepAt, stillMarks, timelineAt, timelineEnd, variesWhere } from "./pictures";
 import type { Check, Comparison, Look, Moment, Pair, Picture, PictureChange, Run, Snapshot } from "./proof";
 
 const picture = (name: string, change: PictureChange, extra: Partial<Picture> = {}): Picture => ({
@@ -169,19 +169,6 @@ describe("what a film that varies by itself says", () => {
     expect(variesWhere([1, 2, 3, 4].map((n) => moment(n, n + 0.5)))).toEndWith("y 20 to 50, and 2 more");
   });
 
-  // A proof comes from a pull request, so a link in it is followed only into its own repository.
-  test("links the run only when it is one of this repository", () => {
-    const of = (run: string) => variesRun({ run, moments: [] }, "acme/widget");
-    expect(of("https://github.com/acme/widget/actions/runs/41")).toBe("https://github.com/acme/widget/actions/runs/41");
-    for (const other of [
-      "https://github.com/acme/other/actions/runs/41",
-      "https://github.com.evil.test/acme/widget/actions/runs/41",
-      "https://evil.test/acme/widget/actions/runs/41",
-      "https://github.com/acme/widget/actions/runs/41/../../../../evil",
-      "javascript:alert(1)",
-    ])
-      expect(of(other)).toBeUndefined();
-  });
 });
 
 describe("live looks", () => {

@@ -302,7 +302,8 @@ five ways (side by side, slider, see through, only changes, switch) with outline
 differ; films play on one clock, the comparison's timeline aligned at their marks (a film with no
 footage in a stretch holds its frame, under a veil when the stretch is long enough to see), with a lane per film and a jump to each change. A text shows as
 its diff, line by line with the words that differ marked, read from the files origin. Flaky
-pictures show, marked. `j` and `k` step between pictures, `1` to `5` pick the way to compare.
+pictures show, marked. So does a changed film that varies by itself, with where and when the base
+commit's own films differ there and a link to the run that filmed it. `j` and `k` step between pictures, `1` to `5` pick the way to compare.
 After the last looks right the review goes back to the work, once its stamp was seen and the host
 took every answer; a refusal, or anything a person does meanwhile, keeps it open.
 
@@ -386,7 +387,9 @@ cannot take within a few minutes is given up, and one the app may not make is no
 gets the permission. Its person is asked again.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
-  A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is
+  A picture to look at is changed, new, gone, timing or unreadable, and not flaky,
+  nor a film that varies by itself (`Item::varies_by_itself`), on which an open note still holds
+  review until it is resolved. A verdict is
   kept by check, picture and the picture's own file: its SHA-256 (`gone:<before>` for a gone
   one). It holds for a later picture with the same file, or one its run found the same: before a
   CI run says a check finished, its CLI fetches each picture a person said something about

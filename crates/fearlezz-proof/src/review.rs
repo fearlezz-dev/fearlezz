@@ -622,7 +622,13 @@ fn looked_at(
     for (run, _) in live {
         for check in &run.checks {
             let Some(look) = &check.look else { continue };
-            for item in look.items.iter().filter(|i| i.to_look_at()) {
+            // A film found to vary by itself asks nobody, but what a person asked for on it stays.
+            let noted = |i: &Item| open.iter().any(|n| n.on(&check.id, &i.name));
+            for item in look
+                .items
+                .iter()
+                .filter(|i| i.to_look_at() || i.varies_by_itself() && noted(i))
+            {
                 let Some(key) = check.keys.get(&item.name) else {
                     continue;
                 };
@@ -647,7 +653,7 @@ fn looked_at(
                     .map(|(v, _)| *v)
                     .max_by(|a, b| a.at.total_cmp(&b.at))
                     .cloned();
-                let noted = open.iter().any(|n| n.on(&check.id, &item.name));
+                let noted = noted(item);
                 // Another run may show the same after and not what the early yes was about: its
                 // before may be another. It counts only where it counts for each of them.
                 let yes = early
@@ -997,8 +1003,9 @@ pub fn review(
 
     let open: Vec<&Note> = notes.iter().filter(|n| n.is_open()).collect();
     let pictures = looked_at(&live, runs, verdicts, early, &open);
-    // An open note holds review only on a picture the head asks a person to look at: one on a
-    // picture renamed, removed or no longer changed lapses, since nothing shows it.
+    // An open note holds review on a picture the head asks a person to look at, and on a film
+    // that varies by itself: one on a picture renamed, removed or no longer changed lapses, since
+    // nothing shows it.
     let open: Vec<&Note> = open
         .into_iter()
         .filter(|n| pictures.iter().any(|p| n.on(&p.check, &p.name)))

@@ -686,6 +686,29 @@ fn an_open_note_makes_its_picture_need_change_and_the_summary_lists_the_notes() 
     assert!(!summary.contains("an old one"), "{summary}");
 }
 
+/// What a person asked for never lapses because a later run found that the base varies there.
+#[test]
+fn an_open_note_holds_a_film_that_turns_out_to_vary_by_itself() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fearlezz/tests/fixtures/compare/varies.json"
+    );
+    let cases: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let film: Item = serde_json::from_value(cases["film"].clone()).unwrap();
+    let runs = [run("r1", "aaa1234", RunState::Done, &[film])];
+    let judge = |notes: &[Note]| judged("aaa1234", &runs, &Actions::default(), &[], notes, None);
+    assert_eq!(
+        judge(&[]).state,
+        State::Approved,
+        "it asks nobody by itself"
+    );
+    let review = judge(&[note("home.webm", "too fast", NoteState::Open)]);
+    assert_eq!(review.state, State::NeedsChange);
+    assert_eq!((review.notes.len(), review.pictures.len()), (1, 1));
+    let review = judge(&[note("home.webm", "too fast", NoteState::Resolved)]);
+    assert_eq!(review.state, State::Approved);
+}
+
 #[test]
 fn an_open_note_outweighs_looks_right_until_it_is_resolved() {
     let runs = [run(

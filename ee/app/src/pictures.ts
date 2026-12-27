@@ -2,7 +2,7 @@
 // order that directs attention (what changed first, what stayed the same folded last), grouped
 // by the parts of their names, and what a film's lanes and outlines show at a time.
 
-import type { Comparison, Footage, Look, Marks, Moment, Pair, Picture, PictureChange, PictureParts, Run, Section, Varies } from "./proof";
+import type { Comparison, Footage, Look, Marks, Moment, Pair, Picture, PictureChange, PictureParts, Run, Section } from "./proof";
 import { variesByItself } from "./varies";
 
 /** One picture of a run, by the check that took it. */
@@ -346,13 +346,6 @@ export function variesWhere(moments: readonly Moment[]): string {
     .map(({ before: [from, to], box: [x0, y0, x1, y1] }) => `from ${hundredths(from)} s to ${hundredths(to)} s at x ${x0} to ${x1}, y ${y0} to ${y1}`);
   const more = moments.length - said.length;
   return [...said, ...(more > 0 ? [`${more} more`] : [])].join(", and ");
-}
-
-/** The page of the run that showed it, when it is one of `repository`: a proof comes from a pull
- * request, so a link in it may lead anywhere. */
-export function variesRun(varies: Varies, repository: string): string | undefined {
-  const runs = `https://github.com/${repository}/actions/runs/`;
-  return varies.run.startsWith(runs) && /^\d+$/.test(varies.run.slice(runs.length)) ? varies.run : undefined;
 }
 
 /** The step of a film at `t` seconds, by what its check said happened in it: the newest shown
