@@ -752,7 +752,8 @@ pub struct OfHead {
     pub runs: Vec<(Run, Option<Proof>)>,
     /// The leg of each CI run GitHub named (`jobs::legs`), the attempts that ended and those
     /// of a proof workflow (`jobs::ended`), the names of each attempt's jobs (`jobs::names`),
-    /// and the base GitHub said the head conflicts with (`reconcile::observe`).
+    /// the base GitHub said the head conflicts with and whether its pull request is a draft
+    /// (`reconcile::observe`).
     pub actions: Actions,
     pub verdicts: Vec<Verdict>,
     /// The early yeses on its stills, each with the CI runs it counts for (`early.rs`).
@@ -761,8 +762,10 @@ pub struct OfHead {
 }
 
 #[derive(Deserialize)]
-struct ConflictRow {
-    base: String,
+struct PullRow {
+    /// The base branch its head conflicts with.
+    conflict: Option<String>,
+    draft: f64,
 }
 
 pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<OfHead> {
@@ -772,8 +775,11 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         jobs::legs_statement(db, work, head)?,
         jobs::attempts_statement(db, work, head)?,
         jobs::jobs_statement(db, work, head)?,
-        db.prepare("SELECT base FROM works WHERE id = ?1 AND head = ?2 AND mergeable = 0")
-            .bind(&[work.into(), head.into()])?,
+        db.prepare(
+            "SELECT CASE WHEN mergeable = 0 THEN base END AS conflict, draft FROM works \
+             WHERE id = ?1 AND head = ?2",
+        )
+        .bind(&[work.into(), head.into()])?,
         early::statement(db, work)?,
     ];
     // The head's runs, the runs open notes were made on, to tell whether a picture changed
@@ -791,7 +797,7 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         legs,
         attempts,
         head_jobs,
-        conflict,
+        pull,
         yeses,
         runs @ ..,
     ] = results.as_slice()
@@ -805,17 +811,15 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         .into_iter()
         .map(VerdictRow::verdict)
         .collect();
+    let pull = pull.results::<PullRow>()?.into_iter().next();
     Ok(OfHead {
         runs: assemble(runs)?,
         actions: Actions {
             legs: jobs::legs(legs)?,
             attempts: jobs::attempts(attempts)?,
             jobs: jobs::jobs(head_jobs)?,
-            conflict: conflict
-                .results::<ConflictRow>()?
-                .into_iter()
-                .next()
-                .map(|r| r.base),
+            draft: pull.as_ref().is_some_and(|p| p.draft != 0.0),
+            conflict: pull.and_then(|p| p.conflict),
         },
         verdicts,
         early: early::yeses(yeses)?,
