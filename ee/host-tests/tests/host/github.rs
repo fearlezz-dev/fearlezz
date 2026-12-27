@@ -190,6 +190,8 @@ pub(crate) struct Attempt {
     pub(crate) branch: String,
     /// The workflow file.
     pub(crate) path: String,
+    /// What started it.
+    pub(crate) event: String,
     /// The repository its commit is from.
     pub(crate) from: String,
 }
@@ -324,6 +326,10 @@ impl FakeGitHub {
                     ("owner/shared".to_owned(), reviewed(true, 8)),
                     // The repository page, private so it needs a reader.
                     ("owner/listing".to_owned(), reviewed(true, 9)),
+                    // Pull requests from forks, whose workflows someone has to start.
+                    ("owner/starts".to_owned(), reviewed(true, 44)),
+                    ("owner/unstarted".to_owned(), reviewed(true, 44)),
+                    ("owner/unheard".to_owned(), reviewed(true, 44)),
                     // A repository's proof health: only its own test writes runs to it.
                     ("owner/health".to_owned(), reviewed(true, 19)),
                     // A private repository whose live pages end with their access: each person
@@ -764,6 +770,7 @@ impl FakeGitHub {
                         head: text(&run["head_sha"]),
                         branch: text(&run["head_branch"]),
                         path: text(&run["path"]),
+                        event: text(&run["event"]),
                         from: text(&run["head_repository"]["full_name"]),
                     },
                 );
@@ -1694,13 +1701,49 @@ fn answer(
                 .collect();
             (200, json!({"total_count": jobs.len(), "jobs": jobs}))
         }
+        // The jobs of a workflow run.
+        ("GET", ["repos", owner, name, "actions", "runs", run, "jobs"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let run: u64 = run.parse().unwrap_or_default();
+            let jobs: Vec<Value> = state
+                .jobs
+                .iter()
+                .filter(|j| j.repo == repo && j.run == run)
+                .map(|j| json!({"id": j.id, "run_id": j.run}))
+                .collect();
+            (200, json!({"total_count": jobs.len(), "jobs": jobs}))
+        }
+        // The open pull requests.
+        ("GET", ["repos", owner, name, "pulls"]) => {
+            let repo = format!("{owner}/{name}");
+            if !writes_as_app(state, &repo, token) {
+                return (404, json!({"message": "Not Found"}));
+            }
+            let open: Vec<Value> = state
+                .pulls
+                .iter()
+                .filter(|(key, _)| key.0 == repo && !state.closed.contains(*key))
+                .map(|((_, number), pull)| {
+                    json!({
+                        "number": number, "title": pull.title, "html_url": pull.url,
+                        "head": {"sha": pull.head, "ref": pull.branch, "repo": {"full_name": pull.from}},
+                    })
+                })
+                .collect();
+            (200, json!(open))
+        }
         // The newest attempt of each workflow run of a branch, newest run first.
         ("GET", ["repos", owner, name, "actions", "runs"]) => {
             let repo = format!("{owner}/{name}");
             if !writes_as_app(state, &repo, token) {
                 return (404, json!({"message": "Not Found"}));
             }
-            let branch = param("branch");
+            let (branch, event, head) = (param("branch"), param("event"), param("head_sha"));
+            // GitHub finds a run by its status or its conclusion.
+            let status = param("status");
             let mut runs: BTreeMap<u64, (u32, Attempt)> = BTreeMap::new();
             for ((r, run, attempt), kept) in &runs_of(state) {
                 if *r == repo && branch.as_deref().is_none_or(|b| b == kept.branch) {
@@ -1713,8 +1756,15 @@ fn answer(
             let runs: Vec<Value> = runs
                 .into_iter()
                 .rev()
+                .filter(|(_, (_, kept))| {
+                    let is = |wanted: &Option<String>, of: &str| wanted.as_deref().is_none_or(|w| w == of);
+                    is(&event, &kept.event)
+                        && is(&head, &kept.head)
+                        && (is(&status, &kept.status) || kept.conclusion == status)
+                })
                 .map(|(id, (attempt, kept))| json!({
-                    "id": id, "run_attempt": attempt, "status": kept.status,
+                    "id": id, "workflow_id": kept.path.len(), "event": kept.event,
+                    "created_at": "2026-12-01T00:00:00Z", "run_attempt": attempt, "status": kept.status,
                     "conclusion": kept.conclusion, "head_sha": kept.head, "head_branch": kept.branch,
                     "path": kept.path, "head_repository": {"full_name": kept.from},
                 }))

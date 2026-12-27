@@ -34,6 +34,7 @@ use fearlezz_proof::review::{
 use fearlezz_proof::said::{
     Answer as SaidAnswer, Ask as SaidAsk, Named, Refused, Said, Say, Saying, Undone,
 };
+use fearlezz_proof::starts::Start;
 use fearlezz_proof::unshown::Unshown;
 use fearlezz_proof::{Case, Check, Item, Pull, Ran, Red, Verdict};
 use ts_rs::{Config, TS};
@@ -47,6 +48,7 @@ fn declarations() -> String {
         Listing::decl(&cfg),
         Home::decl(&cfg),
         Waiting::decl(&cfg),
+        Start::decl(&cfg),
         AskKind::decl(&cfg),
         Watched::decl(&cfg),
         Health::decl(&cfg),

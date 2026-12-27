@@ -49,6 +49,8 @@ mod said;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/starts.rs"]
+mod starts;
 #[path = "host/state.rs"]
 mod state;
 #[path = "host/varying.rs"]
@@ -887,6 +889,18 @@ fn main() {
         (
             "someone_new_is_told_while_their_repositories_are_still_found",
             home::someone_new_is_told_while_their_repositories_are_still_found,
+        ),
+        (
+            "a_held_workflow_is_shown_to_who_may_start_it_until_it_moves",
+            starts::a_held_workflow_is_shown_to_who_may_start_it_until_it_moves,
+        ),
+        (
+            "only_a_workflow_that_waits_to_start_is_shown",
+            starts::only_a_workflow_that_waits_to_start_is_shown,
+        ),
+        (
+            "a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long",
+            starts::a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long,
         ),
         (
             "the_overview_asks_each_person_only_what_they_may_do",

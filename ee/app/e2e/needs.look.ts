@@ -87,6 +87,38 @@ test("a read that changes nothing keeps the focus where it was", async ({ page }
   await expect(link).toBeFocused();
 });
 
+test("workflows to start are one quiet line of links to GitHub, in no count", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES.starts!);
+  const line = page.getByRole("region", { name: "Workflows to start on GitHub" });
+  const link = line.getByRole("link", { name: `${REPOSITORY} #300: docs: fix typo 1` });
+  await expect(link).toHaveAttribute("href", `https://github.com/${REPOSITORY}/pull/300`);
+  await expect(page).toHaveTitle("(7) Needs you · Fearlezz");
+  await expect(page.locator("[data-ask]")).toHaveCount(7);
+  // A read that changes nothing keeps the focus in it.
+  await link.focus();
+  const read = page.waitForResponse("**/api/v2/home");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await read;
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(link).toBeFocused();
+});
+
+test("with only workflows to start, no page says that nothing needs the person", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES["starts-only"]!);
+  await expect(page.getByRole("heading", { name: "Only workflows to start" })).toBeVisible();
+  await expect(page.getByText("Nothing needs you")).toHaveCount(0);
+  await expect(page).toHaveTitle("Needs you · Fearlezz");
+  await show(page, "/repositories", NEEDS_STATES["starts-only"]!);
+  await expect(page.locator("[data-inbox]")).toHaveText("Only workflows to start");
+});
+
+test("many workflows to start stay one line, the rest a step away", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES["starts-many"]!);
+  await expect(page.locator("[data-start]:visible")).toHaveCount(5);
+  await page.locator("[data-starts] summary").press("Enter");
+  await expect(page.locator("[data-start]:visible")).toHaveCount(8);
+});
+
 test("repositories GitHub did not answer about are said, never shown as nothing waiting", async ({ page }) => {
   await show(page, "/", NEEDS_STATES["unsure-some"]!);
   await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");

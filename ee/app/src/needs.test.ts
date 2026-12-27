@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { columns, from, gapLine, keyOf, leadsTo, measureLine, moveOf, moved, quietLine, short, tabTitle, titleOf, unsureLine } from "./needs";
-import type { AskKind, Listed, ListedStanding, Waiting } from "./proof";
+import { columns, from, gapLine, keyOf, leadsTo, measureLine, moveOf, moved, quietHead, quietLine, short, startsShown, tabTitle, titleOf, unsureLine } from "./needs";
+import type { AskKind, Listed, ListedStanding, Start, Waiting } from "./proof";
 
 const NOW = 1_795_000_000;
 const MIN = 60;
@@ -86,5 +86,26 @@ describe("a card", () => {
     for (const kind of ["merge", "accept", "stuck", "conflict"] as const) {
       expect(leadsTo(ask(kind, 7, 0)).href).toBe("/owner/site/pull/7");
     }
+  });
+});
+
+describe("workflows that wait to be started on GitHub", () => {
+  const start = (pull: number): Start => ({ repository: "owner/site", pull, title: `Change ${pull}`, url: `https://github.com/owner/site/pull/${pull}`, since: NOW });
+  const starts = (n: number) => Array.from({ length: n }, (_, i) => start(i + 1));
+
+  test("nothing needs the person is only said when none of them waits either", () => {
+    expect(quietHead([])).toBe("Nothing needs you");
+    expect(quietHead(starts(1))).toBe("Only workflows to start");
+  });
+
+  test("a few show as links, the rest one step away, none left out", () => {
+    const pulls = (all: Start[]) => all.map((s) => s.pull);
+    const shown = (n: number) => {
+      const { first, more } = startsShown(starts(n));
+      return [pulls(first), pulls(more)];
+    };
+    expect(shown(0)).toEqual([[], []]);
+    expect(shown(5)).toEqual([[1, 2, 3, 4, 5], []]);
+    expect(shown(7)).toEqual([[1, 2, 3, 4, 5], [6, 7]]);
   });
 });
