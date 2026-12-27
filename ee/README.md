@@ -330,11 +330,12 @@ never starts one. With nothing else to do the overview says "Only workflows to s
 `action_required`, which its docs do not explain, so it must also be started by `pull_request`, at the
 newest commit of exactly one open pull request, the newest of its workflow there, and without a job.
 A run waiting for an environment or its timer is `waiting`, and Fearlezz's own review is a check run,
-so neither counts. Pages read what is stored (`ee/host/src/starts.rs`) and ask GitHub only the person's role there, kept five minutes; the ten minute schedule asks
-GitHub for at most 5 repositories each time: those a `workflow_run` said hold one, then those with
-some shown every hour, then any other the host holds works of once a day. One that holds none costs
-one call. A `workflow_run` that runs, a new commit or a closed pull request drops its own at once, and
-what was not read for two hours is not shown.
+so neither counts. Pages read what is stored (`ee/host/src/starts.rs`) and ask GitHub only the
+person's role there, kept five minutes; the ten minute schedule asks GitHub for at most 5
+repositories each time: those a `workflow_run` said hold one, then those with some shown every hour,
+then any other the host holds works of once a day. One that holds none costs one call. A
+`workflow_run` that runs, a new commit or a closed pull request drops its own at once, and what was
+not read for two hours is not shown.
 
 `/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
 branch stands and how much of its open work waits for a person or fails, then the person's own

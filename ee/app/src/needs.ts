@@ -134,8 +134,12 @@ export const quietHead = (starts: readonly Start[]): string => (starts.length ? 
 /** How many pull requests with workflows to start the overview's line names before the rest. */
 const NAMED = 5;
 
-/** The ones the line names, and `more`, which it opens. */
-export const startsShown = (starts: readonly Start[]): { first: Start[]; more: Start[] } => ({ first: starts.slice(0, NAMED), more: starts.slice(NAMED) });
+/** The ones the line names, `all` of them once a person opened it, and how many `more` there are
+ * than it names before that. */
+export const startsShown = (starts: readonly Start[], all: boolean): { shown: readonly Start[]; more: number } => ({
+  shown: all ? starts : starts.slice(0, NAMED),
+  more: Math.max(0, starts.length - NAMED),
+});
 
 /** The page's title, with how many asks wait, so a tab in the background says it too. */
 export const tabTitle = (n: number): string => (n ? `(${n}) Needs you · Fearlezz` : "Needs you · Fearlezz");

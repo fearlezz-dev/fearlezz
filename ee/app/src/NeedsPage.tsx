@@ -105,8 +105,8 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
       follow(current(), "[data-pull]");
       return true;
     }
-    // A focused link or button, or a list that opens, takes its own Enter.
-    if (e.key !== "Enter" || (e.target instanceof Element && e.target.closest("a, button, summary"))) return false;
+    // A focused link or button takes its own Enter.
+    if (e.key !== "Enter" || (e.target instanceof Element && e.target.closest("a, button"))) return false;
     follow(current(), "[data-open]");
     return true;
   });
@@ -193,33 +193,39 @@ function AskCard(props: { ask: Waiting; now: number; current: boolean }) {
 /** The pull requests whose workflows GitHub holds until someone starts them: one quiet line, apart
  * from the asks and their count, each link leading to where GitHub starts them. */
 function Starts(props: { starts: Start[] }) {
-  const shown = createMemo(() => startsShown(props.starts));
-  // Named by their address, so a read that changes nothing keeps the links and the focus in them.
-  const links = (starts: () => Start[]) => (
-    <For each={starts().map((s) => s.url)}>
-      {(url) => {
-        const start = createMemo<Start>((had) => props.starts.find((s) => s.url === url) ?? had!);
-        return (
-          <li>
-            <a href={url} target="_blank" rel="noopener noreferrer" title={start().title} data-start>
-              {start().repository} #{start().pull}
-              <span class="visually-hidden">: {start().title}</span>
-            </a>
-          </li>
-        );
-      }}
-    </For>
-  );
+  const [all, setAll] = createSignal(false);
+  const said = createMemo(() => startsShown(props.starts, all()));
   return (
     <Show when={props.starts.length > 0}>
       <section class="ny-starts" aria-labelledby="ny-starts" data-starts>
         <h2 id="ny-starts">Workflows to start on GitHub</h2>
-        <ul role="list">{links(() => shown().first)}</ul>
-        <Show when={shown().more.length > 0}>
-          <details>
-            <summary>{shown().more.length} more</summary>
-            <ul role="list">{links(() => shown().more)}</ul>
-          </details>
+        <ul role="list">
+          {/* One list, named by address, so a link stays the same one, and keeps the focus, whatever
+              else comes or goes. */}
+          <For each={said().shown.map((s) => s.url)}>
+            {(url) => {
+              const start = createMemo<Start>((had) => props.starts.find((s) => s.url === url) ?? had!);
+              const name = () => `${start().repository} #${start().pull}`;
+              return (
+                <li>
+                  <a href={url} target="_blank" rel="noopener noreferrer" data-start>
+                    {/* The title a mouse shows, kept from the link itself, which would say it twice. */}
+                    <span title={start().title} aria-hidden="true">
+                      {name()}
+                    </span>
+                    <span class="visually-hidden">
+                      {name()}: {start().title}
+                    </span>
+                  </a>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+        <Show when={said().more > 0}>
+          <button type="button" aria-expanded={all()} onClick={() => setAll(!all())}>
+            {all() ? "Show fewer" : `${said().more} more`}
+          </button>
         </Show>
       </section>
     </Show>

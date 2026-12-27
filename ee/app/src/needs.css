@@ -58,11 +58,9 @@
 .ny-starts ul { margin: 0; padding: 0; display: contents; list-style: none; }
 .ny-starts li { min-width: 0; overflow-wrap: anywhere; }
 .ny-starts a { color: inherit; text-underline-offset: 3px; }
-.ny-starts summary { cursor: pointer; }
-.ny-starts details[open] { flex-basis: 100%; }
-.ny-starts details li { padding: 2px 0; }
-.ny-starts details ul { display: block; }
-.ny-starts :is(a, summary):focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.ny-starts button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.ny-starts button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ny-starts :is(a, button):focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
 
 /* A phone: the overview is one list grouped by kind, its links wide enough for a thumb. */
 @media (max-width: 720px) {
@@ -71,6 +69,6 @@
   .ny-cols { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .ny-link { padding: 8px 0 8px 12px; }
   .ny-starts { gap: 0 14px; }
-  .ny-starts :is(a, summary) { display: inline-block; padding: 12px 0; }
+  .ny-starts :is(a, button) { display: inline-block; padding: 12px 0; }
   .ny-overview .bp-footer { grid-template-columns: 1fr 1fr; }
 }
