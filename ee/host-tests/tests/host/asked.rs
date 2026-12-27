@@ -336,9 +336,9 @@ pub(crate) fn an_edited_description_moves_what_was_asked_and_never_where_it_stan
 
 /// Who may not see the work never reads its words; a share link shows them, view only.
 pub(crate) fn what_was_asked_is_seen_by_whoever_sees_the_work() {
-    let (_, _) = share::shared_with_pictures(304, "share/asked");
-    let page = "/owner/shared/pull/304";
-    let mut payload = pull_request("edited", 304, "share/asked", &commit("s304"));
+    let (_, _) = share::shared_with_pictures(391, "share/asked");
+    let page = "/owner/shared/pull/391";
+    let mut payload = pull_request("edited", 391, "share/asked", &commit("s391"));
     payload["pull_request"]["head"]["repo"]["full_name"] = json!("owner/shared");
     payload["pull_request"]["body"] = json!(wanted("Only for who sees it"));
     payload["repository"]["full_name"] = json!("owner/shared");
