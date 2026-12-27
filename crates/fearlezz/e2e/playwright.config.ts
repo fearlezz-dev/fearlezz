@@ -3,6 +3,10 @@
 // is made up by the tests (gate.ts, picture.ts).
 import { availableParallelism } from "node:os";
 import { defineConfig } from "@playwright/test";
+import { opensPages, ownNetwork } from "./network";
+
+// Before anything starts, so the gates, the apps they show and every browser are on it.
+if (opensPages(process.argv.slice(2))) ownNetwork();
 
 const out = process.env.FEARLEZZ_OUT;
 const phone = { isMobile: true, hasTouch: true, deviceScaleFactor: 2 };

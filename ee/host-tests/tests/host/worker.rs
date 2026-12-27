@@ -34,6 +34,30 @@ pub struct Worker {
     logs: tempfile::TempDir,
 }
 
+/// The features the tests build the worker with: the routes only tests have, as `/__test/sql`.
+const FEATURES: (&str, &str) = ("HOST_FEATURES", "test-hooks");
+
+/// Builds the worker before the tests leave the machine's network: a first build may have to fetch
+/// crates, packages and tools. `wrangler dev` builds it again when it starts, by then from what is here.
+#[cfg(target_os = "linux")]
+pub(crate) fn build() {
+    let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host");
+    let out = tempfile::tempdir().unwrap();
+    // A dry run only builds: it signs in nowhere and sends nothing.
+    let built = wrangler(&host)
+        .args(["deploy", "--dry-run", "--outdir"])
+        .arg(out.path())
+        .env(FEATURES.0, FEATURES.1)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "building the worker failed:\n{}{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
 impl Worker {
     pub(crate) fn start(github: &str, app_key_pem: &str, vapid_pem: &str) -> Worker {
         let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host");
@@ -105,8 +129,7 @@ impl Worker {
         .arg("--infer-origin-from-routes=false")
         // The schedule runs when a test asks `/__scheduled`, not by the clock.
         .arg("--test-scheduled")
-        // The routes only tests have, as `/__test/sql`.
-        .env("HOST_FEATURES", "test-hooks");
+        .env(FEATURES.0, FEATURES.1);
         for (name, value) in vars {
             cmd.arg("--var").arg(format!("{name}:{value}"));
         }

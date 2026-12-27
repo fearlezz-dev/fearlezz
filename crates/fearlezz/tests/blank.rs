@@ -183,6 +183,31 @@ fn a_comparison_saved_without_it_is_told_when_it_is_reused() {
     assert_eq!(again, told);
 }
 
+/// What is only a warning never stops a run, also when it cannot be kept.
+#[test]
+fn a_saved_comparison_that_cannot_be_written_still_tells() {
+    let repo = repo(CONFIG, HOME, &format!("{HOME}still empty.png white\n"));
+    repo.fz(&["run", "--stage", "merge", "--no-run"]);
+    repo.fz(&["run"]);
+    let saved = saved_look(&repo);
+    let mut look: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    for item in look["items"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("blank");
+    }
+    std::fs::write(&saved, look.to_string()).unwrap();
+    let dir = saved.parent().unwrap();
+    let writable = std::fs::metadata(dir).unwrap().permissions();
+    let mut kept = writable.clone();
+    kept.set_readonly(true);
+    std::fs::set_permissions(dir, kept).unwrap();
+    let out = repo.fz(&["run"]);
+    std::fs::set_permissions(dir, writable).unwrap();
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains(BLANK), "{}", out.stdout);
+    assert!(out.stderr.contains("could not save"), "{}", out.stderr);
+}
+
 /// The one comparison `repo` saved.
 fn saved_look(repo: &Repo) -> std::path::PathBuf {
     let looks = std::fs::read_dir(repo.path(".git/fearlezz/looks")).unwrap();
@@ -208,6 +233,13 @@ fn faint_and_short_content_is_never_blank() {
         (
             "recorded f.webm white",
             "\"drawbox=w=60:h=40:color=blue:t=fill:enable='eq(n,5)'\"".into(),
+        ),
+        // A recorder that keeps only what changed holds a still screen as one long frame.
+        (
+            "recorded i.webm white",
+            "\"drawbox=x=20:y=30:w=60:h=40:color=0xFCFCFC:t=fill:enable='eq(n,0)',\
+             setpts='if(eq(N,0),0,PTS+3/TB)'\""
+                .into(),
         ),
         // The whole screen turns another colour: a flash of a loading page, say.
         (

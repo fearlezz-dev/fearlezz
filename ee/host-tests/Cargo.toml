@@ -10,6 +10,11 @@ publish.workspace = true
 name = "host"
 harness = false
 
+# Starts itself as the program whose network it asks about, before any harness.
+[[test]]
+name = "network"
+harness = false
+
 [dev-dependencies]
 base64 = "0.22"
 # The page's TypeScript types are generated from the proof model (tests/types.rs).
