@@ -437,6 +437,15 @@ export const MANY: World = (() => {
   };
 })();
 
+/** `MANY` with a film in every fifth screen, which gives its row in the index a second line. */
+export const MANY_FILMS: World = (() => {
+  const world = structuredClone(MANY);
+  const items = (world.live as Snapshot).runs[0]!.checks.find((c) => c.id === "ee-page-look")!.look!.items;
+  for (let n = 5; n <= 125; n += 5)
+    items.push({ name: `screen-${String(n).padStart(3, "0")}/desktop/light.webm`, kind: "film", change: "new", summary: "New: the base took no such film.", before: null, after: "looks/checkout/after.webm", comparison: null });
+  return world;
+})();
+
 /** `MANY` with its first 155 pictures all showing one and the same change, each with files of its
  * own, as a run's are. */
 export const SHARED: World = (() => {

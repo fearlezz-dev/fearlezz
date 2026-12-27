@@ -6,7 +6,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, openIndex, pick, serve, settled, show } from "./host";
-import { MANY, REVIEW_PATH, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { MANY, MANY_FILMS, REVIEW_PATH, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
 /** The buttons and check boxes shown that are too small for a thumb. Not the runs' dots, which sit
@@ -40,6 +40,21 @@ test("the sheet index keeps each screen to one row, so 500 pictures stay short",
   for (const h of heights) expect(h, "one row per screen").toBeLessThan(34);
   const cells = await rows.first().locator("[data-picture]").evaluateAll((all) => all.map((c) => Math.round(c.getBoundingClientRect().top)));
   expect(new Set(cells).size, "its cells on one line").toBe(1);
+});
+
+test("the sheet index keeps the room each row takes, with or without films, before it is drawn", async ({ page }) => {
+  await show(page, REVIEW_PATH, MANY_FILMS);
+  await openIndex(page);
+  const rows = page.locator("[data-sidebar] [data-screen]");
+  await expect(rows).toHaveCount(125);
+  await expect(rows.filter({ has: page.locator(".rv-cell.film") })).toHaveCount(25);
+  const heights = () => rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().height)));
+  const kept = await heights();
+  await page.addStyleTag({ content: "[data-sidebar] [data-screen] { content-visibility: visible !important; }" });
+  const drawn = await heights();
+  expect(new Set(drawn).size, "rows of one line and of two").toBe(2);
+  const moved = drawn.flatMap((h, i) => (h === kept[i] ? [] : [`row ${i + 1}: ${kept[i]}px, then ${h}px`]));
+  expect(moved, "nothing in the index moves as it scrolls").toEqual([]);
 });
 
 test("a screen's films sit on a line under its stills, in the same columns, so the index never scrolls sideways", async ({ page }) => {
