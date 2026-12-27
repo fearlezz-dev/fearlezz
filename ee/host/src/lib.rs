@@ -183,7 +183,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["login"]) => session::login(&req, config).await,
         ("GET", ["callback"]) => session::callback(&req, env, config).await,
         ("GET", ["logout"]) => session::logout(&req, env).await,
-        // The home page's list of works and repositories, now that `/` is what needs the person.
+        // Their repositories and own open work; what needs them is at `/`.
         ("GET", ["repositories"]) => home::page(&req, env, config).await,
         ("GET", ["settings"]) => settings::page(&req, env, config).await,
         // A GitHub owner never starts with a dash, so `/-/` names no repository.

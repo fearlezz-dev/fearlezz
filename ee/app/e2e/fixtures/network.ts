@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 
 // Node itself runs this file, and it finds a module only by its whole name.
-const { ownNetwork } = (await import(new URL("../network.ts", import.meta.url).href)) as typeof import("../network");
+const { ownNetwork } = (await import(new URL("../../../../crates/fearlezz/e2e/network.ts", import.meta.url).href)) as typeof import("../../../../crates/fearlezz/e2e/network");
 
 ownNetwork(() => console.log("prepared"));
 const interfaces = readFileSync("/proc/net/dev", "utf8").split("\n").slice(2).filter(Boolean).map((line) => line.split(":")[0]!.trim());

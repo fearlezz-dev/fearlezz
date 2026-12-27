@@ -102,7 +102,7 @@ for (const [name, { path, world }] of Object.entries(WORK)) {
 
 for (const [name, world] of Object.entries(HOME_STATES)) {
   test(`home page: ${name}`, async ({ page }) => {
-    // Signed in, `/` is what needs the person; the home page's list is at `/repositories`.
+    // Signed in, `/` is what needs the person; the list of repositories is at `/repositories`.
     await show(page, world.home === "signed-out" ? "/" : "/repositories", world);
     await stills(page, `home/${name}`);
   });
