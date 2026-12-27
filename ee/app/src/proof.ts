@@ -598,11 +598,16 @@ missing?: Array<ReviewMissing>,
  */
 conflict?: string | null, 
 /**
+ * Whether its pull request is a draft, wherever its proof stands: GitHub merges none, so
+ * nobody is asked to merge it until it is ready for review.
+ */
+draft?: boolean, 
+/**
  * Why it has not settled though GitHub says nothing more of its CI will come.
  */
 stuck?: Stuck | null, 
 /**
- * Where merging it stands, once it is approved and GitHub says it merges.
+ * Where merging it stands, once it is approved, no draft and GitHub says it merges.
  */
 merging?: Merging | null, 
 /**
