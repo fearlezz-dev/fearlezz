@@ -99,13 +99,15 @@ describe("workflows that wait to be started on GitHub", () => {
   });
 
   test("a few show as links, the rest one step away, none left out", () => {
-    const pulls = (all: Start[]) => all.map((s) => s.pull);
-    const shown = (n: number) => {
-      const { first, more } = startsShown(starts(n));
-      return [pulls(first), pulls(more)];
+    const pulls = (all: readonly Start[]) => all.map((s) => s.pull);
+    const shown = (n: number, all: boolean) => {
+      const { shown, more } = startsShown(starts(n), all);
+      return [pulls(shown), more];
     };
-    expect(shown(0)).toEqual([[], []]);
-    expect(shown(5)).toEqual([[1, 2, 3, 4, 5], []]);
-    expect(shown(7)).toEqual([[1, 2, 3, 4, 5], [6, 7]]);
+    expect(shown(0, false)).toEqual([[], 0]);
+    expect(shown(5, false)).toEqual([[1, 2, 3, 4, 5], 0]);
+    expect(shown(7, false)).toEqual([[1, 2, 3, 4, 5], 2]);
+    // Opened, they are one list, so a link never moves to another when one before it leaves.
+    expect(shown(7, true)).toEqual([[1, 2, 3, 4, 5, 6, 7], 2]);
   });
 });
