@@ -21,7 +21,7 @@ use crate::work::{self, Files, RunRow};
 const SAVED: &str = "WITH told AS (SELECT json_extract(value, '$.check') AS check_id, \
      json_extract(value, '$.name') AS name, json_extract(value, '$.run') AS run, \
      json_extract(value, '$.commit') AS head FROM json_each(?2)) \
-     SELECT DISTINCT t.check_id, t.name, t.run, t.head, b.sha256 FROM told t \
+     SELECT DISTINCT t.check_id, t.name, CAST(t.run AS TEXT) AS run, t.head, b.sha256 FROM told t \
      CROSS JOIN works w ON w.id = ?1 \
      CROSS JOIN repositories d ON d.repo = w.repo AND d.default_branch != '' \
      CROSS JOIN works m ON m.repo = w.repo AND m.branch = d.default_branch \
@@ -45,7 +45,7 @@ pub(crate) struct Saved(Vec<Film>);
 struct Film {
     check_id: String,
     name: String,
-    run: f64,
+    run: String,
     head: String,
     sha256: String,
 }
@@ -93,7 +93,7 @@ impl Saved {
         self.0.iter().any(|film| {
             film.check_id == check
                 && film.name == name
-                && film.run as u64 == varies.run
+                && film.run == varies.run.to_string()
                 && film.head == varies.commit
                 && film.sha256 == varies.films.saved
         })

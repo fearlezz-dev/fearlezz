@@ -1107,6 +1107,48 @@
      }
     }
    }
+  },
+  {
+   "what": "evidence that names the base's other film by nothing",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "saved": ""
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that names this film by nothing",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "after": ""
+     }
+    }
+   }
+  },
+  {
+   "what": "this film one and the same file as the base's, yet found to differ",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence of a run below zero",
+   "asks": true,
+   "with": {
+    "varies": {
+     "run": -1
+    }
+   }
   }
  ]
 }

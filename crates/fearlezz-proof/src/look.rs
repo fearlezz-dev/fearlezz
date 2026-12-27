@@ -158,6 +158,9 @@ impl Varies {
     fn explains(&self, c: &Comparison) -> bool {
         let (shows, differs, films) = (&self.shows, &self.differs, &self.films);
         [c, shows, differs].into_iter().all(Comparison::is_sure)
+            && [&films.saved, &films.before, &films.after]
+                .iter()
+                .all(|print| !print.is_empty())
             && films.before != films.saved
             && films.before != films.after
             && before(differs) == before(c)
