@@ -167,6 +167,9 @@ impl Work {
         assert_eq!(text.contains(run), to_agent, "{text}");
         let fix = "Fix: freeze what varies there";
         assert_eq!(text.contains(fix), to_agent, "{text}");
+        // The proof host checks the evidence itself, so what it asks of a person comes first.
+        let host = "unless the proof host asks for one";
+        assert_eq!(text.contains(host), to_agent, "{text}");
         !to_agent
     }
 

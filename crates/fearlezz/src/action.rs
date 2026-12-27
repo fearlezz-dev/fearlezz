@@ -467,7 +467,8 @@ fn looks(proof: &Proof, text: &mut String) -> std::fmt::Result {
     Ok(())
 }
 
-/// The films that vary by themselves, for the agent: nobody is asked to look at them.
+/// The films that vary by themselves, for the agent: no person needs to look at them, unless
+/// the proof host, which checks the evidence itself, asks.
 fn varying(proof: &Proof, text: &mut String) -> std::fmt::Result {
     let films: Vec<_> = proof
         .looks
@@ -481,7 +482,9 @@ fn varying(proof: &Proof, text: &mut String) -> std::fmt::Result {
     writeln!(
         text,
         "#### Varies by itself\n\nThese films changed, but the base commit already showed the \
-         same when it was filmed another time, so nobody is asked to look at them.\n"
+         same when it was filmed another time, so they need no look of a person, \
+         unless the proof host asks for one: when it does not know these films, or a note on one \
+         is open.\n"
     )?;
     for (look, film, (what, fix)) in films.iter().take(SHOWN) {
         write!(
