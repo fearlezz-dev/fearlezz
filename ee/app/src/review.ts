@@ -36,7 +36,7 @@ export const localBy = (run: Run) => (run.source.kind === "local" ? run.source.l
 export const toLookAt = (p: Shown) => {
   const c = p.picture.comparison;
   const onTime = p.picture.change === "timing" && c != null && withinBudget(c);
-  return p.picture.change !== "same" && !onTime && !p.picture.flaky && !variesByItself(p.picture);
+  return p.picture.change !== "same" && !onTime && !p.picture.flaky && !variesByItself(p);
 };
 
 /** How far one looks right reaches among a screen's variants: the picture alone, every

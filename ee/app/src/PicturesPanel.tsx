@@ -252,7 +252,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const rest = createMemo(() => restOf(props.run, pictures(), changes()));
   // The rest's pictures to look at first, those with nothing to look at after them, folded.
   // A film that varies by itself asks nobody, but what a person asked for on it stays.
-  const asks = (p: Shown) => toLookAt(p) || (variesByItself(p.picture) && standingOf(props.state, props.run, p) === "needs_change");
+  const asks = (p: Shown) => toLookAt(p) || (variesByItself(p) && standingOf(props.state, props.run, p) === "needs_change");
   const restToLook = createMemo(() => rest().filter(asks));
   const restQuiet = createMemo(() => rest().filter((p) => !asks(p)));
   const at = pictures().find((p) => p.key === first)?.key;
@@ -1322,7 +1322,7 @@ function pictureData(state: Snapshot, run: Run, p: Shown) {
 /** What the fold of screens nobody has to look at says: how many are unchanged, and how many hold
  * a film that varies by itself, which did change. */
 function quietWords(quiet: Screen[]): string {
-  const varying = quiet.filter((s) => s.variants.some((p) => variesByItself(p.picture))).length;
+  const varying = quiet.filter((s) => s.variants.some((p) => variesByItself(p))).length;
   const still = quiet.length - varying;
   const count = (n: number) => `${n} ${n === 1 ? "screen" : "screens"}`;
   if (!varying) return `${count(still)} unchanged`;
@@ -1564,7 +1564,7 @@ function ReviewBar(props: {
   const never = (): [string, string] | undefined => {
     if (localBy(props.run)) return ["Verdicts on CI", "A local run is unproven, so its pictures get a verdict on CI."];
     if (props.shown.picture.flaky) return ["Flaky", "Flaky pictures change from run to run, so they never wait for a verdict."];
-    if (variesByItself(props.shown.picture)) return ["Varies by itself", "The base commit differs there from run to run too, so this film asks for no look."];
+    if (variesByItself(props.shown)) return ["Varies by itself", "The base commit differs there from run to run too, so this film asks for no look."];
     if (!toLookAt(props.shown)) return ["Unchanged", "Unchanged pictures need no verdict."];
     return undefined;
   };

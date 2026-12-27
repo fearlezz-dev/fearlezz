@@ -3,7 +3,7 @@
 
 use fearlezz_proof::Proof;
 use fearlezz_proof::asked::{Link, Part, Seen, Standing};
-use fearlezz_proof::look::{Item, Look};
+use fearlezz_proof::look::Look;
 use serde_json::{Value, json};
 
 /// The cases the page answers too (`varies.json`, whose README says how it reads).
@@ -35,12 +35,18 @@ fn a_changed_film_waits_for_nobody_only_when_the_base_explains_all_of_it() {
     let cases = cases();
     let all = cases["cases"].as_array().unwrap();
     assert!(all.len() > 20);
+    let mut wrong = Vec::new();
     for case in all {
         let mut film = cases["film"].clone();
         merge(&mut film, &case["with"]);
-        let film: Item = serde_json::from_value(film).unwrap();
-        assert_eq!(film.to_look_at(), case["asks"] == true, "{}", case["what"]);
+        let look =
+            json!({"check": "screens", "base_commit": "b", "base_result": "r", "items": [film]});
+        let asks = serde_json::from_value::<Look>(look).map(|l| l.to_look_at() == 1);
+        if !matches!(asks, Ok(asks) if asks == (case["asks"] == true)) {
+            wrong.push(format!("{}: {asks:?}", case["what"]));
+        }
     }
+    assert_eq!(wrong, [""; 0]);
 }
 
 /// A proof of a feature that touches no test, whose check took `film`.

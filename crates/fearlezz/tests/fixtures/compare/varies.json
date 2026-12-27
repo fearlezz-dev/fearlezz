@@ -48,6 +48,7 @@
   },
   "varies": {
    "run": 41,
+   "commit": "b",
    "shows": {
     "verdict": "same",
     "still": false,
@@ -70,25 +71,46 @@
     "moments": [],
     "pairs": []
    },
-   "moments": [
-    {
-     "before": [
-      1.0,
-      2.0
-     ],
-     "after": [
-      1.0,
-      2.0
-     ],
-     "box": [
-      10,
-      10,
-      70,
-      50
-     ],
-     "px": 900
-    }
-   ]
+   "differs": {
+    "verdict": "changed",
+    "still": false,
+    "size_before": [
+     160,
+     120
+    ],
+    "size_after": [
+     160,
+     120
+    ],
+    "total_before": 5.0,
+    "total_after": 5.0,
+    "max_shift": 0.0,
+    "max_shift_at": null,
+    "tail": 0.0,
+    "longer": 0.0,
+    "states_before": 3,
+    "states_after": 3,
+    "moments": [
+     {
+      "before": [
+       1.0,
+       2.0
+      ],
+      "after": [
+       1.0,
+       2.0
+      ],
+      "box": [
+       10,
+       10,
+       70,
+       50
+      ],
+      "px": 900
+     }
+    ],
+    "pairs": []
+   }
   }
  },
  "cases": [
@@ -194,42 +216,44 @@
      ]
     },
     "varies": {
-     "moments": [
-      {
-       "before": [
-        1.0,
-        2.0
-       ],
-       "after": [
-        1.0,
-        2.0
-       ],
-       "box": [
-        10,
-        10,
-        70,
-        50
-       ],
-       "px": 900
-      },
-      {
-       "before": [
-        3.0,
-        4.0
-       ],
-       "after": [
-        3.0,
-        4.0
-       ],
-       "box": [
-        90,
-        60,
-        140,
-        100
-       ],
-       "px": 900
-      }
-     ]
+     "differs": {
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         10,
+         10,
+         70,
+         50
+        ],
+        "px": 900
+       },
+       {
+        "before": [
+         3.0,
+         4.0
+        ],
+        "after": [
+         3.0,
+         4.0
+        ],
+        "box": [
+         90,
+         60,
+         140,
+         100
+        ],
+        "px": 900
+       }
+      ]
+     }
     }
    }
   },
@@ -245,7 +269,9 @@
    "asks": true,
    "with": {
     "varies": {
-     "moments": []
+     "differs": {
+      "moments": []
+     }
     }
    }
   },
@@ -331,25 +357,27 @@
    "asks": true,
    "with": {
     "varies": {
-     "moments": [
-      {
-       "before": [
-        1.0,
-        2.0
-       ],
-       "after": [
-        1.0,
-        2.0
-       ],
-       "box": [
-        90,
-        60,
-        140,
-        100
-       ],
-       "px": 900
-      }
-     ]
+     "differs": {
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         90,
+         60,
+         140,
+         100
+        ],
+        "px": 900
+       }
+      ]
+     }
     }
    }
   },
@@ -358,25 +386,27 @@
    "asks": true,
    "with": {
     "varies": {
-     "moments": [
-      {
-       "before": [
-        3.0,
-        4.0
-       ],
-       "after": [
-        3.0,
-        4.0
-       ],
-       "box": [
-        10,
-        10,
-        70,
-        50
-       ],
-       "px": 900
-      }
-     ]
+     "differs": {
+      "moments": [
+       {
+        "before": [
+         3.0,
+         4.0
+        ],
+        "after": [
+         3.0,
+         4.0
+        ],
+        "box": [
+         10,
+         10,
+         70,
+         50
+        ],
+        "px": 900
+       }
+      ]
+     }
     }
    }
   },
@@ -650,6 +680,314 @@
    "asks": false,
    "with": {
     "flaky": true
+   }
+  },
+  {
+   "what": "the base's other film is of another commit",
+   "asks": true,
+   "with": {
+    "varies": {
+     "commit": "c"
+    }
+   }
+  },
+  {
+   "what": "the base's other film names no commit",
+   "asks": true,
+   "with": {
+    "varies": {
+     "commit": null
+    }
+   }
+  },
+  {
+   "what": "evidence without the comparison of the base's own films",
+   "asks": true,
+   "with": {
+    "varies": {
+     "commit": null,
+     "differs": null,
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "evidence without either comparison, its run an address",
+   "asks": true,
+   "with": {
+    "varies": {
+     "run": "https://github.com/acme/widget/actions/runs/41",
+     "commit": null,
+     "shows": null,
+     "differs": null,
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "evidence whose run is an address",
+   "asks": true,
+   "with": {
+    "varies": {
+     "run": "https://github.com/acme/widget/actions/runs/41"
+    }
+   }
+  },
+  {
+   "what": "evidence that is only a word",
+   "asks": true,
+   "with": {
+    "varies": "yes"
+   }
+  },
+  {
+   "what": "the base's other film called the same, with a change named",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         90,
+         60,
+         140,
+         100
+        ],
+        "px": 900
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film called the same, without how long its end stays",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "tail": null
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film called the same, though late",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "max_shift": 1.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared as a still",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "still": true
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared with a film of another size",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "size_before": [
+       320,
+       120
+      ],
+      "size_after": [
+       320,
+       120
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared with a film of another length",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "total_after": 4.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films of two sizes",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "size_after": [
+       320,
+       120
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films with other marks",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "marks_changed": true
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films called the same",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "verdict": "same"
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films too far apart in time",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "tail": 1.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films, the first of another length than here",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "total_before": 4.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films, the second of another length than the one that looks like this",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "total_after": 4.5
+     }
+    }
+   }
+  },
+  {
+   "what": "a change that ends before it starts",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.8,
+        1.2
+       ],
+       "after": [
+        1.8,
+        1.2
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "a change in a box turned inside out",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        60,
+        40,
+        20,
+        20
+       ],
+       "px": 900
+      }
+     ]
+    }
    }
   }
  ]

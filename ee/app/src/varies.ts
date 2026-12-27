@@ -2,7 +2,8 @@
 // (`Item::varies_by_itself`), said once more for the page. Both answer the same made up cases
 // (`varies.json` beside the comparison's fixtures).
 
-import type { Comparison, Moment, Picture, Varies } from "./proof";
+import type { Shown } from "./pictures";
+import type { Comparison, Moment } from "./proof";
 
 /** How late a film with the same pictures may come, in seconds, before a person looks at it:
  * the proof model's `TIMING_BUDGET`. */
@@ -22,10 +23,12 @@ export function withinBudget(c: Comparison): boolean {
 
 /** Whether change `m` lies within `v`, a moment of a comparison with the same before film. */
 function covers(v: Moment, m: Moment): boolean {
-  const time = (a: [number, number], b: [number, number], slack: number) => b[0] >= a[0] - slack && b[1] <= a[1] + slack;
+  const time = (a: [number, number], b: [number, number], slack: number) => b[0] <= b[1] && b[0] >= a[0] - slack && b[1] <= a[1] + slack;
   return (
     time(v.before, m.before, SLACK_S) &&
     time(v.after, m.after, TIMING_BUDGET) &&
+    m.box[0] <= m.box[2] &&
+    m.box[1] <= m.box[3] &&
     m.box[0] + SLACK_PX >= v.box[0] &&
     m.box[1] + SLACK_PX >= v.box[1] &&
     m.box[2] <= v.box[2] + SLACK_PX &&
@@ -33,27 +36,33 @@ function covers(v: Moment, m: Moment): boolean {
   );
 }
 
-/** Whether the base's other film looks like the change's from start to end, and is surely no
- * later than a film may be. */
-const looksAlike = ({ shows }: Varies) => !shows.marks_changed && (shows.verdict === "same" || (shows.verdict === "timing" && withinBudget(shows)));
+/** Whether it compares two films that can surely be laid beside each other: of one size, with the
+ * same marks, and neither later than a film may be. */
+const isSure = (c: Comparison) => !c.still && !c.marks_changed && c.size_before[0] === c.size_after[0] && c.size_before[1] === c.size_after[1] && withinBudget(c);
+
+/** What a comparison says its films are: their size and length. */
+const before = (c: Comparison) => `${c.size_before.join("x")} ${c.total_before}`;
+const after = (c: Comparison) => `${c.size_after.join("x")} ${c.total_after}`;
 
 /** Whether a changed film shows nothing the base commit did not show by itself. Whatever is
- * missing or unclear leaves the film to a person. Never one called flaky, which is said instead. */
-export function variesByItself(p: Picture): boolean {
+ * missing, unclear, at odds with itself or of another commit than the look's base leaves the film
+ * to a person. Never one called flaky, which is said instead. */
+export function variesByItself({ look, picture: p }: Shown): boolean {
   const c = p.comparison;
   const varies = p.varies;
+  if (!c || p.flaky || p.kind !== "film" || p.change !== "changed") return false;
+  // Older evidence names no commit, or lacks a comparison.
+  if (varies?.commit !== look.base_commit || !Number.isInteger(varies.run) || !varies.shows || !varies.differs) return false;
+  const { shows, differs } = varies;
   return (
-    !!varies &&
-    !!c &&
-    !p.flaky &&
-    p.kind === "film" &&
-    p.change === "changed" &&
-    looksAlike(varies) &&
-    !c.marks_changed &&
-    c.size_before[0] === c.size_after[0] &&
-    c.size_before[1] === c.size_after[1] &&
-    withinBudget(c) &&
+    [c, shows, differs].every(isSure) &&
+    before(differs) === before(c) &&
+    after(differs) === before(shows) &&
+    after(shows) === after(c) &&
+    shows.verdict !== "changed" &&
+    shows.moments.length === 0 &&
+    differs.verdict === "changed" &&
     c.moments.length > 0 &&
-    c.moments.every((m) => varies.moments.some((v) => covers(v, m)))
+    c.moments.every((m) => differs.moments.some((v) => covers(v, m)))
   );
 }

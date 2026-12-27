@@ -1167,10 +1167,10 @@ export function Stage(props: {
           Flaky, never waits for you
         </p>
       </Show>
-      <Show when={variesByItself(picture()) && picture().varies}>
+      <Show when={variesByItself(props.shown) && picture().varies}>
         {(varies) => (
           <p class="flaky-note" data-varies-note title="The base commit, filmed another time, looks the same as this film. Making it hold still is for its agent">
-            Varies by itself, so it asks for no look. Without this change it already differs from run to run: {variesWhere(varies().moments)}.{" "}
+            Varies by itself, so it asks for no look. Without this change it already differs from run to run: {variesWhere(varies().differs.moments)}.{" "}
             <LinkButton kind="text" href={`https://github.com/${props.repository}/actions/runs/${varies().run}`} rel="noreferrer" data-varies-run title="Open the base branch's run that filmed it">
               Open that run
             </LinkButton>

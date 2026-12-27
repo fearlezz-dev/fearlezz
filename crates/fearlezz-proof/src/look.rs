@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::media::{Comparison, Moment, Verdict};
+use crate::media::{Comparison, Verdict};
 
 /// The kind of a film in a look.
 pub const FILM: &str = "film";
@@ -63,7 +64,12 @@ pub struct Item {
     pub comparison: Option<Comparison>,
     /// Of a changed film: what one more film of the base commit shows. Whether that makes this
     /// one a film that varies by itself is for [`Item::varies_by_itself`] to say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// None too when it cannot be read or is of another commit than the look's base.
+    #[serde(
+        default,
+        deserialize_with = "readable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub varies: Option<Varies>,
     /// Named by the check's `flaky`: compared and shown, but never waits for a person's look.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -106,23 +112,57 @@ pub struct Item {
 pub struct Varies {
     /// The GitHub Actions run of this repository that saved that film.
     pub run: u64,
+    /// The commit that film is of, which has to be the one the look compares with.
+    pub commit: String,
     /// That film, as the before, against the whole film of the change.
     pub shows: Comparison,
-    /// Where and when the two films of the base commit differ: before is this run's.
-    pub moments: Vec<Moment>,
+    /// The base's film of this run, as the before, against that film.
+    pub differs: Comparison,
+}
+
+/// The evidence as this version writes it, else none: one of another shape explains nothing, and
+/// never keeps the proof from being read.
+fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Varies>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Read {
+        Varies(Box<Varies>),
+        Other(IgnoredAny),
+    }
+    Ok(match Read::deserialize(from)? {
+        Read::Varies(varies) => Some(*varies),
+        Read::Other(_) => None,
+    })
 }
 
 impl Varies {
-    /// Whether that film looks like the change's from start to end, and is surely no later than
-    /// a film may be.
-    fn looks_alike(&self) -> bool {
-        !self.shows.marks_changed
-            && match self.shows.verdict {
-                Verdict::Same => true,
-                Verdict::Timing => self.shows.within_budget(),
-                Verdict::Changed => false,
-            }
+    /// Whether this explains all that `c`, the film's own comparison, found: the base's two films
+    /// differ wherever it changed, and the saved one looks like the change's from start to end.
+    /// The three comparisons have to be of the same three films.
+    fn explains(&self, c: &Comparison) -> bool {
+        let (shows, differs) = (&self.shows, &self.differs);
+        [c, shows, differs].into_iter().all(Comparison::is_sure)
+            && before(differs) == before(c)
+            && after(differs) == before(shows)
+            && after(shows) == after(c)
+            && shows.verdict != Verdict::Changed
+            && shows.moments.is_empty()
+            && differs.verdict == Verdict::Changed
+            && !c.moments.is_empty()
+            && c.moments
+                .iter()
+                .all(|m| differs.moments.iter().any(|v| v.covers(m)))
     }
+}
+
+/// What a comparison says its before film is: its size and length.
+fn before(c: &Comparison) -> ((usize, usize), f64) {
+    (c.size_before, c.total_before)
+}
+
+/// The same of its after film.
+fn after(c: &Comparison) -> ((usize, usize), f64) {
+    (c.size_after, c.total_after)
 }
 
 /// A picture's name in parts, as its check's `names` pattern splits it, so a review lists
@@ -186,25 +226,15 @@ impl Item {
 
     /// Whether a changed film shows nothing the base commit did not show by itself: one more
     /// film of the base looks like it, and the base's own two films differ at every place and
-    /// moment it changed. Judged from what the proof shows, and whatever is missing or unclear
-    /// leaves the film to a person: a film that is late, whose marks or size changed, or of
-    /// which one change is not explained. Never one called flaky, which is said instead. What one more film of the base cannot tell is a change that
-    /// settles a page on a look it already had now and then: that is taken for varying too.
+    /// moment it changed. Judged from what the proof shows, and whatever is missing, unclear or
+    /// at odds with itself leaves the film to a person. Never one called flaky, which is said
+    /// instead. What one more film of the base cannot tell is a change that settles a page on a
+    /// look it already had now and then: that is taken for varying too.
     pub fn varies_by_itself(&self) -> bool {
         let (Some(varies), Some(c)) = (&self.varies, &self.comparison) else {
             return false;
         };
-        !self.flaky
-            && self.kind == FILM
-            && self.change == Change::Changed
-            && varies.looks_alike()
-            && !c.marks_changed
-            && c.size_before == c.size_after
-            && c.within_budget()
-            && !c.moments.is_empty()
-            && c.moments
-                .iter()
-                .all(|m| varies.moments.iter().any(|v| v.covers(m)))
+        !self.flaky && self.kind == FILM && self.change == Change::Changed && varies.explains(c)
     }
 }
 
@@ -228,6 +258,7 @@ pub fn webp_name(film: &str) -> String {
 
 /// One check's pictures compared with its run on the base commit.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "Written")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Look {
     /// The check that took the pictures.
@@ -251,6 +282,48 @@ pub struct Look {
     #[serde(default, skip_serializing_if = "no_path")]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub dir: PathBuf,
+}
+
+/// A look as it was written.
+#[derive(Deserialize)]
+struct Written {
+    check: String,
+    base_commit: String,
+    base_result: String,
+    #[serde(default)]
+    no_before: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+    items: Vec<Item>,
+    #[serde(default)]
+    dir: PathBuf,
+}
+
+/// Evidence of any commit but the one the look compares with says nothing here.
+impl From<Written> for Look {
+    fn from(written: Written) -> Look {
+        let Written {
+            check,
+            base_commit,
+            base_result,
+            no_before,
+            note,
+            mut items,
+            dir,
+        } = written;
+        for item in &mut items {
+            item.varies = item.varies.take().filter(|v| v.commit == base_commit);
+        }
+        Look {
+            check,
+            base_commit,
+            base_result,
+            no_before,
+            note,
+            items,
+            dir,
+        }
+    }
 }
 
 fn no_path(path: &Path) -> bool {

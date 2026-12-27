@@ -75,7 +75,7 @@ export function parts(name: string, given?: PictureParts | null): Parts {
   return out;
 }
 
-const rank = (p: Shown) => ORDER.indexOf(p.picture.change) * 2 + (p.picture.flaky || variesByItself(p.picture) ? 1 : 0);
+const rank = (p: Shown) => ORDER.indexOf(p.picture.change) * 2 + (p.picture.flaky || variesByItself(p) ? 1 : 0);
 
 /** Every picture of the run's looks, in its checks' order: changed first, flaky ones and
  * films that vary by themselves after the rest of their kind, each kind in the order its look lists them. */

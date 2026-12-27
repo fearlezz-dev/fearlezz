@@ -1199,6 +1199,7 @@ comparison: Comparison | null,
 /**
  * Of a changed film: what one more film of the base commit shows. Whether that makes this
  * one a film that varies by itself is for [`Item::varies_by_itself`] to say.
+ * None too when it cannot be read or is of another commit than the look's base.
  */
 varies?: Varies | null, 
 /**
@@ -1249,13 +1250,17 @@ export type Varies = {
  */
 run: number, 
 /**
+ * The commit that film is of, which has to be the one the look compares with.
+ */
+commit: string, 
+/**
  * That film, as the before, against the whole film of the change.
  */
 shows: Comparison, 
 /**
- * Where and when the two films of the base commit differ: before is this run's.
+ * The base's film of this run, as the before, against that film.
  */
-moments: Array<Moment>, };
+differs: Comparison, };
 
 export type PictureParts = { 
 /**

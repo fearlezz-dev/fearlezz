@@ -45,15 +45,17 @@ const SLACK_PX: u32 = 8;
 impl Moment {
     /// Whether `other`, a moment of a comparison with the same before film, lies within this one:
     /// in the same place, at the same time of that film, and in the after films no further apart
-    /// than a film may be late.
+    /// than a film may be late. Never one that ends before it starts.
     pub fn covers(&self, other: &Moment) -> bool {
         let time = |(from, to): (f64, f64), (start, end): (f64, f64), slack: f64| {
-            start >= from - slack && end <= to + slack
+            start <= end && start >= from - slack && end <= to + slack
         };
         let [x0, y0, x1, y1] = self.area;
         let [left, top, right, bottom] = other.area;
         time(self.before, other.before, SLACK_S)
             && time(self.after, other.after, TIMING_BUDGET)
+            && left <= right
+            && top <= bottom
             && left.saturating_add(SLACK_PX) >= x0
             && top.saturating_add(SLACK_PX) >= y0
             && right <= x1.saturating_add(SLACK_PX)
@@ -325,6 +327,15 @@ impl Comparison {
         let longer = self.longer.unwrap_or(self.total_after - self.total_before);
         self.tail
             .is_some_and(|t| within(t) && within(self.max_shift) && within(longer))
+    }
+
+    /// Whether it compares two films that can surely be laid beside each other: of one size,
+    /// with the same marks, and neither later than a film may be.
+    pub(crate) fn is_sure(&self) -> bool {
+        !self.still
+            && !self.marks_changed
+            && self.size_before == self.size_after
+            && self.within_budget()
     }
 }
 
