@@ -85,3 +85,46 @@ fn only_a_blank_picture_says_so_in_the_bundle() {
     assert_eq!(items[0]["blank"], json!(true), "{written:#}");
     assert!(items[1].get("blank").is_none(), "{written:#}");
 }
+
+/// The gate leaves the pictures to its legs' runs, and the host has only the gate's proof to
+/// say this by, read back from JSON.
+#[test]
+fn a_gate_that_leaves_the_pictures_out_still_names_the_blank_ones() {
+    let mut went = new("went", true);
+    went["change"] = json!("changed");
+    let mut flaky = new("flaky", true);
+    flaky["flaky"] = json!(true);
+    let mut whole = proof(&[new("a", true), new("b", false), went, flaky], true);
+    // One check on two platforms leaves two sets of pictures.
+    let again = whole["looks"][0].clone();
+    whole["looks"].as_array_mut().unwrap().push(again);
+    let mut left: Proof = serde_json::from_value(whole).unwrap();
+    let before = left.unshown();
+    let why = &before[0].item().why;
+    assert!(why.contains("`a`") && why.contains("`went`"), "{why}");
+    assert!(!why.contains("`b`") && !why.contains("`flaky`"), "{why}");
+    assert_eq!(before[0].item().what, "2 pictures of `screens` are blank");
+    for _ in 0..2 {
+        left.leave_looks();
+        assert!(left.looks.is_empty());
+        left = serde_json::from_value(serde_json::to_value(&left).unwrap()).unwrap();
+        assert_eq!(left.unshown(), before);
+    }
+}
+
+/// Nor does a new blank picture show the claim once the gate has left it out.
+#[test]
+fn a_blank_picture_the_gate_left_out_shows_no_claim() {
+    let mut left: Proof = serde_json::from_value(proof(&[new("a", true)], true)).unwrap();
+    left.leave_looks();
+    assert_eq!(said(serde_json::to_value(&left).unwrap()), [CLAIM, BLANK]);
+}
+
+/// A proof with nothing blank writes nothing of it, as one from before this did.
+#[test]
+fn a_proof_with_nothing_blank_says_nothing_of_it() {
+    let mut left: Proof = serde_json::from_value(proof(&[new("b", false)], false)).unwrap();
+    left.leave_looks();
+    let written = serde_json::to_value(&left).unwrap();
+    assert!(written.get("blank").is_none(), "{written:#}");
+}

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::look::Change;
+use crate::look::{Change, Item as Picture};
 use crate::suppressions::Suppression;
 use crate::{DID_NOT_RUN_FIX, Item, Proof, Ran, Verdict, plural, test_names};
 
@@ -64,6 +64,8 @@ pub enum Unshown {
         /// Those its runner skips now.
         skipped: Vec<String>,
     },
+    /// Pictures of a check have nothing on them, so they do not show the screen.
+    Blank(Blank),
     /// The change tells a linter to say nothing of a rule that blocks, or of any rule.
     Silenced {
         /// Each place it does.
@@ -76,6 +78,16 @@ pub enum Unshown {
         /// Why it did not run.
         why: String,
     },
+}
+
+/// The new or changed pictures of a check with nothing on them ([`Picture::blank`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Blank {
+    /// The check.
+    pub check: String,
+    /// Each picture, by name.
+    pub names: BTreeSet<String>,
 }
 
 /// A check whose changed tests do not show the change.
@@ -102,8 +114,8 @@ pub enum Because {
 }
 
 impl Proof {
-    /// What the proof does not show: a claim no test bears out, then the tests that no longer
-    /// run, then what a linter was told not to say, then the checks that did not run. Empty
+    /// What the proof does not show: a claim no test bears out, then the pictures with nothing on
+    /// them, then the tests that no longer run, then what a linter was told not to say, then the checks that did not run. Empty
     /// when it leaves nothing open that Fearlezz knows of, and for one leg of a split run,
     /// which knows only its own checks: the gate's proof says it over every leg.
     pub fn unshown(&self) -> Vec<Unshown> {
@@ -154,6 +166,7 @@ impl Proof {
         });
         claim
             .into_iter()
+            .chain(self.blanks().into_iter().map(Unshown::Blank))
             .chain(gone)
             .chain(silenced)
             .chain(not_run)
@@ -161,26 +174,45 @@ impl Proof {
     }
 
     /// Whether nothing but a test could show the claim: no check failed that may hold one, and
-    /// no picture or text of the change is new or other than before, which a person judges.
+    /// no picture or text of the change may, which a person judges.
     fn may_say_claim(&self) -> bool {
         let failed = self.checks.iter().any(|c| c.outcome == Ran::Failed);
         !failed && !self.seen()
     }
 
-    /// Whether a picture or text of the change is new or other than before.
+    /// Whether a picture or text of the change may show what it claims.
     fn seen(&self) -> bool {
-        self.seen == Some(true)
-            || self
-                .looks
-                .iter()
-                .flat_map(|l| &l.items)
-                .any(|i| !i.flaky && matches!(i.change, Change::Changed | Change::New))
+        self.seen == Some(true) || self.looks.iter().flat_map(|l| &l.items).any(may_show)
+    }
+
+    /// The pictures with nothing on them, per check: one list for a check on two platforms, whose
+    /// looks name no platform.
+    fn blanks(&self) -> Vec<Blank> {
+        let mut all = self.blank.clone();
+        for look in &self.looks {
+            for item in look.items.iter().filter(|i| i.blank && !i.flaky) {
+                let at = all.iter().position(|b| b.check == look.check);
+                let at = at.unwrap_or_else(|| {
+                    all.push(Blank {
+                        check: look.check.clone(),
+                        names: BTreeSet::new(),
+                    });
+                    all.len() - 1
+                });
+                if let Some(blank) = all.get_mut(at) {
+                    blank.names.insert(item.name.clone());
+                }
+            }
+        }
+        all
     }
 
     /// Leaves the looks out, as the gate of a split run does for the proof host, where they
-    /// stay on the runs of the legs that took them, but not whether they show a change.
+    /// stay on the runs of the legs that took them, but not what this list says by them: whether
+    /// one may show the claim, and which are blank.
     pub fn leave_looks(&mut self) {
         self.seen = Some(self.seen());
+        self.blank = self.blanks();
         self.looks.clear();
     }
 
@@ -215,6 +247,14 @@ impl Proof {
         }
         weak
     }
+}
+
+/// Whether a picture or text may show what the change claims: one that is new or other than
+/// before, but no new one with nothing on it. One that went blank may: what left the screen can
+/// be the change.
+fn may_show(item: &Picture) -> bool {
+    let new = item.change == Change::New;
+    !item.flaky && (new && !item.blank || item.change == Change::Changed)
 }
 
 impl Weak {
@@ -278,6 +318,21 @@ impl Unshown {
                 ),
                 fix: "add a test that fails without this change".into(),
             },
+            Unshown::Blank(Blank { check, names }) => {
+                let is = if names.len() == 1 { "is" } else { "are" };
+                let names: Vec<String> = names.iter().cloned().collect();
+                Item {
+                    what: format!("{} of `{check}` {is} blank", plural(names.len(), "picture")),
+                    why: format!(
+                        "one colour from edge to edge, where the base has no picture or one with \
+                         something on it: {}",
+                        test_names(&names, "`")
+                    ),
+                    fix: "take it once the screen has drawn, or say in the pull request why \
+                          nothing is on it"
+                        .into(),
+                }
+            }
             Unshown::Gone {
                 check,
                 base,

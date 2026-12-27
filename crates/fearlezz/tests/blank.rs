@@ -101,7 +101,7 @@ fn found(before: &str, after: &str) -> Vec<String> {
 #[test]
 fn the_bundle_names_the_blank_pictures_whatever_recorded_them() {
     let after = format!(
-        "{HOME}still a.png white\nstill b.png black@0.0 format=rgba\nstill c.jpg gray\n\
+        "{HOME}still a.png white\nstill b.png black format=rgba,colorchannelmixer=aa=0\nstill c.jpg gray\n\
          film d.gif white\nfilm e.webm white\nfilm f.webm 0x121317\nrecorded g.webm white\n\
          recorded h.webm 0x121317\nrecorded i.webm 0xF5F5F5\n"
     );
@@ -218,7 +218,7 @@ fn a_nearly_plain_picture_is_not_told() {
         ),
         (
             "a drawing told from its ground only by what is see through",
-            "still new.png black@0.0 format=rgba,drawbox=x=20:y=30:w=50:h=40:color=black@1.0:t=fill:replace=1",
+            "still new.png black format=rgba,colorchannelmixer=aa=0,drawbox=x=20:y=30:w=50:h=40:color=black@1.0:t=fill:replace=1",
         ),
         (
             "a film with something on it for a tenth of a second",
