@@ -37,6 +37,7 @@ import { SIZE, SVG, screen } from "./screens";
 export const REPOSITORY = "seamlezz/fearlezz";
 const HEAD = "8f3c2a1d9e7b4c6a5f0e1d2c3b4a59687f6e5d4c";
 const OLD_HEAD = "2b7e91c04d8a3f6e5c1b0a9d8e7f6c5b4a392817";
+const NEXT_HEAD = "5d1c07be92f4a6383b0e7c4d1a9f8e2b6c5d4a30";
 export const WORK_PATH = `/${REPOSITORY}/pull/61`;
 /** The work page with its pictures under review. */
 export const REVIEW_PATH = `${WORK_PATH}#review`;
@@ -364,6 +365,34 @@ export function mergeAfterLocalWorld(): World {
   };
 }
 
+/** A proven draft, shown to `viewer`: GitHub merges none. */
+export function draftWorld(viewer: Viewer = WRITER): World {
+  return {
+    viewer,
+    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }) })),
+  };
+}
+
+/** The proven draft, whose newest run is an agent's local one of the commit after it, which failed. */
+export function draftAfterLocalWorld(): World {
+  const local = run("l1", NEXT_HEAD, "done", allPassed({ tests: { entry: passed("tests", { outcome: "failed", exit_code: 101 }) } }), { kind: "local", login: "claude" }, NOW - 60);
+  return {
+    viewer: WRITER,
+    live: live(
+      snapshot([local, run("r2", HEAD, "done", allPassed()), earlierRun], {
+        review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }),
+      }),
+    ),
+  };
+}
+
+/** The live event that says a proven work's pull request became a draft. */
+export const drafted = (seq: number): Live => ({
+  kind: "work",
+  seq,
+  change: { kind: "review", review: review("approved", "Proven at 8f3c2a1, with nothing to review", { draft: true }) },
+});
+
 /** The live event that says a proven work's merge stands as `merging`. */
 export const reviewed = (seq: number, merging: Merging): Live => ({
   kind: "work",
@@ -565,7 +594,51 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       ),
     },
   },
+  // A split proof that passed and still leaves three things open, which its gate says: the head
+  // may merge all the same. No picture changed, so what the work is for leads.
+  "proof-limits": {
+    world: {
+      viewer: WRITER,
+      // Only the work page's own tests say what was asked yet; the host does not send it.
+      live: Object.assign(
+        live(
+          snapshot(
+            [
+              {
+                ...run("r4", HEAD, "done", allPassed(), { ...ci("gate", 1201, "gate"), leg: null, gate: true } as Source, NOW - 20),
+                unshown: [
+                  {
+                    what: "no test shows the new behavior",
+                    why: "the changed tests of `tests` pass on the base commit too: `profile::saves_in_one_step`, `profile::says_it_saved`",
+                    fix: "add a test that runs on the base commit and fails there",
+                  },
+                  {
+                    what: "2 tests of `tests/ee` no longer run",
+                    why: "they passed on `main`: `host::a_note_on_a_profile_with_a_very_long_name_stays_with_its_picture_across_pushes`, `host::a_team_saves`",
+                    fix: "bring them back, or say in the pull request why they can go",
+                  },
+                  { what: "`window-look` did not run", why: "it records an app's window, and nothing here can record it", fix: "run it on a developer's machine" },
+                ],
+              },
+              run("r3", HEAD, "done", [{ id: "tests/macos", started: NOW - 200, entry: passed("tests/macos") }], ci("macos", 1201), NOW - 230),
+              run("r2", HEAD, "done", allPassed()),
+              earlierRun,
+            ],
+            { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }) },
+          ),
+        ),
+        { asked: {
+          purpose: "A profile saves in one step, and says so",
+          parts: [
+            { text: "The form saves without a second page", standing: "weak", why: "its test passes without the change too" },
+            { text: "It says when it saved", standing: "nothing" },
+          ],
+        } },
+      ),
+    },
+  },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
+  draft: { world: draftWorld() },
   merging: { world: mergeWorld({ kind: "asked" }) },
   merged: { world: mergeWorld({ kind: "merged" }) },
   "merge-refused": {

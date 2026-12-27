@@ -1,14 +1,17 @@
 // The page of a work, in the shell under Repositories: its title with where it stands, then two
 // columns. The left one goes by attention: what needs the person now, each failed check with
-// why, what the change weakens, and its pictures. The right one is the work's runs as a revision
+// why, what the change weakens, what it is for, what its proof does not show, and its pictures.
+// The right one is the work's runs as a revision
 // table and the checks of the run picked. On a phone the two are one column in that order.
 // Everything updates live.
 
 import { type JSX, Match, Show, Switch, batch, createEffect, createMemo, createSignal, mergeProps, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { agoShort, span } from "./admin";
-import { Failures, failedOf } from "./Failures";
+import { failedOf } from "./failed";
+import { Failures } from "./Failures";
 import { hoped, seen } from "./hopes";
+import { limitsOf } from "./limits";
 import { GATHER_MS, Feed, type Status, connect } from "./live";
 import { same } from "./notes";
 import { Mark } from "./parts/Mark";
@@ -25,6 +28,7 @@ import { short } from "./short";
 import { Frame, type Key } from "./shell/Frame";
 import { type Looks, looksOf, roundOf } from "./rounds";
 import { type Headline, conflictBeside, conflictLine, headline } from "./standing";
+import { Unshown } from "./Unshown";
 import { Now } from "./WorkNow";
 import { askedOf } from "./asked";
 import { First, Rest, WhatFor, firstOf } from "./WorkPictures";
@@ -180,6 +184,9 @@ export function App(props: { shared?: string | undefined }) {
                           </Show>
                           <Show when={review()?.weakened.length ? review() : undefined}>{(r) => <Weakenings review={r()} />}</Show>
                           <Show when={askedOf(state())}>{(asked) => <WhatFor asked={asked()} run={run} state={said() ?? state()} onOpen={(key) => door.show(true, key)} />}</Show>
+                          <Show when={limitsOf(run, state().runs).length}>
+                            <Unshown items={limitsOf(run, state().runs)} />
+                          </Show>
                           <Rest run={run} state={said() ?? state()} first={first()} onReview={(picture) => door.show(true, picture)} />
                           <Show when={pictured()}>
                             <PictureReview run={run} state={said() ?? state()} viewer={viewer()} door={{ ...door, show: (on, picture) => door.show(on, picture ?? (on ? opensOn(run) : undefined)) }} />
