@@ -35,6 +35,32 @@ pub struct Moment {
     pub px: usize,
 }
 
+/// How far a change may lie outside a moment that covers it, in seconds: what a said moment may
+/// read late.
+const SLACK_S: f64 = 0.1;
+
+/// The same in pixels: compression moves the edge of a box a little.
+const SLACK_PX: u32 = 8;
+
+impl Moment {
+    /// Whether `other`, a moment of a comparison with the same before film, lies within this one:
+    /// in the same place, at the same time of that film, and in the after films no further apart
+    /// than a film may be late.
+    pub fn covers(&self, other: &Moment) -> bool {
+        let time = |(from, to): (f64, f64), (start, end): (f64, f64), slack: f64| {
+            start >= from - slack && end <= to + slack
+        };
+        let [x0, y0, x1, y1] = self.area;
+        let [left, top, right, bottom] = other.area;
+        time(self.before, other.before, SLACK_S)
+            && time(self.after, other.after, TIMING_BUDGET)
+            && left.saturating_add(SLACK_PX) >= x0
+            && top.saturating_add(SLACK_PX) >= y0
+            && right <= x1.saturating_add(SLACK_PX)
+            && bottom <= y1.saturating_add(SLACK_PX)
+    }
+}
+
 /// One matched pair of states.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

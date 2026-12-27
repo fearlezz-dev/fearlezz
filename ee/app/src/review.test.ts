@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { type Shown, picturesOf } from "./pictures";
 import type { Check, Comparison, Picture, Run, Snapshot } from "./proof";
 import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
@@ -259,6 +260,37 @@ describe("toLookAt", () => {
   test("time a check called free, such as a load, makes no film late, and hides no slower step", () => {
     expect(toLookAt(late(0.3, 0, 7.5, 0.3))).toBe(false);
     expect(toLookAt(late(0.9, 0.9, 3, 1.4))).toBe(true);
+  });
+});
+
+/** The made up cases the proof model answers too (`varies.json`, whose README says how it reads). */
+const VARIES = JSON.parse(readFileSync(new URL("../../../crates/fearlezz/tests/fixtures/compare/varies.json", import.meta.url), "utf8")) as {
+  film: Picture;
+  cases: { what: string; asks: boolean; with: Record<string, unknown> }[];
+};
+/** `fields` merged into `into`; null takes a field away. */
+const merged = (into: Record<string, unknown>, fields: Record<string, unknown>): Record<string, unknown> => {
+  const out = { ...into };
+  for (const [name, value] of Object.entries(fields)) {
+    if (value === null) delete out[name];
+    else if (typeof value === "object" && !Array.isArray(value)) out[name] = merged((out[name] ?? {}) as Record<string, unknown>, value as Record<string, unknown>);
+    else out[name] = value;
+  }
+  return out;
+};
+const shownOf = (items: Picture[]) =>
+  picturesOf({ ...run("r1", "aaa1111", "k1"), checks: [{ id: "screens", look: { check: "screens", base_commit: "b", base_result: "passed", items } }] });
+
+describe("a film that varies by itself", () => {
+  test("waits for nobody only when the base explains all of it, as the proof model says", () => {
+    expect(VARIES.cases.length).toBeGreaterThan(20);
+    const answers = VARIES.cases.map((c) => [c.what, toLookAt(shownOf([merged(VARIES.film as unknown as Record<string, unknown>, c.with) as unknown as Picture])[0]!)]);
+    expect(answers).toEqual(VARIES.cases.map((c) => [c.what, c.asks]));
+  });
+
+  test("comes after the changes a person looks at", () => {
+    const names = shownOf([VARIES.film, { ...picture, name: "b.png" }]).map((p) => p.picture.name);
+    expect(names).toEqual(["b.png", "home.webm"]);
   });
 });
 

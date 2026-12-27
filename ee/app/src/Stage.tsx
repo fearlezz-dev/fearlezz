@@ -12,13 +12,14 @@ import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
 import { ChangeMark } from "./parts/ChangeMark";
 import { Mark } from "./parts/Mark";
-import { Button } from "./parts/Button";
+import { Button, LinkButton } from "./parts/Button";
 import { fileUrl } from "./grant";
 import { type Draft, type Shown as Noted, meant, onSide, regionBetween } from "./notes";
-import { type Box, type Shown, WORDS, filmAt, gaps, hundredths, isFilm, isText, lanes, marksAt, plainSummary, stepAt, stillMarks, timelineAt, timelineEnd, title } from "./pictures";
+import { type Box, type Shown, WORDS, filmAt, gaps, hundredths, isFilm, isText, lanes, marksAt, plainSummary, stepAt, stillMarks, timelineAt, timelineEnd, title, variesRun, variesWhere } from "./pictures";
 import type { Comparison, Marks, Region, Section } from "./proof";
 import { ready } from "./preload";
 import { short } from "./short";
+import { variesByItself } from "./varies";
 import { FIT, type View, panned, stepped, transform, zoomedAt } from "./zoom";
 
 /** The ways to compare: key and name. */
@@ -1054,6 +1055,8 @@ export function Stage(props: {
   shown: Shown;
   files: string;
   head: string;
+  /** The repository as `owner/name`. */
+  repository: string;
   mode: Mode;
   onMode: (mode: Mode) => void;
   checks: number;
@@ -1163,6 +1166,23 @@ export function Stage(props: {
         <p class="flaky-note" data-flaky-note title="This picture changes from run to run, so it is shown but never waits for you">
           Flaky, never waits for you
         </p>
+      </Show>
+      <Show when={!picture().flaky && variesByItself(picture()) && picture().varies}>
+        {(varies) => (
+          <p class="flaky-note" data-varies-note title="The base commit, filmed another time, looked the same as this. Its agent is told to make it hold still">
+            Varies by itself, never waits for you. Without this change it already differs from run to run: {variesWhere(varies().moments)}.
+            <Show when={variesRun(varies(), props.repository)}>
+              {(run) => (
+                <>
+                  {" "}
+                  <LinkButton kind="text" href={run()} rel="noreferrer" data-varies-run title="Open the base branch's run that filmed it">
+                    Open that run
+                  </LinkButton>
+                </>
+              )}
+            </Show>
+          </p>
+        )}
       </Show>
       <div class="plates">
       <Show when={!text()}>

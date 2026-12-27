@@ -4,9 +4,9 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import { cutOff } from "./fit";
-import { connecting, pick, settled, show } from "./host";
+import { connecting, openIndex, pick, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
-import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -258,6 +258,24 @@ test("work page: a long strip of runs, folded", async ({ page }) => {
   await expect(page.locator("[data-pair-says]")).toHaveAttribute("data-pair-says", "changed");
   await settled(page, true);
   await stills(page, "work/strip-of-runs-long");
+});
+
+// A film that varies by itself waits for nobody: it is folded away under its own words, and says
+// where the base differs from itself and which run showed it.
+test("work page: a film that varies by itself", async ({ page }) => {
+  await show(page, REVIEW_PATH, VARIES.world);
+  await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", STRIP.still);
+  await expect(page.locator("[data-varies-note]")).toHaveCount(0);
+  await openIndex(page);
+  await expect(page.locator("[data-fold-quiet]")).toHaveText("1 screen varies by itself");
+  await page.locator("[data-fold-quiet]").click();
+  await pick(page, VARIES.film);
+  const note = page.locator("[data-varies-note]");
+  await expect(note).toContainText("Varies by itself, never waits for you. Without this change it already differs from run to run: from 0.8 s to 2 s at x 8 to 488, y 1 to 310.");
+  await expect(note.locator("a")).toHaveAttribute("href", /\/actions\/runs\/9120$/);
+  await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
+  await settled(page, true);
+  await stills(page, "work/varies-by-itself");
 });
 
 test("work page: the strip of runs in full screen", async ({ page }) => {

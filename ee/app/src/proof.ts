@@ -1197,6 +1197,12 @@ after: string | null,
  */
 comparison: Comparison | null, 
 /**
+ * Of a changed film: what the base branch's own run showed of the same base commit, when
+ * its film looks like this one. Whether that makes this one a film that varies by itself is
+ * for [`Item::varies_by_itself`] to say.
+ */
+varies?: Varies | null, 
+/**
  * Named by the check's `flaky`: compared and shown, but never waits for a person's look.
  */
 flaky?: boolean, 
@@ -1237,6 +1243,16 @@ before_marks?: Marks | null,
 parts?: PictureParts | null, };
 
 export type PictureChange = "changed" | "timing" | "new" | "gone" | "unreadable" | "same";
+
+export type Varies = { 
+/**
+ * The page of the run that saved that film, on GitHub Actions.
+ */
+run: string, 
+/**
+ * Where and when the two films of the base commit differ: before is this run's.
+ */
+moments: Array<Moment>, };
 
 export type PictureParts = { 
 /**

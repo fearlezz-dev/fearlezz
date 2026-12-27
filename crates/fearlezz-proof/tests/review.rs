@@ -23,6 +23,7 @@ fn still(name: &str, change: Change) -> Item {
         before: (change != Change::New).then(|| format!("looks/s/before/{name}")),
         after: (change != Change::Gone).then(|| format!("looks/s/after/{name}")),
         comparison: None,
+        varies: None,
         flaky: false,
         diff: None,
         webp: None,
@@ -77,6 +78,7 @@ fn film(changed: &[usize]) -> Item {
                 .map(|s| pair(s, if changed.contains(&s) { 100 } else { 0 }))
                 .collect(),
         }),
+        varies: None,
         flaky: false,
         diff: None,
         webp: None,

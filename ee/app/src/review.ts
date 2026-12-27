@@ -8,6 +8,7 @@ import { post, refusal, send } from "./api";
 import { notesOn } from "./notes";
 import { hoping, verdictChange } from "./hopes";
 import { short } from "./short";
+import { variesByItself, withinBudget } from "./varies";
 
 /** Who the page is shown to: a person as the host says (`Viewer`), or anyone through a share
  * link, which only views. */
@@ -29,19 +30,13 @@ export const canAccept = (looker: Looker | undefined) => roleOf(looker) === "adm
 /** Who ran a local run, which is unproven and never reviewed; undefined for a CI run. */
 export const localBy = (run: Run) => (run.source.kind === "local" ? run.source.login || "a developer" : undefined);
 
-/** How late a film with the same pictures may come, in seconds, before a person looks at it:
- * the proof model's `TIMING_BUDGET`. */
-export const TIMING_BUDGET = 1;
-
 /** Whether a person looks at a picture: anything but the same, and never a flaky one. A film
- * that only changed its timing waits only past the timing budget (in a held state, its tail or
- * its length outside free spans), or when its comparison did not say its tail. The proof model's
- * `Item::to_look_at` says the same. */
+ * that only changed its timing waits only past the timing budget, and one that varies by itself
+ * is the agent's. The proof model's `Item::to_look_at` says the same. */
 export const toLookAt = (p: Shown) => {
   const c = p.picture.comparison;
-  const within = (s: number) => Math.abs(s) <= TIMING_BUDGET;
-  const onTime = p.picture.change === "timing" && c != null && c.tail != null && within(c.tail) && within(c.max_shift) && within(c.longer ?? c.total_after - c.total_before);
-  return p.picture.change !== "same" && !onTime && !p.picture.flaky;
+  const onTime = p.picture.change === "timing" && c != null && withinBudget(c);
+  return p.picture.change !== "same" && !onTime && !p.picture.flaky && !variesByItself(p.picture);
 };
 
 /** How far one looks right reaches among a screen's variants: the picture alone, every

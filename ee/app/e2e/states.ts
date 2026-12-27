@@ -991,6 +991,37 @@ export const STRIP: { world: World; still: string; film: string } = {
   },
 };
 
+/** The strip's newest push alone, whose film changed only where the base's own two films differ:
+ * it asks nobody, and says why, while its still waits. */
+export const VARIES: { world: World; film: string } = {
+  film: STRIP.film,
+  world: {
+    viewer: WRITER,
+    files: stripFiles("now"),
+    live: live(
+      snapshot(
+        [stripRun("r3", HEAD, "now", ci("linux", 1201), NOW - 240)].map((r) => ({
+          ...r,
+          checks: r.checks.map((c) => ({
+            ...c,
+            ...(c.look && {
+              look: {
+                ...c.look,
+                items: c.look.items.map((p) => ({ ...p, ...(p.kind === "film" && { varies: { run: `https://github.com/${REPOSITORY}/actions/runs/9120`, moments: p.comparison!.moments } }) })),
+              },
+            }),
+          })),
+        })),
+        {
+          review: review("waits", "1 picture waits for your look at 8f3c2a1", {
+            pictures: [{ check: "ee-page-look", name: STRIP_STILL, key: "still-now", standing: "waits" }],
+          }),
+        },
+      ),
+    ),
+  },
+};
+
 // A long history: the same screen pushed often, each run showing it a little differently (each
 // its own content), around the look and the newest push of STRIP. Most of it folds.
 const stripLive = STRIP.world.live as Live & Snapshot;

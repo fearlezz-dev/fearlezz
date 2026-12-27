@@ -40,6 +40,7 @@ import {
   verdictOf,
   withdraw,
 } from "./review";
+import { variesByItself } from "./varies";
 import { type Shows, type Against, type Gestures, MODES, type Mode, type Noting, Stage, comparable, stepSpeed } from "./Stage";
 import { opensOn, stripOf, worthShowing } from "./runs";
 import { Strip, dotName } from "./Strip";
@@ -1045,6 +1046,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                   shown={current()!}
                   files={files()}
                   head={props.run.head}
+                  repository={props.state.work.repository}
                   mode={shownMode()}
                   onMode={setMode}
                   checks={checks()}
@@ -1315,6 +1317,17 @@ function pictureData(state: Snapshot, run: Run, p: Shown) {
   };
 }
 
+/** What the fold of screens nobody has to look at says: how many are unchanged, and how many hold
+ * a film that varies by itself, which did change. */
+function quietWords(quiet: Screen[]): string {
+  const varying = quiet.filter((s) => s.variants.some((p) => variesByItself(p.picture))).length;
+  const still = quiet.length - varying;
+  const count = (n: number) => `${n} ${n === 1 ? "screen" : "screens"}`;
+  if (!varying) return `${count(still)} unchanged`;
+  const vary = varying === 1 ? "varies by itself" : "vary by themselves";
+  return still ? `${count(still)} unchanged, ${varying} ${vary}` : `${count(varying)} ${vary}`;
+}
+
 /** The parts that place a variant in the sheet index: its viewport and theme. */
 const partsOf = (p: Shown) => [p.parts.viewport, p.parts.theme].filter(Boolean).join(" ");
 
@@ -1424,7 +1437,7 @@ function RestList(props: {
       <Show when={props.quiet.length}>
         <button type="button" class="rv-fold" data-fold-quiet aria-expanded={props.quietOpen} onClick={() => props.onQuiet(!props.quietOpen)}>
           <BreakLine seed="quiet">
-            {props.quiet.length} {props.quiet.length === 1 ? "screen" : "screens"} unchanged
+            {quietWords(props.quiet)}
           </BreakLine>
         </button>
         <ol class="rv-list rv-sheets" hidden={!props.quietOpen}>
@@ -1549,6 +1562,7 @@ function ReviewBar(props: {
   const never = (): [string, string] | undefined => {
     if (localBy(props.run)) return ["Verdicts on CI", "A local run is unproven, so its pictures get a verdict on CI."];
     if (props.shown.picture.flaky) return ["Flaky", "Flaky pictures change from run to run, so they never wait for a verdict."];
+    if (variesByItself(props.shown.picture)) return ["Varies by itself", "The base commit differs there from run to run too, so this film never waits for a verdict."];
     if (!toLookAt(props.shown)) return ["Unchanged", "Unchanged pictures need no verdict."];
     return undefined;
   };
