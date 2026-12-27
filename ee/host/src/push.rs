@@ -10,7 +10,10 @@ use fearlezz_proof::review::AskKind;
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsValue;
-use worker::{D1Database, Env, Fetch, Headers, Method, Request, RequestInit, Response};
+use worker::{
+    D1Database, D1PreparedStatement, D1Result, Env, Fetch, Headers, Method, Request, RequestInit,
+    Response,
+};
 
 use crate::crypto::{self, Vapid};
 use crate::{Answer, Config, Refusal, access, now, session};
@@ -456,20 +459,21 @@ pub(crate) async fn prefer(mut req: Request, env: &Env, config: &Config) -> Answ
     off.dedup();
     let user = person.id(env, config).await?;
     let db = env.d1("DB")?;
-    choose(&db, user, &off, turn).await?;
     Ok(Response::from_json(&Preferences {
-        off: quiet(&db, user).await?,
+        off: choose(&db, user, &off, turn).await?,
     })?)
 }
 
 /// Keeps `off` as the kinds that do not push to `user`, unless a later save of the page of `turn`
-/// was taken already. D1 runs a batch as one transaction, so no other save comes in between.
+/// was taken already; the kinds kept then. D1 runs a batch as one transaction, so no other save
+/// comes in between, and one that was kept never fails on reading what is kept.
 async fn choose(
     db: &D1Database,
     user: u64,
     off: &[AskKind],
     turn: Option<Turn>,
-) -> worker::Result<()> {
+) -> worker::Result<Vec<AskKind>> {
+    let kept = quiet_of(db, user)?;
     let user = user as f64;
     let (page, n) = turn.map_or((JsValue::NULL, JsValue::NULL), |t| {
         (t.page.into(), t.n.into())
@@ -478,7 +482,7 @@ async fn choose(
     // Without a turn `page` is NULL, which no row has, so the save counts.
     let counts =
         "NOT EXISTS (SELECT 1 FROM choice_turns WHERE user_id = ?1 AND page = ?2 AND n >= ?3)";
-    db.batch(vec![
+    let results = db.batch(vec![
         db.prepare(format!("DELETE FROM quiet WHERE user_id = ?1 AND {counts}"))
             .bind(&[user.into(), page.clone(), n.clone()])?,
         db.prepare(format!(
@@ -497,9 +501,13 @@ async fn choose(
         .bind(&[user.into(), page, n, now.into()])?,
         db.prepare("DELETE FROM choice_turns WHERE user_id = ?1 AND at < ?2")
             .bind(&[user.into(), (now - TURN_MS).into()])?,
+        kept,
     ])
     .await?;
-    Ok(())
+    let kept = results
+        .last()
+        .ok_or_else(|| worker::Error::RustError("the batch answered nothing".to_owned()))?;
+    kinds(kept)
 }
 
 /// `POST /api/v2/push/test`: pushes a test to every browser of the person, forgetting those
@@ -637,15 +645,22 @@ pub(crate) async fn forget(db: &D1Database, id: &str) -> worker::Result<()> {
 
 /// The kinds of ask `user` turned off, in the order pages show them.
 async fn quiet(db: &D1Database, user: u64) -> worker::Result<Vec<AskKind>> {
+    kinds(&quiet_of(db, user)?.all().await?)
+}
+
+/// Reads the kinds of ask `user` turned off, for `kinds`.
+fn quiet_of(db: &D1Database, user: u64) -> worker::Result<D1PreparedStatement> {
+    db.prepare("SELECT kind FROM quiet WHERE user_id = ?1")
+        .bind(&[(user as f64).into()])
+}
+
+/// The kinds `quiet_of` read, in the order pages show them.
+fn kinds(read: &D1Result) -> worker::Result<Vec<AskKind>> {
     #[derive(Deserialize)]
     struct Quiet {
         kind: AskKind,
     }
-    let mut off: Vec<AskKind> = db
-        .prepare("SELECT kind FROM quiet WHERE user_id = ?1")
-        .bind(&[(user as f64).into()])?
-        .all()
-        .await?
+    let mut off: Vec<AskKind> = read
         .results::<Quiet>()?
         .into_iter()
         .map(|q| q.kind)

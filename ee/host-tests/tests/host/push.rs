@@ -557,7 +557,11 @@ pub(crate) fn only_an_earlier_save_of_the_same_page_comes_too_late() {
     };
     let look = json!(["look"]);
     let merge = json!(["merge"]);
-    assert_eq!(save(&cookie, look.clone(), Some((&one, 2))), look);
+    assert_eq!(
+        save(&cookie, look.clone(), Some((&one, 2))),
+        look,
+        "the first save counts"
+    );
     assert_eq!(
         save(&cookie, merge.clone(), Some((&other, 1))),
         merge,

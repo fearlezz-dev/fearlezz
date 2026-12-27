@@ -758,8 +758,8 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   An earlier save of a page that ends after a later one of the same page changes nothing. Saves
   of different pages, as in two tabs, count in the order they arrive, so the newest choice need
   not win, and an open page shows what another saved only once it reads the list again. When the
-  answer to a save is lost and the list cannot be read after it, the page says the choice was not
-  kept though it may have been, until the person ticks a box again or opens the page anew.
+  answer to a save is lost and the list cannot be read after it, the page says the host could not
+  be reached, though the choice may have been kept: Try again shows what is.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
