@@ -49,6 +49,13 @@ function ask(listed: Listed): { detail: string; act: string } {
   }
 }
 
+/** What the default branch asks, if anything. A local run proves nothing of it, so how that went
+ * asks nothing, but a person's open notes on the branch still do. */
+function branchAsks(main: Listed): { detail: string; act: string } | undefined {
+  if (!isLocal(main)) return needsAction(main) ? ask(main) : undefined;
+  return main.notes > 0 ? { detail: `${main.notes} open ${main.notes === 1 ? "note" : "notes"}`, act: "Review it" } : undefined;
+}
+
 /** What Admin holds that a person must settle, in a few words. What is owed to GitHub and goes
  * out by itself is not among it. */
 function held(admin: Admin): string {
@@ -63,8 +70,8 @@ function held(admin: Admin): string {
 export function guidance(state: Works, admin: Admin | undefined): Step[] {
   const { main, groups } = sections(state);
   const steps: Step[] = [];
-  // A local run proves nothing of the default branch, so it asks nothing of anyone either.
-  if (main && !isLocal(main) && needsAction(main)) steps.push({ kind: "branch", name: main.work.branch, ...ask(main), path: main.path });
+  const asks = main && branchAsks(main);
+  if (asks) steps.push({ kind: "branch", name: main.work.branch, ...asks, path: main.path });
   const [first, ...more] = groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works.filter(needsAction));
   if (first) {
     const pull = first.work.pull;
