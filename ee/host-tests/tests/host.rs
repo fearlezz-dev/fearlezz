@@ -913,6 +913,10 @@ fn main() {
             varying::a_run_is_done_and_asks_though_its_evidence_cannot_be_read,
         ),
         (
+            "a_passed_review_stands_while_its_evidence_cannot_be_read",
+            varying::a_passed_review_stands_while_its_evidence_cannot_be_read,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),

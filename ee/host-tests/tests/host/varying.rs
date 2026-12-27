@@ -293,6 +293,9 @@ pub(crate) fn a_run_is_done_and_asks_though_its_evidence_cannot_be_read() {
         assert_eq!(shown["runs"][0]["state"], "done", "{shown:#}");
         shown["runs"][0].get("unshown").is_some()
     };
+    let head = commit("e914");
+    let opened = pull_request("opened", 914, "varying/914", &head);
+    webhook("pull_request", &opened);
     unreadable(&base, || {
         let files = FILMS.files().map(|(path, bytes)| (path, bytes.to_vec()));
         let look = look(&FILMS, &base, 90_014, |_| {});
@@ -300,7 +303,52 @@ pub(crate) fn a_run_is_done_and_asks_though_its_evidence_cannot_be_read() {
         proven(&job(914), &look, &files, &claim);
         assert_eq!(standing(914), (false, true), "a person is asked");
         assert!(!warned(), "that person may see the change");
+        assert!(looks_again_soon(914), "it does not wait for the next hour");
     });
     assert!(standing(914).0, "the page has the evidence back");
     assert!(warned(), "and nothing shows the claim");
+    observed_again(914);
+    assert_eq!(standing(914), (true, false), "and nobody is asked any more");
+}
+
+/// Whether the work of pull request `pull` is due within ten minutes, not in an hour as one is
+/// that waits for a person or for nothing.
+fn looks_again_soon(pull: u64) -> bool {
+    observed_pull(pull);
+    let due = format!(
+        "SELECT due - unixepoch() AS due FROM works WHERE repo = 'owner/review' AND pull = {pull}"
+    );
+    let due = world().worker.query(&due);
+    due[0]["due"].as_f64().is_some_and(|due| due <= 600.0)
+}
+
+/// Observes the work of pull request `pull` now, which derives its review again.
+fn observed_again(pull: u64) {
+    let sweep = Sweep::hold();
+    overdue_where(&format!("repo = 'owner/review' AND pull = {pull}"));
+    let answer = sweep.run();
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    observed_pull(pull);
+}
+
+/// A review that passed is not taken back, nor a merge asked for with it, because the host could
+/// not read the evidence for a moment.
+pub(crate) fn a_passed_review_stands_while_its_evidence_cannot_be_read() {
+    let base = commit("ba5ef");
+    let main = Job::push("owner/review", "main").at(&base, 90_015);
+    saved(&main, "passed", SAVED);
+    let (head, branch) = (commit("e916"), "varying/916");
+    webhook("pull_request", &pull_request("opened", 916, branch, &head));
+    changed(916, &base, 90_015, |_| {});
+    observed_again(916);
+    assert_eq!(review_of(916)["state"], "approved", "it varies by itself");
+    assert!(!looks_again_soon(916), "nothing is wrong");
+    unreadable(&base, || {
+        observed_again(916);
+        assert_eq!(review_of(916)["state"], "approved", "its yes stands");
+        assert!(looks_again_soon(916), "it was read again, in vain");
+    });
+    observed_again(916);
+    assert_eq!(standing(916), (true, false), "the page has it back");
+    assert!(!looks_again_soon(916), "all is well again");
 }

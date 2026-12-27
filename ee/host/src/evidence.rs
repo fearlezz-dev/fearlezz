@@ -39,7 +39,12 @@ const SAVED: &str = "WITH told AS (SELECT json_extract(value, '$.check') AS chec
      WHERE f.key = json_extract(i.value, '$.after')))";
 
 /// The films the default branch saved that some evidence names.
-pub(crate) struct Saved(Vec<Film>);
+#[derive(Default)]
+pub(crate) struct Saved {
+    films: Vec<Film>,
+    /// Whether they could not be read, so that none is known says nothing of the evidence.
+    pub unread: bool,
+}
 
 #[derive(Deserialize)]
 struct Film {
@@ -63,7 +68,10 @@ impl Saved {
             worker::console_error!(
                 "no evidence of a film of work {work} counts, since the saved films could not be read: {error}"
             );
-            Saved(Vec::new())
+            Saved {
+                unread: true,
+                ..Saved::default()
+            }
         })
     }
 
@@ -85,7 +93,7 @@ impl Saved {
             })
             .collect();
         if told.is_empty() {
-            return Ok(Saved(Vec::new()));
+            return Ok(Saved::default());
         }
         let films = db
             .prepare(SAVED)
@@ -93,7 +101,10 @@ impl Saved {
             .all()
             .await?
             .results()?;
-        Ok(Saved(films))
+        Ok(Saved {
+            films,
+            unread: false,
+        })
     }
 
     /// Leaves out the evidence in `look` that is not of these films and of `files`, its run's.
@@ -106,7 +117,7 @@ impl Saved {
     }
 
     fn has(&self, check: &str, name: &str, varies: &Varies) -> bool {
-        self.0.iter().any(|film| {
+        self.films.iter().any(|film| {
             film.check_id == check
                 && film.name == name
                 && film.run == varies.run.to_string()
