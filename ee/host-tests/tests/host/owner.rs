@@ -78,7 +78,7 @@ pub(crate) fn a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token() {
     let started = json!({"started": {"check": "other"}});
     let done = format!("/api/v2/runs/{}/done", kept.id);
     let closing = job.closing(slice::from_ref(&ended), &[], &[]);
-    // GitHub writes both as strings, so the right number written as one is malformed too.
+    // GitHub writes both as strings, so even the right one as a bare number is malformed.
     for (claim, right) in [("run_id", 94_200), ("run_attempt", 1)] {
         let words = ["", "one", "-1", "1.5", "99999999999999999999999"].map(Value::from);
         let malformed = words.into_iter().chain([json!(right), Value::Null]);

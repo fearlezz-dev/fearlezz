@@ -28,12 +28,12 @@ pub struct Token {
     pub sha: String,
     /// The attempt of a workflow run it was made in, when its claims name one: only opening and
     /// writing a run ask for it.
-    pub attempt: Option<Attempt>,
+    pub(crate) attempt: Option<Attempt>,
 }
 
 /// One attempt of a workflow run, as a token names it.
 #[derive(Clone, Copy)]
-pub struct Attempt {
+pub(crate) struct Attempt {
     /// The workflow run (`GITHUB_RUN_ID`), the caller's for a reusable workflow. Running it
     /// again keeps it.
     pub run_id: u64,
