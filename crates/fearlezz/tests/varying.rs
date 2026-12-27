@@ -186,6 +186,12 @@ impl Work {
     }
 }
 
+/// The SHA-256 of the file at `path`, as the proof host names it.
+fn print(path: &std::path::Path) -> String {
+    use sha2::{Digest as _, Sha256};
+    hex::encode(Sha256::digest(std::fs::read(path).unwrap()))
+}
+
 /// Whether `area` is around what was `drawn`: a comparison leaves up to 8 pixels beside it.
 fn around(area: &[i64], drawn: [i64; 4]) -> bool {
     let out = |i: usize| {
@@ -211,6 +217,15 @@ fn a_film_that_shows_what_main_saved_of_the_same_commit_goes_to_the_agent() {
     assert_eq!(film["varies"]["commit"], base, "{film:#}");
     assert_eq!(film["varies"]["shows"]["verdict"], "same", "{film:#}");
     assert_eq!(film["varies"]["differs"]["verdict"], "changed", "{film:#}");
+    // Each of the three films by exactly what is in its file, in the proof that is sent.
+    let leg = work.repo.path(".runs/legs/linux");
+    let (before, after) = (&film["before"], &film["after"]);
+    let films = json!({
+        "saved": print(&work.saved_film()),
+        "before": print(&leg.join(before.as_str().unwrap())),
+        "after": print(&leg.join(after.as_str().unwrap())),
+    });
+    assert_eq!(film["varies"]["films"], films, "{film:#}");
     let moment = &film["varies"]["differs"]["moments"][0];
     let at = moment["before"][0].as_f64().unwrap();
     assert!((0.8..=1.2).contains(&at), "{film:#}");
