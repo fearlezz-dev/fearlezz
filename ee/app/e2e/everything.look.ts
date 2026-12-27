@@ -142,7 +142,7 @@ test("what the host refuses waits again and is named, and Undo is of the rest", 
 test("keys typed in a note are the note's, also while the panel offers Undo", async ({ page, isMobile }) => {
   test.skip(isMobile, "a phone has no keys");
   const sent = asks(page);
-  await show(page, REVIEW_PATH, WORK.changes!.world);
+  await show(page, REVIEW_PATH, MANY);
   await onScreen(page);
   await ask(page, false);
   // Tab goes round the panel's own buttons while it asks.
@@ -152,12 +152,11 @@ test("keys typed in a note are the note's, also while the panel offers Undo", as
   }
   await page.locator("[data-everything-say]").click();
   await expect(page.locator(panel)).toHaveAttribute("data-everything", "said");
-  const given = await page.locator(right).count();
-  expect(given).toBeGreaterThan(0);
+  await expect(page.locator(right)).toHaveCount(500);
   await page.keyboard.press("n");
   await page.locator("textarea[data-words]").pressSequentially("Unusually much blue");
   await expect(page.locator("textarea[data-words]")).toHaveValue("Unusually much blue");
-  await expect(page.locator(right)).toHaveCount(given);
+  await expect(page.locator(right)).toHaveCount(500);
   expect(sent.flatMap((s) => s.said).filter((s) => s.say === "take_back")).toEqual([]);
 });
 
@@ -173,7 +172,8 @@ test("the second click of a double click says nothing", async ({ page, isMobile 
 
 test("an Undo the host refuses says so, and what it was of still looks right", async ({ page, isMobile }) => {
   const sent = asks(page);
-  await show(page, REVIEW_PATH, WORK.changes!.world);
+  await show(page, REVIEW_PATH, MANY);
+  // Of each of the two asks 500 pictures make, the first is refused.
   await page.route("**/said", (route) => {
     const back = saidIn(route.request()).some((s) => s.say === "take_back");
     return route.fulfill({ json: { refused: back ? [{ at: 0, error: "admin said it looks right since" }] : [] } });
@@ -183,9 +183,9 @@ test("an Undo the host refuses says so, and what it was of still looks right", a
   await page.locator("[data-everything-say]").click();
   await page.locator("[data-everything-undo]").click();
   await expect(page.locator(panel)).toHaveAttribute("data-everything", "undone");
-  await expect(page.locator(panel).getByRole("alert")).toContainText("Could not take back 1 picture: admin said it looks right since");
-  await expect(page.locator(right)).toHaveCount(1);
-  expect(sent.map((s) => !!s.rest)).toEqual([true, true]);
+  await expect(page.locator(panel).getByRole("alert")).toContainText("Could not take back 2 pictures: admin said it looks right since");
+  await expect(page.locator(right)).toHaveCount(2);
+  expect(sent.map((s) => !!s.rest)).toEqual([true, true, true, true]);
 });
 
 test("a stale count is refused whole, and everything waits as before", async ({ page, isMobile }) => {
