@@ -678,7 +678,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return on;
   });
   const left = createMemo(() => leftOf(props.state, props.run, pictures(), (key) => drafted().has(key)));
-  const mayAll = () => canSay(props.viewer) && !localBy(props.run) && left().list.length > 0;
+  /** Whether the run is of the newest head: the host takes it of everything else of no other. */
+  const newest = () => !props.state.review || props.state.review.head === props.run.head;
+  const mayAll = () => canSay(props.viewer) && !localBy(props.run) && newest() && left().list.length > 0;
   const [everything, setEverything] = createSignal<Everything>();
   const askAll = () => {
     if (!mayAll()) return;
@@ -706,7 +708,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     // What the host refused is not right on the page, so neither counted nor taken back; one whose
     // answer was lost still is both, once the page hears that the host took it.
     const refused = await taken;
-    if (refused.length) setEverything((now) => (now === mine ? { ...mine, refused } : now));
+    // Closed before the answer came, the panel opens again to say it.
+    if (refused.length) setEverything((now) => (now === mine || !now ? { ...mine, refused } : now));
   };
   /** Those the panel is of that one's own looks right stands on, which Undo takes back. */
   const ownAll = createMemo(() => {

@@ -458,7 +458,8 @@ gets the permission. Its person is asked again.
   the run, on which screens, and what stays out: a picture with an open note, one a note not sent
   yet would be on, or one with files still arriving. Only its own button then says it. It is of exactly what was
   counted: each picture goes with the key of what it showed, what comes later is not in it, what
-  changed or was judged meanwhile falls out, and another run closes it. The host takes it on a CI run
+  changed or was judged meanwhile falls out, and another run closes it. A refusal is always said: the panel opens again for one that
+  comes after it was closed. The host takes it on a CI run
   of the work's newest head only, settles no note with it, never says again what looks right
   already, and checks all of this once more in the work's room, so a note made at the same moment wins. It
   accepts no weakening and merges nothing. Undo takes back what it gave, on any head: only the
@@ -487,8 +488,10 @@ gets the permission. Its person is asked again.
   The host reads the run, writes, sends its event and derives the review once per ask, however many
   pictures it holds. A page that is left sends what still waits at once. Requests sent at once may
   arrive in any order, so of each picture only the last word goes, and no looks right that a later
-  note is on; a note such a looks right would have settled stays open. An ask under way, or one that
-  never got an answer (it gives up after a minute), may still reach the host: every ask has an `id`,
+  note is on; a note such a looks right would have settled stays open. A note, its edit or its resolve
+  that has no answer yet then may arrive after what was said later, so the note may stay open. An ask
+  of looks right under way, or one that never got an answer (it gives up after a minute), may still
+  reach the host: every such ask has an `id`,
   and what is said later of a picture of it names it in `after`. The host keeps that for a day
   (`overtaken`), so when the older ask arrives last it says nothing of those pictures. While more
   waits than a browser sends for a page that is gone (64 KiB), the browser asks the person to stay. The Worker runs

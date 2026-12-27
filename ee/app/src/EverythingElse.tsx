@@ -43,8 +43,18 @@ export function EverythingElse(props: {
     ).filter(([n]) => n > 0);
   let panel!: HTMLDivElement;
   let main: HTMLButtonElement | undefined;
-  // Once said, the focus is on no button, so an Enter pressed twice never takes it back.
-  createEffect(on(() => props.now.step, (step) => queueMicrotask(() => ((step === "ask" && main?.isConnected && main) || panel).focus({ preventScroll: true }))));
+  // Once said, the focus is on no button, so an Enter pressed twice never takes it back. An answer that
+  // opens the panel again leaves the focus in the words being typed.
+  createEffect(
+    on(
+      () => props.now.step,
+      (step) =>
+        queueMicrotask(() => {
+          if (step !== "ask" && typing(document.activeElement)) return;
+          ((step === "ask" && main?.isConnected && main) || panel).focus({ preventScroll: true });
+        }),
+    ),
+  );
 
   /** Those of `refused` that do not look right by the person's own word after all. */
   const not = (refused: Refused[]) => refused.filter((r) => !props.own.some((p) => p.key === r.shown.key));

@@ -118,7 +118,8 @@ function begin(run: string, rest: boolean): Filling {
 
 /** Drops what still waits that something said later answers: requests sent at once may arrive in
  * any order, so of each picture only the last word is sent, and no looks right that a note said
- * after it would have to follow. A note such a looks right would have settled stays open. */
+ * after it would have to follow. A note such a looks right would have settled stays open. A note
+ * has no id a later ask could name, so one still on its way may arrive after it and stay open. */
 function fold(): void {
   const later = new Set<string>();
   const noted = new Set<string>();

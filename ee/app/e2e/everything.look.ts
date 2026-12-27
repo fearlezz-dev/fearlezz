@@ -231,6 +231,42 @@ test("a stale count is refused whole, and everything waits as before", async ({ 
   await expect(page.locator("[data-everything-undo]")).toHaveCount(0);
 });
 
+test("a refusal that comes once its panel is closed is still said, and takes no words being typed", async ({ page, isMobile }) => {
+  await show(page, REVIEW_PATH, WORK.changes!.world);
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  await page.route("**/said", async (route) => {
+    await answered;
+    await route.fulfill({ status: 409, json: { error: "a newer push came since you opened this" } });
+  });
+  await onScreen(page);
+  await ask(page, isMobile);
+  await page.locator("[data-everything-say]").click();
+  await page.locator(panel).getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(panel)).toHaveCount(0);
+  const words = page.locator("textarea[data-words]");
+  if (!isMobile) {
+    await page.keyboard.press("n");
+    await words.pressSequentially("Too ");
+  }
+  answer();
+  await expect(page.locator(panel).getByRole("alert")).toContainText("a newer push came");
+  await expect(page.locator(right)).toHaveCount(0);
+  if (isMobile) return;
+  await page.keyboard.type("blue");
+  await expect(words).toHaveValue("Too blue");
+});
+
+test("a run of a head that a newer push replaced is not offered it", async ({ page, isMobile }) => {
+  const live = structuredClone(MANY.live as Snapshot);
+  await show(page, REVIEW_PATH, { ...MANY, live: { ...live, kind: "snapshot", review: { ...live.review!, head: "c".repeat(40) } } });
+  if (isMobile) await openIndex(page);
+  else await page.keyboard.press("Shift+E");
+  await expect(page.locator("[data-item]").first()).toBeVisible();
+  await expect(page.locator("[data-everything-else]")).toHaveCount(0);
+  await expect(page.locator(panel)).toHaveCount(0);
+});
+
 test("only who may give a verdict on a CI run is offered it", async ({ page, isMobile }) => {
   await show(page, REVIEW_PATH, { ...MANY, viewer: { login: "reader", role: "read" } });
   if (isMobile) await openIndex(page);
