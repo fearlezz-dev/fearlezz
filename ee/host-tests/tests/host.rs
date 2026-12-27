@@ -913,6 +913,14 @@ fn main() {
             varying::a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs,
         ),
         (
+            "a_gate_is_done_though_its_legs_cannot_be_read",
+            varying::a_gate_is_done_though_its_legs_cannot_be_read,
+        ),
+        (
+            "a_gate_hears_legs_its_page_no_longer_shows",
+            varying::a_gate_hears_legs_its_page_no_longer_shows,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),

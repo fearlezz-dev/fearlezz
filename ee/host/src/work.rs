@@ -506,6 +506,11 @@ struct SeqRow {
 }
 
 #[derive(Deserialize)]
+struct HeadRow {
+    head: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct ReviewRow {
     review: Option<String>,
 }
@@ -733,18 +738,104 @@ async fn assemble(
             saved.check(look, files);
         }
     }
-    // Only once every look is checked: a gate's proof is also read by its legs' looks.
-    for at in 0..read_back.len() {
-        let (newer, older) = read_back.split_at_mut(at + 1);
-        if let Some((run, Some(proof), _)) = newer.last_mut() {
-            proof.hear_legs(&run.head, older.iter().map(|(run, ..)| run));
-            run.unshown = unshown(&run.source, proof);
-        }
-    }
     Ok(read_back
         .into_iter()
         .map(|(run, proof, _)| (run, proof))
         .collect())
+}
+
+/// The proof of a gate, for what its legs' looks say of it.
+pub(crate) struct Gate<'a> {
+    pub run: &'a str,
+    pub head: &'a str,
+    pub proof: &'a mut Proof,
+}
+
+/// Lets each of `gates` of work `work` hear its legs (`Proof::hear_legs`), whose looks are read
+/// for it: once for all of them, at most `HEAD_RUNS_SHOWN` CI runs of their heads, and only for a
+/// gate whose word alone makes a warning. That is all it is for, so it never fails: what goes
+/// wrong is logged and each gate keeps its word, as one with no leg among those runs does.
+pub(crate) async fn hear_legs(db: &D1Database, work: &str, mut gates: Vec<Gate<'_>>) {
+    gates.retain(|gate| {
+        gate.proof.seen == Some(false) && gate.proof.unshown().iter().any(Unshown::is_claim)
+    });
+    if gates.is_empty() {
+        return;
+    }
+    let mut heads: Vec<&str> = gates.iter().map(|gate| gate.head).collect();
+    heads.sort_unstable();
+    heads.dedup();
+    let runs = match ci_runs(db, work, &heads).await {
+        Ok(runs) => runs,
+        Err(error) => {
+            worker::console_error!(
+                "a gate of work {work} is not judged by its legs, which could not be read: {error}"
+            );
+            return;
+        }
+    };
+    for gate in gates {
+        let older = runs.iter().map(|(run, _)| run);
+        let older = older.skip_while(|run| run.id != gate.run).skip(1);
+        gate.proof.hear_legs(gate.head, older);
+    }
+}
+
+/// The newest `HEAD_RUNS_SHOWN` CI runs of `heads` of work `work`, newest first.
+/// By the index of heads: the one of works, which SQLite would take for the order, reads every
+/// run of the work, and an agent's local runs may be many.
+async fn ci_runs(
+    db: &D1Database,
+    work: &str,
+    heads: &[&str],
+) -> worker::Result<Vec<(Run, Option<Proof>)>> {
+    let statements = run_statements(
+        db,
+        "id IN (SELECT id FROM runs INDEXED BY runs_by_head WHERE work = ?1 \
+         AND head IN (SELECT value FROM json_each(?2)) \
+         AND json_extract(source, '$.kind') = 'ci' ORDER BY opened DESC, rowid DESC LIMIT ?3)",
+        &[
+            work.into(),
+            serde_json::to_string(heads)?.into(),
+            HEAD_RUNS_SHOWN.into(),
+        ],
+    )?;
+    assemble(db, work, &db.batch(statements).await?).await
+}
+
+/// Says of each of `runs`, those a page of work `work` shows, what its proof does not show. The
+/// CI runs of its head `head` are all among them, but the legs of an earlier head's gate may be
+/// older than the ones a page shows.
+async fn say_unshown(
+    db: &D1Database,
+    work: &str,
+    head: Option<&str>,
+    runs: &mut [(Run, Option<Proof>)],
+) {
+    for at in 0..runs.len() {
+        let (newer, older) = runs.split_at_mut(at + 1);
+        if let Some((run, Some(proof))) = newer.last_mut() {
+            proof.hear_legs(&run.head, older.iter().map(|(run, _)| run));
+        }
+    }
+    if runs.len() as f64 >= RUNS_SHOWN {
+        let earlier = runs
+            .iter_mut()
+            .filter(|(run, _)| Some(run.head.as_str()) != head);
+        let gates = earlier.filter_map(|(run, proof)| {
+            Some(Gate {
+                run: &run.id,
+                head: &run.head,
+                proof: proof.as_mut()?,
+            })
+        });
+        hear_legs(db, work, gates.collect()).await;
+    }
+    for (run, proof) in runs {
+        if let Some(proof) = proof {
+            run.unshown = unshown(&run.source, proof);
+        }
+    }
 }
 
 /// Everything a page needs of a work, read in one batch so it is one consistent moment: the
@@ -753,7 +844,7 @@ async fn assemble(
 pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snapshot>> {
     let mut statements = vec![
         db.prepare(
-            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, seq, review FROM works WHERE id = ?1", closed_column("works")),
+            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, seq, review, head FROM works WHERE id = ?1", closed_column("works")),
         )
         .bind(&[work.into()])?,
         db.prepare(VERDICTS).bind(&[work.into()])?,
@@ -789,19 +880,22 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         // Its title is derived again, so a review stored before the host sent one has it too.
         .map(|r| read::<Review>(&r).map(Review::titled))
         .transpose()?;
+    let head = works
+        .results::<HeadRow>()?
+        .into_iter()
+        .next()
+        .and_then(|r| r.head);
     let verdicts = verdicts
         .results::<VerdictRow>()?
         .into_iter()
         .map(VerdictRow::verdict)
         .collect();
+    let mut runs = assemble(db, work, runs).await?;
+    say_unshown(db, work, head.as_deref(), &mut runs).await;
     Ok(Some(Snapshot {
         seq,
         work: row.work(),
-        runs: assemble(db, work, runs)
-            .await?
-            .into_iter()
-            .map(|(run, _)| run)
-            .collect(),
+        runs: runs.into_iter().map(|(run, _)| run).collect(),
         review,
         verdicts,
         early: early::yeses(yeses)?,

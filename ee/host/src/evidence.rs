@@ -123,12 +123,12 @@ pub(crate) async fn checked(
     for look in &mut proof.looks {
         saved.check(look, &held);
     }
-    // A gate that says no picture shows its claim: whether one does is for its legs' looks to
-    // say, which are read back checked.
-    if proof.claim.is_some() && proof.seen == Some(false) {
-        let runs = work::of_head(db, &run.work, &run.head).await?.runs;
-        let older = runs.iter().map(|(run, _)| run);
-        proof.hear_legs(&run.head, older.skip_while(|r| r.id != run.id).skip(1));
-    }
+    // Whether a picture shows a gate's claim is for its legs' looks to say.
+    let gate = work::Gate {
+        run: &run.id,
+        head: &run.head,
+        proof: &mut proof,
+    };
+    work::hear_legs(db, &run.work, vec![gate]).await;
     Ok(proof)
 }
