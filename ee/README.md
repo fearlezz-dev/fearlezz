@@ -755,6 +755,11 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
   (`quiet`), so a kind added later pushes from the start.
+  An earlier save of a page that ends after a later one of the same page changes nothing. Saves
+  of different pages, as in two tabs, count in the order they arrive, so the newest choice need
+  not win, and an open page shows what another saved only once it reads the list again. When the
+  answer to a save is lost and the list cannot be read after it, the page says the choice was not
+  kept though it may have been, until the person ticks a box again or opens the page anew.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
@@ -795,7 +800,7 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
 | `GET /api/v2/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
 | `POST /api/v2/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
 | `POST /api/v2/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the person lacks. |
-| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the order pages show them; `400` for a kind there is not. |
+| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind], "turn": {"page", "n"}}`, kept each once in the order pages show them. `turn` may be left out: `page` is 32 hex digits the page picks for itself, `n` counts up over its saves, and one that is not above the last one taken changes nothing. Answers `{"off"}` as kept; `400` for a kind there is not or a turn it cannot read. |
 | `POST /api/v2/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
