@@ -40,7 +40,7 @@ inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
 on = ["linux"]
 job = "host"
 alone = true
-inputs = ["ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
+inputs = ["crates/fearlezz/e2e/own-network.sh", "ee/**", "crates/fearlezz-proof/**", "crates/fearlezz-compare/**"]
 
 # The picture comparison runs in the proof host's page too, so it must keep building for wasm:
 # no I/O, no dependency that needs an operating system.
@@ -55,7 +55,7 @@ inputs = ["crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "Cargo.toml"
 [check.ee-page-types]
 run = "tsc -p ee/app"
 stage = "working"
-inputs = ["ee/app/**"]
+inputs = ["crates/fearlezz/e2e/network.ts", "ee/app/**"]
 
 [check.ee-page-tests]
 run = "bun test ee/app --reporter=junit --reporter-outfile=\"$FEARLEZZ_OUT/junit.xml\""
@@ -63,7 +63,7 @@ stage = "working"
 tests = "junit"
 test_files = ["ee/app/src/**/*.test.ts"]
 # The demuxer's tests read the CLI's fixture film.
-inputs = ["ee/app/**", "crates/fearlezz/tests/fixtures/compare/**"]
+inputs = ["crates/fearlezz/e2e/network.ts", "crates/fearlezz/e2e/own-network.sh", "ee/app/**", "crates/fearlezz/tests/fixtures/compare/**"]
 
 # The proof host's pages in every state worth seeing (ee/app/e2e/states.ts), on desktop and
 # mobile, light and dark, against a stand in host. Fearlezz compares each still with the same
@@ -81,7 +81,7 @@ films = "films/**/*.webm"
 texts = "texts/**/*.txt"
 # The page builds and runs the comparison (ee/compare over crates/fearlezz-compare) and compares
 # the CLI's fixtures with it.
-inputs = ["ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "crates/fearlezz/tests/fixtures/compare/**", "devenv.nix", "devenv.lock"]
+inputs = ["crates/fearlezz/e2e/network.ts", "crates/fearlezz/e2e/own-network.sh", "ee/app/**", "ee/compare/**", "ee/Cargo.toml", "ee/Cargo.lock", "crates/fearlezz-compare/**", "crates/fearlezz-proof/**", "crates/fearlezz/tests/fixtures/compare/**", "devenv.nix", "devenv.lock"]
 
 # The page a person answers on (`say ask --show`), driven in a browser on a desktop, a phone and a
 # small phone, against the real gate and made up things to ask about: what they judge keeps its size
