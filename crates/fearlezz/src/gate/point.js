@@ -96,6 +96,7 @@
   let question; // The question the page shows now.
   // Said while the gate does not answer, and the only message its next answer takes back.
   const SILENT = "The agent's machine does not answer. The question may be over.";
+  let sent; // What `told` was when it last spoke of a note, so only that is taken back or corrected.
   let failed = 0; // How often in a row it did not; after five minutes the page asks only when looked at.
   let sending = false; // Whether a note is on its way.
   let from; // Where the drag began, in fractions of the picture, as every place here is.
@@ -370,18 +371,23 @@
       $("failed").textContent = why(error) ?? "Not sent: the agent's machine does not answer. Your words are kept here.";
       $("failed").hidden = false;
       // What it says of an earlier note would pass for this one once the person cancels.
-      if (told.textContent !== SILENT) say("");
+      if (told === sent) say("");
       return;
     } finally {
       sending = words.readOnly = $("send").disabled = $("drop").disabled = false;
     }
     pointing(false);
     say("Sent to the agent. Point at more, or keep looking.", "good");
+    const mine = told;
+    sent = mine;
     try {
       if (!image) throw new Error("no picture");
       await send("PUT", `notes/${note.id}/picture`, image, "image/png");
     } catch {
+      // By now it may speak of a later note, or of the agent.
+      if (told !== mine) return;
       say("Sent to the agent, but without a picture of the spot.");
+      sent = told;
     }
   };
   $("yes").onclick = async () => {

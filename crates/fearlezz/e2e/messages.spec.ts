@@ -1,5 +1,6 @@
-// What the bar says of a note and of the agent: never something of another note, and never taken
-// away by the gate answering again. That a silence itself is said and taken back is in asks.spec.ts.
+// What the bar says of a note and of the agent: never something of another note, and what is said
+// during a silence stays when the gate answers again. That the silence itself is said and taken back
+// is in asks.spec.ts.
 import type { Route } from "@playwright/test";
 import { type Asks, expect, test } from "./gate";
 import { png } from "./picture";
@@ -43,6 +44,40 @@ test("a note that failed and was cancelled never reads as sent", async ({ asks }
   await expect(asks.said).toHaveText(SENT);
   await failAndCancel(asks);
   await expect(asks.said).toHaveText("");
+});
+
+test("a picture that fails late says nothing once a later note failed", async ({ asks }) => {
+  const pictures: Route[] = [];
+  await asks.page.route("**/__fearlezz/notes/*/picture", (route) => void pictures.push(route));
+  await asks.open("Is this right?", PICTURE);
+  await send(asks, "The first one.");
+  await expect(asks.said).toHaveText(SENT);
+  await expect.poll(() => pictures.length).toBe(1);
+  await failAndCancel(asks);
+  const failed = asks.page.waitForEvent("requestfailed", (request) => request.url().endsWith("/picture"));
+  await pictures[0]!.abort();
+  await failed;
+  await asks.drawn();
+  await expect(asks.said).toHaveText("");
+});
+
+test("a note that failed after a yes leaves the yes said", async ({ asks }) => {
+  await asks.open("Is this right?", PICTURE);
+  const next = await held(asks);
+  const before = await next();
+  await asks.page.getByRole("button", { name: "Yes, go on" }).click();
+  const after = await next(); // Asked once the yes is there, while the person begins to point.
+  await asks.point.click();
+  await asks.whole.click();
+  await asks.words.fill("This one never arrives.");
+  await after.continue();
+  await expect(asks.page.locator("#yes")).toBeDisabled();
+  await before.abort();
+  await asks.page.route("**/__fearlezz/notes", (route) => route.abort());
+  await asks.note.getByRole("button", { name: /^Send/ }).click();
+  await expect(asks.note.getByRole("alert")).toHaveText(/^Not sent/);
+  await asks.note.getByRole("button", { name: /^Cancel/ }).click();
+  await expect(asks.said).toHaveText("You said yes. The agent goes on.");
 });
 
 test("a note sent just before the gate answers again still reads as sent", async ({ asks }) => {
