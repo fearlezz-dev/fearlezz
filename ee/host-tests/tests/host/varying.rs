@@ -33,12 +33,21 @@ fn saved(job: &Job, outcome: &str, bytes: &[u8]) {
     assert_eq!(answer.status, 200, "{}", answer.text());
 }
 
-/// A done run of pull request `pull` whose film changed against commit `base`, with evidence of
-/// main's run `run`, `edit` made to it.
-fn changed(pull: u64, base: &str, run: u64, edit: impl Fn(&mut Value)) -> String {
+/// The files of the changed film.
+const FILES: [(&str, &[u8]); 2] = [
+    ("looks/screens/before/home.webm", BEFORE),
+    ("looks/screens/after/home.webm", AFTER),
+];
+
+/// What a case changes about the evidence.
+type Edit = Box<dyn Fn(&mut Value)>;
+
+/// The look of a film that changed against commit `base`, with evidence of main's run `run`,
+/// `edit` made to it.
+fn look(base: &str, run: u64, edit: impl Fn(&mut Value)) -> Value {
     let mut film = film();
-    film["before"] = json!("looks/screens/before/home.webm");
-    film["after"] = json!("looks/screens/after/home.webm");
+    film["before"] = json!(FILES[0].0);
+    film["after"] = json!(FILES[1].0);
     film["varies"]["run"] = json!(run);
     film["varies"]["commit"] = json!(base);
     film["varies"]["films"] = json!({
@@ -47,13 +56,19 @@ fn changed(pull: u64, base: &str, run: u64, edit: impl Fn(&mut Value)) -> String
     edit(&mut film["varies"]);
     let mut look = look_of("screens", &[film]);
     look["base_commit"] = json!(base);
-    let files = [
-        ("looks/screens/before/home.webm", BEFORE.to_vec()),
-        ("looks/screens/after/home.webm", AFTER.to_vec()),
-    ];
-    let job = Job::pull("owner/review", pull, &format!("varying/{pull}"))
-        .at(&commit(&format!("e{pull}")), 90_000 + pull);
-    proven(&job, &look, &files, &json!({}))
+    look
+}
+
+/// The job that proves pull request `pull`.
+fn job(pull: u64) -> Job {
+    Job::pull("owner/review", pull, &format!("varying/{pull}"))
+        .at(&commit(&format!("e{pull}")), 90_000 + pull)
+}
+
+/// A done run of pull request `pull` whose film is as `look` says.
+fn changed(pull: u64, base: &str, run: u64, edit: impl Fn(&mut Value)) -> String {
+    let files = FILES.map(|(path, bytes)| (path, bytes.to_vec()));
+    proven(&job(pull), &look(base, run, edit), &files, &json!({}))
 }
 
 /// Whether the page gets the evidence of the film of `pull`, and whether its review waits.
@@ -86,8 +101,19 @@ pub(crate) fn a_film_varies_by_itself_only_as_the_very_files_the_host_knows() {
     );
     // Another film, as long and as large by what the evidence says of it.
     saved(&main.at(&base, 90_007), "passed", b"varying: another film");
-    // Main's run that still runs has not shown its film yet.
-    main.at(&base, 90_008).open(&["screens"]);
+    // Main's run took the film, but it has not ended, so its proof may still say otherwise.
+    let open = main.at(&base, 90_008);
+    let run = open.open(&["screens"]);
+    let path = "looks/screens/after/home.webm";
+    let mut film = still("home.webm", "new", None, Some(path));
+    film["kind"] = json!("film");
+    let answer = open.finished_with_look(
+        &run.id,
+        &entry("screens", "passed"),
+        &[(path, SAVED)],
+        &look_of("screens", &[film]),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
 
     let run = changed(901, &base, 90_001, |_| {});
     assert_eq!(standing(901), (true, false), "the very same three files");
@@ -100,7 +126,7 @@ pub(crate) fn a_film_varies_by_itself_only_as_the_very_files_the_host_knows() {
     let of_file = |which: &'static str| {
         move |v: &mut Value| v["films"][which] = json!(sha256(b"varying: another film"))
     };
-    let cases: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+    let cases: Vec<(&str, Edit)> = vec![
         ("a film main did not save", Box::new(of_file("saved"))),
         ("another before", Box::new(of_file("before"))),
         ("another after", Box::new(of_file("after"))),
@@ -134,6 +160,7 @@ pub(crate) fn an_open_note_holds_a_film_that_varies_by_itself() {
     let main = Job::push("owner/review", "main").at(&base, 90_009);
     saved(&main, "passed", SAVED);
     let run = changed(930, &base, 90_009, |_| {});
+    assert_eq!(standing(930), (true, false), "nobody is asked before");
     let writer = sign_in("writer-code", "/");
     let mut note = notes::ask("home.webm", "after", [0.1, 0.1, 0.2, 0.2], "Not this one");
     note["time"] = json!(1.5);
@@ -141,4 +168,57 @@ pub(crate) fn an_open_note_holds_a_film_that_varies_by_itself() {
     assert_eq!(answer.status, 201, "{}", answer.text());
     let review = review_of(930);
     assert_eq!(review["state"], "needs_change", "{review:#}");
+    assert_eq!(standing(930), (true, false), "it still varies by itself");
+}
+
+/// What an open page hears of the film of pull request `pull` as its check ends and as its run
+/// is done: whether the evidence comes with each, and whether nothing shows the feature.
+fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool) {
+    let (job, look) = (job(pull), look(base, 90_010, edit));
+    let run = job.open(&["screens"]);
+    let page = format!("/owner/review/pull/{pull}");
+    let mut browser = browser::Browser::start();
+    browser.open(&format!("{}{page}", world().worker.url));
+    browser.wait_for(&format!(
+        "location.pathname === '{page}' && document.readyState === 'complete'"
+    ));
+    browser.eval(&format!(
+        "new Promise((done) => {{ window.seen = []; \
+         const socket = new WebSocket(`ws://${{location.host}}/live{page}`); \
+         socket.onmessage = (m) => window.seen.push(JSON.parse(m.data)); \
+         socket.onopen = () => done(true); }})",
+    ));
+    browser.wait_for("window.seen.length > 0");
+    let ended = entry("screens", "passed");
+    let answer = job.finished_with_look(&run.id, &ended, &FILES, &look);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    for (_, bytes) in FILES {
+        job.send(bytes);
+    }
+    let claim = json!({"claim": "feature", "untested": ["src/lib.rs"]});
+    let answer = job.close_with(&run.id, &[ended], &[look], &FILES, &claim);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let mut hear = |which: &str| {
+        let event = format!("window.seen.map((m) => m.change ?? m).find((c) => {which})");
+        browser.wait_for(&format!("!!{event}"));
+        browser.eval(&event)
+    };
+    let finished = hear("c.kind === 'finished' && c.look");
+    let done = hear("c.kind === 'done'");
+    let varies = |look: &Value| look["items"][0]["varies"].is_object();
+    (
+        varies(&finished["look"]),
+        varies(&done["looks"][0]),
+        done.get("unshown").is_some(),
+    )
+}
+
+pub(crate) fn an_open_page_hears_only_evidence_of_files_the_host_knows() {
+    let base = commit("ba5ea");
+    let main = Job::push("owner/review", "main").at(&base, 90_010);
+    saved(&main, "passed", SAVED);
+    // A film that varies by itself shows no feature; one a person looks at may.
+    assert_eq!(heard(931, &base, |_| {}), (true, true, true));
+    let other = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    assert_eq!(heard(932, &base, other), (false, false, false));
 }

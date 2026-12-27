@@ -883,6 +883,10 @@ fn main() {
             varying::an_open_note_holds_a_film_that_varies_by_itself,
         ),
         (
+            "an_open_page_hears_only_evidence_of_files_the_host_knows",
+            varying::an_open_page_hears_only_evidence_of_files_the_host_knows,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),
