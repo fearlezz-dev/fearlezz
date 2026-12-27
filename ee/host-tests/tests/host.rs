@@ -28,8 +28,13 @@ mod local;
 mod media;
 #[path = "host/merge.rs"]
 mod merge;
+#[cfg(target_os = "linux")]
+#[path = "host/network.rs"]
+mod network;
 #[path = "host/notes.rs"]
 mod notes;
+#[path = "host/owner.rs"]
+mod owner;
 #[path = "host/push.rs"]
 mod push;
 #[path = "host/reconcile.rs"]
@@ -176,6 +181,11 @@ const AT_ONCE: usize = 4;
 
 fn main() {
     let mut args = Arguments::from_args();
+    // Before anything starts, so all of it is on it. A list starts nothing.
+    #[cfg(target_os = "linux")]
+    if !args.list {
+        network::own(worker::build);
+    }
     // `--test-threads` still decides, to measure with another number.
     args.test_threads.get_or_insert_with(|| {
         std::thread::available_parallelism().map_or(AT_ONCE, |cores| cores.get().min(AT_ONCE))
@@ -254,6 +264,18 @@ fn main() {
         (
             "a_run_takes_calls_only_from_its_own_repository_and_ref",
             a_run_takes_calls_only_from_its_own_repository_and_ref,
+        ),
+        (
+            "a_run_is_written_only_by_its_own_workflow_run_and_attempt",
+            owner::a_run_is_written_only_by_its_own_workflow_run_and_attempt,
+        ),
+        (
+            "a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token",
+            owner::a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token,
+        ),
+        (
+            "legs_the_gate_and_a_retry_write_their_own_runs",
+            owner::legs_the_gate_and_a_retry_write_their_own_runs,
         ),
         (
             "a_closed_run_takes_nothing_more",
@@ -1149,6 +1171,11 @@ fn main() {
         ),
         #[cfg(target_os = "linux")]
         (
+            "the_tests_settled_which_network_they_run_on",
+            the_tests_settled_which_network_they_run_on,
+        ),
+        #[cfg(target_os = "linux")]
+        (
             "the_workers_state_lies_in_memory",
             worker::the_workers_state_lies_in_memory,
         ),
@@ -1180,6 +1207,19 @@ fn main() {
         world.worker.clear(conclusion.has_failed());
     }
     conclusion.exit();
+}
+
+/// Their own has only loopback; the machine's is used only when it allows no other, which is said.
+#[cfg(target_os = "linux")]
+fn the_tests_settled_which_network_they_run_on() {
+    let settled = network::settled().expect("main settles it before any test");
+    if settled == network::Network::Own {
+        assert_eq!(
+            network::interfaces(),
+            ["lo"],
+            "their own network has only loopback"
+        );
+    }
 }
 
 /// Runs one test once the world is up. Starting the worker builds it, which can take minutes,
@@ -5692,6 +5732,8 @@ impl Job {
             "head_ref": head_ref,
             "event_name": event,
             "sha": self.sha.as_deref().unwrap_or(&self.head),
+            "run_id": self.workflow_run.to_string(),
+            "run_attempt": self.attempt.to_string(),
             "iat": now,
             "nbf": now,
             "exp": now + 300,

@@ -40,7 +40,11 @@ fetched afresh for each call. The host checks its signature against GitHub's key
 audience and expiry, and takes the repository from its `repository` claim. A token only ever
 acts for its own repository. A run for a pull request needs a token whose `head_ref` is the
 run's branch (and whose `ref` is `refs/pull/<n>/merge`); a run for a push needs `ref` =
-`refs/heads/<branch>`. Only a token for the ref that opened a run writes it.
+`refs/heads/<branch>`. To open a run its `run_id` and `run_attempt` claims must be the workflow
+run and attempt the run's source names, and only a token for the same ref, workflow run and
+attempt writes the run (`401` for one that names none): another workflow, a later push or a retry
+opens a run of its own. What a token reads of a run goes by its repository and ref, the files it
+sends by its repository.
 
 A developer's machine speaks the same protocol for a **local run**, with the CLI's host token
 (`fzh_…`, see The CLI) instead: `fearlezz run` streams every run once the developer signed in
@@ -69,11 +73,11 @@ The bodies are the serde types of `crates/fearlezz-proof/src/events.rs`.
 | `POST /api/v2/runs/<run>/done` | Body `{"proof": <proof.json>, "files": {...}}`: every file of the bundle. `409 {"error", "missing": [...]}` while a blob is missing (send them and say done again), and `409 {"error"}` once the run is closed or when a local run shows another still, or another content of a picture, than it already did; otherwise the run is done, the proof's entries and looks are the checks' final word, and it answers `200 {"url": "<page url>"}`. |
 
 A refusal answers `{"error": "<what to do>"}` with `401` for a token that does not pass, `403`
-for a repository without the app or a token for another repository or ref, `400` for a body
-the host cannot read (an unknown `proof.json` schema, bytes that do not hash to their name, a
-`Content-Length` other than the file's size), `404` for a run of another repository, `409`
-for a run that is done, or a blob no run of the repository names, and `426` when `POST
-/api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
+for a repository without the app or a token for another repository, ref, workflow run or
+attempt, `400` for a body the host cannot read (an unknown `proof.json` schema, bytes that do
+not hash to their name, a `Content-Length` other than the file's size), `404` for a run of
+another repository, `409` for a run that is done, or a blob no run of the repository names, and
+`426` when `POST /api/v2/runs` comes from a CLI older than `CLI_MINIMUM`.
 
 Every call of the CLI names its version in its `User-Agent` (`fearlezz/0.5.4`); one that names
 none, as every CLI before 0.5.4, counts as `0.0.0`. `CLI_MINIMUM` (`wrangler.toml`, `0.0.0`
@@ -135,12 +139,13 @@ strip, and that the page's comparison answers what the CLI answers for the same 
 `fearlezz run ee-page-look`, or with `bunx playwright test --update-snapshots=all` in
 `ee/app`; the stills land in `e2e/stills`, the films in `e2e/films` and the text in `e2e/texts`. The
 tests start one browser for every two processors the run may use, so a CPU quota lowers it too;
-`--workers` sets another number. On Linux they run on a network of their own, with only loopback, the
-page's server and the browsers together (`ee/app/e2e/network.ts`): Chromium gives up what it is
-loading whenever the machine's network changes, so a container starting anywhere on the machine left
-a page blank until its test ran out of time. A machine that allows no such network (it needs
-unprivileged user namespaces, and `unshare`, `setpriv` and `ip`) runs the same tests on its own, and
-the first line they print says so with the reason. A page test can therefore reach nothing outside.
+`--workers` sets another number. On Linux they run on a network of their own, with only loopback,
+the page's server and the browsers together (`crates/fearlezz/e2e/network.ts`, which `asks-page`
+uses too): Chromium gives up what it is loading whenever the machine's network changes, so a
+container starting anywhere on the machine left a page blank until its test ran out of time. A
+machine that allows no such network (it needs unprivileged user namespaces, and `unshare`, `setpriv`
+and `ip`) runs the same tests on its own, and the first line they print says so with the reason. A
+page test can therefore reach nothing outside.
 Playwright's UI mode (`--ui`) stays on the machine's network, so a browser can open it.
 
 **Records.** D1 bills every row written, each index row of it too, so a run's records grow with
@@ -971,7 +976,10 @@ read it, and their role on it.
 (Solid, TypeScript and Vite, run with bun; the worker's build builds it into its static
 assets), and `host-tests` drives the worker over HTTP under `wrangler dev --local` against a
 fake GitHub, and its pages in headless Chrome (Google Chrome or Chromium, from `/Applications`
-or `PATH`) over the DevTools protocol on a pipe. Inside `devenv shell`,
+or `PATH`) over the DevTools protocol on a pipe. On Linux these tests, the worker and Chrome run on
+a network of their own as the page tests do (`host-tests/tests/host/network.rs`), once the worker is
+built, since a first build fetches what it needs; a machine that allows none runs them on its own
+network and they say so. Inside `devenv shell`,
 `cargo test --manifest-path ee/Cargo.toml` builds the worker and runs them, and
 `bun test ee/app` runs the page's own tests. Fearlezz proves it with the `fmt/ee`,
 `clippy/ee`, `tests/ee`, `ee-page-types` and `ee-page-tests` checks.
