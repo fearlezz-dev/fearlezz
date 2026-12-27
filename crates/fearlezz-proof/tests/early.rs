@@ -26,6 +26,7 @@ fn still(change: Change) -> Item {
         diff: None,
         webp: None,
         marks: None,
+        blank: false,
         before_marks: None,
         parts: None,
     }

@@ -15,14 +15,23 @@ stage = "look"
 "#;
 
 /// Takes the pictures `src/pictures.sh` lists: `still <file> <colour> [filter]` and
-/// `film <file> <colour> [filter]`, each a canvas of that colour with the filter drawn on it.
+/// `film <file> <colour> [filter]`, each a canvas of that colour with the filter drawn on it;
+/// `recorded` is a film as Playwright records one.
 const RECORD: &str = r#"set -e
 take() {
   ffmpeg -v error -nostdin -f lavfi -i "color=c=$3:s=160x120:r=10:d=$4" -vf "${5:-null}" $6 "$FEARLEZZ_OUT/$2"
   echo "{\"kind\":\"$1\",\"file\":\"$2\"}" >> "$FEARLEZZ_OUT/proof.jsonl"
 }
 still() { take still "$1" "$2" 1 "$3" "-frames:v 1"; }
-film() { take film "$1" "$2" 1 "$3" ""; }
+film() {
+  drawn=${3:-null}
+  # Without a palette of its own ffmpeg speckles a plain GIF.
+  case "$1" in *.gif) drawn="$drawn,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none" ;; esac
+  take film "$1" "$2" 1 "$drawn" ""
+}
+recorded() {
+  take film "$1" "$2" 1 "$3" "-c:v libvpx -qmin 0 -qmax 50 -crf 8 -deadline realtime -speed 8 -b:v 1M"
+}
 . ./src/pictures.sh
 "#;
 
@@ -68,6 +77,79 @@ fn told(before: &str, after: &str) -> String {
     let (out, text) = proven(&repo(CONFIG, before, after), &[]);
     assert_eq!(out.contains(HEAD), text.contains(HEAD), "{out}\n{text}");
     out
+}
+
+/// The pictures the proof's bundle calls blank, when the change takes `after` instead of
+/// `before`.
+fn found(before: &str, after: &str) -> Vec<String> {
+    let repo = repo(CONFIG, before, after);
+    let dir = repo.path(".runs/proof");
+    let out = repo.fz(&["run", "--ci", "--proof", dir.to_str().unwrap()]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let proof: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("proof.json")).unwrap()).unwrap();
+    let items = proof["looks"][0]["items"].as_array().unwrap();
+    let blank = items.iter().filter(|i| i["blank"] == true);
+    let mut names: Vec<String> = blank
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Plain films come out of a recorder with a shade of noise and a rough first frame.
+#[test]
+fn the_bundle_names_the_blank_pictures_whatever_recorded_them() {
+    let after = format!(
+        "{HOME}still a.png white\nstill b.png black@0.0 format=rgba\nstill c.jpg gray\n\
+         film d.gif white\nfilm e.webm white\nfilm f.webm 0x121317\nrecorded g.webm white\n\
+         recorded h.webm 0x121317\nrecorded i.webm 0xF5F5F5\n"
+    );
+    let blank = [
+        "a.png", "b.png", "c.jpg", "d.gif", "e.webm", "f.webm", "g.webm", "h.webm", "i.webm",
+    ];
+    assert_eq!(found(HOME, &after), blank);
+}
+
+/// What a person can barely see is still something on the screen, also after compression.
+#[test]
+fn faint_and_short_content_is_never_blank() {
+    let card = |shade: &str| format!("\"drawbox=x=20:y=30:w=60:h=40:color={shade}:t=fill\"");
+    let on_white = card("0xFDFDFD");
+    let on_dark = card("0x151619");
+    let mut after = HOME.to_string();
+    for (taken, drawn) in [
+        ("still a.png white", card("0xFEFEFE")),
+        ("film b.webm white", on_white.clone()),
+        ("recorded c.webm white", on_white),
+        ("film d.webm 0x121317", on_dark.clone()),
+        ("recorded e.webm 0x121317", on_dark),
+        (
+            "recorded f.webm white",
+            "\"drawbox=w=60:h=40:color=blue:t=fill:enable='eq(n,5)'\"".into(),
+        ),
+        // The whole screen turns another colour: a flash of a loading page, say.
+        (
+            "film g.gif white",
+            "\"drawbox=color=gray:t=fill:enable='gte(n,5)'\"".into(),
+        ),
+        (
+            "recorded h.webm white",
+            "\"drawbox=color=0xE8E8E8:t=fill:enable='gte(n,5)'\"".into(),
+        ),
+    ] {
+        after += &[taken, " ", &drawn, "\n"].concat();
+    }
+    assert_eq!(found(HOME, &after), Vec::<String>::new());
+}
+
+#[test]
+fn only_a_picture_that_showed_something_before_can_go_blank() {
+    let before = format!(
+        "{HOME}still plain.png white\nfilm film.gif white drawbox=w=60:h=40:color=blue:t=fill\n"
+    );
+    let after = "still home.png gray\nstill plain.png gray\nfilm film.gif white\n";
+    assert_eq!(found(&before, after), ["film.gif", "home.png"]);
 }
 
 #[test]
@@ -161,7 +243,7 @@ fn quoted(line: &str) -> String {
 /// Compression leaves a little noise on a film with nothing on it.
 #[test]
 fn a_compressed_film_with_nothing_on_it_is_told() {
-    let out = told(HOME, &format!("{HOME}film empty.webm 0x3A7BD5\n"));
+    let out = told(HOME, &format!("{HOME}recorded empty.webm white\n"));
     assert!(out.contains("1 picture of `screens` is blank"), "{out}");
 }
 

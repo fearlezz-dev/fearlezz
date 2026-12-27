@@ -574,7 +574,8 @@ pub(crate) fn look(
         Ok(Some(run)) => run,
         Ok(None) if has_media(result) => return Ok(LookOutcome::SameInputs),
         Err(e) if has_media(result) => {
-            return without_before(check, result, common, &format!("{e:#}")).map(LookOutcome::Done);
+            return without_before(check, result, common, NoBefore::Failed(format!("{e:#}")))
+                .map(LookOutcome::Done);
         }
         Ok(None) | Err(_) => return Ok(LookOutcome::NoMedia),
     };
@@ -607,24 +608,24 @@ pub(crate) fn look(
     Ok(LookOutcome::Done(look))
 }
 
+/// Why there is no before to compare with, as a person reads it.
+pub(crate) enum NoBefore {
+    /// The base commit could not give one, so nobody saw these pictures yet.
+    Failed(String),
+    /// A push to the default branch, whose pull request showed them.
+    Pushed(String),
+}
+
 /// The look when there is no before: every picture is new and shows as such, so a missing
 /// base never lets changed pictures through unseen.
 pub(crate) fn without_before(
     check: &Check,
     result: &RunResult,
     common: &Path,
-    reason: &str,
+    why: NoBefore,
 ) -> Result<Look> {
     let dir = look_dir(common, check, "", &result.id);
-    build(
-        check,
-        None,
-        result,
-        "",
-        Some(reason.to_string()),
-        None,
-        &dir,
-    )
+    build(check, None, result, "", Some(why), None, &dir)
 }
 
 /// One folder per pair of runs and the pictures called flaky, with a short name people can
@@ -644,7 +645,7 @@ fn build(
     before: Option<&RunResult>,
     after: &RunResult,
     base_commit: &str,
-    no_before: Option<String>,
+    no_before: Option<NoBefore>,
     note: Option<String>,
     dir: &Path,
 ) -> Result<Look> {
@@ -683,6 +684,7 @@ fn build(
             diff: None,
             webp: None,
             marks: marks_of(&after.proofs, &a.file),
+            blank: false,
             before_marks: b.and_then(|(run, b)| marks_of(&run.proofs, &b.file)),
             parts: check.pictures.parts(a),
         };
@@ -713,6 +715,7 @@ fn build(
                 diff: None,
                 webp: None,
                 marks: None,
+                blank: false,
                 before_marks: before.and_then(|run| marks_of(&run.proofs, &b.file)),
                 parts: check.pictures.parts(b),
             },
@@ -720,21 +723,30 @@ fn build(
         ));
     }
 
-    let mut items = compare_all(check, &pending)?;
+    let shown = matches!(no_before, Some(NoBefore::Pushed(_)));
+    let mut items = compare_all(check, &pending, (!shown).then_some(stage))?;
     items.sort_by(|a, b| a.change.cmp(&b.change).then(a.name.cmp(&b.name)));
 
     let look = Look {
         check: check.id.clone(),
         base_commit: base_commit.to_string(),
         base_result: before.map(|b| b.id.clone()).unwrap_or_default(),
-        no_before,
+        no_before: no_before.map(|why| match why {
+            NoBefore::Failed(why) | NoBefore::Pushed(why) => why,
+        }),
         note,
         items,
         dir: dir.to_path_buf(),
     };
     fs::write(stage.join("look.json"), serde_json::to_vec_pretty(&look)?)?;
-    // Publish a new comparison in one rename. A repair keeps the old paths, replacing
-    // whole files only, with the manifest last. Never truncate an existing inode.
+    publish(stage, dir, copied.keys())?;
+    Ok(look)
+}
+
+/// Publishes the comparison in `stage`, with its media `files`, at `dir` in one rename. A repair
+/// keeps the old paths, replacing whole files only, with the manifest last. It never truncates an
+/// existing inode.
+fn publish<'f>(stage: &Path, dir: &Path, files: impl Iterator<Item = &'f String>) -> Result<()> {
     if let Err(error) = fs::rename(stage, dir) {
         if !dir.symlink_metadata()?.is_dir() {
             return Err(error.into());
@@ -745,19 +757,40 @@ fn build(
             media.symlink_metadata()?.is_dir(),
             "expected a media folder"
         );
-        for rel in copied.keys() {
+        for rel in files {
             fs::rename(stage.join(rel), dir.join(rel))?;
         }
         fs::rename(stage.join("look.json"), dir.join("look.json"))?;
     }
-    Ok(look)
+    Ok(())
 }
 
-/// Compares every item that has a before, a few at a time.
-fn compare_all(check: &Check, pending: &[(Item, Option<(PathBuf, PathBuf)>)]) -> Result<Vec<Item>> {
+/// Compares every item that has a before, a few at a time, and with `media`, the folder their
+/// files are in, tells which are blank.
+fn compare_all(
+    check: &Check,
+    pending: &[(Item, Option<(PathBuf, PathBuf)>)],
+    media: Option<&Path>,
+) -> Result<Vec<Item>> {
+    // Without ffmpeg none can be told, which is said once rather than of each.
+    let media = media.filter(|_| {
+        let missing = pending
+            .iter()
+            .any(|(item, _)| may_be_blank(item))
+            .then(crate::ffmpeg::missing)
+            .flatten();
+        if let Some(missing) = &missing {
+            eprintln!("could not tell whether a picture is blank: {missing}");
+        }
+        missing.is_none()
+    });
     // Decoding and comparing is heavy work, so it waits its turn on this machine, unless the
     // check says it is light.
-    let _slot = if !check.light && pending.iter().any(|(_, pair)| pair.is_some()) {
+    let _slot = if !check.light
+        && pending
+            .iter()
+            .any(|(item, pair)| pair.is_some() || media.is_some() && may_be_blank(item))
+    {
         crate::queue::slot(&format!("look {}", check.id))?
     } else {
         None
@@ -771,7 +804,15 @@ fn compare_all(check: &Check, pending: &[(Item, Option<(PathBuf, PathBuf)>)]) ->
         let done: Result<Vec<Item>> = std::thread::scope(|s| {
             let handles: Vec<_> = chunk
                 .iter()
-                .map(|(item, pair)| s.spawn(move || compare_one(item, pair.as_ref())))
+                .map(|(item, pair)| {
+                    s.spawn(move || {
+                        let mut item = compare_one(item, pair.as_ref());
+                        if let Some(media) = media {
+                            item.blank = went_blank(&item, media);
+                        }
+                        item
+                    })
+                })
                 .collect();
             handles
                 .into_iter()
@@ -829,6 +870,28 @@ fn compare_one(item: &Item, pair: Option<&(PathBuf, PathBuf)>) -> Item {
         }
     }
     item
+}
+
+/// Whether an item is a picture that may have nothing on it which its before, if any, had.
+fn may_be_blank(item: &Item) -> bool {
+    item.kind != TEXT && matches!(item.change, Change::New | Change::Changed)
+}
+
+/// Whether nothing is on a new or changed picture, while its before, if any, had something on
+/// it: a screen that is plain on purpose was plain before. One that cannot be read is not called
+/// blank, and says so.
+fn went_blank(item: &Item, dir: &Path) -> bool {
+    let (true, Some(after)) = (may_be_blank(item), &item.after) else {
+        return false;
+    };
+    let told = media::blank(&dir.join(after)).and_then(|now| match &item.before {
+        Some(before) if now => Ok(!media::blank(&dir.join(before))?),
+        _ => Ok(now),
+    });
+    told.unwrap_or_else(|e| {
+        eprintln!("could not tell whether {} is blank: {e:#}", item.name);
+        false
+    })
 }
 
 #[cfg(test)]
