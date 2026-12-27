@@ -51,6 +51,22 @@ struct Film {
 }
 
 impl Saved {
+    /// Those the evidence in `looks`, of work `work`, names, for what must go on without them:
+    /// when they cannot be read that is logged and none is known, so a person is asked. A
+    /// person's own word on a picture takes [`Saved::of`], which refuses it then.
+    pub(crate) async fn known<'a>(
+        db: &D1Database,
+        work: &str,
+        looks: impl IntoIterator<Item = &'a Look>,
+    ) -> Saved {
+        Saved::of(db, work, looks).await.unwrap_or_else(|error| {
+            worker::console_error!(
+                "no evidence of a film of work {work} counts, since the saved films could not be read: {error}"
+            );
+            Saved(Vec::new())
+        })
+    }
+
     /// Those the evidence in `looks`, of work `work`, names. Asks nothing when there is none.
     pub(crate) async fn of<'a>(
         db: &D1Database,
@@ -101,17 +117,25 @@ impl Saved {
 }
 
 /// `proof` as it will read back once `run` is done with `files`: what it says is said to pages
-/// before it is stored.
+/// before it is stored. Evidence that cannot be checked is left out and never fails the run.
 pub(crate) async fn checked(
     db: &D1Database,
     run: &RunRow,
     mut proof: Proof,
     files: &events::Files,
-) -> worker::Result<Proof> {
-    let saved = Saved::of(db, &run.work, &proof.looks).await?;
+) -> Proof {
+    let saved = Saved::known(db, &run.work, &proof.looks).await;
     let items = proof.looks.iter().flat_map(|look| &look.items);
     let mut held = if items.clone().any(|item| item.varies.is_some()) {
-        work::held(db, &run.id, items).await?
+        work::held(db, &run.id, items)
+            .await
+            .unwrap_or_else(|error| {
+                worker::console_error!(
+                    "no evidence in run {} counts but of the files its end names: {error}",
+                    run.id
+                );
+                Files::new()
+            })
     } else {
         Files::new()
     };
@@ -123,5 +147,5 @@ pub(crate) async fn checked(
     for look in &mut proof.looks {
         saved.check(look, &held);
     }
-    Ok(proof)
+    proof
 }

@@ -909,6 +909,10 @@ fn main() {
             varying::an_open_page_hears_only_evidence_of_files_the_host_knows,
         ),
         (
+            "a_run_is_done_and_asks_though_its_evidence_cannot_be_read",
+            varying::a_run_is_done_and_asks_though_its_evidence_cannot_be_read,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),

@@ -285,7 +285,7 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                     ..
                 } => {
                     let held = held(db, &run, &look.items).await?;
-                    let saved = Saved::of(db, work, [&*look]).await?;
+                    let saved = Saved::known(db, work, [&*look]).await;
                     saved.check(&mut look, &held);
                     let (look, keys) = shown(*look, &held).unzip();
                     Change::Finished {
@@ -302,7 +302,7 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                     ..
                 } => {
                     let held = held(db, &run, looks.iter().flat_map(|look| &look.items)).await?;
-                    let saved = Saved::of(db, work, &looks).await?;
+                    let saved = Saved::known(db, work, &looks).await;
                     for look in &mut looks {
                         saved.check(look, &held);
                     }
@@ -724,7 +724,7 @@ async fn assemble(
         let of_checks = run.checks.iter().filter_map(|c| c.look.as_ref());
         of_checks.chain(proof.iter().flat_map(|p| &p.looks))
     });
-    let saved = Saved::of(db, work, looks).await?;
+    let saved = Saved::known(db, work, looks).await;
     for (run, proof, files) in &mut read_back {
         for look in run.checks.iter_mut().filter_map(|c| c.look.as_mut()) {
             saved.check(look, files);
