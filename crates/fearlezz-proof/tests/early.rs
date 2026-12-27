@@ -104,6 +104,7 @@ fn ci(id: &str, leg: Option<&str>, key: &str) -> (Run, Option<Proof>) {
             since: BTreeMap::new(),
             look: Some(look.clone()),
         }],
+        unshown: Vec::new(),
     };
     let proof = Proof {
         looks: vec![look],
