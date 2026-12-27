@@ -96,6 +96,35 @@ test("a local run of a default branch says only that, passed or failed, where CI
   await stills(page, "repositories/local-run");
 });
 
+test("a local run of the person's own work says only that, and keeps what failed and what waits", async ({ page }) => {
+  const home = HOME_STATES.waits!.home as Home;
+  const work = home.mine.find((w) => w.latest?.source.kind === "local")!;
+  const mine = (n: number, more: Partial<typeof work>) => ({ ...work, path: `${work.path}-${n}`, work: { ...work.work, branch: `${work.work.branch}-${n}` }, ...more });
+  const latest = work.latest!;
+  const ci = { ...latest, source: home.repositories[0]!.main!.latest!.source, failed: 0 };
+  const failed = mine(1, {});
+  const passed = mine(2, { standing: "passed", word: "passed", latest: { ...latest, failed: 0 } });
+  const waits = mine(3, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: { ...latest, failed: 0 } });
+  const proven = mine(4, { standing: "passed", word: "passed", latest: ci });
+  const at = (w: typeof work) => page.locator(`[data-listed="${w.path}"]`);
+
+  await show(page, LIST, { home: { ...home, mine: [failed, passed, waits, proven] } });
+  for (const w of [failed, passed]) {
+    await expect(at(w).locator(".bp-mark")).toHaveText("local run");
+    await expect(at(w).locator(".bp-mark")).toHaveClass(/bp-mark-quiet/);
+    await expect(at(w)).toHaveAttribute("data-state", "local");
+    await expect(at(w)).toContainText("local run, not reviewed");
+    await expect(at(w)).not.toContainText("passed");
+  }
+  await expect(at(failed)).toContainText("2 failed");
+  await expect(at(failed).getByRole("link")).toHaveAccessibleDescription(/2 failed local run$/);
+  await expect(at(waits).locator(".bp-mark")).toHaveText("waits for a person");
+  await expect(at(waits)).toContainText("1 open note · local run, not reviewed");
+  await expect(at(proven).locator(".bp-mark")).toHaveText("passed");
+  await expect(at(proven).locator(".bp-mark")).toHaveClass(/bp-mark-strong is-ok/);
+  await stills(page, "repositories/local-work");
+});
+
 test("the page is read again when a person returns to it, and keeps the focus", async ({ page }) => {
   await show(page, LIST, HOME_STATES.waits!);
   const link = row(page, REPOSITORY).getByRole("link");
