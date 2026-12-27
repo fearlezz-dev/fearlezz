@@ -70,11 +70,12 @@ export function sections(state: Works): { main: Listed | undefined; groups: Grou
 }
 
 /** The works with `listed` in place of the same work, newest activity first; the same works
- * when they hold that work's change already (by its sequence number). */
+ * when they hold that work's change already (by its sequence number). A work is its branch's:
+ * its address changes once a pull request opens. */
 export function upsert(state: Works, listed: Listed): Works {
-  const old = state.works.find((w) => w.path === listed.path);
+  const old = state.works.find((w) => w.work.branch === listed.work.branch);
   if (old && old.seq >= listed.seq) return state;
-  const works = [listed, ...state.works.filter((w) => w.path !== listed.path)];
+  const works = [listed, ...state.works.filter((w) => w.work.branch !== listed.work.branch)];
   works.sort((a, b) => b.active - a.active);
   return { ...state, works };
 }

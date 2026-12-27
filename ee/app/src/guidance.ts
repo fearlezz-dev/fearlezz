@@ -22,7 +22,10 @@ function needsAction(listed: Listed): boolean {
     case "cancelled":
     case "conflict":
       return true;
+    // A local run moves no review, so what waited before it still does. CI's makes the proof
+    // anew: what waits is known once it is there.
     case "running":
+      return isLocal(listed) && listed.waits.length > 0;
     case "passed":
     case "none":
       return false;
@@ -41,11 +44,11 @@ function ask(listed: Listed): { detail: string; act: string } {
     case "cancelled":
     case "conflict":
       return { detail: [listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
-    // Only its conflict stops it.
+    // Its conflict stops it, or without one, what waits does while a local run goes.
     case "running":
     case "passed":
     case "none":
-      return { detail: [...conflict, ...listed.waits].join(", "), act: "See why" };
+      return { detail: [...conflict, ...listed.waits].join(", "), act: base ? "See why" : "Review it" };
   }
 }
 
@@ -56,10 +59,11 @@ function branchAsks(main: Listed): { detail: string; act: string } | undefined {
   return main.notes > 0 ? { detail: `${main.notes} open ${main.notes === 1 ? "note" : "notes"}`, act: "Review it" } : undefined;
 }
 
-/** What Admin holds that a person must settle, in a few words. What is owed to GitHub and goes
- * out by itself is not among it. */
-function held(admin: Admin): string {
-  const n = admin.stuck.length;
+/** What Admin holds that a person must settle, in a few words, but for the stuck reviews of the
+ * works `asked` for already (by path), whose own pages say it. What is owed to GitHub and goes out
+ * by itself is not among it. */
+function held(admin: Admin, asked: Set<string>): string {
+  const n = admin.stuck.filter((s) => !asked.has(s.path)).length;
   const stuck = n === 0 ? "" : n === 1 ? "1 review is stuck" : `${n} reviews are stuck`;
   const refused = admin.owed.blocked.length > 0 ? "GitHub refused what the host sent" : "";
   return [stuck, refused].filter(Boolean).join(", and ");
@@ -78,7 +82,8 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
     steps.push({ kind: "change", name: pull?.title || first.work.branch, ...(pull ? { number: pull.number } : {}), ...ask(first), path: first.path });
   }
   if (more.length > 0) steps.push({ kind: "more", name: `${state.cut ? "At least " : ""}${more.length === 1 ? "1 more change needs action" : `${more.length} more changes need action`}`, act: "Show them", section: "work" });
-  const waits = admin && held(admin);
+  const asked = [...(main && asks ? [main] : []), ...(first ? [first, ...more] : [])];
+  const waits = admin && held(admin, new Set(asked.map((w) => w.path)));
   if (waits) steps.push({ kind: "admin", name: waits, act: "Go to Admin", section: "admin" });
   return steps;
 }
