@@ -323,7 +323,9 @@ is never shown as nothing waiting. The band of every page names how many asks wa
 
 `/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
 branch stands and how much of its open work waits for a person or fails, then the person's own
-open work; keys 1 and 2 jump between them. What waits for the person is not listed again: one
+open work; keys 1 and 2 jump between them. A newest run that is a local one is marked only as that,
+never as passed or failed, and the line under a work's title keeps what failed in it; that a work
+waits for a person or conflicts is said as ever. What waits for the person is not listed again: one
 line leads to the overview by its own count of `asks`. When GitHub did not answer about a
 repository, or some are still being found, the page says so and never says that nothing waits; a
 host that cannot answer keeps what it said before, with Try again. Signed out it is the landing.
