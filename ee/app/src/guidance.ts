@@ -60,10 +60,10 @@ function branchAsks(main: Listed): { detail: string; act: string } | undefined {
 }
 
 /** What Admin holds that a person must settle, in a few words, but for the stuck reviews of the
- * works `asked` for already (by path), whose own pages say it. What is owed to GitHub and goes out
- * by itself is not among it. */
-function held(admin: Admin, asked: Set<string>): string {
-  const n = admin.stuck.filter((s) => !asked.has(s.path)).length;
+ * branches `said` to have stopped already, whose own pages say why. What is owed to GitHub and
+ * goes out by itself is not among it. */
+function held(admin: Admin, said: Set<string>): string {
+  const n = admin.stuck.filter((s) => !said.has(s.branch)).length;
   const stuck = n === 0 ? "" : n === 1 ? "1 review is stuck" : `${n} reviews are stuck`;
   const refused = admin.owed.blocked.length > 0 ? "GitHub refused what the host sent" : "";
   return [stuck, refused].filter(Boolean).join(", and ");
@@ -82,8 +82,8 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
     steps.push({ kind: "change", name: pull?.title || first.work.branch, ...(pull ? { number: pull.number } : {}), ...ask(first), path: first.path });
   }
   if (more.length > 0) steps.push({ kind: "more", name: `${state.cut ? "At least " : ""}${more.length === 1 ? "1 more change needs action" : `${more.length} more changes need action`}`, act: "Show them", section: "work" });
-  const asked = [...(main && asks ? [main] : []), ...(first ? [first, ...more] : [])];
-  const waits = admin && held(admin, new Set(asked.map((w) => w.path)));
+  const stopped = [main, first, ...more].filter((w) => w !== undefined).filter((w) => w.standing === "cancelled" && !isLocal(w));
+  const waits = admin && held(admin, new Set(stopped.map((w) => w.work.branch)));
   if (waits) steps.push({ kind: "admin", name: waits, act: "Go to Admin", section: "admin" });
   return steps;
 }

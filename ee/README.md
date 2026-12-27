@@ -205,9 +205,9 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   default branch when it failed, stopped, conflicts or waits for a person (after a local
   run only for its open notes; beside the name it says only that it is one, as `/repositories`
   does), the first open change that needs something with what it asks (also while a local run of
-  it goes, which moves no review; while CI runs, what waits is known once it is done), how many more
-  do, and what Admin holds that does not settle by itself (a stuck review of a work not asked for
-  already, whose own page says so, or a record GitHub refused; what is only owed goes out by
+  it goes, which moves no review; while its newest run is CI's and still going, what waits is known once
+  that is done), how many more do, and what Admin holds that does not settle by itself (a stuck
+  review, unless its work is named already as stopped, whose own page says why, or a record GitHub refused; what is only owed goes out by
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
   own, and says that no change needs action only while the page is connected, with beside it that
   more works may be open than are listed, or that what waits in Admin is not known (still loading,
