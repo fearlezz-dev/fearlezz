@@ -290,13 +290,28 @@ fn ci_may_open(token: &Token, open: &Open) -> Result<(), Refusal> {
             format!("the token is for {}, not {what}", token.git_ref),
         ));
     }
-    Ok(())
+    of_its_attempt(token, &open.source)
+}
+
+/// Refuses a token of another workflow run or attempt than `source` names: a ref has many, and
+/// each speaks only for itself.
+fn of_its_attempt(token: &Token, source: &Source) -> Result<(), Refusal> {
+    if token.is_of(source) {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        403,
+        format!(
+            "the token is for attempt {} of workflow run {}, not the one this run is of",
+            token.run_attempt, token.run_id
+        ),
+    ))
 }
 
 /// The run `id`, when the writer may write it. Only a CI token of the run's own repository
 /// finds a CI run, and only one for the same ref (the same pull request, or the same pushed
-/// branch) may write it; a person's CLI finds only their own local runs, while they may write
-/// the repository. A closed run takes nothing more.
+/// branch), workflow run and attempt may write it; a person's CLI finds only their own local
+/// runs, while they may write the repository. A closed run takes nothing more.
 async fn writable(
     env: &Env,
     config: &Config,
@@ -305,6 +320,9 @@ async fn writable(
     id: &str,
 ) -> Result<RunRow, Refusal> {
     let row = owned(env, config, db, writer, id).await?;
+    if let Writer::Ci(token) = writer {
+        of_its_attempt(token, &row.source()?)?;
+    }
     if work::state(&row.state) != RunState::Running {
         return Err(closed());
     }
@@ -343,8 +361,9 @@ async fn write_keeping(
     }
 }
 
-/// The run `id`, when the writer may write it, open or closed: what `writable` finds before it
-/// asks whether the run still takes writes.
+/// The run `id`, when the writer may read what it says, open or closed: what `writable` finds
+/// before it asks whether the writer is of its workflow run and attempt and whether the run
+/// still takes writes.
 async fn owned(
     env: &Env,
     config: &Config,

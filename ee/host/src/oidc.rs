@@ -2,9 +2,14 @@
 //! keys, from GitHub's issuer, for this host, not expired. Its claims say which repository and
 //! ref the run is for, and a token only ever acts for its own repository.
 
+use std::fmt::Display;
+use std::str::FromStr;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Deserialize;
+use fearlezz_proof::events::Source;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use worker::{Env, Fetch, Request, Url};
 
@@ -25,6 +30,12 @@ pub struct Token {
     pub event: String,
     /// The commit the event names: for a push, the commit pushed.
     pub sha: String,
+    /// The workflow run (`GITHUB_RUN_ID`), the caller's for a reusable workflow. Running it
+    /// again keeps it.
+    pub run_id: u64,
+    /// The workflow run's attempt (`GITHUB_RUN_ATTEMPT`), also when only some of its jobs ran
+    /// again.
+    pub run_attempt: u32,
 }
 
 impl Token {
@@ -41,6 +52,12 @@ impl Token {
     /// Whether the run is for a push of this branch.
     pub fn is_for_branch(&self, branch: &str) -> bool {
         self.git_ref == format!("refs/heads/{branch}")
+    }
+
+    /// Whether `source` is a job of the very workflow run and attempt the token was made in.
+    pub(crate) fn is_of(&self, source: &Source) -> bool {
+        matches!(source, Source::Ci { run_id, run_attempt, .. }
+            if *run_id == self.run_id && *run_attempt == self.run_attempt)
     }
 }
 
@@ -75,8 +92,8 @@ pub async fn check(req: &Request, env: &Env, config: &Config) -> Result<Token, R
     if !crypto::rs256_verify(&key, &decode(signature)?, signed.as_bytes()).await? {
         return Err(refused("bad signature"));
     }
-    let claims: Claims =
-        serde_json::from_slice(&decode(body)?).map_err(|_| refused("missing claims"))?;
+    let claims: Claims = serde_json::from_slice(&decode(body)?)
+        .map_err(|e| refused(&format!("its claims cannot be read: {e}")))?;
     if claims.iss != config.oidc_issuer {
         return Err(refused("wrong issuer"));
     }
@@ -99,6 +116,8 @@ pub async fn check(req: &Request, env: &Env, config: &Config) -> Result<Token, R
         head_ref: claims.head_ref,
         event: claims.event_name,
         sha: claims.sha,
+        run_id: claims.run_id,
+        run_attempt: claims.run_attempt,
     })
 }
 
@@ -124,6 +143,15 @@ struct Claims {
     event_name: String,
     #[serde(default)]
     sha: String,
+    #[serde(deserialize_with = "number")]
+    run_id: u64,
+    #[serde(deserialize_with = "number")]
+    run_attempt: u32,
+}
+
+/// A number GitHub writes as a string in its claims.
+fn number<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(from: D) -> Result<T, D::Error> {
+    String::deserialize(from)?.parse().map_err(D::Error::custom)
 }
 
 /// GitHub keeps its keys for months and publishes a new one before signing with it.
