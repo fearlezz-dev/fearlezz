@@ -1628,9 +1628,9 @@ fn the_work_page_is_served_for_a_navigation() {
         ] {
             assert!(policy.contains(&directive), "{policy}");
         }
-        // Owners' avatars load from GitHub's avatar host, beside a repository's name.
+        // No page shows a picture from anywhere else.
         assert!(
-            policy.contains("data: https://avatars.githubusercontent.com;"),
+            policy.contains(&format!("img-src {files} 'self' data:;")),
             "{policy}"
         );
     }
@@ -4395,12 +4395,12 @@ fn a_gate_with_nothing_to_run_proves_the_head() {
 /// sends no pictures, so that no test shows a claim is said only when it says none changed. A
 /// proof written before proofs named a claim says only what it holds.
 fn what_a_proof_does_not_show_reaches_its_page_once() {
-    let head = commit("a159");
+    let head = commit("a165");
     let branch = "review/unshown";
-    let page = "/owner/review/pull/159";
-    webhook("pull_request", &pull_request("opened", 159, branch, &head));
-    let linux = Job::pull("owner/review", 159, branch)
-        .at(&head, 1159)
+    let page = "/owner/review/pull/165";
+    webhook("pull_request", &pull_request("opened", 165, branch, &head));
+    let linux = Job::pull("owner/review", 165, branch)
+        .at(&head, 1165)
         .on("runner-linux")
         .leg("linux", &["linux"]);
     let window = json!({
