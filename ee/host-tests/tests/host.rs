@@ -30,6 +30,9 @@ mod local;
 mod media;
 #[path = "host/merge.rs"]
 mod merge;
+#[cfg(target_os = "linux")]
+#[path = "host/network.rs"]
+mod network;
 #[path = "host/notes.rs"]
 mod notes;
 #[path = "host/push.rs"]
@@ -176,6 +179,11 @@ const AT_ONCE: usize = 4;
 
 fn main() {
     let mut args = Arguments::from_args();
+    // Before anything starts, so all of it is on it. A list starts nothing.
+    #[cfg(target_os = "linux")]
+    if !args.list {
+        network::own(worker::build);
+    }
     // `--test-threads` still decides, to measure with another number.
     args.test_threads.get_or_insert_with(|| {
         std::thread::available_parallelism().map_or(AT_ONCE, |cores| cores.get().min(AT_ONCE))
@@ -1121,6 +1129,11 @@ fn main() {
         ),
         #[cfg(target_os = "linux")]
         (
+            "the_tests_settled_which_network_they_run_on",
+            the_tests_settled_which_network_they_run_on,
+        ),
+        #[cfg(target_os = "linux")]
+        (
             "the_workers_state_lies_in_memory",
             worker::the_workers_state_lies_in_memory,
         ),
@@ -1152,6 +1165,19 @@ fn main() {
         world.worker.clear(conclusion.has_failed());
     }
     conclusion.exit();
+}
+
+/// Their own has only loopback; the machine's is used only when it allows no other, which is said.
+#[cfg(target_os = "linux")]
+fn the_tests_settled_which_network_they_run_on() {
+    let settled = network::settled().expect("main settles it before any test");
+    if settled == network::Network::Own {
+        assert_eq!(
+            network::interfaces(),
+            ["lo"],
+            "their own network has only loopback"
+        );
+    }
 }
 
 /// Runs one test once the world is up. Starting the worker builds it, which can take minutes,
