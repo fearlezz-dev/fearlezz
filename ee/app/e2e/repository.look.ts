@@ -523,14 +523,11 @@ for (const [name, answer] of [
 }
 
 // The page takes the question away with its buttons, so the focus one of them had must go on first.
-for (const [name, button] of [
-  ["Accept", "[data-accept-yes]"],
-  ["Cancel", "[data-accept-no]"],
-] as const) {
+for (const name of ["Accept", "Cancel"] as const) {
   test(`${name} hands its focus to the section when the work is no longer listed`, async ({ page }) => {
     const { full, accepted, told, back, confirm, admin } = await asking(page);
     await page.keyboard.press("a");
-    await confirm.locator(button).focus();
+    await confirm.getByRole("button", { name }).focus();
     await told({ json: { ...full, weaker: [] } });
     await back();
     await expect(admin.locator("[data-weaker-empty]")).toBeVisible();
@@ -545,7 +542,7 @@ for (const [name, button] of [
     await told(FAILED);
     await page.keyboard.press("r");
     await page.keyboard.press("a");
-    await confirm.locator(button).focus();
+    await confirm.getByRole("button", { name }).focus();
     end();
     await expect(admin.locator("[data-retry]")).toBeVisible();
     await expect(page.locator("#section-admin")).toBeFocused();
@@ -559,12 +556,12 @@ for (const key of ["Enter", "Escape"] as const) {
   test(`${key} on Cancel takes the question back and accepts nothing`, async ({ page }) => {
     const { accepted, confirm } = await asking(page);
     await page.keyboard.press("a");
-    await confirm.locator("[data-accept-no]").focus();
+    await confirm.getByRole("button", { name: "Cancel" }).focus();
     await page.keyboard.press(key);
     await expect(confirm).toHaveCount(0);
-    await expect(page.locator("#section-admin")).toBeFocused();
     await page.waitForTimeout(100);
     expect(accepted).toEqual([]);
+    await expect(page.locator("#section-admin")).toBeFocused();
   });
 }
 
@@ -575,6 +572,8 @@ test("a held Enter asks to accept and never confirms, and a new press does", asy
   await page.keyboard.down("Enter");
   await expect(confirm).toHaveCount(1);
   for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  expect(accepted).toEqual([]);
   // Nor on the button itself, where a browser presses it for each repeat.
   await confirm.locator("[data-accept-yes]").focus();
   for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
