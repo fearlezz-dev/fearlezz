@@ -9,8 +9,13 @@ import { spawnSync } from "node:child_process";
 const SETTLED = "FEARLEZZ_PAGES_NETWORK";
 
 /** Makes the network, as the same user. `ip` needs the capabilities in it, and what runs there
- * after gets none. */
-const ENTER = ["--map-current-user", "--net", "--keep-caps", "sh", "-c", 'ip link set lo up && exec setpriv --ambient-caps=-all --inh-caps=-all "$@"', "sh"];
+ * after gets none, also when that user is root. */
+const ENTER = ["--map-current-user", "--net", "--keep-caps", "sh", "-c", 'ip link set lo up && exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"', "sh"];
+
+/** Whether `playwright` with these arguments opens the pages itself. A list opens none, and its UI
+ * mode is a page of its own that a browser outside may open. */
+export const opensPages = (args: readonly string[]): boolean =>
+  args[0] === "test" && !args.some((arg) => arg === "--list" || arg.startsWith("--ui"));
 
 /** Runs this program on a network of its own from here on: it starts anew in place, with its
  * arguments, process and exit code. `prepare` runs before, for what needs the internet. A machine that

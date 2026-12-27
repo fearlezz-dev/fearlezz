@@ -141,6 +141,7 @@ loading whenever the machine's network changes, so a container starting anywhere
 a page blank until its test ran out of time. A machine that allows no such network (it needs
 unprivileged user namespaces, and `unshare`, `setpriv` and `ip`) runs the same tests on its own, and
 the first line they print says so with the reason. A page test can therefore reach nothing outside.
+Playwright's UI mode (`--ui`) stays on the machine's network, so a browser can open it.
 
 **Records.** D1 bills every row written, each index row of it too, so a run's records grow with
 its checks, never with its files: a check's files are one JSON object on its `checks` row,

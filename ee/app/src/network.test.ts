@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { opensPages } from "../e2e/network";
 
 const program = fileURLToPath(new URL("../e2e/fixtures/network.ts", import.meta.url));
 const node = Bun.which("node")!;
@@ -24,10 +25,15 @@ function run(tools: Record<string, string> = {}, env: Record<string, string> = {
 }
 
 describe.if(process.platform === "linux")("the network the page tests run on", () => {
-  // Whether this machine lets anyone make a network is its own; what is said of it must be true.
+  // Asked of the machine apart from the code: whether it lets this user make a network and start it.
+  const allowed = ["unshare --map-current-user --net --keep-caps ip link set lo up", "setpriv --version"].every(
+    (tool) => Bun.spawnSync(["sh", "-c", tool]).exitCode === 0,
+  );
+
   test("is their own where the machine allows it, else the machine's, and it says which", () => {
     const ran = run();
     const own = ran.said.includes("a network of their own");
+    expect(own).toBe(allowed);
     expect(ran.said.includes("this machine's network")).toBe(!own);
     if (own) {
       expect(ran.interfaces).toEqual(["lo"]);
@@ -60,4 +66,17 @@ describe.if(process.platform === "linux")("the network the page tests run on", (
     const ran = run({ unshare: "echo asked >&2; exit 1" }, { FEARLEZZ_PAGES_NETWORK: "own" });
     expect(ran).toMatchObject({ code: 7, said: "", prepared: 0 });
   });
+});
+
+test.each([
+  [["test"], true],
+  [["test", "--update-snapshots=all", "review.look.ts"], true],
+  // Nothing to protect, or a page of Playwright's own that a browser outside opens.
+  [["test", "--list"], false],
+  [["test", "--ui"], false],
+  [["test", "--ui-port=9000"], false],
+  [["show-report"], false],
+  [[], false],
+])("playwright %p opens pages to protect: %p", (args, opens) => {
+  expect(opensPages(args)).toBe(opens);
 });
