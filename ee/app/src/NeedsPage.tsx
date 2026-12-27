@@ -223,12 +223,29 @@ function Starts(props: { starts: Start[] }) {
           </For>
         </ul>
         <Show when={said().more > 0}>
-          <button type="button" aria-expanded={all()} onClick={() => setAll(!all())}>
-            {all() ? "Show fewer" : `${said().more} more`}
-          </button>
+          <Rest more={said().more} all={all()} toggle={() => setAll(!all())} />
         </Show>
       </section>
     </Show>
+  );
+}
+
+/** Opens and closes the rest of the workflows to start. When a read leaves no rest while this has the
+ * focus, the last link before it takes the focus, which would else start over at the page's top. */
+function Rest(props: { more: number; all: boolean; toggle: () => void }) {
+  let button!: HTMLButtonElement;
+  onCleanup(() => {
+    if (document.activeElement !== button) return;
+    const line = button.closest("[data-starts]");
+    // Once the page shows what was read; a line that left with it has no link to take it.
+    queueMicrotask(() => {
+      if (line?.isConnected) [...line.querySelectorAll<HTMLAnchorElement>("[data-start]")].at(-1)?.focus();
+    });
+  });
+  return (
+    <button ref={button} type="button" aria-expanded={props.all} onClick={() => props.toggle()}>
+      {props.all ? "Show fewer" : `${props.more} more`}
+    </button>
   );
 }
 
