@@ -1,13 +1,13 @@
 // A run's pictures on the work page. The first changed one is large, before beside after, as the
 // first thing a person sees (`First`); what the work is for stands under it with its parts
 // (`WhatFor`); then the other pictures that changed on their own, and each change many pictures share
-// as one row (`Rest`). A picture opens the review on itself. Before there are any, a quiet sheet
-// says what to expect; when none changed, one line says so.
+// as one row (`Rest`). A picture opens the review on itself. When none changed, nothing is said of
+// them, so what the work is for leads; only while a run goes on that took none yet, a quiet
+// sheet says they are to come.
 
 import { For, Show, createMemo } from "solid-js";
 import { type Asked, type AskedPart, type PartStanding, STANDS, askedOf, firstPicture } from "./asked";
 import { type Change, changesOf, restOf } from "./changes";
-import { failedOf } from "./Failures";
 import { fileUrl, grantOf } from "./grant";
 import { largeStyle } from "./large";
 import { yesFor } from "./notes";
@@ -133,12 +133,9 @@ export function WhatFor(props: { asked: Asked; run: Run; state: Snapshot; onOpen
 export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefined; onReview: (picture?: string) => void }) {
   const files = grantOf(() => props.run.id);
   const parts = createMemo(() => split(props.run));
-  const any = () => props.run.checks.some((c) => c.look);
-  // A run that failed says why above; that it took no pictures is no news then.
-  const empty = () => {
-    if (props.run.state === "running") return "Pictures show here as checks take them.";
-    return failedOf(props.run).length ? "" : "No pictures in this run.";
-  };
+  // A gate takes none itself: its legs do.
+  const gate = () => props.run.source.kind === "ci" && props.run.source.gate;
+  const toCome = () => props.run.state === "running" && !gate() && !props.run.checks.some((c) => c.look);
   const alone = createMemo(() => {
     const first = props.first?.key;
     return parts().alone.filter((p) => p.key !== first);
@@ -146,27 +143,20 @@ export function Rest(props: { run: Run; state: Snapshot; first: Shown | undefine
   // Those that did not change at all. A flaky one that did, or a film a moment late, is neither
   // the same nor a person's to look at.
   const same = () => parts().all.filter((p) => p.picture.change === "same").length;
-  const calm = () => {
-    const some = parts().all.length > same();
-    const said = `No picture ${some ? "needs a look" : "changed"}${props.run.state === "running" ? " so far" : ""}.`;
-    return same() ? `${said} ${same()} stayed the same.` : said;
-  };
   /** How many pictures of a change the one its row opens answers for. */
   const one = (g: Change) => yesFor(props.state, props.run, g.members[0]!, g).length;
   // Said of it: one with an open note does not wait for a look, and does not look right either.
   const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right";
   return (
     <Show
-      when={any() && parts().look.length}
+      when={parts().look.length}
       fallback={
-        <Show when={any() ? calm() : empty()}>
-          {(words) => (
-            <div class="bp-hatched wk-quiet" data-pictures data-empty>
-              <section class="wk-sheet wk-in">
-                <p class="wk-soft">{words()}</p>
-              </section>
-            </div>
-          )}
+        <Show when={toCome()}>
+          <div class="bp-hatched wk-quiet" data-pictures data-empty>
+            <section class="wk-sheet wk-in">
+              <p class="wk-soft">Pictures show here as checks take them.</p>
+            </section>
+          </div>
         </Show>
       }
     >

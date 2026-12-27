@@ -3,6 +3,7 @@
 //! drifts from the model; `FEARLEZZ_WRITE_TYPES=1 cargo test --manifest-path ee/Cargo.toml
 //! --test types` writes it again.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use fearlezz_proof::early::Early;
@@ -33,6 +34,7 @@ use fearlezz_proof::review::{
 use fearlezz_proof::said::{
     Answer as SaidAnswer, Ask as SaidAsk, Named, Refused, Said, Say, Saying, Undone,
 };
+use fearlezz_proof::unshown::Unshown;
 use fearlezz_proof::{Case, Check, Item, Pull, Ran, Red, Verdict};
 use ts_rs::{Config, TS};
 
@@ -139,6 +141,15 @@ fn declarations() -> String {
         text.push_str("\nexport ");
         text.push_str(&decl);
         text.push('\n');
+    }
+    // The model's words the page says itself, so it never words them another way: the head over
+    // what a proof does not show, and what a fix that is not proven does next.
+    for (name, words) in [
+        ("UNSHOWN_HEAD", Unshown::HEAD),
+        ("RED_NEXT", fearlezz_proof::RED_NEXT),
+        ("DID_NOT_RUN_FIX", fearlezz_proof::DID_NOT_RUN_FIX),
+    ] {
+        writeln!(text, "\nexport const {name} = {words:?};").unwrap();
     }
     text
 }

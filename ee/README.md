@@ -135,7 +135,13 @@ strip, and that the page's comparison answers what the CLI answers for the same 
 `fearlezz run ee-page-look`, or with `bunx playwright test --update-snapshots=all` in
 `ee/app`; the stills land in `e2e/stills`, the films in `e2e/films` and the text in `e2e/texts`. The
 tests start one browser for every two processors the run may use, so a CPU quota lowers it too;
-`--workers` sets another number.
+`--workers` sets another number. On Linux they run on a network of their own, with only loopback, the
+page's server and the browsers together (`ee/app/e2e/network.ts`): Chromium gives up what it is
+loading whenever the machine's network changes, so a container starting anywhere on the machine left
+a page blank until its test ran out of time. A machine that allows no such network (it needs
+unprivileged user namespaces, and `unshare`, `setpriv` and `ip`) runs the same tests on its own, and
+the first line they print says so with the reason. A page test can therefore reach nothing outside.
+Playwright's UI mode (`--ui`) stays on the machine's network, so a browser can open it.
 
 **Records.** D1 bills every row written, each index row of it too, so a run's records grow with
 its checks, never with its files: a check's files are one JSON object on its `checks` row,
@@ -293,8 +299,8 @@ the landing; the list of works and repositories is at `/repositories`.
 **Pictures.** A work's page opens with its first changed picture, large, before beside after: the
 first one a part of what was asked names, when the snapshot says what was asked, else the first
 that changed on its own, else one of the biggest shared change. Under it stand the others that
-changed on their own and one row per change many pictures share. When none changed, one line says
-so. The page shows every look of the run it shows as it arrives, so a person can
+changed on their own and one row per change many pictures share. When a run that
+ended changed none, nothing is said of them. The page shows every look of the run it shows as it arrives, so a person can
 start looking before the run ends: counts that filter, grouping by check or by the parts of a
 picture's name (screen, viewport, theme), changed pictures first, then new and gone, then
 timing, and the same ones folded. The picture on the stage compares its before and after in
