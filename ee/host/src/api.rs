@@ -294,16 +294,19 @@ fn ci_may_open(token: &Token, open: &Open) -> Result<(), Refusal> {
 }
 
 /// Refuses a token of another workflow run or attempt than `source` names: a ref has many, and
-/// each speaks only for itself.
+/// each speaks only for itself. One that names none is refused with `401`.
 fn of_its_attempt(token: &Token, source: &Source) -> Result<(), Refusal> {
-    if token.is_of(source) {
+    let attempt = token
+        .attempt
+        .ok_or_else(|| oidc::refused("it names no workflow run and attempt"))?;
+    if attempt.ran(source) {
         return Ok(());
     }
     Err(Refusal::new(
         403,
         format!(
             "the token is for attempt {} of workflow run {}, not the one this run is of",
-            token.run_attempt, token.run_id
+            attempt.run_attempt, attempt.run_id
         ),
     ))
 }

@@ -56,6 +56,10 @@ pub(crate) fn a_run_is_written_only_by_its_own_workflow_run_and_attempt() {
 pub(crate) fn a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token() {
     let job = Job::pull("owner/review", 942, "owner/opened").at(&commit("e942"), 94_200);
     let kept = job.open(&["tests"]);
+    let log: &[u8] = b"owner: what the tests printed";
+    let ended = entry("tests", "passed");
+    let answer = job.finished(&kept.id, &ended, &[("outputs/tests.log", log)]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
     let before = runs(942);
     assert_eq!(before[0]["state"], "running", "{before:#}");
 
@@ -72,6 +76,8 @@ pub(crate) fn a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token() {
     };
     let checks = format!("/api/v2/runs/{}/checks", kept.id);
     let started = json!({"started": {"check": "other"}});
+    let done = format!("/api/v2/runs/{}/done", kept.id);
+    let closing = job.closing(slice::from_ref(&ended), &[], &[]);
     for claim in ["run_id", "run_attempt"] {
         let malformed = ["", "one", "-1", "1.5", "99999999999999999999999"].map(Value::from);
         for value in malformed.into_iter().map(Some).chain([None]) {
@@ -83,11 +89,46 @@ pub(crate) fn a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token() {
             let answers = [
                 send(&claims, "/api/v2/runs", &job.opening(&["tests"])),
                 send(&claims, &checks, &started),
+                send(&claims, &done, &closing),
             ];
-            assert_eq!(answers, [401, 401], "{claim} {value:?}");
+            assert_eq!(answers, [401; 3], "{claim} {value:?}");
         }
     }
     assert_eq!(runs(942), before, "a refused call changes nothing");
+
+    // Only opening and writing a run ask for them: what a token reads, and the files it sends,
+    // go by its repository and ref.
+    let (missing, mut malformed) = (without(&job.claims()), job.claims());
+    malformed["run_id"] = json!("one");
+    malformed["run_attempt"] = json!(["two"]);
+    let run = format!("/api/v2/runs/{}", kept.id);
+    let blob = sha256(log);
+    for claims in [missing, malformed] {
+        let call = |method: &str, path: &str, body: Option<&[u8]>| {
+            api(method, path, &oidc(&claims), body.map(<[u8]>::to_vec)).status
+        };
+        let answers = [
+            call("GET", "/api/v2/installed", None),
+            call("PUT", &format!("/api/v2/blobs/{blob}"), Some(log)),
+            call("GET", &format!("{run}/blobs/{blob}"), None),
+            call("GET", &format!("{run}/approved"), None),
+            call(
+                "POST",
+                &format!("{run}/weakenings"),
+                Some(br#"{"weakened": []}"#),
+            ),
+        ];
+        assert_eq!(answers, [200, 204, 200, 200, 200], "{claims:#}");
+    }
+}
+
+/// `claims` without the workflow run and attempt.
+fn without(claims: &Value) -> Value {
+    let mut claims = claims.clone();
+    let named = claims.as_object_mut().unwrap();
+    named.remove("run_id");
+    named.remove("run_attempt");
+    claims
 }
 
 pub(crate) fn legs_the_gate_and_a_retry_write_their_own_runs() {

@@ -2,14 +2,10 @@
 //! keys, from GitHub's issuer, for this host, not expired. Its claims say which repository and
 //! ref the run is for, and a token only ever acts for its own repository.
 
-use std::fmt::Display;
-use std::str::FromStr;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fearlezz_proof::events::Source;
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use serde_json::Value;
 use worker::{Env, Fetch, Request, Url};
 
@@ -30,12 +26,35 @@ pub struct Token {
     pub event: String,
     /// The commit the event names: for a push, the commit pushed.
     pub sha: String,
+    /// The attempt of a workflow run it was made in, when its claims name one: only opening and
+    /// writing a run ask for it.
+    pub attempt: Option<Attempt>,
+}
+
+/// One attempt of a workflow run, as a token names it.
+#[derive(Clone, Copy)]
+pub struct Attempt {
     /// The workflow run (`GITHUB_RUN_ID`), the caller's for a reusable workflow. Running it
     /// again keeps it.
     pub run_id: u64,
-    /// The workflow run's attempt (`GITHUB_RUN_ATTEMPT`), also when only some of its jobs ran
-    /// again.
+    /// Its attempt (`GITHUB_RUN_ATTEMPT`), also when only some of its jobs ran again.
     pub run_attempt: u32,
+}
+
+impl Attempt {
+    /// The attempt the claims name, which GitHub writes as strings.
+    fn of(run_id: &Value, run_attempt: &Value) -> Option<Attempt> {
+        Some(Attempt {
+            run_id: run_id.as_str()?.parse().ok()?,
+            run_attempt: run_attempt.as_str()?.parse().ok()?,
+        })
+    }
+
+    /// Whether `source` is a job of this very attempt.
+    pub(crate) fn ran(self, source: &Source) -> bool {
+        matches!(source, Source::Ci { run_id, run_attempt, .. }
+            if *run_id == self.run_id && *run_attempt == self.run_attempt)
+    }
 }
 
 impl Token {
@@ -53,15 +72,9 @@ impl Token {
     pub fn is_for_branch(&self, branch: &str) -> bool {
         self.git_ref == format!("refs/heads/{branch}")
     }
-
-    /// Whether `source` is a job of the very workflow run and attempt the token was made in.
-    pub(crate) fn is_of(&self, source: &Source) -> bool {
-        matches!(source, Source::Ci { run_id, run_attempt, .. }
-            if *run_id == self.run_id && *run_attempt == self.run_attempt)
-    }
 }
 
-fn refused(why: &str) -> Refusal {
+pub(crate) fn refused(why: &str) -> Refusal {
     Refusal::new(401, format!("the OIDC token is refused: {why}"))
 }
 
@@ -92,8 +105,8 @@ pub async fn check(req: &Request, env: &Env, config: &Config) -> Result<Token, R
     if !crypto::rs256_verify(&key, &decode(signature)?, signed.as_bytes()).await? {
         return Err(refused("bad signature"));
     }
-    let claims: Claims = serde_json::from_slice(&decode(body)?)
-        .map_err(|e| refused(&format!("its claims cannot be read: {e}")))?;
+    let claims: Claims =
+        serde_json::from_slice(&decode(body)?).map_err(|_| refused("missing claims"))?;
     if claims.iss != config.oidc_issuer {
         return Err(refused("wrong issuer"));
     }
@@ -116,8 +129,7 @@ pub async fn check(req: &Request, env: &Env, config: &Config) -> Result<Token, R
         head_ref: claims.head_ref,
         event: claims.event_name,
         sha: claims.sha,
-        run_id: claims.run_id,
-        run_attempt: claims.run_attempt,
+        attempt: Attempt::of(&claims.run_id, &claims.run_attempt),
     })
 }
 
@@ -143,15 +155,10 @@ struct Claims {
     event_name: String,
     #[serde(default)]
     sha: String,
-    #[serde(deserialize_with = "number")]
-    run_id: u64,
-    #[serde(deserialize_with = "number")]
-    run_attempt: u32,
-}
-
-/// A number GitHub writes as a string in its claims.
-fn number<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(from: D) -> Result<T, D::Error> {
-    String::deserialize(from)?.parse().map_err(D::Error::custom)
+    #[serde(default)]
+    run_id: Value,
+    #[serde(default)]
+    run_attempt: Value,
 }
 
 /// GitHub keeps its keys for months and publishes a new one before signing with it.

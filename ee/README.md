@@ -40,9 +40,10 @@ fetched afresh for each call. The host checks its signature against GitHub's key
 audience and expiry, and takes the repository from its `repository` claim. A token only ever
 acts for its own repository. A run for a pull request needs a token whose `head_ref` is the
 run's branch (and whose `ref` is `refs/pull/<n>/merge`); a run for a push needs `ref` =
-`refs/heads/<branch>`. Its `run_id` and `run_attempt` claims, without which it is refused, must
-be the workflow run and attempt the run's source names. Only a token for the same ref, workflow
-run and attempt writes the run: another workflow, a later push or a retry opens a run of its own.
+`refs/heads/<branch>`. To open a run its `run_id` and `run_attempt` claims must be the workflow
+run and attempt the run's source names, and only a token for the same ref, workflow run and
+attempt writes the run (`401` for one that names none): another workflow, a later push or a retry
+opens a run of its own. What a token reads, and the files it sends, go by its repository and ref.
 
 A developer's machine speaks the same protocol for a **local run**, with the CLI's host token
 (`fzh_…`, see The CLI) instead: `fearlezz run` streams every run once the developer signed in
