@@ -55,7 +55,7 @@ import { narrow } from "./phone";
 import { paletteOpen } from "./shell/Palette";
 import { kept } from "./shell/keys";
 import { ProofSheet } from "./ProofSheet";
-import { type Everything, EverythingElse } from "./EverythingElse";
+import { type Everything, EverythingElse, hear, keepUnheard } from "./EverythingElse";
 import { leftOf } from "./left";
 import { Button } from "./parts/Button";
 import { CheckBox } from "./parts/CheckBox";
@@ -236,6 +236,9 @@ export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker
     </Show>
   );
 }
+
+/** The work a page's words are of, by its repository and branch. */
+const workOf = (state: Snapshot) => `${state.work.repository} ${state.work.branch}`;
 
 /** The review: the passes, the sidebar of the pass shown, the stage with its strip of runs and
  * the bar under it, and the rest of the proof on P. It opens on the picture it was opened
@@ -682,6 +685,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const newest = () => !props.state.review || props.state.review.head === props.run.head;
   const mayAll = () => canSay(props.viewer) && !localBy(props.run) && newest() && left().list.length > 0;
   const [everything, setEverything] = createSignal<Everything>();
+  let gone = false;
+  onCleanup(() => (gone = true));
   const askAll = () => {
     if (!mayAll()) return;
     setMenu(false);
@@ -697,9 +702,17 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const doneAll = () => {
     if (everything() && everything()?.step !== "ask") closeAll();
   };
+  // A refusal is always said: here once nothing else is open, or by the work's next review when this
+  // one is gone before the host answers.
+  createEffect(() => {
+    if (everything()) return;
+    const now = hear(workOf(props.state), props.run.id);
+    if (now) setEverything(now);
+  });
   const sayAll = async (list: Shown[]) => {
     const key = currentKey();
-    const mine: Everything = { step: "said", list, refused: [] };
+    const [work, of] = [workOf(props.state), props.run.id];
+    const mine = { step: "said" as const, list, refused: [] };
     const taken = looksRight(props.state, props.run, list, me(), true);
     batch(() => {
       setEverything(mine);
@@ -708,13 +721,15 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     // What the host refused is not right on the page, so neither counted nor taken back; one whose
     // answer was lost still is both, once the page hears that the host took it.
     const refused = await taken;
-    // Closed before the answer came, the panel opens again to say it.
-    if (refused.length) setEverything((now) => (now === mine || !now ? { ...mine, refused } : now));
+    if (!refused.length) return;
+    const now = { ...mine, refused };
+    if (!gone && everything() === mine) setEverything(now);
+    else keepUnheard({ work, of, now });
   };
   /** Those the panel is of that one's own looks right stands on, which Undo takes back. */
   const ownAll = createMemo(() => {
     const now = everything();
-    if (!now || now.step === "ask") return [];
+    if (!now || now.step === "ask" || now.run) return [];
     return (now.step === "said" ? now.list : now.refused.map((r) => r.shown)).filter(own);
   });
   /** Takes back what saying it of everything else gave, and nothing another person said. */
@@ -722,6 +737,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const list = ownAll();
     if (!list.length) return;
     const g = gave();
+    const [work, of] = [workOf(props.state), props.run.id];
     closeAll();
     if (g?.rest) setGave(undefined);
     const refused = await takeBackOwn(props.run, list, me());
@@ -729,7 +745,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     // It stands again, so another Undo is of it too.
     batch(() => {
       setGave((now) => now ?? g);
-      setEverything((now) => now ?? { step: "undone", refused });
+      keepUnheard({ work, of, now: { step: "undone", refused } });
     });
   };
   const [keysShown, setKeysShown] = createSignal(false);

@@ -466,16 +466,17 @@ gets the permission. Its person is asked again.
 - **Everything else looks right** is a step of its own (Shift+E, or the button on the sheet index),
   never part of Y or of how far it reaches. It first shows how many pictures and films are left in
   the run, on which screens, and what stays out: a picture with an open note, one a note not sent
-  yet would be on, or one with files still arriving. Only its own button then says it. It is of exactly what was
-  counted: each picture goes with the key of what it showed, what comes later is not in it, what
-  changed or was judged meanwhile falls out, and another run closes it. A refusal is always said: the panel opens again for one that
-  comes after it was closed. The host takes it on a CI run
-  of the work's newest head only, settles no note with it, never says again what looks right
-  already, and checks all of this once more in the work's room, so a note made at the same moment wins. It
-  accepts no weakening and merges nothing. Undo takes back what it gave, on any head: only the
-  person's own word on what each picture showed. What another person said, of that or of what it
-  showed before, stands, and so does an early yes. U is of the last thing said: a single looks
-  right after it closes the panel that offers to undo it all.
+  yet would be on, or one with files still arriving. Only its own button then says it. It is of
+  exactly what was counted: each picture goes with the key of what it showed, what comes later is
+  not in it, what changed or was judged meanwhile falls out, and another run closes it. A refusal is
+  always said: the panel opens again for one that comes after it was closed, and the work's next
+  review says one that came when its review was closed or a newer run had taken its place. The host
+  takes it on a CI run of the work's newest head only, settles no note with it, never says again
+  what looks right already, and checks all of this once more in the work's room, so a note made at
+  the same moment wins. It accepts no weakening and merges nothing. Undo takes back what it gave, on
+  any head: only the person's own word on what each picture showed. What another person said, of
+  that or of what it showed before, stands, and so does an early yes. U is of the last thing said: a
+  single looks right after it closes the panel that offers to undo it all.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
@@ -491,20 +492,21 @@ gets the permission. Its person is asked again.
   event comes; a refusal takes it back and says why. The events and refusals of one press on many
   pictures are gathered for a moment and drawn once, and a hope the host confirms draws nothing
   new, so a press on a large change does not redraw the page once per picture.
-- **Quick presses leave together** (`ee/app/src/line.ts`). What a person says goes to the host in the
-  order they said it, one ask at a time: the first press leaves at once, and those made while it is
-  under way leave together in the next. A press on many pictures is one ask too. A note, its edit or
-  its resolve waits its turn in the same line, so it never overtakes a looks right said before it.
-  The host reads the run, writes, sends its event and derives the review once per ask, however many
-  pictures it holds. A page that is left sends what still waits at once. Requests sent at once may
-  arrive in any order, so of each picture only the last word goes, and no looks right that a later
-  note is on; a note such a looks right would have settled stays open. A note, its edit or its resolve
-  that has no answer yet then may arrive after what was said later, so the note may stay open. An ask
-  of looks right under way, or one that never got an answer (it gives up after a minute), may still
-  reach the host: every such ask has an `id`,
-  and what is said later of a picture of it names it in `after`. The host keeps that for a day
-  (`overtaken`), so when the older ask arrives last it says nothing of those pictures. While more
-  waits than a browser sends for a page that is gone (64 KiB), the browser asks the person to stay. The Worker runs
+- **Quick presses leave together** (`ee/app/src/line.ts`). What a person says goes to the host in
+  the order they said it, one ask at a time: the first press leaves at once, and those made while it
+  is under way leave together in the next. A press on many pictures is one ask too. A note, its edit
+  or its resolve waits its turn in the same line, so it never overtakes a looks right said before
+  it. The host reads the run, writes, sends its event and derives the review once per ask, however
+  many pictures it holds. A page that is left sends what still waits at once, and what is under way
+  still reaches the host. Requests sent at once may arrive in any order, so of each picture only the
+  last word goes (an undo of anyone's word before one of only the person's own), and no looks right
+  that a later note is on; a note such a looks right would have settled stays open. A note, its edit
+  or its resolve that has no answer yet then may arrive after what was said later, so the note may
+  stay open. An ask of looks right under way, or one that never got an answer (it gives up after a
+  minute), may still reach the host: every such ask has an `id`, and what is said later of a picture
+  of it names it in `after`. The host keeps that for a day (`overtaken`), so when the older ask
+  arrives last it says nothing of those pictures. While more waits or is under way than a browser
+  sends for a page that is gone (64 KiB), the browser asks the person to stay. The Worker runs
   beside D1 (`placement` in `wrangler.toml`) and rooms are made there, since one write queries D1
   some twenty times in turn.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run

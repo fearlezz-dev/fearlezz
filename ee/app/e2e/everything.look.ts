@@ -30,6 +30,7 @@ test("it says what is left, then says it once a person confirms, and one Undo ta
   await onScreen(page);
   await ask(page, isMobile);
   await expect(page.locator(panel)).toContainText("500 pictures on 125 screens");
+  await expect(page.locator(panel), "a screen reader hears the count and how far it goes").toHaveAccessibleDescription(/500 pictures on 125 screens.*All that is left of/s);
   expect(sent).toEqual([]);
   await page.locator("[data-everything-say]").click();
   await expect(page.locator(right)).toHaveCount(500);
@@ -256,6 +257,58 @@ test("a refusal that comes once its panel is closed is still said, and takes no 
   await page.keyboard.type("blue");
   await expect(words).toHaveValue("Too blue");
 });
+
+for (const how of ["a newer run took its place", "the review was closed", "it is asked again"] as const) {
+  test(`a refusal is still said when, before it comes, ${how}`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone has no keys");
+    const live = structuredClone(MANY.live as Snapshot);
+    const [run, ...older] = live.runs;
+    const socket = await serve(page, { ...MANY, live: { ...live, kind: "snapshot" } });
+    await page.goto(REVIEW_PATH);
+    await settled(page, true);
+    let answer = () => {};
+    const answered = new Promise<void>((done) => (answer = done));
+    await page.route("**/said", async (route) => {
+      await answered;
+      await route.fulfill({ status: 409, json: { error: "a newer push came since you opened this" } });
+    });
+    await onScreen(page);
+    await ask(page, false);
+    await page.locator("[data-everything-say]").click();
+    await expect(page.locator(panel)).toHaveAttribute("data-everything", "said");
+    if (how === "a newer run took its place") {
+      socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, runs: [{ ...run!, id: "r9" }, ...older] });
+      await expect(page.locator(panel)).toHaveCount(0);
+      answer();
+    } else if (how === "the review was closed") {
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-review]")).toHaveCount(0);
+      const heard = page.waitForResponse("**/said");
+      answer();
+      await heard;
+      await page.keyboard.press("r");
+    } else {
+      // One more came meanwhile, and the person counts again: the refusal waits for that panel.
+      await page.keyboard.press("Escape");
+      const [first, ...rest] = run!.checks;
+      const more = (c: NonNullable<typeof first>) => (c.look ? { ...c, look: { ...c.look, items: [...c.look.items, { ...c.look.items[0]!, name: "late/light.png" }] }, keys: { ...c.keys, "late/light.png": "late" } } : c);
+      socket.send({ ...live, kind: "snapshot", seq: live.seq + 1, runs: [{ ...run!, checks: [first!, ...rest].map(more) }, ...older] });
+      await expect(page.locator("[data-item]")).toHaveCount(501);
+      await ask(page, false);
+      await expect(page.locator(panel)).toHaveAttribute("data-everything", "ask");
+      const heard = page.waitForResponse("**/said");
+      answer();
+      await heard;
+      await expect(page.locator(panel)).toHaveAttribute("data-everything", "ask");
+      await page.keyboard.press("Escape");
+    }
+    await expect(page.locator(panel).getByRole("alert")).toContainText("a newer push came");
+    await expect(page.locator(panel).getByRole("alert")).toContainText("500 pictures");
+    await page.locator(panel).getByRole("button", { name: "Close" }).click();
+    await expect(page.locator(panel), "said once").toHaveCount(0);
+  });
+}
 
 test("a run of a head that a newer push replaced is not offered it", async ({ page, isMobile }) => {
   const live = structuredClone(MANY.live as Snapshot);

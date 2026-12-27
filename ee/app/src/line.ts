@@ -3,16 +3,12 @@
 // under way leave together in the next: ten quick presses are two asks, not ten. The page shows
 // each at once whatever the line does (hopes.ts).
 
-import { outliving, post } from "./api";
+import { OUTLIVES, bytesOf, post, underWay } from "./api";
 import type { SaidAnswer, SaidAsk, Saying } from "./proof";
 
 /** The most sayings of one ask, well below what the host takes, so one still fits what a browser
  * sends for a page that is left. */
 export const MOST = 250;
-
-/** What a browser sends in all for a page that is left is 64 KiB; below it with room for the notes
- * that wait. */
-const OUTLIVES = 56 * 1024;
 
 /** The most earlier asks one names, as the host takes them. */
 const AFTER_MOST = 20;
@@ -21,7 +17,7 @@ const AFTER_MOST = 20;
  * (`fold`), or the note it makes: the pictures it is `on` (`pictureOf`) and the `body` it sends. It
  * names in `after` the asks on its pictures it must come after though they may arrive later. */
 type Waiting = { ask: (after: string[]) => Promise<void>; says?: Says; on?: readonly string[]; body?: object };
-type Says = { id: string; run: string; said: Saying[]; dropped: Set<number> };
+type Says = { id: string; run: string; said: Saying[]; rest: boolean; dropped: Set<number> };
 const waiting: Waiting[] = [];
 let busy = false;
 
@@ -46,9 +42,12 @@ const next = async () => {
 const picturesOf = ({ says, on }: Waiting): readonly string[] =>
   on ?? says?.said.flatMap((s, k) => (says.dropped.has(k) ? [] : [pictureOf(says.run, s.check, s.picture)])) ?? [];
 
-/** The asks still open on a picture of `of`. */
+/** The picture `of` (`pictureOf`) on whichever run: what the host keeps of a picture is the work's. */
+const onAnyRun = (of: string) => JSON.stringify((JSON.parse(of) as string[]).slice(1));
+
+/** The asks still open on a picture of `of`, on any run. */
 function after(of: Waiting): string[] {
-  const pictures = picturesOf(of);
+  const pictures = picturesOf(of).map(onAnyRun);
   return [...open].flatMap(([id, on]) => (pictures.some((p) => on.has(p)) ? [id] : [])).slice(-AFTER_MOST);
 }
 
@@ -104,32 +103,41 @@ function begin(run: string, rest: boolean): Filling {
     if (!places.length) return new Map();
     const left = places.map((k) => said[k]!);
     const ask: SaidAsk = { said: left, id, ...(rest ? { rest } : {}), ...(after.length ? { after } : {}) };
-    open.set(id, new Set(left.map((s) => pictureOf(run, s.check, s.picture))));
+    open.set(id, new Set(left.map((s) => onAnyRun(pictureOf(run, s.check, s.picture)))));
     const answered = await post<SaidAnswer>(`/api/v2/runs/${encodeURIComponent(run)}/said`, ask);
     // Without an answer the host may still take it, so what is said later of these names it.
     if (answered.ok || !answered.unsure) open.delete(id);
     if (!answered.ok) return new Map(places.map((k) => [k, answered.error] as const));
     return new Map((answered.answer.refused ?? []).map((r) => [places[r.at]!, r.error] as const));
   };
-  const ask = { run, said, answer: join(send, { says: { id, run, said, dropped } }) };
+  const ask = { run, said, answer: join(send, { says: { id, run, said, rest, dropped } }) };
   if (!rest) filling = ask;
   return ask;
 }
 
 /** Drops what still waits that something said later answers: requests sent at once may arrive in
  * any order, so of each picture only the last word is sent, and no looks right that a note said
- * after it would have to follow. A note such a looks right would have settled stays open. A note
+ * after it would have to follow. An undo of one's own word alone, last, gives way to an earlier one
+ * of anyone's, which takes back both. A note such a looks right would have settled stays open. A note
  * has no id a later ask could name, so one still on its way may arrive after it and stay open. */
 function fold(): void {
-  const later = new Set<string>();
+  /** What drops the last word on a picture, when that takes back one's own alone. */
+  const later = new Map<string, (() => void) | undefined>();
   const noted = new Set<string>();
   for (const { says, on } of [...waiting].reverse()) {
     for (const picture of on ?? []) noted.add(picture);
     for (let k = (says?.said.length ?? 0) - 1; says && k >= 0; k--) {
       const { check, picture, say } = says.said[k]!;
       const of = pictureOf(says.run, check, picture);
-      if (later.has(of) || (say === "looks_right" && noted.has(of))) says.dropped.add(k);
-      later.add(of);
+      const drop = () => says.dropped.add(k);
+      const own = later.get(of);
+      if (own && say === "take_back" && !says.rest) {
+        own();
+        later.set(of, undefined);
+        continue;
+      }
+      if (later.has(of) || (say === "looks_right" && noted.has(of))) drop();
+      if (!later.has(of)) later.set(of, say === "take_back" && says.rest ? drop : undefined);
     }
   }
 }
@@ -139,15 +147,12 @@ function fold(): void {
  * arrives first. */
 export function leave(): void {
   fold();
-  outliving(() => {
-    for (const w of waiting.splice(0)) void w.ask(after(w));
-  });
+  for (const w of waiting.splice(0)) void w.ask(after(w));
 }
 
-/** Whether more waits than a browser sends for a page that is left. */
+/** Whether more waits, or is under way, than a browser sends for a page that is left. */
 export function tooMuchToLeave(): boolean {
-  const bytes = waiting.reduce((sum, { says, body }) => sum + new Blob([JSON.stringify(says?.said ?? body ?? "")]).size, 0);
-  return bytes > OUTLIVES;
+  return waiting.reduce((sum, { says, body }) => sum + bytesOf(says?.said ?? body ?? {}), underWay()) > OUTLIVES;
 }
 
 if (typeof addEventListener === "function") {

@@ -94,7 +94,8 @@ describe("tell", () => {
     sent[1]!.answer();
     await undone;
     await settle();
-    expect(sent[2]!.body.after).toBeUndefined();
+    // The host keeps what is said of a picture of the work, whichever run it was said on.
+    expect(sent[2]!.body.after).toEqual([sent[0]!.body.id!]);
     sent[2]!.answer();
     await other;
   });
@@ -156,6 +157,31 @@ describe("inLine", () => {
 });
 
 describe("leaving the page", () => {
+  test("what is under way outlives the page too, as far as a browser sends it", async () => {
+    const one = tell("r1", [yes("a")]);
+    await settle();
+    expect(sent[0]!.keepalive).toBe(true);
+    // More than a browser sends for a page that is gone still goes, without outliving it.
+    const large = tell("r1", Array.from({ length: MOST }, (_, k) => yes(`${"screen".repeat(40)}-${k}`)));
+    sent[0]!.answer();
+    await settle();
+    expect(sent[1]!.keepalive).toBe(false);
+    expect(tooMuchToLeave(), "so the page is held while it is under way").toBe(true);
+    sent[1]!.answer();
+    await Promise.all([one, large]);
+    expect(tooMuchToLeave()).toBe(false);
+  });
+
+  test("an undo of anyone's word is not lost to a later one of only one's own", async () => {
+    const then = await left(() => [tell("r1", [back("a")]), tell("r1", [yes("a"), yes("b")], true), tell("r1", [back("a"), back("b")], true)]);
+    expect(then.map((s) => [names(s), !!s.body.rest])).toEqual([[["undo a"], false], [["undo b"], true]]);
+  });
+
+  test("a later word on the same picture of another run names what is under way", async () => {
+    const then = await left(() => [tell("r1", [back("first")]), tell("r2", [yes("first")])]);
+    expect(then.map((s) => s.body.after)).toEqual([[sent[0]!.body.id!], [sent[0]!.body.id!, sent[1]!.body.id!]]);
+  });
+
   /** Leaves with `say` waiting behind an ask under way, and what was then sent. */
   const left = async (say: () => Promise<unknown>[]) => {
     const all = [tell("r1", [yes("first")])];

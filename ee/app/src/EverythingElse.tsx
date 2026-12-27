@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo, on, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { type Kept, type Left, countOf, screensIn, stillLeft } from "./left";
 import type { Shown } from "./pictures";
 import type { Refused } from "./review";
@@ -6,8 +6,29 @@ import { Button } from "./parts/Button";
 import { paletteOpen, typing } from "./shell/Palette";
 
 /** Where saying it of everything else stands: asked, of what was left then; said, of `list`, but for
- * those the host refused; or taken back, but for those it refused. */
-export type Everything = { step: "ask"; kept: Kept[] } | { step: "said"; list: Shown[]; refused: Refused[] } | { step: "undone"; refused: Refused[] };
+ * those the host refused; or taken back, but for those it refused. `run`: they are of that one,
+ * which is no longer the run shown. */
+export type Everything =
+  | { step: "ask"; kept: Kept[] }
+  | { step: "said"; list: Shown[]; refused: Refused[]; run?: string }
+  | { step: "undone"; refused: Refused[]; run?: string };
+
+/** A refusal nobody heard yet, of run `of` of work `work`: its review was closed, or a newer run
+ * took its place, before the host answered. The next review of the work that has nothing else open
+ * says it. */
+type Unheard = { work: string; of: string; now: Exclude<Everything, { step: "ask" }> };
+const [unheard, setUnheard] = createSignal<Unheard[]>([]);
+
+/** Keeps `it` until a review of its work says it. */
+export const keepUnheard = (it: Unheard) => setUnheard((all) => [...all, it]);
+
+/** The first refusal of work `work` nobody heard yet, which is then heard: for the review of `run`. */
+export function hear(work: string, run: string): Everything | undefined {
+  const it = unheard().find((u) => u.work === work);
+  if (!it) return undefined;
+  setUnheard((all) => all.filter((u) => u !== it));
+  return it.of === run ? it.now : { ...it.now, run: it.of };
+}
 
 /** How many screens the panel names before it only counts them. */
 const NAMED = 6;
@@ -94,7 +115,7 @@ export function EverythingElse(props: {
   });
 
   return (
-    <div ref={panel} class="rv-else" data-everything={props.now.step} role="dialog" aria-modal={asks() ? "true" : undefined} aria-label="Everything else looks right" tabIndex={-1}>
+    <div ref={panel} class="rv-else" data-everything={props.now.step} role="dialog" aria-modal={asks() ? "true" : undefined} aria-label="Everything else looks right" aria-describedby="rv-else-count rv-else-of rv-else-screens rv-else-out" tabIndex={-1}>
       <p class="say-head">
         Everything else <span class="esc">Esc closes</span>
       </p>
@@ -103,13 +124,15 @@ export function EverythingElse(props: {
           <Match when={said()}>
             {(s) => (
               <>
-                <p class="rv-else-count" role="status" data-everything-count>
-                  <b>{countOf(props.own)}</b> {props.own.length === 1 ? "looks" : "look"} right
-                </p>
+                <Show when={!s().run}>
+                  <p class="rv-else-count" role="status" data-everything-count>
+                    <b>{countOf(props.own)}</b> {props.own.length === 1 ? "looks" : "look"} right
+                  </p>
+                </Show>
                 <Show when={not(s().refused)[0]}>
                   {(first) => (
                     <p class="said bad" role="alert">
-                      Not on {countOf(not(s().refused).map((r) => r.shown))}: {first().error}
+                      Not on {countOf(not(s().refused).map((r) => r.shown))}{s().run ? " of an earlier run" : ""}: {first().error}
                     </p>
                   )}
                 </Show>
@@ -127,7 +150,7 @@ export function EverythingElse(props: {
             {(u) => (
               <>
                 <p class="said bad" role="alert">
-                  Could not take back {countOf(u().refused.map((r) => r.shown))}: {u().refused[0]!.error}
+                  Could not take back {countOf(u().refused.map((r) => r.shown))}{u().run ? " of an earlier run" : ""}: {u().refused[0]!.error}
                 </p>
                 <div class="act rv-else-after">
                   <Button kind="text" onClick={() => props.onClose()}>
@@ -154,13 +177,13 @@ export function EverythingElse(props: {
             </div>
           </Match>
           <Match when={asks()}>
-            <p class="rv-else-count" data-everything-count>
+            <p class="rv-else-count" id="rv-else-count" data-everything-count>
               <b>{countOf(still().list)}</b> on {screens().length} {screens().length === 1 ? "screen" : "screens"}
             </p>
-            <p class="hint">
+            <p class="hint" id="rv-else-of">
               All that is left of {props.where}, in Changes and Rest, also what you have not opened.
             </p>
-            <p class="rv-else-screens">
+            <p class="rv-else-screens" id="rv-else-screens">
               {screens().slice(0, NAMED).join(", ")}
               <Show when={screens().length > NAMED}> and {screens().length - NAMED} more</Show>
             </p>
@@ -171,7 +194,7 @@ export function EverythingElse(props: {
               </p>
             </Show>
             <Show when={out().length}>
-              <ul class="rv-else-out" aria-label="Left out">
+              <ul class="rv-else-out" id="rv-else-out" aria-label="Left out">
                 <For each={out()}>{([n, why]) => <li>{n} {why}: left as {n === 1 ? "it is" : "they are"}</li>}</For>
               </ul>
             </Show>
