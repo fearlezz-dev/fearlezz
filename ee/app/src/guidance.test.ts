@@ -79,6 +79,18 @@ describe("what a repository's page says needs action", () => {
     expect(guidance(works(main("passed"), listed("run", "running"), listed("green", "passed"), listed("new", "none"), closed), admin())).toEqual([]);
   });
 
+  test("a local run of the default branch asks nothing, however it went, where CI's does", () => {
+    const by = (source: NonNullable<Listed["latest"]>["source"]) => ({ latest: { head: "a", source, state: "done", failed: 1 } as NonNullable<Listed["latest"]> });
+    const local = by({ kind: "local", login: "mara" });
+    const ci = by({ kind: "ci" } as NonNullable<Listed["latest"]>["source"]);
+    for (const standing of ["failed", "cancelled", "waits"] as const) {
+      expect(guidance(works(main(standing, local)), undefined)).toEqual([]);
+      expect(guidance(works(main(standing, ci)), undefined)).toMatchObject([{ kind: "branch", name: "main" }]);
+    }
+    // A change is not a default branch: its own local run still says what stopped it.
+    expect(guidance(works(main("failed", local), listed("red", "failed", local)), undefined)).toMatchObject([{ kind: "change", name: "feat: red" }]);
+  });
+
   test("Admin is named for what does not settle by itself, never for what is only on its way", () => {
     const owed = { ...admin().owed, check_runs: 2, next_at: 60 };
     expect(guidance(works(), admin({ owed }))).toEqual([]);

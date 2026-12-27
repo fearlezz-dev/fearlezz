@@ -6,7 +6,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import type { Listing } from "../src/proof";
-import { serve, show } from "./host";
+import { serve, settled, show } from "./host";
 import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -213,6 +213,44 @@ test("a default branch whose only run stopped has its step, not a fresh sheet", 
   await show(page, REPOSITORY_PATH, { ...world, live: { ...listing, works: [main] }, health: REPOSITORY_STATES["no-runs"]!.health! });
   await expect(page.locator('[data-guide] [data-step="branch"]')).toContainText("stopped");
   await expect(page.locator('[data-section="admin"]')).toBeVisible();
+});
+
+test("a local run of the default branch says only that, passed or failed, where CI's says how it went", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  const top = page.locator("[data-main]");
+  const guide = page.locator("[data-guide]");
+  const color = () => top.locator(".rp-main-word").evaluate((e) => getComputedStyle(e).color);
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  let seq = main.seq;
+  const now = (standing: "passed" | "failed", source: NonNullable<typeof main.latest>["source"]) =>
+    socket.send({ kind: "work", ...main, seq: ++seq, standing, word: standing, latest: { ...main.latest!, source, failed: standing === "failed" ? 1 : 0 } });
+  const ci = main.latest!.source;
+  const local = { kind: "local" as const, login: "mara" };
+
+  now("failed", ci);
+  await expect(top).toHaveAttribute("data-state", "failed");
+  await expect(guide.locator('[data-step="branch"]')).toContainText("failed");
+  const pen = await color();
+  now("passed", ci);
+  await expect(top).toHaveAttribute("data-state", "passed");
+  const ok = await color();
+
+  for (const standing of ["passed", "failed"] as const) {
+    now(standing, ci);
+    await expect(top).toHaveAttribute("data-state", standing);
+    now(standing, local);
+    await expect(top).toHaveAttribute("data-state", "local");
+    await expect(top.locator(".rp-main-word")).toHaveText("local run");
+    await expect(top).not.toContainText(/passed|failed/);
+    expect([pen, ok]).not.toContain(await color());
+    await expect(guide.locator('[data-step="branch"]')).toHaveCount(0);
+    await expect(guide).toContainText("No change needs action.");
+  }
+  await settled(page, false);
+  await stills(page, "repository/local-run");
 });
 
 test("the sections stay once they were shown", async ({ page }) => {
