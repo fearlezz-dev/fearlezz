@@ -449,6 +449,19 @@ export const MANY_FILMS: World = (() => {
   return world;
 })();
 
+/** `MANY_FILMS` with a text named as a still beside it is, so both are in one column of the index: in
+ * every tenth screen, which has a film, and in screens 3, 13 and so on, which have none; the last
+ * of those, 123, has two. */
+export const MANY_TEXTS: World = (() => {
+  const world = structuredClone(MANY_FILMS);
+  const items = (world.live as Snapshot).runs[0]!.checks.find((c) => c.id === "ee-page-look")!.look!.items;
+  const text = (n: number, ends: string) =>
+    items.push({ name: `screen-${String(n).padStart(3, "0")}/desktop/dark.${ends}`, kind: "text", change: "changed", summary: "1 line changed.", before: null, after: null, comparison: null, diff: [{ kind: "now", text: "Save" }] });
+  for (let n = 1; n <= 125; n++) if (n % 10 === 0 || n % 10 === 3) text(n, "txt");
+  text(123, "yaml");
+  return world;
+})();
+
 /** `MANY` with its first 155 pictures all showing one and the same change, each with files of its
  * own, as a run's are. */
 export const SHARED: World = (() => {

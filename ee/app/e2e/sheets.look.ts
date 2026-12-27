@@ -6,7 +6,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { onScreen, openIndex, pick, serve, settled, show } from "./host";
-import { MANY, MANY_FILMS, REVIEW_PATH, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { MANY, MANY_FILMS, MANY_TEXTS, REVIEW_PATH, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
 
 const stage = (page: Page) => page.locator("[data-stage]");
 /** The buttons and check boxes shown that are too small for a thumb. Not the runs' dots, which sit
@@ -42,9 +42,9 @@ test("the sheet index keeps each screen to one row, so 500 pictures stay short",
   expect(new Set(cells).size, "its cells on one line").toBe(1);
 });
 
-test("the sheet index keeps the room each row takes, with or without films, before it is drawn", async ({ page }) => {
-  await show(page, REVIEW_PATH, MANY_FILMS);
-  await openIndex(page);
+/** The index's rows as the page keeps room for them, then with every one drawn, and each whose
+ * height differs between the two. */
+async function indexRows(page: Page) {
   const rows = page.locator("[data-sidebar] [data-screen]");
   await expect(rows).toHaveCount(125);
   const all = () =>
@@ -53,17 +53,44 @@ test("the sheet index keeps the room each row takes, with or without films, befo
         films: !!r.querySelector(".rv-cell.film"),
         height: Math.round(r.getBoundingClientRect().height),
         drawn: r.querySelector("[data-picture]")!.checkVisibility({ contentVisibilityAuto: true }),
+        cells: [...r.querySelectorAll("[data-picture]")].map((c) => {
+          const { left, top } = c.getBoundingClientRect();
+          return `${Math.round(left)},${Math.round(top)}`;
+        }),
       })),
     );
   const kept = await all();
-  for (const films of [true, false]) expect(kept.some((r) => r.films === films && !r.drawn), "rows of each kind not drawn yet").toBe(true);
   await page.addStyleTag({ content: "[data-sidebar] [data-screen] { content-visibility: visible !important; }" });
   const drawn = await all();
+  const moved = drawn.flatMap((r, i) => (r.height === kept[i]!.height ? [] : [`row ${i + 1}: ${kept[i]!.height}px, then ${r.height}px`]));
+  return { kept, drawn, moved };
+}
+
+test("the sheet index keeps the room each row takes, with or without films, before it is drawn", async ({ page }) => {
+  await show(page, REVIEW_PATH, MANY_FILMS);
+  await openIndex(page);
+  const { kept, drawn, moved } = await indexRows(page);
+  for (const films of [true, false]) expect(kept.some((r) => r.films === films && !r.drawn), "rows of each kind not drawn yet").toBe(true);
   const [plain, films] = [false, true].map((films) => [...new Set(drawn.filter((r) => r.films === films).map((r) => r.height))]);
   expect(plain, "a screen's stills on one line, whichever the first screen has").toHaveLength(1);
   expect(films, "and its films on one more").toHaveLength(1);
   expect(films![0]!).toBeGreaterThan(plain![0]!);
-  const moved = drawn.flatMap((r, i) => (r.height === kept[i]!.height ? [] : [`row ${i + 1}: ${kept[i]!.height}px, then ${r.height}px`]));
+  expect(moved, "nothing in the index moves as it scrolls").toEqual([]);
+});
+
+test("the sheet index keeps the room of a row whose still and text share a column, and shows both", async ({ page }) => {
+  await show(page, REVIEW_PATH, MANY_TEXTS);
+  await openIndex(page);
+  const { kept, drawn, moved } = await indexRows(page);
+  const row = (n: number) => drawn[n - 1]!;
+  for (const n of [120, 122, 123]) expect(kept[n - 1]!.drawn, `row ${n} is not drawn yet`).toBe(false);
+  expect(row(113).cells, "four stills and a text").toHaveLength(5);
+  expect(row(123).cells, "four stills and two texts").toHaveLength(6);
+  expect(row(120).cells, "four stills, a text and a film").toHaveLength(6);
+  for (const r of drawn) expect(new Set(r.cells).size, "no cell on another").toBe(r.cells.length);
+  expect(row(113).height, "a line more for the text").toBeGreaterThan(row(112).height);
+  expect(row(123).height, "and one more for the second").toBeGreaterThan(row(113).height);
+  expect(row(120).height, "also with a film").toBeGreaterThan(row(115).height);
   expect(moved, "nothing in the index moves as it scrolls").toEqual([]);
 });
 
