@@ -78,9 +78,11 @@ pub(crate) fn a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token() {
     let started = json!({"started": {"check": "other"}});
     let done = format!("/api/v2/runs/{}/done", kept.id);
     let closing = job.closing(slice::from_ref(&ended), &[], &[]);
-    for claim in ["run_id", "run_attempt"] {
-        let malformed = ["", "one", "-1", "1.5", "99999999999999999999999"].map(Value::from);
-        for value in malformed.into_iter().map(Some).chain([None]) {
+    // GitHub writes both as strings, so the right number written as one is malformed too.
+    for (claim, right) in [("run_id", 94_200), ("run_attempt", 1)] {
+        let words = ["", "one", "-1", "1.5", "99999999999999999999999"].map(Value::from);
+        let malformed = words.into_iter().chain([json!(right), Value::Null]);
+        for value in malformed.map(Some).chain([None]) {
             let mut claims = job.claims();
             match &value {
                 Some(value) => claims[claim] = value.clone(),
@@ -96,8 +98,8 @@ pub(crate) fn a_run_opens_only_as_the_workflow_run_and_attempt_of_its_token() {
     }
     assert_eq!(runs(942), before, "a refused call changes nothing");
 
-    // Only opening and writing a run ask for them: what a token reads, and the files it sends,
-    // go by its repository and ref.
+    // Only opening and writing a run ask for them: what a token reads of a run goes by its
+    // repository and ref, the files it sends by its repository.
     let (missing, mut malformed) = (without(&job.claims()), job.claims());
     malformed["run_id"] = json!("one");
     malformed["run_attempt"] = json!(["two"]);

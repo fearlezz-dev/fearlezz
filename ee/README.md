@@ -43,7 +43,8 @@ run's branch (and whose `ref` is `refs/pull/<n>/merge`); a run for a push needs 
 `refs/heads/<branch>`. To open a run its `run_id` and `run_attempt` claims must be the workflow
 run and attempt the run's source names, and only a token for the same ref, workflow run and
 attempt writes the run (`401` for one that names none): another workflow, a later push or a retry
-opens a run of its own. What a token reads, and the files it sends, go by its repository and ref.
+opens a run of its own. What a token reads of a run goes by its repository and ref, the files it
+sends by its repository.
 
 A developer's machine speaks the same protocol for a **local run**, with the CLI's host token
 (`fzh_…`, see The CLI) instead: `fearlezz run` streams every run once the developer signed in
