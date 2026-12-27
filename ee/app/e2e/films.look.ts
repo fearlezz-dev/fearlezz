@@ -1,7 +1,7 @@
 // The host's pages in motion, as films beside the stills: a run arriving live, comparing and
 // reviewing with the keys, a note made again on another variant and edited on all of them, full
 // screen and zoom, a picture to look at again, a failed run, weaker proof, a new film, sharing.
-// Fearlezz compares each film with the same test on the base commit (stable states, time warped), so
+// Fearlezz compares each film with the same test on the base commit (by what stays on screen), so
 // a change to how the pages move shows on the pull request as a changed film.
 //
 // A film is `<project>/work/<name>/<theme>.webm`, such as `desktop/work/live-run/light.webm`,
