@@ -1,24 +1,15 @@
 // The page of a work on the proof host: built into dist/, which the worker serves as its
 // static assets (ee/host/wrangler.toml).
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { type Plugin, defineConfig } from "vite";
 import solid from "vite-plugin-solid";
-
-const ee = fileURLToPath(new URL("..", import.meta.url));
-const wasmDir = `${ee}target/wasm32-unknown-unknown/release/`;
+import { buildCompare, wasmDir } from "./compare";
 
 /** Builds the comparison the page runs in its worker (ee/compare) to wasm before the page
  * builds or the dev server starts, so `fearlezz-page-compare.wasm?url` is always this source. */
 function compareWasm(): Plugin {
   return {
     name: "fearlezz-page-compare",
-    buildStart() {
-      execFileSync("cargo", ["build", "--quiet", "--release", "--target", "wasm32-unknown-unknown", "-p", "fearlezz-page-compare"], {
-        cwd: ee,
-        stdio: "inherit",
-      });
-    },
+    buildStart: buildCompare,
   };
 }
 
