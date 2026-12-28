@@ -5,7 +5,7 @@
 // project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import type { Listing } from "../src/proof";
+import type { Listed, Listing } from "../src/proof";
 import { serve, settled, show } from "./host";
 import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
 
@@ -411,10 +411,17 @@ test("Admin is read again each minute, once at a time", async ({ page }) => {
 
 /** The repository page with a weaker proof (run r7) for an admin: `accepted` is each accept sent, which
  * never leaves the page, `told` what reading Admin answers from now on, `back` has the page read it by
- * itself, and `end` ends the Check again under way. */
-async function asking(page: Page) {
-  const full = ADMIN_STATES.full!.admin!;
-  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: full });
+ * itself, `end` ends the Check again under way, and `send` is the live connection. The weaker proof
+ * is of `work` when given, which is listed with it. */
+async function asking(page: Page, work?: Listed) {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const full = { ...ADMIN_STATES.full!.admin! };
+  if (work) full.weaker = full.weaker.map((w) => ({ ...w, path: work.path, branch: work.work.branch }));
+  const live = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const works = work ? [...live.works.filter((w) => w.path !== work.path), work] : live.works;
+  const { send } = await serve(page, { ...world, live: { ...live, works }, admin: full });
+  await page.goto(REPOSITORY_PATH);
+  await settled(page, false);
   const accepted: string[] = [];
   await page.route("**/accept", (route) => {
     accepted.push(new URL(route.request().url()).pathname);
@@ -429,6 +436,7 @@ async function asking(page: Page) {
   return {
     full,
     accepted,
+    send,
     end: () => end(),
     told: (answer: { status?: number; json: unknown }) => page.route("**/api/v2/admin/**", (route) => route.fulfill(answer)),
     back: () => page.evaluate(() => window.dispatchEvent(new Event("focus"))),
@@ -476,6 +484,70 @@ test("Check again that finds the same proof keeps the question", async ({ page }
   await page.keyboard.press("Enter");
   await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
 });
+
+// A local run moves no review and a conflict is no part of the proof: neither changes what is asked,
+// also when the page hears of it live and then reads Admin again.
+for (const [whose, branch] of [
+  ["a change", "feat/tests-on-one-leg"],
+  ["the default branch", "main"],
+] as const) {
+  const main = (REPOSITORY_STATES["no-open"]!.live as Extract<Listing, { kind: "snapshot" }>).works[0]!;
+  const waits = ["a weakening to accept"];
+  const work: Listed = {
+    ...main,
+    ...(branch === "main" ? {} : { work: { ...main.work, branch, pull: { number: 137, title: "feat: tests run on one leg" } }, path: ADMIN_STATES.full!.admin!.weaker[0]!.path, seq: main.seq + 1 }),
+    weakened: true,
+    standing: "waits",
+    word: "waits for a person",
+    waits,
+  };
+  const local = { head: "c".repeat(40), source: { kind: "local" as const, login: "mara" }, state: "running" as const, failed: 0 };
+  for (const [what, news] of [
+    ["a local run", { latest: local, standing: "running", word: "running" }],
+    ["a conflict", { conflict: "release" }],
+    ["a local run and a conflict", { latest: local, standing: "running", word: "running", conflict: "release" }],
+  ] satisfies [string, Partial<Listed>][]) {
+    test(`${what} of ${whose} under the question leaves it on the proof it asked about`, async ({ page }) => {
+      const { full, accepted, send, told, back, confirm, admin } = await asking(page, work);
+      const step = page.locator(`[data-guide] [data-step="${branch === "main" ? "branch" : "change"}"]`);
+      await expect(step).toContainText("a weakening to accept");
+      await page.keyboard.press("a");
+      await expect(confirm).toHaveCount(1);
+
+      send({ kind: "work", ...work, ...news, seq: work.seq + 10 });
+      if ("latest" in news) await expect(branch === "main" ? page.locator("[data-main]") : page.locator('[data-section="work"]')).toContainText(branch === "main" ? "local run" : "running");
+      if ("conflict" in news) await expect(step).toContainText("conflicts with release");
+      // The top still says what waits, and the question is still open.
+      await expect(step).toContainText("a weakening to accept");
+      await expect(confirm).toHaveCount(1);
+
+      // Admin says the same proof, after another weaker one: the question stays with its own.
+      const other = { ...full.weaker[0]!, path: "/seamlezz/fearlezz/pull/138", branch: "feat/other", pull: 138, title: "feat: another weaker proof", run: "r9" };
+      await told({ json: { ...full, weaker: [other, ...full.weaker] } });
+      await back();
+      await expect(admin.locator("[data-weaker-work]")).toHaveCount(2);
+      await expect(confirm).toHaveCount(1);
+      await expect(admin.locator(`[data-weaker-work="${branch}"] [data-accept-confirm]`)).toHaveCount(1);
+      await page.keyboard.press("Enter");
+      await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+      await expect(confirm).toHaveCount(0);
+    });
+  }
+
+  test(`a newer proof of ${whose} that comes with a local run and a conflict ends the question`, async ({ page }) => {
+    const { full, accepted, send, told, back, confirm, admin } = await asking(page, work);
+    await page.keyboard.press("a");
+    await expect(confirm).toHaveCount(1);
+    send({ kind: "work", ...work, latest: local, standing: "running", word: "running", conflict: "release", seq: work.seq + 10 });
+    await told({ json: { ...full, stuck: [], weaker: full.weaker.map((w) => ({ ...w, run: "r8" })) } });
+    await back();
+    await expect(admin.locator("[data-stuck-empty]")).toBeVisible();
+    await expect(confirm).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+  });
+}
 
 test("Admin that cannot be read after Check again ends the question for good", async ({ page }) => {
   const { full, accepted, end, told, confirm, admin } = await asking(page);
