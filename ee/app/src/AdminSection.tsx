@@ -705,13 +705,14 @@ function Weaker(props: {
                       data-accept-confirm
                       role="alertdialog"
                       aria-label="Accept the weaker proof"
+                      aria-describedby="accept-means"
                       // A press beside its buttons, as the second of two where the one that asked
                       // was, leaves the focus on them.
                       onMouseDown={(e) =>
                         !e.target.closest("button") && e.preventDefault()
                       }
                     >
-                      <span class="ad-confirm-ask">
+                      <span class="ad-confirm-ask" id="accept-means">
                         Sure? Its proof job runs again.
                       </span>
                       <span class="ad-act ad-confirm-acts">
@@ -749,7 +750,13 @@ function Weaker(props: {
                     >
                       Accept
                     </Button>
-                    <LinkButton kind="text" href={w.path}>
+                    <LinkButton
+                      kind="text"
+                      href={w.path}
+                      // It comes back where the question's buttons were: the second click of a
+                      // double click on one of them does not leave the page.
+                      onClick={(e) => e.detail > 1 && e.preventDefault()}
+                    >
                       Open the work
                     </LinkButton>
                   </span>

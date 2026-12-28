@@ -414,10 +414,14 @@ test("Admin is read again each minute, once at a time", async ({ page }) => {
  * never leaves the page, `told` what reading Admin answers from now on, `back` has the page read it by
  * itself, `end` ends the Check again under way, and `send` is the live connection. The weaker proof
  * is of `work` when given, which is listed with it. */
-async function asking(page: Page, work?: Listed) {
+async function asking(page: Page, work?: Listed, rows = 1) {
   const world = REPOSITORY_STATES["no-open"]!;
   const full = { ...ADMIN_STATES.full!.admin! };
   if (work) full.weaker = full.weaker.map((w) => ({ ...w, path: work.path, branch: work.work.branch }));
+  for (let i = 1; i < rows; i++) {
+    const first = full.weaker[0]!;
+    full.weaker = [...full.weaker, { ...first, path: `${first.path}-${i}`, branch: `${first.branch}-${i}`, run: `${first.run}-${i}` }];
+  }
   const live = world.live as Extract<Listing, { kind: "snapshot" }>;
   const works = work ? [...live.works.filter((w) => w.path !== work.path), work] : live.works;
   const { send } = await serve(page, { ...world, live: { ...live, works }, admin: full });
@@ -840,16 +844,22 @@ test("one step back from Cancel is Accept, whose Enter accepts and leaves the ke
 });
 
 // Wherever the page is as a second click or tap comes, also scrolled up or down by asking, it never
-// finds Accept: that shares no column with the button that asked, for any of the rows.
-for (const size of [undefined, { width: 1280, height: 500 }, { width: 1024, height: 768 }, { width: 721, height: 600 }, { width: 360, height: 568 }, { width: 320, height: 568 }]) {
-  test(`the question's Accept lies beside the button that asked${size ? ` at ${size.width} by ${size.height}` : ""}`, async ({ page }) => {
-    if (size) await page.setViewportSize(size);
-    const { full, accepted, cancel, confirm, admin } = await asking(page);
+// finds Accept: that shares no column with the button that asked, for any of the rows, also with
+// larger text.
+for (const [width, height, text] of [
+  [1440, 900, 1], [1280, 500, 1], [1024, 768, 1], [1024, 768, 1.4], [721, 600, 1], [720, 600, 1],
+  [412, 839, 1], [390, 844, 1.4], [360, 568, 1], [360, 568, 1.4], [359, 568, 1], [320, 568, 1], [320, 568, 1.4],
+] as const) {
+  test(`the question's Accept lies beside the button that asked at ${width} by ${height}${text > 1 ? `, text ${text} times as large` : ""}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const { accepted, cancel, confirm, admin } = await asking(page, undefined, 2);
+    // Sizes are in pixels here, so only the words grow, as a person who enlarges only text sees it.
+    if (text > 1) await page.addStyleTag({ content: `.ad-row .bp-btn { font-size: ${14.5 * text}px !important; } .ad-confirm-ask { font-size: ${13 * text}px !important; }` });
     const rows = admin.locator("[data-weaker-work]");
-    await expect(rows).toHaveCount(full.weaker.length);
-    for (let i = 0; i < full.weaker.length; i++) {
-      const ask = rows.nth(i).getByRole("button", { name: "Accept" });
-      if (await ask.isDisabled()) continue;
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) {
+      const ask = row.getByRole("button", { name: "Accept" });
+      await expect(ask).toBeEnabled();
       const button = (await ask.boundingBox())!;
       await ask.click();
       const yes = (await confirm.locator("[data-accept-yes]").boundingBox())!;
@@ -857,13 +867,36 @@ for (const size of [undefined, { width: 1280, height: 500 }, { width: 1024, heig
       expect(apart, "columns between the two").toBeGreaterThanOrEqual(8);
       expect(yes.x).toBeGreaterThanOrEqual(0);
       const no = (await cancel.boundingBox())!;
-      expect(no.x + no.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      expect(no.x + no.width).toBeLessThanOrEqual(width);
       await page.keyboard.press("Escape");
       await expect(confirm).toHaveCount(0);
     }
     expect(accepted).toEqual([]);
   });
 }
+
+// The question gives its place back to the button that asked and the way to the work.
+test("a double click on an answer never follows what takes its place", async ({ page }) => {
+  const { accepted, cancel, confirm, admin } = await asking(page);
+  const ask = admin.locator("[data-admin-accept]");
+  for (const answer of [cancel, confirm.locator("[data-accept-yes]")]) {
+    for (const at of [0.1, 0.5, 0.9]) {
+      const before = accepted.length;
+      await ask.click();
+      const box = (await answer.boundingBox())!;
+      await page.mouse.dblclick(box.x + box.width * at, box.y + box.height / 2);
+      await page.waitForTimeout(150);
+      expect(new URL(page.url()).pathname).toBe(REPOSITORY_PATH);
+      expect(accepted.length - before).toBe(answer === cancel ? 0 : 1);
+      if (await confirm.count()) await page.keyboard.press("Escape");
+      await expect(confirm).toHaveCount(0);
+      await expect(ask).toBeEnabled();
+    }
+  }
+  // A click of its own still opens the work.
+  await admin.getByRole("link", { name: "Open the work" }).first().click();
+  await expect.poll(() => new URL(page.url()).pathname).not.toBe(REPOSITORY_PATH);
+});
 
 test("a second click where Accept was only leaves the question, however late it comes", async ({ page }) => {
   const { accepted, cancel, confirm, admin } = await asking(page);
@@ -899,6 +932,8 @@ test("a second click where Accept was only leaves the question, however late it 
 test("the second click of a double click is no answer on Accept itself, nor takes the focus there", async ({ page }) => {
   const { accepted, cancel, confirm, admin } = await asking(page);
   await admin.locator("[data-admin-accept]").click();
+  // What accepting does is read out with Cancel, where the focus is.
+  await expect(confirm).toHaveAccessibleDescription("Sure? Its proof job runs again.");
   const kept = await confirm.locator("[data-accept-yes]").evaluate((yes) => {
     const second = { bubbles: true, cancelable: true, detail: 2 };
     const down = yes.dispatchEvent(new MouseEvent("mousedown", second));

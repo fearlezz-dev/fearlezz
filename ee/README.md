@@ -223,9 +223,8 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   the button or link that has the focus, so only on Accept itself does it accept; with the focus
   nowhere, or held, it answers nothing, nor does the second click of a double click. Accept shares no
   column with the button that asked, so a second click or tap there never finds it, however late it
-  comes. A button of the
-  question keeps the focus when its row moves, and once the question ends the focus goes on to the
-  section.
+  comes, and the second click of a double click on an answer opens no work. A button of the question
+  keeps the focus when its row moves, and once the question ends the focus goes on to the section.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it.
 
