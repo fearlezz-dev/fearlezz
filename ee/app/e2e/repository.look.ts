@@ -349,6 +349,29 @@ test("a change CI left failed is not passed over once a local run of it passed",
   await expect(guide).toContainText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
 });
 
+test("an open work's label follows from a local run to CI's, and a conflict no CI ran for says only that", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const main = (world.live as Extract<Listing, { kind: "snapshot" }>).works[0]!;
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const change = { ...main, work: { ...main.work, branch: "fix/red", pull: { number: 7, title: "fix: red" } }, path: `${REPOSITORY_PATH}/pull/7` };
+  const row = page.locator(`.rp-work[data-listed="${change.path}"]`);
+  const marks = row.locator(".rp-end .bp-mark");
+  const local = { ...main.latest!, source: { kind: "local", login: "mara" } } as const;
+  let seq = main.seq;
+  const says = async (more: Partial<Listed>, words: string[]) => {
+    socket.send({ kind: "work", ...change, ...more, seq: ++seq });
+    await expect(marks).toHaveText(words);
+  };
+  await says({ standing: "passed", word: "passed", latest: local }, ["local run"]);
+  await says({ standing: "passed", word: "passed" }, ["passed"]);
+  await says({ standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: local }, ["local run", "waits for a person"]);
+  await says({ standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1 }, ["waits for a person"]);
+  await says({ standing: "conflict", word: "merge conflict with main", latest: { ...local, failed: 2 } }, ["merge conflict with main"]);
+  await expect(row).not.toContainText("failed");
+  await expect(page.locator('[data-guide] [data-step="change"] .rp-why')).toHaveText("merge conflict with main");
+});
+
 test("a change a local run left failed needs action, and is said to be a local run's", async ({ page }) => {
   const world = REPOSITORY_STATES["no-open"]!;
   const listing = world.live as Extract<Listing, { kind: "snapshot" }>;

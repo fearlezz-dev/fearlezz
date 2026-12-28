@@ -35,7 +35,8 @@ function needsAction(listed: Listed): boolean {
 /** Why a work needs action and what to do: look at what waits on it, or see what stopped it.
  * What stopped it comes before what also waits, since a look alone does not move it on; a local
  * run that did is said to be one, since it proves nothing. Where something else asks, a newest run that
- * is local is said beside it: how CI went is not in the listing then, so it is never named. */
+ * is local is said beside it: how CI went is not in the listing then, so it is never named. Not
+ * beside a conflict no CI ran for, where there is no word of CI's to miss. */
 function ask(listed: Listed): { detail: string; act: string } {
   const base = conflictOf(listed);
   const conflict = base ? [`conflicts with ${base}`] : [];
