@@ -182,6 +182,40 @@ pub(crate) fn a_stuck_review_shows_in_the_admin_section_and_checking_again_twice
     );
 }
 
+/// A weaker proof is listed with the CI run an accept is of. A local run of the same commit, newer
+/// and done, never takes its place: it proves nothing anybody could accept.
+pub(crate) fn a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run() {
+    let head = commit("a641");
+    let branch = "admin/weaker";
+    webhook("pull_request", &pull_request("opened", 641, branch, &head));
+    let (mut look, files) = one_still(b"weaker still", b"weaker still");
+    look["items"][0]["change"] = json!("same");
+    let job = Job::pull("owner/review", 641, branch).at(&head, 1641);
+    let run = proven(&job, &look, &files, &weakened());
+    let admin = sign_in("admin-code", "/");
+    let listed = || {
+        let answer = get("/api/v2/admin/owner/review", &[("Cookie", &admin)]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let said = answer.json();
+        said["weaker"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["branch"] == branch)
+            .cloned()
+            .unwrap_or_else(|| panic!("not listed: {said:#}"))
+    };
+    let before = listed();
+    assert_eq!(before["run"], run.as_str(), "{before:#}");
+    assert_eq!(before["head"], head.as_str(), "{before:#}");
+    assert_eq!(before["weakened"], weakenings(), "{before:#}");
+
+    let local = Job::local("owner/review", branch, &cli_token("writer")).at(&head, 0);
+    let newer = proven(&local, &look, &files, &json!({}));
+    assert_ne!(newer, run, "a run of its own");
+    assert_eq!(listed(), before, "the same proof, under the same address");
+}
+
 pub(crate) fn send_now_needs_write_access() {
     review_proven();
     let reader = sign_in("reader-code", "/");
