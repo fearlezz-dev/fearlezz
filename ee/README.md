@@ -219,9 +219,10 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   somebody asked for failed, until Try again. The question to accept a weaker proof is of exactly
   the proof shown when it was asked (its run, commit and weakenings): it ends when Admin read
   again shows another or cannot be read, so Enter never accepts one nobody was asked about, and the
-  accept says what was shown, which the host checks. Enter presses the button or link that has the
-  focus, so on Cancel it cancels, and with none it accepts; a held Enter answers nothing. A button
-  keeps the focus when its row moves, and once the question ends the focus goes on to the section.
+  accept says what was shown, which the host checks. It opens with the focus on Cancel. Enter presses
+  the button or link that has the focus, so only on Accept itself does it accept; with the focus
+  nowhere, or held, it answers nothing. A button of the question keeps the focus when its row moves,
+  and once the question ends the focus goes on to the section.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it.
 

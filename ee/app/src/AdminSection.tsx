@@ -201,8 +201,9 @@ export function AdminSection(props: {
   };
 
   // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
-  // button and /accept only ask; Enter accepts, and Esc or Enter on Cancel takes the ask back. The
-  // question is of the proof shown when it was asked, copied since reading again changes a row in
+  // button and /accept only ask, with the focus on Cancel. Only Accept itself accepts, by a click or
+  // by Enter while it has the focus; Esc or Enter on Cancel takes the ask back. The question is of
+  // the proof shown when it was asked, copied since reading again changes a row in
   // place, and only that run is ever accepted, for what was shown of it.
   const [confirming, setConfirming] = createSignal<{
     path: string;
@@ -214,9 +215,9 @@ export function AdminSection(props: {
     if (!w.run) return;
     const shown = { head: w.head, weakened: structuredClone(unwrap(w.weakened)) };
     setConfirming({ path: w.path, run: w.run, proof: proofOf(w), shown });
-    document
-      .querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+    const row = document.querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`);
+    row?.querySelector<HTMLElement>("[data-accept-no]")?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
   };
   // Ends a question: the focus its buttons had goes on to the section.
   const endQuestion = () => {
@@ -265,7 +266,7 @@ export function AdminSection(props: {
   const confirmed = () => {
     const c = confirming();
     if (!c) return;
-    // The question took the place of the button that asked, so the focus may be nowhere already.
+    // Some browsers give a button no focus when it is clicked, so it may be nowhere already.
     if (document.activeElement === document.body)
       document.getElementById("section-admin")?.focus({ preventScroll: true });
     endQuestion();
@@ -277,8 +278,8 @@ export function AdminSection(props: {
     const keys = (e: KeyboardEvent) => {
       if (paletteOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key !== "Enter" && e.key !== "Escape") return;
-      // Enter is of the control that has the focus: only one of the question's own, or none at
-      // all, answers it.
+      // Enter is of the control that has the focus: only one of the question's own answers it.
+      // With the focus nowhere, as when the button that had it went away, it answers nothing.
       const control = e.target instanceof Element ? e.target.closest(CONTROL) : null;
       if (e.key === "Enter" && control && !control.closest("[data-accept-confirm]")) return;
       e.preventDefault();
@@ -286,7 +287,7 @@ export function AdminSection(props: {
       // A held key repeats, also the Enter that asked: only a press of its own answers.
       if (e.repeat) return;
       if (e.key === "Escape" || control?.matches("[data-accept-no]")) endQuestion();
-      else confirmed();
+      else if (control?.matches("[data-accept-yes]")) confirmed();
     };
     document.addEventListener("keydown", keys, true);
     onCleanup(() => document.removeEventListener("keydown", keys, true));
@@ -710,7 +711,6 @@ function Weaker(props: {
                       </span>
                       <Button
                         kind="filled"
-                        keyHint="Enter"
                         onClick={() => props.onConfirm()}
                         data-accept-yes
                       >
