@@ -574,6 +574,151 @@ pub(crate) fn an_older_run_whose_first_runner_came_late_is_neither_offered_nor_a
     assert_eq!(github.reruns("owner/review", 1649).len(), 1, "its own job");
 }
 
+/// The proof job got another name, or was split, between two runs of one workflow on one commit. A
+/// tab that still asks for the older job's accept, with its own weakenings, never replaces the
+/// newer run's accept and runs no job again.
+pub(crate) fn an_accept_of_a_job_renamed_or_split_since_records_nothing() {
+    let github = &world().github;
+    let admin = sign_in("admin-code", "/");
+    let reads = |was: &str| {
+        let mut weakened = weakenings();
+        weakened[0]["was"] = json!(format!("[check.tests]\nrun = \"{was}\"\n"));
+        weakened
+    };
+    for (pull, name, split) in [(651, "prove", false), (652, "proof", true)] {
+        let head = commit(&format!("a{pull}"));
+        let branch = format!("admin/{name}-{pull}");
+        webhook("pull_request", &pull_request("opened", pull, &branch, &head));
+        let job = Job::pull("owner/review", pull, &branch);
+        let ran = |job: &Job, name: &str, was: &str| {
+            let mut body = job.opening(&["tests"]);
+            body["source"]["job"] = json!(name);
+            let answer = job.open_answer(&body);
+            assert_eq!(answer.status, 201, "{}", answer.text());
+            let run = answer.json()["run"].as_str().unwrap_or_default().to_owned();
+            let extra = json!({ "weakened": reads(was) });
+            let answer = job.close_with(&run, &[entry("tests", "passed")], &[], &[], &extra);
+            assert_eq!(answer.status, 200, "{}", answer.text());
+            github.job_ended(
+                "owner/review",
+                job.workflow_run,
+                job.workflow_run * 10,
+                name,
+                &job.runner,
+                "failure",
+            );
+            run
+        };
+        let (old_run, new_run) = (1000 + pull, 2000 + pull);
+        let older = ran(&job.at(&head, old_run), "proof", "old");
+        let newer = job.at(&head, new_run);
+        let newer = if split { newer.gate(&["linux"]) } else { newer };
+        let newer = ran(&newer, name, "new");
+        let review = review_of(pull);
+        assert_eq!(review["to_accept"], json!(newer), "{pull}: {review:#}");
+        let refused = |when: &str| {
+            let body = json!({ "head": head, "weakened": reads("old") });
+            let answer = say(&older, "accept", Some(&admin), &[], &body);
+            assert_eq!(answer.status, 409, "{pull} {when}: {}", answer.text());
+            assert_eq!(github.reruns("owner/review", old_run), [], "{pull} {when}");
+            let failed = github.failed_reruns("owner/review");
+            let again = failed.iter().any(|(run, _)| *run == old_run);
+            assert!(!again, "{pull} {when}: {failed:?}");
+        };
+        refused("before the newer one is accepted");
+        assert_eq!(accepts(&head), Vec::<Value>::new(), "{pull}: nothing is kept");
+        let body = json!({ "head": head, "weakened": review["weakened"] });
+        let answer = say(&newer, "accept", Some(&admin), &[], &body);
+        assert_eq!(answer.status, 201, "{pull}: {}", answer.text());
+        let kept = accepts(&head);
+        assert_eq!(kept.len(), 1, "{pull}: {kept:#?}");
+        refused("once the newer one is accepted");
+        assert_eq!(accepts(&head), kept, "{pull}: the newer accept stays");
+    }
+}
+
+/// Two workflow runs prove one commit under two job names, of two workflow files or, as runs from
+/// before the host kept it, without a number in their tokens, though the job sends one. One alone
+/// is accepted. Once the other opened, neither may give or replace the one accept of the commit, run
+/// a job again or be offered.
+pub(crate) fn an_accept_records_nothing_while_github_does_not_order_two_ci_runs() {
+    let github = &world().github;
+    let admin = sign_in("admin-code", "/");
+    let reads = |was: &str| {
+        let mut weakened = weakenings();
+        weakened[0]["was"] = json!(format!("[check.tests]\nrun = \"{was}\"\n"));
+        weakened
+    };
+    let ran = |job: &Job, name: &str| {
+        let mut body = job.opening(&["tests"]);
+        body["source"]["job"] = json!(name);
+        body["source"]["turn"] = json!({
+            "workflow": format!("owner/review/{PROOF_WORKFLOW}"),
+            "number": job.workflow_run,
+        });
+        let answer = job.open_answer(&body);
+        assert_eq!(answer.status, 201, "{}", answer.text());
+        let run = answer.json()["run"].as_str().unwrap_or_default().to_owned();
+        let extra = json!({ "weakened": reads(name) });
+        let answer = job.close_with(&run, &[entry("tests", "passed")], &[], &[], &extra);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let id = job.workflow_run * 10;
+        let (repo, run_id) = ("owner/review", job.workflow_run);
+        github.job_ended(repo, run_id, id, name, &job.runner, "failure");
+        run
+    };
+    for (pull, unnumbered, accepted_first) in [
+        (653, false, false),
+        (654, false, true),
+        (655, true, false),
+        (656, true, true),
+    ] {
+        let head = commit(&format!("a{pull}"));
+        let branch = format!("admin/unordered-{pull}");
+        webhook("pull_request", &pull_request("opened", pull, &branch, &head));
+        let job = Job {
+            unnumbered,
+            ..Job::pull("owner/review", pull, &branch)
+        };
+        let accept = |run: &str, name: &str| {
+            let body = json!({ "head": head, "weakened": reads(name) });
+            say(run, "accept", Some(&admin), &[], &body)
+        };
+        let (one_run, other_run) = (1000 + pull, 2000 + pull);
+        let one = ran(&job.at(&head, one_run), "proof");
+        assert_eq!(review_of(pull)["to_accept"], json!(one), "{pull}: alone");
+        if accepted_first {
+            let answer = accept(&one, "proof");
+            assert_eq!(answer.status, 201, "{pull}: {}", answer.text());
+        }
+        let kept = accepts(&head);
+        assert_eq!(kept.len(), usize::from(accepted_first), "{pull}: {kept:#?}");
+        let reruns = github.reruns("owner/review", one_run);
+
+        let mut other = job.at(&head, other_run);
+        if !unnumbered {
+            other.workflow = ".github/workflows/other.yml";
+        }
+        let other = ran(&other, "prove");
+        for (run, name) in [(&one, "proof"), (&other, "prove")] {
+            let answer = accept(run, name);
+            assert_eq!(answer.status, 409, "{pull} {name}: {}", answer.text());
+            assert!(answer.text().contains("did not say which"), "{}", answer.text());
+        }
+        assert_eq!(accepts(&head), kept, "{pull}: the accept stays as it was");
+        assert_eq!(github.reruns("owner/review", one_run), reruns, "{pull}");
+        assert_eq!(github.reruns("owner/review", other_run), [], "{pull}");
+        let review = review_of(pull);
+        assert_eq!(review["to_accept"], Value::Null, "{pull}: {review:#}");
+        let listed = get("/api/v2/admin/owner/review", &[("Cookie", &admin)]).json();
+        let row = listed["weaker"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["pull"] == json!(pull)))
+            .unwrap_or_else(|| panic!("{pull} is not listed: {listed:#}"));
+        assert_eq!(row["run"], Value::Null, "{pull}: no run is offered");
+    }
+}
+
 pub(crate) fn send_now_needs_write_access() {
     review_proven();
     let reader = sign_in("reader-code", "/");

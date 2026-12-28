@@ -1218,6 +1218,8 @@ fn main() {
         ("an_accept_of_an_older_split_proof_records_nothing", admin::an_accept_of_an_older_split_proof_records_nothing),
         ("a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted", admin::a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted),
         ("an_older_run_whose_first_runner_came_late_is_neither_offered_nor_accepted", admin::an_older_run_whose_first_runner_came_late_is_neither_offered_nor_accepted),
+        ("an_accept_of_a_job_renamed_or_split_since_records_nothing", admin::an_accept_of_a_job_renamed_or_split_since_records_nothing),
+        ("an_accept_records_nothing_while_github_does_not_order_two_ci_runs", admin::an_accept_records_nothing_while_github_does_not_order_two_ci_runs),
         ("send_now_needs_write_access", admin::send_now_needs_write_access),
         ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
         ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
@@ -5714,6 +5716,8 @@ struct Job {
     workflow: &'static str,
     /// Its workflow run's number, by default its id.
     number: Option<u64>,
+    /// Its token names no run number, as of a run from before the host kept it.
+    unnumbered: bool,
     /// When it is the gate of a split proof, the plan of its attempt.
     gate: Option<Vec<String>>,
 }
@@ -5743,6 +5747,7 @@ impl Job {
             sha: None,
             workflow: PROOF_WORKFLOW,
             number: None,
+            unnumbered: false,
             gate: None,
         }
     }
@@ -5762,6 +5767,7 @@ impl Job {
             sha: None,
             workflow: PROOF_WORKFLOW,
             number: None,
+            unnumbered: false,
             gate: None,
         }
     }
@@ -5908,7 +5914,7 @@ impl Job {
             None => (format!("refs/heads/{}", self.branch), String::new(), "push"),
         };
         let event = self.event.unwrap_or(event);
-        json!({
+        let mut claims = json!({
             "iss": ISSUER,
             "aud": AUDIENCE,
             "sub": format!("repo:{}:{event}", self.repository),
@@ -5925,7 +5931,11 @@ impl Job {
             "iat": now,
             "nbf": now,
             "exp": now + 300,
-        })
+        });
+        if let (true, Some(claims)) = (self.unnumbered, claims.as_object_mut()) {
+            claims.remove("run_number");
+        }
+        claims
     }
 
     fn token(&self) -> String {

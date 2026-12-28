@@ -38,6 +38,14 @@ test("an accept on the work's page is of the run its review names, not of whiche
   expect(new URL((await sent).url()).pathname).toBe(`/api/v2/runs/${named.id}/accept`);
 });
 
+test("the work's page offers no accept while no run may be accepted", async ({ page }) => {
+  const world = structuredClone(WORK["weaker-proof"]!.world);
+  delete (world.live as Snapshot).review!.to_accept;
+  await show(page, WORK_PATH, world);
+  await expect(page.locator("[data-accept]").first()).toBeDisabled();
+  await expect(page.locator("[data-accept-none]")).toContainText("No CI run can be accepted now");
+});
+
 // The host may be on the far side of the world: what a person says shows before it answers.
 test("looks right shows at once, and a refusal takes it back", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);

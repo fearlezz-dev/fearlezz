@@ -45,6 +45,17 @@ test("a weaker proof shows its TOML before and after, and only an admin may acce
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
 });
 
+test("a weaker proof no run may be accepted for says why, and A asks nothing", async ({ page }) => {
+  const weaker = ADMIN_FULL.weaker.map(({ run: _, ...w }) => w);
+  await show(page, REPOSITORY_PATH, { ...ADMIN_STATES.full!, admin: { ...ADMIN_FULL, weaker } });
+  await page.keyboard.press("6");
+  const admin = section(page);
+  await expect(admin.locator("[data-admin-accept]")).toBeDisabled();
+  await expect(admin.locator("[data-accept-none]")).toContainText("No CI run can be accepted now");
+  await page.keyboard.press("a");
+  await expect(admin.locator("[data-accept-confirm]")).toHaveCount(0);
+});
+
 test("a record GitHub refused is not said to be tried again", async ({ page }) => {
   const owed = { check_runs: 0, comments: 0, tried_at: null, error: null, next_at: null, blocked: [{ kind: "comment", pull: 137, why: "GitHub answered 403" }] };
   await show(page, REPOSITORY_PATH, { ...ADMIN_STATES.full!, admin: { ...ADMIN_FULL, owed } });

@@ -1039,7 +1039,8 @@ fn an_older_run_whose_first_runner_came_late_has_no_word() {
 }
 
 /// Run numbers count the runs of one workflow. Without one, as of a run from before the host kept
-/// it, or of another workflow, nothing says which run is newer, so neither is accepted.
+/// it, or of another workflow, nothing says which run is newer, so neither is accepted, whatever
+/// their jobs are called: an accept is of the whole head. One that was cancelled does not compete.
 #[test]
 fn runs_whose_order_nothing_tells_are_not_accepted() {
     let other = Turn {
@@ -1057,13 +1058,30 @@ fn runs_whose_order_nothing_tells_are_not_accepted() {
         ];
         let whole = [
             in_workflow(run("a2", "aaa", RunState::Done, &[]), 2, 1),
+            with_turn(run("a1", "aaa", RunState::Done, &[]), to.clone()),
+        ];
+        let renamed = [
+            in_workflow(run("b1", "aaa", RunState::Done, &[]), 2, 1),
+            with_turn(run("a1", "aaa", RunState::Done, &[]), to.clone()),
+        ];
+        let split_since = [
+            in_workflow(gate_run("gate2", &["mac"], 1, false), 2, 1),
             with_turn(run("a1", "aaa", RunState::Done, &[]), to),
         ];
-        for runs in [split, whole] {
+        for runs in [split, whole, renamed, split_since] {
             for (run, _) in &runs {
                 let word = review::word_of(&run.id, "aaa", &runs, &two_legs().legs);
                 assert_eq!(word, Word::Unclear, "{what}: {}", run.id);
             }
+            let [newer, older] = runs;
+            let older = weakens(older, "old", &["x"]);
+            let both = [weakens(newer.clone(), "new", &["y"]), older.clone()];
+            let shown = vec!["new".to_owned(), "old".to_owned()];
+            assert_eq!(offered(&both, &two_legs()), (shown, None), "{what}");
+            let mut cancelled = [newer, older];
+            cancelled[0].0.state = RunState::Cancelled;
+            let id = cancelled[1].0.id.as_str();
+            assert_eq!(acceptable(&cancelled, &two_legs()), [id], "{what}");
         }
     }
 }
@@ -1091,9 +1109,27 @@ fn only_a_run_no_newer_one_replaced_may_be_accepted() {
             vec!["a1"],
         ),
         (
-            "another leg",
-            vec![done("b1", 2, 1), done("a1", 1, 1)],
+            "another leg of a matrix",
+            vec![done("b1", 1, 1), done("a1", 1, 1)],
             vec!["b1", "a1"],
+        ),
+        (
+            "a renamed job",
+            vec![done("b1", 2, 1), done("a1", 1, 1)],
+            vec!["b1"],
+        ),
+        (
+            "a renamed job, the older run's runner late",
+            vec![done("a1", 1, 1), done("b1", 2, 1)],
+            vec!["b1"],
+        ),
+        (
+            "a renamed job, cancelled",
+            vec![
+                in_workflow(run("b1", "aaa", RunState::Cancelled, &[]), 2, 1),
+                done("a1", 1, 1),
+            ],
+            vec!["a1"],
         ),
         (
             "not named yet",
@@ -1125,6 +1161,28 @@ fn only_a_run_no_newer_one_replaced_may_be_accepted() {
         done("a1", 1, 1),
     ];
     assert_eq!(acceptable(&runs, &two_legs()), ["a1"], "other runs");
+}
+
+/// The base branch renamed the proof job or split it between two proofs of one commit. Review keeps
+/// the older job's run and what it weakens, but only the newer workflow run may be accepted.
+#[test]
+fn a_job_renamed_or_split_since_is_shown_but_never_accepted() {
+    let old = weakens(run("a1", "aaa", RunState::Done, &[]), "old", &["x"]);
+    let renamed = || in_workflow(run("b1", "aaa", RunState::Done, &[]), 2, 1);
+    let split = || in_workflow(gate_run("gate", &["mac"], 1, false), 2, 1);
+    for newer in [renamed(), split()] {
+        let id = newer.0.id.clone();
+        let named = Some(id.clone());
+        let nothing = [newer.clone(), old.clone()];
+        assert_eq!(acceptable(&nothing, &two_legs()), [id.as_str()], "{id}");
+        let shown = (vec!["old".to_owned()], None);
+        assert_eq!(offered(&nothing, &two_legs()), shown, "{id} weakens nothing");
+        for (hows, shown) in [(&["x"][..], vec!["new"]), (&["y"], vec!["new", "old"])] {
+            let shown: Vec<String> = shown.into_iter().map(str::to_owned).collect();
+            let runs = [weakens(newer.clone(), "new", hows), old.clone()];
+            assert_eq!(offered(&runs, &two_legs()), (shown, named.clone()), "{id}");
+        }
+    }
 }
 
 #[test]
