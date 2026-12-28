@@ -478,7 +478,25 @@ decided:
       (landing-r3.html): one sheet center stage that becomes each stop, one headline at a time
       that stays put, every motion tied to the scroll. "Much better, good enough for now", with
       one addition: near a frame, the page nudges itself onto it (scroll snap, proximity), and
-      each frame's motion finishes early so it rests there.
+      each frame's motion finishes early so it rests there. Replaced by landing-did-you-get-it.
+  - id: landing-did-you-get-it
+    what: >
+      The landing asks what a developer asks: "Your agent says it's done. Did you get what you
+      asked for?" It is about trust: what an agent says against what the proof shows of it, with
+      what only a person can judge said plainly. One point per section, each with a picture of
+      its own: claims against evidence, a page before and after, a note on a recording and the
+      next run, a test on the old and the new code, today's checks against the main branch's.
+      Normal scrolling, all of it readable without touching anything or motion, no tracking of
+      agents. The first page told this way was clear but bland, one main section after another, so
+      no two sections are laid out alike, drawings cross the edges between them, and there is
+      something to find that also explains: the details fall out of the old form, and a bug that
+      one test catches gets past the other and is caught when the setup instruction is copied.
+      Motion otherwise only guides the eye; it plays once. Two versions before it were dropped: a
+      story that led with whether the test would catch the bug, and one checkout form cut by a
+      slider, which showed the same form again and again, mixed what changed with noting on it,
+      and was hard to see the difference in. The agent's claims and their answers are an
+      illustration until runs send the parts of a request to the host. The page itself is shown
+      for notes, as a working preview, not its copy in a document.
   - id: stuck-in-needs-you
     what: >
       A stuck review shows in section 6 Admin and on its own work page (R checks it again), and

@@ -279,14 +279,8 @@ Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository
 work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
 overview page; `fearlezz --all` prints text.
 
-**The home page** is the same app for anyone. Signed out it is the landing page, on the drawing:
-one sheet in the middle of the window becomes each step of one agent's change as the page
-scrolls (the board of agents; S asks one and it answers under its row; its proof; its pictures;
-it needs you; signed off and merged; then the sign in), under one big headline at a time that
-stays put (`ee/app/src/scene.ts`). Every motion is tied to the scroll position, done in the first
-80% of its step, and the page snaps onto a step near it; J and K, or the arrows, jump between
-steps. Without motion each step shows whole. Below the story only how to start (the setup line
-in a field, with a button that copies it). Its foot says how the host's own newest proof stands,
+**The home page** is the same app for anyone. Signed out it is the landing page, where `G` signs
+in. Its examples are made up; its foot says how the host's own newest proof stands,
 from `GET /api/v2/landing`: `{"repository", "files", "health"}` for the repository
 `SHOWCASE_REPOSITORY` names, with its `health::Health` when anyone may read it (else `null`),
 cached five minutes; the page no longer shows the showcase pictures `files` points at. It asks `GET /api/v2/home` (the session's person,
