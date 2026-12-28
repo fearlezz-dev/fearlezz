@@ -86,5 +86,5 @@
 @media (max-width: 720px) {
   .ad-confirm { flex-direction: column; align-items: stretch; }
   /* The one that asked is on the left here: stacked on the right, they stay apart with larger text too. */
-  .ad-confirm-acts { flex-direction: column; align-items: flex-end; }
+  .ad-confirm-acts { flex-direction: column; align-items: flex-end; gap: 18px; }
 }
