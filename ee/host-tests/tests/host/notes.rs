@@ -651,12 +651,12 @@ pub fn pictures(shoot: &dyn Fn(&mut browser::Browser, &str)) {
 }
 
 pub(crate) fn looks_right_resolves_the_pictures_open_notes() {
-    let job = Job::pull("owner/review", 143, "notes/looks-right").at(&commit("a143"), 1143);
+    let job = Job::pull("owner/review", 166, "notes/looks-right").at(&commit("a166"), 1166);
     let (look, files) = one_still(b"settle before", b"settle after");
     let run = proven(&job, &look, &files, &json!({}));
     let id = noted(&run, "Too tight");
     assert_eq!(
-        review_of(143).pointer("/state"),
+        review_of(166).pointer("/state"),
         Some(&json!("needs_change")),
         "the note holds it"
     );
@@ -671,13 +671,13 @@ pub(crate) fn looks_right_resolves_the_pictures_open_notes() {
         &looks_right("card/light.png"),
     );
     assert_eq!(answer.status, 201, "{}", answer.text());
-    let review = review_of(143);
+    let review = review_of(166);
     assert_eq!(
         review.pointer("/state"),
         Some(&json!("approved")),
         "{review:#}"
     );
-    let snapshot = live("/owner/review/pull/143", &[]).json();
+    let snapshot = live("/owner/review/pull/166", &[]).json();
     let open = snapshot
         .pointer("/notes")
         .and_then(Value::as_array)
@@ -1046,7 +1046,7 @@ pub(crate) fn a_note_is_edited_alone_or_with_the_notes_made_from_it() {
 /// Resolving with `linked` resolves every open note linked with it, as the page's Resolve does:
 /// a note made again on another variant is settled with the one it was made from.
 pub(crate) fn resolving_a_note_with_linked_resolves_the_notes_made_from_it() {
-    let job = Job::pull("owner/review", 148, "notes/resolve-linked").at(&commit("a148"), 1148);
+    let job = Job::pull("owner/review", 167, "notes/resolve-linked").at(&commit("a167"), 1167);
     let (look, files) = one_still(b"resolve before", b"resolve after");
     let run = proven(&job, &look, &files, &json!({}));
     let first = noted(&run, "Too tight");
@@ -1070,7 +1070,7 @@ pub(crate) fn resolving_a_note_with_linked_resolves_the_notes_made_from_it() {
         "the note and the one made from it: {}",
         answer.text()
     );
-    let words = words_of(148);
+    let words = words_of(167);
     assert_eq!(
         words.keys().collect::<Vec<_>>(),
         vec![&lone],

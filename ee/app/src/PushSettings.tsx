@@ -108,7 +108,7 @@ const PAGE = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toStri
 let saves = 0;
 
 /** Has the host keep `off` as the kinds that do not push; what it keeps then. */
-const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off, turn: { page: PAGE, n: ++saves } }, true);
+const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off, turn: { page: PAGE, n: ++saves } });
 
 /** A kind of ask the person ticked, or unticked, to push. */
 type Tick = { kind: AskKind; value: boolean };
@@ -245,7 +245,7 @@ export function pushState(onSignedOut: () => void) {
     setBusy("");
     settle("browsers", answer);
     if (!answer.ok) return;
-    setSaid(testWords(answer.answer));
+    setSaid(testWords(answer.answer, here()));
     if (answer.answer.gone) await reread();
   };
   /** What the host keeps once it took `ticks` too. */

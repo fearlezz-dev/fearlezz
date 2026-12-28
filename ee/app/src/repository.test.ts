@@ -29,6 +29,16 @@ describe("the repository page", () => {
     expect(added.works.map((w) => w.work.branch)).toEqual(["a", "c", "b"]);
   });
 
+  test("a branch whose pull request opens stays one work, at its new address", () => {
+    const before = listed("a", 7, 10, { standing: "failed" });
+    const opened = listed("a", 8, 30, { path: "/owner/repo/pull/7", standing: "passed", work: { repository: "owner/repo", branch: "a", pull: { number: 7, title: "feat: a" } } });
+    const state = { repository: "owner/repo", works: [listed("b", 4, 20), before] };
+    expect(upsert(state, opened).works.map((w) => w.path)).toEqual(["/owner/repo/pull/7", "/owner/repo/work/b"]);
+    // Its older change, at the address it had, does not bring that one back.
+    const now = upsert(state, opened);
+    expect(upsert(now, before)).toBe(now);
+  });
+
   test("works group by what they ask of a person, the default branch apart and closed ones last", () => {
     const works = [
       listed("main", 1, 90, { standing: "passed" }),
@@ -90,7 +100,8 @@ describe("the repository page", () => {
   test("a work that changes before the listing arrives is kept until it comes", () => {
     const feed = new ListingFeed();
     expect(feed.take({ kind: "work", ...listed("a", 9, 50) })).toBeUndefined();
-    const works = feed.take({ kind: "snapshot", repository: "owner/repo", works: [listed("b", 2, 40), listed("a", 8, 30)] });
+    const works = feed.take({ kind: "snapshot", repository: "owner/repo", cut: true, works: [listed("b", 2, 40), listed("a", 8, 30)] });
+    expect(works?.cut).toBe(true);
     expect(works?.works.map((w) => [w.work.branch, w.seq])).toEqual([
       ["a", 9],
       ["b", 2],

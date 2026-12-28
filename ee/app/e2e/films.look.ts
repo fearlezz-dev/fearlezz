@@ -9,7 +9,7 @@
 
 import { type Page, type Route, type TestInfo, test } from "@playwright/test";
 import type { Note, PictureVerdict, Snapshot } from "../src/proof";
-import { NOW, type Socket, type World, connecting, serve, settled } from "./host";
+import { NOW, type Socket, type World, connecting, saidIn, serve, settled } from "./host";
 import { loaded, noting, write } from "./marks";
 import { STRIP, WORK, REVIEW_PATH, WORK_PATH } from "./states";
 import { type Animated, keepTimes, timing } from "./times";
@@ -93,13 +93,13 @@ async function playsTo(page: Page, at: number, play: () => Promise<void>) {
 
 /** Answers verdicts and notes as the host does: taken, then streamed to the page. */
 async function answers(page: Page, socket: Socket, seq: { n: number }) {
-  await page.route("**/api/v2/runs/*/verdicts", async (route) => {
-    const ask = route.request().postDataJSON() as { check: string; picture: string };
+  await page.route("**/api/v2/runs/*/said", async (route) => {
     const run = asked(route);
-    const key = run.checks.find((c) => c.id === ask.check)?.keys?.[ask.picture] ?? "";
-    const verdict: PictureVerdict = { ...ask, key, by: "mara", at: NOW, run: run.id, head: run.head };
-    await route.fulfill({ status: 201, json: { verdict } });
-    socket.send({ kind: "work", seq: ++seq.n, change: { kind: "verdict", verdict } });
+    const said = saidIn(route.request());
+    const verdicts = said.flatMap((s): PictureVerdict[] => (s.say === "looks_right" ? [{ check: s.check, picture: s.picture, key: s.key ?? "", by: "mara", at: NOW, run: run.id, head: run.head }] : []));
+    const withdrawn = said.filter((s) => s.say === "take_back").map((s) => ({ check: s.check, picture: s.picture }));
+    await route.fulfill({ json: { refused: [] } });
+    socket.send({ kind: "work", seq: ++seq.n, change: { kind: "said", verdicts, withdrawn } });
   });
   await page.route("**/api/v2/runs/*/notes", async (route) => {
     const ask = route.request().postDataJSON() as Omit<Note, "id" | "run" | "head" | "by" | "at" | "state">;

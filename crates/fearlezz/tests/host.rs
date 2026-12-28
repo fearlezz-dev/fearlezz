@@ -1204,6 +1204,80 @@ fn the_gate_says_that_a_picture_changed_though_it_leaves_them_to_its_legs() {
     }
 }
 
+/// The host words what a proof does not show from the gate's proof alone, which comes without
+/// the legs' pictures: it still names the blank ones, and a new blank one shows no claim.
+#[test]
+fn the_gate_names_the_blank_pictures_it_leaves_to_its_legs() {
+    let host = FakeHost::start();
+    let shoot = "ffmpeg -v error -nostdin -f lavfi -i color=c=white:s=64x48 -vf \"$(cat src/drawn)\" \
+                 -frames:v 1 \"$FEARLEZZ_OUT/home.png\"\n\
+                 if [ -e src/more ]; then cp src/more \"$FEARLEZZ_OUT/empty.png\"; fi\n";
+    let config = format!(
+        "[check.tests]\nrun = \"sh tests/value.sh\"\nstage = \"working\"\n\
+         test_files = [\"tests/**\"]\n\n\
+         [check.screens]\nrun = \"sh shoot.sh\"\nstage = \"look\"\nstills = \"*.png\"\n\n\
+         [host]\nurl = \"{}\"\n",
+        host.url
+    );
+    let files = [
+        (".gitignore", ".runs/\n"),
+        ("shoot.sh", shoot),
+        ("src/drawn", "drawbox=w=20:h=20:color=blue:t=fill\n"),
+        ("tests/value.sh", "true\n"),
+    ];
+    let repo = Repo::new(&config, &files);
+    std::fs::create_dir_all(repo.path(".runs")).unwrap();
+    repo.branch("feat/x");
+    let more = repo.path("src/more");
+    let drawn = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white:s=64x48",
+        ])
+        .args(["-frames:v", "1", "-f", "image2", "-c:v", "png"])
+        .arg(&more)
+        .status()
+        .unwrap();
+    assert!(drawn.success());
+    repo.write("tests/value.sh", "test -e src/drawn\n");
+    repo.commit("feat: another screen");
+    let dir = repo.path(".runs/legs/proof");
+    let entry = r#"{"leg":"proof","checks":"tests screens","planned":"proof"}"#;
+    let out = ci_with(
+        &repo,
+        &["--leg", entry, "--proof", dir.to_str().unwrap()],
+        &[],
+    );
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let legs = repo.path(".runs/legs");
+    let out = ci_with(
+        &repo,
+        &["--gate", legs.to_str().unwrap()],
+        &host.token_env(),
+    );
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let sent = &host.sent("POST", "/api/v2/runs/r1/done")["proof"];
+    assert_eq!(sent["looks"], json!([]), "{sent:#}");
+    let read: fearlezz_proof::Proof = serde_json::from_value(sent.clone()).unwrap();
+    let said: Vec<_> = read
+        .unshown()
+        .iter()
+        .map(fearlezz_proof::unshown::Unshown::item)
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[0].what, "no test shows the new behavior");
+    assert_eq!(said[1].what, "1 picture of `screens` is blank");
+    assert!(said[1].why.contains("`empty`"), "{said:?}");
+    for item in &said {
+        assert!(out.stdout.contains(&item.what), "{}", out.stdout);
+    }
+}
+
 /// A check that takes one film, `home.webm`, 96 by 64 at 10 frames a second: the test pattern
 /// for as long as `src/seconds.txt` says, with a box in the colour `src/color.txt` names, after
 /// as many seconds of black as `src/lead.txt` says.

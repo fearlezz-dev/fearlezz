@@ -1,119 +1,359 @@
-/* The landing page: a story told as the window scrolls, then how to start and the foot. The
-   story is one stage held in the window while the page scrolls past it for one window's height
-   per frame; the snap points sit where each frame rests. */
-html.l-snapping { scroll-snap-type: y proximity; }
+/* The landing page: paper is what the agent says and built, blueprint is what shows it. The two
+   are the page's idea, so they keep their colours in light and dark. Every width is the page's
+   own (a container), not the window's. */
 
-.l-page { min-height: 100dvh; display: flex; flex-direction: column; font: 15px/1.45 var(--sans); background-image: none; }
-.l-page a:not(.bp-btn) { color: inherit; }
-
-/* The page's main content holds the story and how to start, edge to edge, unlike a work page's. */
-.l-main { flex: 1; display: flex; flex-direction: column; max-width: none; margin: 0; padding: 0; }
-.l-story { --l-h: 100svh; position: relative; height: calc(7 * var(--l-h)); }
-.l-snap { position: absolute; left: 0; width: 1px; height: 1px; scroll-snap-align: start; pointer-events: none; }
-.l-stage { position: sticky; top: 0; height: var(--l-h); overflow: hidden; }
-
-/* The menu band on top; the grid only around the sheet, never behind the headline. */
-.l-band { position: absolute; top: 0; left: 0; right: 0; height: 48px; box-sizing: border-box; padding: 0 16px; justify-content: space-between; z-index: 2; }
-.l-grid {
-  position: absolute; left: 0; right: 0; bottom: 0;
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 24px 24px;
-  mask-image: radial-gradient(ellipse 60% 55% at 50% 55%, #000 40%, transparent 100%);
+/* What a person pencils onto a drawing is slanted, like drafting letters. A family of its own, so
+   no other page's slanted words change. */
+@font-face {
+  font-family: "Drafting Hand";
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-italic.woff2") format("woff2-variations");
 }
 
-/* One headline at a time, in the same place, crossfading. */
-.l-heads { position: absolute; left: 16px; right: 16px; top: 48px; text-align: center; }
-.l-head { position: absolute; left: 0; right: 0; top: 0; padding-top: 30px; will-change: opacity, transform; }
-.l-head h1, .l-head h2 { margin: 0; max-width: none; font-size: 40px; line-height: 1.1; font-weight: 800; letter-spacing: -0.01em; text-wrap: balance; }
-.l-head h1 em { font-style: normal; color: var(--soft); }
-/* The words under a headline run as wide as the sheet and wrap evenly, never leaving a word alone. */
-.l-head p { margin: 12px auto 0; max-width: var(--l-measure, 30ch); font-size: 19px; line-height: 1.4; color: var(--soft); text-wrap: balance; }
-.l-head p kbd {
-  font: 700 15px var(--mono); color: var(--key); padding: 1px 7px; background: none; border: 0; border-radius: 0;
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--soft) 50%, transparent);
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.l-page) { scroll-behavior: smooth; }
 }
-.l-buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 20px; }
-.l-buttons .bp-btn { min-height: 44px; box-sizing: border-box; padding: 11px 16px; font-size: 15px; }
-.l-narrow .l-head { padding-top: 22px; }
-.l-narrow .l-head h1, .l-narrow .l-head h2 { font-size: 31px; }
-.l-narrow .l-head p { font-size: 16px; }
-/* A phone reads the headline from the left edge, the sheet below it. */
-.l-narrow .l-heads { text-align: left; }
-.l-narrow .l-head p { margin-left: 0; }
-.l-narrow .l-buttons { justify-content: flex-start; }
-
-/* The sheet, drawn in a box 400 by 440 and scaled to the window. */
-.l-sheet { position: absolute; margin: 0; }
-.l-sheet svg { display: block; width: 100%; height: 100%; overflow: visible; }
-/* The drawing follows the scroll alone, so nothing in it eases on its own, not even the brief
-   transition the page gives everything without motion. */
-.l-sheet svg * { transition: none !important; }
-.l-sheet text { font-family: var(--sans); }
-.l-sheet .l-m { font-family: var(--mono); }
-.l-sheet .l-b { font-weight: 700; }
-.l-sheet path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-/* A stroke that draws in: hidden at an offset of 1.1, so it leaves no dot. */
-.l-sheet .l-d { stroke-dasharray: 1 1.2; }
-.l-s-ink { stroke: var(--ink); stroke-width: 1.8; }
-.l-s-soft { stroke: var(--soft); stroke-width: 1.4; }
-.l-s-pen { stroke: var(--pen); stroke-width: 2.2; }
-.l-s-frame { stroke-width: 2.6; }
-.l-s-chalk { stroke: var(--chalk); stroke-width: 2.4; }
-.l-s-ok { stroke: var(--ok); stroke-width: 2.6; }
-.l-tick { stroke-width: 2.4; }
-.l-sheet .l-fill-sheet { fill: var(--sheet); }
-.l-sheet .l-fill-sheet2 { fill: var(--sheet2); }
-.l-sheet .l-fill-band { fill: var(--band); }
-.l-sheet .l-fill-ink { fill: var(--ink); stroke: none; }
-.l-sheet .l-fill-pen { fill: var(--pen); }
-.l-sheet .l-fill-ok { fill: var(--ok); }
-.l-veil { opacity: 0.86; }
-.l-t-ink { fill: var(--ink); }
-.l-t-soft { fill: var(--soft); }
-.l-t-ok { fill: var(--ok); }
-.l-t-on-pen { fill: var(--on-pen); }
-.l-t-on-ok { fill: var(--on-ok); }
-.l-t-on-ink { fill: var(--on-ink); }
-.l-rule { stroke: var(--soft); opacity: 0.25; }
-.l-field-line { fill: none; stroke: var(--soft); }
-/* The change's pictures: small checkouts, light and dark, their Pay bar marked in pen. */
-.l-thumb-screen { stroke: var(--soft); stroke-width: 0.8; }
-.l-thumb-light .l-thumb-screen { fill: var(--sheet2); }
-.l-thumb-dark .l-thumb-screen { fill: var(--ink); }
-.l-sheet .l-thumb-title { stroke: var(--ink); stroke-width: 1.6; }
-.l-sheet .l-thumb-line { stroke: var(--soft); stroke-width: 1.1; }
-.l-sheet .l-thumb-dark .l-thumb-title { stroke: var(--sheet); }
-.l-sheet .l-thumb-dark .l-thumb-line { stroke: var(--sheet); opacity: 0.6; }
-.l-thumb-light .l-thumb-pay { fill: var(--ink); }
-.l-thumb-dark .l-thumb-pay { fill: var(--sheet); }
-.l-sheet .l-thumb-mark { stroke-width: 1.2; }
-.l-plane { stroke: var(--ink); stroke-width: 2.2; stroke-dasharray: 12 5 3 5; }
-
-/* The scale bar: one cell per frame, filled up to the one shown. */
-.l-scale { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; margin: 0; padding: 0; list-style: none; }
-.l-scale li { width: 26px; height: 6px; box-shadow: inset 0 0 0 1px var(--soft); transition: background-color 0.3s; }
-.l-scale li.l-on { background: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-
-/* How to start, below the story. */
-.l-below { flex: 1; display: flex; justify-content: center; padding: 48px 16px 56px; }
-.l-start { width: min(720px, 100%); box-sizing: border-box; background: var(--sheet); padding: 24px 24px 22px; display: flex; flex-direction: column; gap: 12px; }
-.l-start h2 { margin: 0; font-size: 22px; font-weight: 800; }
-.l-start p { margin: 0; color: var(--soft); }
-.l-setup { display: flex; align-items: stretch; gap: 10px; }
-/* An input reads as an input: a field with a quiet frame. */
-.l-field {
-  flex: 1; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1.5px solid var(--soft); border-radius: 0;
-  background: var(--sheet); color: var(--ink); font: 600 13.5px var(--mono); text-overflow: ellipsis;
-}
-.l-field:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; border-radius: 0; }
-.l-copy { width: 48px; min-height: 44px; padding: 0; display: grid; place-items: center; }
-.l-copy .over { display: grid; place-items: center; }
-
-.l-foot { margin: 0 16px 16px; }
-.l-foot a { text-decoration: none; }
-.l-foot a:hover { text-decoration: underline; }
-
+/* The app gives every transition an instant here (page.css), so words would grow a frame after
+   their box, and the arrows measured from them would stay behind. */
 @media (prefers-reduced-motion: reduce) {
-  .l-head { will-change: auto; }
-  .l-scale li { transition: none; }
+  .l-page, .l-page * { transition: none !important; }
+}
+
+/* What shows past the page's ends when a person pulls it. */
+html:has(.l-page), body:has(.l-page) { background: #ffffff; }
+.l-page {
+  /* The pens of each half, for a stroke that lies on the other half or on a picture. */
+  --paper-pen: #c4185e; --paper-ok: #137a4b; --blue-pen: #ff8cbe;
+  --paper: #eef3fa; --blue: #0b2c60; --deep: #051530;
+  --ink: #12357a; --on-ink: #ffffff; --soft: #4a639a; --pen: var(--paper-pen); --on-pen: #ffffff; --ok: var(--paper-ok); --on-ok: #ffffff; --chalk: #c98a00;
+  position: relative; container: landing / inline-size; overflow-x: clip; background: #ffffff; color: var(--ink); color-scheme: light;
+}
+.l-blue {
+  --ink: #f2f7ff; --on-ink: #0b2c60; --soft: #b4cbea; --pen: var(--blue-pen); --on-pen: #2a0717; --ok: #7de3b1; --on-ok: #062a1a; --chalk: #ffe27a;
+  color: var(--ink);
+}
+.l-white {
+  --ink: #12357a; --on-ink: #ffffff; --soft: #4a639a; --pen: var(--paper-pen); --on-pen: #ffffff; --ok: var(--paper-ok); --on-ok: #ffffff;
+  color: var(--ink); background: #ffffff;
+}
+.l-sheet {
+  background-color: var(--blue); background-size: 20px 20px;
+  background-image: linear-gradient(rgb(170 205 255 / 0.06) 1px, transparent 1px), linear-gradient(90deg, rgb(170 205 255 / 0.06) 1px, transparent 1px);
+}
+
+/* `--g` is the gutter. */
+.l-page > * { --g: max(24px, calc((100cqw - 1240px) / 2)); font: 18px/1.5 var(--sans); }
+.l-main { max-width: none; margin: 0; padding: 0; }
+.l-page :where(h1, h2, h3, p, ul, figure, table) { margin: 0; padding: 0; max-width: none; list-style: none; overflow-wrap: normal; }
+.l-page h2 { font-size: clamp(2.3rem, 4.6cqw, 3.9rem); font-weight: 800; line-height: 1.02; letter-spacing: -0.035em; text-wrap: balance; }
+.l-page p { text-wrap: pretty; }
+.l-page h3 { text-wrap: balance; }
+.l-page a:not(.bp-btn) { text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
+.l-page a:not(.bp-btn):focus-visible { outline: 3px solid var(--pen); outline-offset: 4px; border-radius: 0; }
+.l-page .bp-btn { min-height: 50px; justify-content: center; padding: 10px 22px; font-size: 17px; white-space: nowrap; }
+.l-page .bp-mark { font-size: 15px; padding: 2px 8px; }
+.l-part { padding: clamp(84px, 10cqw, 150px) var(--g); }
+.l-say { font-size: 1.18rem; line-height: 1.5; }
+.l-page .l-say { max-width: 33em; }
+.l-small { font-size: 1rem; color: var(--soft); }
+.l-hand { font-family: "Drafting Hand", var(--sans); font-style: italic; font-weight: 650; font-size: 1.65rem; line-height: 1.15; color: var(--pen); }
+.l-acts { display: flex; flex-wrap: wrap; gap: 16px 20px; margin-top: 26px; }
+.l-acts[hidden] { display: none; }
+
+/* ---------- Motion: only strokes and the recording wait, once (play.ts) ---------- */
+
+/* `--i` is when a stroke draws in; `--early` brings a drawing that plays by itself forward. */
+.l-page path.w, .l-mark path:not(.solid) { stroke-dasharray: 1 1.2; stroke-dashoffset: 0; }
+[data-drawn="wait"] path.w, [data-drawn="wait"] .l-mark path:not(.solid) { stroke-dashoffset: 1.1; }
+[data-drawn="run"] path.w, [data-drawn="run"] .l-mark path:not(.solid) {
+  transition: stroke-dashoffset 0.45s cubic-bezier(0.4, 0, 0.3, 1) calc(var(--i) * 1s - var(--early, 0s));
+}
+.is-now { --opens: 0.8s; }
+.is-next { --opens: 4.2s; }
+[data-drawn="wait"] .l-keys { transform: translateY(105%); }
+[data-drawn="wait"].is-next .l-pay { transform: translateY(46px); }
+[data-drawn="run"] .l-keys, [data-drawn="run"].is-next .l-pay { transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--opens) - var(--early, 0s)); }
+[data-drawn="wait"] .l-head { width: 0; }
+[data-drawn="run"] .l-head { transition: width 1.7s linear; }
+[data-drawn="wait"] .l-piece { transform: translate(0, -11px); }
+[data-drawn="run"] .l-piece { transition: transform 0.7s cubic-bezier(0.5, 0, 0.6, 1.3) 1.2s; }
+
+/* The bug walks at one pace, and its glass comes down where it is caught. */
+.l-walk { --paces: 3.4s; --steps: 14; --from: 1.8s; }
+.l-walk.is-stopped { --paces: 1.6s; --steps: 7; --from: 0.2s; }
+[data-drawn="wait"] .l-trail { clip-path: inset(-20px 100% -20px -20px); }
+[data-drawn="wait"] .l-walker { transform: translateX(-100%); }
+[data-drawn="run"] :is(.l-trail, .l-walker) { transition: clip-path var(--paces) linear var(--from), transform var(--paces) linear var(--from); }
+[data-drawn="run"] .l-walker .l-legs { animation: l-steps 0.24s steps(1) var(--from) var(--steps) both; }
+[data-drawn="run"] .l-walker .l-legs.is-other { animation-delay: calc(var(--from) - 0.12s); }
+@keyframes l-steps { 50% { transform: translateX(3px); } }
+[data-drawn="wait"] .l-walk .l-glass { transform: translateY(-70px); opacity: 0; }
+[data-drawn="run"] .l-walk .l-glass { transition: transform 0.28s cubic-bezier(0.6, 0, 1, 0.6) calc(var(--from) + var(--paces)), opacity 0.1s linear calc(var(--from) + var(--paces)); }
+@media (prefers-reduced-motion: no-preference) {
+  .l-sits .l-glass { transition: transform 0.28s cubic-bezier(0.6, 0, 1, 0.6), opacity 0.1s linear; }
+}
+
+/* ---------- The menu, over the first sheet ---------- */
+
+.l-band { position: absolute; inset: 0 0 auto; z-index: 2; }
+.l-nav { height: 76px; padding: 0 var(--g); display: flex; align-items: center; gap: 30px; font-weight: 700; font-size: 17px; white-space: nowrap; }
+.l-nav a { text-decoration: none; padding: 10px 0; }
+.l-nav a:hover { text-decoration: underline; }
+.l-nav .l-brand { display: inline-flex; align-items: center; gap: 10px; margin-right: auto; font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em; }
+.l-brand rect { fill: var(--ink); }
+.l-brand path { fill: none; stroke: #ffffff; stroke-width: 2.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- What the agent says, and what the proof shows ---------- */
+
+.l-hero { position: relative; padding-top: 76px; background: var(--paper); }
+.l-half { position: absolute; inset: 0 0 0 50%; border-left: 3px solid var(--paper-pen); }
+.l-open { position: relative; padding: 20px var(--g) 84px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto 1fr; column-gap: 128px; }
+.l-open h1 { grid-column: 1 / 3; display: grid; grid-template-columns: subgrid; margin-bottom: 40px; font-size: clamp(52px, 5.2cqw, 76px); font-weight: 800; letter-spacing: -0.045em; line-height: 0.96; white-space: nowrap; }
+.l-intro { grid-column: 1; max-width: 470px; }
+.l-message {
+  grid-column: 1; align-self: end; justify-self: start; position: relative; margin-top: 46px; padding: 20px 26px 24px; background: #ffffff; border-radius: 22px 22px 22px 5px;
+  box-shadow: 0 0 0 1px rgb(18 53 122 / 0.12), 0 22px 40px -22px rgb(18 53 122 / 0.45); font-size: 1.28rem; font-weight: 600; line-height: 1.3;
+}
+.l-message ul { display: grid; gap: 15px; margin-top: 10px; }
+.l-message li span { position: relative; display: inline-block; }
+.l-shown { grid-column: 2; grid-row: 2 / 4; }
+.l-shown ul { display: grid; gap: 30px; margin-top: 14px; }
+.l-shown li { position: relative; display: grid; grid-template-columns: 142px 1fr; gap: 4px 24px; align-items: center; }
+.l-thumb { position: relative; height: 104px; }
+.l-shown b { display: block; margin: 7px 0 3px; font-size: 1.42rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
+.l-shown li p { line-height: 1.4; }
+.l-shown .l-quote { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* ---------- Before and after ---------- */
+
+/* `--floor` is the room under the forms, down to the edge of the next sheet. */
+.l-page .l-compare { --floor: 176px; padding-bottom: 0; }
+.l-compare > .l-say { margin-top: 18px; }
+.l-flips { display: none; }
+.l-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; margin-top: 52px; }
+.l-side { position: relative; }
+.l-page .l-side { padding-bottom: var(--floor); }
+.l-side figcaption { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; }
+.l-shop { padding: 28px 32px 32px; background: #ffffff; color: #1d1c22; border-radius: 16px; box-shadow: 0 0 0 1px rgb(18 53 122 / 0.16), 0 30px 60px -34px rgb(18 53 122 / 0.5); }
+.l-shop-title { font-size: 1.4rem; font-weight: 800; line-height: 1.2; }
+.l-shop-error { margin: 12px 0 26px; padding: 10px 14px; border-radius: 9px; background: #fdeceb; color: #8c1f18; font-weight: 650; }
+.l-fields { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }
+.l-fields span { display: block; margin-bottom: 4px; font-size: 0.92rem; font-weight: 600; color: #5d5a68; }
+.l-fields i { display: flex; align-items: center; height: 46px; padding: 0 13px; border: 1px solid #c2c0cc; border-radius: 8px; font-style: normal; font-weight: 700; font-size: 1.08rem; white-space: nowrap; }
+.l-shop[data-details="gone"] i { border-style: dashed; border-color: #9a97a8; background: #f7f7fa; }
+/* Above the button they fall past. */
+.l-shop[data-details="gone"] .l-fields { z-index: 1; }
+.l-fields i { position: relative; }
+/* Edged in white, to be seen in front of the button too. */
+.l-letter { display: inline-block; text-decoration: none; text-shadow: 0 1px #ffffff, 0 -1px #ffffff, 1px 0 #ffffff, -1px 0 #ffffff; }
+.l-shop-go { width: 100%; padding: 0; border: 0; font: inherit; margin-top: 28px; height: 50px; border-radius: 9px; background: #1d1c22; color: #ffffff; font-weight: 700; display: grid; place-items: center; }
+button.l-shop-go { cursor: pointer; transition: transform 0.12s; }
+button.l-shop-go:active { transform: scale(0.97); }
+button.l-shop-go:hover { background: #35333f; }
+button.l-shop-go:focus-visible { outline: 3px solid var(--pen); outline-offset: 3px; }
+
+/* ---------- A note on a recording, and the run after it ---------- */
+
+/* A stair down: the note, the phone it is about, which stands out above the sheet, and the next
+   run, which hangs out under it. */
+.l-point { position: relative; }
+.l-page .l-point { padding-bottom: 0; }
+.l-film { position: relative; display: grid; grid-template: "stop now told" auto "note now told" 1fr "note now next" auto / minmax(0, 1fr) 256px 300px; column-gap: 78px; }
+.l-stop { grid-area: stop; }
+.l-stop .l-say { margin-top: 18px; }
+.l-film .is-now { grid-area: now; margin-top: calc(-72px - clamp(84px, 10cqw, 150px)); }
+.l-film .is-next { grid-area: next; justify-self: center; width: 256px; margin-bottom: -150px; }
+/* What stands outside the sheet is written on paper. */
+.l-film .is-now figcaption, .l-film .is-next .l-after { color: #12357a; }
+.l-page .l-note { grid-area: note; align-self: start; margin-top: 72px; font-size: clamp(2rem, 5cqw, 4.4rem); line-height: 1.04; letter-spacing: -0.02em; text-wrap: balance; }
+.l-film figcaption { margin-bottom: 14px; font-size: 1.35rem; font-weight: 800; letter-spacing: -0.02em; }
+.l-phone { position: relative; isolation: isolate; height: 440px; border: 9px solid #04122b; border-radius: 38px; background: #ffffff; color: #1d1c22; overflow: hidden; box-shadow: 0 0 0 1.5px #6f8fc0; }
+.l-form { padding: 28px 20px; }
+.l-form b { font-size: 1.45rem; line-height: 1.1; }
+.l-form span { display: block; margin: 14px 0 4px; font-size: 0.9rem; font-weight: 600; color: #5d5a68; }
+.l-form i { display: flex; align-items: center; height: 44px; padding: 0 13px; border: 2px solid #2a66d8; border-radius: 8px; font-style: normal; }
+/* The keyboard is 170px high, so a button that starts at 140 is mostly under it. */
+.l-pay { position: absolute; left: 20px; right: 20px; bottom: 140px; height: 50px; border-radius: 9px; background: #1d1c22; color: #ffffff; font-weight: 700; display: grid; place-items: center; }
+.is-next .l-pay { bottom: 186px; }
+.l-keys { position: absolute; inset: auto 0 0; height: 170px; padding: 9px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: #d5d9e1; font-size: 1.05rem; z-index: 1; }
+.l-keys b { display: grid; place-items: center; background: #ffffff; border-radius: 6px; font-weight: 600; }
+.l-keys b:empty { background: none; }
+.l-time { position: relative; height: 40px; margin-top: 18px; }
+.l-time::before, .l-head { content: ""; position: absolute; left: 0; top: 10px; height: 5px; width: 100%; border-radius: 3px; background: #36598f; }
+.l-head { width: 62%; background: var(--ink); }
+.l-head::after { content: ""; position: absolute; right: -7px; top: -5px; width: 15px; height: 15px; border-radius: 50%; background: var(--pen); }
+.l-time span { position: absolute; left: 62%; top: 19px; transform: translateX(-50%); font-weight: 700; font-size: 0.95rem; }
+.l-after { margin-top: 18px; line-height: 1.35; font-weight: 600; }
+.l-told { grid-area: told; padding-bottom: 66px; }
+.l-got { position: relative; padding: 18px 20px; }
+.l-got p { position: relative; }
+.l-got b { font-size: 1.2rem; line-height: 1.25; }
+.l-got p + p { margin-top: 6px; line-height: 1.4; }
+
+/* ---------- What the test proved, and which check went ---------- */
+
+.l-prove { background: var(--paper); }
+.l-prove .l-say, .l-guard .l-say { margin-top: 20px; }
+.l-top { max-width: 800px; }
+.l-prove table { width: 100%; margin-top: 64px; border-collapse: collapse; table-layout: fixed; text-align: left; }
+.l-prove th { padding: 0 10px 14px; font-weight: 700; }
+.l-prove th:first-child { width: 40%; }
+.l-prove thead th { color: var(--soft); font-size: 1.15rem; }
+.l-prove tbody th { padding: 30px 24px 88px 0; font-size: 1.55rem; font-weight: 800; line-height: 1.2; letter-spacing: -0.015em; }
+.l-prove td { padding: 30px 10px 88px; font-size: 1.2rem; font-weight: 700; vertical-align: top; }
+.l-prove tbody tr { position: relative; border-top: 2px solid #c3d2ea; }
+.l-res { display: flex; align-items: center; gap: 9px; }
+.l-tick { position: relative; flex: none; width: 30px; height: 30px; }
+
+/* The bug's way along the foot of a row: to the old code, or off the page. */
+.l-bug { position: relative; display: block; width: 44px; height: 28px; }
+.l-glass { position: absolute; left: -15px; right: -13px; bottom: -8px; height: 58px; opacity: 0; transform: translateY(-70px); }
+.is-caught .l-glass { opacity: 1; transform: none; }
+.l-walk { position: absolute; left: 0; bottom: 20px; width: calc(100% + var(--g) * 0.55); height: 28px; }
+.l-walk.is-stopped { width: calc(40% + 66px); }
+.l-trail { position: absolute; inset: 0 44px 0 0; clip-path: inset(-20px -20px -20px -20px); }
+.l-walker { position: absolute; inset: 0; display: flex; justify-content: flex-end; }
+
+/* Two sheets taped on the blueprint, one with a check cut out of it. */
+.l-guards { position: relative; display: grid; grid-template-columns: 1fr 1fr; column-gap: 96px; align-items: center; }
+.l-why { grid-area: 1 / 2; }
+.l-page .l-why h2 { font-size: clamp(2.3rem, 3.75cqw, 3.35rem); }
+.l-lists { grid-area: 1 / 1; display: grid; grid-template-columns: 1fr 1.14fr; padding-bottom: 40px; }
+.l-list { position: relative; padding: 34px 26px 20px; border-radius: 2px; box-shadow: 0 26px 44px -18px rgb(2 10 30 / 0.75); }
+.l-list[data-list="main"] { transform: rotate(-1.6deg); margin-right: -10px; }
+.l-list[data-list="change"] { transform: rotate(0.9deg); }
+.l-list::before { content: ""; position: absolute; left: 50%; top: -15px; width: 96px; height: 30px; margin-left: -48px; transform: rotate(-3deg); background: rgb(255 226 122 / 0.82); }
+.l-list h3 { font-size: 1.1rem; font-weight: 800; color: var(--soft); }
+/* Each row as high as its neighbour's, so a check stands level with itself. */
+.l-list li { display: grid; grid-template-columns: 30px 1fr; gap: 0 12px; align-content: start; height: 76px; margin-top: 14px; font-size: clamp(1.05rem, 1.5cqw, 1.22rem); font-weight: 750; white-space: nowrap; }
+.l-list .l-mark { grid-column: 2; justify-self: start; margin-top: 4px; }
+.l-list .l-hole { position: relative; display: block; height: 70px; margin: 8px -6px 26px; padding: 18px 20px; box-shadow: inset 0 5px 12px rgb(2 10 30 / 0.7); clip-path: none; }
+.l-piece { position: absolute; right: 10px; top: 62px; padding: 9px 18px; transform: rotate(8deg); box-shadow: 0 12px 20px -6px rgb(2 10 30 / 0.6), 0 0 0 1px rgb(18 53 122 / 0.14); color: var(--soft); }
+.l-page .l-asks { margin-top: 40px; max-width: 9em; font-size: 2rem; }
+
+/* ---------- How to start ---------- */
+
+.l-lead { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 90px; align-items: end; }
+.l-page .l-setup { padding-top: 40px; }
+.l-setup h3 { margin: clamp(40px, 4.5cqw, 64px) 0 26px; font-size: 1.3rem; font-weight: 800; }
+.l-paste { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 22px 36px; align-items: center; padding: 30px 32px; }
+.l-paste code { position: relative; font: 600 clamp(1.02rem, 1.5cqw, 1.28rem)/1.55 var(--mono); color: var(--chalk); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.l-paste .bp-btn { min-width: 196px; }
+.l-sits { position: absolute; right: 116px; top: -25px; }
+.l-page .l-by-hand { margin-top: 24px; font-weight: 700; color: var(--pen); }
+.l-more { display: flex; flex-wrap: wrap; gap: 14px 48px; align-items: baseline; margin-top: 34px; }
+.l-more a { display: inline-block; padding: 10px 0; font-weight: 700; }
+.l-more p { max-width: 60ch; font-size: 1rem; color: var(--soft); }
+.l-page .l-systems { display: flex; flex-wrap: wrap; gap: 4px 26px; margin-top: 18px; font-size: 1rem; color: var(--soft); }
+
+.l-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 32px; padding: 30px var(--g); background: var(--deep); font-weight: 700; }
+.l-foot > b { margin-right: auto; font-size: 1.15rem; font-weight: 800; }
+.l-foot p { font-weight: 500; color: var(--soft); }
+.l-foot p a { display: inline-block; padding: 10px 0; }
+.l-foot > a { padding: 10px 0; text-decoration: none; }
+.l-foot > a:hover { text-decoration: underline; }
+
+/* ---------- Narrower ---------- */
+
+@container landing (max-width: 1139px) {
+  .l-open { column-gap: 72px; }
+  .l-open h1 { font-size: clamp(38px, 4.9cqw, 56px); }
+  .l-shown li { grid-template-columns: 104px 1fr; gap: 4px 18px; }
+  .l-thumb { height: 84px; }
+  .l-sides { gap: 32px; }
+  .l-film { grid-template: "stop stop stop" auto "note now told" auto "note now next" auto / minmax(0, 1fr) 256px 256px; column-gap: 48px; }
+  .l-film .is-now { margin-top: 48px; }
+  .l-page .l-note { font-size: clamp(1.9rem, 3.5cqw, 3rem); padding-right: 14px; }
+  .l-page .l-why h2 { font-size: clamp(2.3rem, 4.6cqw, 3.9rem); }
+  .l-list li { font-size: 1.22rem; }
+  .l-film .is-now figcaption { color: inherit; }
+  .l-told { padding-top: 48px; }
+  .l-guards { grid-template-columns: minmax(0, 1fr); }
+  .l-why .l-say { margin-bottom: 64px; }
+  .l-why { display: contents; }
+  .l-lists { grid-area: auto; order: 1; padding-bottom: 24px; }
+  .l-page .l-asks { order: 2; justify-self: end; margin-top: 44px; }
+  /* Clear of the recording that hangs into this part. */
+  .l-top { max-width: calc(100% - 330px); }
+}
+
+/* One column: paper first, then the blueprint, and what was said above what shows it. */
+@container landing (max-width: 860px) {
+  .l-half { display: none; }
+  .l-nav { height: 64px; gap: 20px; font-size: 16px; }
+  .l-nav .l-wide { display: none; }
+  .l-nav .l-blue, .l-open h1 .l-blue { --pen: var(--paper-pen); color: inherit; }
+  .l-hero { padding-top: 64px; }
+  .l-open { display: block; padding-bottom: 0; }
+  .l-open h1 { display: block; margin-bottom: 20px; font-size: min(11.2cqw, 4rem); }
+  .l-open h1 span { display: block; }
+  .l-open h1 .l-blue { margin-top: 0.16em; }
+  .l-intro { max-width: none; }
+  .l-message { width: fit-content; margin: 36px 0 48px; padding: 18px 20px 22px; font-size: 1.08rem; }
+  .l-shown { margin: 0 calc(-1 * var(--g)); padding: 36px var(--g) 60px; border-top: 3px solid var(--paper-pen); background: var(--blue); }
+  .l-shown ul { gap: 38px; }
+  .l-shown .l-quote { position: static; width: auto; height: auto; clip-path: none; grid-column: 1 / 3; margin-bottom: 6px; color: var(--soft); }
+  .l-lead { grid-template-columns: minmax(0, 1fr); }
+  .l-shop { padding: 22px 20px; }
+  .l-film { grid-template-columns: minmax(0, 1fr) 216px 216px; column-gap: 30px; }
+  .l-film .is-next { width: 216px; }
+  .l-top { max-width: calc(100% - 240px); }
+  .l-page .l-note { font-size: clamp(1.3rem, 3.2cqw, 1.8rem); }
+  .l-prove th:first-child { width: 30%; }
+  .l-walk.is-stopped { width: calc(30% + 66px); }
+  .l-page .l-asks { font-size: 1.7rem; }
+  .l-got { padding: 14px; }
+}
+
+@container landing (max-width: 680px) {
+  .l-page > * { --g: 20px; font-size: 17px; }
+  .l-page h2, .l-page .l-why h2 { font-size: min(2.6rem, 8.9cqw); }
+  .l-acts .bp-btn { padding-inline: 15px; font-size: 16px; }
+
+  /* One under the other without motion; else on each other, one at a time. */
+  .l-sides { grid-template-columns: minmax(0, 1fr); gap: 40px; margin-top: 32px; }
+  .l-flips.is-on { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 30px; }
+  .l-sides.l-flip { margin-top: 20px; }
+  .l-flip .l-side { grid-area: 1 / 1; }
+  .l-flip[data-side="before"] .is-after, .l-flip[data-side="after"] .is-before { visibility: hidden; }
+
+  /* Under each other, the old form's letters lie on a line of their own. */
+  .l-sides:not(.l-flip) .is-before { border-bottom: 3px solid var(--ink); }
+  .l-page .l-sides:not(.l-flip) .is-after { padding-bottom: 84px; }
+  .l-film { display: block; }
+  .l-film > figure, .l-page .l-film .is-next { width: 256px; margin: 44px auto 0; }
+  .l-page .l-film .is-next { margin: 0 auto; padding-bottom: 84px; }
+  .l-film .is-next .l-after { color: inherit; }
+  .l-page .l-note { padding: 0; margin: 34px 0 74px; font-size: 2.5rem; }
+  .l-told { padding: 0 0 74px; }
+  .is-next { --early: 3.6s; }
+
+  .l-prove thead { display: none; }
+  .l-top { max-width: none; }
+  .l-prove table { margin-top: 44px; }
+  .l-prove tbody tr { display: grid; grid-template-columns: 1fr 1fr; padding: 22px 0 84px; }
+  .l-prove tbody th:first-child { grid-column: 1 / 3; width: auto; padding: 0 0 14px; font-size: 1.35rem; }
+  .l-walk.is-stopped { width: 116px; }
+  .l-prove td { padding: 0 0 14px; }
+  .l-prove td[data-on]::before { content: attr(data-on); display: block; margin-bottom: 4px; font-weight: 600; font-size: 1rem; color: var(--soft); }
+  .l-prove td:last-child { grid-column: 1 / 3; padding: 0; }
+
+  .l-lists { grid-template-columns: 1fr 1.16fr; margin-inline: -8px; }
+  .l-list { padding: 28px 10px 14px 12px; }
+  .l-list li { grid-template-columns: 22px 1fr; gap: 0 7px; font-size: 1.02rem; line-height: 1.25; white-space: normal; }
+  .l-list .l-tick { width: 22px; height: 22px; }
+  .l-list .bp-mark { font-size: 14px; padding: 2px 6px; }
+  .l-list .l-hole { margin-inline: -2px; padding: 16px 10px; }
+  .l-piece { right: 0; padding: 7px 12px; }
+
+  .l-paste { grid-template-columns: minmax(0, 1fr); padding: 22px 20px; }
+  .l-paste code { font-size: 0.98rem; }
+  .l-foot > b { flex-basis: 100%; }
+}
+
+/* Too narrow for two lists beside each other. */
+@container landing (max-width: 345px) {
+  .l-lists { grid-template-columns: minmax(0, 1fr); gap: 34px; }
 }

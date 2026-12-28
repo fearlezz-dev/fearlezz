@@ -44,12 +44,26 @@ describe("push", () => {
     expect(nextStep(undefined, false)).toBeUndefined();
   });
 
-  test("a test push says how many browsers took it, and what to do when none did", () => {
-    expect(testWords({ sent: 1, gone: 0, failed: 0 })).toBe("Sent to 1 browser.");
-    expect(testWords({ sent: 2, gone: 1, failed: 0 })).toBe("Sent to 2 browsers. 1 had turned push off and is gone.");
-    expect(testWords({ sent: 1, gone: 0, failed: 1 })).toBe("Sent to 1 browser. 1 could not be reached.");
-    expect(testWords({ sent: 0, gone: 0, failed: 2 })).toBe("No browser took it. 2 could not be reached. Try again in a few minutes.");
-    expect(testWords({ sent: 0, gone: 1, failed: 0 })).toBe("No browser took it. 1 had turned push off and is gone.");
+  test("a test push says how many browsers took it, and what to do about those that did not", () => {
+    const on = { kind: "on", id: "x" } as const;
+    expect(testWords({ sent: 1, gone: 0, failed: 0 }, on)).toBe("Sent to 1 browser.");
+    expect(testWords({ sent: 2, gone: 1, failed: 0 }, on)).toBe("Sent to 2 browsers. 1 had turned push off and is gone.");
+    expect(testWords({ sent: 0, gone: 1, failed: 0 }, { kind: "off" })).toBe("No browser took it. 1 had turned push off and is gone.");
+    // It may be the push service, or push there may be from before the host had a new key.
+    expect(testWords({ sent: 1, gone: 0, failed: 1 }, on)).toBe(
+      "Sent to 1 browser. 1 could not be reached. Try again in a few minutes; if it still fails, turn push off and on again in that browser.",
+    );
+    expect(testWords({ sent: 0, gone: 0, failed: 2 }, undefined)).toBe(
+      "No browser took it. 2 could not be reached. Try again in a few minutes; if it still fails, turn push off and on again in those browsers.",
+    );
+  });
+
+  test("a test push that fails since the host has a new key says to turn push on again, not to wait", () => {
+    const stale = { kind: "stale", id: "x" } as const;
+    expect(testWords({ sent: 1, gone: 0, failed: 1 }, stale)).toBe("Sent to 1 browser. 1 could not be reached. Turn push on again here.");
+    expect(testWords({ sent: 0, gone: 0, failed: 3 }, stale)).toBe(
+      "No browser took it. 3 could not be reached. Turn push on again here, and in each of the others that still fails in a few minutes.",
+    );
   });
 
   test("a browser's id is the start of its endpoint's SHA-256, as the host makes it", async () => {

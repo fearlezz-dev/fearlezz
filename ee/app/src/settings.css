@@ -6,6 +6,8 @@
    over the grid, snug to its words. */
 .st-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .st-head h1 { margin: 0; padding: 0 6px; background: var(--page); font-size: 24px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2; }
+.st-head h1:focus { outline: none; }
+.st-head h1:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
 .st-head p { margin: 0; padding: 0 6px; background: var(--page); color: var(--soft); font-size: 13px; line-height: 1.6; }
 /* The one thing that needs mending, in place of who sees the page. */
 .st-head .st-step { color: var(--pen); font-weight: 700; }

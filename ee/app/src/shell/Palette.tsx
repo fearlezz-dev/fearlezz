@@ -23,10 +23,19 @@ const [open, setOpen] = createSignal(false);
 /** What the host said of the person signed in, once it did. */
 const [known, setKnown] = createSignal<HomeState>();
 
+/** Hears that the sign in here ended, so the palette offers a new one and none of the person's works
+ * from then on. */
+export function signInEnded() {
+  setKnown({ kind: "signed-out" });
+}
+
 /** Asks who is signed in, and says when the host could not tell; the page asks the host once, and
  * after that only when the palette opens again or the person tries again. */
 async function ask(): Promise<string | undefined> {
   const state = await homeOf();
+  // An answer from before the sign in ended does not bring the person's works back: that takes a
+  // page loaded anew, as signing in here does.
+  if (known()?.kind === "signed-out") return undefined;
   setKnown(state);
   return state.kind === "failed" ? "Still not loaded. Try again in a moment." : undefined;
 }
@@ -99,7 +108,7 @@ export function Commands() {
  * they are drawn anew. When the sign in here ended, the palette offers a new one from then on. */
 async function signOutElsewhere(): Promise<string> {
   const said = await post("/api/v2/settings/sign-out", { others: true });
-  if (signedOut(said)) setKnown({ kind: "signed-out" });
+  if (signedOut(said)) signInEnded();
   // One whose answer got lost may have signed them out all the same.
   if (!said.ok && said.status === undefined) return `Not known whether it signed out elsewhere: ${stopped(said.error)}`;
   if (!said.ok) return `Not signed out elsewhere: ${stopped(said.error)}`;

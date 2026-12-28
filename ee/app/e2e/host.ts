@@ -3,12 +3,13 @@
 // serves, and the clock stands still, so every still of a state comes out the same.
 
 import { createHash } from "node:crypto";
-import type { Page, Route } from "@playwright/test";
+import type { Page, Request, Route } from "@playwright/test";
 import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
 import type { Push } from "../src/push";
+import type { Releases } from "../src/releases";
 import type { Settings } from "../src/settings";
-import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
+import type { Health, Home, Listing, Live, SaidAsk, Saying, Viewer } from "../src/proof";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -25,6 +26,8 @@ export type World = {
   works?: Record<string, Live>;
   /** The repository's stored health, which a repository page reads. */
   health?: Health;
+  /** What the host answers for the repository's releases; none is a host that cannot say. */
+  releases?: Releases | undefined;
   /** What the home page is told: a signed in person's home, or nobody signed in. */
   home?: Home | "signed-out";
   /** What the landing page shows of the host's own proof; its pictures load from `files`
@@ -58,6 +61,11 @@ export async function show(page: Page, path: string, world: World): Promise<void
   await serve(page, world);
   await page.goto(path);
   await settled(page, !!world.files, connecting(world));
+}
+
+/** What a request that says something of pictures says of each, in order; none for any other. */
+export function saidIn(request: Request): Saying[] {
+  return new URL(request.url()).pathname.endsWith("/said") ? (request.postDataJSON() as SaidAsk).said : [];
 }
 
 /** Whether a page shown `world` keeps waiting for the host on purpose: its live connection
@@ -96,6 +104,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     }
     if (url.pathname === "/api/v2/landing") return world.landing ? route.fulfill({ json: world.landing }) : route.fulfill({ status: 404, json: { error: "not found" } });
     if (url.pathname.startsWith("/api/v2/health/")) return world.health ? route.fulfill({ json: world.health }) : route.fulfill({ status: 404, json: { error: "not found" } });
+    if (url.pathname.startsWith("/api/v2/releases/")) return world.releases ? route.fulfill({ json: world.releases }) : route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } });
     if (url.pathname.startsWith("/api/v2/viewer/")) return route.fulfill({ json: world.viewer ?? { login: null } });
     if (url.pathname.endsWith("/grant")) {
       const run = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
@@ -107,8 +116,9 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     if (url.pathname === "/api/v2/owed/send") return route.fulfill({ status: 202, json: { works: 1 } });
     if (url.pathname === "/api/v2/settings") return world.settings ? route.fulfill({ json: world.settings }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
     if (url.pathname === "/api/v2/settings/sign-out") return route.fulfill({ json: { ended: 1 } });
-    // A verdict is taken; the page then waits for the live event that carries it.
-    if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
+    // What is said is taken; the page then waits for the live event that carries it.
+    if (url.pathname.endsWith("/said")) return route.fulfill({ json: { refused: [] } });
+    if (url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
   // After the routes of every other path of version 2: the route added last answers.

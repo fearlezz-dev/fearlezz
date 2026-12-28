@@ -16,6 +16,7 @@ import { nextStep } from "./push";
 import { PushBrowsers, PushLooks, Refused, WhatPushes, pushState } from "./PushSettings";
 import { type Settings, cliName, cliWords, sessionEnds, shareWords, shareWork } from "./settings";
 import { Frame } from "./shell/Frame";
+import { signInEnded } from "./shell/Palette";
 import { signInFrom } from "./place";
 import { retrying } from "./retrying";
 import { sentence } from "./words";
@@ -37,7 +38,10 @@ async function settingsOf(_: true, { value, refetching }: ResourceFetcherInfo<Re
 
 async function readSettings(): Promise<Read> {
   const answer = await fetch("/api/v2/settings", { credentials: "same-origin" });
-  if (answer.status === 401) return { kind: "signed-out" };
+  if (answer.status === 401) {
+    signInEnded();
+    return { kind: "signed-out" };
+  }
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return { kind: "settings", settings: (await answer.json()) as Settings };
 }
@@ -50,7 +54,10 @@ export function SettingsPage() {
   onCleanup(() => clearInterval(tick));
   document.title = "Your settings · Fearlezz";
   // Reading the settings again says that the sign in ended, and leads to a new one.
-  const push = pushState(() => void refetch());
+  const push = pushState(() => {
+    signInEnded();
+    void refetch();
+  });
   const [error, setError] = createSignal<{ card: "signed-in" | "shares"; why: string }>();
   const errorOn = (card: "signed-in" | "shares") => (error()?.card === card ? error()?.why : undefined);
   const [busy, setBusy] = createSignal("");
@@ -63,6 +70,7 @@ export function SettingsPage() {
     setBusy("");
     const gone = isGone(said) || (listed?.kind === "settings" && over(listed.settings));
     setError(said.ok || gone ? undefined : { card, why: sentence(said.error) });
+    if (signedOut(said)) signInEnded();
     if (isGone(said) || signedOut(said)) await refetch();
   };
   const signOut = async (body: SignOut, which: string) => {
@@ -81,7 +89,9 @@ export function SettingsPage() {
       page="settings"
       head={
         <header class="st-head">
-          <h1 data-headline>Your settings</h1>
+          <h1 tabindex="-1" data-headline>
+            Your settings
+          </h1>
           <Show when={step()} fallback={<p>Only you see this page.</p>}>
             {(what) => (
               <p class="st-step" data-next-step>
@@ -95,7 +105,7 @@ export function SettingsPage() {
       <Switch>
         <Match when={read.error}>
           <div class="st-alone">
-            <Fill pen icon={<Icon name="alert" />} action={<Button kind="text" onClick={() => void retry.again()}>Try again</Button>}>
+            <Fill pen icon={<Icon name="alert" />} action={<Button kind="text" onClick={() => void keepFocus(retry.again)}>Try again</Button>}>
               <span role="status">{retry.went() ?? "Your settings could not be loaded."}</span>
             </Fill>
           </div>
