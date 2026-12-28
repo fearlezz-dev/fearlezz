@@ -1571,6 +1571,11 @@ fn globs<'a>(patterns: impl IntoIterator<Item = &'a String>) -> Result<Globs> {
 }
 
 impl Check {
+    /// Whether it reads a report its test runner wrote, JUnit or coverage.
+    pub(crate) fn reads_test_reports(&self) -> bool {
+        matches!(self.tests, Some(crate::counts::Reader::Junit(_))) || self.coverage.is_some()
+    }
+
     /// What it runs, as shown: its one command, its steps one per line, or the work Fearlezz
     /// does itself.
     pub(crate) fn run(&self) -> String {
