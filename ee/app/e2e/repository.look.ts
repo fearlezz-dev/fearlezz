@@ -276,7 +276,8 @@ for (const who of ["someone signed out", "someone signed in"]) test(`Open work t
   const broken = one(8, { standing: "failed", word: "failed", latest: { ...latest, source: ci, failed: 2 } });
   const both = one(9, { standing: "waits", word: "waits for a person", waits: ["3 pictures to look at", "1 open note"], pictures: 3, notes: 1, conflict: "main" });
   const look = one(10, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: { ...latest, source: ci } });
-  const works = [passed, conflicts, proven, failed, waits, stopped, running, broken, both, look];
+  const far = one(11, { ...both, path: `${work.path}-11`, work: { ...work.work, branch: `${work.work.branch}-11` }, conflict: "release/2026-12-hotfixes" });
+  const works = [passed, conflicts, proven, failed, waits, stopped, running, broken, both, look, far];
   const at = (w: Listed) => page.locator(`.rp-work[data-listed="${w.path}"]`);
   const mark = (w: Listed) => at(w).locator(".rp-end > .bp-mark");
 
@@ -299,20 +300,21 @@ for (const who of ["someone signed out", "someone signed in"]) test(`Open work t
   await expect(mark(running)).toHaveText("runs locally");
   await expect(mark(broken)).toHaveText("failed");
   // What waits stays said, with beside it that the run it stands on is a local one; CI's says no more.
-  for (const w of [waits, both, look]) await expect(mark(w)).toHaveText("waits for a person");
-  for (const w of [waits, both]) await expect(at(w).locator(".rp-local")).toHaveText("local run");
+  for (const w of [waits, both, look, far]) await expect(mark(w)).toHaveText("waits for a person");
+  for (const w of [waits, both, far]) await expect(at(w).locator(".rp-local")).toHaveText("local run");
   await expect(at(both)).toContainText("conflicts with main");
-  for (const w of works.filter((w) => w !== waits && w !== both)) await expect(at(w).locator(".rp-local")).toHaveCount(0);
+  for (const w of works.filter((w) => ![waits, both, far].includes(w))) await expect(at(w).locator(".rp-local")).toHaveCount(0);
   await expect(page.locator('[data-guide] [data-step="change"] .rp-why')).toHaveText("1 open note, newest run is local");
   // They stay in their groups: what waits, then what failed or conflicts, then the rest.
   expect(await page.locator(".rp-work").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-listed")))).toEqual(
-    [waits, both, look, conflicts, failed, stopped, broken, running, passed, proven].map((w) => w.path),
+    [waits, both, look, far, conflicts, failed, stopped, broken, running, passed, proven].map((w) => w.path),
   );
   if (who === "someone signed in") await stills(page, "repository/local-work");
   // Each mark lies whole in its row, also just above a phone's width and on a short and narrow one.
   for (const [width, height] of [[1024, 768], [800, 600], [721, 600], [412, 839], [360, 568], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
-    for (const w of works) for (const label of await at(w).locator(".rp-end .bp-mark").all()) {
+    // A base with a long name leaves a phone's row little of the title, so only the wider ones have it.
+    for (const w of works.filter((w) => width > 720 || w !== far)) for (const label of await at(w).locator(".rp-end .bp-mark").all()) {
       const [row, said] = [(await at(w).boundingBox())!, (await label.boundingBox())!];
       expect(said.x, `${w.word} at ${width}`).toBeGreaterThanOrEqual(row.x);
       expect(said.x + said.width, `${w.word} at ${width}`).toBeLessThanOrEqual(row.x + row.width);
@@ -320,7 +322,9 @@ for (const who of ["someone signed out", "someone signed in"]) test(`Open work t
       const name = (await at(w).locator(".rp-name").boundingBox())!;
       const apart = said.x >= name.x + name.width || said.y >= name.y + name.height || said.y + said.height <= name.y;
       expect(apart, `${w.word} beside its name at ${width}`).toBe(true);
-      expect(name.width).toBeGreaterThan(80);
+      expect(name.width, `title of ${w.path} at ${width}`).toBeGreaterThan(80);
+      const detail = await at(w).locator(".rp-detail").boundingBox();
+      if (detail) expect(said.x, `${w.word} clear of what waits at ${width}`).toBeGreaterThanOrEqual(detail.x + detail.width);
     }
   }
 });
