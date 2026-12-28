@@ -51,10 +51,10 @@ describe("push", () => {
     expect(testWords({ sent: 0, gone: 1, failed: 0 }, { kind: "off" })).toBe("No browser took it. 1 had turned push off and is gone.");
     // It may be the push service, or push there may be from before the host had a new key.
     expect(testWords({ sent: 1, gone: 0, failed: 1 }, on)).toBe(
-      "Sent to 1 browser. 1 could not be reached. Try again in a few minutes; if it still fails, turn push on again in that browser.",
+      "Sent to 1 browser. 1 could not be reached. Try again in a few minutes; if it still fails, turn push off and on again in that browser.",
     );
     expect(testWords({ sent: 0, gone: 0, failed: 2 }, undefined)).toBe(
-      "No browser took it. 2 could not be reached. Try again in a few minutes; if it still fails, turn push on again in those browsers.",
+      "No browser took it. 2 could not be reached. Try again in a few minutes; if it still fails, turn push off and on again in those browsers.",
     );
   });
 

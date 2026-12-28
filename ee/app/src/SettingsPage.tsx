@@ -54,7 +54,10 @@ export function SettingsPage() {
   onCleanup(() => clearInterval(tick));
   document.title = "Your settings · Fearlezz";
   // Reading the settings again says that the sign in ended, and leads to a new one.
-  const push = pushState(() => void refetch());
+  const push = pushState(() => {
+    signInEnded();
+    void refetch();
+  });
   const [error, setError] = createSignal<{ card: "signed-in" | "shares"; why: string }>();
   const errorOn = (card: "signed-in" | "shares") => (error()?.card === card ? error()?.why : undefined);
   const [busy, setBusy] = createSignal("");
@@ -67,6 +70,7 @@ export function SettingsPage() {
     setBusy("");
     const gone = isGone(said) || (listed?.kind === "settings" && over(listed.settings));
     setError(said.ok || gone ? undefined : { card, why: sentence(said.error) });
+    if (signedOut(said)) signInEnded();
     if (isGone(said) || signedOut(said)) await refetch();
   };
   const signOut = async (body: SignOut, which: string) => {

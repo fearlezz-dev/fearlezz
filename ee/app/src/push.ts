@@ -84,7 +84,7 @@ export function testWords({ sent, gone, failed }: Tested, here: Here | undefined
   if (failed && here?.kind === "stale") {
     parts.push(failed === 1 ? "Turn push on again here." : "Turn push on again here, and in each of the others that still fails in a few minutes.");
   } else if (failed) {
-    parts.push(`Try again in a few minutes; if it still fails, turn push on again in ${failed === 1 ? "that browser" : "those browsers"}.`);
+    parts.push(`Try again in a few minutes; if it still fails, turn push off and on again in ${failed === 1 ? "that browser" : "those browsers"}.`);
   }
   return parts.join(" ");
 }

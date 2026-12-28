@@ -961,6 +961,14 @@ test("the keys P and T keep the focus where the button they press was", async ({
   await expect(test).toBeFocused();
 });
 
+test("a key pressed with nothing in focus leaves it so", async ({ page }) => {
+  await show(page, "/settings", SETTINGS_STATES["push-on"]!);
+  await page.keyboard.press("t");
+  await expect(page.locator("[data-test-said]")).toBeVisible();
+  await expect(page.locator("[data-send-test]")).toBeEnabled();
+  expect(await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(document.activeElement?.tagName))))).toBe("BODY");
+});
+
 test("a test push that finds the last browser gone leaves the focus on the card", async ({ page }) => {
   const world = SETTINGS_STATES["push-on"]!;
   let browsers = world.push!.browsers.slice(1);
@@ -1147,6 +1155,25 @@ test("Jump offers a sign in and no works once the settings say the sign in ended
   await expect(signIn).toHaveCount(1);
   await expect(theirs).toHaveCount(0);
 });
+
+for (const { what, press } of [
+  { what: "a test push", press: (page: Page) => page.keyboard.press("t") },
+  { what: "a sign out", press: (page: Page) => page.locator("[data-sign-out-cli]").first().click() },
+]) {
+  test(`Jump drops the works once ${what} says the sign in ended, also when the settings cannot be read`, async ({ page }) => {
+    let ended = false;
+    await open(page, SETTINGS_STATES["push-on"]!, async () => {
+      for (const path of ["/api/v2/push/test", "/api/v2/settings/sign-out"]) await meanwhile(page, path, () => ({ status: 401, error: "sign in first" }));
+      await meanwhile(page, "/api/v2/settings", () => (ended ? { status: 500, error: "the proof host failed; try again" } : undefined));
+    });
+    ended = true;
+    await press(page);
+    await expect(page.getByText("Your settings could not be loaded.")).toBeVisible();
+    await page.keyboard.press("/");
+    await expect(page.getByRole("option", { name: /^Sign in\b/ })).toHaveCount(1);
+    await expect(page.getByRole("option", { name: /(Work|Repository)$/ })).toHaveCount(0);
+  });
+}
 
 /** Opens the page GitHub sends a person back to after a sign in that did not finish, with what
  * the host puts in it. */
