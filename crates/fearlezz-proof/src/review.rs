@@ -1151,9 +1151,9 @@ pub fn may_accept(
 }
 
 /// Whether `newer`, a live run of another leg, still has the word in place of the live run
-/// `older`. A split proof is judged by its gate, over the legs of its plan: a gate is behind once
-/// any leg ran after it, and a leg once another workflow run split the proof anew, also when that
-/// plan left the leg out. And while GitHub named the job of only one of two runs of a job, or of
+/// `older`. A split proof is judged by its gate, over the legs of its plan: a leg is behind once
+/// any gate ran after it, a gate once any leg did, and a leg also once another workflow run split
+/// the proof anew, even when that plan left the leg out. And while GitHub named the job of only one of two runs of a job, or of
 /// neither, a later attempt may be the same leg again, so it is taken as that.
 fn replaces((leg, newer): &(Leg<'_>, &Run), (old_leg, older): &(Leg<'_>, &Run)) -> bool {
     let (Source::Ci { job, .. }, Source::Ci { job: old_job, .. }) = (&newer.source, &older.source)
@@ -1164,7 +1164,9 @@ fn replaces((leg, newer): &(Leg<'_>, &Run), (old_leg, older): &(Leg<'_>, &Run)) 
     let split = |leg: &Leg<'_>| matches!(leg, Leg::Planned(_) | Leg::Gate);
     let unnamed = |leg: &Leg<'_>| matches!(leg, Leg::Unknown { .. });
     if split(leg) && split(old_leg) {
-        return *old_leg == Leg::Gate || attempt.map(|(id, _)| id) != old_attempt.map(|(id, _)| id);
+        return *leg == Leg::Gate
+            || *old_leg == Leg::Gate
+            || attempt.map(|(id, _)| id) != old_attempt.map(|(id, _)| id);
     }
     (unnamed(leg) || unnamed(old_leg)) && job == old_job && attempt != old_attempt
 }

@@ -830,7 +830,7 @@ async fn accept_as(
         if !review::may_accept(&run.id, &run.head, &of_head.runs, &of_head.actions.legs) {
             return Err(Refusal::new(
                 409,
-                "a newer CI run of this commit took this one's place, so nothing was accepted; load the page again",
+                "a newer CI run of this commit took this one's place, so nothing was accepted; once it is done, load the page again and accept what it weakens",
             ));
         }
         let only = standing.still(&run.work, &run.head);

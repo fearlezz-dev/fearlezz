@@ -962,17 +962,22 @@ fn a_split_proof_is_accepted_by_its_newest_plan() {
         leg_run_of("linux1", "linux", &plan, 1, 1),
     ];
     let legs = Actions::default();
+    let before = older.get(1..).unwrap_or_default();
+    assert_eq!(acceptable(before, &legs), ["mac1", "linux1"], "no gate yet");
+    let mut cancelled = older.clone();
+    cancelled[0].0.state = RunState::Cancelled;
     assert_eq!(
-        acceptable(&older, &legs),
-        ["gate1", "mac1", "linux1"],
-        "one plan"
+        acceptable(&cancelled, &legs),
+        ["mac1", "linux1"],
+        "the gate was cancelled"
     );
+    assert_eq!(acceptable(&older, &legs), ["gate1"], "one plan");
 
     let after = |newer: Vec<(Run, Option<Proof>)>| [newer, older.to_vec()].concat();
     let again = after(vec![leg_run_of("mac2", "mac", &plan, 1, 2)]);
     assert_eq!(
         acceptable(&again, &legs),
-        ["mac2", "linux1"],
+        ["mac2"],
         "its failed jobs run again"
     );
     let anew = after(vec![leg_run_of("linux2", "linux", &["linux"], 2, 1)]);

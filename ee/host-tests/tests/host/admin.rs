@@ -355,8 +355,9 @@ pub(crate) fn an_accept_of_a_run_a_newer_one_replaced_records_nothing() {
     );
 }
 
-/// A newer workflow run of a split proof takes the place of the older one's gate and of every leg
-/// of it, also a leg the newer plan leaves out, since that one's gate now holds the commit.
+/// The gate of a split proof takes the place of its legs, and a newer workflow run that of the
+/// older one's gate and every leg of it, also a leg the newer plan leaves out, since that one's
+/// gate now holds the commit.
 pub(crate) fn an_accept_of_an_older_split_proof_records_nothing() {
     let head = commit("a646");
     let branch = "admin/split";
@@ -372,6 +373,16 @@ pub(crate) fn an_accept_of_an_older_split_proof_records_nothing() {
         older.gate(&both),
     ]
     .map(|job| proven(&job, &look, &files, &weakened()));
+    let admin = sign_in("admin-code", "/");
+    for (what, run) in [("linux", &linux), ("mac", &mac)] {
+        let answer = say(run, "accept", Some(&admin), &[], &shown(&head));
+        assert_eq!(
+            answer.status,
+            409,
+            "{what} once its gate ran: {}",
+            answer.text()
+        );
+    }
     let newer = job.at(&head, 2646);
     proven(
         &newer.on("runner-linux").leg("linux", &["linux"]),
@@ -379,7 +390,6 @@ pub(crate) fn an_accept_of_an_older_split_proof_records_nothing() {
         &files,
         &weakened(),
     );
-    let admin = sign_in("admin-code", "/");
     let github = &world().github;
     let refused = |when: &str| {
         for (what, run) in [("linux", &linux), ("mac", &mac), ("the gate", &gate)] {

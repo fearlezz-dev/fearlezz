@@ -559,8 +559,8 @@ gets the permission. Its person is asked again.
   nothing when the run weakens anything else: a review covers every live run of the head and may be
   older than the run. Nor when a newer CI run of the commit took the run's place, asked in the
   work's room as it writes: the same leg ran again without being cancelled (the live run, as review
-  reads it), a split proof was planned anew by another workflow run or a leg of it ran after its
-  gate, or a later attempt ran the same job while GitHub has not named both, so they may be one leg.
+  reads it), the gate of a split proof ran after the leg or a leg after the gate, another workflow run
+  split the proof anew, or a later attempt ran the same job while GitHub has not named both, so they may be one leg.
   A local run takes no CI run's place. The host keeps it and runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
   actions/runs/{run_id}/attempts/{attempt}/jobs`) and re-runs the run's own job when it failed
