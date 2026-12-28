@@ -515,7 +515,8 @@ for (const [whose, branch] of [
       await expect(confirm).toHaveCount(1);
 
       send({ kind: "work", ...work, ...news, seq: work.seq + 10 });
-      if ("latest" in news) await expect(branch === "main" ? page.locator("[data-main]") : page.locator('[data-section="work"]')).toContainText(branch === "main" ? "local run" : "running");
+      const row = page.locator(branch === "main" ? "[data-main]" : `[data-listed="${work.path}"]`);
+      if ("latest" in news) await expect(row).toHaveAttribute("data-state", branch === "main" ? "local" : "running");
       if ("conflict" in news) await expect(step).toContainText("conflicts with release");
       // The top still says what waits, and the question is still open.
       await expect(step).toContainText("a weakening to accept");
