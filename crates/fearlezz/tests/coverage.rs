@@ -629,6 +629,64 @@ fn what_coverage_still_measures_or_never_did_weakens_nothing() {
     }
 }
 
+/// A check of one folder that names no inputs reads the whole tree, but measures its folder.
+#[test]
+fn a_folders_check_loses_only_code_it_may_measure() {
+    let lost = |coverage: &str, base: &str, head: &str, files: &[&str]| {
+        let config = |inputs: &str| {
+            format!(
+                "[check.api]\nrun = \"true\"\ndir = \"api\"\nstage = \"working\"\n\
+                 coverage = \"{coverage}\"\n{inputs}"
+            )
+        };
+        let files: Vec<(&str, &str)> = files.iter().map(|f| (*f, "one\n")).collect();
+        let repo = Repo::new(&config(base), &files);
+        repo.branch("feat/x");
+        repo.write("fearlezz.toml", &config(head));
+        repo.commit("config");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        let named = out.lines().find(|l| l.starts_with("weakens "));
+        named.map(str::to_string)
+    };
+    let go = ["api/main.go", "api/more.go", "worker/main.go", "libs/a.go"];
+    let api = "inputs = [\"api/**\"]\n";
+    assert_eq!(lost("go", "", api, &go), None);
+    for (base, head, how) in [
+        ("", "inputs = [\"api/main.go\"]\n", "counts api/more.go"),
+        // Code beside its folder that its own inputs name is code it said it measures.
+        (
+            "inputs = [\"api/**\", \"libs/**\"]\n",
+            api,
+            "counts libs/a.go",
+        ),
+    ] {
+        let named = lost("go", base, head, &go).unwrap_or_default();
+        assert!(named.ends_with(how), "{how}: {named}");
+    }
+    let kotlin = [
+        "api/src/A.kt",
+        "api/build.gradle.kts",
+        "api/settings.gradle.kts",
+        "api/gradle/deps.kts",
+    ];
+    assert_eq!(
+        lost("jacoco", "", "inputs = [\"api/src/**\"]\n", &kotlin),
+        None
+    );
+    let scripts = [
+        "api/a.rb",
+        "api/a.fish",
+        "api/a.zsh",
+        "api/a.ps1",
+        "api/a.bat",
+        "api/a.prisma",
+    ];
+    assert_eq!(
+        lost("lcov", "", "inputs = [\"api/*.rb\"]\n", &scripts),
+        None
+    );
+}
+
 #[test]
 fn code_that_newly_needs_no_proof_is_named_once() {
     let out = ci_after(|c| {

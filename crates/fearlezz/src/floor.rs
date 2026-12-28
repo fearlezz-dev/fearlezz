@@ -606,15 +606,19 @@ fn coverage(
         found.push((part(), how));
     }
     // A check without inputs of its own reads the whole tree but what needs no proof.
-    let whole_tree = h.inputs.patterns().first().is_some_and(|p| p == "**");
+    let whole_tree = |c: &config::Check| c.inputs.patterns().first().is_some_and(|p| p == "**");
     let exempted =
-        |file: &str| whole_tree && head.no_proof.is_match(file) && !base.no_proof.is_match(file);
+        |file: &str| whole_tree(h) && head.no_proof.is_match(file) && !base.no_proof.is_match(file);
+    // One of a folder then says nothing of what it measures, which is its folder's code.
+    let folder = b.command.dir.as_deref().filter(|_| whole_tree(b));
+    let elsewhere =
+        |file: &str| folder.is_some_and(|dir| !std::path::Path::new(file).starts_with(dir));
     // By the check that generates them, those no check does first.
     let mut lost: std::collections::BTreeMap<Option<&str>, Vec<&String>> =
         std::collections::BTreeMap::new();
     for file in files
         .iter()
-        .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f))
+        .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f) && !elsewhere(f))
         .filter(|f| counted(b, f) && !counted(h, f))
     {
         let by = head.checks.iter().find(|c| c.generated(file));
