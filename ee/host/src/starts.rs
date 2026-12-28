@@ -33,12 +33,14 @@ const FAILED: i64 = 1_800;
 /// How old a read may be for pages to show what it found, in seconds.
 const TRUSTED: i64 = 7_200;
 
-/// The repositories due, those a webhook named first (`due` 0), then those never read.
+/// The repositories due: those a webhook named first (`due` 0), then those with a workflow stored,
+/// so what waits is read again before pages stop trusting it, then the rest, never read first.
 const DUE: &str = "SELECT r.repo, COALESCE(s.hinted, 0) AS hinted, \
      (SELECT w.repository FROM works w WHERE w.repo = r.repo LIMIT 1) AS repository \
      FROM repositories r LEFT JOIN start_reads s ON s.repo = r.repo \
      WHERE COALESCE(s.due, 1) <= ?1 AND EXISTS (SELECT 1 FROM works w WHERE w.repo = r.repo) \
-     ORDER BY COALESCE(s.due, 1), r.repo LIMIT ?2";
+     ORDER BY COALESCE(s.due, 1) > 0, NOT EXISTS (SELECT 1 FROM starts f WHERE f.repo = r.repo), \
+     COALESCE(s.due, 1), r.repo LIMIT ?2";
 
 /// What pages show of the repositories `?1` (a JSON list), read since `?2`.
 const SHOWN: &str = "SELECT s.repo, s.repository, s.pull, s.title, s.url, s.since \
