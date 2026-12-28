@@ -719,6 +719,35 @@ fn a_copy_loses_no_code_another_copy_measures() {
     }
 }
 
+/// A nested project the change makes part of the root's has no copy left to measure it.
+#[test]
+fn code_of_a_copy_that_joins_the_root_is_still_the_roots_to_count() {
+    let config = |inputs: &str| {
+        format!(
+            "[check.tests]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+             coverage = \"lcov\"\n{inputs}"
+        )
+    };
+    let repo = Repo::new(
+        &config(""),
+        &[
+            ("Cargo.toml", "[workspace]\n"),
+            ("src/a.rs", "one\n"),
+            ("ee/Cargo.toml", "[workspace]\n"),
+            ("ee/c.rs", "one\n"),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.write("Cargo.toml", "[workspace]\nmembers = [\"ee\"]\n");
+    repo.write("ee/Cargo.toml", "[package]\nname = \"ee\"\n");
+    repo.write("fearlezz.toml", &config("inputs = [\"src/**\"]\n"));
+    repo.commit("join");
+    let out = repo.fz(&["run", "--ci"]).stdout;
+    assert!(!out.contains("tests/ee"), "{out}");
+    let lost = "weakens tests: its coverage no longer counts ee/c.rs";
+    assert!(out.lines().any(|l| l == lost), "{out}");
+}
+
 #[test]
 fn code_that_newly_needs_no_proof_is_named_once() {
     let out = ci_after(|c| {

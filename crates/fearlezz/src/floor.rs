@@ -610,8 +610,10 @@ fn coverage(
     let exempted =
         |file: &str| whole_tree(h) && head.no_proof.is_match(file) && !base.no_proof.is_match(file);
     // It then says nothing of what it measures, which is its folder's code, but for the projects
-    // its other copies measure.
-    let nested = base.nested_copies(b);
+    // its other copies measure, before and after.
+    let mut nested = base.nested_copies(b);
+    let still = head.nested_copies(h);
+    nested.retain(|dir| still.contains(dir));
     let elsewhere = |file: &str| {
         let below = |dir: &str| std::path::Path::new(file).starts_with(dir);
         let outside = b.command.dir.as_deref().is_some_and(|dir| !below(dir));
