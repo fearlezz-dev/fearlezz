@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Admin } from "./admin";
-import { calmLine, guidance, localMain, partLine } from "./guidance";
+import { calmLine, guidance, partLine, unknownInCi } from "./guidance";
 import type { Listed, ListedStanding } from "./proof";
 
 const listed = (branch: string, standing: ListedStanding, more: Partial<Listed> = {}): Listed => ({
@@ -170,15 +170,34 @@ describe("what a repository's page says needs action", () => {
     const known = { kind: "admin", admin: admin() } as const;
     const said = "The newest run of main is a local one, so whether it passes in CI is not known here.";
     const by = (source: object) => works(main("passed", { latest: { head: "a", source, state: "done", failed: 0 } as unknown as NonNullable<Listed["latest"]> }));
-    const local = localMain(by({ kind: "local", login: "mara" }));
-    expect(local).toBe("main");
-    expect(localMain(by({ kind: "ci" }))).toBeUndefined();
-    expect(localMain(works())).toBeUndefined();
+    const local = unknownInCi(by({ kind: "local", login: "mara" }));
+    expect(local).toBe(said);
+    expect(unknownInCi(by({ kind: "ci" }))).toBeUndefined();
+    expect(unknownInCi(works())).toBeUndefined();
     expect(calmLine(true, known, false, local)).toBe(`No change needs action. ${said}`);
     expect(calmLine(true, { kind: "loading" }, false, local)).toBe(`No change needs action. ${said} Admin is still loading.`);
     // Beside steps too: a default branch that CI left failed is not among them.
     expect(partLine(known, false, local)).toBe(said);
     expect(partLine({ kind: "failed" }, true, local)).toBe(`More may be open than fit here. ${said} What waits in Admin could not be loaded.`);
+  });
+
+  test("a pull request whose newest run is a local one that asks nothing is not known to pass in CI", () => {
+    const local = { latest: { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 0 } as NonNullable<Listed["latest"]> };
+    const ci = { latest: { head: "a", source: { kind: "ci" }, state: "done", failed: 0 } as unknown as NonNullable<Listed["latest"]> };
+    const one = "The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.";
+    expect(unknownInCi(works(main("passed", ci), listed("a", "passed", local), listed("b", "passed", ci)))).toBe(one);
+    expect(unknownInCi(works(listed("a", "running", local)))).toBe(one);
+    expect(unknownInCi(works(listed("a", "passed", local), listed("b", "running", local)))).toBe(
+      "The newest runs of 2 open pull requests are local ones, so whether they pass in CI is not known here.",
+    );
+    // The default branch and a pull request, each said.
+    expect(unknownInCi(works(main("passed", local), listed("a", "passed", local)))).toBe(`The newest run of main is a local one, so whether it passes in CI is not known here. ${one}`);
+    // One that asks for something is among the steps already, a closed one asks nothing, and a
+    // branch without a pull request has no CI to know of.
+    const { work } = listed("a", "passed");
+    expect(unknownInCi(works(listed("a", "failed", local)))).toBeUndefined();
+    expect(unknownInCi(works(listed("a", "passed", { ...local, work: { ...work, closed: true } })))).toBeUndefined();
+    expect(unknownInCi(works(listed("a", "passed", { ...local, work: { repository: work.repository, branch: "a" } })))).toBeUndefined();
   });
 
   test("beside steps it says what they may leave out, and nothing when they are all", () => {

@@ -94,23 +94,29 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
   return steps;
 }
 
-/** The default branch's name while its newest run is a local one: the listing then says how that
- * went, and no longer whether the branch passes in CI. */
-export function localMain(state: Works): string | undefined {
-  const { main } = sections(state);
-  return main && isLocal(main) ? main.work.branch : undefined;
+const LOST = "What waits in Admin could not be loaded.";
+
+/** What the listing does not say of CI: it says how a work's newest run went, so behind a local
+ * one it no longer says whether the default branch or an open pull request passes there. One that
+ * needs action is among the steps already, and CI runs for no branch without a pull request. */
+export function unknownInCi(state: Works): string | undefined {
+  const { main, groups } = sections(state);
+  const hidden = groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works.filter((w) => w.work.pull && isLocal(w) && !needsAction(w))).length;
+  const said = [
+    main && isLocal(main) && `The newest run of ${main.work.branch} is a local one, so whether it passes in CI is not known here.`,
+    hidden === 1 && "The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.",
+    hidden > 1 && `The newest runs of ${hidden} open pull requests are local ones, so whether they pass in CI is not known here.`,
+  ];
+  return said.filter(Boolean).join(" ") || undefined;
 }
 
-const LOST = "What waits in Admin could not be loaded.";
-const unproven = (branch: string) => `The newest run of ${branch} is a local one, so whether it passes in CI is not known here.`;
-
 /** What the page says when no step is left: all is well only as far as it knows now, from its
- * connection (`live`), from what it read of Admin, from a listing that is not `cut`, and from a
- * default branch whose newest run is not a `local` one (see `localMain`). */
-export function calmLine(live: boolean, admin: AdminRead, cut = false, local?: string): string {
+ * connection (`live`), from what it read of Admin, from a listing that is not `cut`, and from what
+ * local runs hide of CI (`unknown`, see `unknownInCi`). */
+export function calmLine(live: boolean, admin: AdminRead, cut = false, unknown?: string): string {
   if (!live) return "Not connected now, so this may not be all.";
   const listed = cut ? "No change listed here needs action, but more may be open than fit here." : "No change needs action.";
-  const calm = local ? `${listed} ${unproven(local)}` : listed;
+  const calm = unknown ? `${listed} ${unknown}` : listed;
   const lost = `${calm} ${LOST}`;
   switch (admin.kind) {
     case "admin":
@@ -125,12 +131,12 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false, local?: s
   }
 }
 
-/** What the page says below its steps when they may not be all: the listing is `cut`, whether
- * the default branch passes in CI is behind a `local` run, or what waits in Admin could not be
+/** What the page says below its steps when they may not be all: the listing is `cut`, local
+ * runs hide what CI says (`unknown`, see `unknownInCi`), or what waits in Admin could not be
  * read, or only of some changes. Nothing when they are. */
-export function partLine(admin: AdminRead, cut = false, local?: string): string | undefined {
+export function partLine(admin: AdminRead, cut = false, unknown?: string): string | undefined {
   const lost = admin.kind === "failed" || (admin.kind === "admin" && admin.old);
   const some = admin.kind === "admin" && admin.admin.swept.cut;
-  const said = [cut && "More may be open than fit here.", local && unproven(local), lost ? LOST : some && "Admin looks only at the most active changes."];
+  const said = [cut && "More may be open than fit here.", unknown, lost ? LOST : some && "Admin looks only at the most active changes."];
   return said.filter(Boolean).join(" ") || undefined;
 }

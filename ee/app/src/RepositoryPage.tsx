@@ -16,7 +16,7 @@ import { AdminSection, adminKeys } from "./AdminSection";
 import type { AdminRead } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
-import { type Step, calmLine, guidance, localMain, partLine } from "./guidance";
+import { type Step, calmLine, guidance, unknownInCi, partLine } from "./guidance";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
@@ -149,7 +149,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
-              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut, localMain(state()))} part={partLine(adminRead(), state().cut, localMain(state()))} />
+              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut, unknownInCi(state()))} part={partLine(adminRead(), state().cut, unknownInCi(state()))} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>

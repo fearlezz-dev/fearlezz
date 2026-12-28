@@ -259,6 +259,26 @@ test("a local run of the default branch says only that, passed or failed, where 
   await stills(page, "repository/local-run");
 });
 
+test("a change CI left failed is not passed over once a local run of it passed", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  const guide = page.locator("[data-guide]");
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  await expect(guide).toContainText("No change needs action.");
+  const change = { ...main, work: { ...main.work, branch: "fix/red", pull: { number: 7, title: "fix: red" } }, path: "/fearlezz-dev/fearlezz/pull/7" };
+  const now = (seq: number, standing: "passed" | "failed", source: NonNullable<typeof main.latest>["source"]) =>
+    socket.send({ kind: "work", ...change, seq, standing, word: standing, latest: { ...main.latest!, source, failed: standing === "failed" ? 1 : 0 } });
+
+  now(main.seq + 1, "failed", main.latest!.source);
+  await expect(guide.locator('[data-step="change"]')).toContainText("fix: red");
+  // The host lists a work by its newest run, so CI's failure is no longer in what it says.
+  now(main.seq + 2, "passed", { kind: "local", login: "mara" });
+  await expect(guide.locator('[data-step="change"]')).toHaveCount(0);
+  await expect(guide).toContainText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
+});
+
 test("the sections stay once they were shown", async ({ page }) => {
   const world = REPOSITORY_STATES["no-open"]!;
   const listing = world.live as Extract<Listing, { kind: "snapshot" }>;

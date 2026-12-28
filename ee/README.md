@@ -210,10 +210,10 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   review, unless its work is counted already as stopped, whose own page says why, or a record GitHub refused; what is only owed goes out by
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
   own, and says that no change needs action only while the page is connected, with beside it that
-  more works may be open than are listed, that whether the default branch passes in CI is not known
-  while its newest run is a local one, or that what waits in Admin is not known (still loading,
-  not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
-  says when they may not be all: the same of open works and the default branch, or Admin could not be
+  more works may be open than are listed, that whether the default branch or an open pull request
+  that asks nothing passes in CI is not known while its newest run is a local one, or that what
+  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
+  says when they may not be all: the same of open works and of local runs, or Admin could not be
   loaded or looks only at some. Admin is read again every
   minute while the page is seen, and when the person comes back to it, but not while a weaker
   proof is being confirmed, nor once a read somebody asked for failed, until Try again.
