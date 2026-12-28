@@ -839,6 +839,36 @@ test("one step back from Cancel is Accept, whose Enter accepts and leaves the ke
   await expect(page.locator("#section-admin")).toBeFocused();
 });
 
+// Where they are stacked, the question's Accept lies partly over the button that asked.
+test("a double click on Accept only asks, and a click of its own accepts", async ({ page }, info) => {
+  const { accepted, confirm, admin } = await asking(page);
+  const ask = admin.locator("[data-admin-accept]");
+  const yes = confirm.locator("[data-accept-yes]");
+  await ask.scrollIntoViewIfNeeded();
+  const button = (await ask.boundingBox())!;
+  await ask.click();
+  const over = (await yes.boundingBox())!;
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  const x = button.x + button.width / 2;
+  const bottom = button.y + button.height;
+  if (info.project.name === "desktop") {
+    expect(over.y, "the two overlap, or this shows nothing").toBeLessThan(bottom - 4);
+    expect(over.x).toBeLessThan(x);
+  }
+  for (const y of [bottom - 2, bottom - 4, button.y + button.height / 2]) {
+    await page.mouse.dblclick(x, y);
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+    await expect(confirm).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(confirm).toHaveCount(0);
+  }
+  await ask.click();
+  await yes.click();
+  await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+});
+
 test("a held Enter asks to accept and never confirms, and a new press does", async ({ page }) => {
   const { accepted, confirm, admin } = await asking(page);
   await admin.locator("[data-admin-accept]").focus();
