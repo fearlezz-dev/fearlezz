@@ -23,7 +23,7 @@ use fearlezz_proof::health::{
     RunHealth, Spend,
 };
 use fearlezz_proof::look::{
-    Change as PictureChange, DiffLine, Item as Picture, Look, Parts as PictureParts,
+    Change as PictureChange, DiffLine, Films, Item as Picture, Look, Parts as PictureParts, Varies,
 };
 use fearlezz_proof::media::{
     Comparison, Footage, Key as ChangeKey, Mark, Marks, Moment, Pair, Part as ChangePart, Section,
@@ -117,6 +117,8 @@ fn declarations() -> String {
         Look::decl(&cfg),
         Picture::decl(&cfg),
         PictureChange::decl(&cfg),
+        Varies::decl(&cfg),
+        Films::decl(&cfg),
         PictureParts::decl(&cfg),
         DiffLine::decl(&cfg),
         Comparison::decl(&cfg),

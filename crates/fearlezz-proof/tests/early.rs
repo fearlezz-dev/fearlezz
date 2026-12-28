@@ -22,6 +22,7 @@ fn still(change: Change) -> Item {
         before: (change != Change::New).then(|| "before".into()),
         after: (change != Change::Gone).then(|| "after".into()),
         comparison: (change == Change::Changed).then(|| comparison(&[[10, 10, 50, 30]])),
+        varies: None,
         flaky: false,
         diff: None,
         webp: None,

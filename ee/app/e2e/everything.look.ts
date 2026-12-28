@@ -4,8 +4,8 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import type { SaidAsk, Snapshot } from "../src/proof";
-import { onScreen, openIndex, saidIn, serve, settled, show } from "./host";
-import { MANY, REVIEW_PATH, WORK } from "./states";
+import { onScreen, openIndex, pick, saidIn, serve, settled, show } from "./host";
+import { MANY, REVIEW_PATH, STRIP, VARIES, WORK } from "./states";
 
 const panel = "[data-everything]";
 const right = "[data-item][data-verdict=looks_right]";
@@ -90,6 +90,52 @@ test("a picture with an open note, or words not sent yet, stays as it is", async
   expect(names.map((n) => `ee-page-look/${n}`)).not.toContain(writing);
   await expect(page.locator("textarea[data-words]")).toHaveValue("Still writing this");
 });
+
+/** A push whose film varies by itself, beside a still that waits. Both changed since mara said they
+ * look right, and the film has an open note when `noted`. */
+function varying(noted: boolean): typeof STRIP.world {
+  const live = structuredClone(STRIP.world.live as Snapshot);
+  live.runs[0] = structuredClone((VARIES.world.live as Snapshot).runs[0]!);
+  const at = VARIES.film.indexOf("/");
+  const on = { check: VARIES.film.slice(0, at), picture: VARIES.film.slice(at + 1), also: [], run: live.runs[0]!.id };
+  if (noted) live.notes = [{ ...(WORK["needs-change"]!.world.live as Snapshot).notes![0]!, ...on }];
+  return { ...STRIP.world, live: { ...live, kind: "snapshot" } };
+}
+
+for (const noted of [false, true]) {
+  const film = `a film that varies by itself, looked at before${noted ? " and with an open note" : ""},`;
+  const still = STRIP.still.slice(STRIP.still.indexOf("/") + 1);
+
+  test(`${film} is not in what is left`, async ({ page, isMobile }) => {
+    const sent = asks(page);
+    await show(page, REVIEW_PATH, varying(noted));
+    await onScreen(page);
+    await ask(page, isMobile);
+    await expect(page.locator("[data-everything-count]")).toHaveText("1 picture on 1 screen");
+    await page.locator("[data-everything-say]").click();
+    await expect.poll(() => sent.map((s) => [s.said.map((x) => x.picture), !!s.rest])).toEqual([[[still], true]]);
+  });
+
+  test(`${film} takes no Y`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone has no keys");
+    const sent = asks(page);
+    await show(page, REVIEW_PATH, varying(noted));
+    // With nothing asked of it, it is folded away.
+    if (!noted) await page.locator("[data-fold-quiet]").click();
+    await pick(page, VARIES.film);
+    await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", VARIES.film);
+    await onScreen(page);
+    await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
+    await page.keyboard.press("y");
+    await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", VARIES.film);
+    // The same key on the still beside it says that one alone, so the first said nothing.
+    await pick(page, STRIP.still);
+    await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", STRIP.still);
+    await onScreen(page);
+    await page.keyboard.press("y");
+    await expect.poll(() => sent.map((s) => [s.said.map((x) => x.picture), !!s.rest])).toEqual([[[still], false]]);
+  });
+}
 
 test("what comes while it asks is not in it, and another run ends the count", async ({ page, isMobile }) => {
   const sent = asks(page);

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use fearlezz_proof::asked;
 use fearlezz_proof::events::{Run, RunCheck, RunState, Source};
 use fearlezz_proof::floor::{Part, Weakening};
 use fearlezz_proof::look::{Change, Item, Look};
@@ -23,6 +24,7 @@ fn still(name: &str, change: Change) -> Item {
         before: (change != Change::New).then(|| format!("looks/s/before/{name}")),
         after: (change != Change::Gone).then(|| format!("looks/s/after/{name}")),
         comparison: None,
+        varies: None,
         flaky: false,
         diff: None,
         webp: None,
@@ -77,6 +79,7 @@ fn film(changed: &[usize]) -> Item {
                 .map(|s| pair(s, if changed.contains(&s) { 100 } else { 0 }))
                 .collect(),
         }),
+        varies: None,
         flaky: false,
         diff: None,
         webp: None,
@@ -682,6 +685,75 @@ fn an_open_note_makes_its_picture_need_change_and_the_summary_lists_the_notes() 
     assert!(summary.contains(r"\*cut\*"), "{summary}");
     assert!(summary.contains(r"\@someone"), "{summary}");
     assert!(!summary.contains("an old one"), "{summary}");
+}
+
+/// `home.webm`, a changed film that varies by itself.
+fn varying() -> Item {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fearlezz/tests/fixtures/compare/varies.json"
+    );
+    let cases: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    serde_json::from_value(cases["film"].clone()).unwrap()
+}
+
+/// What a person asked for never lapses because a later run found that the base varies there.
+#[test]
+fn an_open_note_holds_a_film_that_turns_out_to_vary_by_itself() {
+    let runs = [run("r1", "aaa1234", RunState::Done, &[varying()])];
+    let judge = |notes: &[Note]| judged("aaa1234", &runs, &Actions::default(), &[], notes, None);
+    assert_eq!(
+        judge(&[]).state,
+        State::Approved,
+        "it asks nobody by itself"
+    );
+    let review = judge(&[note("home.webm", "too fast", NoteState::Open)]);
+    assert_eq!(review.state, State::NeedsChange);
+    assert_eq!((review.notes.len(), review.pictures.len()), (1, 1));
+    let review = judge(&[note("home.webm", "too fast", NoteState::Resolved)]);
+    assert_eq!(review.state, State::Approved);
+}
+
+/// That nobody is asked is no yes, and what a person asked for on it still counts.
+#[test]
+fn a_part_linked_to_a_film_that_varies_by_itself_is_weak_and_not_shown_while_its_note_is_open() {
+    let part = asked::Part {
+        links: Vec::from_iter(asked::Link::parse("screens: home.webm")),
+        ..asked::Part::new("the film plays to its end")
+    };
+    let stands = |film: Item, notes: &[Note]| {
+        let (runs, actions) = (
+            [run("r1", "aaa1234", RunState::Done, &[film])],
+            Actions::default(),
+        );
+        let review = judged("aaa1234", &runs, &actions, &[], notes, None);
+        let ci = review::evidence("aaa1234", &runs, &actions);
+        let seen = asked::Seen {
+            checks: &ci.checks,
+            looks: &ci.looks,
+            pictures: &review.pictures,
+            pending: &ci.pending,
+            lost: &ci.lost,
+            going: false,
+        };
+        seen.part(&part).unwrap().standing
+    };
+    let noted = |state| [note("home.webm", "too fast", state)];
+    assert_eq!(stands(varying(), &[]), asked::Standing::Weak);
+    assert_eq!(
+        stands(varying(), &noted(NoteState::Open)),
+        asked::Standing::Nothing
+    );
+    assert_eq!(
+        stands(varying(), &noted(NoteState::Resolved)),
+        asked::Standing::Weak
+    );
+    // Without the evidence that it varies, the same film waits for a person.
+    let unexplained = Item {
+        varies: None,
+        ..varying()
+    };
+    assert_eq!(stands(unexplained, &[]), asked::Standing::Waits);
 }
 
 #[test]
@@ -1402,6 +1474,47 @@ fn an_open_note_on_older_content_says_the_picture_changed_since() {
 }
 
 #[test]
+fn a_picture_with_an_open_note_is_said_to_need_change_and_not_to_look_right_again() {
+    let shows = |id: &str, head: &str| {
+        let card = still("card.png", Change::Changed);
+        run(id, head, RunState::Done, &[card])
+    };
+    let (now, before) = (shows("r1", "bbb"), shows("r0", "aaa"));
+    let given = verdict("card.png", &before.0.checks[0].keys["card.png"], "aaa");
+    let on_now = Note {
+        run: "r1".into(),
+        head: "bbb".into(),
+        ..note("card.png", "too low", NoteState::Open)
+    };
+    let of = |notes: &[Note]| {
+        let runs = [now.clone(), before.clone()];
+        let given = std::slice::from_ref(&given);
+        judged("bbb", &runs, &Actions::default(), given, notes, None)
+    };
+    let review = of(std::slice::from_ref(&on_now));
+    let summary = review.summary();
+    assert_eq!(review.state, State::NeedsChange, "the note holds");
+    assert_eq!(review.noted().len(), 1, "one needs change");
+    assert!(
+        summary.contains("Pictures that need change, by their open notes:"),
+        "{summary}"
+    );
+    assert!(!summary.contains("to look at again"), "{summary}");
+    assert!(
+        review.pictures[0].changed_since.is_some(),
+        "what was said of it before stays"
+    );
+    // A note made before it changed is to be looked at again, and still needs change.
+    let older = note("card.png", "too low", NoteState::Open);
+    let summary = of(&[older]).summary();
+    assert!(
+        summary.contains("- `screens` card.png, changed since its note"),
+        "{summary}"
+    );
+    assert!(summary.contains("by their open notes:"), "{summary}");
+}
+
+#[test]
 fn a_note_whose_run_is_not_known_says_nothing_about_change() {
     let now = run(
         "r1",
@@ -1979,6 +2092,13 @@ fn a_merge_under_way_asks_nobody_and_one_github_refused_asks_again_with_why() {
     let why = "GitHub would not merge it: a check is missing.";
     let refused = Merging::Refused { why: why.into() };
     assert_eq!(words(merging(refused)), [why]);
+    // One withdrawn asks again too, with why it was.
+    let why = "The merge asked for at aaa was withdrawn: it is a draft.";
+    let withdrawn = Review {
+        merge_withdrawn: Some(why.into()),
+        ..merging(Merging::Ready {})
+    };
+    assert_eq!(words(withdrawn), [why]);
 }
 
 #[test]

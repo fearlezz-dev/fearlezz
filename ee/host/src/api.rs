@@ -24,7 +24,8 @@ use crate::access::{self, Action, Person, Viewer};
 use crate::oidc::{self, Token};
 use crate::work::{self, Derive, Event, RUNS, RunRow, Statement, WorkRow, Write};
 use crate::{
-    Answer, Config, Refusal, cli, crypto, early, files, github, now, reconcile, review, room, shown,
+    Answer, Config, Refusal, cli, crypto, early, evidence, files, github, now, reconcile, review,
+    room, shown,
 };
 
 /// Who writes a run.
@@ -758,11 +759,14 @@ pub async fn done(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
     }
     statements.push(touch(id));
     statements.extend(early::counted(config, &db, &run, &done.proof, &done.files).await);
+    let proof = evidence::checked(&db, &run, *done.proof, &done.files).await;
+    // The looks as checked, so a page asks about a film wherever `unshown` counts on that.
+    let (checks, looks) = (proof.checks.clone(), proof.looks.clone());
     let change = Change::Done {
-        checks: done.proof.checks.clone(),
-        looks: done.proof.looks.clone(),
+        checks,
+        looks,
         keys: Default::default(),
-        unshown: work::unshown(&run.source()?, &done.proof),
+        unshown: work::unshown(&run.source()?, &proof),
     };
     let write = Write {
         statements,

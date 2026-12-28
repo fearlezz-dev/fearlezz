@@ -22,6 +22,7 @@ mod cache;
 mod cli;
 mod crypto;
 mod early;
+mod evidence;
 mod files;
 mod github;
 mod health;

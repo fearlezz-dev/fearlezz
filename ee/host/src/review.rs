@@ -25,7 +25,7 @@ use worker::{D1Database, Env};
 
 use crate::room::Pages;
 use crate::work::{self, Event, Statement};
-use crate::{Config, outbox};
+use crate::{Config, outbox, reconcile};
 
 /// The check run's name on GitHub.
 pub const NAME: &str = "Fearlezz review";
@@ -43,6 +43,11 @@ struct Row {
     asked: Option<String>,
     /// What was asked with where its parts stand, as pages last got it.
     asked_shown: Option<String>,
+    /// Why the merge last asked of its pull request was withdrawn, until a person asks again.
+    merge_withdrawn: Option<String>,
+    /// Whether evidence could not be read when the review was last derived.
+    unread: f64,
+    closed: f64,
 }
 
 /// Derives the review of work `work` again, stores it and sends it to the work's pages when it
@@ -66,7 +71,19 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         &of.notes,
         accept.as_ref(),
     );
-    review.merging = merging(&db, &row, &review).await?;
+    let merge = match row.pull {
+        Some(pull) => outbox::merge_of(&db, &row.repo, pull).await?,
+        None => None,
+    };
+    review.merging = merging(&row, &review, merge);
+    review.merge_withdrawn.clone_from(&row.merge_withdrawn);
+    // One another version of the host wrote, which this one cannot read, tells of none.
+    let told = row
+        .review
+        .as_deref()
+        .and_then(|r| work::read::<Review>(r).ok());
+    let untrue =
+        review.merge_withdrawn.is_none() && told.is_some_and(|r| r.merge_withdrawn.is_some());
     let text = serde_json::to_string(&review)?;
     // What the review asks GitHub to show, owed until GitHub confirms it.
     let mut statements = match row.pull {
@@ -78,10 +95,22 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
                 branch: &row.branch,
                 pull,
             };
-            outbox::desire(&db, &Config::from(env)?, &of, &review).await?
+            outbox::desire(&db, &Config::from(env)?, &of, &review, untrue).await?
         }
         None => Vec::new(),
     };
+    if of.unread != (row.unread != 0.0) {
+        statements.push(Statement::new(
+            "UPDATE works SET unread = ?2 WHERE id = ?1",
+            [work.into(), f64::from(u8::from(of.unread)).into()],
+        ));
+    }
+    if of.unread && row.closed == 0.0 {
+        // A person is asked about a film that may need none, also where the review passed: what
+        // passed before may not be what is there now. No yes on it is taken while its evidence
+        // cannot be read, nor needed once it can, so the work is looked at again soon.
+        statements.push(reconcile::again(work));
+    }
     let asked = asked(&row, &of, &review);
     let shown = asked.as_ref().map(serde_json::to_string).transpose()?;
     let changed = row.review.as_deref() != Some(text.as_str()) || row.asked_shown != shown;
@@ -127,15 +156,12 @@ fn asked(row: &Row, of: &work::OfHead, review: &Review) -> Option<Shown> {
 /// Where merging the head `review` is of stands: nothing to say until it is approved and GitHub
 /// says it merges, unless a merge was asked for that GitHub made or is still owed. Of a draft only
 /// that it merged: GitHub merges none, so what was asked of it is withdrawn.
-async fn merging(db: &D1Database, row: &Row, review: &Review) -> worker::Result<Option<Merging>> {
-    let (State::Approved, Some(pull)) = (review.state, row.pull) else {
-        return Ok(None);
-    };
-    let merge = outbox::merge_of(db, &row.repo, pull)
-        .await?
-        .filter(|m| m.head == review.head);
+fn merging(row: &Row, review: &Review, merge: Option<outbox::Merge>) -> Option<Merging> {
+    if review.state != State::Approved || row.pull.is_none() {
+        return None;
+    }
     let merges = row.mergeable == Some(1.0);
-    Ok(match merge {
+    match merge.filter(|m| m.head == review.head) {
         Some(outbox::Merge { merged: true, .. }) => Some(Merging::Merged {}),
         _ if review.draft => None,
         Some(outbox::Merge {
@@ -143,15 +169,18 @@ async fn merging(db: &D1Database, row: &Row, review: &Review) -> worker::Result<
         }) => merges.then_some(Merging::Refused { why }),
         Some(_) => Some(Merging::Asked {}),
         None => merges.then_some(Merging::Ready {}),
-    })
+    }
 }
 
 async fn row(db: &D1Database, work: &str) -> worker::Result<Option<Row>> {
-    db.prepare(
-        "SELECT repo, repository, branch, pull, head, review, mergeable, asked_shown, \
-         (SELECT asked FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) AS asked \
+    db.prepare(format!(
+        "SELECT repo, repository, branch, pull, head, review, mergeable, asked_shown, unread, \
+         (SELECT asked FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) AS asked, \
+         (SELECT merge_withdrawn FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) \
+         AS merge_withdrawn, {} \
          FROM works WHERE id = ?1",
-    )
+        work::closed_column("works")
+    ))
     .bind(&[work.into()])?
     .first(None)
     .await

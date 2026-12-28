@@ -53,6 +53,8 @@ mod share;
 mod showcase;
 #[path = "host/state.rs"]
 mod state;
+#[path = "host/varying.rs"]
+mod varying;
 #[path = "host/versions.rs"]
 mod versions;
 #[path = "host/worker.rs"]
@@ -881,6 +883,10 @@ fn main() {
             merge::a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one,
         ),
         (
+            "a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_closes",
+            merge::a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_closes,
+        ),
+        (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
             home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
         ),
@@ -971,6 +977,54 @@ fn main() {
         (
             "the_schedule_closes_a_work_whose_pull_request_closed_unheard",
             repository::the_schedule_closes_a_work_whose_pull_request_closed_unheard,
+        ),
+        (
+            "a_film_varies_by_itself_only_as_the_very_files_the_host_knows",
+            varying::a_film_varies_by_itself_only_as_the_very_files_the_host_knows,
+        ),
+        (
+            "an_open_note_holds_a_film_that_varies_by_itself",
+            varying::an_open_note_holds_a_film_that_varies_by_itself,
+        ),
+        (
+            "an_open_page_hears_only_evidence_of_files_the_host_knows",
+            varying::an_open_page_hears_only_evidence_of_files_the_host_knows,
+        ),
+        (
+            "a_run_is_done_and_asks_though_its_evidence_cannot_be_read",
+            varying::a_run_is_done_and_asks_though_its_evidence_cannot_be_read,
+        ),
+        (
+            "a_passed_review_never_rests_on_evidence_that_cannot_be_read",
+            varying::a_passed_review_never_rests_on_evidence_that_cannot_be_read,
+        ),
+        (
+            "films_that_cannot_be_read_are_read_again_soon_though_github_fails",
+            varying::films_that_cannot_be_read_are_read_again_soon_though_github_fails,
+        ),
+        (
+            "a_merge_withdrawn_over_films_that_cannot_be_read_says_so",
+            varying::a_merge_withdrawn_over_films_that_cannot_be_read_says_so,
+        ),
+        (
+            "a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_back",
+            varying::a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_back,
+        ),
+        (
+            "many_at_once_never_reach_a_film_that_varies_by_itself",
+            varying::many_at_once_never_reach_a_film_that_varies_by_itself,
+        ),
+        (
+            "many_at_once_take_a_film_whose_evidence_is_of_another_file",
+            varying::many_at_once_take_a_film_whose_evidence_is_of_another_file,
+        ),
+        (
+            "many_at_once_save_nothing_while_evidence_cannot_be_read",
+            varying::many_at_once_save_nothing_while_evidence_cannot_be_read,
+        ),
+        (
+            "many_taken_back_at_once_leave_anothers_on_a_film_that_varies_by_itself",
+            varying::many_taken_back_at_once_leave_anothers_on_a_film_that_varies_by_itself,
         ),
         (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",

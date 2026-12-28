@@ -25,6 +25,7 @@ use serde_json::Value;
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, D1Result, Env};
 
+use crate::evidence::Saved;
 use crate::room::Pages;
 use crate::{Config, early, jobs, repository, review as reviews, room};
 
@@ -283,11 +284,13 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
             let change = match *change {
                 Change::Finished {
                     check,
-                    look: Some(look),
+                    look: Some(mut look),
                     since,
                     ..
                 } => {
                     let held = held(db, &run, &look.items).await?;
+                    let saved = Saved::known(db, work, [&*look]).await;
+                    saved.check(&mut look, &held);
                     let (look, keys) = shown(*look, &held).unzip();
                     Change::Finished {
                         check,
@@ -298,11 +301,15 @@ async fn settle(db: &D1Database, work: &str, seq: u64, event: Event) -> worker::
                 }
                 Change::Done {
                     checks,
-                    looks,
+                    mut looks,
                     unshown,
                     ..
                 } => {
                     let held = held(db, &run, looks.iter().flat_map(|look| &look.items)).await?;
+                    let saved = Saved::known(db, work, &looks).await;
+                    for look in &mut looks {
+                        saved.check(look, &held);
+                    }
                     let keys = looks
                         .iter()
                         .map(|look| (look.check.clone(), review::keys(&look.items, &held)))
@@ -663,8 +670,17 @@ pub(crate) fn unshown(source: &Source, proof: &Proof) -> Vec<fearlezz_proof::Ite
         .collect()
 }
 
-/// The runs `run_statements` read, newest first, each with its proof once done.
-fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
+/// Runs as `assemble` reads them, newest first, each with its proof once done.
+struct Read {
+    runs: Vec<(Run, Option<Proof>)>,
+    /// Whether the films their evidence is checked against could not be read, so all of it is
+    /// left out for now.
+    unread: bool,
+}
+
+/// The runs of work `work` that `run_statements` read, newest first, each with its proof once
+/// done, with only the evidence of a film that varies by itself that is of files the host knows.
+async fn assemble(db: &D1Database, work: &str, results: &[D1Result]) -> worker::Result<Read> {
     let [runs, checks, held] = results else {
         return Err(worker::Error::RustError(
             "D1 answered another number of results".into(),
@@ -672,7 +688,8 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
     };
     let checks = checks.results::<CheckRow>()?;
     let held = held.results::<HeldRow>()?;
-    runs.results::<ShownRun>()?
+    let mut read_back = runs
+        .results::<ShownRun>()?
         .into_iter()
         .map(|run| {
             let files: Files = held
@@ -702,23 +719,45 @@ fn assemble(results: &[D1Result]) -> worker::Result<Vec<(Run, Option<Proof>)>> {
                 })
                 .collect::<worker::Result<Vec<_>>>()?;
             let proof = run.proof.as_deref().map(read::<Proof>).transpose()?;
-            let source = read::<Source>(&run.source)?;
-            let unshown = proof.as_ref().map(|p| unshown(&source, p));
             Ok((
                 Run {
-                    source,
+                    source: read(&run.source)?,
                     state: state(&run.state),
                     id: run.id,
                     head: run.head,
                     base: run.base,
                     opened: run.opened,
                     checks,
-                    unshown: unshown.unwrap_or_default(),
+                    unshown: Vec::new(),
                 },
                 proof,
+                files,
             ))
         })
-        .collect()
+        .collect::<worker::Result<Vec<_>>>()?;
+    let looks = read_back.iter().flat_map(|(run, proof, _)| {
+        let of_checks = run.checks.iter().filter_map(|c| c.look.as_ref());
+        of_checks.chain(proof.iter().flat_map(|p| &p.looks))
+    });
+    let saved = Saved::known(db, work, looks).await;
+    for (run, proof, files) in &mut read_back {
+        for look in run.checks.iter_mut().filter_map(|c| c.look.as_mut()) {
+            saved.check(look, files);
+        }
+        if let Some(proof) = proof {
+            for look in &mut proof.looks {
+                saved.check(look, files);
+            }
+            run.unshown = unshown(&run.source, proof);
+        }
+    }
+    Ok(Read {
+        runs: read_back
+            .into_iter()
+            .map(|(run, proof, _)| (run, proof))
+            .collect(),
+        unread: saved.unread,
+    })
 }
 
 /// Everything a page needs of a work, read in one batch so it is one consistent moment: the
@@ -773,7 +812,12 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
     Ok(Some(Snapshot {
         seq,
         work: row.work(),
-        runs: assemble(runs)?.into_iter().map(|(run, _)| run).collect(),
+        runs: assemble(db, work, runs)
+            .await?
+            .runs
+            .into_iter()
+            .map(|(run, _)| run)
+            .collect(),
         review,
         what_for: asked
             .and_then(|a| told::<Option<Shown>>("what was asked", &a))
@@ -789,6 +833,8 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
 /// proofs, what GitHub Actions said of their jobs, its verdicts and its open notes.
 pub struct OfHead {
     pub runs: Vec<(Run, Option<Proof>)>,
+    /// Whether evidence in them was left out only because it could not be checked ([`Read`]).
+    pub unread: bool,
     /// The leg of each CI run GitHub named (`jobs::legs`), the attempts that ended and those
     /// of a proof workflow (`jobs::ended`), the names of each attempt's jobs (`jobs::names`),
     /// the base GitHub said the head conflicts with and whether its pull request is a draft
@@ -851,8 +897,10 @@ pub async fn of_head(db: &D1Database, work: &str, head: &str) -> worker::Result<
         .map(VerdictRow::verdict)
         .collect();
     let pull = pull.results::<PullRow>()?.into_iter().next();
+    let Read { runs, unread } = assemble(db, work, runs).await?;
     Ok(OfHead {
-        runs: assemble(runs)?,
+        runs,
+        unread,
         actions: Actions {
             legs: jobs::legs(legs)?,
             attempts: jobs::attempts(attempts)?,

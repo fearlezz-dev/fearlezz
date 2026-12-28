@@ -5,6 +5,7 @@
 
 import type { Shown } from "./pictures";
 import { SCOPES, type Scope, covered, toLookAt } from "./review";
+import { variesByItself } from "./varies";
 
 /** Where a tile stands before anything is said: waiting for a look, already looking right, with
  * an open note, or never to be looked at (unchanged or flaky). */
@@ -89,3 +90,10 @@ export function moved(rows: readonly (readonly Shown[])[], at: string, key: stri
 /** A tile's standing from what the review says of its picture. */
 export const standingFrom = (q: Shown, review: "needs_change" | "looks_right" | "none"): Standing =>
   !toLookAt(q) ? "never" : review === "looks_right" ? "right" : review === "needs_change" ? "note" : "waits";
+
+/** What a tile nobody has to look at says. A film that varies by itself takes no looks right, but
+ * an open note on it still holds review. */
+export const neverWord = (q: Shown, review: "needs_change" | "looks_right" | "none") => {
+  if (q.picture.change === "same") return "unchanged";
+  return review === "needs_change" && variesByItself(q) ? "has a note" : "asks for no look";
+};

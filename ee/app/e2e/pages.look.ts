@@ -3,10 +3,11 @@
 // (desktop or mobile) is its viewport.
 
 import { type Page, expect, test } from "@playwright/test";
+import type { Snapshot } from "../src/proof";
 import { cutOff } from "./fit";
-import { connecting, pick, settled, show } from "./host";
+import { connecting, onScreen, openIndex, pick, saidIn, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
-import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REVIEW_PATH, STRIP, UNSTABLE_WORLD, WORK, WORK_PATH } from "./states";
+import { ADMIN, HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -263,6 +264,127 @@ test("work page: a long strip of runs, folded", async ({ page }) => {
   await settled(page, true);
   await stills(page, "work/strip-of-runs-long");
 });
+
+// A film that varies by itself waits for nobody: it is folded away under its own words, and says
+// where the base differs from itself and which run showed it.
+test("work page: a film that varies by itself", async ({ page }) => {
+  await show(page, REVIEW_PATH, VARIES.world);
+  await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", STRIP.still);
+  await expect(page.locator("[data-varies-note]")).toHaveCount(0);
+  await openIndex(page);
+  await expect(page.locator("[data-fold-quiet]")).toHaveText("1 screen varies by itself");
+  await page.locator("[data-fold-quiet]").click();
+  await pick(page, VARIES.film);
+  const note = page.locator("[data-varies-note]");
+  await expect(note).toContainText("Varies by itself, so it asks for no look. Without this change it already differs from run to run: from 0.8 s to 2 s at x 8 to 488, y 1 to 310.");
+  await expect(note.locator("a")).toHaveAttribute("href", `https://github.com/${REPOSITORY}/actions/runs/9120`);
+  await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
+  await settled(page, true);
+  await stills(page, "work/varies-by-itself");
+});
+
+test("work page: an open note on a film that varies by itself is not folded away", async ({ page }) => {
+  const live = structuredClone(VARIES.world.live) as { kind: "snapshot" } & Snapshot;
+  const [check, picture] = [live.runs[0]!.checks.find((c) => c.look)!.id, VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
+  live.notes = [{ ...(WORK["needs-change"]!.world.live as Snapshot).notes![0]!, check, picture, also: [], run: "r3" }];
+  await show(page, REVIEW_PATH, { ...VARIES.world, live });
+  await openIndex(page);
+  await expect(page.locator(`[data-picture="${VARIES.film}"]`)).toBeVisible();
+  await expect(page.locator("[data-fold-quiet]")).toHaveCount(0);
+});
+
+// It changed since mara said it looks right, which stays on the page, but nothing asks for that
+// look again while the page says it asks for none. The still beside it does ask.
+test("work page: a film that varies by itself never says to look again, and keeps your look", async ({ page }) => {
+  await show(page, REVIEW_PATH, variesSinceLook());
+  await openIndex(page);
+  await expect(page.locator(`[data-screen]:has([data-picture="${STRIP.still}"]) [data-again-mark]`)).toHaveText("Look again");
+  await page.locator("[data-fold-quiet]").click();
+  const film = page.locator(`[data-screen]:has([data-picture="${VARIES.film}"])`);
+  await expect(film).toBeVisible();
+  await expect(film.locator("[data-again-mark]")).toHaveCount(0);
+  await expect(film.locator("[data-again]")).toHaveCount(0);
+  await pick(page, VARIES.film);
+  await expect(page.locator("[data-varies-note]")).toContainText("it asks for no look");
+  await page.keyboard.press("b");
+  const since = page.locator(".verdict [data-again]");
+  await expect(since).toContainText("said it looks right at");
+  await expect(since).not.toContainText("look again");
+  await since.locator("[data-compare-look]").click();
+  await expect(page.locator("[data-stage]")).toHaveAttribute("data-against", "look");
+});
+
+test("work page: a note from before a film that varies by itself changed still says to look again", async ({ page }) => {
+  const world = variesSinceLook();
+  const live = world.live as { kind: "snapshot" } & Snapshot;
+  const [check, picture] = [live.runs[0]!.checks.find((c) => c.look)!.id, VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
+  live.notes = [{ ...(WORK["needs-change"]!.world.live as Snapshot).notes![0]!, check, picture, also: [], run: "r2" }];
+  await show(page, REVIEW_PATH, world);
+  await openIndex(page);
+  await expect(page.locator(`[data-screen]:has([data-picture="${VARIES.film}"]) [data-again-mark]`)).toHaveText("Look again");
+  await pick(page, VARIES.film);
+  await expect(page.locator(".verdict [data-again]")).toContainText("Changed since note 1");
+});
+
+// Nobody is asked about it, so nobody else's yes is to take back either: only a person's own.
+test("work page: nobody takes back another person's looks right on a film that varies by itself", async ({ page }) => {
+  await show(page, REVIEW_PATH, { ...variesSinceLook(), viewer: ADMIN });
+  await pickVarying(page);
+  await expect(page.locator("[data-varies-note]")).toBeVisible();
+  await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+});
+
+test("work page: a person takes back their own looks right on a film that varies by itself", async ({ page }) => {
+  const taken: unknown[] = [];
+  page.on("request", (r) => {
+    taken.push(...saidIn(r));
+  });
+  await show(page, REVIEW_PATH, variesSinceLook());
+  await pickVarying(page);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(1);
+  await page.keyboard.press("u");
+  // It says that only their own is meant, so a page that is behind never takes back another's.
+  const [check, picture] = [VARIES.film.slice(0, VARIES.film.indexOf("/")), VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
+  await expect.poll(() => taken).toEqual([{ check, picture, say: "take_back", own: true }]);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+  await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
+});
+
+// The words take the room a short phone has for the film: it then scrolls under them, never over
+// them or under the verdict, which stays in reach.
+for (const [width, height] of [[412, 600], [360, 568]] as const) {
+  test(`work page: a film that varies by itself keeps clear of its words on a phone of ${width} by ${height}`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "a desk has the room");
+    await page.setViewportSize({ width, height });
+    await show(page, REVIEW_PATH, variesSinceLook());
+    await pickVarying(page);
+    await settled(page, true);
+    await onScreen(page);
+    const box = async (of: string) => (await page.locator(of).filter({ visible: true }).first().boundingBox())!;
+    const words = await box("[data-varies-note]");
+    expect((await box("figure.plate")).y, "the film starts below its words").toBeGreaterThanOrEqual(words.y + words.height);
+    await page.locator(".stage").evaluate((e) => e.scrollTo(0, e.scrollHeight));
+    const [film, verdict] = [await box(".plates > .film"), await box(".verdict")];
+    expect(film.y + film.height, "its timeline ends above the verdict").toBeLessThanOrEqual(verdict.y);
+    expect(verdict.y + verdict.height, "the verdict is in the window").toBeLessThanOrEqual(height);
+    await page.locator("[data-withdraw]").click();
+    await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+  });
+}
+
+/** Picks the film that varies by itself, out of its fold. */
+async function pickVarying(page: Page): Promise<void> {
+  await openIndex(page);
+  await page.locator("[data-fold-quiet]").click();
+  await pick(page, VARIES.film);
+}
+
+/** The strip's pushes and mara's looks, with the newest push's film found to vary by itself. */
+function variesSinceLook(): typeof STRIP.world {
+  const live = structuredClone(STRIP.world.live) as { kind: "snapshot" } & Snapshot;
+  live.runs[0] = structuredClone((VARIES.world.live as Snapshot).runs[0]!);
+  return { ...STRIP.world, live };
+}
 
 test("work page: the strip of runs in full screen", async ({ page }) => {
   await show(page, REVIEW_PATH, STRIP.world);
