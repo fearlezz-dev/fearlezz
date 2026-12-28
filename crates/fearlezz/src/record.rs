@@ -1305,18 +1305,22 @@ fn append_proofs(
     if proofs.is_empty() {
         return Ok(());
     }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(out.join("proof.jsonl"))?;
+    let mut lines = Vec::new();
     for (kind, path, id) in proofs {
         let line = serde_json::json!({ "kind": kind, "file": path, "id": id });
-        writeln!(file, "{line}")?;
+        writeln!(lines, "{line}")?;
     }
     if let Some((film, wall)) = started {
         let line = serde_json::json!({ "kind": "start", "film": film, "wall": wall });
-        writeln!(file, "{line}")?;
+        writeln!(lines, "{line}")?;
     }
+    // One write: the command may still run and list marks of its own, which would land inside
+    // a line written in pieces.
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(out.join("proof.jsonl"))?
+        .write_all(&lines)?;
     Ok(())
 }
 
@@ -2201,6 +2205,52 @@ mod tests {
         );
         assert!(run.recorded.passed(), "{}", run.log);
         assert_eq!(run.events, ["park 7", "film 7", "put back"], "{}", run.log);
+    }
+
+    /// A still is listed while the command runs, and a film too once its window closed, so
+    /// the command may list its marks at that very moment.
+    #[test]
+    fn a_recording_is_listed_in_whole_lines_beside_a_command_that_lists_its_marks() {
+        const ROUNDS: usize = 200;
+        let out = tempfile::tempdir().unwrap();
+        let path = out.path().join("proof.jsonl");
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let listed = std::sync::atomic::AtomicBool::new(false);
+        let begun = std::sync::Barrier::new(2);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                begun.wait();
+                while !listed.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mark = b"{\"kind\":\"mark\",\"film\":\"home.mp4\",\"name\":\"saved\",\"at\":0.1}\n";
+                    file.write_all(mark).unwrap();
+                }
+            });
+            begun.wait();
+            let name = "home".to_string();
+            let proofs = [
+                ("still", "home.png".to_string(), &name),
+                ("film", "home.mp4".to_string(), &name),
+            ];
+            let rounds: Result<()> = (0..ROUNDS).try_for_each(|_| {
+                append_proofs(out.path(), &proofs, Some(("home.mp4".to_string(), 1.0)))
+            });
+            listed.store(true, std::sync::atomic::Ordering::Relaxed);
+            rounds.unwrap();
+        });
+
+        let (proofs, broken) = crate::run::read_proofs(&path);
+        assert_eq!(
+            broken.len(),
+            0,
+            "lines nobody can read, first {:?}",
+            broken.first()
+        );
+        let of = |kind: &str| proofs.iter().filter(|p| p["kind"] == kind).count();
+        assert_eq!(["still", "film", "start"].map(of), [ROUNDS; 3]);
     }
 
     #[test]
