@@ -595,6 +595,47 @@ for (const [name, answer] of [
   });
 }
 
+// A read under way when the question is asked was sent before it, and answers after it.
+for (const [name, answer] of [
+  ["finds a newer proof", "newer"],
+  ["finds the same proof", "same"],
+  ["fails", "failed"],
+] as const) {
+  test(`a read of Admin from before the question that ${name} ${answer === "same" ? "keeps" : "ends"} it`, async ({ page }) => {
+    const { full, accepted, back, confirm, admin } = await asking(page);
+    let answers = () => {};
+    const held = new Promise<void>((resolve) => (answers = resolve));
+    let reads = 0;
+    // The other title shows that the answer is in.
+    const said = full.weaker.map((w) => ({ ...w, title: `${w.title}, renamed`, ...(answer === "newer" ? { run: "r8" } : {}) }));
+    await page.route("**/api/v2/admin/**", async (route) => {
+      reads++;
+      await held;
+      await route.fulfill(answer === "failed" ? FAILED : { json: { ...full, weaker: said } });
+    });
+    await back();
+    await expect.poll(() => reads).toBe(1);
+    await page.keyboard.press("a");
+    await expect(confirm).toHaveCount(1);
+    await expect(admin.locator("[data-weaker-work]")).not.toContainText("renamed");
+
+    answers();
+    if (answer !== "failed") await expect(admin.locator("[data-weaker-work]")).toContainText("renamed");
+    await expect(confirm).toHaveCount(answer === "same" ? 1 : 0);
+    expect(reads).toBe(1);
+    await page.keyboard.press("Enter");
+    if (answer === "same") {
+      await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+      return;
+    }
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+    // What is shown stays, and nothing of it is asked about.
+    await expect(admin.locator("[data-weaker-work]")).toHaveCount(1);
+    await expect(confirm).toHaveCount(0);
+  });
+}
+
 // The page takes the question away with its buttons, so the focus one of them had must go on first.
 for (const name of ["Accept", "Cancel"] as const) {
   test(`${name} hands its focus to the section when the work is no longer listed`, async ({ page }) => {
