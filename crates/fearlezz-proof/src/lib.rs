@@ -181,6 +181,11 @@ pub struct Check {
     /// left (0) says so too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proofs_read: Option<usize>,
+    /// Whether its tool left a findings report, where that was noted. An older Fearlezz passed a
+    /// tool that left none though it always writes one, so a pass of such a check stands in for a
+    /// run only when this says it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_left: Option<bool>,
     /// The whole command.
     pub run: String,
     /// The stage it belongs to.

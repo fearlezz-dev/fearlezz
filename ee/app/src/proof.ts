@@ -1724,6 +1724,12 @@ on_main?: OnMain | null,
  */
 proofs_read?: number | null, 
 /**
+ * Whether its tool left a findings report, where that was noted. An older Fearlezz passed a
+ * tool that left none though it always writes one, so a pass of such a check stands in for a
+ * run only when this says it did.
+ */
+report_left?: boolean | null, 
+/**
  * The whole command.
  */
 run: string, 

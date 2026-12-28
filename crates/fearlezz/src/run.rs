@@ -17,7 +17,7 @@ use crate::config::{Check, Config};
 use crate::counts::Counted;
 use crate::process::{Call, Exit, Output, Project};
 use crate::record::Target;
-use crate::store::{Inputs, Outcome, RunResult, Store};
+use crate::store::{Inputs, Outcome, Report, RunResult, Store};
 
 pub(crate) struct Where<'a> {
     pub root: &'a Path,
@@ -85,17 +85,29 @@ pub(crate) fn execute(
         passed = false;
     }
     let (mut findings, mut findings_elsewhere) = (Vec::new(), 0);
+    let (mut report, mut no_report) = (None, None);
     let mut end = if exit_ok { End::Well } else { End::Failed };
     if let Some(spec) = &check.findings {
         // A built in check gives its findings in process, named from the root, deleted files
         // too; a tool's are read from what it wrote.
-        let (found, unread) = match builtin_found.take() {
-            Some(found) => (found, Vec::new()),
-            None => spec.read.read(&run, &check.command.steps, &spec.in_tests),
+        let (found, unread) = if let Some(found) = builtin_found.take() {
+            (found, Vec::new())
+        } else {
+            let steps = &check.command.steps;
+            report = spec.read.left(&run, steps).then_some(Report::Left);
+            spec.read.read(&run, steps, &spec.in_tests)
         };
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
         if !exit_ok && !found.is_empty() {
             end = explained(spec, exit_code, reported, &unread, &run)?;
+        }
+        // One that failed for something else is told by its exit.
+        if check.always_reports()
+            && report.is_none()
+            && unread.is_empty()
+            && matches!(end, End::Well)
+        {
+            no_report = Some(without_report(spec, &run)?);
         }
         // What it could not read may be a finding that blocks, however well the tool ended.
         passed &= unread.is_empty();
@@ -146,6 +158,12 @@ pub(crate) fn execute(
     if tests == Some(0) || cases.iter().any(|c| c.failed) {
         passed = false;
     }
+    if let Some(missing) = no_report {
+        // Only alone does it say nothing once the tool may leave none.
+        report = passed.then_some(Report::Missing);
+        passed = false;
+        errors.insert(0, missing);
+    }
     let why = (!passed).then(|| {
         never.unwrap_or_else(|| {
             // An exit its findings explain is not what failed it, but for a test that failed too.
@@ -184,6 +202,7 @@ pub(crate) fn execute(
         cases,
         skipped,
         reports_read: true,
+        report,
         why,
         before_why: crate::store::BeforeWhy::default(),
         dir,
@@ -235,6 +254,26 @@ fn explained(
     } else {
         End::Failed
     })
+}
+
+/// Why a run fails whose tool ended as it does when it is done, but left no report, though it
+/// writes one also when it finds nothing: it may not have looked at anything.
+fn without_report(
+    spec: &crate::config::FindingsSpec,
+    run: &crate::read::Run<'_>,
+) -> Result<String> {
+    append(
+        &run.out.join(crate::read::LOG),
+        &[format!(
+            "fearlezz: a tool read as {} writes its report also when it finds nothing; if this one \
+             then says nothing at all, ask the developer whether its findings may say silent = true",
+            spec.read.name()
+        )],
+    )?;
+    Ok(format!(
+        "its tool left no findings report ({}), so it may not have looked at anything",
+        spec.read.looked_for()
+    ))
 }
 
 /// Runs the check to its end: a built in check in process (with its findings), the command,

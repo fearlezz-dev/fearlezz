@@ -105,6 +105,7 @@ fn entry(id: &str, outcome: Ran) -> Check {
         reused: None,
         on_main: None,
         proofs_read: None,
+        report_left: None,
         run: "true".into(),
         stage: "working".into(),
         outcome,

@@ -5,7 +5,7 @@
 [check.biome-lint]
 run = "biome lint --reporter=sarif ."
 stage = "working"
-findings = { read = "sarif", lints = ["biome"] }
+findings = { read = "sarif", silent = false, lints = ["biome"] }
 
 # The summary names the files; the default report ends in the last file's diff.
 [check.biome-format]

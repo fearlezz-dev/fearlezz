@@ -19,6 +19,15 @@ use crate::files::{sha256_hex, write_atomic};
 use crate::lease::{Lease, Mode};
 use crate::title::Whose;
 
+/// What a run left of the findings report its check reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Report {
+    Left,
+    /// None, though its tool always leaves one, and that alone failed the run.
+    Missing,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Outcome {
@@ -76,6 +85,9 @@ pub(crate) struct RunResult {
     /// False in results stored before that, whose pass may stand on such a report.
     #[serde(default)]
     pub reports_read: bool,
+    /// Whether its tool left a findings report, where that was noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<Report>,
     /// Why it failed, known where it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
@@ -97,14 +109,19 @@ impl RunResult {
         self.why.as_ref().is_some_and(Why::proves_nothing)
     }
 
-    /// A pass of a check with findings that does not say its report could be read: the check
-    /// runs once more, and until then this says nothing about its inputs. It is no failure
-    /// either, so the run that replaces it makes nothing unstable. The key stays, since what a
-    /// person said of a check's pictures holds while it does.
-    pub(crate) fn may_be_unread(&self) -> bool {
-        self.outcome == Outcome::Passed
-            && !self.reports_read
-            && self.parts.contains_key(FINDINGS_PART)
+    /// A pass of `check` that does not say its findings report could be read, or was there though
+    /// its tool always leaves one: the check runs once more, and until then this says nothing
+    /// about its inputs. It is no failure either, so the run that replaces it makes nothing
+    /// unstable. The key stays, since what a person said of a check's pictures holds while it does.
+    /// So does a failure for a missing report alone say nothing once the tool may leave none.
+    pub(crate) fn may_be_unread(&self, check: &Check) -> bool {
+        let findings = !self.reports_read && self.parts.contains_key(FINDINGS_PART);
+        match self.outcome {
+            Outcome::Passed => {
+                findings || check.always_reports() && self.report != Some(Report::Left)
+            }
+            Outcome::Failed => !check.always_reports() && self.report == Some(Report::Missing),
+        }
     }
 
     /// Whether `check` ended well here and failed only for findings or a proof line nobody could
@@ -446,8 +463,15 @@ impl Store {
         Ok(())
     }
 
-    /// Every result that says something about these inputs, oldest first.
-    pub(crate) fn for_key(&self, key: &str) -> Vec<RunResult> {
+    /// Every result that says something about these inputs of `check`, oldest first.
+    pub(crate) fn for_key(&self, check: &Check, key: &str) -> Vec<RunResult> {
+        let mut results = self.stored(key);
+        results.retain(|r| !r.may_be_unread(check));
+        results
+    }
+
+    /// Every result on these inputs, oldest first, a pass that may hide an unread report too.
+    pub(crate) fn stored(&self, key: &str) -> Vec<RunResult> {
         let Ok(entries) = fs::read_dir(self.root.join(key)) else {
             return Vec::new();
         };
@@ -457,7 +481,6 @@ impl Store {
             .filter_map(|e| fs::read(e.path()).ok())
             .filter_map(|b| serde_json::from_slice(&b).ok())
             .map(RunResult::reread)
-            .filter(|r: &RunResult| !r.may_be_unread())
             .collect();
         results.sort_by(|a, b| a.id.cmp(&b.id));
         results
@@ -577,8 +600,8 @@ impl Store {
     }
 
     /// Same inputs gave both outcomes: a flaky check or an input nobody declared.
-    pub(crate) fn unstable(&self, key: &str) -> bool {
-        let results = self.for_key(key);
+    pub(crate) fn unstable(&self, check: &Check, key: &str) -> bool {
+        let results = self.for_key(check, key);
         // A run that never got going says nothing about the inputs.
         results.iter().any(|r| r.outcome == Outcome::Passed)
             && results
@@ -653,6 +676,7 @@ mod tests {
             fix: None,
             in_tests: BTreeSet::new(),
             exits: BTreeSet::from([1]),
+            silent: false,
         };
         let before = (
             &spec.read,

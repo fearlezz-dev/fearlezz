@@ -587,6 +587,8 @@ pub(crate) struct FindingsSpec {
     /// The exit codes its tool ends with when it reported problems. Any other failing exit is a
     /// crash, whatever it reported before.
     pub exits: BTreeSet<u8>,
+    /// Its tool may leave no report when it found nothing. Otherwise a run without one fails.
+    pub silent: bool,
 }
 
 impl FindingsSpec {
@@ -621,7 +623,8 @@ impl FindingsSpec {
     }
 
     /// Part of the inputs of the check: another reader, scope or default is another proof.
-    /// The lint tables are a part of their own.
+    /// The lint tables are a part of their own. `silent` is none: what a person said of the
+    /// check's pictures holds, and each result says whether its tool left a report.
     pub(crate) fn judged(&self) -> impl fmt::Debug + '_ {
         (
             &self.read,
@@ -637,7 +640,8 @@ impl FindingsSpec {
 /// `findings = "cargo"`, or
 /// `findings = { read = "cargo", on = "everywhere", lints = ["clippy", "rustc"] }`, and for a
 /// scanner whose results carry no level, `level = "gate"` and `fix = "..."`. `exits = [2]` names
-/// the exit codes that mean it reported problems, where they are not the reader's own.
+/// the exit codes that mean it reported problems, where they are not the reader's own, and
+/// `silent` whether it may leave no report when it found nothing.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawFindings {
@@ -651,14 +655,15 @@ enum RawFindings {
         level: Option<Level>,
         fix: Option<String>,
         exits: Option<BTreeSet<u8>>,
+        silent: Option<bool>,
     },
 }
 
 impl RawFindings {
     /// The spec it says, its lint tables taken from `all`.
     fn resolve(self, all: &Lints) -> Result<FindingsSpec> {
-        let (read, on, lints, level, fix, exits) = match self {
-            RawFindings::Read(read) => (read, Scope::Changed, Vec::new(), None, None, None),
+        let (read, on, lints, level, fix, exits, silent) = match self {
+            RawFindings::Read(read) => (read, Scope::Changed, Vec::new(), None, None, None, None),
             RawFindings::Spec {
                 read,
                 on,
@@ -666,8 +671,14 @@ impl RawFindings {
                 level,
                 fix,
                 exits,
-            } => (read, on, lints, level, fix, exits),
+                silent,
+            } => (read, on, lints, level, fix, exits, silent),
         };
+        anyhow::ensure!(
+            silent != Some(false) || !read.prints_only_findings(),
+            "{} prints nothing when it finds nothing, so its findings cannot say silent = false",
+            read.name()
+        );
         let tools = lints
             .iter()
             .map(|t| lints::Tool::parse(t))
@@ -683,6 +694,7 @@ impl RawFindings {
             // Config::load fills it from the settings.
             in_tests: BTreeSet::new(),
             exits: exits.unwrap_or_else(|| read.exits().iter().copied().collect()),
+            silent: silent.unwrap_or_else(|| read.silent()),
         })
     }
 }
@@ -1103,6 +1115,7 @@ fn built_in(
             fix: None,
             // It runs in process, so nothing of it exits.
             exits: BTreeSet::new(),
+            silent: true,
         }),
         builtin: Some(builtin),
         light: true,
@@ -1571,6 +1584,11 @@ fn globs<'a>(patterns: impl IntoIterator<Item = &'a String>) -> Result<Globs> {
 }
 
 impl Check {
+    /// Whether its tool leaves a findings report also when it finds nothing.
+    pub(crate) fn always_reports(&self) -> bool {
+        self.findings.as_ref().is_some_and(|f| !f.silent)
+    }
+
     /// What it runs, as shown: its one command, its steps one per line, or the work Fearlezz
     /// does itself.
     pub(crate) fn run(&self) -> String {

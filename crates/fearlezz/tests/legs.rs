@@ -1098,6 +1098,47 @@ fn a_pass_of_the_base_from_an_older_fearlezz_that_may_hide_an_unread_report_runs
     assert_eq!(planned(&repo), ["linux", "mac"]);
 }
 
+/// Only the pass of a check whose tool always leaves a report runs once more for not saying it
+/// did, whether a pull request, an edit of one or a push would keep it.
+#[test]
+fn a_pass_that_does_not_say_its_tool_left_a_report_runs_once_more() {
+    let silent = |proof: &mut Value| {
+        for check in proof["checks"].as_array_mut().unwrap() {
+            check.as_object_mut().unwrap().remove("report_left");
+        }
+    };
+    let ui = "run = \"echo run >> .runs/ui\"";
+    let eslint = CONFIG.replace(ui, "run = \"echo '[]'\"\nfindings = \"eslint\"");
+    let jsonl = CONFIG.replace(ui, &format!("{ui}\nfindings = \"jsonl\""));
+    for (config, again) in [(eslint, true), (jsonl, false), (CONFIG.to_string(), false)] {
+        let change = || {
+            let repo = repo_with(&config);
+            repo.branch("feat/x");
+            repo.write("src/lib.rs", "fn b() {}\n");
+            repo.commit("change");
+            repo
+        };
+        let runs = |planned: Vec<String>| planned.contains(&"mac/ui".into());
+        let repo = change();
+        base_proof(&repo);
+        assert!(!runs(planned(&repo)), "{config}");
+        edit_base(&repo, silent);
+        assert_eq!(runs(planned(&repo)), again, "{config}");
+
+        let repo = pushed_with(&config);
+        assert!(!runs(planned_push(&repo)), "{config}");
+        edit_base(&repo, silent);
+        assert_eq!(runs(planned_push(&repo)), again, "{config}");
+
+        let repo = change();
+        Edit::new(&repo, "feat: x", OWN).proved();
+        let edit = Edit::new(&repo, "feat: x, said better", OWN);
+        assert!(edit.plan().is_empty(), "{config}: {:?}", edit.plan());
+        edit_same(&repo, silent);
+        assert_eq!(!edit.plan().is_empty(), again, "{config}");
+    }
+}
+
 /// A pass that stands in for a run says no more than the run it stands in for.
 #[test]
 fn a_pass_kept_from_an_older_fearlezz_never_says_its_pictures_were_read() {

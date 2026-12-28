@@ -413,6 +413,7 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                 tools,
                 level,
                 exits,
+                silent,
                 // Compared per table, with the checks that share it.
                 levels: _,
                 // What a finding says.
@@ -427,13 +428,16 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                     hf.read.name(),
                 ));
             }
-            // Another reader brings its own exit codes, and is named already.
+            // Another reader brings its own of these, and is named already.
             if *read == hf.read {
                 let more = hf.exits.difference(exits);
                 found.extend(Change::names(
                     "its tool may end with more exit codes when it reports problems",
                     more.map(|code| Name::Added(code.to_string())).collect(),
                 ));
+                if !silent && hf.silent {
+                    found.push("its tool may leave no findings report".into());
+                }
             }
             for tool in tools.iter().filter(|t| !hf.tools.contains(t)) {
                 found.push(
