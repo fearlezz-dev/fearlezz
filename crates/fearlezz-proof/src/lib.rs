@@ -175,6 +175,13 @@ pub struct Check {
     /// of a later push.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_main: Option<OnMain>,
+    /// How many proofs it left, such as pictures and texts, when its findings report and every
+    /// line of its `proof.jsonl` could be read; the files themselves may still not be. An older
+    /// Fearlezz passed a check with one it could not read and did not say so, so a pass of a
+    /// check that takes pictures or reports findings stands in for a run only with this; none
+    /// left (0) says so too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proofs_read: Option<usize>,
     /// The whole command.
     pub run: String,
     /// The stage it belongs to.

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use fearlezz_proof::asked;
 use fearlezz_proof::events::{Run, RunCheck, RunState, Source};
 use fearlezz_proof::floor::{Part, Weakening};
 use fearlezz_proof::look::{Change, Item, Look};
@@ -104,6 +105,7 @@ fn entry(id: &str, outcome: Ran) -> Check {
         key: None,
         reused: None,
         on_main: None,
+        proofs_read: None,
         run: "true".into(),
         stage: "working".into(),
         outcome,
@@ -686,16 +688,20 @@ fn an_open_note_makes_its_picture_need_change_and_the_summary_lists_the_notes() 
     assert!(!summary.contains("an old one"), "{summary}");
 }
 
-/// What a person asked for never lapses because a later run found that the base varies there.
-#[test]
-fn an_open_note_holds_a_film_that_turns_out_to_vary_by_itself() {
+/// `home.webm`, a changed film that varies by itself.
+fn varying() -> Item {
     let file = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../fearlezz/tests/fixtures/compare/varies.json"
     );
     let cases: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    let film: Item = serde_json::from_value(cases["film"].clone()).unwrap();
-    let runs = [run("r1", "aaa1234", RunState::Done, &[film])];
+    serde_json::from_value(cases["film"].clone()).unwrap()
+}
+
+/// What a person asked for never lapses because a later run found that the base varies there.
+#[test]
+fn an_open_note_holds_a_film_that_turns_out_to_vary_by_itself() {
+    let runs = [run("r1", "aaa1234", RunState::Done, &[varying()])];
     let judge = |notes: &[Note]| judged("aaa1234", &runs, &Actions::default(), &[], notes, None);
     assert_eq!(
         judge(&[]).state,
@@ -707,6 +713,48 @@ fn an_open_note_holds_a_film_that_turns_out_to_vary_by_itself() {
     assert_eq!((review.notes.len(), review.pictures.len()), (1, 1));
     let review = judge(&[note("home.webm", "too fast", NoteState::Resolved)]);
     assert_eq!(review.state, State::Approved);
+}
+
+/// That nobody is asked is no yes, and what a person asked for on it still counts.
+#[test]
+fn a_part_linked_to_a_film_that_varies_by_itself_is_weak_and_not_shown_while_its_note_is_open() {
+    let part = asked::Part {
+        links: Vec::from_iter(asked::Link::parse("screens: home.webm")),
+        ..asked::Part::new("the film plays to its end")
+    };
+    let stands = |film: Item, notes: &[Note]| {
+        let (runs, actions) = (
+            [run("r1", "aaa1234", RunState::Done, &[film])],
+            Actions::default(),
+        );
+        let review = judged("aaa1234", &runs, &actions, &[], notes, None);
+        let ci = review::evidence("aaa1234", &runs, &actions);
+        let seen = asked::Seen {
+            checks: &ci.checks,
+            looks: &ci.looks,
+            pictures: &review.pictures,
+            pending: &ci.pending,
+            lost: &ci.lost,
+            going: false,
+        };
+        seen.part(&part).unwrap().standing
+    };
+    let noted = |state| [note("home.webm", "too fast", state)];
+    assert_eq!(stands(varying(), &[]), asked::Standing::Weak);
+    assert_eq!(
+        stands(varying(), &noted(NoteState::Open)),
+        asked::Standing::Nothing
+    );
+    assert_eq!(
+        stands(varying(), &noted(NoteState::Resolved)),
+        asked::Standing::Weak
+    );
+    // Without the evidence that it varies, the same film waits for a person.
+    let unexplained = Item {
+        varies: None,
+        ..varying()
+    };
+    assert_eq!(stands(unexplained, &[]), asked::Standing::Waits);
 }
 
 #[test]
@@ -2064,4 +2112,293 @@ fn a_stuck_review_asks_a_person_only_after_the_sweep_looked_again() {
     let asks = stuck.asks(Merges::Unknown, late);
     assert_eq!(asks.len(), 1);
     assert_eq!(asks[0].kind, AskKind::Stuck);
+}
+
+/// A run of `checks` as a leg (or the gate, for none) of attempt `attempt` of a split proof, each
+/// check (`id`, or `id@platform`) with an entry once it is done.
+fn split(
+    id: &str,
+    leg: Option<&str>,
+    attempt: u32,
+    state: RunState,
+    checks: &[&str],
+) -> (Run, Option<Proof>) {
+    let (mut run, mut proof) = run(id, "aaa", state, &[]);
+    if let Source::Ci {
+        leg: of,
+        gate,
+        run_attempt,
+        ..
+    } = &mut run.source
+    {
+        *of = leg.map(str::to_owned);
+        *gate = leg.is_none();
+        *run_attempt = attempt;
+    }
+    let entries: Vec<Check> = checks
+        .iter()
+        .map(|check| {
+            let (name, platform) = check.split_once('@').unzip();
+            Check {
+                run: format!("{check} in {id}"),
+                platform: platform.map(str::to_owned),
+                ..entry(name.unwrap_or(check), Ran::Passed)
+            }
+        })
+        .collect();
+    run.checks.clear();
+    for entry in &entries {
+        // The host keeps a run's checks by id: the last one of a check on several platforms.
+        run.checks.retain(|c| c.id != entry.id);
+        run.checks.push(RunCheck {
+            id: entry.id.clone(),
+            started: Some(1.0),
+            entry: (state == RunState::Done).then(|| entry.clone()),
+            keys: BTreeMap::new(),
+            since: BTreeMap::new(),
+            look: None,
+        });
+    }
+    if let Some(proof) = &mut proof {
+        proof.checks = entries;
+    }
+    (run, proof)
+}
+
+/// What says what head `aaa` shows: each check that ended, with the run it is from.
+fn evidence(runs: &[(Run, Option<Proof>)]) -> Vec<String> {
+    let actions = Actions::default();
+    let ci = review::evidence("aaa", runs, &actions);
+    let mut said: Vec<String> = ci.checks.iter().map(|c| c.run.clone()).collect();
+    said.sort();
+    said
+}
+
+#[test]
+fn what_a_head_shows_comes_from_each_legs_newest_run_that_did_not_stop() {
+    let (done, going) = (RunState::Done, RunState::Running);
+    let linux = split("linux", Some("linux"), 1, done, &["fmt"]);
+    let macos = split("macos", Some("macos"), 1, done, &["ui"]);
+    let first = vec![macos.clone(), linux.clone()];
+    assert_eq!(evidence(&first), ["fmt in linux", "ui in macos"]);
+    let with = |newer: (Run, Option<Proof>)| [vec![newer], first.clone()].concat();
+    let again = split("again", Some("macos"), 2, going, &["ui"]);
+    assert_eq!(evidence(&with(again)), ["fmt in linux"]);
+    let cut = split("cut", Some("macos"), 2, RunState::Cancelled, &["ui"]);
+    assert_eq!(evidence(&with(cut)), ["fmt in linux", "ui in macos"]);
+
+    // Another head's runs, and a local run, which is the agent's word, show nothing of it.
+    let (mut local, proof) = run("local", "aaa", done, &[]);
+    local.source = Source::Local {
+        login: "claude".into(),
+    };
+    let old = run("old", "bbb", done, &[]);
+    assert_eq!(evidence(&[(local, proof), old]), Vec::<String>::new());
+}
+
+#[test]
+fn a_gate_speaks_for_each_check_no_leg_took_up_again_after_it() {
+    let (done, going) = (RunState::Done, RunState::Running);
+    let linux = split("linux", Some("linux"), 1, done, &["fmt", "unit"]);
+    // `base` was reused, so only the gate holds it.
+    let gate = split("gate", None, 1, done, &["fmt", "unit", "base"]);
+    let first = vec![gate, linux];
+    let with = |newer: Vec<(Run, Option<Proof>)>| [newer, first.clone()].concat();
+    // Its leg runs again with only one of its checks, as a plan that keeps the others has it.
+    let again = split("again", Some("linux"), 2, going, &["fmt"]);
+    let kept = ["base in gate", "unit in gate"];
+    assert_eq!(evidence(&with(vec![again.clone()])), kept);
+    // A gate that still runs, or that stopped, takes nothing away.
+    for state in [going, RunState::Cancelled] {
+        let next = split("gate 2", None, 2, state, &[]);
+        assert_eq!(evidence(&with(vec![next, again.clone()])), kept);
+    }
+    let all = ["fmt", "unit", "base"];
+    let next = split("gate 2", None, 2, done, &all);
+    let ended = split("again", Some("linux"), 2, done, &["fmt"]);
+    assert_eq!(
+        evidence(&with(vec![next, ended])),
+        [
+            "base in gate 2",
+            "fmt in again",
+            "fmt in gate 2",
+            "unit in gate 2"
+        ]
+    );
+}
+
+#[test]
+fn a_gate_speaks_for_a_platform_whose_leg_did_not_take_the_check_up_again() {
+    let (done, going) = (RunState::Done, RunState::Running);
+    let linux = split(
+        "linux",
+        Some("linux"),
+        1,
+        done,
+        &["unit@linux", "fmt@linux"],
+    );
+    let macos = split("macos", Some("macos"), 1, done, &["unit@macos"]);
+    let all = ["unit@linux", "fmt@linux", "unit@macos"];
+    let gate = split("gate", None, 1, done, &all);
+    let first = vec![gate, macos, linux];
+    // Linux runs only `fmt` again and macOS `unit`: what Linux showed of `unit` stands.
+    let fmt = split("fmt", Some("linux"), 2, done, &["fmt@linux"]);
+    let unit = |state| split("unit", Some("macos"), 2, state, &["unit@macos"]);
+    let with = |newer: Vec<(Run, Option<Proof>)>| [newer, first.clone()].concat();
+    assert_eq!(
+        evidence(&with(vec![unit(going), fmt.clone()])),
+        ["fmt@linux in fmt", "unit@linux in gate"],
+        "an earlier run of the leg says which platform runs again"
+    );
+    assert_eq!(
+        evidence(&with(vec![unit(done), fmt])),
+        [
+            "fmt@linux in fmt",
+            "unit@linux in gate",
+            "unit@macos in unit"
+        ]
+    );
+    let pending = |newer: Vec<(Run, Option<Proof>)>| {
+        let (runs, actions) = (with(newer), Actions::default());
+        let pending = review::evidence("aaa", &runs, &actions).pending;
+        pending.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(pending(vec![unit(going)]), ["unit"], "macOS is not done");
+    // A check's entry comes before red before green judged it, which only the run's end says.
+    let mut judging = unit(done);
+    judging.0.state = going;
+    assert_eq!(pending(vec![judging]), ["unit"], "its run still judges it");
+    for state in [done, RunState::Cancelled] {
+        assert_eq!(
+            pending(vec![unit(state)]),
+            Vec::<String>::new(),
+            "{state:?}"
+        );
+    }
+    // A leg of the plan that waits for a machine may take any check, until the attempt ended.
+    let mut waiting = unit(done);
+    if let Source::Ci { planned, .. } = &mut waiting.0.source {
+        *planned = vec!["linux".into(), "macos".into(), "windows".into()];
+    }
+    assert_eq!(
+        pending(vec![waiting.clone()]),
+        ["fmt", "unit"],
+        "windows is to come"
+    );
+    let runs = with(vec![waiting]);
+    let ended = attempts(&[(1, 2)], &[]);
+    let left = review::evidence("aaa", &runs, &ended).pending;
+    assert_eq!(left, Vec::<&str>::new(), "windows never came");
+    // A leg never seen before may be any platform, so the gate's word for its check goes.
+    let new = split("new", Some("arm"), 2, going, &["unit"]);
+    let left = evidence(&with(vec![new]));
+    assert!(
+        !left
+            .iter()
+            .any(|c| c.ends_with("in gate") && c.starts_with("unit")),
+        "{left:?}"
+    );
+}
+
+#[test]
+fn a_leg_that_stopped_keeps_every_check_open_while_ci_goes_on() {
+    let (done, stopped) = (RunState::Done, RunState::Cancelled);
+    let of = |id, leg, run: u64, state| {
+        let mut leg = split(id, Some(leg), 1, state, &["unit"]);
+        if let Source::Ci {
+            run_id, planned, ..
+        } = &mut leg.0.source
+        {
+            *run_id = run;
+            *planned = vec!["linux".into(), "macos".into()];
+        }
+        leg
+    };
+    let pending = |runs: &[(Run, Option<Proof>)], actions: &Actions| {
+        let pending = review::evidence("aaa", runs, actions).pending;
+        pending.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let none = Vec::<String>::new();
+    let linux = of("linux", "linux", 1, done);
+    let macos = of("macos", "macos", 1, stopped);
+    // Another workflow run of the head took over and still plans, or waits for a machine.
+    let next = attempts(&[(1, 1)], &[(2, 1)]);
+    let ended = attempts(&[(1, 1), (2, 1)], &[]);
+    for (runs, what) in [
+        (vec![macos.clone(), linux.clone()], "macOS stopped"),
+        (vec![linux.clone()], "macOS never opened"),
+        (
+            vec![
+                of("linux 2", "linux", 2, done),
+                macos.clone(),
+                linux.clone(),
+            ],
+            "only Linux proved again",
+        ),
+    ] {
+        assert_eq!(pending(&runs, &next), ["unit"], "{what}");
+        assert_eq!(
+            pending(&runs, &ended),
+            none,
+            "{what}, and nothing is to come"
+        );
+    }
+    // A pass both legs gave stands until a leg opens again, and a gate that stopped takes no
+    // check with it.
+    let both = vec![
+        split("gate", None, 1, stopped, &[]),
+        of("macos", "macos", 1, done),
+        linux,
+    ];
+    assert_eq!(pending(&both, &next), none, "both legs proved it");
+}
+
+#[test]
+fn a_leg_that_ended_without_its_proof_leaves_its_checks_unproven() {
+    let (done, stopped) = (RunState::Done, RunState::Cancelled);
+    let of = |id, leg, attempt, state, checks: &[&str]| {
+        let mut run = split(id, leg, attempt, state, checks);
+        if let Source::Ci { planned, .. } = &mut run.0.source {
+            *planned = vec!["linux".into(), "macos".into()];
+        }
+        run
+    };
+    let lost = |runs: &[(Run, Option<Proof>)], actions: &Actions| {
+        let lost = review::evidence("aaa", runs, actions).lost;
+        lost.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let none = Vec::<String>::new();
+    let first = attempts(&[(1, 1)], &[]);
+    let second = attempts(&[(1, 1), (1, 2)], &[]);
+    let linux = of("linux", Some("linux"), 1, done, &["fmt", "unit"]);
+    let macos = |id, attempt, state| of(id, Some("macos"), attempt, state, &["unit", "ui"]);
+    let cut = macos("macos", 1, stopped);
+    let gate = |attempt, state| of("gate", None, attempt, state, &["fmt", "unit", "ui"]);
+
+    // Its run named them, whether or not the gate stopped with it.
+    let runs = vec![cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &first), ["ui", "unit"]);
+    let runs = vec![gate(1, stopped), cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &first), ["ui", "unit"]);
+    // One that opened no run may have been to prove any of them.
+    let unopened = [linux.clone()];
+    assert_eq!(lost(&unopened, &first), ["fmt", "unit"]);
+
+    // A gate that finished after it says what came of them, one before it does not.
+    let runs = vec![gate(1, done), cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &first), none);
+    let runs = vec![gate(1, done), linux.clone()];
+    assert_eq!(lost(&runs, &first), none);
+    // A leg proved before, or again, lost nothing.
+    let runs = vec![macos("again", 2, done), cut.clone(), linux.clone()];
+    assert_eq!(lost(&runs, &second), none);
+    let runs = vec![
+        macos("again", 2, stopped),
+        macos("macos", 1, done),
+        linux.clone(),
+    ];
+    assert_eq!(lost(&runs, &second), none);
+    // While CI goes on nothing is lost yet.
+    let on = attempts(&[(1, 1)], &[(1, 2)]);
+    assert_eq!(lost(&[cut, linux], &on), none);
 }
