@@ -416,7 +416,8 @@ function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker |
     const run = target();
     if (!run) return;
     setSending(true);
-    setError((await accept(run.id)) ?? "");
+    const { head, weakened } = props.review;
+    setError((await accept(run.id, { head, weakened })) ?? "");
     setSending(false);
   };
   const n = () => props.review.weakened.length;

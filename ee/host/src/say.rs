@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fearlezz_proof::events::Source;
+use fearlezz_proof::floor::{self, Weakening};
 use fearlezz_proof::look::{Item, Look};
 use fearlezz_proof::notes::Note;
 use fearlezz_proof::review::{self, Verdict};
@@ -654,45 +655,62 @@ impl Pictures {
     }
 }
 
+/// What the page showed the admin who accepts: the commit and everything it weakens.
+#[derive(Deserialize)]
+struct Shown {
+    head: String,
+    weakened: Vec<Weakening>,
+}
+
 /// `POST /api/v2/runs/<run>/accept`: an admin accepts exactly what a finished CI run's change
-/// weakens at its head, which failed its proof job. The host keeps it and runs that failed job
+/// weakens at its head, which failed its proof job. The page says what it showed, and anything
+/// else is refused: a review is of every live run of the head and may be older than this run, so
+/// what was shown need not be what this run weakens. The host keeps it and runs that failed job
 /// again as the app, so the job asks for the accept (`api::weakenings`) and passes with it: the
 /// job stays the one gate. When GitHub does not run it again, the accept is kept and the answer
 /// says to run the job again on GitHub.
-pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answer {
+pub async fn accept(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "accept a weakened proof").await?;
     let db = env.d1("DB")?;
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     reviewed(&run, "weakenings are accepted")?;
     access::can(env, config, viewer, Action::Accept, &run.repository).await?;
-    let accept = accept_as(env, config, &db, &run, &person.login).await?;
+    let weakened = weakened(&db, &run).await?;
+    let shown: Shown = req.json().await.map_err(|_not_shown| {
+        Refusal::new(
+            400,
+            "send {\"head\", \"weakened\"} as the page showed them; load the page again to accept",
+        )
+    })?;
+    if shown.head != run.head || !floor::same(&shown.weakened, &weakened) {
+        return Err(Refusal::new(
+            409,
+            "this run weakens something else than was shown, so nothing was accepted; read what it weakens again",
+        ));
+    }
+    let accept = accept_as(env, config, &run, weakened, &person.login).await?;
     Ok(Response::from_json(&json!({ "accept": accept }))?.with_status(201))
 }
 
-/// `login`, an admin, accepts what CI run `run` weakens at its head: kept in its work's room,
-/// then the failed proof job runs again. `409` unless the run is done with weakenings; `502`
-/// when the accept is kept but GitHub did not run the job again.
+/// `login`, an admin, accepts `weakened`, what CI run `run` weakens at its head: kept in its
+/// work's room, then the failed proof job runs again. `502` when the accept is kept but GitHub
+/// did not run the job again.
 async fn accept_as(
     env: &Env,
     config: &Config,
-    db: &D1Database,
     run: &RunRow,
+    weakened: Vec<Weakening>,
     login: &str,
 ) -> Result<review::Accept, Refusal> {
-    let (accept, write) = accept_write(db, run, login).await?;
+    let (accept, write) = accept_write(run, weakened, login)?;
     room::write(env, &run.work, &write).await?;
     rerun_or_say(config, run).await?;
     Ok(accept)
 }
 
-/// What accepting the weakenings of CI run `run` at its head as `login` writes: `409` unless
-/// the run is done with weakenings. The accept is no event of its own: the review it moves is.
-async fn accept_write(
-    db: &D1Database,
-    run: &RunRow,
-    login: &str,
-) -> Result<(review::Accept, Write), Refusal> {
+/// What CI run `run` weakens at its head: `409` unless it is done with weakenings.
+async fn weakened(db: &D1Database, run: &RunRow) -> Result<Vec<Weakening>, Refusal> {
     // Read with its state, as the done that wrote it left both.
     #[derive(Deserialize)]
     struct Closed {
@@ -706,10 +724,19 @@ async fn accept_write(
         .await?;
     let closed = closed.ok_or_else(not_found)?;
     let proof = closed.proof.as_deref().map(read::<Proof>).transpose()?;
-    let weakened = proof
+    proof
         .filter(|p| work::state(&closed.state) == RunState::Done && !p.weakened.is_empty())
         .map(|p| p.weakened)
-        .ok_or_else(|| Refusal::new(409, "this run weakens nothing to accept"))?;
+        .ok_or_else(|| Refusal::new(409, "this run weakens nothing to accept"))
+}
+
+/// What accepting `weakened` of CI run `run` at its head as `login` writes. The accept is no
+/// event of its own: the review it moves is.
+fn accept_write(
+    run: &RunRow,
+    weakened: Vec<Weakening>,
+    login: &str,
+) -> Result<(review::Accept, Write), Refusal> {
     let accept = review::Accept {
         head: run.head.clone(),
         weakened,

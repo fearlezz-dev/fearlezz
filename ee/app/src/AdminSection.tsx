@@ -38,6 +38,7 @@ import {
 } from "./admin";
 import { post } from "./api";
 import { DiffLines } from "./DiffLines";
+import { keepFocus } from "./focus";
 import { Fill } from "./Ghost";
 import { Icon } from "./icons";
 import { Button, LinkButton } from "./parts/Button";
@@ -46,7 +47,7 @@ import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { whileSeen } from "./reading";
-import { accept } from "./review";
+import { type Weakened, accept } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./admin.css";
@@ -81,6 +82,9 @@ function kept<T>(first: T): Signal<T> {
 /** What an accept of `w` is of: its run, its commit and exactly what it weakens. */
 const proofOf = (w: Admin["weaker"][number]) =>
   JSON.stringify([w.run, w.head, w.weakened]);
+
+/** What answers Enter by itself when it has the focus. */
+const CONTROL = "a[href], button, input, textarea, select, summary, [contenteditable]";
 
 /** The roles GitHub gives and what each may do here. */
 const ROLES: {
@@ -189,9 +193,9 @@ export function AdminSection(props: {
     if (!said.ok) setError(said.error);
     reload();
   };
-  const acceptOf = async (run: string, path: string) => {
+  const acceptOf = async (run: string, path: string, shown: Weakened) => {
     setBusy(path);
-    setError((await accept(run)) ?? "");
+    setError((await accept(run, shown)) ?? "");
     setBusy("");
     reload();
   };
@@ -199,20 +203,22 @@ export function AdminSection(props: {
   // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
   // button and /accept only ask; Enter accepts, and Esc or Enter on Cancel takes the ask back. The
   // question is of the proof shown when it was asked, copied since reading again changes a row in
-  // place, and only that run is ever accepted.
+  // place, and only that run is ever accepted, for what was shown of it.
   const [confirming, setConfirming] = createSignal<{
     path: string;
     run: string;
     proof: string;
+    shown: Weakened;
   }>();
   const askAccept = (w: Admin["weaker"][number]) => {
     if (!w.run) return;
-    setConfirming({ path: w.path, run: w.run, proof: proofOf(w) });
+    const shown = { head: w.head, weakened: structuredClone(unwrap(w.weakened)) };
+    setConfirming({ path: w.path, run: w.run, proof: proofOf(w), shown });
     document
       .querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`)
       ?.scrollIntoView({ block: "nearest" });
   };
-  // Ends a question nobody answered: the focus its buttons had goes on to the section.
+  // Ends a question: the focus its buttons had goes on to the section.
   const endQuestion = () => {
     if (document.activeElement?.closest("[data-accept-confirm]"))
       document.getElementById("section-admin")?.focus({ preventScroll: true });
@@ -226,6 +232,8 @@ export function AdminSection(props: {
     if (c && !admin()?.weaker.some((w) => w.path === c.path && proofOf(w) === c.proof))
       endQuestion();
   });
+  // The row asked about may move while Cancel has the focus.
+  keepFocus(() => admin()?.weaker.map((w) => w.path).join("\n"));
   // Read again by itself, one read at a time, so that the top of the page stays true. It changes
   // what is shown only once it answers. An answer is let go of when a read somebody asked for
   // overtook it. Failed or loading, the section has its own way on.
@@ -256,8 +264,12 @@ export function AdminSection(props: {
   );
   const confirmed = () => {
     const c = confirming();
-    setConfirming(undefined);
-    if (c) void acceptOf(c.run, c.path);
+    if (!c) return;
+    // The question took the place of the button that asked, so the focus may be nowhere already.
+    if (document.activeElement === document.body)
+      document.getElementById("section-admin")?.focus({ preventScroll: true });
+    endQuestion();
+    void acceptOf(c.run, c.path, c.shown);
   };
   createEffect(() => {
     if (!confirming()) return;
@@ -265,12 +277,15 @@ export function AdminSection(props: {
     const keys = (e: KeyboardEvent) => {
       if (paletteOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key !== "Enter" && e.key !== "Escape") return;
+      // Enter is of the control that has the focus: only one of the question's own, or none at
+      // all, answers it.
+      const control = e.target instanceof Element ? e.target.closest(CONTROL) : null;
+      if (e.key === "Enter" && control && !control.closest("[data-accept-confirm]")) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       // A held key repeats, also the Enter that asked: only a press of its own answers.
       if (e.repeat) return;
-      const onCancel = e.target instanceof Element && e.target.closest("[data-accept-no]");
-      if (e.key === "Escape" || onCancel) endQuestion();
+      if (e.key === "Escape" || control?.matches("[data-accept-no]")) endQuestion();
       else confirmed();
     };
     document.addEventListener("keydown", keys, true);

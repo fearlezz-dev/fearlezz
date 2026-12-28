@@ -218,9 +218,10 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   minute while the page is seen, and when the person comes back to it, but not once a read
   somebody asked for failed, until Try again. The question to accept a weaker proof is of exactly
   the proof shown when it was asked (its run, commit and weakenings): it ends when Admin read
-  again shows another or cannot be read, so Enter never accepts one nobody was asked about. Enter
-  on Cancel cancels, a held Enter answers nothing, and the focus a button of an ended question had
-  goes on to the section.
+  again shows another or cannot be read, so Enter never accepts one nobody was asked about, and the
+  accept says what was shown, which the host checks. Enter presses the button or link that has the
+  focus, so on Cancel it cancels, and with none it accepts; a held Enter answers nothing. A button
+  keeps the focus when its row moves, and once the question ends the focus goes on to the section.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it.
 
@@ -537,7 +538,9 @@ gets the permission. Its person is asked again.
   the browser asks the person to stay. The Worker runs beside D1 (`placement` in `wrangler.toml`)
   and rooms are made there, since one write queries D1 some twenty times in turn.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
-  of it weakens, which failed its proof job. The host keeps it and runs that failed job again
+  of it weakens, which failed its proof job. The page sends what it showed, and the host records
+  nothing when the run weakens anything else: a review covers every live run of the head and may be
+  older than the run. The host keeps it and runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
   actions/runs/{run_id}/attempts/{attempt}/jobs`) and re-runs the run's own job when it failed
   (`POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun`): the job its runner took, see
@@ -554,7 +557,7 @@ gets the permission. Its person is asked again.
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
 | `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or it is not ready. |
-| `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
+| `POST /api/v2/runs/<run>/accept` | Body `{"head", "weakened"}`, the commit and the weakenings the page showed. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings and they are exactly those shown, at that commit (nothing is recorded then), `400` when the page does not say what it showed; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
 | `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, the last published first of those read (**5 Releases** above), kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |

@@ -2,7 +2,7 @@
 // they can say (looks right, and an accept). Notes are in notes.ts.
 // The host derives where review stands and words it for each role; the page shows that.
 
-import type { PictureVerdict, Role, Run, Saying, Snapshot, Viewer, WorkChange } from "./proof";
+import type { PictureVerdict, Role, Run, Saying, Snapshot, Viewer, Weakening, WorkChange } from "./proof";
 import { type Shown, isFilm, picturesOf } from "./pictures";
 import { post, refusal } from "./api";
 import { notesOn } from "./notes";
@@ -254,7 +254,12 @@ async function told(list: readonly Shown[], change: (ps: readonly Shown[]) => Wo
   return [...refusals].map(([k, error]) => ({ shown: list[k]!, error }));
 }
 
-export const accept = (run: string) => say(run, "accept", {});
+/** What a page showed of a weaker proof: the commit and everything it weakens. */
+export type Weakened = { head: string; weakened: Weakening[] };
+
+/** Accepts what run `run` weakens, which is exactly what was `shown`: the host refuses when the
+ * run weakens anything else. */
+export const accept = (run: string, shown: Weakened) => say(run, "accept", shown);
 
 /** Asks GitHub, through the host, to merge the pull request at the head run `run` proved. */
 export const merge = (run: string) => say(run, "merge", {});
