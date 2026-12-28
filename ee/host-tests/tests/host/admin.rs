@@ -727,9 +727,11 @@ pub(crate) fn an_accept_records_nothing_while_github_does_not_order_two_ci_runs(
         let listed = get("/api/v2/admin/owner/review", &[("Cookie", &admin)]).json();
         let row = listed["weaker"]
             .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["pull"] == json!(pull)))
-            .unwrap_or_else(|| panic!("{pull} is not listed: {listed:#}"));
-        assert_eq!(row["run"], Value::Null, "{pull}: no run is offered");
+            .and_then(|rows| rows.iter().find(|row| row["pull"] == json!(pull)));
+        // The accept kept from before still covers what both weaken, so nothing waits for one.
+        assert_eq!(row.is_none(), accepted_first, "{pull}: {listed:#}");
+        let offered = row.map_or(&Value::Null, |row| &row["run"]);
+        assert_eq!(*offered, Value::Null, "{pull}: no run is offered");
     }
 }
 

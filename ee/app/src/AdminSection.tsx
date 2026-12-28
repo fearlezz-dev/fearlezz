@@ -353,7 +353,7 @@ export function AdminSection(props: {
         kind: "command" as const,
         title: `/accept ${w.pull ?? w.branch}`,
         detail: adminOnly ?? `the weaker proof of ${label(w)}`,
-        ...(adminOnly ? { why: adminOnly } : {}),
+        ...(adminOnly || !w.run ? { why: adminOnly ?? "no CI run can be accepted now" } : {}),
         run: () => askAccept(w),
       })),
       {
@@ -755,7 +755,7 @@ function Weaker(props: {
                   <span class="ad-act ad-act-col">
                     <Button
                       kind={i() === 0 ? "filled" : "outline"}
-                      keyHint={i() === 0 && !why() ? "A" : undefined}
+                      keyHint={i() === 0 && !why() && w.run ? "A" : undefined}
                       disabled={!!why() || !w.run || props.busy === w.path}
                       onClick={() => props.onAccept(w)}
                       title={why()}

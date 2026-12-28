@@ -52,8 +52,15 @@ test("a weaker proof no run may be accepted for says why, and A asks nothing", a
   const admin = section(page);
   await expect(admin.locator("[data-admin-accept]")).toBeDisabled();
   await expect(admin.locator("[data-accept-none]")).toContainText("No CI run can be accepted now");
+  await expect(admin.locator("[data-admin-accept] kbd")).toHaveCount(0);
   await page.keyboard.press("a");
   await expect(admin.locator("[data-accept-confirm]")).toHaveCount(0);
+  // The palette lists the command and says why it does not run.
+  await page.keyboard.press("/");
+  await page.keyboard.type("accept");
+  const command = page.getByRole("option", { name: "/accept 137" });
+  await expect(command).toHaveAttribute("aria-disabled", "true");
+  await expect(command).toContainText("no CI run can be accepted now");
 });
 
 test("a record GitHub refused is not said to be tried again", async ({ page }) => {

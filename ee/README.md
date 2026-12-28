@@ -565,7 +565,8 @@ gets the permission. Its person is asked again.
   the job's signed token (`turn` in its source, over whatever the job sends) and compares only
   within one workflow file; without two such numbers both are refused, whatever their jobs are called,
   until a push, and after it too while two workflow files prove the same commit. The pages then
-  offer no accept. Neither ids nor what opened first say it: a runner may come late, and running a workflow
+  offer no accept, nor of a review stored before it named a run, until its work is checked again
+  (`/check all again` does so at once). Neither ids nor what opened first say it: a runner may come late, and running a workflow
   again proves its old merge commit. A local run takes no CI run's place. Review still reads the
   run of each leg that opened last, but names the run an accept is of (`to_accept`) and shows what
   that one weakens first. A weakening two runs read differently, since the base branch moved
