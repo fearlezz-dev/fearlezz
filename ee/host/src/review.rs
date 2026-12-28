@@ -38,7 +38,7 @@ struct Row {
     head: Option<String>,
     review: Option<String>,
     mergeable: Option<f64>,
-    /// Why the merge last asked for was withdrawn, until a person asks again.
+    /// Why the merge last asked of its pull request was withdrawn, until a person asks again.
     merge_withdrawn: Option<String>,
     /// Whether evidence could not be read when the review was last derived.
     unread: f64,
@@ -70,12 +70,15 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         Some(pull) => outbox::merge_of(&db, &row.repo, pull).await?,
         None => None,
     };
-    let taken_back = take_back(work, &row, &review, merge.as_ref());
-    review.merging = merging(&row, &review, merge.as_ref());
-    review.merge_withdrawn = taken_back
-        .why
-        .or(row.merge_withdrawn)
-        .filter(|_| row.closed == 0.0);
+    review.merging = merging(&row, &review, merge);
+    review.merge_withdrawn.clone_from(&row.merge_withdrawn);
+    let told = row
+        .review
+        .as_deref()
+        .map(work::read::<Review>)
+        .transpose()?;
+    let untrue =
+        review.merge_withdrawn.is_none() && told.is_some_and(|r| r.merge_withdrawn.is_some());
     let text = serde_json::to_string(&review)?;
     // What the review asks GitHub to show, owed until GitHub confirms it.
     let mut statements = match row.pull {
@@ -87,18 +90,17 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
                 branch: &row.branch,
                 pull,
             };
-            outbox::desire(&db, &Config::from(env)?, &of, &review).await?
+            outbox::desire(&db, &Config::from(env)?, &of, &review, untrue).await?
         }
         None => Vec::new(),
     };
-    statements.extend(taken_back.statements);
     if of.unread != (row.unread != 0.0) {
         statements.push(Statement::new(
             "UPDATE works SET unread = ?2 WHERE id = ?1",
             [work.into(), f64::from(u8::from(of.unread)).into()],
         ));
     }
-    if of.unread {
+    if of.unread && row.closed == 0.0 {
         // A person is asked about a film that may need none, also where the review passed: what
         // passed before may not be what is there now. No yes on it is taken while its evidence
         // cannot be read, nor needed once it can, so the work is looked at again soon.
@@ -121,8 +123,8 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
 
 /// Where merging the head `review` is of stands: nothing to say until it is approved and GitHub
 /// says it merges, unless a merge was asked for that GitHub made or is still owed. Of a draft only
-/// that it merged: GitHub merges none, so what was asked of it is withdrawn (`take_back`).
-fn merging(row: &Row, review: &Review, merge: Option<&outbox::Merge>) -> Option<Merging> {
+/// that it merged: GitHub merges none, so what was asked of it is withdrawn.
+fn merging(row: &Row, review: &Review, merge: Option<outbox::Merge>) -> Option<Merging> {
     if review.state != State::Approved || row.pull.is_none() {
         return None;
     }
@@ -132,63 +134,17 @@ fn merging(row: &Row, review: &Review, merge: Option<&outbox::Merge>) -> Option<
         _ if review.draft => None,
         Some(outbox::Merge {
             refused: Some(why), ..
-        }) => merges.then(|| Merging::Refused { why: why.clone() }),
+        }) => merges.then_some(Merging::Refused { why }),
         Some(_) => Some(Merging::Asked {}),
         None => merges.then_some(Merging::Ready {}),
     }
 }
 
-/// What taking back a merge writes, and why it was, when one still owed was.
-#[derive(Default)]
-struct TakenBack {
-    statements: Vec<Statement>,
-    why: Option<String>,
-}
-
-/// Takes back the merge asked of the pull request of `row` when the yes it was given no longer
-/// stands: `review` is of another head, does not pass, or is of a draft. It says why, since whoever
-/// asked waits for it, and a person asks again once it is ready. A draft lets go of an old refusal
-/// too, with nothing to say: nobody waits for that. One GitHub made stays.
-fn take_back(work: &str, row: &Row, review: &Review, merge: Option<&outbox::Merge>) -> TakenBack {
-    let (Some(pull), Some(merge)) = (row.pull, merge.filter(|m| !m.merged)) else {
-        return TakenBack::default();
-    };
-    let moved = merge.head != review.head;
-    if !moved && review.state == State::Approved && !review.draft {
-        return TakenBack::default();
-    }
-    let owed = merge.refused.is_none();
-    if !owed && !review.draft {
-        return TakenBack::default();
-    }
-    let mut taken = TakenBack {
-        statements: vec![outbox::withdraw_merge(&row.repo, pull)],
-        why: None,
-    };
-    if owed {
-        let since = if review.draft {
-            "it is a draft".to_owned()
-        } else if moved {
-            format!("a newer push replaced it. {}", review.title())
-        } else {
-            review.title()
-        };
-        let why = format!(
-            "The merge asked for at {} was withdrawn: {since}. Once it is ready to merge, ask again.",
-            fearlezz_proof::short(&merge.head)
-        );
-        taken.statements.push(Statement::new(
-            "UPDATE works SET merge_withdrawn = ?2 WHERE id = ?1",
-            [work.into(), why.as_str().into()],
-        ));
-        taken.why = Some(why);
-    }
-    taken
-}
-
 async fn row(db: &D1Database, work: &str) -> worker::Result<Option<Row>> {
     db.prepare(format!(
-        "SELECT repo, repository, branch, pull, head, review, mergeable, merge_withdrawn, unread, {} \
+        "SELECT repo, repository, branch, pull, head, review, mergeable, unread, \
+         (SELECT merge_withdrawn FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) \
+         AS merge_withdrawn, {} \
          FROM works WHERE id = ?1",
         work::closed_column("works")
     ))

@@ -253,6 +253,13 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_proof_fails() {
         [merge] if merge["tries"].as_f64() > Some(0.0) => Ok(()),
         rows => Err(format!("no merge tried: {rows:?}")),
     });
+    // Not due again until its proof failed: GitHub would hear of it in a few seconds.
+    let due = |at: &str| {
+        world().worker.sql(&format!(
+            "UPDATE outbox SET next_at = {at} WHERE repo = 'owner/review' AND pull = 845 AND kind = 'merge'"
+        ));
+    };
+    due("unixepoch() + 3600");
     // The proof of the same head runs again and fails.
     let job = Job::pull("owner/review", 845, "merge/withdrawn")
         .at(&head, 845)
@@ -262,13 +269,11 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_proof_fails() {
     let review = review_of(845);
     assert_eq!(review["state"], "failed", "{review:#}");
     assert_eq!(review["merging"], Value::Null, "nothing to merge any more");
-    says_withdrawn(845, &head, "The proof of a845000 failed");
     // GitHub would merge it now, but the host no longer asks it to.
     github.merges_again("owner/review", 845);
-    world()
-        .worker
-        .sql("UPDATE outbox SET next_at = 0 WHERE repo = 'owner/review' AND pull = 845");
+    due("0");
     wakes(845);
+    says_withdrawn(845, &head, "The proof of a845000 failed");
     let left = world().worker.query(owed);
     assert_eq!(left, Vec::<Value>::new(), "nothing owed GitHub");
     assert_eq!(
@@ -400,7 +405,7 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft()
     let review = once_draft(848, true);
     assert_eq!(review["merging"], Value::Null, "{review:#}");
     assert_eq!(owed_merge(848), Vec::<Value>::new(), "nothing owed GitHub");
-    says_withdrawn(848, &head, "it is a draft");
+    says_withdrawn(848, &head, "it had become a draft");
 
     // Ready again: a person is asked again, and the old yes merges nothing.
     github.merges_again("owner/review", 848);
@@ -412,7 +417,7 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft()
     merging(848, "ready");
     wakes(848);
     merging(848, "ready");
-    says_withdrawn(848, &head, "it is a draft");
+    says_withdrawn(848, &head, "it had become a draft");
     assert_eq!(
         github.merges("owner/review", 848),
         Vec::<Value>::new(),
@@ -463,7 +468,7 @@ pub(crate) fn a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_c
     let next = commit("b850");
     let job = Job::pull("owner/review", 850, "merge/pushed").at(&next, 1850);
     job.open(&["screens"]);
-    says_withdrawn(850, &next, "CI is proving b850000");
+    says_withdrawn(850, &next, "a newer push replaced it");
     let told = review_of(850)["merge_withdrawn"].clone();
     let told = told.as_str().unwrap_or_default();
     assert!(told.contains(&head[..7]), "which merge: {told}");
@@ -475,5 +480,13 @@ pub(crate) fn a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_c
     eventually(|| match &review_of(850)["merge_withdrawn"] {
         Value::Null => Ok(()),
         told => Err(format!("a closed pull request still says {told}")),
+    });
+    // Nor does its comment go on telling people to ask again.
+    eventually(|| {
+        let comments = world().github.comments("owner/review", 850);
+        match comments.first().and_then(|c| c.bodies.last()) {
+            Some(body) if !body.contains("withdrawn") => Ok(()),
+            body => Err(format!("the comment still says {body:?}")),
+        }
     });
 }

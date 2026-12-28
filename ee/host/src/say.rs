@@ -32,6 +32,10 @@ struct Ask {
     /// The picture of the same check the person looked at in this one's place, when one look
     /// answers for both. Only an early yes reads it.
     looked: Option<String>,
+    /// Whether the person was shown that only their own yes is taken back, as on a film that varies
+    /// by itself. Only taking a verdict back reads it.
+    #[serde(default)]
+    own: bool,
 }
 
 /// The run `id`, CI's or local, when `viewer` may see it; a run they may not see is not
@@ -234,6 +238,17 @@ pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &
     let of = |item: &Item| item.to_look_at() || item.varies_by_itself();
     let (item, _) = content(&db, &run, &ask.check, &ask.picture, of).await?;
     let on = [run.work.as_str(), ask.check.as_str(), ask.picture.as_str()];
+    if ask.own && !item.varies_by_itself() {
+        // Taking back everyone's is not what they pressed.
+        return Err(Refusal::new(
+            409,
+            format!(
+                "{} of `{}` no longer varies by itself, so taking back a looks right takes back \
+                 everyone's: reload the page and look at it again",
+                ask.picture, ask.check
+            ),
+        ));
+    }
     let (statements, by) = if item.varies_by_itself() {
         (own(&db, on, &person.login).await?, Some(person.login))
     } else {

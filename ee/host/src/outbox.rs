@@ -24,7 +24,7 @@
 //! merged; one GitHub refuses (not mergeable, the head moved, the app may not) is blocked with
 //! GitHub's reason in plain words, which the review says (`Review::merging`), until a person asks
 //! again: a merge is never sent by itself later, whatever the app may do by then. One whose
-//! review no longer passes, or whose pull request became a draft, is withdrawn, never sent, and
+//! review no longer passes when it is due, or whose pull request became a draft, is withdrawn, never sent, and
 //! the review says why (`Review::merge_withdrawn`) until a person asks again.
 //!
 //! Every query of the outbox is here, so the store under it can move.
@@ -92,12 +92,14 @@ pub(crate) struct Of<'a> {
 }
 
 /// The statements that store what `review` asks GitHub to show on the pull request of `of`,
-/// changing only the records whose body moved. Run while no other write to the work runs.
+/// changing only the records whose body moved. `untrue` says that the comment tells of a withdrawn
+/// merge the review no longer tells of. Run while no other write to the work runs.
 pub(crate) async fn desire(
     db: &D1Database,
     config: &Config,
     of: &Of<'_>,
     review: &Review,
+    untrue: bool,
 ) -> worker::Result<Vec<Statement>> {
     #[derive(Deserialize)]
     struct Facts {
@@ -177,7 +179,8 @@ pub(crate) async fn desire(
     }
 
     // The comment: made once a CI run of the work opened, or by a conflict, which no run
-    // follows; left as it is once the pull request is closed.
+    // follows; left as it is once the pull request is closed, but for a withdrawn merge it still
+    // tells people to ask for again.
     let withdrawn = review
         .merge_withdrawn
         .as_ref()
@@ -195,7 +198,7 @@ pub(crate) async fn desire(
     );
     let last = row(Kind::Comment);
     let wanted = last.is_some() || facts.ran != 0 || review.state == State::Conflict;
-    if !closed && wanted {
+    if (!closed || untrue && last.is_some()) && wanted {
         let desired = json!({ "body": body }).to_string();
         let hash = hash(&[&desired]).await?;
         if last.is_none_or(|r| r.desired_hash != hash) {
@@ -219,12 +222,44 @@ pub(crate) async fn merge(of: &Of<'_>, head: &str, title: &str) -> worker::Resul
     Ok(upsert(of, Kind::Merge, head, 0, true, &desired, &hash))
 }
 
-/// The statement that takes back the merge asked of pull request `number` of `repo`, owed or
-/// refused (`review::refresh` says when, and tells people). One GitHub made stays.
-pub(crate) fn withdraw_merge(repo: &str, number: u64) -> Statement {
+/// The statements that take back the merge asked of pull request `number` of `repo`, owed or
+/// refused, and, for one still owed, tell people that it was and `why` (`Review::merge_withdrawn`):
+/// whoever asked waits for it, and nobody waits for a refused one. With `hash`, only the merge of
+/// that body. One GitHub made stays. Only the work's alarm withdraws one, so never while it is sent.
+pub(crate) fn withdraw_merge(
+    repo: &str,
+    number: u64,
+    hash: Option<&str>,
+    why: &str,
+) -> [Statement; 2] {
+    const OF: &str = "FROM outbox WHERE repo = ?1 AND pull = ?2 AND kind = 'merge' \
+                      AND (sent_hash IS NULL OR sent_hash != desired_hash) \
+                      AND (?3 IS NULL OR desired_hash = ?3)";
+    let of = [
+        Value::from(repo),
+        (number as f64).into(),
+        hash.map_or(Value::Null, Into::into),
+    ];
+    let told = of.iter().cloned().chain([why.into()]);
+    [
+        Statement::new(
+            format!(
+                "INSERT INTO pulls (repo, number, merge_withdrawn) \
+                 SELECT repo, pull, 'The merge asked for at ' || substr(head, 1, 7) || ' was withdrawn: ' || ?4 \
+                 || '. Once it is ready to merge, ask again.' {OF} AND blocked IS NULL \
+                 ON CONFLICT (repo, number) DO UPDATE SET merge_withdrawn = excluded.merge_withdrawn \
+                 WHERE pulls.closed = 0"
+            ),
+            told,
+        ),
+        Statement::new(format!("DELETE {OF}"), of),
+    ]
+}
+
+/// The statement that says no more that a merge of pull request `number` of `repo` was withdrawn.
+pub(crate) fn asked_again(repo: &str, number: u64) -> Statement {
     Statement::new(
-        "DELETE FROM outbox WHERE repo = ?1 AND pull = ?2 AND kind = 'merge' \
-         AND (sent_hash IS NULL OR sent_hash != desired_hash)",
+        "UPDATE pulls SET merge_withdrawn = NULL WHERE repo = ?1 AND number = ?2",
         [repo.into(), (number as f64).into()],
     )
 }
@@ -363,12 +398,8 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Sent> {
         });
     }
     let owed = due.len();
-    let due = wanted(&db, work, due).await?;
-    // One no longer wanted that deriving the review did not take back yet: it is derived again.
+    let due = withdrawn(&db, work, due).await?;
     let mut merge_ended = due.len() < owed;
-    if merge_ended {
-        next = min(next, Some(now + FIRST_WAIT));
-    }
     let config = Config::from(env)?;
     let token = match github::installation_token(&config, &repository).await {
         Ok(Some(token)) => Some(token),
@@ -490,42 +521,65 @@ fn merge_refused(refused: &github::Unwritten) -> String {
     format!("GitHub would not merge it: {}.", why.trim_end_matches('.'))
 }
 
-/// Whether the merge `row` owes is still wanted: the review of the work's head, the head it is
-/// of, still passes and is no draft. GitHub alone judges whether it merges.
-async fn still_merges(db: &D1Database, work: &str, row: &Row) -> worker::Result<bool> {
+/// Why the merge `row` owes is no longer wanted, in words that stay true, and none while it is: the
+/// review of the work's head, the head it is of, still passes and is no draft. GitHub alone
+/// judges whether it merges.
+async fn unwanted(db: &D1Database, work: &str, row: &Row) -> worker::Result<Option<String>> {
     #[derive(Deserialize)]
     struct Found {
         head: Option<String>,
         review: Option<String>,
+        unread: f64,
     }
     let found: Option<Found> = db
-        .prepare("SELECT head, review FROM works WHERE id = ?1")
+        .prepare("SELECT head, review, unread FROM works WHERE id = ?1")
         .bind(&[work.into()])?
         .first(None)
         .await?;
     let Some(Found {
         head: Some(head),
         review: Some(review),
+        unread,
     }) = found
     else {
-        return Ok(false);
+        return Ok(Some("nothing was proven of its branch".to_owned()));
     };
+    if row.head.as_deref() != Some(head.as_str()) {
+        return Ok(Some("a newer push replaced it".to_owned()));
+    }
     let review: Review = serde_json::from_str(&review)?;
-    Ok(row.head.as_deref() == Some(head.as_str())
-        && review.head == head
-        && review.state == State::Approved
-        && !review.draft)
+    Ok(if review.head != head {
+        Some("its review was of another commit".to_owned())
+    } else if review.draft {
+        Some(DRAFTED.to_owned())
+    } else if review.state == State::Approved {
+        None
+    } else if unread != 0.0 {
+        Some("its films could not be checked at that moment".to_owned())
+    } else {
+        Some(format!("its review then said \"{}\"", review.title()))
+    })
 }
 
-/// The records of `due` to send now: never a merge no longer wanted (`still_merges`), since the
-/// yes it was given no longer stands. Deriving the review takes it back and says so
-/// (`review::refresh`).
-async fn wanted(db: &D1Database, work: &str, due: Vec<Row>) -> worker::Result<Vec<Row>> {
+/// Why a draft's merge is withdrawn.
+pub(crate) const DRAFTED: &str = "its pull request had become a draft";
+
+/// The records of `due` still to send: a merge no longer wanted (`unwanted`) is taken back, since
+/// the yes it was given no longer stands, people are told, and a person asks again once it passes.
+async fn withdrawn(db: &D1Database, work: &str, due: Vec<Row>) -> worker::Result<Vec<Row>> {
     let mut kept = Vec::with_capacity(due.len());
     for row in due {
-        if kind(&row) != Some(Kind::Merge) || still_merges(db, work, &row).await? {
+        let why = match kind(&row) {
+            Some(Kind::Merge) => unwanted(db, work, &row).await?,
+            _ => None,
+        };
+        let Some(why) = why else {
             kept.push(row);
-        }
+            continue;
+        };
+        let taken = withdraw_merge(&row.repo, row.pull as u64, Some(&row.desired_hash), &why);
+        let taken = taken.iter().map(|s| s.prepare(db));
+        db.batch(taken.collect::<worker::Result<_>>()?).await?;
     }
     Ok(kept)
 }

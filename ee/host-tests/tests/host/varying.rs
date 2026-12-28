@@ -428,13 +428,13 @@ pub(crate) fn a_merge_withdrawn_over_films_that_cannot_be_read_says_so() {
         observed_again(918);
         let review = review_of(918);
         assert_eq!(review["state"], "waits", "{review:#}");
-        merge::says_withdrawn(918, &head, "1 picture waits for a look at e918");
+        merge::says_withdrawn(918, &head, "its films could not be checked");
     });
     github.merges_again("owner/review", 918);
     observed_again(918);
     // It passes again, and still says that nothing merges by the old yes.
     merge::merging(918, "ready");
-    merge::says_withdrawn(918, &head, "1 picture waits for a look at e918");
+    merge::says_withdrawn(918, &head, "its films could not be checked");
     assert_eq!(github.merges("owner/review", 918), [json!(null); 0]);
     assert_eq!(merge::press(&writer, 918).status, 202, "asked again");
     merge::merging(918, "merged");
@@ -481,7 +481,14 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
         after: b"varying: an earlier change",
         ..FILMS
     };
-    yes(&shown(&first, &earlier, 90_099), &admin);
+    let run = shown(&first, &earlier, 90_099);
+    yes(&run, &admin);
+    // A page that takes it for one that varies by itself takes back nobody's.
+    let mut own = right.clone();
+    own["own"] = json!(true);
+    let answer = withdraw(&run, Some(&writer), &own);
+    assert_eq!(answer.status, 409, "not only theirs: {}", answer.text());
+    assert_eq!(given(), [json!("admin")], "it stands");
     let second = first.again();
     yes(&shown(&second, &FILMS, 90_099), &writer);
     // The same film again, now with its evidence.
@@ -502,7 +509,7 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
     });
     assert_eq!(given(), [json!("admin"), json!("writer")], "all stand");
 
-    let answer = withdraw(&run, Some(&writer), &right);
+    let answer = withdraw(&run, Some(&writer), &own);
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(given(), [json!("admin")], "only the writer's own");
     let answer = withdraw(&run, Some(&writer), &right);

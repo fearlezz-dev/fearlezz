@@ -38,7 +38,7 @@ use serde_json::Value;
 use worker::{D1Database, Env};
 
 use crate::work::{Derive, Event, RUNS, RunRow, Statement, Write};
-use crate::{Config, github, jobs, now, room};
+use crate::{Config, github, jobs, now, outbox, room};
 
 /// The first and the longest step while a review waits on CI, then the step while a pull request
 /// is open and otherwise, in seconds.
@@ -275,8 +275,10 @@ fn pull(
     let moved = closed != (watched.closed != 0.0);
     if moved {
         statements.push(Statement::new(
+            // Closed or open again, nobody waits for a merge withdrawn before.
             "INSERT INTO pulls (repo, number, closed, closed_at) VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT (repo, number) DO UPDATE SET closed = excluded.closed, closed_at = excluded.closed_at",
+             ON CONFLICT (repo, number) DO UPDATE SET closed = excluded.closed, closed_at = excluded.closed_at, \
+             merge_withdrawn = NULL",
             [
                 watched.repo.as_str().into(),
                 (number as f64).into(),
@@ -310,6 +312,14 @@ fn pull(
         statements.push(Statement::new(
             "UPDATE works SET draft = ?2 WHERE id = ?1",
             [work.into(), f64::from(u8::from(said.draft)).into()],
+        ));
+    }
+    if said.draft {
+        statements.extend(outbox::withdraw_merge(
+            &watched.repo,
+            number,
+            None,
+            outbox::DRAFTED,
         ));
     }
     let new_head = !said.head.is_empty() && watched.head.as_deref() != Some(said.head.as_str());

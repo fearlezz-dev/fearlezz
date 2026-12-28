@@ -385,7 +385,7 @@ longer installed, or GitHub answering `400`, `404` when it creates, `410` or `42
 `blocked` with its reason, until the review asks for another body. The outbox also holds the
 merge a person asked for: owed until GitHub says it merged, and one GitHub refuses is blocked
 with its reason in plain words, until a person asks again (the app gaining access never sends an
-old one). A merge whose review no longer passes, whose head a newer push replaced or whose
+old one). A merge whose review no longer passes when it is due, whose head a newer push replaced or whose
 pull request became a draft is withdrawn, never sent, and the work's page, the comment and the check
 run say so and why until a person asks again or the pull request closes.
 
@@ -498,7 +498,7 @@ gets the permission. Its person is asked again.
 | Call | Does |
 | --- | --- |
 | `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when two pictures of the check have the name, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
-| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
+| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. On a film that varies by itself only the person's own verdicts, `409` when they gave none; with `"own": true` also `409` on any other picture, so a page that is behind never takes back someone else's. `403` without write access; `409` as for a verdict. |
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |

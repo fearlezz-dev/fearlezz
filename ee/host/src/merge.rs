@@ -10,7 +10,7 @@ use serde_json::json;
 use worker::{D1Database, Env, Request, Response};
 
 use crate::access::{self, Action, Viewer};
-use crate::work::{self, Derive, Statement, Write, read};
+use crate::work::{self, Derive, Write, read};
 use crate::{Answer, Config, Refusal, not_found, now, outbox, room, say};
 
 /// A work as merging it reads it.
@@ -67,11 +67,7 @@ pub(crate) async fn merge(req: Request, env: &Env, config: &Config, id: &str) ->
             let write = Write {
                 statements: vec![
                     outbox::merge(&of, head, title).await?,
-                    // What became of the one before is no news any more.
-                    Statement::new(
-                        "UPDATE works SET merge_withdrawn = NULL WHERE id = ?1",
-                        [run.work.as_str().into()],
-                    ),
+                    outbox::asked_again(&row.repo, pull as u64),
                 ],
                 event: None,
                 // The review says the merge is asked, and the room sends it right after.

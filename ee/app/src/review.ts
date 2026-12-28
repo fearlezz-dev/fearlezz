@@ -233,9 +233,11 @@ function inTurn<T>(run: Run, p: Shown, ask: () => Promise<T>): Promise<T> {
 /** Takes back every verdict on a picture as `by`, as the host does, shown at once: only their own on a
  * film that varies by itself. The error the host gave, if it refused. */
 export function withdraw(run: Run, p: Shown, by: string): Promise<string | undefined> {
-  const ask = () => inTurn(run, p, () => send("DELETE", `/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name }));
+  const own = variesByItself(p);
+  const of = { check: p.check, picture: p.picture.name };
+  const ask = () => inTurn(run, p, () => send("DELETE", `/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { ...of, ...(own && { own }) }));
   if (!keyOf(run, p)) return ask().then(refusal);
-  return hoping({ kind: "withdrawn", check: p.check, picture: p.picture.name, ...(variesByItself(p) && { by }) }, ask);
+  return hoping({ kind: "withdrawn", ...of, ...(own && { by }) }, ask);
 }
 
 export const accept = (run: string) => say(run, "accept", {});
