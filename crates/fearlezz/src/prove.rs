@@ -881,7 +881,12 @@ fn look_at(
             return Ok(None);
         }
         let taken = format!("a push to {branch}, its pictures sent as taken");
-        let look = look::without_before(check, result, &ctx.git.common, &taken)?;
+        let look = look::without_before(
+            check,
+            result,
+            &ctx.git.common,
+            look::NoBefore::Pushed(taken.clone()),
+        )?;
         store::AgainstBase::update(result, &wt.base, |a| {
             a.look = Some(store::Looked::At(look.dir.clone()));
         })?;
