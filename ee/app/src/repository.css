@@ -54,10 +54,12 @@
 .rp-row + .rp-row { border-top: 1px solid var(--hatch); }
 .rp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: none; }
 a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
+/* Beside several labels the detail is cut before the title. */
+.rp-work { grid-template-columns: minmax(160px, 1fr) minmax(0, auto) auto; }
 .rp-work .rp-name b { font-size: 15px; }
 .rp-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
 .rp-end { display: flex; justify-content: flex-end; min-width: 0; }
-/* More than one label: where it stands, that its newest run is a local one, and the base it
+/* More than one label: that its newest run is a local one, where it stands, and the base it
    conflicts with, stacked on a phone. */
 .rp-end:has(> .rp-conflict, > .rp-local) { flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .rp-test { font-family: var(--mono); font-size: 13px; }

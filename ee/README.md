@@ -221,7 +221,8 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it. On a pull request that asks for
   something, both this and Open work say that the newest run is a local one, but not whether CI
-  failed: the listing does not hold that. The work's own page has the CI run among its runs.
+  failed: the listing does not hold that. A merge conflict no CI ran for says only that, since there
+  is no word of CI's to miss. The work's own page has the CI run among its runs.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);

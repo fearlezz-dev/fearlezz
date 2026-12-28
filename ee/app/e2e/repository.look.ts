@@ -274,7 +274,7 @@ for (const who of ["someone signed out", "someone signed in"]) test(`Open work t
   const stopped = one(6, { standing: "cancelled", word: "stopped", latest: { ...latest, state: "cancelled" } });
   const running = one(7, { standing: "running", word: "running", latest: { ...latest, state: "running" } });
   const broken = one(8, { standing: "failed", word: "failed", latest: { ...latest, source: ci, failed: 2 } });
-  const both = one(9, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, conflict: "main" });
+  const both = one(9, { standing: "waits", word: "waits for a person", waits: ["3 pictures to look at", "1 open note"], pictures: 3, notes: 1, conflict: "main" });
   const look = one(10, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: { ...latest, source: ci } });
   const works = [passed, conflicts, proven, failed, waits, stopped, running, broken, both, look];
   const at = (w: Listed) => page.locator(`.rp-work[data-listed="${w.path}"]`);
@@ -310,7 +310,7 @@ for (const who of ["someone signed out", "someone signed in"]) test(`Open work t
   );
   if (who === "someone signed in") await stills(page, "repository/local-work");
   // Each mark lies whole in its row, also just above a phone's width and on a short and narrow one.
-  for (const [width, height] of [[721, 600], [412, 839], [360, 568], [320, 568]] as const) {
+  for (const [width, height] of [[1024, 768], [800, 600], [721, 600], [412, 839], [360, 568], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
     for (const w of works) for (const label of await at(w).locator(".rp-end .bp-mark").all()) {
       const [row, said] = [(await at(w).boundingBox())!, (await label.boundingBox())!];
