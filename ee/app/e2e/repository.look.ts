@@ -5,7 +5,7 @@
 // project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import type { Listing } from "../src/proof";
+import type { Listed, Listing } from "../src/proof";
 import { serve, settled, show } from "./host";
 import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
 
@@ -257,6 +257,42 @@ test("a local run of the default branch says only that, passed or failed, where 
   }
   await settled(page, false);
   await stills(page, "repository/local-run");
+});
+
+test("a local run that passed says only that it is one in Open work, and every other word stays", async ({ page }) => {
+  const world = REPOSITORY_STATES.works!;
+  const live = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const work = live.works.find((w) => w.latest?.source.kind === "local")!;
+  const latest = work.latest!;
+  const ci = live.works[0]!.latest!.source;
+  const one = (n: number, more: Partial<Listed>): Listed => ({ ...work, path: `${work.path}-${n}`, work: { ...work.work, branch: `${work.work.branch}-${n}` }, ...more });
+  const passed = one(1, { standing: "passed", word: "passed" });
+  const conflicts = one(2, { standing: "passed", word: "passed", conflict: "main" });
+  const proven = one(3, { standing: "passed", word: "passed", latest: { ...latest, source: ci } });
+  const failed = one(4, { standing: "failed", word: "failed", latest: { ...latest, failed: 2 } });
+  const waits = one(5, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1 });
+  const works = [passed, conflicts, proven, failed, waits];
+  const at = (w: Listed) => page.locator(`.rp-work[data-listed="${w.path}"]`);
+  const mark = (w: Listed) => at(w).locator(".rp-end > .bp-mark");
+
+  await show(page, REPOSITORY_PATH, { ...world, live: { ...live, works: [...live.works.filter((w) => w.work.branch === live.main), ...works] } });
+  for (const w of [passed, conflicts]) {
+    await expect(mark(w)).toHaveText("local run");
+    await expect(mark(w)).toHaveClass(/bp-mark-quiet/);
+    await expect(mark(w)).not.toHaveClass(/is-ok/);
+    await expect(at(w)).toHaveAttribute("data-state", "local");
+    await expect(at(w)).not.toContainText("passed");
+  }
+  await expect(at(conflicts)).toContainText("conflicts with main");
+  await expect(mark(proven)).toHaveText("passed");
+  await expect(mark(proven)).toHaveClass(/bp-mark-strong is-ok/);
+  await expect(at(proven)).toHaveAttribute("data-state", "passed");
+  await expect(mark(failed)).toHaveText("failed");
+  await expect(mark(waits)).toHaveText("waits for a person");
+  // They stay in their groups: what waits, then what failed or conflicts, then the rest.
+  expect(await page.locator(".rp-work").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-listed")))).toEqual(
+    [waits, conflicts, failed, passed, proven].map((w) => w.path),
+  );
 });
 
 test("a change CI left failed is not passed over once a local run of it passed", async ({ page }) => {
