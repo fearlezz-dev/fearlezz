@@ -637,6 +637,27 @@ for (const key of ["Enter", "Escape"] as const) {
   });
 }
 
+test("Enter on Cancel still cancels after Admin lists the weaker proofs in another order", async ({ page }) => {
+  const { full, accepted, told, back, confirm, admin } = await asking(page);
+  const first = full.weaker[0]!;
+  const other = { ...first, path: "/seamlezz/fearlezz/pull/138", branch: "feat/other", pull: 138, title: "feat: another weaker proof", run: "r9" };
+  const rows = admin.locator("[data-weaker-work]");
+  await told({ json: { ...full, weaker: [first, other] } });
+  await back();
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press("a");
+  await confirm.getByRole("button", { name: "Cancel" }).focus();
+  // The other work moved, so it is listed first now: the row asked about moves in the page.
+  await told({ json: { ...full, weaker: [other, first] } });
+  await back();
+  await expect(rows.first()).toHaveAttribute("data-weaker-work", other.branch);
+  await expect(confirm).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(confirm).toHaveCount(0);
+  await page.waitForTimeout(100);
+  expect(accepted).toEqual([]);
+});
+
 test("a held Enter asks to accept and never confirms, and a new press does", async ({ page }) => {
   const { accepted, confirm, admin } = await asking(page);
   await admin.locator("[data-admin-accept]").focus();
