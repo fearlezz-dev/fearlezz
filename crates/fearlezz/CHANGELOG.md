@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.16.0...v0.17.0) (2026-12-28)
+
+
+### Features
+
+* a proof says which of its pictures have nothing on them ([#262](https://github.com/fearlezz-dev/fearlezz/issues/262)) ([5cf63ae](https://github.com/fearlezz-dev/fearlezz/commit/5cf63ae016f9181c056e0979821dcd762ad4e12b))
+
+
+### Bug Fixes
+
+* the action installs devenv from the nixpkgs that devenv.lock pins ([#251](https://github.com/fearlezz-dev/fearlezz/issues/251)) ([e01baec](https://github.com/fearlezz-dev/fearlezz/commit/e01baec07ef355cfabad3b973aeacaf540e37640))
+
 ## [0.16.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.15.0...v0.16.0) (2026-12-27)
 
 
