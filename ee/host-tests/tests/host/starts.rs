@@ -161,6 +161,19 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
         !starts(&writer, repo).contains(&802),
         "it closed, and still shows"
     );
+
+    // Another one, which gets a new commit while it waits.
+    hold(repo, 803, 8030);
+    swept(|| shows(&writer, repo, 803));
+    let pushed = commit("f803b");
+    webhook(
+        "pull_request",
+        &fork_pull("synchronize", repo, 803, &pushed),
+    );
+    assert!(
+        !starts(&writer, repo).contains(&803),
+        "it moved on, and still shows"
+    );
     assert_eq!(
         github.asked("POST", &format!("/repos/{repo}/actions/runs/8010/approve")),
         0,
@@ -304,17 +317,215 @@ pub(crate) fn a_held_workflow_is_read_again_before_repositories_never_read() {
     );
 }
 
+/// How many rows `rows` (what follows `FROM`) has.
+fn count(rows: &str) -> u64 {
+    let counted = world()
+        .worker
+        .query(&format!("SELECT COUNT(*) AS n FROM {rows}"));
+    counted[0]["n"].as_u64().unwrap()
+}
+
+/// Makes up ten repositories the host holds works of, `aaa/made-1` to `aaa/made-10`, which are on
+/// no GitHub. Only while the schedule is held, and until `drop_ten`.
+fn make_ten() {
+    let worker = &world().worker;
+    let ten = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)";
+    worker.sql(&format!(
+        "INSERT INTO works (id, repo, repository, branch, active, gone) \
+         {ten} SELECT 'made-' || i, 'aaa/made-' || i, 'aaa/made-' || i, 'main', 1, 1 FROM n"
+    ));
+    // Seen just now, so the schedule does not list the repositories again and drop them.
+    worker.sql(&format!(
+        "INSERT INTO repositories (repo, installation, default_branch, seen) \
+         {ten} SELECT 'aaa/made-' || i, 44, 'main', unixepoch() FROM n"
+    ));
+}
+
+/// Takes what `make_ten` made up away again.
+fn drop_ten() {
+    for table in ["starts", "start_reads", "works", "repositories"] {
+        world()
+            .worker
+            .sql(&format!("DELETE FROM {table} WHERE repo LIKE 'aaa/made-%'"));
+    }
+}
+
+/// More repositories than one run reads, named by a webhook again before each run, some shown
+/// already and some GitHub fails each time, must not keep another one a webhook named out.
+pub(crate) fn a_repository_a_webhook_named_gets_its_turn_however_often_others_are() {
+    let repo = "owner/turns";
+    Job::push(repo, "main").open(&["tests"]);
+    let writer = sees("writer-code", repo);
+    hold(repo, 841, 8410);
+    let worker = &world().worker;
+    let _failing: Vec<_> = (1..=5)
+        .map(|i| {
+            let asked = format!("/repos/aaa/made-{i}/installation");
+            world().github.fail(&asked, github::Failure::Down)
+        })
+        .collect();
+    let shown = eventually(|| {
+        let sweep = Sweep::hold();
+        make_ten();
+        worker.sql(&format!("DELETE FROM starts WHERE repo = '{repo}'"));
+        worker.sql(&format!("DELETE FROM start_reads WHERE repo = '{repo}'"));
+        worker.sql(&format!(
+            "INSERT INTO start_reads (repo, due, hinted) VALUES ('{repo}', 0, 1)"
+        ));
+        // Eleven take three runs; the others leave room for what other tests name.
+        let shown = (0..8).any(|_| {
+            worker.sql(
+                "INSERT INTO start_reads (repo, due, hinted) \
+                 SELECT repo, 0, 1 FROM repositories WHERE repo LIKE 'aaa/made-%' \
+                 ON CONFLICT (repo) DO UPDATE SET due = 0, hinted = hinted + 1",
+            );
+            worker.sql(
+                "INSERT OR IGNORE INTO starts (repo, pull, repository, head, title, url, since) \
+                 SELECT repo, 1, repo, 'made', 'Made up', 'https://github.com', 1 \
+                 FROM repositories WHERE repo LIKE 'aaa/made-%'",
+            );
+            sweep.run();
+            starts(&writer, repo) == [841]
+        });
+        let kept = count("repositories WHERE repo LIKE 'aaa/made-%'");
+        // A failed read is an attempt, never a read pages trust.
+        let trusted = count("start_reads WHERE repo IN ('aaa/made-1', 'aaa/made-2') AND read > 0");
+        drop_ten();
+        // Another test's installation webhook lists them all again, which leaves no others.
+        if kept < 10 {
+            return Err(format!("only {kept} of the 10 repositories stayed"));
+        }
+        assert_eq!(trusted, 0, "a failed read counts as one pages trust");
+        Ok(shown)
+    });
+    assert!(shown, "others a webhook named kept it out of eight runs");
+}
+
+/// What GitHub answered before a webhook said otherwise is not kept: the pull request would come
+/// back on the page although its workflow runs.
+pub(crate) fn a_webhook_during_a_read_wins_over_what_it_found() {
+    let repo = "owner/overlap";
+    Job::push(repo, "main").open(&["tests"]);
+    let writer = sees("writer-code", repo);
+    let github = &world().github;
+    let sweep = Sweep::hold();
+    let head = hold(repo, 851, 8510);
+    // The last thing a read asks: by then it holds that the run waits.
+    let jobs = format!("/repos/{repo}/actions/runs/8510/jobs");
+    github.hold(&jobs);
+    std::thread::scope(|scope| {
+        // Repositories other tests named may be read first.
+        let reading = scope.spawn(|| {
+            eventually(|| {
+                sweep.run();
+                match github.asked("GET", &jobs) {
+                    0 => Err("the schedule never read it".to_owned()),
+                    _ => Ok(()),
+                }
+            });
+        });
+        eventually(|| match github.asked("GET", &jobs) {
+            0 => Err("no read is under way".to_owned()),
+            _ => Ok(()),
+        });
+        send_run(&fork_run(
+            repo,
+            851,
+            8510,
+            &head,
+            "in_progress",
+            &Value::Null,
+        ));
+        assert!(
+            !reading.is_finished(),
+            "the read ended before the webhook came"
+        );
+        github.finish(&jobs);
+        reading.join().unwrap();
+    });
+    assert_eq!(
+        starts(&writer, repo),
+        Vec::<u64>::new(),
+        "it runs, and an older answer brought it back"
+    );
+    let rows = world().worker.query(&format!(
+        "SELECT due, read, tried FROM start_reads WHERE repo = '{repo}'"
+    ));
+    assert_eq!(
+        rows[0]["due"].as_f64(),
+        Some(0.0),
+        "it is read again: {rows:?}"
+    );
+    assert!(
+        rows[0]["read"].is_null(),
+        "that read is not trusted: {rows:?}"
+    );
+    assert!(rows[0]["tried"].is_number(), "it had its turn: {rows:?}");
+}
+
+/// One read looks at ten pull requests and at three held runs of each, however many there are.
+pub(crate) fn one_read_looks_at_so_many_pull_requests_and_runs_only() {
+    let repo = "owner/many";
+    Job::push(repo, "main").open(&["tests"]);
+    let writer = sees("writer-code", repo);
+    let github = &world().github;
+    // All there before the first read.
+    let sweep = Sweep::hold();
+    // Four workflows that each had a job, so none of them waits to be started.
+    let head = commit("f860");
+    webhook("pull_request", &fork_pull("opened", repo, 860, &head));
+    let ran = [8601_u64, 8602, 8603, 8604];
+    for (n, run) in ran.into_iter().enumerate() {
+        let mut held = fork_run(
+            repo,
+            860,
+            run,
+            &head,
+            "completed",
+            &json!("action_required"),
+        );
+        held["workflow_run"]["path"] =
+            json!(format!(".github/workflows/{}.yml", "x".repeat(n + 1)));
+        send_run(&held);
+        webhook(
+            "workflow_job",
+            &json!({
+                "action": "completed",
+                "workflow_job": {
+                    "id": run * 10, "run_id": run, "run_attempt": 1, "name": "test", "runner_name": "r",
+                    "status": "completed", "conclusion": "action_required", "head_sha": head, "head_branch": "fix-860",
+                },
+                "repository": {"full_name": repo},
+            }),
+        );
+    }
+    for number in 861..=870 {
+        hold(repo, number, number * 10);
+    }
+    drop(sweep);
+    // It and the nine after it are the ten.
+    let ten: Vec<u64> = (861..=869).collect();
+    swept(|| {
+        let mut shown = starts(&writer, repo);
+        shown.sort_unstable();
+        if shown == ten {
+            return Ok(());
+        }
+        Err(format!("{shown:?}"))
+    });
+    let looked = ran
+        .iter()
+        .filter(|run| github.asked("GET", &format!("/repos/{repo}/actions/runs/{run}/jobs")) > 0)
+        .count();
+    assert_eq!(looked, 3, "of its four held runs");
+}
+
 /// What the home of `cookie` shows of `repo`, whose `start_reads` row is `set`, after one run of
 /// the schedule with ten more repositories due, and how many of those that run read. They are
 /// made up and on no GitHub, so each costs one call, and are as `more` leaves them: never read
 /// without it.
 fn read_beside(cookie: &str, repo: &str, more: &[&str], set: &str) -> (Vec<u64>, u64) {
     let worker = &world().worker;
-    let ten = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)";
-    let count = |rows: &str| {
-        let counted = worker.query(&format!("SELECT COUNT(*) AS n FROM {rows}"));
-        counted[0]["n"].as_u64().unwrap()
-    };
     eventually(|| {
         let sweep = Sweep::hold();
         // Those a webhook of another test named are rightly read before all others.
@@ -323,15 +534,7 @@ fn read_beside(cookie: &str, repo: &str, more: &[&str], set: &str) -> (Vec<u64>,
             sweep.run();
             return Err(format!("webhooks named {named} repositories"));
         }
-        worker.sql(&format!(
-            "INSERT INTO works (id, repo, repository, branch, active, gone) \
-             {ten} SELECT 'made-' || i, 'aaa/made-' || i, 'aaa/made-' || i, 'main', 1, 1 FROM n"
-        ));
-        // Seen just now, so the schedule does not list the repositories again and drop them.
-        worker.sql(&format!(
-            "INSERT INTO repositories (repo, installation, default_branch, seen) \
-             {ten} SELECT 'aaa/made-' || i, 44, 'main', unixepoch() FROM n"
-        ));
+        make_ten();
         for statement in more {
             worker.sql(statement);
         }
@@ -343,9 +546,7 @@ fn read_beside(cookie: &str, repo: &str, more: &[&str], set: &str) -> (Vec<u64>,
         let kept = count("repositories WHERE repo LIKE 'aaa/made-%'");
         let read = count("start_reads WHERE repo LIKE 'aaa/made-%' AND read > 1");
         let shown = starts(cookie, repo);
-        for table in ["starts", "start_reads", "works", "repositories"] {
-            worker.sql(&format!("DELETE FROM {table} WHERE repo LIKE 'aaa/made-%'"));
-        }
+        drop_ten();
         assert_eq!(before, Vec::<u64>::new(), "it showed before it was read");
         // Another test's installation webhook lists them all again, which leaves no others.
         if kept < 10 {

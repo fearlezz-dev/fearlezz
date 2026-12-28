@@ -342,10 +342,15 @@ A run waiting for an environment or its timer is `waiting`, and Fearlezz's own r
 so neither counts. Pages read what is stored (`ee/host/src/starts.rs`) and ask GitHub only the
 person's role there, kept five minutes; the ten minute schedule asks GitHub for at most 5
 repositories each time: those a webhook named (a `workflow_run` said one is held, or one that was
-shown moved on), then those with some shown every hour,
-then any other the host holds works of once a day. One that holds none costs one call. A
-`workflow_run` that runs, a new commit or a closed pull request drops its own at once, and what was
-not read for two hours is not shown.
+shown moved on), the one tried longest ago first, so each gets its turn however often others are
+named or fail; then those with some shown every hour, then any other the host holds works of once a
+day. One that holds none costs one call, or three when the host keeps no installation token of it;
+one that holds some costs at most 44, so one run of the schedule at most 220. A `workflow_run` that
+runs, a new commit or a closed pull request drops its own at once, and what was not read for two
+hours is not shown; a read that failed, or that a webhook overtook, does not count as one. A read
+sees the newest 100 held runs and the 100 open pull requests updated last, looks at the first 10 of
+them that may wait, and at 3 held runs of each. In a repository with more, an older pull request
+that still waits is left out, also one that was shown before, and the page does not say so.
 
 `/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
 branch stands and how much of its open work waits for a person or fails, then the person's own

@@ -5,10 +5,18 @@
 //! Pages read what is stored and never ask GitHub for it, only what role the person has there,
 //! which is kept a few minutes. The schedule asks it, for at most `PER_RUN`
 //! repositories the host holds works of: one a webhook said holds a run is due at once, one with
-//! some stored every hour, any other once a day, for a webhook that never came. A repository
-//! that holds none costs one call. A webhook that says such a pull request moved on (its
-//! workflows run, it got a new commit, it closed) drops it at once. What was not read again for
-//! `TRUSTED` is not shown.
+//! some stored every hour, any other once a day, for a webhook that never came. A webhook that
+//! says such a pull request moved on (its workflows run, it got a new commit, it closed) drops it
+//! at once. What was not read again for `TRUSTED` is not shown.
+//!
+//! A repository that holds none costs one call, and two more when no installation token of it is
+//! kept (`github::installation_token`). One that holds some costs at most 44: those two, two lists,
+//! and for each of `PULLS` pull requests its runs and the jobs of `RUNS` of them. So one run of the
+//! schedule makes at most 220.
+//!
+//! Each list is GitHub's first page: the newest hundred held runs, and the hundred open pull
+//! requests updated last, of which the first `PULLS` that may wait are looked at. Beyond that an
+//! older pull request that still waits is left out, also one shown before, and nothing says so.
 
 use std::collections::HashMap;
 
@@ -35,12 +43,23 @@ const TRUSTED: i64 = 7_200;
 
 /// The repositories due: those a webhook named first (`due` 0), then those with a workflow stored,
 /// so what waits is read again before pages stop trusting it, then the rest, never read first.
+/// Those a webhook named take turns, the one tried longest ago first, so none waits for good behind
+/// others that webhooks name again and again, whatever is stored of them or came of asking.
 const DUE: &str = "SELECT r.repo, COALESCE(s.hinted, 0) AS hinted, \
      (SELECT w.repository FROM works w WHERE w.repo = r.repo LIMIT 1) AS repository \
      FROM repositories r LEFT JOIN start_reads s ON s.repo = r.repo \
      WHERE COALESCE(s.due, 1) <= ?1 AND EXISTS (SELECT 1 FROM works w WHERE w.repo = r.repo) \
-     ORDER BY COALESCE(s.due, 1) > 0, NOT EXISTS (SELECT 1 FROM starts f WHERE f.repo = r.repo), \
+     ORDER BY COALESCE(s.due, 1) > 0, \
+     CASE WHEN s.due <= 0 THEN COALESCE(s.tried, 0) END, \
+     NOT EXISTS (SELECT 1 FROM starts f WHERE f.repo = r.repo), \
      COALESCE(s.due, 1), r.repo LIMIT ?2";
+
+/// The repositories `?1` (a JSON list) are tried at `?2`. Written before GitHub is asked, so it
+/// counts as their turn whatever comes of it, and a webhook that comes meanwhile finds their row
+/// to count in.
+const TRY: &str = "INSERT INTO start_reads (repo, due, tried) \
+     SELECT value, 1, ?2 FROM json_each(?1) WHERE true \
+     ON CONFLICT (repo) DO UPDATE SET tried = excluded.tried";
 
 /// What pages show of the repositories `?1` (a JSON list), read since `?2`.
 const SHOWN: &str = "SELECT s.repo, s.repository, s.pull, s.title, s.url, s.since \
@@ -144,10 +163,10 @@ pub(crate) async fn refresh(env: &Env, config: &Config) -> worker::Result<()> {
         .all()
         .await?
         .results::<Due>()?;
-    // Each has its row before GitHub is asked, so a webhook that comes meanwhile is counted.
-    db.prepare("INSERT OR IGNORE INTO start_reads (repo, due) SELECT value, 1 FROM json_each(?1)")
+    db.prepare(TRY)
         .bind(&[
             serde_json::to_string(&due.iter().map(|d| d.repo.as_str()).collect::<Vec<_>>())?.into(),
+            (now() as f64).into(),
         ])?
         .run()
         .await?;

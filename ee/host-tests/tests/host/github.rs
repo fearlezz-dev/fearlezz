@@ -333,6 +333,9 @@ impl FakeGitHub {
                     ("owner/unstarted".to_owned(), reviewed(true, 44)),
                     ("owner/unheard".to_owned(), reviewed(true, 44)),
                     ("owner/backlog".to_owned(), reviewed(true, 44)),
+                    ("owner/turns".to_owned(), reviewed(true, 44)),
+                    ("owner/overlap".to_owned(), reviewed(true, 44)),
+                    ("owner/many".to_owned(), reviewed(true, 44)),
                     // A repository's proof health: only its own test writes runs to it.
                     ("owner/health".to_owned(), reviewed(true, 19)),
                     // A private repository whose live pages end with their access: each person

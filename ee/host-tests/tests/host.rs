@@ -933,6 +933,18 @@ fn main() {
             starts::a_held_workflow_is_read_again_before_repositories_never_read,
         ),
         (
+            "a_repository_a_webhook_named_gets_its_turn_however_often_others_are",
+            starts::a_repository_a_webhook_named_gets_its_turn_however_often_others_are,
+        ),
+        (
+            "a_webhook_during_a_read_wins_over_what_it_found",
+            starts::a_webhook_during_a_read_wins_over_what_it_found,
+        ),
+        (
+            "one_read_looks_at_so_many_pull_requests_and_runs_only",
+            starts::one_read_looks_at_so_many_pull_requests_and_runs_only,
+        ),
+        (
             "the_overview_asks_each_person_only_what_they_may_do",
             home::the_overview_asks_each_person_only_what_they_may_do,
         ),
