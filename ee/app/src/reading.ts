@@ -17,6 +17,32 @@ export type Said = Exclude<HomeState, { kind: "signed-out" }>;
  * for the read already under way. */
 export type Reading = { said: Accessor<Said>; home: Accessor<Home | undefined>; now: Accessor<number>; read: () => Promise<void> };
 
+/** Calls `read` for as long as the calling component is shown and its page is seen: every `every`
+ * milliseconds, and at once when the person comes back to the page. */
+export function whileSeen(read: () => void, every: Accessor<number>): void {
+  onMount(() => {
+    const back = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    // A page the browser kept and shows again, as after Back.
+    const kept = (e: PageTransitionEvent) => {
+      if (e.persisted) back();
+    };
+    createEffect(() => {
+      const again = setInterval(back, every());
+      onCleanup(() => clearInterval(again));
+    });
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    window.addEventListener("pageshow", kept);
+    onCleanup(() => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+      window.removeEventListener("pageshow", kept);
+    });
+  });
+}
+
 /** Reads the person's home for as long as the calling component is shown, from what the host said
  * `first`. Signed out elsewhere, the page opens again as anyone sees it. */
 export function keepReading(first: Said): Reading {
@@ -34,27 +60,7 @@ export function keepReading(first: Said): Reading {
     if (next.kind === "home") setHome(next.home);
   };
   const read = () => (under ??= ask().finally(() => (under = undefined)));
-  onMount(() => {
-    const back = () => {
-      if (document.visibilityState === "visible") void read();
-    };
-    // A page the browser kept and shows again, as after Back.
-    const kept = (e: PageTransitionEvent) => {
-      if (e.persisted) back();
-    };
-    const every = createMemo(() => (home()?.finding && reads() < FINDS ? FINDING : EVERY));
-    createEffect(() => {
-      const again = setInterval(back, every());
-      onCleanup(() => clearInterval(again));
-    });
-    document.addEventListener("visibilitychange", back);
-    window.addEventListener("focus", back);
-    window.addEventListener("pageshow", kept);
-    onCleanup(() => {
-      document.removeEventListener("visibilitychange", back);
-      window.removeEventListener("focus", back);
-      window.removeEventListener("pageshow", kept);
-    });
-  });
+  const every = createMemo(() => (home()?.finding && reads() < FINDS ? FINDING : EVERY));
+  whileSeen(() => void read(), every);
   return { said, home, now, read };
 }

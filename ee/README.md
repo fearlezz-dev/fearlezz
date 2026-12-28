@@ -26,7 +26,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
 | **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
-| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging) |
+| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging), and reading a repository's releases for its page |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
 `<APP_ORIGIN>/api/github/webhook` with the webhook secret. GitHub also sends every app the
@@ -198,14 +198,34 @@ holds its listing inline (a `<script type="application/json" id="data">` block, 
 escaped), so it draws before its live connection opens.
 
 The page sits in the shell with no sidebar: the repository's name and where its default branch
-stands, then five sections stacked in its one scrolling region, which keys 1 to 5 and the
-palette jump to (a sixth, admin, comes later).
+stands, then what needs action and six sections stacked in its one scrolling region; keys 1 to
+6 and the palette jump to the sections.
+
+- **What needs action** (`ee/app/src/guidance.ts`) comes first, each line with the way there: the
+  default branch when it failed, stopped, conflicts or waits for a person (after a local
+  run only for its conflict and what waited before it, since that moves no review; beside the name it says only
+  that it is one, as `/repositories` does), the first open change that needs something with what it asks (also while a local run of
+  it goes, which moves no review; while its newest run is CI's and still going, what waits is known once
+  that is done), how many more do, and what Admin holds that does not settle by itself (a stuck
+  review, unless its work is counted already as stopped, whose own page says why, or a record GitHub refused; what is only owed goes out by
+  itself). It reads the same listing and admin answer as the sections below, asks nothing of its
+  own, and says that no change needs action only while the page is connected, with beside it that
+  more works may be open than are listed, that whether the default branch or an open pull request
+  that asks nothing passes in CI is not known while its newest run is a local one, or that what
+  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
+  says when they may not be all: the same of open works and of local runs, or Admin could not be
+  loaded or looks only at some. Admin is read again every
+  minute while the page is seen, and when the person comes back to it, but not while a weaker
+  proof is being confirmed, nor once a read somebody asked for failed, until Try again.
+  A local run on a branch without a pull request, or on the default branch while its name is not
+  known, still hides a failure CI had there without a word of it.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
   closed works are left out. Newest
   activity first in each group (when the work last changed: `works.active`, set by every write
-  that bumps its `seq`), at most 200. A row shows its branch, its pull request's number and
+  that bumps its `seq`), at most 200, with closed works only listed where open ones leave room
+  (`cut` says that more may be open than that). A row shows its branch, its pull request's number and
   title when a run named one, where it stands, and what waits on it: pictures of its head
   without a verdict, open notes, and a weakening to accept. Where it stands is where the stored
   review of its head says (`Listed::worded`), the same review the work page shows, so the home
@@ -244,12 +264,20 @@ palette jump to (a sixth, admin, comes later).
   that sets the pace; section 3 how often a run passed, the checks and tests that are flaky, the check that fails
   most and every run's failed checks; section 4 each check's time trend over the runs, the quick
   steady ones folded.
-- **5 Releases**: the host keeps no releases yet, so it says so.
+- **5 Releases** reads `GET /api/v2/releases/<owner>/<repo>`: at most ten published releases, the
+  last published first, each leading to its page on GitHub. The host only reads them, as the
+  app, with the Contents access it has, and leaves out drafts, which GitHub lists to an app that
+  may write. None published, releases GitHub does not show the app, and a GitHub that did not
+  answer (try again) are told apart. The host reads GitHub's list in pages of
+  100, only until it has more than ten published ones, and shows the last published of those.
+  GitHub does not document the order of that list, so with more releases than were read, a newer
+  one may be missing; the page then links to all of them on GitHub.
+- **6 Admin**: what the automation could not settle by itself.
 
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
 the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
 Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository", "main",
-"works": [...]}`, then `{"kind": "work", ...}` with one work as it now stands each time that
+"works": [...], "cut"?}`, then `{"kind": "work", ...}` with one work as it now stands each time that
 work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
 overview page; `fearlezz --all` prints text.
 
@@ -492,9 +520,10 @@ gets the permission. Its person is asked again.
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
+| `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, the last published first of those read (**5 Releases** above), kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
-| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
+| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked, at how many open works, and `cut` when that is as many as the section looks at. `401` without a session. |
 | `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch the 100 most active open works of the repository are asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
 | `POST /api/v2/owed/send` | Body `{"repository"}`: every record GitHub is owed for the repository is due now, and each work's room sends it. `202 {"works"}`. `403` without write access. |
 | `GET /api/v2/settings` | The session's person's own settings: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends", "signed_in", "client"}], "shares": [{"id", "hidden", "repository", "branch", "pull", "title", "path", "made_at", "opened", "opened_at"}]}`. A CLI says when it signed in and which Fearlezz its `User-Agent` named (`null` for one older than those columns). A share of a repository the person can no longer read is `"hidden": true` and names nothing of it, so they can still revoke it. Sign ins and shares are the person's by their GitHub user id, never their login, so someone who takes a login another person gave up sees nothing of theirs; rows from before ids were kept learned them from a sign in of the same login (`0021_people_by_id.sql`), and one nothing knew the id of is nobody's. `401` without a session. |

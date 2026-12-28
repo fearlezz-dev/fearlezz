@@ -35,7 +35,12 @@ main?: string | null,
 /**
  * Its works, newest activity first.
  */
-works: Array<Listed>, } | { "kind": "work" } & Listed;
+works: Array<Listed>, 
+/**
+ * Whether more of its works may be open than the host lists, so what is not here may need
+ * something too.
+ */
+cut?: boolean, } | { "kind": "work" } & Listed;
 
 export type Home = { 
 /**

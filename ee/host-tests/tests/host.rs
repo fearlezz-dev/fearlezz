@@ -39,6 +39,8 @@ mod owner;
 mod push;
 #[path = "host/reconcile.rs"]
 mod reconcile;
+#[path = "host/releases.rs"]
+mod releases;
 #[path = "host/repository.rs"]
 mod repository;
 #[path = "host/share.rs"]
@@ -759,6 +761,10 @@ fn main() {
             share::a_writer_makes_lists_and_revokes_share_links_and_a_reader_cannot,
         ),
         (
+            "an_open_work_is_listed_before_any_closed_one",
+            repository::an_open_work_is_listed_before_any_closed_one,
+        ),
+        (
             "the_repository_page_lists_its_works_with_what_waits",
             repository::the_repository_page_lists_its_works_with_what_waits,
         ),
@@ -981,6 +987,30 @@ fn main() {
         (
             "the_policy_decides_who_writes_notes",
             access::the_policy_decides_who_writes_notes,
+        ),
+        (
+            "releases_are_the_published_ones_newest_first",
+            releases::releases_are_the_published_ones_newest_first,
+        ),
+        (
+            "a_private_repositorys_releases_show_only_to_who_may_read_it",
+            releases::a_private_repositorys_releases_show_only_to_who_may_read_it,
+        ),
+        (
+            "releases_github_does_not_give_are_never_called_none",
+            releases::releases_github_does_not_give_are_never_called_none,
+        ),
+        (
+            "releases_behind_many_drafts_are_still_found",
+            releases::releases_behind_many_drafts_are_still_found,
+        ),
+        (
+            "kept_releases_that_no_longer_read_are_asked_again",
+            releases::kept_releases_that_no_longer_read_are_asked_again,
+        ),
+        (
+            "releases_are_read_only_as_far_as_they_are_needed",
+            releases::releases_are_read_only_as_far_as_they_are_needed,
         ),
         (
             "the_cli_is_told_the_newest_release_and_the_lowest_version_taken",

@@ -587,13 +587,13 @@ pub struct Latest {
     pub failed: u32,
 }
 
-/// One message on a repository page's live connection: every work first, newest activity
+/// One message on a repository page's live connection: its works first, newest activity
 /// first, then each work again as it changes.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Listing {
-    /// Every work of the repository as of now.
+    /// The works of the repository as of now, as many as the host lists.
     Snapshot {
         /// `owner/name` as GitHub spells it.
         repository: String,
@@ -602,6 +602,10 @@ pub enum Listing {
         main: Option<String>,
         /// Its works, newest activity first.
         works: Vec<Listed>,
+        /// Whether more of its works may be open than the host lists, so what is not here may need
+        /// something too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cut: bool,
     },
     /// One work as it is now.
     Work(Box<Listed>),
