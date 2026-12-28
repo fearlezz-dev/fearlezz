@@ -995,6 +995,22 @@ fn main() {
             varying::an_open_page_hears_only_evidence_of_files_the_host_knows,
         ),
         (
+            "a_part_linked_to_a_film_stands_by_the_evidence_the_host_believes",
+            varying::a_part_linked_to_a_film_stands_by_the_evidence_the_host_believes,
+        ),
+        (
+            "a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs",
+            varying::a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs,
+        ),
+        (
+            "a_gate_is_done_though_its_legs_cannot_be_read",
+            varying::a_gate_is_done_though_its_legs_cannot_be_read,
+        ),
+        (
+            "a_gate_hears_legs_its_page_no_longer_shows",
+            varying::a_gate_hears_legs_its_page_no_longer_shows,
+        ),
+        (
             "a_run_is_done_and_asks_though_its_evidence_cannot_be_read",
             varying::a_run_is_done_and_asks_though_its_evidence_cannot_be_read,
         ),

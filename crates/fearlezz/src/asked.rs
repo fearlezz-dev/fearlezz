@@ -231,7 +231,7 @@ impl Ran {
                 Some(ran) if ran.key == wt.inputs(check)?.key => ctx.store.get(ran.key, ran.result),
                 _ => None,
             };
-            let Some(result) = result else {
+            let Some(result) = result.filter(|r| !r.may_be_unread()) else {
                 let away = Away::Skipped("it has not run on this code".into());
                 checks.push(proof::not_run(check, stage, &away));
                 continue;

@@ -7,7 +7,7 @@ use super::*;
 
 use fearlezz_proof::asked::{Asked, Link, MAX_TEXT, Part};
 
-fn part(text: &str, links: &[&str]) -> Part {
+pub(super) fn part(text: &str, links: &[&str]) -> Part {
     Part {
         links: links.iter().filter_map(|l| Link::parse(l)).collect(),
         ..Part::new(text)
@@ -29,21 +29,21 @@ fn wanted(purpose: &str) -> String {
 }
 
 /// The `pull_request` webhook of `action`, with `body` as the description GitHub holds from then.
-fn described(action: &str, number: u64, branch: &str, head: &str, body: Option<&str>) {
+pub(super) fn described(action: &str, number: u64, branch: &str, head: &str, body: Option<&str>) {
     let mut payload = pull_request(action, number, branch, head);
     payload["pull_request"]["body"] = json!(body);
     let answer = webhook("pull_request", &payload);
     assert_eq!(answer.status, 202, "{}", answer.text());
 }
 
-fn asked_of(path: &str) -> Value {
+pub(super) fn asked_of(path: &str) -> Value {
     let page = live(path, &[]);
     assert_eq!(page.status, 200, "{path}: {}", page.text());
     page.json()["what_for"].clone()
 }
 
 /// Where each part of `asked` stands.
-fn stands(asked: &Value) -> Vec<&str> {
+pub(super) fn stands(asked: &Value) -> Vec<&str> {
     let parts = asked["parts"].as_array().unwrap();
     parts
         .iter()
