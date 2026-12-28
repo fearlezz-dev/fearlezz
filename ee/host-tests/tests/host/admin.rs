@@ -588,7 +588,10 @@ pub(crate) fn an_accept_of_a_job_renamed_or_split_since_records_nothing() {
     for (pull, name, split) in [(651, "prove", false), (652, "proof", true)] {
         let head = commit(&format!("a{pull}"));
         let branch = format!("admin/{name}-{pull}");
-        webhook("pull_request", &pull_request("opened", pull, &branch, &head));
+        webhook(
+            "pull_request",
+            &pull_request("opened", pull, &branch, &head),
+        );
         let job = Job::pull("owner/review", pull, &branch);
         let ran = |job: &Job, name: &str, was: &str| {
             let mut body = job.opening(&["tests"]);
@@ -626,7 +629,11 @@ pub(crate) fn an_accept_of_a_job_renamed_or_split_since_records_nothing() {
             assert!(!again, "{pull} {when}: {failed:?}");
         };
         refused("before the newer one is accepted");
-        assert_eq!(accepts(&head), Vec::<Value>::new(), "{pull}: nothing is kept");
+        assert_eq!(
+            accepts(&head),
+            Vec::<Value>::new(),
+            "{pull}: nothing is kept"
+        );
         let body = json!({ "head": head, "weakened": review["weakened"] });
         let answer = say(&newer, "accept", Some(&admin), &[], &body);
         assert_eq!(answer.status, 201, "{pull}: {}", answer.text());
@@ -675,7 +682,10 @@ pub(crate) fn an_accept_records_nothing_while_github_does_not_order_two_ci_runs(
     ] {
         let head = commit(&format!("a{pull}"));
         let branch = format!("admin/unordered-{pull}");
-        webhook("pull_request", &pull_request("opened", pull, &branch, &head));
+        webhook(
+            "pull_request",
+            &pull_request("opened", pull, &branch, &head),
+        );
         let job = Job {
             unnumbered,
             ..Job::pull("owner/review", pull, &branch)
@@ -703,7 +713,11 @@ pub(crate) fn an_accept_records_nothing_while_github_does_not_order_two_ci_runs(
         for (run, name) in [(&one, "proof"), (&other, "prove")] {
             let answer = accept(run, name);
             assert_eq!(answer.status, 409, "{pull} {name}: {}", answer.text());
-            assert!(answer.text().contains("did not say which"), "{}", answer.text());
+            assert!(
+                answer.text().contains("did not say which"),
+                "{}",
+                answer.text()
+            );
         }
         assert_eq!(accepts(&head), kept, "{pull}: the accept stays as it was");
         assert_eq!(github.reruns("owner/review", one_run), reruns, "{pull}");

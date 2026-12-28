@@ -1068,7 +1068,14 @@ fn runs_whose_order_nothing_tells_are_not_accepted() {
             in_workflow(gate_run("gate2", &["mac"], 1, false), 2, 1),
             with_turn(run("a1", "aaa", RunState::Done, &[]), to),
         ];
-        for runs in [split, whole, renamed, split_since] {
+        // Review keeps the newest opened run of each job, so it shows both only of two jobs.
+        let (one, two) = (&["new"][..], &["new", "old"][..]);
+        for (runs, shown) in [
+            (split, one),
+            (whole, one),
+            (renamed, two),
+            (split_since, two),
+        ] {
             for (run, _) in &runs {
                 let word = review::word_of(&run.id, "aaa", &runs, &two_legs().legs);
                 assert_eq!(word, Word::Unclear, "{what}: {}", run.id);
@@ -1076,7 +1083,7 @@ fn runs_whose_order_nothing_tells_are_not_accepted() {
             let [newer, older] = runs;
             let older = weakens(older, "old", &["x"]);
             let both = [weakens(newer.clone(), "new", &["y"]), older.clone()];
-            let shown = vec!["new".to_owned(), "old".to_owned()];
+            let shown = shown.iter().map(|was| (*was).to_owned()).collect();
             assert_eq!(offered(&both, &two_legs()), (shown, None), "{what}");
             let mut cancelled = [newer, older];
             cancelled[0].0.state = RunState::Cancelled;
@@ -1176,7 +1183,11 @@ fn a_job_renamed_or_split_since_is_shown_but_never_accepted() {
         let nothing = [newer.clone(), old.clone()];
         assert_eq!(acceptable(&nothing, &two_legs()), [id.as_str()], "{id}");
         let shown = (vec!["old".to_owned()], None);
-        assert_eq!(offered(&nothing, &two_legs()), shown, "{id} weakens nothing");
+        assert_eq!(
+            offered(&nothing, &two_legs()),
+            shown,
+            "{id} weakens nothing"
+        );
         for (hows, shown) in [(&["x"][..], vec!["new"]), (&["y"], vec!["new", "old"])] {
             let shown: Vec<String> = shown.into_iter().map(str::to_owned).collect();
             let runs = [weakens(newer.clone(), "new", hows), old.clone()];
