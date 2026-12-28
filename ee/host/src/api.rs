@@ -99,6 +99,10 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
     let repository = match &writer {
         Writer::Ci(token) => {
             ci_may_open(token, &open)?;
+            // Which workflow run is newer decides whose accept counts: only GitHub says it.
+            if let Source::Ci { turn, .. } = &mut open.source {
+                turn.clone_from(&token.turn);
+            }
             token.repository.clone()
         }
         Writer::Local(person) => {

@@ -831,10 +831,10 @@ async fn accept_as(
         let refused = match word {
             Word::Current => None,
             Word::Replaced => Some(
-                "a newer CI run of this commit took this one's place, so nothing was accepted; once it is done, load the page again to see what it weakens",
+                "a newer CI run of this commit took this one's place, so nothing was accepted; once it is done, load the page again to see what it weakens, and push again when the page still shows the same",
             ),
             Word::Unclear => Some(
-                "which of two CI runs of this commit is newer is unclear, so nothing was accepted; push again for a new one",
+                "GitHub did not say which of two CI runs of this commit is newer, so nothing was accepted; push again for a new one",
             ),
         };
         if let Some(why) = refused {

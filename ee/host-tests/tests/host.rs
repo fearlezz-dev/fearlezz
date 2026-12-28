@@ -1217,6 +1217,7 @@ fn main() {
         ("an_accept_of_a_run_a_newer_one_replaced_records_nothing", admin::an_accept_of_a_run_a_newer_one_replaced_records_nothing),
         ("an_accept_of_an_older_split_proof_records_nothing", admin::an_accept_of_an_older_split_proof_records_nothing),
         ("a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted", admin::a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted),
+        ("an_older_run_whose_first_runner_came_late_is_neither_offered_nor_accepted", admin::an_older_run_whose_first_runner_came_late_is_neither_offered_nor_accepted),
         ("send_now_needs_write_access", admin::send_now_needs_write_access),
         ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
         ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
@@ -5711,6 +5712,8 @@ struct Job {
     sha: Option<String>,
     /// The workflow file its workflow run came from.
     workflow: &'static str,
+    /// Its workflow run's number, by default its id.
+    number: Option<u64>,
     /// When it is the gate of a split proof, the plan of its attempt.
     gate: Option<Vec<String>>,
 }
@@ -5739,6 +5742,7 @@ impl Job {
             event: None,
             sha: None,
             workflow: PROOF_WORKFLOW,
+            number: None,
             gate: None,
         }
     }
@@ -5757,6 +5761,7 @@ impl Job {
             event: None,
             sha: None,
             workflow: PROOF_WORKFLOW,
+            number: None,
             gate: None,
         }
     }
@@ -5800,6 +5805,14 @@ impl Job {
     fn from(&self, path: &'static str) -> Job {
         Job {
             workflow: path,
+            ..self.clone()
+        }
+    }
+
+    /// The same job in the workflow's `number`th run.
+    fn numbered(&self, number: u64) -> Job {
+        Job {
+            number: Some(number),
             ..self.clone()
         }
     }
@@ -5907,6 +5920,8 @@ impl Job {
             "sha": self.sha.as_deref().unwrap_or(&self.head),
             "run_id": self.workflow_run.to_string(),
             "run_attempt": self.attempt.to_string(),
+            "run_number": self.number.unwrap_or(self.workflow_run).to_string(),
+            "workflow_ref": format!("{}/{}@{git_ref}", self.repository, self.workflow),
             "iat": now,
             "nbf": now,
             "exp": now + 300,

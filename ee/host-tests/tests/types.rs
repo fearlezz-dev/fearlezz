@@ -9,7 +9,7 @@ use std::path::Path;
 use fearlezz_proof::early::Early;
 use fearlezz_proof::events::{
     Change, Home, Latest, Listed, Listing, Live, Run, RunCheck, RunState, Share, Snapshot, Source,
-    Standing as ListedStanding, Waiting, Watched, Work, WorkChange,
+    Standing as ListedStanding, Turn, Waiting, Watched, Work, WorkChange,
 };
 use fearlezz_proof::findings::{Finding, Level};
 use fearlezz_proof::floor::Weakening;
@@ -102,6 +102,7 @@ fn declarations() -> String {
         Pull::decl(&cfg),
         Run::decl(&cfg),
         RunState::decl(&cfg),
+        Turn::decl(&cfg),
         Source::decl(&cfg),
         RunCheck::decl(&cfg),
         Look::decl(&cfg),

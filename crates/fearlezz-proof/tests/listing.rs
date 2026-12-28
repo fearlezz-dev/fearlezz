@@ -36,6 +36,7 @@ fn listed(
                 planned: Vec::new(),
                 workflow: None,
                 gate: false,
+                turn: None,
             },
             state,
             failed,

@@ -557,19 +557,19 @@ gets the permission. Its person is asked again.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
   of it weakens, which failed its proof job. The page sends what it showed, and the host records
   nothing when the run weakens anything else: a review covers every live run of the head and may be
-  older than the run. Nor when a newer CI run of the commit took the run's place, asked in the
-  work's room as it writes: the same leg ran again without being cancelled (the live run, as review
-  reads it), the gate of a split proof ran after the leg or a leg after the gate, another workflow
-  run split the proof anew, or a later attempt ran the same job while GitHub has not named both, so
-  they may be one leg. Which of two workflow runs split the proof last is read from when each leg
-  both ran first opened (`review::word_of`), not from their ids or gates: a gate waits for its
-  slowest leg, so an older one may open last, and running a workflow again proves its old merge
-  commit, so a leg that first opened in a later attempt makes it no newer. Two are both refused,
-  until a new CI run comes, when nothing says which is newer: their legs opened in turn, they
-  overlapped and share no leg that tells, or nothing of one's first attempt reached the host. When a
-  leg a newer plan left out weakens something else than the newer run, review shows both and the
-  accept is refused, until a push. A local run takes no CI run's place. Review names the run an accept is of (`to_accept`), and when live runs
-  read one weakening differently, since the base branch moved between them, shows that run's. The
+  older than the run. Nor when a newer CI run of the commit, not cancelled, took the run's place, asked
+  in the work's room as it writes (`review::word_of`): one of the same leg, or of the same job while
+  GitHub has not named both; for a split proof any run of another workflow run, also when its plan
+  left the leg out, and within one the gate after a leg or a leg after the gate. Within a workflow
+  run the later run is the newer one. Of two, only the run number says, which the host takes from
+  the job's signed token (`turn` in its source, over whatever the job sends) and compares only
+  within one workflow file; without two such numbers both are refused, until a push. Neither ids nor
+  what opened first say it: a runner may come late, and running a workflow again proves its old merge
+  commit. A local run takes no CI run's place. Review still reads the run of each leg that opened
+  last, but names the run an accept is of (`to_accept`) and shows what that one weakens first. A
+  weakening two runs read differently, since the base branch moved between them, is shown once; when
+  another live run weakens something else, review shows both and the accept is refused, until a
+  push. The
   host keeps it and runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
   actions/runs/{run_id}/attempts/{attempt}/jobs`) and re-runs the run's own job when it failed

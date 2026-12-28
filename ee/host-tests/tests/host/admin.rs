@@ -454,7 +454,8 @@ pub(crate) fn a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepte
         look["items"][0]["change"] = json!("same");
         let (old_run, new_run) = (2000 + pull, 1000 + pull);
         let job = Job::pull("owner/review", pull, &branch);
-        let (old, new) = (job.at(&head, old_run), job.at(&head, new_run));
+        let old = job.at(&head, old_run).numbered(pull * 10);
+        let new = job.at(&head, new_run).numbered(pull * 10 + 1);
         let ran =
             |job: &Job, was: &str| proven(job, &look, &files, &json!({ "weakened": reads(was) }));
         let leg = |job: &Job| job.on("runner-linux").leg("linux", &["linux"]);
@@ -522,6 +523,55 @@ pub(crate) fn a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepte
         refused(&old_gate);
         assert_eq!(accepts(&head), kept, "{late}: the newer accept stays");
     }
+}
+
+/// The older of two workflow runs got its first runner only once the newer one was done, and its
+/// job says it is the newest: the host goes by the number GitHub signed. Review keeps the run that
+/// opened last, but only the newer one is offered and accepted.
+pub(crate) fn an_older_run_whose_first_runner_came_late_is_neither_offered_nor_accepted() {
+    let github = &world().github;
+    let head = commit("a649");
+    let branch = "admin/queued";
+    webhook("pull_request", &pull_request("opened", 649, branch, &head));
+    let reads = |was: &str| {
+        let mut weakened = weakenings();
+        weakened[0]["was"] = json!(format!("[check.tests]\nrun = \"{was}\"\n"));
+        weakened
+    };
+    let job = Job::pull("owner/review", 649, branch);
+    let ran = |workflow_run: u64, number: u64, was: &str| {
+        let job = job.at(&head, workflow_run).numbered(number);
+        let mut body = job.opening(&["tests"]);
+        body["source"]["turn"] = json!({
+            "workflow": format!("owner/review/{PROOF_WORKFLOW}"),
+            "number": 1_000_000 - number,
+        });
+        let answer = job.open_answer(&body);
+        assert_eq!(answer.status, 201, "{}", answer.text());
+        let run = answer.json()["run"].as_str().unwrap_or_default().to_owned();
+        let extra = json!({ "weakened": reads(was) });
+        let answer = job.close_with(&run, &[entry("tests", "passed")], &[], &[], &extra);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let id = workflow_run * 10;
+        github.job_ended("owner/review", workflow_run, id, "proof", RUNNER, "failure");
+        run
+    };
+    let newer = ran(1649, 6492, "new");
+    let older = ran(2649, 6491, "old");
+    let review = review_of(649);
+    assert_eq!(review["to_accept"], json!(newer), "{review:#}");
+    assert_eq!(review["weakened"], reads("new"), "{review:#}");
+
+    let admin = sign_in("admin-code", "/");
+    let body = json!({ "head": head, "weakened": reads("old") });
+    let answer = say(&older, "accept", Some(&admin), &[], &body);
+    assert_eq!(answer.status, 409, "{}", answer.text());
+    assert_eq!(accepts(&head), Vec::<Value>::new(), "nothing is kept");
+    assert_eq!(github.reruns("owner/review", 2649), [], "the older job");
+    let body = json!({ "head": head, "weakened": review["weakened"] });
+    let answer = say(&newer, "accept", Some(&admin), &[], &body);
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    assert_eq!(github.reruns("owner/review", 1649).len(), 1, "its own job");
 }
 
 pub(crate) fn send_now_needs_write_access() {

@@ -35,6 +35,26 @@ pub struct File {
     pub size: u64,
 }
 
+/// Which run of its workflow a workflow run is, as GitHub counts them. Running one again keeps its
+/// number, and runs of two workflows are counted apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Turn {
+    /// The workflow file with its repository (`owner/name/.github/workflows/proof.yml`), the
+    /// caller's for a reusable workflow.
+    pub workflow: String,
+    /// Its run number (`GITHUB_RUN_NUMBER`).
+    pub number: u64,
+}
+
+impl Turn {
+    /// Whether it began after `other`; none when their numbers do not say.
+    pub fn after(&self, other: &Turn) -> Option<bool> {
+        (self.workflow == other.workflow && self.number != other.number)
+            .then_some(self.number > other.number)
+    }
+}
+
 /// Where a run runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -70,6 +90,10 @@ pub enum Source {
         /// check, combines the legs' proofs, and names the plan of its attempt in `planned`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         gate: bool,
+        /// Which run of its workflow it is. The host alone writes it, from the job's signed
+        /// token, over whatever the job says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<Turn>,
     },
     /// A developer's machine, signed in to the host: unproven, and never reviewed, though a
     /// person may leave notes on its pictures.

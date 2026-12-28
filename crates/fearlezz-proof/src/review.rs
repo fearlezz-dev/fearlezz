@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::early::Early;
-use crate::events::{Run, RunCheck, RunState, Source};
+use crate::events::{Run, RunCheck, RunState, Source, Turn};
 use crate::floor::{Part, Weakening};
 use crate::look::Item;
 use crate::media::Marks;
@@ -891,6 +891,19 @@ fn job_of(run: &Run) -> Option<&str> {
     }
 }
 
+/// The turn GitHub's token gave a CI run.
+fn turn_of(run: &Run) -> Option<&Turn> {
+    match &run.source {
+        Source::Ci { turn, .. } => turn.as_ref(),
+        Source::Local { .. } => None,
+    }
+}
+
+/// The workflow run of a CI run.
+fn workflow_run(run: &Run) -> Option<u64> {
+    attempt_of(run).map(|(id, _)| id)
+}
+
 /// The workflow run and attempt of a CI run.
 fn attempt_of(run: &Run) -> Option<(u64, u32)> {
     match &run.source {
@@ -923,7 +936,19 @@ pub fn review(
     notes: &[Note],
     accept: Option<&Accept>,
 ) -> Review {
-    let seen = legs_of(head, runs, &actions.legs);
+    // Each leg, with its newest run, and its newest run that did not end without its proof,
+    // if it has one.
+    let mut seen: Vec<(Leg<'_>, &Run, Option<&ProvenRun>)> = Vec::new();
+    for entry in runs {
+        let Some(leg) = Leg::of(&entry.0, head, &actions.legs) else {
+            continue;
+        };
+        let counts = (entry.0.state != RunState::Cancelled).then_some(entry);
+        match seen.iter_mut().find(|(l, ..)| *l == leg) {
+            Some((_, _, chosen)) => *chosen = chosen.or(counts),
+            None => seen.push((leg, &entry.0, counts)),
+        }
+    }
     // The plans that count: the newest attempt of each workflow run of the head, since running
     // it again plans anew and may leave out a leg whose pass it reuses. A leg's run and the
     // gate's name the plan, the gate's also when it is empty.
@@ -1014,25 +1039,26 @@ pub fn review(
         .into_iter()
         .filter(|n| pictures.iter().any(|p| n.on(&p.check, &p.name)))
         .collect();
-    // What the head weakens, as the newest run that may be accepted reads it, then whatever else
-    // the live runs weaken. Two of them may read one weakening differently, when the base branch
-    // moved between them, and the host holds an accept to exactly what its run weakens.
-    let weaker: Vec<(&str, &[Weakening])> = runs
-        .iter()
-        .filter(|(run, _)| run.state == RunState::Done && live.iter().any(|(l, _)| l.id == run.id))
-        .filter_map(|(run, proof)| Some((run.id.as_str(), proof.as_ref()?.weakened.as_slice())))
-        .filter(|(_, weakened)| !weakened.is_empty())
-        .collect();
-    let to_accept = weaker
-        .iter()
-        .find(|(id, _)| word_of(id, head, runs, &actions.legs) == Word::Current);
+    // What the live runs weaken, first as the run to accept reads it, which need not be live: a run
+    // of an older workflow run may have opened last. Two runs may read one weakening differently,
+    // when the base branch moved between them, and the host holds an accept to exactly what its
+    // run weakens.
+    let live_weaker = || {
+        live.iter()
+            .filter_map(|(_, proof)| proof.as_ref())
+            .flat_map(|proof| &proof.weakened)
+    };
+    let to_accept = live_weaker()
+        .next()
+        .and_then(|_| to_accept(head, runs, &actions.legs));
     let mut weakened: Vec<Weakening> = Vec::new();
-    for w in to_accept.into_iter().chain(&weaker).flat_map(|(_, w)| *w) {
+    let read_by_it = to_accept.iter().flat_map(|(_, weakened)| *weakened);
+    for w in read_by_it.chain(live_weaker()) {
         if !weakened.iter().any(|k| accepted_as(k) == accepted_as(w)) {
             weakened.push(w.clone());
         }
     }
-    let to_accept = to_accept.map(|(id, _)| (*id).to_owned());
+    let to_accept = to_accept.map(|(run, _)| run.id.clone());
     // A proof is a CI run's word, and the preview becomes a link on the page and in the
     // pull request's comment, so only a plain web address is taken.
     let preview = live
@@ -1126,173 +1152,97 @@ fn web_address(url: &str) -> bool {
 /// A run with its proof once done.
 type ProvenRun = (Run, Option<Proof>);
 
-/// A leg, with its newest run, and its newest run that did not end without its proof, if it has
-/// one: the live one, which review reads.
-type Seen<'a> = (Leg<'a>, &'a Run, Option<&'a ProvenRun>);
-
-/// Every leg CI runs of `head` proved, from the work's runs, newest first, and the job names
-/// GitHub gave them.
-fn legs_of<'a>(
-    head: &str,
-    runs: &'a [ProvenRun],
-    legs: &'a BTreeMap<String, String>,
-) -> Vec<Seen<'a>> {
-    let mut seen: Vec<Seen<'a>> = Vec::new();
-    for entry in runs {
-        let Some(leg) = Leg::of(&entry.0, head, legs) else {
-            continue;
-        };
-        let counts = (entry.0.state != RunState::Cancelled).then_some(entry);
-        match seen.iter_mut().find(|(l, ..)| *l == leg) {
-            Some((_, _, chosen)) => *chosen = chosen.or(counts),
-            None => seen.push((leg, &entry.0, counts)),
-        }
-    }
-    // A gate waits for its slowest leg, so one of an older workflow run may open last: the gate of
-    // the workflow run that has the word is the live one, once it opened.
-    if let Some((_, _, chosen)) = seen.iter_mut().find(|(leg, ..)| *leg == Leg::Gate) {
-        let current = runs.iter().find(|(run, _)| {
-            run.state != RunState::Cancelled
-                && Leg::of(run, head, legs) == Some(Leg::Gate)
-                && attempt_of(run)
-                    .is_some_and(|(id, _)| split_word(id, head, runs, legs) == Word::Current)
-        });
-        *chosen = current.or(*chosen);
-    }
-    seen
-}
-
 /// Whether a CI run has the word on its head, so what it weakens may be accepted: an accept is of
 /// the whole head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Word {
     /// It has: no newer run took its place.
     Current,
-    /// A newer run took its place.
+    /// A newer run took its place, or it was cancelled.
     Replaced,
-    /// Two workflow runs split the proof, and nothing says which of them is newer: they ran
-    /// through each other, or nothing of one's first attempt reached the host.
+    /// Another workflow run proved the same, and nothing says which of them is newer.
     Unclear,
 }
 
 /// Whether CI run `id` has the word on `head`, from the same `runs` (newest first) and `legs`
-/// [`review`] reads: it is live there, and no newer run speaks for the head in its place. That
-/// asks more than being live, since the gate and the legs of a split proof go together, and since
-/// a leg GitHub has not named yet may be the same leg again.
+/// [`review`] reads: no newer run that was not cancelled speaks for the head in its place.
+///
+/// Within one workflow run the later run is the newer one, since GitHub runs an attempt only once
+/// the one before it ended, and the gate after its legs. Of two workflow runs only their signed
+/// [`Turn`]s say which is newer, never which opened first: a runner may come late, and running a
+/// workflow again proves the merge commit it began with. Review itself keeps the run that opened
+/// last, so a live run may have no word.
 pub fn word_of(id: &str, head: &str, runs: &[ProvenRun], legs: &BTreeMap<String, String>) -> Word {
-    let live = legs_of(head, runs, legs);
-    let live: Vec<(&Leg<'_>, &Run)> = live
+    let mine = runs
         .iter()
-        .filter_map(|(leg, _, chosen)| Some((leg, &(*chosen)?.0)))
-        .collect();
-    let Some((leg, run)) = live.iter().find(|(_, run)| run.id == id) else {
+        .enumerate()
+        .find(|(_, (run, _))| run.id == id && run.state != RunState::Cancelled);
+    let Some((at, (run, _))) = mine else {
         return Word::Replaced;
     };
-    if let (true, Some((workflow, _))) = (leg.split(), attempt_of(run)) {
-        // Within one workflow run the gate is judged over the legs before it.
-        let behind = runs
-            .iter()
-            .take_while(|(newer, _)| newer.id != id)
-            .filter(|(newer, _)| newer.state != RunState::Cancelled)
-            .filter(|(newer, _)| attempt_of(newer).is_some_and(|(w, _)| w == workflow))
-            .filter_map(|(newer, _)| Leg::of(newer, head, legs))
-            .any(|newer| newer.split() && (newer == Leg::Gate || **leg == Leg::Gate));
-        return if behind {
-            Word::Replaced
-        } else {
-            split_word(workflow, head, runs, legs)
-        };
-    }
-    // While GitHub named the job of only one of two runs of a job, or of neither, a later attempt
-    // may be the same leg again, so it is taken as that.
-    let unnamed = |leg: &Leg<'_>| matches!(leg, Leg::Unknown { .. });
-    let replaced = runs
-        .iter()
-        .take_while(|(newer, _)| newer.id != id)
-        .filter_map(|(newer, _)| live.iter().find(|(_, run)| run.id == newer.id))
-        .any(|(newer_leg, newer)| {
-            (unnamed(newer_leg) || unnamed(leg))
-                && job_of(newer) == job_of(run)
-                && attempt_of(newer) != attempt_of(run)
-        });
-    if replaced {
-        Word::Replaced
-    } else {
-        Word::Current
-    }
-}
-
-/// When a leg of a workflow run first opened: its place among the work's runs, oldest first, and
-/// whether that was in the workflow run's first attempt.
-struct Opened<'a> {
-    leg: Leg<'a>,
-    at: usize,
-    first: bool,
-}
-
-/// Whether workflow run `workflow`, which split the proof of `head`, has the word among those that
-/// did. Which of two is newer is read from when each leg both ran first opened, never from their
-/// ids, nor from a gate, which waits for its slowest leg. A leg's first run counts, since running
-/// a workflow again proves the merge commit it started with, not a newer one; one that first
-/// opened in a later attempt says nothing of when its workflow run began, so it makes it no newer.
-/// Two that share no leg which tells are told apart only when one opened all its runs before the
-/// other. A workflow run whose every run was cancelled replaces nothing.
-fn split_word(
-    workflow: u64,
-    head: &str,
-    runs: &[ProvenRun],
-    legs: &BTreeMap<String, String>,
-) -> Word {
-    // Each split workflow run: whether it still counts, and when each leg of it first opened.
-    let mut rounds: BTreeMap<u64, (bool, Vec<Opened<'_>>)> = BTreeMap::new();
-    for (at, (run, _)) in runs.iter().rev().enumerate() {
-        let (Some(leg), Some((id, attempt))) = (Leg::of(run, head, legs), attempt_of(run)) else {
-            continue;
-        };
-        if !leg.split() {
-            continue;
-        }
-        let (counts, opened) = rounds.entry(id).or_default();
-        *counts |= run.state != RunState::Cancelled;
-        if opened.iter().all(|o| o.leg != leg) {
-            opened.push(Opened {
-                leg,
-                at,
-                first: attempt == 1,
-            });
-        }
-    }
-    let Some((_, mine)) = rounds.get(&workflow) else {
-        return Word::Current;
-    };
-    // Whether a leg both ran shows that `a` began after `b`.
-    let leg_after = |a: &[Opened<'_>], b: &[Opened<'_>]| {
-        a.iter()
-            .filter(|o| o.first && o.leg != Leg::Gate)
-            .any(|o| b.iter().any(|other| other.leg == o.leg && o.at > other.at))
-    };
-    // Whether `a` still opened runs of its first attempt after `b` had begun.
-    let any_after = |a: &[Opened<'_>], b: &[Opened<'_>]| {
-        a.iter().filter(|o| o.first).map(|o| o.at).max() > b.iter().map(|o| o.at).min()
+    let Some(leg) = Leg::of(run, head, legs) else {
+        return Word::Replaced;
     };
     let mut word = Word::Current;
-    for (_, (_, other)) in rounds
-        .iter()
-        .filter(|(id, (counts, _))| **id != workflow && *counts)
-    {
-        let by_leg = (leg_after(other, mine), leg_after(mine, other));
-        let (newer, older) = if by_leg == (false, false) {
-            (any_after(other, mine), any_after(mine, other))
-        } else {
-            by_leg
+    for (place, (other, _)) in runs.iter().enumerate() {
+        if place == at || other.state == RunState::Cancelled {
+            continue;
+        }
+        let Some(other_leg) = Leg::of(other, head, legs) else {
+            continue;
         };
-        match (newer, older) {
-            (true, false) => return Word::Replaced,
-            (false, true) => {}
-            (true, true) | (false, false) => word = Word::Unclear,
+        if !stands_in((&other_leg, other), (&leg, run)) {
+            continue;
+        }
+        let newer = if workflow_run(other) == workflow_run(run) {
+            Some(place < at)
+        } else {
+            turn_of(other)
+                .zip(turn_of(run))
+                .and_then(|(other, mine)| other.after(mine))
+        };
+        match newer {
+            Some(true) => return Word::Replaced,
+            Some(false) => {}
+            None => word = Word::Unclear,
         }
     }
     word
+}
+
+/// Whether one of these two runs, the newer, speaks for the head in place of the other. They prove
+/// the same leg, or both are of a split proof, which is judged by its gate over the legs of its
+/// plan: so any two of two workflow runs, also a leg the other plan left out, and within one the
+/// gate and each leg. And while GitHub named the job of only one of two runs of a job, or of
+/// neither, two attempts may be the same leg, so they are taken as that.
+fn stands_in((leg, run): (&Leg<'_>, &Run), (other_leg, other): (&Leg<'_>, &Run)) -> bool {
+    let split = |leg: &Leg<'_>| matches!(leg, Leg::Planned(_) | Leg::Gate);
+    let unnamed = |leg: &Leg<'_>| matches!(leg, Leg::Unknown { .. });
+    if leg == other_leg {
+        return true;
+    }
+    if split(leg) && split(other_leg) {
+        return workflow_run(run) != workflow_run(other)
+            || *leg == Leg::Gate
+            || *other_leg == Leg::Gate;
+    }
+    (unnamed(leg) || unnamed(other_leg))
+        && job_of(run) == job_of(other)
+        && attempt_of(run) != attempt_of(other)
+}
+
+/// The run an accept of what `head` weakens is of, and what it weakens: the newest done one that
+/// weakens something and has the word.
+fn to_accept<'a>(
+    head: &str,
+    runs: &'a [ProvenRun],
+    legs: &BTreeMap<String, String>,
+) -> Option<(&'a Run, &'a [Weakening])> {
+    runs.iter()
+        .filter(|(run, _)| run.state == RunState::Done)
+        .filter_map(|(run, proof)| Some((run, proof.as_ref()?.weakened.as_slice())))
+        .filter(|(_, weakened)| !weakened.is_empty())
+        .find(|(run, _)| word_of(&run.id, head, runs, legs) == Word::Current)
 }
 
 /// The leg of a CI job a run proves: the job (`GITHUB_JOB`) with the display name GitHub gives
@@ -1316,11 +1266,6 @@ enum Leg<'a> {
 }
 
 impl<'a> Leg<'a> {
-    /// Whether it is of a proof Fearlezz split over several jobs.
-    fn split(&self) -> bool {
-        matches!(self, Leg::Planned(_) | Leg::Gate)
-    }
-
     /// The leg of `run` when it is a CI run of `head`.
     fn of(run: &'a Run, head: &str, legs: &'a BTreeMap<String, String>) -> Option<Leg<'a>> {
         let Source::Ci { job, leg, gate, .. } = &run.source else {
