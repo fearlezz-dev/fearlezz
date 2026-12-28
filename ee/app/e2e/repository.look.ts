@@ -839,52 +839,103 @@ test("one step back from Cancel is Accept, whose Enter accepts and leaves the ke
   await expect(page.locator("#section-admin")).toBeFocused();
 });
 
-// Where they are stacked, the question's Accept lies partly over the button that asked.
-test("a double click on Accept only asks, and a click of its own accepts", async ({ page }, info) => {
+// Wherever the page is as a second click or tap comes, also scrolled up or down by asking, it never
+// finds Accept: that shares no column with the button that asked, for any of the rows.
+for (const size of [undefined, { width: 1280, height: 500 }, { width: 1024, height: 768 }, { width: 721, height: 600 }, { width: 360, height: 568 }, { width: 320, height: 568 }]) {
+  test(`the question's Accept lies beside the button that asked${size ? ` at ${size.width} by ${size.height}` : ""}`, async ({ page }) => {
+    if (size) await page.setViewportSize(size);
+    const { full, accepted, cancel, confirm, admin } = await asking(page);
+    const rows = admin.locator("[data-weaker-work]");
+    await expect(rows).toHaveCount(full.weaker.length);
+    for (let i = 0; i < full.weaker.length; i++) {
+      const ask = rows.nth(i).getByRole("button", { name: "Accept" });
+      if (await ask.isDisabled()) continue;
+      const button = (await ask.boundingBox())!;
+      await ask.click();
+      const yes = (await confirm.locator("[data-accept-yes]").boundingBox())!;
+      const apart = Math.max(yes.x - (button.x + button.width), button.x - (yes.x + yes.width));
+      expect(apart, "columns between the two").toBeGreaterThanOrEqual(8);
+      expect(yes.x).toBeGreaterThanOrEqual(0);
+      const no = (await cancel.boundingBox())!;
+      expect(no.x + no.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      await page.keyboard.press("Escape");
+      await expect(confirm).toHaveCount(0);
+    }
+    expect(accepted).toEqual([]);
+  });
+}
+
+test("a second click where Accept was only leaves the question, however late it comes", async ({ page }) => {
   const { accepted, cancel, confirm, admin } = await asking(page);
   const ask = admin.locator("[data-admin-accept]");
-  const yes = confirm.locator("[data-accept-yes]");
-  await ask.click();
-  const over = (await yes.boundingBox())!;
-  await page.keyboard.press("Escape");
-  await expect(confirm).toHaveCount(0);
-  // Asking may have scrolled its row into view.
-  const button = (await ask.boundingBox())!;
-  const x = button.x + button.width / 2;
-  const bottom = button.y + button.height;
-  if (info.project.name === "desktop") {
-    expect(over.y, "the two overlap, or this shows nothing").toBeLessThan(bottom - 4);
-    expect(over.x).toBeLessThan(x);
-  }
-  for (const y of [bottom - 2, bottom - 4, button.y + button.height / 2]) {
-    await page.mouse.dblclick(x, y);
-    await page.waitForTimeout(100);
-    expect(accepted).toEqual([]);
-    await expect(confirm).toHaveCount(1);
-    // Nor does it take the focus to Accept, whose Enter would answer.
-    await expect(yes).not.toBeFocused();
-    if (info.project.name === "desktop" && y > over.y) await expect(cancel).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(confirm).toHaveCount(0);
+  await ask.scrollIntoViewIfNeeded();
+  for (const at of [0.1, 0.5, 0.9]) {
+    // Asking may scroll its row into view.
+    const button = (await ask.boundingBox())!;
+    const x = button.x + button.width / 2;
+    const y = button.y + button.height * at;
+    for (const late of [false, true]) {
+      if (late) {
+        await page.mouse.click(x, y);
+        await expect(cancel).toBeFocused();
+        // Longer than any system takes two clicks for one double click.
+        await page.waitForTimeout(1200);
+        await page.mouse.click(x, y);
+      } else await page.mouse.dblclick(x, y);
+      await page.waitForTimeout(100);
+      expect(accepted).toEqual([]);
+      await expect(confirm).toHaveCount(1);
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(confirm).toHaveCount(0);
+    }
   }
   await ask.click();
-  await yes.click();
+  await confirm.locator("[data-accept-yes]").click();
   await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+});
+
+// The guard behind the places: should the two ever meet again, a double click is still no answer.
+test("the second click of a double click is no answer on Accept itself, nor takes the focus there", async ({ page }) => {
+  const { accepted, cancel, confirm, admin } = await asking(page);
+  await admin.locator("[data-admin-accept]").click();
+  const kept = await confirm.locator("[data-accept-yes]").evaluate((yes) => {
+    const second = { bubbles: true, cancelable: true, detail: 2 };
+    const down = yes.dispatchEvent(new MouseEvent("mousedown", second));
+    yes.dispatchEvent(new MouseEvent("click", second));
+    return !down;
+  });
+  expect(kept, "the press is kept from moving the focus").toBe(true);
+  await page.waitForTimeout(100);
+  expect(accepted).toEqual([]);
+  await expect(confirm).toHaveCount(1);
+  await expect(cancel).toBeFocused();
 });
 
 test.describe("on a wide touch screen", () => {
   test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } });
 
-  test("a double tap on Accept only asks", async ({ page }) => {
-    const { accepted, confirm, admin } = await asking(page);
-    const ask = admin.locator("[data-admin-accept]");
-    await ask.scrollIntoViewIfNeeded();
-    const button = (await ask.boundingBox())!;
-    for (let i = 0; i < 2; i++) await page.touchscreen.tap(button.x + button.width / 2, button.y + button.height - 3);
-    await page.waitForTimeout(100);
-    expect(accepted).toEqual([]);
-    await expect(confirm).toHaveCount(1);
-  });
+  for (const [name, wait] of [["a double tap", 0], ["two slow taps", 1200]] as const) {
+    test(`${name} on Accept only asks`, async ({ page }) => {
+      const { accepted, cancel, confirm, admin } = await asking(page);
+      const ask = admin.locator("[data-admin-accept]");
+      await ask.scrollIntoViewIfNeeded();
+      const button = (await ask.boundingBox())!;
+      for (const at of [3, button.height / 2, button.height - 3]) {
+        const spot = [button.x + button.width / 2, button.y + at] as const;
+        await page.touchscreen.tap(...spot);
+        await expect(confirm).toHaveCount(1);
+        await page.waitForTimeout(wait);
+        await page.touchscreen.tap(...spot);
+        await page.waitForTimeout(100);
+        expect(accepted).toEqual([]);
+        await expect(confirm).toHaveCount(1);
+        await expect(cancel).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(confirm).toHaveCount(0);
+      }
+    });
+  }
 });
 
 test("a held Enter asks to accept and never confirms, and a new press does", async ({ page }) => {

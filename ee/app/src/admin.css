@@ -79,4 +79,13 @@
 }
 
 /* Accepting a weaker proof is asked in place: the ask in pen, opened on Cancel, and only Accept itself accepts. */
-.ad-confirm-ask { color: var(--pen); font-weight: 800; font-size: 13px; white-space: nowrap; }
+/* The ask is as high as the button that asked, whose place it takes, and Accept shares no column with
+   that button: a second click there, also a late one or after the page scrolled, never finds it. */
+.ad-confirm-ask { display: flex; align-items: center; min-height: 40px; color: var(--pen); font-weight: 800; font-size: 13px; white-space: nowrap; }
+.ad-confirm-acts { flex-wrap: nowrap; justify-content: flex-end; }
+@media (max-width: 720px) {
+  .ad-confirm { flex-direction: column; align-items: stretch; }
+}
+@media (max-width: 359px) {
+  .ad-confirm-acts { flex-direction: column; align-items: flex-end; }
+}

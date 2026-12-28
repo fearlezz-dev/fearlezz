@@ -705,28 +705,36 @@ function Weaker(props: {
                       data-accept-confirm
                       role="alertdialog"
                       aria-label="Accept the weaker proof"
+                      // A press beside its buttons, as the second of two where the one that asked
+                      // was, leaves the focus on them.
+                      onMouseDown={(e) =>
+                        !e.target.closest("button") && e.preventDefault()
+                      }
                     >
                       <span class="ad-confirm-ask">
                         Sure? Its proof job runs again.
                       </span>
-                      <Button
-                        kind="filled"
-                        // It lies partly over the button that asked: the second click of a
-                        // double click there is not an answer, and leaves the focus on Cancel.
-                        onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
-                        onClick={(e) => e.detail < 2 && props.onConfirm()}
-                        data-accept-yes
-                      >
-                        Accept
-                      </Button>
-                      <Button
-                        kind="text"
-                        keyHint="Esc"
-                        onClick={() => props.onCancel()}
-                        data-accept-no
-                      >
-                        Cancel
-                      </Button>
+                      <span class="ad-act ad-confirm-acts">
+                        <Button
+                          kind="filled"
+                          // It lies apart from the button that asked (admin.css); should they ever
+                          // meet, the second click of a double click is still no answer, and
+                          // leaves the focus on Cancel.
+                          onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
+                          onClick={(e) => e.detail < 2 && props.onConfirm()}
+                          data-accept-yes
+                        >
+                          Accept
+                        </Button>
+                        <Button
+                          kind="text"
+                          keyHint="Esc"
+                          onClick={() => props.onCancel()}
+                          data-accept-no
+                        >
+                          Cancel
+                        </Button>
+                      </span>
                     </span>
                   }
                 >
