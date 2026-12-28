@@ -72,6 +72,10 @@ pub(crate) struct RunResult {
     /// The tests its runner skipped, for a check whose reader names them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
+    /// It was judged by a Fearlezz that fails a check whose findings report nobody could read.
+    /// False in results stored before that, whose pass may stand on such a report.
+    #[serde(default)]
+    pub reports_read: bool,
     /// Why it failed, known where it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
@@ -91,6 +95,28 @@ impl RunResult {
     /// It never got to say anything about its inputs, so it proves nothing either way.
     pub(crate) fn proves_nothing(&self) -> bool {
         self.why.as_ref().is_some_and(Why::proves_nothing)
+    }
+
+    /// A pass of a check with findings that does not say its report could be read: the check
+    /// runs once more, and until then this says nothing about its inputs. It is no failure
+    /// either, so the run that replaces it makes nothing unstable. The key stays, since what a
+    /// person said of a check's pictures holds while it does.
+    pub(crate) fn may_be_unread(&self) -> bool {
+        self.outcome == Outcome::Passed
+            && !self.reports_read
+            && self.parts.contains_key(FINDINGS_PART)
+    }
+
+    /// Whether `check` ended well here and failed only for findings or a proof line nobody could
+    /// read. On the base commit such a run still shows which tests pass there and the pictures
+    /// it could list. A coverage report it did not leave, or two pictures of one name, is more
+    /// than that.
+    pub(crate) fn only_unread(&self, check: &Check) -> bool {
+        self.exit_code == Some(0)
+            && matches!(self.why, Some(Why::Unread(_)))
+            && !self.cases.iter().any(|c| c.failed)
+            && (check.coverage.is_none() || self.coverage.is_some())
+            && crate::look::shared_name(&self.proofs).is_none()
     }
 }
 
@@ -159,9 +185,20 @@ pub(crate) struct BeforeWhy {
 }
 
 impl RunResult {
-    /// Fills in `why` for a failed result stored before it kept one, as it was read then.
-    fn with_why(mut self) -> RunResult {
-        if self.why.is_some() || self.outcome == Outcome::Passed {
+    /// A result as it reads now: a pass stored before a proof line nobody can read failed its
+    /// check is a failure, and a failed one stored before it kept its `why` has it, as it was
+    /// read then. A pass whose findings may not have been read is told apart by
+    /// [`RunResult::may_be_unread`].
+    fn reread(mut self) -> RunResult {
+        if self.outcome == Outcome::Passed {
+            let (_, unread) = crate::run::read_proofs(&self.dir.join("proof.jsonl"));
+            if let Some(why) = unread.into_iter().next() {
+                self.outcome = Outcome::Failed;
+                self.why = Some(Why::Unread(why));
+            }
+            return self;
+        }
+        if self.why.is_some() {
             return self;
         }
         let old = std::mem::take(&mut self.before_why);
@@ -295,7 +332,7 @@ impl Hasher {
             parts.insert("(lints)".into(), sha256_hex(levels.as_bytes()));
         }
         if let Some(spec) = &check.findings {
-            parts.insert("(findings)".into(), definition(&spec.judged()));
+            parts.insert(FINDINGS_PART.into(), definition(&spec.judged()));
         }
         if let Some(reader) = &check.tests {
             parts.insert("(tests)".into(), definition(reader));
@@ -372,6 +409,9 @@ impl Hasher {
 /// 3: and the name of each skipped one).
 const RESULT_FORMAT: &str = "fearlezz/3";
 
+/// The part of the key that says how a check's findings are read, there only with findings.
+const FINDINGS_PART: &str = "(findings)";
+
 /// A part of the key from a definition as Fearlezz parsed it, so a field added to it joins
 /// the key without anyone writing it down.
 fn definition(parsed: &impl std::fmt::Debug) -> String {
@@ -406,7 +446,7 @@ impl Store {
         Ok(())
     }
 
-    /// Every result for these inputs, oldest first.
+    /// Every result that says something about these inputs, oldest first.
     pub(crate) fn for_key(&self, key: &str) -> Vec<RunResult> {
         let Ok(entries) = fs::read_dir(self.root.join(key)) else {
             return Vec::new();
@@ -416,7 +456,8 @@ impl Store {
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
             .filter_map(|e| fs::read(e.path()).ok())
             .filter_map(|b| serde_json::from_slice(&b).ok())
-            .map(RunResult::with_why)
+            .map(RunResult::reread)
+            .filter(|r: &RunResult| !r.may_be_unread())
             .collect();
         results.sort_by(|a, b| a.id.cmp(&b.id));
         results
@@ -424,7 +465,7 @@ impl Store {
 
     pub(crate) fn get(&self, key: &str, id: &str) -> Option<RunResult> {
         let bytes = fs::read(self.root.join(key).join(format!("{id}.json"))).ok()?;
-        serde_json::from_slice(&bytes).ok().map(RunResult::with_why)
+        serde_json::from_slice(&bytes).ok().map(RunResult::reread)
     }
 
     /// Deletes the results nothing reads again. For each set of inputs it keeps the latest
@@ -590,12 +631,37 @@ mod tests {
     #[test]
     fn a_result_stored_before_why_reads_as_it_did() {
         let read: RunResult = serde_json::from_str(BEFORE_WHY).unwrap();
-        let read = read.with_why();
+        let read = read.reread();
         assert_eq!(read.why, Some(Why::Secret("API_TOKEN".into())));
         assert!(read.proves_nothing());
         let written = serde_json::to_value(&read).unwrap();
         assert_eq!(written["why"], serde_json::json!({ "secret": "API_TOKEN" }));
         assert!(written.get("missing_secret").is_none(), "{written}");
         assert!(written.get("proof_errors").is_none(), "{written}");
+    }
+
+    /// What a person said of a check's pictures holds while its key does, so a Fearlezz that
+    /// judges a report more strictly tells old passes apart by `reports_read`, not by the key.
+    #[test]
+    fn a_findings_check_is_keyed_as_before_an_unread_report_failed_it() {
+        let spec = crate::config::FindingsSpec {
+            read: crate::findings::Reader::Sarif,
+            on: crate::findings::Scope::Changed,
+            tools: Vec::new(),
+            levels: crate::lints::Lints::default(),
+            level: None,
+            fix: None,
+            in_tests: BTreeSet::new(),
+            exits: BTreeSet::from([1]),
+        };
+        let before = (
+            &spec.read,
+            spec.on,
+            spec.level,
+            &spec.fix,
+            &spec.in_tests,
+            &spec.exits,
+        );
+        assert_eq!(definition(&spec.judged()), definition(&before));
     }
 }

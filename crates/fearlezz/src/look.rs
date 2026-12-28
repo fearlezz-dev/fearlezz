@@ -450,12 +450,31 @@ pub(crate) fn shared_name(proofs: &[serde_json::Value]) -> Option<String> {
         .map(|p| p.name)
 }
 
+/// Whether a picture or text is of this `kind`, which a line of `proof.jsonl` gives it.
+fn is_media(kind: &str) -> bool {
+    kind == "still" || kind == "film" || kind == TEXT
+}
+
+/// `line` of a `proof.jsonl` when it says what it lists, else why it does not: a picture or
+/// text without its file would be missing without a word. Other kinds are the check's own.
+pub(crate) fn listed(line: serde_json::Value) -> Result<serde_json::Value, String> {
+    match line.get("kind").and_then(|k| k.as_str()) {
+        None => Err("it is no object with a \"kind\"".into()),
+        Some(kind)
+            if is_media(kind) && !line.get("file").is_some_and(serde_json::Value::is_string) =>
+        {
+            Err(format!("a {kind} without its \"file\""))
+        }
+        Some(_) => Ok(line),
+    }
+}
+
 fn media_of(proofs: &[serde_json::Value]) -> Vec<MediaProof> {
     proofs
         .iter()
         .filter_map(|p| {
             let kind = p["kind"].as_str()?;
-            if kind != "still" && kind != "film" && kind != TEXT {
+            if !is_media(kind) {
                 return None;
             }
             let file = p["file"].as_str()?.to_string();
@@ -548,7 +567,7 @@ pub(crate) fn before(
     }
     let on_base = Site::base(base, site, stage);
     let (run, _) = prove(store, env, check, &inputs, on_base, &Reuse::Ran)?;
-    if run.outcome == Outcome::Failed {
+    if run.outcome == Outcome::Failed && !run.only_unread(check) {
         bail!(
             "the check fails on the base commit (log: {})",
             run.log.display()

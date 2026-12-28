@@ -48,6 +48,139 @@ fn reading_findings_another_way_runs_the_check_again() {
     assert!(!out.stdout.contains("1 reused"), "{}", out.stdout);
 }
 
+/// Leaves every stored result as `edit` makes it.
+fn edit_stored(repo: &Repo, edit: impl Fn(&mut serde_json::Value)) {
+    let mut edited = 0;
+    for key in std::fs::read_dir(repo.path(".git/fearlezz/results")).unwrap() {
+        let key = key.unwrap().path();
+        if !key.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(key).unwrap() {
+            let file = file.unwrap().path();
+            if file.extension().is_some_and(|e| e == "json") {
+                let bytes = std::fs::read(&file).unwrap();
+                let mut result = serde_json::from_slice(&bytes).unwrap();
+                edit(&mut result);
+                std::fs::write(&file, serde_json::to_vec(&result).unwrap()).unwrap();
+                edited += 1;
+            }
+        }
+    }
+    assert!(edited > 0);
+}
+
+/// Leaves a result as a Fearlezz stored it that passed a report it could not read.
+fn by_an_older_fearlezz(result: &mut serde_json::Value) {
+    let result = result.as_object_mut().unwrap();
+    result.insert("outcome".into(), "passed".into());
+    result.remove("why");
+    result.remove("reports_read");
+}
+
+/// Its inputs are the same, so what a person said of its pictures holds, but its pass may stand
+/// on a report nobody read.
+#[test]
+fn a_stored_pass_from_an_older_fearlezz_runs_once_more_and_is_not_called_unstable() {
+    let repo = feature();
+    repo.write("src/a.txt", &format!("{OLD}five\n"));
+    assert!(repo.fz(&["run", "lint"]).ok);
+    let again = repo.fz(&["run", "lint"]);
+    assert!(again.stdout.contains("1 reused"), "{}", again.stdout);
+    edit_stored(&repo, by_an_older_fearlezz);
+    let stands = repo.fz(&["--plan"]);
+    assert!(
+        stands.stdout.contains("needs a fresh run"),
+        "{}",
+        stands.stdout
+    );
+    let out = repo.fz(&["run", "lint"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(!out.stdout.contains("1 reused"), "{}", out.stdout);
+    let again = repo.fz(&["run", "lint"]);
+    assert!(again.stdout.contains("1 reused"), "{}", again.stdout);
+}
+
+#[test]
+fn a_report_that_fails_now_and_passed_unread_before_is_not_called_unstable() {
+    let repo = Repo::new(
+        "[check.lint]\nrun = \"echo '{' > $FEARLEZZ_OUT/findings.jsonl\"\nstage = \"working\"\nfindings = \"jsonl\"\n",
+        &[("src/a.txt", OLD)],
+    );
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("src/a.txt", "one\n");
+    assert!(!repo.fz(&["run", "lint"]).ok);
+    edit_stored(&repo, by_an_older_fearlezz);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(!out.stdout.contains("unstable"), "{}", out.stdout);
+    let plan = repo.fz(&["--plan"]);
+    assert!(!plan.stdout.contains("unstable"), "{}", plan.stdout);
+}
+
+/// What was asked of the work is not shown, nor waiting for a look, by a pass that may stand on
+/// a report nobody read.
+#[test]
+fn a_stored_pass_from_an_older_fearlezz_shows_nothing_of_what_was_asked() {
+    let repo = Repo::new(
+        "[check.page]\nrun = \"cp src/a.txt $FEARLEZZ_OUT/home.txt\"\nstage = \"working\"\ntexts = \"*.txt\"\nfindings = \"jsonl\"\n",
+        &[("src/a.txt", OLD)],
+    );
+    repo.branch("feat/x");
+    let ok = |args: &[&str]| {
+        let out = repo.fz(args);
+        assert!(out.ok, "{args:?}: {}\n{}", out.stdout, out.stderr);
+        out.stdout
+    };
+    ok(&["say", "asked", "A new home", "It shows one"]);
+    ok(&["say", "part", "1", "--by", "page: home"]);
+    repo.write("src/a.txt", "one\n");
+    let waits = "1. It shows one: waits for your look";
+    ok(&["run", "page"]);
+    let asked = ok(&["--asked"]);
+    assert!(asked.contains(waits), "{asked}");
+    edit_stored(&repo, by_an_older_fearlezz);
+    let asked = ok(&["--asked"]);
+    assert!(
+        asked.contains("1. It shows one: nothing shows this"),
+        "{asked}"
+    );
+    ok(&["run", "page"]);
+    let asked = ok(&["--asked"]);
+    assert!(asked.contains(waits), "{asked}");
+}
+
+/// The run on the base commit is a stored result too, and a check can have both.
+#[test]
+fn a_check_with_texts_and_findings_runs_once_more_here_and_on_the_base() {
+    let repo = Repo::new(
+        "[check.page]\nrun = [\"cp src/a.txt $FEARLEZZ_OUT/home.txt\", \"sh count.sh\"]\nstage = \"working\"\ntexts = \"*.txt\"\nfindings = \"jsonl\"\nenv = [\"RAN\"]\n",
+        &[("src/a.txt", OLD), ("count.sh", "echo ran >> \"$RAN\"\n")],
+    );
+    let ran = tempfile::NamedTempFile::new().unwrap();
+    let env = [("RAN", ran.path().to_str().unwrap())];
+    let times = || std::fs::read_to_string(ran.path()).unwrap().lines().count();
+    repo.branch("feat/x");
+    repo.write("src/a.txt", "one\n");
+    let changed = |out: &common::Output| {
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        assert!(
+            out.stdout.contains("look page: 1 changed"),
+            "{}",
+            out.stdout
+        );
+    };
+    changed(&repo.fz_env(&["run", "page"], &env));
+    assert_eq!(times(), 2);
+    edit_stored(&repo, by_an_older_fearlezz);
+    changed(&repo.fz_env(&["run", "page"], &env));
+    assert_eq!(times(), 4);
+    let again = repo.fz_env(&["run", "page"], &env);
+    assert!(again.stdout.contains("1 reused"), "{}", again.stdout);
+    assert_eq!(times(), 4);
+}
+
 #[test]
 fn findings_on_stdout_come_from_the_last_step_alone() {
     let config = r#"
@@ -666,4 +799,223 @@ exit 1
             out.stdout
         );
     }
+}
+
+/// A linter that ends well and prints `report`, or leaves it as `jsonl` findings, read as
+/// `read`. The change adds line 5 to src/a.txt.
+fn printing(read: &str, report: &str) -> Repo {
+    let into = if read == "jsonl" {
+        " > \"$FEARLEZZ_OUT/findings.jsonl\""
+    } else {
+        ""
+    };
+    let config = format!(
+        "[check.lint]\nrun = '''cat report.txt{into}'''\nstage = \"working\"\nfindings = \"{read}\"\n"
+    );
+    let repo = Repo::new(&config, &[("src/a.txt", OLD), ("report.txt", report)]);
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("src/a.txt", &format!("{OLD}five\n"));
+    repo
+}
+
+/// A tool that ended well says nothing about a report nobody could read.
+#[test]
+fn a_report_nobody_can_read_fails_though_the_tool_ended_well() {
+    for (read, report, said) in [
+        ("sarif", "No files to lint.\n", "SARIF: "),
+        ("sarif", r#"{"runs":[{"results":[{"ruleId":"r","#, "SARIF: "),
+        ("sarif", "{}", "SARIF: "),
+        ("sarif", "[]", "SARIF: "),
+        ("sarif", r#"{"runs":null}"#, "SARIF: "),
+        ("sarif", r#"{"runs":["x"]}"#, "SARIF: "),
+        ("sarif", r#"{"runs":[{"results":{}}]}"#, "SARIF: "),
+        ("sarif", r#"{"runs":[{"results":["x"]}]}"#, "SARIF: "),
+        ("sarif", r#"{"runs":[{"results":[{}]}]}"#, "SARIF: "),
+        (
+            "eslint",
+            r#"[{"messages":[{"ruleId":"r","severity":2}]}]"#,
+            "ESLint JSON: ",
+        ),
+        (
+            "cargo",
+            "{\"reason\":\"compiler-message\",\"message\":{\"level\":\"warning\",\"message\":\"m\",\"spans\":[{\"is_primary\":true}]}}\n",
+            "cargo line 1",
+        ),
+        ("eslint", "> app@1.0.0 lint\n[]\n", "ESLint JSON: "),
+        ("eslint", "{}", "ESLint JSON: "),
+        ("eslint", r#"[{"filePath":"a.js"}]"#, "ESLint JSON: "),
+        (
+            "eslint",
+            r#"[{"filePath":"a.js","messages":["x"]}]"#,
+            "ESLint JSON: ",
+        ),
+        ("terraform", "Success!\n", "validate -json: "),
+        ("terraform", r#"{"valid":true}"#, "validate -json: "),
+        (
+            "terraform",
+            r#"{"valid":false,"diagnostics":["x"]}"#,
+            "validate -json: ",
+        ),
+        ("jsonl", "{\"file\":\"src/a.t", "findings.jsonl line 1"),
+        (
+            "jsonl",
+            "{\"path\":\"src/a.txt\"}\n",
+            "findings.jsonl line 1",
+        ),
+        ("cargo", "{\"reason\":\"compiler-mess", "cargo line 1"),
+        (
+            "cargo",
+            "{\"reason\":\"compiler-message\"}\n",
+            "cargo line 1",
+        ),
+        ("dart", "ERROR|LINT|X|src/a.txt|fi", "dart line 1"),
+        (
+            "svelte",
+            "1794884543135 {\"type\":\"ERR",
+            "svelte-check line",
+        ),
+        (
+            "svelte",
+            "1794884543135 {\"kind\":\"x\"}\n",
+            "svelte-check line",
+        ),
+        ("yamllint", "a.yaml:1:1: [err", "yamllint line 1"),
+    ] {
+        let out = printing(read, report).fz(&["run", "lint"]);
+        assert!(!out.ok, "{read} {report}: {}", out.stdout);
+        assert!(
+            out.stdout.contains(&format!("fail lint: {said}")),
+            "{read} {report}: {}",
+            out.stdout
+        );
+        assert!(
+            out.stdout
+                .contains("fix: make its command leave what the check reads"),
+            "{read} {report}: {}",
+            out.stdout
+        );
+    }
+}
+
+/// What the tools print when they found nothing, and the lines for people around a report.
+#[test]
+fn a_report_that_says_nothing_was_found_passes() {
+    let no_diagnostics = r#"{"format_version":"1.0","valid":true,"error_count":0,"warning_count":0,"diagnostics":[]}"#;
+    for (read, report) in [
+        ("sarif", ""),
+        ("sarif", r#"{"version":"2.1.0","runs":[]}"#),
+        ("sarif", r#"{"runs":[{"tool":{},"results":[]}]}"#),
+        ("sarif", r#"{"runs":[{"tool":{},"results":null}]}"#),
+        ("sarif", r#"{"runs":[{"tool":{}}]}"#),
+        // Tools on Windows begin their files so.
+        ("sarif", "\u{feff}{\"runs\":[{\"results\":[]}]}"),
+        ("eslint", ""),
+        ("eslint", "[]"),
+        ("eslint", r#"[{"filePath":"a.js","messages":[]}]"#),
+        ("terraform", ""),
+        ("terraform", no_diagnostics),
+        ("jsonl", ""),
+        ("jsonl", "\n\n"),
+        ("cargo", ""),
+        (
+            "cargo",
+            "running 1 test\n{\"a\":1}\n{\"reason\":\"compiler-artifact\"}\n\
+             {\"reason\":\"compiler-message\",\"message\":{\"level\":\"help\",\"message\":\"m\"}}\n\
+             {\"reason\":\"build-finished\",\"success\":true}\n",
+        ),
+        ("dart", "Analyzing app...\nNo issues found!\na | b | c\n"),
+        (
+            "dart",
+            "| a | b | c | d | e | f | g |\nName|b|c|d|e|f|g|h\n",
+        ),
+        (
+            "svelte",
+            "Generated {3 files}\nconfig {\"a\":1}\n200 {ok}\n1794884543133 START \"/repo\"\n\
+             1794884543135 COMPLETED 105 FILES 0 ERRORS 0 WARNINGS 0 FILES_WITH_PROBLEMS\n",
+        ),
+        ("yamllint", ""),
+        ("yamllint", "using python: [3.14]\n"),
+        (
+            "yamllint",
+            "a.py:12: [E501] too long\n12:30: [info] starting\n",
+        ),
+    ] {
+        let out = printing(read, report).fz(&["run", "lint"]);
+        assert!(out.ok, "{read} {report}: {}\n{}", out.stdout, out.stderr);
+    }
+}
+
+#[test]
+fn the_findings_beside_a_line_nobody_can_read_are_still_listed() {
+    let report = "{\"file\":\"src/a.txt\",\"line\":5,\"level\":\"flag\",\"message\":\"look here\"}\n\
+                  {\"file\":\"src/a.t\n\
+                  {\"file\":\"src/a.txt\",\"line\":5,\"level\":\"hint\",\"message\":\"and here\"}\n";
+    let out = printing("jsonl", report).fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    for line in [
+        "fail lint: findings.jsonl line 2",
+        "flag src/a.txt:5  look here",
+        "hint src/a.txt:5  and here",
+    ] {
+        assert!(out.stdout.contains(line), "{line}: {}", out.stdout);
+    }
+}
+
+/// Such a scanner fails for nothing it finds, so only its report says it broke off.
+#[test]
+fn a_scanner_that_never_fails_still_leaves_a_report_that_can_be_read() {
+    let out = reporting(
+        "echo oops >> \"$FEARLEZZ_OUT/findings.jsonl\"",
+        "{ read = \"jsonl\", exits = [] }",
+    )
+    .fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("fail lint: findings.jsonl line 2"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn a_report_that_is_no_file_cannot_be_read() {
+    let out = reporting(
+        "rm \"$FEARLEZZ_OUT/findings.jsonl\"\nmkdir \"$FEARLEZZ_OUT/findings.jsonl\"",
+        "\"jsonl\"",
+    )
+    .fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("fail lint: findings.jsonl: "),
+        "{}",
+        out.stdout
+    );
+}
+
+/// Whether a tool must leave a report at all is another question: some say nothing when they
+/// found nothing.
+#[test]
+fn a_tool_that_leaves_no_report_still_passes() {
+    let out = reporting("rm \"$FEARLEZZ_OUT/findings.jsonl\"", "\"jsonl\"").fz(&["run", "lint"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+}
+
+/// Told to write its report to a file, a tool prints only words for people, so without the
+/// file it left no report.
+#[test]
+fn the_words_of_a_tool_that_wrote_no_sarif_file_are_no_report() {
+    let ran = |run: &str| {
+        let config =
+            format!("[check.lint]\nrun = '''{run}'''\nstage = \"working\"\nfindings = \"sarif\"\n");
+        let repo = Repo::new(&config, &[("src/a.txt", OLD)]);
+        repo.branch("feat/x");
+        repo.fz(&["run", "--stage", "working", "--no-run"]);
+        repo.write("src/a.txt", &format!("{OLD}five\n"));
+        repo.fz(&["run", "lint"])
+    };
+    let out = ran("echo No files to lint; : \"$FEARLEZZ_OUT/findings.sarif\"");
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let out = ran("echo oops > \"$FEARLEZZ_OUT/findings.sarif\"");
+    assert!(!out.ok, "{}", out.stdout);
 }

@@ -1752,3 +1752,51 @@ fn a_closed_pull_request_gives_no_title() {
         out.stdout
     );
 }
+
+/// A report nobody can read on the base commit is no test that failed there.
+#[test]
+fn a_proof_line_nobody_can_read_on_the_base_commit_shows_no_fix() {
+    let repo = repo();
+    repo.git(&["switch", "-q", "main"]);
+    repo.write(
+        "src/list.sh",
+        "echo '{broken' > \"$FEARLEZZ_OUT/proof.jsonl\"\n",
+    );
+    repo.commit("a list that breaks off");
+    repo.git(&["switch", "-q", "change"]);
+    repo.git(&["merge", "-q", "--no-edit", "main"]);
+    repo.write("src/list.sh", ": > \"$FEARLEZZ_OUT/proof.jsonl\"\n");
+    change(&repo, "sh src/list.sh\n", "fix: the value is two");
+    let (out, _) = ci(&repo);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("not red before green tests"),
+        "{}",
+        out.stdout
+    );
+}
+
+/// Nor does it take from a test that did fail there: without that test the base commit passes.
+#[test]
+fn a_proof_line_nobody_can_read_on_the_base_commit_is_no_broken_base() {
+    let repo = repo();
+    repo.git(&["switch", "-q", "main"]);
+    repo.write(
+        "src/list.sh",
+        "echo '{broken' > \"$FEARLEZZ_OUT/proof.jsonl\"\n",
+    );
+    repo.write("tests/old.sh", "sh src/list.sh\n");
+    repo.commit("a list that breaks off");
+    repo.git(&["switch", "-q", "change"]);
+    repo.git(&["merge", "-q", "--no-edit", "main"]);
+    repo.write("src/list.sh", ": > \"$FEARLEZZ_OUT/proof.jsonl\"\n");
+    change(&repo, SHOWS_IT, "fix: the value is two");
+    let (out, _) = ci(&repo);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("\nred before green tests: tests/new.sh fails on the base commit"),
+        "{}",
+        out.stdout
+    );
+}
