@@ -344,6 +344,27 @@ test("work page: a person takes back their own looks right on a film that varies
   await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
 });
 
+// The words take the room a short phone has for the film: it then scrolls under them, never over
+// them or under the verdict, which stays in reach.
+for (const [width, height] of [[412, 600], [360, 568]] as const) {
+  test(`work page: a film that varies by itself keeps clear of its words on a phone of ${width} by ${height}`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "a desk has the room");
+    await page.setViewportSize({ width, height });
+    await show(page, REVIEW_PATH, variesSinceLook());
+    await pickVarying(page);
+    await settled(page, true);
+    const box = async (of: string) => (await page.locator(of).filter({ visible: true }).first().boundingBox())!;
+    const words = await box("[data-varies-note]");
+    expect((await box("figure.plate")).y, "the film starts below its words").toBeGreaterThanOrEqual(words.y + words.height);
+    await page.locator(".stage-hold").evaluate((e) => e.scrollTo(0, e.scrollHeight));
+    const [film, verdict] = [await box(".plates > .film"), await box(".verdict")];
+    expect(film.y + film.height, "its timeline ends above the verdict").toBeLessThanOrEqual(verdict.y);
+    expect(verdict.y + verdict.height, "the verdict is in the window").toBeLessThanOrEqual(height);
+    await page.locator("[data-withdraw]").click();
+    await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+  });
+}
+
 /** Picks the film that varies by itself, out of its fold. */
 async function pickVarying(page: Page): Promise<void> {
   await openIndex(page);

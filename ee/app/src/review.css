@@ -501,6 +501,12 @@ html:has(.rv), html:has(.rv) body { overflow: hidden; }
   }
   .rv-index-handle .grab { flex: 0 1 32px; height: 3px; background: var(--band-soft); }
   .rv .table[data-full] { overflow-y: auto; }
+  /* The words on a film that varies by itself take the room a short phone has for the film, so the
+     film keeps the least it needs and scrolls with them above the verdict. Its size says nothing of
+     the room (`contain`), so fitting it still settles at once (fit.ts). */
+  .rv .table[data-full] .stage-hold:has([data-varies-note]) { overflow: hidden auto; }
+  .rv .table[data-full] .stage:has(> [data-varies-note]) { min-height: auto; }
+  .rv .table[data-full] .stage > [data-varies-note] ~ .plates { contain: size; min-height: 352px; }
   .rv .layers.side { grid-template-columns: minmax(0, 1fr); }
   .rv .stage:not([data-flipped]) .layers.side [data-plate="before"], .rv .stage[data-flipped] .layers.side [data-plate="after"] { display: none; }
   .rv .notes-layer.gestures:not(.can) { touch-action: pan-y; cursor: pointer; }
