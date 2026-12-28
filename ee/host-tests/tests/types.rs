@@ -35,6 +35,9 @@ use fearlezz_proof::review::{
     Picture as ReviewPicture, Review, Role, Standing as PictureStanding, State as ReviewState,
     Stuck, StuckCause, Title as ReviewTitle, Verdict as PictureVerdict, Viewer,
 };
+use fearlezz_proof::said::{
+    Answer as SaidAnswer, Ask as SaidAsk, Named, Refused, Said, Say, Saying, Undone,
+};
 use fearlezz_proof::unshown::Unshown;
 use fearlezz_proof::{Case, Check, Item, Pull, Ran, Red, Verdict};
 use ts_rs::{Config, TS};
@@ -67,6 +70,14 @@ fn declarations() -> String {
         Snapshot::decl(&cfg),
         Change::decl(&cfg),
         WorkChange::decl(&cfg),
+        Said::decl(&cfg),
+        Named::decl(&cfg),
+        Undone::decl(&cfg),
+        SaidAsk::decl(&cfg),
+        Saying::decl(&cfg),
+        Say::decl(&cfg),
+        SaidAnswer::decl(&cfg),
+        Refused::decl(&cfg),
         Review::decl(&cfg),
         AskedShown::decl(&cfg),
         AskedShownPart::decl(&cfg),

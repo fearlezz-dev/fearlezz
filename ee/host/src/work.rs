@@ -26,7 +26,7 @@ use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, D1Result, Env};
 
 use crate::room::Pages;
-use crate::{Config, early, jobs, repository, review as reviews};
+use crate::{Config, early, jobs, repository, review as reviews, room};
 
 /// How many runs a page shows, newest first, besides the CI runs of the work's head: an agent's
 /// many local runs never push the runs its review is of off the page.
@@ -268,7 +268,10 @@ pub async fn commit(
         .and_then(|rows| rows.first().map(|row| row.seq as u64))
         .ok_or_else(|| worker::Error::RustError(format!("there is no work {work}")))?;
     let live = settle(db, work, seq, event).await?;
-    pages.send(&serde_json::to_string(&live)?).await;
+    let new = matches!(&live, Live::Work { change, .. } if matches!(**change, WorkChange::Said(_)));
+    pages
+        .send(&serde_json::to_string(&live)?, new.then_some(room::SAID))
+        .await;
     repository::changed(env, work).await;
     Ok(())
 }
@@ -607,6 +610,11 @@ fn open_notes(db: &D1Database, work: &str) -> worker::Result<D1PreparedStatement
         "SELECT {NOTE_COLUMNS} FROM notes WHERE work = ?1 AND state = 'open' ORDER BY at, rowid"
     ))
     .bind(&[work.into()])
+}
+
+/// The work's open notes, oldest first, read by themselves.
+pub(crate) async fn notes_now(db: &D1Database, work: &str) -> worker::Result<Vec<Note>> {
+    notes_of(&open_notes(db, work)?.all().await?)
 }
 
 fn notes_of(result: &D1Result) -> worker::Result<Vec<Note>> {

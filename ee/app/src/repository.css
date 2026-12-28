@@ -16,7 +16,7 @@
 .rp-main.is-failed .rp-main-word, .rp-main.is-conflict .rp-main-word, .rp-main.is-waits .rp-main-word { color: var(--pen); }
 .rp-main .rp-quiet { color: var(--band-soft); font-weight: 600; }
 .rp-main:hover { text-decoration: underline; text-underline-offset: 3px; }
-.rp-main:focus-visible, .rp-jumps a:focus-visible, .rp-name:focus-visible, .rp-fold:focus-visible, .rp-bars a:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.rp-main:focus-visible, .rp-jumps a:focus-visible, .rp-name:focus-visible, .rp-all:focus-visible, .rp-fold:focus-visible, .rp-bars a:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
 .rp-jumps { display: flex; flex-wrap: wrap; gap: 6px; }
 .rp-jumps a {
   display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; background: var(--band); color: var(--band-soft);
@@ -70,6 +70,21 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 
 /* A label is the style's mark, sized to the row. */
 .rp-end .bp-mark { font-size: 12.5px; padding: 1px 6px; }
+
+/* What needs action: names wrap, so none is cut, with the way to it at the end. */
+.rp-step-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; }
+.rp-what { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.rp-what b { font-size: 15px; }
+.rp-why { display: block; color: var(--pen); font-size: 13px; font-weight: 600; }
+.rp-step-row .bp-btn { padding: 5px 12px; font-size: 13.5px; margin-inline-end: 6px; white-space: nowrap; }
+.rp-part { padding: 8px 0 2px; border-top: 1px solid var(--hatch); font-size: 13.5px; }
+
+/* 5. A release's name wraps; its tag stays whole where it fits. */
+.rp-release { padding: 8px 0; }
+.rp-release .rp-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.rp-release .bp-mark { white-space: nowrap; }
+.rp-when { text-align: right; white-space: nowrap; min-width: 12ch; }
+.rp-all { display: inline-block; padding: 10px 0 0; color: inherit; font-size: 13.5px; font-weight: 700; text-underline-offset: 3px; }
 
 /* 2. One lane per CI job on one time scale; the names in a column of their own. */
 .rp-time { --name: 92px; padding-top: 4px; }
@@ -142,6 +157,14 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .rp-end:has(> .rp-conflict) { flex-direction: column; align-items: flex-end; gap: 12px; }
   /* A title is what a person knows a work by, so it takes a second line before it is cut. */
   .rp-work .rp-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; overflow-wrap: anywhere; }
+  /* Its mark and when it came sit under the name. */
+  .rp-release { grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; }
+  .rp-release .rp-name { grid-column: 1 / -1; }
+  .rp-release .rp-end:empty { display: none; }
+  .rp-release .rp-end:not(:empty) { padding-inline-start: 6px; }
+  .rp-when { text-align: left; }
+  .rp-all { padding: 14px 0 6px; }
+  .rp-step-row .bp-btn { min-height: 44px; }
   .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }
   .rp-job { display: none; }
   .rp-jobless .rp-check { grid-template-columns: minmax(0, 1fr) 84px 56px auto; }

@@ -141,6 +141,8 @@ pub struct State {
     pub(crate) held_given_up: BTreeMap<String, usize>,
     /// The answers GitHub fails, by what `marks` names of their requests, and how.
     pub(crate) failing: BTreeMap<String, Failure>,
+    /// The releases GitHub lists to the app, drafts among them, by repository.
+    pub(crate) releases: BTreeMap<String, Vec<Value>>,
     /// The branches deleted, by repository; every other branch a test names is there.
     pub deleted: BTreeSet<(String, String)>,
     /// The pull requests merged or closed, by repository and number; every other one is open.
@@ -367,6 +369,17 @@ impl FakeGitHub {
                     // app so they are served all the same, and private without it so they are not.
                     ("owner/showcase".to_owned(), reviewed(false, 13)),
                     ("owner/unseen".to_owned(), repo(true, Some(14), &[])),
+                    // Whose releases the tests of them read, which no other test touches.
+                    ("owner/releases".to_owned(), reviewed(true, 50)),
+                    ("owner/many-releases".to_owned(), reviewed(false, 51)),
+                    ("owner/private-releases".to_owned(), reviewed(true, 52)),
+                    ("owner/no-releases".to_owned(), reviewed(false, 53)),
+                    ("owner/drafted-releases".to_owned(), reviewed(false, 54)),
+                    ("owner/kept-releases".to_owned(), reviewed(false, 55)),
+                    ("owner/only-drafts".to_owned(), reviewed(false, 56)),
+                    ("owner/full-releases".to_owned(), reviewed(false, 57)),
+                    // With more works than its page lists, which no other test touches.
+                    ("owner/busy".to_owned(), reviewed(false, 58)),
                     ("owner/hidden".to_owned(), repo(true, None, &[])),
                     // The home page's GitHub calls: only `quick` reads it, and no other test
                     // touches it, so a test can count every call about it.
@@ -515,6 +528,7 @@ impl FakeGitHub {
             held: BTreeSet::new(),
             held_given_up: BTreeMap::new(),
             failing: BTreeMap::new(),
+            releases: BTreeMap::new(),
             suspended: BTreeSet::new(),
             mergeable: BTreeMap::new(),
             bases: BTreeMap::new(),
@@ -957,8 +971,13 @@ impl FakeGitHub {
         state.given_up.get(repo).cloned().unwrap_or_default()
     }
 
-    /// GitHub starts each answer `what` names (a path without its query, or the OAuth code a
-    /// sign in trades) and never sends its body, until `finish`.
+    /// What GitHub lists as the releases of `repo` from now on.
+    pub(crate) fn set_releases(&self, repo: &str, releases: Vec<Value>) {
+        let mut state = self.state.lock().unwrap();
+        state.releases.insert(repo.to_owned(), releases);
+    }
+
+    /// GitHub starts each answer `what` names (see `marks`) and never sends its body, until `finish`.
     pub(crate) fn hold(&self, what: &str) {
         let mut state = self.state.lock().unwrap();
         state.held.insert(what.to_owned());
@@ -1087,7 +1106,7 @@ fn hang(mut stream: TcpStream, state: &Mutex<State>, repo: &str) {
 }
 
 /// What a test may name a request by, to hold or fail it alone: its path without its query,
-/// the OAuth code, refresh token or device code it trades, and `@<login>` for the person whose
+/// or with it for that one page, the OAuth code, refresh token or device code it trades, and `@<login>` for the person whose
 /// token asks or whose refresh token or approved device code it trades.
 fn marks(state: &State, path: &str, body: &Value, token: &str) -> Vec<String> {
     let bare = path.split_once('?').map_or(path, |(p, _)| p);
@@ -1099,6 +1118,7 @@ fn marks(state: &State, path: &str, body: &Value, token: &str) -> Vec<String> {
         .or_else(|| state.devices.get(field("device_code")?)?.1.as_ref());
     [
         Some(bare),
+        path.contains('?').then_some(path),
         field("code"),
         field("refresh_token"),
         field("device_code"),
@@ -1432,6 +1452,19 @@ fn answer(
         }
         ("GET", ["repos", "fearlezz-dev", "fearlezz", "releases", "latest"]) => {
             (200, json!({ "tag_name": format!("v{LATEST}") }))
+        }
+        ("GET", ["repos", owner, name, "releases"]) => {
+            let repo = format!("{owner}/{name}");
+            match state.releases.get(&repo) {
+                Some(releases) if writes_as_app(state, &repo, token) => {
+                    let number = |name: &str| param(name).and_then(|n| n.parse::<usize>().ok());
+                    let size = number("per_page").unwrap_or(30).min(100);
+                    let before = (number("page").unwrap_or(1) - 1) * size;
+                    let page: Vec<&Value> = releases.iter().skip(before).take(size).collect();
+                    (200, json!(page))
+                }
+                _ => (404, json!({"message": "Not Found"})),
+            }
         }
         ("GET", ["repos", owner, name]) => {
             let full = format!("{owner}/{name}");

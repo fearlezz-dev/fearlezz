@@ -5,8 +5,9 @@
 // project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
-import { show } from "./host";
-import { REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
+import type { Listing } from "../src/proof";
+import { serve, settled, show } from "./host";
+import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -62,12 +63,429 @@ test("the six sections render from what the host stores", async ({ page }) => {
   await expect(checks.locator('[data-check="ee-page-look"] .rp-job')).toHaveText("looks");
   await checks.locator("[data-fold]").click();
   await expect(checks.locator("[data-check]")).toHaveCount(8);
-  // 5: releases, which the host does not keep yet, as a ghost that says so.
-  await expect(page.locator('[data-section="releases"] [data-empty] [data-fill]')).toHaveText("The host keeps no releases yet.");
+  // 5: the published releases, newest first, each leading to its page on GitHub.
+  const releases = page.locator('[data-section="releases"]');
+  expect(await releases.locator("[data-release]").evaluateAll((r) => r.map((e) => (e as HTMLElement).dataset.release))).toEqual(["v1.5.0-rc.1", "v1.4.0", "v1.3.2"]);
+  await expect(releases.locator('[data-release="v1.4.0"] a')).toHaveAttribute("href", "https://github.com/seamlezz/fearlezz/releases/tag/v1.4.0");
+  // Its tag is said once when it has no name of its own.
+  await expect(releases.locator('[data-release="v1.3.2"] a')).toHaveText("v1.3.2");
+  await expect(releases.locator(".bp-mark")).toHaveText(["pre-release"]);
+  await expect(releases.locator("[data-all-releases]")).toHaveCount(0);
+});
+
+/** The steps the top of the page gives, by their kind. */
+const steps = (page: Page) => page.locator("[data-guide] [data-step]").evaluateAll((s) => s.map((e) => (e as HTMLElement).dataset.step));
+
+test("the top says what needs action, and leads there", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.attention! });
+  expect(await steps(page)).toEqual(["branch", "change", "more", "admin"]);
+  const guide = page.locator("[data-guide]");
+  await expect(guide.locator('[data-step="branch"] a')).toHaveAttribute("href", `${REPOSITORY_PATH}/tree/main`);
+  await expect(guide.locator('[data-step="change"]')).toContainText("5 pictures to look at");
+  await expect(guide.locator('[data-step="change"] a')).toHaveAttribute("href", `${REPOSITORY_PATH}/pull/1`);
+  // A link says where it leads by itself, not only "See why".
+  await expect(guide.getByRole("link", { name: "See why: main" })).toBeVisible();
+  // By keyboard: what is on this page is jumped to, and has the focus.
+  await guide.locator('[data-step="more"] a').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#section-work")).toBeFocused();
+  await guide.locator('[data-step="admin"] a').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#section-admin")).toBeFocused();
+  expect(new URL(page.url()).pathname).toBe(REPOSITORY_PATH);
+});
+
+test("the top follows the page as work changes", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const guide = page.locator("[data-guide]");
+  await expect(guide).toContainText("No change needs action.");
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  socket.send({ kind: "work", ...main, seq: main.seq + 1, standing: "failed", word: "failed" });
+  await expect(guide.locator('[data-step="branch"]')).toContainText("failed");
+  await expect(guide).not.toContainText("No change needs action.");
+});
+
+test("a step keeps the keyboard while other work changes", async ({ page }) => {
+  const world = REPOSITORY_STATES.attention!;
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const step = page.locator('[data-guide] [data-step="change"]');
+  await step.locator("a").focus();
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  // Another change passes: one less to act on, and the step in hand is still in hand.
+  const other = listing.works[2]!;
+  socket.send({ kind: "work", ...other, seq: other.seq + 1, standing: "passed", word: "passed" });
+  await expect(page.locator('[data-guide] [data-step="more"]')).toContainText("1 more change needs action");
+  await expect(step.locator("a")).toBeFocused();
+  // And it still says what the change asks now.
+  const first = listing.works[1]!;
+  socket.send({ kind: "work", ...first, seq: first.seq + 1, waits: ["2 pictures to look at"] });
+  await expect(step).toContainText("2 pictures to look at");
+  await expect(step.locator("a")).toBeFocused();
+});
+
+test("the top never says all is well while Admin is not known", async ({ page }) => {
+  const guide = page.locator("[data-guide]");
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES["all-clear"]!.admin! });
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES["no-open"]!);
+  await expect(guide.locator("p")).toHaveText("No change needs action. Sign in to see what waits in Admin.");
+  // It fails, then answers once it is asked again.
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await page.goto(REPOSITORY_PATH);
+  await expect(guide.locator("p")).toHaveText("No change needs action. What waits in Admin could not be loaded.");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    await held;
+    await route.fulfill({ json: ADMIN_STATES.full!.admin! });
+  });
+  await page.locator('[data-section="admin"] [data-retry]').click();
+  await expect(guide.locator("p")).toHaveText("No change needs action. Admin is still loading.");
+  answer();
+  await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
+});
+
+test("Admin asked again after it stopped answering says it is loading, and keeps the keyboard", async ({ page }) => {
+  const guide = page.locator("[data-guide]");
+  const admin = page.locator('[data-section="admin"]');
+  const clear = ADMIN_STATES["all-clear"]!.admin!;
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: clear });
+  // It answered once; reading it again after a check fails.
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await admin.locator("[data-check-all]").click();
+  await expect(guide.locator("p")).toHaveText("No change needs action. What waits in Admin could not be loaded.");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    await held;
+    await route.fulfill({ json: clear });
+  });
+  await admin.locator("[data-retry]").focus();
+  await page.keyboard.press("Enter");
+  await expect(guide.locator("p")).toHaveText("No change needs action. Admin is still loading.");
+  await expect(admin).not.toContainText("could not be loaded");
+  await expect(page.locator("#section-admin")).toBeFocused();
+  answer();
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+});
+
+test("the top follows Admin while the page stays open", async ({ page }) => {
+  const guide = page.locator("[data-guide]");
+  const admin = page.locator('[data-section="admin"]');
+  const clear = ADMIN_STATES["all-clear"]!.admin!;
+  const full = ADMIN_STATES.full!.admin!;
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: clear });
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  // A review gets stuck meanwhile: coming back to the page finds it, with nothing pressed.
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const told = (json: unknown) => page.route("**/api/v2/admin/**", (route) => route.fulfill({ json }));
+  await told(full);
+  await back();
+  await expect(guide.locator('[data-step="admin"]')).toContainText("2 reviews are stuck");
+  // Read again, the rows stay and so does the focus on one.
+  const button = admin.locator("[data-stuck-work] button").nth(1);
+  await button.focus();
+  await told({ ...full, stuck: full.stuck.map((s) => ({ ...s, title: `${s.title}, renamed` })), swept: { ...full.swept, open: 15 } });
+  await back();
+  await expect(admin.locator("[data-stuck-work]").nth(1)).toContainText("renamed");
+  await expect(button).toBeFocused();
+  // One read that fails keeps what was there, but the top no longer takes it as known.
+  await told(clear);
+  await back();
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await back();
+  await expect(guide.locator("p")).toHaveText("No change needs action. What waits in Admin could not be loaded.");
+  await expect(admin.locator("[data-check-all]")).toBeVisible();
+  await told(clear);
+  await back();
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+});
+
+test("a default branch whose only run stopped has its step, not a fresh sheet", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = { ...listing.works[0]!, standing: "cancelled" as const, word: "stopped" };
+  await show(page, REPOSITORY_PATH, { ...world, live: { ...listing, works: [main] }, health: REPOSITORY_STATES["no-runs"]!.health! });
+  await expect(page.locator('[data-guide] [data-step="branch"]')).toContainText("stopped");
+  await expect(page.locator('[data-section="admin"]')).toBeVisible();
+});
+
+test("a local run of the default branch says only that, passed or failed, where CI's says how it went", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  const top = page.locator("[data-main]");
+  const guide = page.locator("[data-guide]");
+  // Without motion each change still takes a moment of transition, which ends with a frame: until
+  // then the colour is the one before.
+  const color = () =>
+    top.locator(".rp-main-word").evaluate(async (e) => {
+      await Promise.all(e.getAnimations().map((a) => a.finished));
+      return getComputedStyle(e).color;
+    });
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  let seq = main.seq;
+  const now = (standing: "passed" | "failed", source: NonNullable<typeof main.latest>["source"]) =>
+    socket.send({ kind: "work", ...main, seq: ++seq, standing, word: standing, latest: { ...main.latest!, source, failed: standing === "failed" ? 1 : 0 } });
+  const ci = main.latest!.source;
+  const local = { kind: "local" as const, login: "mara" };
+
+  now("failed", ci);
+  await expect(top).toHaveAttribute("data-state", "failed");
+  await expect(guide.locator('[data-step="branch"]')).toContainText("failed");
+  const pen = await color();
+  now("passed", ci);
+  await expect(top).toHaveAttribute("data-state", "passed");
+  const ok = await color();
+
+  for (const standing of ["passed", "failed"] as const) {
+    now(standing, ci);
+    await expect(top).toHaveAttribute("data-state", standing);
+    now(standing, local);
+    await expect(top).toHaveAttribute("data-state", "local");
+    await expect(top.locator(".rp-main-word")).toHaveText("local run");
+    await expect(top).not.toContainText(/passed|failed/);
+    expect([pen, ok]).not.toContain(await color());
+    await expect(guide.locator('[data-step="branch"]')).toHaveCount(0);
+    await expect(guide).toContainText("No change needs action. The newest run of main is a local one, so whether it passes in CI is not known here.");
+  }
+  await settled(page, false);
+  await stills(page, "repository/local-run");
+});
+
+test("a change CI left failed is not passed over once a local run of it passed", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  const guide = page.locator("[data-guide]");
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  await expect(guide).toContainText("No change needs action.");
+  const change = { ...main, work: { ...main.work, branch: "fix/red", pull: { number: 7, title: "fix: red" } }, path: "/fearlezz-dev/fearlezz/pull/7" };
+  const now = (seq: number, standing: "passed" | "failed", source: NonNullable<typeof main.latest>["source"]) =>
+    socket.send({ kind: "work", ...change, seq, standing, word: standing, latest: { ...main.latest!, source, failed: standing === "failed" ? 1 : 0 } });
+
+  now(main.seq + 1, "failed", main.latest!.source);
+  await expect(guide.locator('[data-step="change"]')).toContainText("fix: red");
+  // The host lists a work by its newest run, so CI's failure is no longer in what it says.
+  now(main.seq + 2, "passed", { kind: "local", login: "mara" });
+  await expect(guide.locator('[data-step="change"]')).toHaveCount(0);
+  await expect(guide).toContainText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
+});
+
+test("the sections stay once they were shown", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = { ...listing.works[0]!, standing: "cancelled" as const, word: "stopped" };
+  const socket = await serve(page, { ...world, live: { ...listing, works: [main] }, health: REPOSITORY_STATES["no-runs"]!.health! });
+  await page.goto(REPOSITORY_PATH);
+  const guide = page.locator("[data-guide]");
+  await expect(guide.locator('[data-step="branch"]')).toContainText("stopped");
+  // It runs again, so nothing is left to do: the page does not turn into the setup sheet.
+  socket.send({ kind: "work", ...main, seq: main.seq + 1, standing: "running", word: "running" });
+  await expect(page.locator("[data-main]")).toContainText("running");
+  await expect(guide).toContainText("No change needs action.");
+  await expect(page.locator('[data-section="admin"]')).toBeVisible();
+});
+
+test("the sections stay while the health is asked again", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.unloaded!);
+  let asked = 0;
+  // Never answers: the page is left asking.
+  await page.route("**/api/v2/health/**", () => void asked++);
+  await page.locator('[data-section="time"] [data-retry]').click();
+  await expect.poll(() => asked).toBe(1);
+  await expect(page.locator('[data-section="time"] [data-fill]')).toContainText("Loading");
+  await expect(page.locator('[data-section="admin"]')).toBeVisible();
+});
+
+// What was to be accepted goes while it is asked about: a check no longer lists it, or the person
+// is signed out elsewhere.
+for (const [name, gone] of [
+  ["gone", { json: ADMIN_STATES["all-clear"]!.admin! }],
+  ["hidden by a sign out", { status: 401, json: { error: "sign in first" } }],
+] as const) {
+  test(`Admin read again by itself never asks to accept what was ${name}`, async ({ page }) => {
+    const full = ADMIN_STATES.full!.admin!;
+    await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: full });
+    let end = () => {};
+    const held = new Promise<void>((resolve) => (end = resolve));
+    await page.route("**/api/v2/check", async (route) => {
+      await held;
+      await route.fulfill({ status: 202, json: { checked: false } });
+    });
+    const accepted: string[] = [];
+    await page.route("**/accept", (route) => {
+      accepted.push(route.request().url());
+      return route.fulfill({ json: {} });
+    });
+    await page.route("**/api/v2/admin/**", (route) => route.fulfill(gone));
+    await page.keyboard.press("r");
+    await page.keyboard.press("a");
+    await expect(page.locator("[data-accept-confirm]")).toHaveCount(1);
+    end();
+    const weaker = page.locator("[data-weaker-work]");
+    await expect(weaker).toHaveCount(0);
+    // It is back with a newer run, which nobody asked to accept.
+    await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: { ...full, weaker: full.weaker.map((w) => ({ ...w, run: "r8" })) } }));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(weaker).toHaveCount(1);
+    await expect(page.locator('[data-guide] [data-step="admin"]')).toContainText("2 reviews are stuck");
+    await expect(page.locator("[data-accept-confirm]")).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+  });
+}
+
+test("a listing that is full never says all is well", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  await show(page, REPOSITORY_PATH, { ...world, live: { ...listing, cut: true }, admin: ADMIN_STATES["all-clear"]!.admin! });
+  await expect(page.locator("[data-guide] p")).toHaveText("No change listed here needs action, but more may be open than fit here.");
+});
+
+for (const [name, state, line] of [
+  ["a full listing", "cut-list", "More may be open than fit here."],
+  ["Admin not loaded", "admin-lost", "What waits in Admin could not be loaded."],
+] as const) {
+  test(`with ${name}, the steps say below them that they may not be all`, async ({ page }) => {
+    const world = REPOSITORY_STATES.attention!;
+    const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+    await serve(page, state === "cut-list" ? { ...world, live: { ...listing, cut: true } } : world);
+    if (state === "admin-lost") await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+    await page.goto(REPOSITORY_PATH);
+    const guide = page.locator("[data-guide]");
+    await expect(guide.locator("[data-part]")).toHaveText(line);
+    await expect(guide.locator('[data-step="change"]')).toBeVisible();
+    const last = (await guide.locator("[data-step]").last().boundingBox())!;
+    const part = (await guide.locator("[data-part]").boundingBox())!;
+    expect(part.y, "below the last step").toBeGreaterThanOrEqual(last.y + last.height);
+    await settled(page, false);
+    await stills(page, `repository/${state}`);
+  });
+}
+
+test("steps that are all there is say nothing below them, and the line goes once Admin loads", async ({ page }) => {
+  const world = REPOSITORY_STATES.attention!;
+  await show(page, REPOSITORY_PATH, world);
+  const guide = page.locator("[data-guide]");
+  await expect(guide.locator('[data-step="admin"]')).toBeVisible();
+  await expect(guide.locator("[data-part]")).toHaveCount(0);
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  await back();
+  await expect(guide.locator("[data-part]")).toHaveText("What waits in Admin could not be loaded.");
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: world.admin! }));
+  await back();
+  await expect(guide.locator("[data-part]")).toHaveCount(0);
+  await expect(guide.locator('[data-step="admin"]')).toBeVisible();
+});
+
+test("Admin is read again each minute, once at a time", async ({ page }) => {
+  await page.clock.install();
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES["all-clear"]!.admin! });
+  await expect(page.locator("[data-guide] p")).toHaveText("No change needs action.");
+  let reads = 0;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    reads++;
+    await held;
+    await route.fulfill({ json: ADMIN_STATES.full!.admin! });
+  });
+  await page.clock.runFor(61_000);
+  await expect.poll(() => reads).toBe(1);
+  // Coming back meanwhile waits for the read under way.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  answer();
+  await expect(page.locator('[data-guide] [data-step="admin"]')).toContainText("2 reviews are stuck");
+  expect(reads).toBe(1);
+});
+
+test("what is asked to accept never changes under the question", async ({ page }) => {
+  const full = ADMIN_STATES.full!.admin!;
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: full });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v2/admin/**", async (route) => {
+    await held;
+    await route.fulfill({ json: { ...full, weaker: full.weaker.map((w) => ({ ...w, run: "r8" })) } });
+  });
+  const accepted: string[] = [];
+  await page.route("**/accept", (route) => {
+    accepted.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 200, json: {} });
+  });
+  // The page reads Admin again by itself, and a newer run is there by the time it answers.
+  const read = page.waitForResponse("**/api/v2/admin/**");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.keyboard.press("a");
+  answer();
+  await (await read).finished();
+  await page.waitForTimeout(100);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => accepted).toEqual([expect.stringContaining("/r7/")]);
+});
+
+test("a check that ends late never takes the focus off the page", async ({ page }) => {
+  const admin = page.locator('[data-section="admin"]');
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES.full!.admin! });
+  let end = () => {};
+  const held = new Promise<void>((resolve) => (end = resolve));
+  let checks = 0;
+  await page.route("**/api/v2/check", async (route) => {
+    if (checks++ === 0) await held;
+    await route.fulfill({ status: 202, json: { checked: false } });
+  });
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }));
+  // Two at once: the second ends first, and what waits can no longer be read.
+  const again = admin.locator("[data-stuck-work] button");
+  await again.nth(0).click();
+  await expect.poll(() => checks).toBe(1);
+  await again.nth(1).click();
+  await admin.locator("[data-retry]").focus();
+  // The first ends now, and has the section read again, which takes the button away.
+  await page.route("**/api/v2/admin/**", (route) => route.fulfill({ json: ADMIN_STATES.full!.admin! }));
+  end();
+  await expect(again).toHaveCount(2);
+  await expect(page.locator("#section-admin")).toBeFocused();
+});
+
+test("releases that cannot be shown say why, and are never called none", async ({ page }) => {
+  const releases = page.locator('[data-section="releases"]');
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: { kind: "unavailable" } });
+  await expect(releases.locator("[data-fill]")).toHaveText("GitHub does not show Fearlezz the releases here.");
+  await expect(releases.locator("[data-retry]")).toHaveCount(0);
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: { kind: "listed", releases: [], more: false } });
+  await expect(releases.locator("[data-fill]")).toHaveText("No release is published yet.");
+
+  // The host cannot say: Try again asks it again, and the keyboard stays in the section.
+  await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases: undefined });
+  await expect(releases.locator("[data-fill]")).toContainText("The releases could not be loaded.");
+  await page.route("**/api/v2/releases/**", (route) => route.fulfill({ json: REPOSITORY_STATES.works!.releases }));
+  await releases.locator("[data-retry]").focus();
+  await page.keyboard.press("Enter");
+  await expect(releases.locator("[data-release]")).toHaveCount(3);
+  await expect(page.locator("#section-releases")).toBeFocused();
+});
+
+test("more releases than the page lists are one link away", async ({ page }) => {
+  await show(page, REPOSITORY_PATH, REPOSITORY_STATES.attention!);
+  await expect(page.locator("[data-all-releases]")).toHaveAttribute("href", "https://github.com/seamlezz/fearlezz/releases");
 });
 
 /** What section 6 says to a person not signed in, with its button. */
 const SIGN_IN = "Sign in to see what waits on this repository.Sign in";
+
+/** What section 5 says when nothing is published. */
+const NO_RELEASES = "No release is published yet.";
 
 /** The sentences the page's ghosts carry, in order. */
 const fills = (page: Page) => page.locator("[data-fill]").allTextContents();
@@ -77,7 +495,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
   // Nothing open, no job timed: the shapes they will take, each saying what fills it.
   await expect(page.locator('[data-section="work"] [data-empty]')).toBeVisible();
   await expect(page.locator('[data-section="time"] [data-empty]')).toBeVisible();
-  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No check or test changed its answer by itself.", "The host keeps no releases yet.", SIGN_IN]);
+  expect(await fills(page)).toEqual(["A branch shows here once CI proves it.", "No CI job of these runs was timed.", "No check or test changed its answer by itself.", NO_RELEASES, SIGN_IN]);
   // No check names its job, so the job column goes.
   await expect(page.locator(".rp-jobless")).toHaveCount(1);
   await expect(page.locator(".rp-jobless .rp-job").first()).toBeHidden();
@@ -86,7 +504,7 @@ test("an empty section is its ghost, with one sentence", async ({ page }) => {
 test("one cause is said once, on the first section it empties", async ({ page }) => {
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES["no-runs"]!);
   for (const id of ["time", "health", "checks"]) await expect(page.locator(`[data-section="${id}"] [data-empty]`).first()).toBeVisible();
-  expect(await fills(page)).toEqual(["Fills after the first CI run.", "The host keeps no releases yet.", SIGN_IN]);
+  expect(await fills(page)).toEqual(["Fills after the first CI run.", NO_RELEASES, SIGN_IN]);
   await show(page, REPOSITORY_PATH, REPOSITORY_STATES.unloaded!);
   await expect(page.locator("[data-retry]")).toHaveCount(1);
   await expect(page.locator('[data-section="time"] [data-fill]')).toContainText("The health could not be loaded.");
@@ -213,5 +631,17 @@ for (const [name, world] of Object.entries(REPOSITORY_STATES)) {
       await page.keyboard.press(key);
       await stills(page, `repository/${name}/${section}`);
     }
+  });
+}
+
+// Section 5 when GitHub does not show the releases, and when the host could not say.
+for (const [name, releases] of [
+  ["releases-unavailable", { kind: "unavailable" }],
+  ["releases-unloaded", undefined],
+] as const) {
+  test(`repository page: ${name}`, async ({ page }) => {
+    await show(page, REPOSITORY_PATH, { ...REPOSITORY_STATES.works!, releases });
+    await page.keyboard.press("5");
+    await stills(page, `repository/${name}`);
   });
 }

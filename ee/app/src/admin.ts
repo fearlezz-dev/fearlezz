@@ -23,8 +23,13 @@ export type Admin = {
     blocked: { kind: string; pull: number; why: string }[];
   };
   roles: { read_at: number | null; admin: string[]; write: string[]; read: string[] } | null;
-  swept: { at: number | null; open: number };
+  /** How many open works were looked at; `cut` when that is as many as the host looks at. */
+  swept: { at: number | null; open: number; cut?: boolean };
 };
+
+/** What the page knows of the admin section now: the host's answer (`old` once reading it again
+ * failed), or why there is none. */
+export type AdminRead = { kind: "admin"; admin: Admin; old?: boolean } | { kind: "loading" } | { kind: "failed" } | { kind: "signed-out" };
 
 /** What Check again answers: where the review stands once GitHub was asked, or that the host is
  * still asking and the page hears of it live. */

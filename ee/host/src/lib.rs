@@ -35,6 +35,7 @@ mod outbox;
 mod pages;
 mod push;
 mod reconcile;
+mod releases;
 mod repository;
 mod review;
 mod room;
@@ -113,6 +114,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("DELETE", ["api", "v2", "runs", run, "verdicts"]) => {
             say::withdraw(req, env, config, run).await
         }
+        ("POST", ["api", "v2", "runs", run, "said"]) => say::said(req, env, config, run).await,
         ("POST", ["api", "v2", "runs", run, "accept"]) => say::accept(req, env, config, run).await,
         ("POST", ["api", "v2", "runs", run, "merge"]) => merge::merge(req, env, config, run).await,
         ("POST", ["api", "v2", "runs", run, "notes"]) => notes::make(req, env, config, run).await,
@@ -125,6 +127,9 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("GET", ["api", "v2", "landing"]) => health::landing(env, config).await,
         ("GET", ["api", "v2", "health", owner, repo]) => {
             health::health(&req, env, config, owner, repo).await
+        }
+        ("GET", ["api", "v2", "releases", owner, repo]) => {
+            releases::releases(&req, env, config, owner, repo).await
         }
         ("POST", ["api", "v2", "login", "device"]) => cli::device(config).await,
         ("POST", ["api", "v2", "login", "token"]) => cli::token(req, env, config).await,
