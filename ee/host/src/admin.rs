@@ -128,9 +128,13 @@ pub(crate) async fn data(
             });
         }
         if review.weakenings_wait() && row.head.as_deref() == Some(review.head.as_str()) {
+            let run = match review.to_accept {
+                Some(run) => Some(run),
+                None => accepted_run(&db, &row.work.id, &review.head).await?,
+            };
             weaker.push(Weaker {
                 work: Named::of(&row.work),
-                run: accepted_run(&db, &row.work.id, &review.head).await?,
+                run,
                 head: review.head.clone(),
                 weakened: review.weakened,
             });
@@ -179,7 +183,9 @@ async fn open(db: &D1Database, repo: &str) -> worker::Result<Vec<OpenRow>> {
     .results()
 }
 
-/// The newest finished CI run of `head` of work `work`, which an accept is of.
+/// The newest finished CI run of `head` of work `work`, for a review that names none to accept: one
+/// stored before reviews did, or while the run that has the word is still going, when the host
+/// refuses the accept and says so.
 async fn accepted_run(db: &D1Database, work: &str, head: &str) -> worker::Result<Option<String>> {
     db.prepare(
         "SELECT id FROM runs WHERE work = ?1 AND head = ?2 AND state = 'done' \

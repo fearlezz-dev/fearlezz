@@ -420,7 +420,7 @@ function Merge(props: { merging: Merging; run: Run; line: Headline; pull: string
 function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker | undefined; repository: string }) {
   const [error, setError] = createSignal("");
   const [sending, setSending] = createSignal(false);
-  const target = () => provenRun(props.runs, props.review);
+  const target = () => props.runs.find((r) => r.id === props.review.to_accept) ?? provenRun(props.runs, props.review);
   const send = async () => {
     const run = target();
     if (!run) return;

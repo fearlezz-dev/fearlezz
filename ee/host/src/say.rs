@@ -15,7 +15,7 @@ use fearlezz_proof::events::Source;
 use fearlezz_proof::floor::{self, Weakening};
 use fearlezz_proof::look::{Item, Look};
 use fearlezz_proof::notes::Note;
-use fearlezz_proof::review::{self, Verdict};
+use fearlezz_proof::review::{self, Verdict, Word};
 use fearlezz_proof::said::{self, Named, Refused, Said, Say, Saying, Taken, Undone};
 use fearlezz_proof::{Proof, events::RunState};
 use serde::{Deserialize, Serialize};
@@ -781,7 +781,7 @@ type Yours = BTreeMap<Named, Vec<Undone>>;
 /// weakens at its head, which failed its proof job. The page says what it showed, and anything
 /// else is refused: a review is of every live run of the head and may be older than this run, so
 /// what was shown need not be what this run weakens. So is a run a newer CI run took the place of
-/// (`review::may_accept`): a page may be behind, and the accept would stand in for the newer one's.
+/// (`review::word_of`): a page may be behind, and the accept would stand in for the newer one's.
 /// The host keeps it and runs that failed job
 /// again as the app, so the job asks for the accept (`api::weakenings`) and passes with it: the
 /// job stays the one gate. When GitHub does not run it again, the accept is kept and the answer
@@ -827,11 +827,18 @@ async fn accept_as(
         // Read before the runs, so whatever changes after it keeps the write from holding.
         let standing = jobs::Standing::read(&db, &run.work, &run.head).await?;
         let of_head = work::of_head(&db, &run.work, &run.head).await?;
-        if !review::may_accept(&run.id, &run.head, &of_head.runs, &of_head.actions.legs) {
-            return Err(Refusal::new(
-                409,
-                "a newer CI run of this commit took this one's place, so nothing was accepted; once it is done, load the page again and accept what it weakens",
-            ));
+        let word = review::word_of(&run.id, &run.head, &of_head.runs, &of_head.actions.legs);
+        let refused = match word {
+            Word::Current => None,
+            Word::Replaced => Some(
+                "a newer CI run of this commit took this one's place, so nothing was accepted; once it is done, load the page again to see what it weakens",
+            ),
+            Word::Unclear => Some(
+                "two CI runs of this commit ran through each other, so which is newer is unclear and nothing was accepted; push again for a new one",
+            ),
+        };
+        if let Some(why) = refused {
+            return Err(Refusal::new(409, why));
         }
         let only = standing.still(&run.work, &run.head);
         if room::write_if(env, &run.work, only, &write).await? {

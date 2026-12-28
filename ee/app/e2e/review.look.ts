@@ -25,6 +25,19 @@ test("an accept on the work's page says exactly the commit and weakenings it sho
   expect((await sent).postDataJSON()).toEqual({ head, weakened });
 });
 
+test("an accept on the work's page is of the run its review names, not of whichever opened last", async ({ page }) => {
+  const world = structuredClone(WORK["weaker-proof"]!.world);
+  const live = world.live as Snapshot;
+  const named = live.runs[0]!;
+  // The gate of an older workflow run, which opened after the one that has the word.
+  live.runs = [{ ...named, id: "late" }, named];
+  live.review = { ...live.review!, to_accept: named.id };
+  await show(page, WORK_PATH, world);
+  const sent = page.waitForRequest("**/accept");
+  await page.locator("[data-accept]").first().click();
+  expect(new URL((await sent).url()).pathname).toBe(`/api/v2/runs/${named.id}/accept`);
+});
+
 // The host may be on the far side of the world: what a person says shows before it answers.
 test("looks right shows at once, and a refusal takes it back", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);

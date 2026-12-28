@@ -407,7 +407,10 @@ pub(crate) fn an_accept_of_an_older_split_proof_records_nothing() {
     assert_eq!(accepts(&head), Vec::<Value>::new(), "nothing is kept");
 
     let gate_job = newer.gate(&["linux"]);
-    let newest = proven(&gate_job, &look, &files, &weakened());
+    // The base branch moved, so the same weakening reads differently than in the older mac leg.
+    let mut other = weakenings();
+    other[0]["was"] = json!("[check.tests]\nrun = \"cargo test\"\ntimeout = \"5m\"\n");
+    let newest = proven(&gate_job, &look, &files, &json!({ "weakened": other }));
     github.job_ended(
         "owner/review",
         2646,
@@ -416,11 +419,109 @@ pub(crate) fn an_accept_of_an_older_split_proof_records_nothing() {
         "runner-gate",
         "failure",
     );
-    let answer = say(&newest, "accept", Some(&admin), &[], &shown(&head));
+    let review = review_of(646);
+    assert_eq!(review["weakened"], other, "as the newest run reads it");
+    let body = json!({ "head": head, "weakened": review["weakened"] });
+    let answer = say(&newest, "accept", Some(&admin), &[], &body);
     assert_eq!(answer.status, 201, "{}", answer.text());
     let kept = accepts(&head);
     refused("once the newer gate is accepted");
     assert_eq!(accepts(&head), kept, "the newer accept stays as it was");
+}
+
+/// Workflow run A's leg, B's leg in its place, then A's gate, late: A's gate has no word on the
+/// commit any more, though it opened last, and B's gate has it, also once A's opened after it.
+/// A has the higher workflow run id, which says nothing of which is newer.
+pub(crate) fn a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted() {
+    let github = &world().github;
+    let admin = sign_in("admin-code", "/");
+    let reads = |was: &str| {
+        let mut weakened = weakenings();
+        weakened[0]["was"] = json!(format!("[check.tests]\nrun = \"{was}\"\n"));
+        weakened
+    };
+    for (pull, late) in [
+        (647, "before the newer gate"),
+        (648, "after the newer gate"),
+    ] {
+        let head = commit(&format!("a{pull}"));
+        let branch = format!("admin/late-{pull}");
+        webhook(
+            "pull_request",
+            &pull_request("opened", pull, &branch, &head),
+        );
+        let (mut look, files) = one_still(late.as_bytes(), late.as_bytes());
+        look["items"][0]["change"] = json!("same");
+        let (old_run, new_run) = (2000 + pull, 1000 + pull);
+        let job = Job::pull("owner/review", pull, &branch);
+        let (old, new) = (job.at(&head, old_run), job.at(&head, new_run));
+        let ran =
+            |job: &Job, was: &str| proven(job, &look, &files, &json!({ "weakened": reads(was) }));
+        let leg = |job: &Job| job.on("runner-linux").leg("linux", &["linux"]);
+        ran(&leg(&old), "old");
+        ran(&leg(&new), "new");
+        let refused = |gate: &str| {
+            let body = json!({ "head": head, "weakened": reads("old") });
+            let answer = say(gate, "accept", Some(&admin), &[], &body);
+            assert_eq!(answer.status, 409, "{late}: {}", answer.text());
+            assert_eq!(github.reruns("owner/review", old_run), [], "{late}");
+        };
+        let old_gate = || {
+            let gate = ran(&old.gate(&["linux"]), "old");
+            github.job_ended(
+                "owner/review",
+                old_run,
+                old_run * 10,
+                "proof",
+                "runner-gate",
+                "failure",
+            );
+            refused(&gate);
+            assert_eq!(
+                accepts(&head),
+                Vec::<Value>::new(),
+                "{late}: nothing is kept"
+            );
+            let review = review_of(pull);
+            assert_eq!(review["weakened"], reads("new"), "{late}: {review:#}");
+            gate
+        };
+        let new_gate = || {
+            let gate = ran(&new.gate(&["linux"]), "new");
+            github.job_ended(
+                "owner/review",
+                new_run,
+                new_run * 10,
+                "proof",
+                "runner-gate",
+                "failure",
+            );
+            gate
+        };
+        let (old_gate, new_gate) = if pull == 647 {
+            let old_gate = old_gate();
+            (old_gate, new_gate())
+        } else {
+            let new_gate = new_gate();
+            (old_gate(), new_gate)
+        };
+
+        // What Admin offers is what the host takes.
+        review_of(pull);
+        let listed = get("/api/v2/admin/owner/review", &[("Cookie", &admin)]).json();
+        let weaker = listed["weaker"].as_array().unwrap();
+        let mine = weaker.iter().find(|w| w["pull"] == pull).unwrap();
+        assert_eq!(mine["run"], json!(new_gate), "{late}: {mine:#}");
+        assert_eq!(mine["weakened"], reads("new"), "{late}: {mine:#}");
+        let body = json!({ "head": head, "weakened": mine["weakened"] });
+        let answer = say(&new_gate, "accept", Some(&admin), &[], &body);
+        assert_eq!(answer.status, 201, "{late}: {}", answer.text());
+        let kept = accepts(&head);
+        assert_eq!(kept.len(), 1, "{late}: {kept:#?}");
+        assert_eq!(github.reruns("owner/review", new_run).len(), 1, "{late}");
+        refused(&old_gate);
+        assert_eq!(accepts(&head), kept, "{late}: the newer accept stays");
+    }
 }
 
 pub(crate) fn send_now_needs_write_access() {

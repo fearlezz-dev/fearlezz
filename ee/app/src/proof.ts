@@ -695,6 +695,11 @@ pictures: Array<ReviewPicture>,
  */
 weakened: Array<Weakening>, 
 /**
+ * The id of the run an accept of them is of: the newest done one that weakens something and
+ * has the word on the head. None while a run that has it is still going.
+ */
+to_accept?: string | null, 
+/**
  * The accept of exactly those weakenings, once an admin gave it.
  */
 accept?: Accept | null, 

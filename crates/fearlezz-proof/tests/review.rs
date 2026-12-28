@@ -10,7 +10,7 @@ use fearlezz_proof::media::{Comparison, Mark, Marks, Pair, Verdict as Likeness};
 use fearlezz_proof::notes::{Note, NoteState, Region, Side};
 use fearlezz_proof::review::{
     self, Accept, Actions, ActionsJob, AskKind, Attempt, LegJob, Merges, Merging, Missing, Review,
-    Role, Standing, State, StuckCause, Verdict,
+    Role, Standing, State, StuckCause, Verdict, Word,
 };
 use fearlezz_proof::{Check, Proof, Ran};
 
@@ -887,8 +887,129 @@ fn in_workflow(
 fn acceptable<'a>(runs: &'a [(Run, Option<Proof>)], legs: &Actions) -> Vec<&'a str> {
     runs.iter()
         .map(|(run, _)| run.id.as_str())
-        .filter(|id| review::may_accept(id, "aaa", runs, &legs.legs))
+        .filter(|id| review::word_of(id, "aaa", runs, &legs.legs) == Word::Current)
         .collect()
+}
+
+/// `entry` weakening check `tests` in the ways `hows`, its config on the base reading `was`.
+fn weakens((run, proof): (Run, Option<Proof>), was: &str, hows: &[&str]) -> (Run, Option<Proof>) {
+    let mut proof = proof.unwrap();
+    proof.weakened = vec![Weakening {
+        was: Some(was.into()),
+        hows: hows.iter().map(|how| (*how).into()).collect(),
+        ..gone("tests")
+    }];
+    (run, Some(proof))
+}
+
+/// What the review of `runs` shows as the base's config of each weakening, and the run it says an
+/// accept is of.
+fn offered(runs: &[(Run, Option<Proof>)], legs: &Actions) -> (Vec<String>, Option<String>) {
+    let review = judged("aaa", runs, legs, &[], &[], None);
+    let was = review.weakened.iter().map(|w| w.was.clone().unwrap());
+    (was.collect(), review.to_accept.clone())
+}
+
+/// The gate of the older of two workflow runs opens last, after the newer one ran the same leg
+/// again. Workflow run 9 is the older one here: ids say nothing about which is newer.
+#[test]
+fn a_late_gate_of_an_older_split_proof_never_has_the_word() {
+    let legs = Actions::default();
+    let one = ["linux"];
+    let both = ["linux", "mac"];
+    let gate = |id: &str, plan: &[&str], workflow, was: &str| {
+        let gate = in_workflow(gate_run(id, plan, 1, false), workflow, 1);
+        weakens(gate, was, &["x"])
+    };
+    let leg = |id: &str, leg: &str, plan: &[&str], workflow, was: &str| {
+        weakens(leg_run_of(id, leg, plan, workflow, 1), was, &["x"])
+    };
+    let old_linux = || leg("old-linux", "linux", &both, 9, "old");
+    let old_mac = || leg("old-mac", "mac", &both, 9, "old");
+    let old_gate = || gate("old-gate", &both, 9, "old");
+    let new_linux = || leg("new-linux", "linux", &one, 2, "new");
+    let new_gate = || gate("new-gate", &one, 2, "new");
+    let new = |id: &str| (vec!["new".to_owned()], Some(id.to_owned()));
+
+    let waiting = [old_gate(), new_linux(), old_mac(), old_linux()];
+    assert_eq!(acceptable(&waiting, &legs), ["new-linux"], "no newer gate");
+    assert_eq!(offered(&waiting, &legs), new("new-linux"), "no newer gate");
+    let done = [new_gate(), old_gate(), new_linux(), old_mac(), old_linux()];
+    assert_eq!(acceptable(&done, &legs), ["new-gate"], "the newer gate");
+    assert_eq!(offered(&done, &legs), new("new-gate"), "the newer gate");
+    // Also a gate or a leg the newer plan left out that opens after the newer gate.
+    let late = [old_gate(), old_mac(), new_gate(), new_linux(), old_linux()];
+    assert_eq!(acceptable(&late, &legs), ["new-gate"], "all of it late");
+    assert_eq!(offered(&late, &legs), new("new-gate"), "all of it late");
+    // Failed jobs run again prove the older commit of their workflow run again, so it is no newer.
+    let again = in_workflow(gate_run("old-gate2", &both, 2, false), 9, 2);
+    let rerun = [
+        weakens(again, "old", &["x"]),
+        weakens(
+            leg_run_of("old-linux2", "linux", &both, 9, 2),
+            "old",
+            &["x"],
+        ),
+        new_gate(),
+        new_linux(),
+        old_gate(),
+        old_mac(),
+        old_linux(),
+    ];
+    assert_eq!(acceptable(&rerun, &legs), ["new-gate"], "the old one again");
+    assert_eq!(offered(&rerun, &legs), new("new-gate"), "the old one again");
+    // A newer workflow run that was cancelled replaces nothing.
+    let mut stopped = [old_gate(), new_linux(), old_mac(), old_linux()];
+    stopped[1].0.state = RunState::Cancelled;
+    assert_eq!(acceptable(&stopped, &legs), ["old-gate"], "cancelled");
+
+    // A review fails with the newer gate, though the late one passed.
+    let passed = in_workflow(gate_run("old-gate", &both, 1, true), 9, 1);
+    let failed = in_workflow(gate_run("new-gate", &one, 1, false), 2, 1);
+    let runs = [
+        passed,
+        failed,
+        leg_run_of("new-linux", "linux", &one, 2, 1),
+        leg_run_of("old-linux", "linux", &both, 9, 1),
+        leg_run_of("old-mac", "mac", &both, 9, 1),
+    ];
+    let review = judged("aaa", &runs, &legs, &[], &[], None);
+    assert_eq!(review.state, State::Failed, "{review:#?}");
+}
+
+/// Two workflow runs whose legs opened in turn: nothing says which is newer, so neither is
+/// accepted, until one that came after both.
+#[test]
+fn split_proofs_that_ran_through_each_other_are_not_accepted() {
+    let legs = Actions::default();
+    let both = ["linux", "mac"];
+    let mixed = vec![
+        in_workflow(gate_run("gate2", &both, 1, false), 2, 1),
+        in_workflow(gate_run("gate1", &both, 1, false), 1, 1),
+        leg_run_of("mac1", "mac", &both, 1, 1),
+        leg_run_of("mac2", "mac", &both, 2, 1),
+        leg_run_of("linux2", "linux", &both, 2, 1),
+        leg_run_of("linux1", "linux", &both, 1, 1),
+    ];
+    for id in ["gate1", "gate2"] {
+        let word = review::word_of(id, "aaa", &mixed, &legs.legs);
+        assert_ne!(word, Word::Current, "{id}");
+    }
+    assert_eq!(
+        review::word_of("gate2", "aaa", &mixed, &legs.legs),
+        Word::Unclear,
+        "the newest gate"
+    );
+    let third = [
+        vec![
+            in_workflow(gate_run("gate3", &both, 1, false), 3, 1),
+            leg_run_of("mac3", "mac", &both, 3, 1),
+            leg_run_of("linux3", "linux", &both, 3, 1),
+        ],
+        mixed,
+    ]
+    .concat();
+    assert_eq!(acceptable(&third, &legs), ["gate3"], "one after both");
 }
 
 #[test]
@@ -988,6 +1109,27 @@ fn a_split_proof_is_accepted_by_its_newest_plan() {
         ["gate2"],
         "a plan that needs no leg"
     );
+}
+
+/// The base branch can move between two proofs of one commit, so a leg the newer plan left out
+/// may say the same weakening over another config: review shows the newest run's, which is the one
+/// the host holds an accept to.
+#[test]
+fn one_weakening_two_live_runs_read_differently_is_shown_as_the_newest_reads_it() {
+    let shown = |old: &[&str], new: &[&str]| {
+        let runs = [
+            in_workflow(run("a2", "aaa", RunState::Cancelled, &[]), 3, 1),
+            weakens(
+                in_workflow(run("b1", "aaa", RunState::Done, &[]), 2, 1),
+                "new",
+                new,
+            ),
+            weakens(run("a1", "aaa", RunState::Done, &[]), "old", old),
+        ];
+        offered(&runs, &two_legs()).0
+    };
+    assert_eq!(shown(&["x", "y"], &["y", "x"]), ["new"], "the same ways");
+    assert_eq!(shown(&["x"], &["x", "y"]), ["new", "old"], "other ways");
 }
 
 /// A leg run `id` of workflow run `run_id`, attempt `attempt`.
