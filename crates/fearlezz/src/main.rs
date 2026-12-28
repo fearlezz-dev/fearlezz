@@ -621,6 +621,8 @@ impl Kept {
     /// What takes pictures is told by the config, by its command and by what either proof shows;
     /// a script that lists them itself, outside the look stage, and of which no proof shows any,
     /// is not known to.
+    /// Nor did it know when findings hid a joined command that never ran, so of a check that joins
+    /// commands and ended badly only a pass that says so stands.
     fn stands(&self, ctx: &Ctx, check: &config::Check, pass: &proof::Check) -> bool {
         let takes_pictures = || {
             ctx.config.takes_pictures(check)
@@ -632,7 +634,8 @@ impl Kept {
                 || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
-        pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures()
+        let joined = pass.joined_judged.is_none() && joined::may_hide(check, pass.exit_code);
+        !joined && (pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures())
     }
 
     /// The base branch's pass of `check` on `platform` that still holds for this change.

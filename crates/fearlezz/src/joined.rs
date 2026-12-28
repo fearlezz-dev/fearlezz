@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::config::Check;
+
 /// The file the step leaves when its last command begins: how long each report was then.
 const MARK: &str = ".last-command";
 
@@ -66,6 +68,19 @@ impl Joined {
         }
         true
     }
+}
+
+/// Whether a pass of `check` whose command ended with `exit` may be one its findings alone
+/// explained, though its last joined command never ran or is what failed: what a Fearlezz from
+/// before [`Joined`] passed.
+pub(crate) fn may_hide(check: &Check, exit: Option<i32>) -> bool {
+    exit.is_some_and(|code| code != 0)
+        && check.findings.is_some()
+        && check
+            .command
+            .steps
+            .last()
+            .is_some_and(|step| last(step).is_some())
 }
 
 /// What was written to `path` after its first `length` bytes; None when nobody can read it.

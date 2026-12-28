@@ -61,10 +61,11 @@ pub(crate) fn here(
     };
     let key = base_key(ctx, wt, check)?;
     // The same inputs run the same tests, and an unstable check does not say which those are.
-    if entry.key.as_ref() == Some(&key) || ctx.store.unstable(&key) {
+    if entry.key.as_ref() == Some(&key) || ctx.store.unstable(check, &key) {
         return Ok(());
     }
-    let results = ctx.store.for_key(&key);
+    // One that may hide an unread report still names tests that ran.
+    let results = ctx.store.stored(&key);
     let newest = results.iter().rev().find(|r| r.outcome == Outcome::Passed);
     if let Some(before) = newest {
         let before = Named {

@@ -1098,6 +1098,38 @@ fn a_pass_of_the_base_from_an_older_fearlezz_that_may_hide_an_unread_report_runs
     assert_eq!(planned(&repo), ["linux", "mac"]);
 }
 
+/// A Fearlezz that could read every report still passed a joined command that never ran, when
+/// an old finding explained the exit: only a pass that ended so, of a check that joins commands,
+/// runs once more.
+#[test]
+fn a_pass_of_the_base_that_may_hide_a_joined_command_that_never_ran_runs_once_more() {
+    let reports = "{ echo 'ui/app.rs:1:1: [warning] old (r)'; exit 1; }";
+    let judged_before = |p: &mut Value| {
+        ui(p).as_object_mut().unwrap().remove("joined_judged");
+    };
+    let plan = |run: &str, edit: &dyn Fn(&mut Value)| {
+        let findings = format!("run = \"\"\"{run}\"\"\"\nfindings = \"yamllint\"");
+        let config = CONFIG.replace("run = \"echo run >> .runs/ui\"", &findings);
+        assert_ne!(config, CONFIG);
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            edit(p);
+        });
+        planned(&repo)
+    };
+    let joined = format!("cd ui && {reports}");
+    assert_eq!(plan(&joined, &|_| ()), ["linux", "mac"]);
+    assert_eq!(plan(&joined, &judged_before), ["linux", "mac", "mac/ui"]);
+    for run in [reports, "cd ui && test -e app.rs"] {
+        assert_eq!(plan(run, &judged_before), ["linux", "mac"], "{run}");
+    }
+}
+
 /// A pass that stands in for a run says no more than the run it stands in for.
 #[test]
 fn a_pass_kept_from_an_older_fearlezz_never_says_its_pictures_were_read() {

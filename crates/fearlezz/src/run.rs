@@ -185,6 +185,7 @@ pub(crate) fn execute(
         cases,
         skipped,
         reports_read: true,
+        joined_judged: true,
         why,
         before_why: crate::store::BeforeWhy::default(),
         dir,

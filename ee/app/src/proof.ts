@@ -1724,6 +1724,13 @@ on_main?: OnMain | null,
  */
 proofs_read?: number | null, 
 /**
+ * Whether the last of the commands its step joins ran and gave the exit, for a pass of a
+ * check with findings that ended badly: its findings explain that exit only then. An older
+ * Fearlezz passed one whose last command never ran and did not say so, so such a pass stands
+ * in for a run only with this.
+ */
+joined_judged?: boolean | null, 
+/**
  * The whole command.
  */
 run: string, 

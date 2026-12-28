@@ -758,9 +758,15 @@ fn findings_explain_only_the_exit_of_the_last_step_that_reported_them() {
     }
 }
 
-/// Runs `lint`, reading findings as `read` says, beside tools of the project that report a flag
-/// on an old line and exit 1 (`lint`), or 0 (`warn`), into the file they are given or on stdout.
+/// Runs `lint` in [`joining`].
 fn joined(run: &str, read: &str) -> common::Output {
+    joining(run, read).fz(&["run", "lint"])
+}
+
+/// A project whose check `lint` runs `run`, reading findings as `read` says, beside tools of the
+/// project that report a flag on an old line and exit 1 (`lint`), or 0 (`warn`), into the file
+/// they are given or on stdout.
+fn joining(run: &str, read: &str) -> Repo {
     let config = format!(
         "[check.lint]\nrun = '''\n{run}\n'''\nstage = \"working\"\nfindings = \"{read}\"\n"
     );
@@ -782,7 +788,59 @@ fn joined(run: &str, read: &str) -> common::Output {
             format!("#!/bin/sh\n[ -z \"$1\" ] || exec >\"$1\"\necho '{report}'\nexit {exit}\n"),
         );
     }
-    repo.fz(&["run", "lint"])
+    repo
+}
+
+/// Leaves a result as a Fearlezz stored it that could read every report but passed a joined
+/// command that never ran.
+fn passed_by_its_findings_alone(result: &mut serde_json::Value) {
+    let result = result.as_object_mut().unwrap();
+    result.insert("outcome".into(), "passed".into());
+    for key in ["why", "joined_judged"] {
+        result.remove(key);
+    }
+    assert_eq!(result["reports_read"], true);
+}
+
+#[test]
+fn a_stored_pass_that_may_hide_a_joined_command_that_never_ran_runs_once_more() {
+    let repo = joining("lint && touch ran", "yamllint");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, passed_by_its_findings_alone);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("a check of its own"), "{}", out.stdout);
+    for wrong in ["1 reused", "unstable"] {
+        assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+    }
+
+    // One that passes again is kept from then on.
+    let repo = joining("cd sub && lint", "yamllint");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, passed_by_its_findings_alone);
+    for reused in ["0 reused", "1 reused"] {
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+}
+
+#[test]
+fn a_stored_pass_no_joined_command_can_hide_in_is_still_reused() {
+    for run in [
+        // Each command ran, or the script had ended with another exit.
+        "warn && test -e src/a.txt",
+        // It joins nothing.
+        "lint",
+        // Another way to join, which is judged by its exit alone now too.
+        "true && true; lint",
+    ] {
+        let repo = joining(run, "yamllint");
+        repo.fz(&["run", "lint"]);
+        edit_stored(&repo, passed_by_its_findings_alone);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{run}\n{}", out.stdout);
+    }
 }
 
 #[test]
