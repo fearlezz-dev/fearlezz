@@ -802,12 +802,14 @@ pub(crate) async fn schedule(
         (due, _) => due,
     };
     let mut writes = vec![
-        db.prepare("UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1 AND hinted = ?4")
+        // Nor over the time a write set meanwhile that found films it could not read (`again`).
+        db.prepare("UPDATE works SET due = ?2, due_step = ?3 WHERE id = ?1 AND hinted = ?4 AND unread = ?5")
             .bind(&[
                 work.into(),
                 due.map_or(wasm_bindgen::JsValue::NULL, Into::into),
                 step.into(),
                 hinted.into(),
+                standing.unread.into(),
             ])?,
     ];
     // Only an observing that read GitHub counts for Check again; a failed one is tried again
