@@ -15,6 +15,7 @@ use fearlezz_proof::why::{Generated, Why};
 
 use crate::config::{Check, Config};
 use crate::counts::Counted;
+use crate::joined::Joined;
 use crate::process::{Call, Exit, Output, Project};
 use crate::record::Target;
 use crate::store::{Inputs, Outcome, RunResult, Store};
@@ -203,7 +204,7 @@ enum End {
 }
 
 /// Whether the findings a tool reported explain that it failed with `exit`: they do when it
-/// ends so for problems it found, its report is whole, and the last step `reported` them. Else
+/// ends so for problems it found, its report is whole, and the last command `reported` them. Else
 /// it, or another tool, may not have looked at everything, and the findings must not hide that.
 fn explained(
     spec: &crate::config::FindingsSpec,
@@ -216,8 +217,9 @@ fn explained(
         append(
             &run.out.join(crate::read::LOG),
             &[
-                "fearlezz: its findings do not explain this failure, since the last step did \
-               not report them; give the tool that reports findings a check of its own"
+                "fearlezz: its findings do not explain this failure, since the last command did \
+               not run or did not report them; give the tool that reports findings a check of \
+               its own"
                     .to_string(),
             ],
         )?;
@@ -350,7 +352,7 @@ enum Ended {
     /// It ran, and ended so; without an exit code when its screen failed.
     Ran {
         exit: Exit,
-        /// Whether the last step gave that exit, and wrote the findings if a file holds them.
+        /// Whether the last command gave that exit, and wrote the findings if a file holds them.
         reported: bool,
     },
     /// It never ran, for this reason.
@@ -469,6 +471,9 @@ struct Steps<'a, S> {
     screen: Option<S>,
     /// Whether the last step ran and wrote the findings, if a file holds them.
     reported: bool,
+    /// The last step, when it joins commands of which one may have reported the findings and
+    /// another given the exit.
+    joined: Option<Joined>,
 }
 
 impl<'a, S: crate::record::Screen> Steps<'a, S> {
@@ -485,6 +490,10 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
             Some(f) if f.read.reads_stdout() => File::create(dir.join(crate::read::STDOUT))?,
             _ => log.try_clone()?,
         };
+        let joined = check
+            .findings
+            .as_ref()
+            .and_then(|f| Joined::of(check.command.steps.last()?, dir, f.read.places(dir)));
         Ok(Steps {
             check,
             dir,
@@ -493,6 +502,7 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
             log: log.try_clone()?,
             screen,
             reported: false,
+            joined,
         })
     }
 
@@ -504,8 +514,12 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
     /// first step starts; how they ended.
     fn run(mut self, call: &Call<'_>, secrets: &crate::process::Secrets) -> Result<Ended> {
         let (check, dir, at) = (self.check, self.dir, self.at);
+        let mut command = check.command.clone();
+        if let (Some(last), Some(joined)) = (command.steps.last_mut(), &self.joined) {
+            last.clone_from(&joined.script);
+        }
         let ran = Project::new(at.root, at.shell).run(
-            &check.command,
+            &command,
             call,
             secrets,
             Output::Started(&mut self, dir),
@@ -542,7 +556,15 @@ impl<S: crate::record::Screen> crate::process::Start for Steps<'_, S> {
         }?;
         // Read here, since masking the secrets in it after the steps changes the file too.
         let report = self.report();
-        self.reported = last && (report.is_none() || report != before);
+        self.reported = last
+            && (report.is_none() || report != before)
+            && self
+                .joined
+                .as_ref()
+                .zip(self.check.findings.as_ref())
+                .is_none_or(|(joined, f)| {
+                    joined.last_reported(|text| f.read.reads(text, &f.in_tests))
+                });
         Ok(exit)
     }
 }

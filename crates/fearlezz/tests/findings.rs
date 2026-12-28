@@ -758,6 +758,114 @@ fn findings_explain_only_the_exit_of_the_last_step_that_reported_them() {
     }
 }
 
+/// Runs `lint`, reading findings as `read` says, beside tools of the project that report a flag
+/// on an old line and exit 1 (`lint`), or 0 (`warn`), into the file they are given or on stdout.
+fn joined(run: &str, read: &str) -> common::Output {
+    let config = format!(
+        "[check.lint]\nrun = '''\n{run}\n'''\nstage = \"working\"\nfindings = \"{read}\"\n"
+    );
+    let repo = Repo::new(&config, &[("src/a.txt", OLD), ("sub/b.txt", "b\n")]);
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("src/a.txt", &format!("{OLD}five\n"));
+    let yaml = "src/a.txt:1:1: [warning] old (rule)";
+    let sarif = r#"{"runs":[{"results":[{"ruleId":"r","level":"note","message":{"text":"old"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a.txt"},"region":{"startLine":1}}}]}]}]}"#;
+    for (tool, exit) in [("lint", 1), ("warn", 0)] {
+        // Each report of another length, so one tells apart from the other.
+        let report = if read == "yamllint" {
+            yaml.to_string()
+        } else {
+            sarif.replace("old", if exit == 1 { "old problem" } else { "old" })
+        };
+        executable(
+            &repo.path(&format!("node_modules/.bin/{tool}")),
+            format!("#!/bin/sh\n[ -z \"$1\" ] || exec >\"$1\"\necho '{report}'\nexit {exit}\n"),
+        );
+    }
+    repo.fz(&["run", "lint"])
+}
+
+#[test]
+fn an_old_finding_never_hides_a_joined_command_that_did_not_run_or_failed() {
+    let out = r#""$FEARLEZZ_OUT/findings.sarif""#;
+    let mut wrong = Vec::new();
+    for run in [
+        // The linter's exit for its old finding keeps the other from running.
+        "lint && touch ran".to_string(),
+        format!("lint {out} && touch ran"),
+        format!("lint {out} &&\n  # then\n  touch ran"),
+        format!("cd sub && lint {out} && touch ran"),
+        format!("(cd sub && lint {out} && touch ran)"),
+        format!("{{ lint {out} && touch ran; }}"),
+        format!("lint {out} && touch ran && echo ok"),
+        format!("echo first; lint {out} && touch ran"),
+        // It ran, and it is what failed.
+        "warn && false".to_string(),
+        format!("warn {out} && false"),
+        format!("warn {out} && {{ echo 'error: b.ts'; exit 1; }}"),
+    ] {
+        let out = joined(&run, "sarif");
+        if out.ok || !out.stdout.contains("a check of its own") {
+            wrong.push(format!("{run}\n{}", out.stdout));
+        }
+    }
+    // What another tool prints is no report, though the reader passes over it.
+    for run in [
+        "lint && touch ran",
+        "warn && { echo 'no such type'; exit 1; }",
+    ] {
+        let out = joined(run, "yamllint");
+        if out.ok || !out.stdout.contains("a check of its own") {
+            wrong.push(format!("yamllint: {run}\n{}", out.stdout));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn commands_joined_before_the_linter_leave_its_old_findings_passing() {
+    let out = r#""$FEARLEZZ_OUT/findings.sarif""#;
+    let mut wrong = Vec::new();
+    for run in [
+        "cd sub && lint".to_string(),
+        format!("cd sub && lint {out}"),
+        "echo prepares >&2 && lint".to_string(),
+        format!("(cd sub && lint {out})"),
+        format!("X='a && b' && test \"$X\" = \"a && b\" && lint {out}"),
+        format!("export D=\"$(cd sub && pwd)\" && cd \"$D\" && test -e b.txt && lint {out}"),
+        format!("set -eu; set -C; cd sub && lint {out}"),
+        // Both report.
+        format!("warn {out} && lint {out}"),
+        // What follows only says that all went well.
+        format!("lint {out} && echo 'no problems'"),
+        // Nothing failed.
+        format!("warn {out} && true"),
+        format!("warn {out} && touch ran"),
+        // Not a join of its last command: judged by its exit alone.
+        format!("lint {out} # && touch ran"),
+        format!("true && true; lint {out}"),
+        format!("test -e none && true || lint {out}"),
+    ] {
+        let out = joined(&run, "sarif");
+        if !out.ok {
+            wrong.push(format!("{run}\n{}{}", out.stdout, out.stderr));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    for run in [
+        "warn && lint",
+        "echo prepares && lint",
+        "lint && echo ok >&2",
+        "lint; code=$?; cd sub && exit $code",
+    ] {
+        let out = joined(run, "yamllint");
+        assert!(out.ok, "{run}: {}\n{}", out.stdout, out.stderr);
+    }
+    // No findings: the exit alone says how it went.
+    assert!(joined("true && true", "sarif").ok);
+    assert!(!joined("true && false", "sarif").ok);
+}
+
 #[test]
 fn a_failed_test_beside_findings_is_told_by_the_runners_own_exit() {
     for code in [1, 100] {

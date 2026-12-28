@@ -23,6 +23,7 @@ mod guide;
 mod hooks;
 mod host;
 mod init;
+mod joined;
 mod journal;
 mod lease;
 mod legs;
