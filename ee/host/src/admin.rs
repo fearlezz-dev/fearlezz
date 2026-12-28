@@ -74,7 +74,8 @@ struct StuckWork {
 struct Weaker {
     #[serde(flatten)]
     work: Named,
-    /// The run an accept is of: the newest finished CI run of the head.
+    /// The run an accept is of: the one the review names (`Review::to_accept`), else the newest
+    /// finished CI run of the head.
     #[serde(skip_serializing_if = "Option::is_none")]
     run: Option<String>,
     head: String,
@@ -184,8 +185,8 @@ async fn open(db: &D1Database, repo: &str) -> worker::Result<Vec<OpenRow>> {
 }
 
 /// The newest finished CI run of `head` of work `work`, for a review that names none to accept: one
-/// stored before reviews did, or while the run that has the word is still going, when the host
-/// refuses the accept and says so.
+/// stored before reviews did, or when no run that has the word is done and weakens something, when
+/// the host refuses the accept and says why.
 async fn accepted_run(db: &D1Database, work: &str, head: &str) -> worker::Result<Option<String>> {
     db.prepare(
         "SELECT id FROM runs WHERE work = ?1 AND head = ?2 AND state = 'done' \

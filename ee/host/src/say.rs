@@ -803,7 +803,7 @@ pub(crate) async fn accept(mut req: Request, env: &Env, config: &Config, id: &st
     if shown.head != run.head || !floor::same(&shown.weakened, &weakened) {
         return Err(Refusal::new(
             409,
-            "this run weakens something else than was shown, so nothing was accepted; read what it weakens again",
+            "this run weakens something else than was shown, so nothing was accepted; read what it weakens again, and push again when the page still shows the same",
         ));
     }
     let accept = accept_as(env, config, &run, weakened, &person.login).await?;
@@ -834,7 +834,7 @@ async fn accept_as(
                 "a newer CI run of this commit took this one's place, so nothing was accepted; once it is done, load the page again to see what it weakens",
             ),
             Word::Unclear => Some(
-                "two CI runs of this commit ran through each other, so which is newer is unclear and nothing was accepted; push again for a new one",
+                "which of two CI runs of this commit is newer is unclear, so nothing was accepted; push again for a new one",
             ),
         };
         if let Some(why) = refused {

@@ -977,6 +977,45 @@ fn a_late_gate_of_an_older_split_proof_never_has_the_word() {
     assert_eq!(review.state, State::Failed, "{review:#?}");
 }
 
+/// A leg of the older workflow run that never opened, since its job failed before Fearlezz ran or
+/// got no machine, opens for the first time when its failed jobs run again, after the newer
+/// workflow run. That says nothing of when the older one began.
+#[test]
+fn a_leg_first_opened_by_running_an_older_workflow_again_makes_it_no_newer() {
+    let legs = Actions::default();
+    let gate = |id: &str, plan: &[&str], workflow, attempt| {
+        let run = in_workflow(gate_run(id, plan, attempt, false), workflow, attempt);
+        weakens(run, id, &["x"])
+    };
+    let mac = ["mac"];
+    let one = [
+        gate("old-gate2", &mac, 1, 2),
+        leg_run_of("old-mac", "mac", &mac, 1, 2),
+        gate("new-gate", &mac, 2, 1),
+        leg_run_of("new-mac", "mac", &mac, 2, 1),
+        gate("old-gate", &mac, 1, 1),
+    ];
+    assert_eq!(acceptable(&one, &legs), ["new-gate"], "its only leg");
+    let named = Some("new-gate".to_owned());
+    assert_eq!(offered(&one, &legs).1, named, "its only leg");
+    let both = ["linux", "mac"];
+    let two = [
+        gate("old-gate2", &both, 1, 2),
+        leg_run_of("old-mac", "mac", &both, 1, 2),
+        gate("new-gate", &both, 2, 1),
+        leg_run_of("new-mac", "mac", &both, 2, 1),
+        leg_run_of("new-linux", "linux", &both, 2, 1),
+        gate("old-gate", &both, 1, 1),
+        leg_run_of("old-linux", "linux", &both, 1, 1),
+    ];
+    assert_eq!(acceptable(&two, &legs), ["new-gate"], "one of two legs");
+    // Nothing of the older one's first attempt reached the host: nothing says which is newer.
+    let unheard = one.get(..4).unwrap_or_default();
+    let word = |id| review::word_of(id, "aaa", unheard, &legs.legs);
+    assert_eq!(word("old-gate2"), Word::Unclear, "nothing of attempt 1");
+    assert_ne!(word("new-gate"), Word::Current, "nothing of attempt 1");
+}
+
 /// Two workflow runs whose legs opened in turn: nothing says which is newer, so neither is
 /// accepted, until one that came after both.
 #[test]

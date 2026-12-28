@@ -227,8 +227,8 @@ pub struct Review {
     /// What the head weakens, as its proofs show it: it fails the proof until an admin accepts
     /// it, and the accept runs the proof job again.
     pub weakened: Vec<Weakening>,
-    /// The id of the run an accept of them is of: the newest done one that weakens something and
-    /// has the word on the head. None while a run that has it is still going.
+    /// The id of the run an accept is of: the newest done one that weakens something and has the
+    /// word on the head ([`Word::Current`]). None when no such run is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_accept: Option<String>,
     /// The accept of exactly those weakenings, once an admin gave it.
@@ -1170,8 +1170,8 @@ pub enum Word {
     Current,
     /// A newer run took its place.
     Replaced,
-    /// Two workflow runs split the proof and ran through each other, so nothing says which of
-    /// them is newer.
+    /// Two workflow runs split the proof, and nothing says which of them is newer: they ran
+    /// through each other, or nothing of one's first attempt reached the host.
     Unclear,
 }
 
@@ -1222,12 +1222,21 @@ pub fn word_of(id: &str, head: &str, runs: &[ProvenRun], legs: &BTreeMap<String,
     }
 }
 
+/// When a leg of a workflow run first opened: its place among the work's runs, oldest first, and
+/// whether that was in the workflow run's first attempt.
+struct Opened<'a> {
+    leg: Leg<'a>,
+    at: usize,
+    first: bool,
+}
+
 /// Whether workflow run `workflow`, which split the proof of `head`, has the word among those that
 /// did. Which of two is newer is read from when each leg both ran first opened, never from their
 /// ids, nor from a gate, which waits for its slowest leg. A leg's first run counts, since running
-/// a workflow again proves the merge commit it started with, not a newer one. Two that share no
-/// leg are told apart only when one opened all its runs before the other. A workflow run whose
-/// every run was cancelled replaces nothing.
+/// a workflow again proves the merge commit it started with, not a newer one; one that first
+/// opened in a later attempt says nothing of when its workflow run began, so it makes it no newer.
+/// Two that share no leg which tells are told apart only when one opened all its runs before the
+/// other. A workflow run whose every run was cancelled replaces nothing.
 fn split_word(
     workflow: u64,
     head: &str,
@@ -1235,9 +1244,9 @@ fn split_word(
     legs: &BTreeMap<String, String>,
 ) -> Word {
     // Each split workflow run: whether it still counts, and when each leg of it first opened.
-    let mut rounds: BTreeMap<u64, (bool, Vec<(Leg<'_>, usize)>)> = BTreeMap::new();
+    let mut rounds: BTreeMap<u64, (bool, Vec<Opened<'_>>)> = BTreeMap::new();
     for (at, (run, _)) in runs.iter().rev().enumerate() {
-        let (Some(leg), Some((id, _))) = (Leg::of(run, head, legs), attempt_of(run)) else {
+        let (Some(leg), Some((id, attempt))) = (Leg::of(run, head, legs), attempt_of(run)) else {
             continue;
         };
         if !leg.split() {
@@ -1245,35 +1254,42 @@ fn split_word(
         }
         let (counts, opened) = rounds.entry(id).or_default();
         *counts |= run.state != RunState::Cancelled;
-        if opened.iter().all(|(l, _)| *l != leg) {
-            opened.push((leg, at));
+        if opened.iter().all(|o| o.leg != leg) {
+            opened.push(Opened {
+                leg,
+                at,
+                first: attempt == 1,
+            });
         }
     }
     let Some((_, mine)) = rounds.get(&workflow) else {
         return Word::Current;
+    };
+    // Whether a leg both ran shows that `a` began after `b`.
+    let leg_after = |a: &[Opened<'_>], b: &[Opened<'_>]| {
+        a.iter()
+            .filter(|o| o.first && o.leg != Leg::Gate)
+            .any(|o| b.iter().any(|other| other.leg == o.leg && o.at > other.at))
+    };
+    // Whether `a` still opened runs of its first attempt after `b` had begun.
+    let any_after = |a: &[Opened<'_>], b: &[Opened<'_>]| {
+        a.iter().filter(|o| o.first).map(|o| o.at).max() > b.iter().map(|o| o.at).min()
     };
     let mut word = Word::Current;
     for (_, (_, other)) in rounds
         .iter()
         .filter(|(id, (counts, _))| **id != workflow && *counts)
     {
-        let shared: Vec<bool> = other
-            .iter()
-            .filter(|(leg, _)| *leg != Leg::Gate)
-            .filter_map(|(leg, at)| Some(*at > mine.iter().find(|(l, _)| l == leg)?.1))
-            .collect();
-        let (newer, older) = if shared.is_empty() {
-            let after = |a: &[(Leg<'_>, usize)], b: &[(Leg<'_>, usize)]| {
-                a.iter().map(|(_, at)| at).max() > b.iter().map(|(_, at)| at).min()
-            };
-            (after(other, mine), after(mine, other))
+        let by_leg = (leg_after(other, mine), leg_after(mine, other));
+        let (newer, older) = if by_leg == (false, false) {
+            (any_after(other, mine), any_after(mine, other))
         } else {
-            (shared.contains(&true), shared.contains(&false))
+            by_leg
         };
         match (newer, older) {
             (true, false) => return Word::Replaced,
-            (true, true) => word = Word::Unclear,
-            (false, _) => {}
+            (false, true) => {}
+            (true, true) | (false, false) => word = Word::Unclear,
         }
     }
     word

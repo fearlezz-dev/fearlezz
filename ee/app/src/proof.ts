@@ -695,8 +695,8 @@ pictures: Array<ReviewPicture>,
  */
 weakened: Array<Weakening>, 
 /**
- * The id of the run an accept of them is of: the newest done one that weakens something and
- * has the word on the head. None while a run that has it is still going.
+ * The id of the run an accept is of: the newest done one that weakens something and has the
+ * word on the head ([`Word::Current`]). None when no such run is done.
  */
 to_accept?: string | null, 
 /**

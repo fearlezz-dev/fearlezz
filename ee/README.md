@@ -564,8 +564,11 @@ gets the permission. Its person is asked again.
   they may be one leg. Which of two workflow runs split the proof last is read from when each leg
   both ran first opened (`review::word_of`), not from their ids or gates: a gate waits for its
   slowest leg, so an older one may open last, and running a workflow again proves its old merge
-  commit. Two whose legs opened in turn are both refused, until a new CI run comes. A local run
-  takes no CI run's place. Review names the run an accept is of (`to_accept`), and when live runs
+  commit, so a leg that first opened in a later attempt makes it no newer. Two are both refused,
+  until a new CI run comes, when nothing says which is newer: their legs opened in turn, they
+  overlapped and share no leg that tells, or nothing of one's first attempt reached the host. When a
+  leg a newer plan left out weakens something else than the newer run, review shows both and the
+  accept is refused, until a push. A local run takes no CI run's place. Review names the run an accept is of (`to_accept`), and when live runs
   read one weakening differently, since the base branch moved between them, shows that run's. The
   host keeps it and runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
