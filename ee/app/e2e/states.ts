@@ -2,7 +2,6 @@
 // state reads as what makes it different. The types are the proof model's, so a change to the
 // model that a state misses fails `tsc`.
 
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type {
   AskKind,
@@ -32,7 +31,7 @@ import type { Admin } from "../src/admin";
 import type { Push } from "../src/push";
 import type { Release, Releases } from "../src/releases";
 import type { Settings } from "../src/settings";
-import { NOW, type World } from "./host";
+import { NOW, type World, browserId } from "./host";
 import { SIZE, SVG, screen } from "./screens";
 
 export const REPOSITORY = "seamlezz/fearlezz";
@@ -345,11 +344,14 @@ function stuckWorld(viewer: Viewer): World {
   };
 }
 
+/** Why a merge was withdrawn, as the host words it. */
+export const WITHDRAWN = 'The merge asked for at 8f3c2a1 was withdrawn: its review then said "The proof of 8f3c2a1 failed". Once it is ready to merge, ask again.';
+
 /** A proven work whose merge stands as `merging`, shown to `viewer`. */
-export function mergeWorld(merging: Merging, viewer: Viewer = WRITER): World {
+export function mergeWorld(merging: Merging, viewer: Viewer = WRITER, more: Partial<Review> = {}): World {
   return {
     viewer,
-    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging }) })),
+    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging, ...more }) })),
   };
 }
 
@@ -673,6 +675,8 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       why: "GitHub would not merge it: the Fearlezz app may not merge in this repository. It needs the permissions Contents write and Pull requests write.",
     }),
   },
+  // The merge a person asked for was withdrawn when a rerun failed, and it passes again.
+  "merge-withdrawn": { world: mergeWorld({ kind: "ready" }, WRITER, { merge_withdrawn: WITHDRAWN }) },
   failed: {
     world: {
       viewer: WRITER,
@@ -1011,6 +1015,38 @@ export const STRIP: { world: World; still: string; film: string } = {
             })),
           }),
           verdicts: [lookedAt(STRIP_STILL, "r2", OLD_HEAD, NOW - 5000), lookedAt(STRIP_FILM, "r2", OLD_HEAD, NOW - 5000)],
+        },
+      ),
+    ),
+  },
+};
+
+/** The strip's newest push alone, whose film changed only where the base's own two films differ:
+ * it asks nobody, and says why, while its still waits. The saved film is the after of `differs` and
+ * the before of `shows`, so both must say the same of it. */
+export const VARIES: { world: World; film: string } = {
+  film: STRIP.film,
+  world: {
+    viewer: WRITER,
+    files: stripFiles("now"),
+    live: live(
+      snapshot(
+        [stripRun("r3", HEAD, "now", ci("linux", 1201), NOW - 240)].map((r) => ({
+          ...r,
+          checks: r.checks.map((c) => ({
+            ...c,
+            ...(c.look && {
+              look: {
+                ...c.look,
+                items: c.look.items.map((p) => ({ ...p, ...(p.kind === "film" && { varies: { run: 9120, commit: c.look!.base_commit, films: { saved: "5".repeat(64), before: "b".repeat(64), after: "a".repeat(64) }, shows: { ...p.comparison!, states_before: p.comparison!.states_after, verdict: "same", moments: [], pairs: [] }, differs: p.comparison! } }) })),
+              },
+            }),
+          })),
+        })),
+        {
+          review: review("waits", "1 picture waits for your look at 8f3c2a1", {
+            pictures: [{ check: "ee-page-look", name: STRIP_STILL, key: "still-now", standing: "waits" }],
+          }),
         },
       ),
     ),
@@ -1459,9 +1495,6 @@ const SETTINGS_FULL: Settings = {
 /** The endpoint this browser holds in the states where push is on here. */
 export const HERE_ENDPOINT = "https://fcm.googleapis.com/fcm/send/this-browser";
 
-/** The id the host gives the browser with `endpoint`. */
-const browserId = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
-
 /** Push on in this browser and a phone's home screen, every kind but a conflict pushing. */
 const PUSH_ON: Push = {
   browsers: [
@@ -1472,13 +1505,14 @@ const PUSH_ON: Push = {
 };
 
 /** The settings page's states: `settings/<name>`. The band names the person from their home.
- * `full` has push off, `push-on` has it on here and on a phone, and `push-not-set-up` is on a host
- * without a key to push with. */
+ * `full` has push off, `push-on` has it on here and on a phone, `push-not-set-up` is on a host
+ * without a key to push with, and `push-stale` has push on here with a key the host no longer has. */
 export const SETTINGS_STATES: Record<string, World> = {
   full: { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] } },
   empty: { home: HOME_STATES.waits!.home!, settings: { ...SETTINGS_FULL, clis: [], shares: [] }, push: { browsers: [], off: [] } },
   "push-on": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT },
   "push-not-set-up": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: { browsers: [], off: [] }, pushOff: true },
+  "push-stale": { home: HOME_STATES.waits!.home!, settings: SETTINGS_FULL, push: PUSH_ON, pushHere: HERE_ENDPOINT, pushKey: "BOLDKEYS" },
 };
 
 // Everything that may need action at once, under names as long as they come: the default branch

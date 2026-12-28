@@ -1,0 +1,1154 @@
+{
+ "film": {
+  "name": "home.webm",
+  "kind": "film",
+  "change": "changed",
+  "summary": "Changed in 1 state.",
+  "before": "looks/s/before/home.webm",
+  "after": "looks/s/after/home.webm",
+  "comparison": {
+   "verdict": "changed",
+   "still": false,
+   "size_before": [
+    160,
+    120
+   ],
+   "size_after": [
+    160,
+    120
+   ],
+   "total_before": 5.0,
+   "total_after": 5.0,
+   "max_shift": 0.0,
+   "max_shift_at": null,
+   "tail": 0.0,
+   "longer": 0.0,
+   "states_before": 3,
+   "states_after": 3,
+   "moments": [
+    {
+     "before": [
+      1.0,
+      2.0
+     ],
+     "after": [
+      1.0,
+      2.0
+     ],
+     "box": [
+      10,
+      10,
+      70,
+      50
+     ],
+     "px": 900
+    }
+   ],
+   "pairs": []
+  },
+  "varies": {
+   "run": 41,
+   "commit": "b",
+   "films": {
+    "saved": "5555555555555555555555555555555555555555555555555555555555555555",
+    "before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "shows": {
+    "verdict": "same",
+    "still": false,
+    "size_before": [
+     160,
+     120
+    ],
+    "size_after": [
+     160,
+     120
+    ],
+    "total_before": 5.0,
+    "total_after": 5.0,
+    "max_shift": 0.0,
+    "max_shift_at": null,
+    "tail": 0.0,
+    "longer": 0.0,
+    "states_before": 3,
+    "states_after": 3,
+    "moments": [],
+    "pairs": []
+   },
+   "differs": {
+    "verdict": "changed",
+    "still": false,
+    "size_before": [
+     160,
+     120
+    ],
+    "size_after": [
+     160,
+     120
+    ],
+    "total_before": 5.0,
+    "total_after": 5.0,
+    "max_shift": 0.0,
+    "max_shift_at": null,
+    "tail": 0.0,
+    "longer": 0.0,
+    "states_before": 3,
+    "states_after": 3,
+    "moments": [
+     {
+      "before": [
+       1.0,
+       2.0
+      ],
+      "after": [
+       1.0,
+       2.0
+      ],
+      "box": [
+       10,
+       10,
+       70,
+       50
+      ],
+      "px": 900
+     }
+    ],
+    "pairs": []
+   }
+  }
+ },
+ "cases": [
+  {
+   "what": "the base differs from itself at every place and moment it changed",
+   "asks": false,
+   "with": {}
+  },
+  {
+   "what": "the same a moment later, as far as a film may be late",
+   "asks": false,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.9,
+        2.9
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "an edge a few pixels further, as compression moves it",
+   "asks": false,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        2,
+        2,
+        78,
+        58
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "two changes, each at one of the base's own",
+   "asks": false,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      },
+      {
+       "before": [
+        3.0,
+        4.0
+       ],
+       "after": [
+        3.0,
+        4.0
+       ],
+       "box": [
+        90,
+        60,
+        140,
+        100
+       ],
+       "px": 900
+      }
+     ]
+    },
+    "varies": {
+     "differs": {
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         10,
+         10,
+         70,
+         50
+        ],
+        "px": 900
+       },
+       {
+        "before": [
+         3.0,
+         4.0
+        ],
+        "after": [
+         3.0,
+         4.0
+        ],
+        "box": [
+         90,
+         60,
+         140,
+         100
+        ],
+        "px": 900
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "no evidence, as every proof made so far",
+   "asks": true,
+   "with": {
+    "varies": null
+   }
+  },
+  {
+   "what": "evidence that names no moment",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "moments": []
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film shows the same a moment later",
+   "asks": false,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "timing",
+      "tail": 0.4
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film does not look like this one",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "changed",
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         10,
+         10,
+         70,
+         50
+        ],
+        "px": 900
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film is too late to be sure",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "timing",
+      "tail": 1.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film does not say how long its end stays",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "verdict": "timing",
+      "tail": null
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film has other marks",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "marks_changed": true
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence at another place",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         90,
+         60,
+         140,
+         100
+        ],
+        "px": 900
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence at another moment",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "moments": [
+       {
+        "before": [
+         3.0,
+         4.0
+        ],
+        "after": [
+         3.0,
+         4.0
+        ],
+        "box": [
+         10,
+         10,
+         70,
+         50
+        ],
+        "px": 900
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence for one of two places",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      },
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        100,
+        70,
+        140,
+        100
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "a change that lasts longer than the base's own",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.2
+       ],
+       "after": [
+        1.0,
+        2.2
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "a change larger than the base's own",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        10,
+        10,
+        80,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "a change that starts left of the base's own",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        1,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "later than a film may be",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        2.2,
+        3.2
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "a still",
+   "asks": true,
+   "with": {
+    "kind": "still"
+   }
+  },
+  {
+   "what": "a new film",
+   "asks": true,
+   "with": {
+    "change": "new"
+   }
+  },
+  {
+   "what": "a film that is gone",
+   "asks": true,
+   "with": {
+    "change": "gone"
+   }
+  },
+  {
+   "what": "a film that could not be read",
+   "asks": true,
+   "with": {
+    "change": "unreadable"
+   }
+  },
+  {
+   "what": "a film that was not compared",
+   "asks": true,
+   "with": {
+    "comparison": null
+   }
+  },
+  {
+   "what": "a film that does not say where it changed",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": []
+    }
+   }
+  },
+  {
+   "what": "a film whose marks changed",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "marks_changed": true
+    }
+   }
+  },
+  {
+   "what": "a film of another size",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "size_after": [
+      320,
+      120
+     ]
+    }
+   }
+  },
+  {
+   "what": "a film that runs too long",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "longer": 1.5
+    }
+   }
+  },
+  {
+   "what": "a film whose end stays too long",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "tail": 1.5
+    }
+   }
+  },
+  {
+   "what": "a film that does not say how long its end stays",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "tail": null
+    }
+   }
+  },
+  {
+   "what": "a film with a state too early",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "max_shift": -1.5
+    }
+   }
+  },
+  {
+   "what": "a film that is only late, past the budget",
+   "asks": true,
+   "with": {
+    "change": "timing",
+    "comparison": {
+     "verdict": "timing",
+     "tail": 1.5,
+     "moments": []
+    }
+   }
+  },
+  {
+   "what": "a flaky film, which never asks",
+   "asks": false,
+   "with": {
+    "flaky": true
+   }
+  },
+  {
+   "what": "the base's other film is of another commit",
+   "asks": true,
+   "with": {
+    "varies": {
+     "commit": "c"
+    }
+   }
+  },
+  {
+   "what": "the base's other film names no commit",
+   "asks": true,
+   "with": {
+    "varies": {
+     "commit": null
+    }
+   }
+  },
+  {
+   "what": "evidence without the comparison of the base's own films",
+   "asks": true,
+   "with": {
+    "varies": {
+     "commit": null,
+     "differs": null,
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "evidence without either comparison, its run an address",
+   "asks": true,
+   "with": {
+    "varies": {
+     "run": "https://github.com/acme/widget/actions/runs/41",
+     "commit": null,
+     "shows": null,
+     "differs": null,
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "evidence whose run is an address",
+   "asks": true,
+   "with": {
+    "varies": {
+     "run": "https://github.com/acme/widget/actions/runs/41"
+    }
+   }
+  },
+  {
+   "what": "evidence that is only a word",
+   "asks": true,
+   "with": {
+    "varies": "yes"
+   }
+  },
+  {
+   "what": "the base's other film called the same, with a change named",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "moments": [
+       {
+        "before": [
+         1.0,
+         2.0
+        ],
+        "after": [
+         1.0,
+         2.0
+        ],
+        "box": [
+         90,
+         60,
+         140,
+         100
+        ],
+        "px": 900
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film called the same, without how long its end stays",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "tail": null
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film called the same, though late",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "max_shift": 1.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared as a still",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "still": true
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared with a film of another size",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "size_before": [
+       320,
+       120
+      ],
+      "size_after": [
+       320,
+       120
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared with a film of another length",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "total_after": 4.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films of two sizes",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "size_after": [
+       320,
+       120
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films with other marks",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "marks_changed": true
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films called the same",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "verdict": "same"
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films too far apart in time",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "tail": 1.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films, the first of another length than here",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "total_before": 4.5
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films, the second of another length than the one that looks like this",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "total_after": 4.5
+     }
+    }
+   }
+  },
+  {
+   "what": "a change that ends before it starts",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.8,
+        1.2
+       ],
+       "after": [
+        1.8,
+        1.2
+       ],
+       "box": [
+        10,
+        10,
+        70,
+        50
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "a change in a box turned inside out",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "moments": [
+      {
+       "before": [
+        1.0,
+        2.0
+       ],
+       "after": [
+        1.0,
+        2.0
+       ],
+       "box": [
+        60,
+        40,
+        20,
+        20
+       ],
+       "px": 900
+      }
+     ]
+    }
+   }
+  },
+  {
+   "what": "a changed film whose comparison calls it the same",
+   "asks": true,
+   "with": {
+    "comparison": {
+     "verdict": "same"
+    }
+   }
+  },
+  {
+   "what": "the base's other film called the same, with states that differ",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "pairs": [
+       {
+        "before": 1,
+        "after": 1,
+        "before_frame": 30,
+        "after_frame": 30,
+        "before_at": 1.0,
+        "after_at": 1.0,
+        "px": 900,
+        "boxes": [
+         [
+          10,
+          10,
+          70,
+          50
+         ]
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's other film compared with a film of other states",
+   "asks": true,
+   "with": {
+    "varies": {
+     "shows": {
+      "states_after": 4
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's own films, the second of other states than the one that looks like this",
+   "asks": true,
+   "with": {
+    "varies": {
+     "differs": {
+      "states_after": 4
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which files it is of",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": null
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which file is the base's other film",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "saved": null
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which file is the base's film of this run",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "before": null
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that does not say which file is this film",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "after": null
+     }
+    }
+   }
+  },
+  {
+   "what": "the base's two films one and the same file, yet found to differ",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "saved": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that names the base's other film by nothing",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "saved": ""
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence that names this film by nothing",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "after": ""
+     }
+    }
+   }
+  },
+  {
+   "what": "this film one and the same file as the base's, yet found to differ",
+   "asks": true,
+   "with": {
+    "varies": {
+     "films": {
+      "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     }
+    }
+   }
+  },
+  {
+   "what": "evidence of a run below zero",
+   "asks": true,
+   "with": {
+    "varies": {
+     "run": -1
+    }
+   }
+  }
+ ]
+}

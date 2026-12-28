@@ -14,9 +14,10 @@ import { openPalette } from "./Palette";
 import "./shell.css";
 
 /** The page shown: the overview of what needs the person, where Esc leads, the list of
- * repositories, a repository's page or a work's, under Repositories, or the person's settings,
- * which their name in the band leads to. */
-export type Page = "overview" | "repositories" | "repository" | "settings";
+ * repositories, a repository's page or a work's, under Repositories, the person's settings,
+ * which their name in the band leads to, or a sign in that did not finish, which is under none
+ * of them. */
+export type Page = "overview" | "repositories" | "repository" | "settings" | "sign-in";
 
 /** A key and what it does, for the foot. */
 export type Key = [key: string, does: string];

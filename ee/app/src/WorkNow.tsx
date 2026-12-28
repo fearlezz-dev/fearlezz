@@ -85,6 +85,15 @@ export function Now(props: {
       <Show when={conflictBeside(props.state.review, props.state.work.closed)}>
         {(base) => <Conflict base={base()} review={props.state.review!} />}
       </Show>
+      <Show when={!props.state.work.closed && props.state.review?.merge_withdrawn}>
+        {(why) => (
+          <Sheet title="Merge withdrawn">
+            <p class="wk-soft" role="status" data-merge-withdrawn>
+              {why()}
+            </p>
+          </Sheet>
+        )}
+      </Show>
       <Show when={elsewhere() && (stuck() || kind() !== "look")}>
         <Show
           when={canSay(props.viewer)}

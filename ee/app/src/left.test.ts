@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { countOf, leftOf, screensIn, stillLeft } from "./left";
 import { picturesOf } from "./pictures";
 import type { Note, Picture, Run, Snapshot } from "./proof";
@@ -41,6 +42,11 @@ const note = (name: string, also: string[] = []): Note => ({
 const names = (left: ReturnType<typeof leftOf>) => left.list.map((k) => k.shown.picture.name);
 const none = () => false;
 
+/** The film of the made up cases the proof model answers too, which varies by itself, and the same
+ * film without what says so, which waits for a look. */
+const VARIES = (JSON.parse(readFileSync(new URL("../../../crates/fearlezz/tests/fixtures/compare/varies.json", import.meta.url), "utf8")) as { film: Picture }).film;
+const ASKS: Picture = { ...VARIES, varies: null };
+
 describe("leftOf", () => {
   test("only what still waits for a look: never the same, flaky, or one that looks right", () => {
     const r = run([picture("a.png"), picture("same.png", { change: "same" }), picture("flaky.png", { flaky: true }), picture("right.png"), picture("film.webm", { kind: "film" })]);
@@ -60,6 +66,18 @@ describe("leftOf", () => {
     expect(names(left)).toEqual(["b.png"]);
     expect([left.unsent, left.missing]).toEqual([1, 1]);
   });
+
+  // Each beside the same film without its evidence, which is in it unless its note keeps it out.
+  test("a film that varies by itself is never in it, whatever was said of it before", () => {
+    const [film, other] = [VARIES.name, "asks.webm"];
+    const r = run([picture("a.png"), VARIES, { ...ASKS, name: other }]);
+    const before = [film, other].map((name) => ({ ...right(name), key: `${name} 0`, run: "r0", head: "bbb2222" }));
+    const all = (fields: Partial<Snapshot>) => names(leftOf(state(r, fields), r, picturesOf(r), none));
+    expect(all({})).toEqual(["a.png", other]);
+    expect(all({ verdicts: before })).toEqual(["a.png", other]);
+    expect(all({ notes: [note(film)] })).toEqual(["a.png", other]);
+    expect(all({ verdicts: before, notes: [note(film), note(other)] })).toEqual(["a.png"]);
+  });
 });
 
 describe("stillLeft", () => {
@@ -70,6 +88,15 @@ describe("stillLeft", () => {
     const still = stillLeft(kept, leftOf(state(now, { verdicts: [right("c.png")] }), now, picturesOf(now), none));
     expect(still.list.map((p) => p.picture.name)).toEqual(["a.png"]);
     expect([still.out, still.more]).toEqual([2, 2]);
+  });
+
+  test("a film found to vary by itself falls out, and one that no longer does is not in it", () => {
+    const [asks, varies] = [run([picture("a.png"), ASKS]), run([picture("a.png"), VARIES])];
+    const left = (r: Run) => leftOf(state(r), r, picturesOf(r), none);
+    const found = stillLeft(left(asks).list, left(varies));
+    expect([found.list.map((p) => p.picture.name), found.out, found.more]).toEqual([["a.png"], 1, 0]);
+    const lost = stillLeft(left(varies).list, left(asks));
+    expect([lost.list.map((p) => p.picture.name), lost.out, lost.more]).toEqual([["a.png"], 0, 1]);
   });
 });
 

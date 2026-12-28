@@ -13,7 +13,7 @@ use crate::media::{self, Verdict};
 use crate::prove::{Reuse, Site, prove};
 use crate::store::{Outcome, RunResult, Store};
 
-pub(crate) use fearlezz_proof::look::{Change, DiffLine, Item, Look, Parts};
+pub(crate) use fearlezz_proof::look::{Change, DiffLine, FILM, Item, Look, Parts};
 
 use crate::findings::Finding;
 
@@ -132,9 +132,6 @@ fn names(all: &[&str]) -> String {
 
 /// The kind of a text in a look.
 pub(crate) const TEXT: &str = "text";
-
-/// The kind of a film in a look.
-const FILM: &str = "film";
 
 /// Makes the animated WebP copy of each film `look` took (`Item::webp`), beside its after in the
 /// look folder. A film it cannot copy gets one line saying why and none; that never fails the
@@ -689,6 +686,7 @@ fn build(
             before: None,
             after: None,
             comparison: None,
+            varies: None,
             flaky: check.pictures.is_flaky(&a.name),
             diff: None,
             webp: None,
@@ -720,6 +718,7 @@ fn build(
                 before: copied,
                 after: None,
                 comparison: None,
+                varies: None,
                 flaky: check.pictures.is_flaky(&b.name),
                 diff: None,
                 webp: None,

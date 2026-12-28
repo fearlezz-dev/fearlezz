@@ -9,6 +9,7 @@ import { notesOn } from "./notes";
 import { hoping, saidRight } from "./hopes";
 import { type Refusals, tell } from "./line";
 import { short } from "./short";
+import { variesByItself, withinBudget } from "./varies";
 
 /** Who the page is shown to: a person as the host says (`Viewer`), or anyone through a share
  * link, which only views. */
@@ -30,19 +31,13 @@ export const canAccept = (looker: Looker | undefined) => roleOf(looker) === "adm
 /** Who ran a local run, which is unproven and never reviewed; undefined for a CI run. */
 export const localBy = (run: Run) => (run.source.kind === "local" ? run.source.login || "a developer" : undefined);
 
-/** How late a film with the same pictures may come, in seconds, before a person looks at it:
- * the proof model's `TIMING_BUDGET`. */
-export const TIMING_BUDGET = 1;
-
 /** Whether a person looks at a picture: anything but the same, and never a flaky one. A film
- * that only changed its timing waits only past the timing budget (in a held state, its tail or
- * its length outside free spans), or when its comparison did not say its tail. The proof model's
- * `Item::to_look_at` says the same. */
+ * that only changed its timing waits only past the timing budget, and one that varies by itself
+ * is the agent's. The proof model's `Item::to_look_at` says the same. */
 export const toLookAt = (p: Shown) => {
   const c = p.picture.comparison;
-  const within = (s: number) => Math.abs(s) <= TIMING_BUDGET;
-  const onTime = p.picture.change === "timing" && c != null && c.tail != null && within(c.tail) && within(c.max_shift) && within(c.longer ?? c.total_after - c.total_before);
-  return p.picture.change !== "same" && !onTime && !p.picture.flaky;
+  const onTime = p.picture.change === "timing" && c != null && withinBudget(c);
+  return p.picture.change !== "same" && !onTime && !p.picture.flaky && !variesByItself(p);
 };
 
 /** How far one looks right reaches among a screen's variants: the picture alone, every
@@ -181,6 +176,23 @@ export function changedSince(state: Snapshot, run: Run, p: Shown): Since | undef
   return verdict || notes.length ? { verdict, notes } : undefined;
 }
 
+/** Whether the page asks for another look at a picture that changed since a person said something
+ * of it. A film that varies by itself asks for none, so only a note made before it changed does. */
+export function lookAgain(state: Snapshot, run: Run, p: Shown): boolean {
+  const since = changedSince(state, run, p);
+  return !!since && (since.notes.length > 0 || !variesByItself(p));
+}
+
+/** Whether `looker` may take back a looks right on a picture: the one that holds on it, whoever gave
+ * it, or, on a film that varies by itself, only their own, also one from before it changed: nobody
+ * is asked about it, so nobody else would say it again. The host refuses the rest. */
+export function mayTakeBack(state: Snapshot, run: Run, p: Shown, looker: Looker | undefined): boolean {
+  if (!canSay(looker)) return false;
+  if (!variesByItself(p)) return verdictOf(state, run, p) !== undefined;
+  const login = signedIn(looker)?.login;
+  return verdictsOn(state, p).some((v) => v.by === login);
+}
+
 /** Where a verdict came from, beside who gave it: an earlier push, or an earlier run. */
 export function carried(verdict: PictureVerdict, run: Run): string {
   if (verdict.head !== run.head) return `carried over from an earlier push (${short(verdict.head)})`;
@@ -217,10 +229,18 @@ export async function looksRight(state: Snapshot, run: Run, list: readonly Shown
   return told(list, right, () => tell(run.id, said, rest));
 }
 
-/** Takes back every verdict on pictures `list` of CI run `run`, as the host does, shown at once. Those
- * the host refused. */
-export function takeBack(run: Run, list: readonly Shown[]): Promise<Refused[]> {
-  return back(run, list, false, (ps) => ({ kind: "said", withdrawn: ps.map((p) => ({ check: p.check, picture: p.picture.name })) }));
+/** Takes back every verdict on pictures `list` of CI run `run` as `by`, as the host does, shown at
+ * once: on a film that varies by itself only their own, on whatever it showed. Those the host refused. */
+export function takeBack(state: Snapshot, run: Run, list: readonly Shown[], by: string): Promise<Refused[]> {
+  // As it stands now: the host's own event may come before the answer that asks for these again.
+  const own = new Map(
+    list.filter(variesByItself).map((p) => [p.key, verdictsOn(state, p).flatMap((v) => (v.by === by ? [{ check: v.check, picture: v.picture, key: v.key, by }] : []))]),
+  );
+  return back(run, list, false, (ps) => ({
+    kind: "said",
+    withdrawn: ps.flatMap((p) => (own.has(p.key) ? [] : [{ check: p.check, picture: p.picture.name }])),
+    undone: ps.flatMap((p) => own.get(p.key) ?? []),
+  }));
 }
 
 /** Takes back only what `by` said themselves of pictures `list` as run `run` shows them: what saying it
@@ -236,7 +256,8 @@ export function takeBackOwn(run: Run, list: readonly Shown[], by: string): Promi
 }
 
 function back(run: Run, list: readonly Shown[], rest: boolean, change: (ps: readonly Shown[]) => WorkChange): Promise<Refused[]> {
-  return told(list, change, () => tell(run.id, list.map((p) => ({ check: p.check, picture: p.picture.name, say: "take_back" })), rest));
+  const said = list.map((p): Saying => ({ check: p.check, picture: p.picture.name, say: "take_back", ...(!rest && variesByItself(p) ? { own: true } : {}) }));
+  return told(list, change, () => tell(run.id, said, rest));
 }
 
 /** Shows `change` of `list` at once and tells the host with `ask`; what it refused no longer shows. */
