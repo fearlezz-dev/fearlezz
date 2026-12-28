@@ -83,6 +83,10 @@ body:has(.bp-shell)::before { display: none; }
   flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font: 600 16px var(--sans); padding: 0;
 }
 .bp-palette-field input::placeholder { color: var(--soft); font-weight: 400; }
+/* What a command that keeps the palette open came to. */
+.bp-palette-said { margin: 0; padding: 12px 20px 2px; font-weight: 700; }
+/* Empty it takes no room, but stays, so a screen reader hears its first words. */
+.bp-palette-said:empty { padding: 0; }
 .bp-palette-list { position: relative; list-style: none; margin: 0; padding: 8px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .bp-palette-line {
   position: relative; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 12px;
