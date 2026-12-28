@@ -400,7 +400,7 @@ test("a CI failure behind a newer local run is said live, and moves nothing", as
   // CI proves it again, or a push came: nothing of it is left.
   send(7, {});
   await expect(marks(7)).toHaveText(["local run"]);
-  await expect(guide.locator("[data-part]")).toHaveText("The newest runs of 2 open pull requests are local ones, so whether they pass in CI is not known here.");
+  await expect(guide.locator("[data-part]")).toHaveText("The newest runs of 2 other open pull requests are local ones, so whether they pass in CI is not known here.");
 });
 
 test("an open work's label follows from a local run to CI's, and a conflict no CI ran for says only that", async ({ page }) => {

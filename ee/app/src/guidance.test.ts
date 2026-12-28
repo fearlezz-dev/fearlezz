@@ -269,6 +269,8 @@ describe("what a repository's page says needs action", () => {
     // only "more" counts.
     const two = "CI also failed on 2 other open pull requests whose newest runs are local ones.";
     expect(failedInCi(works(listed("a", "failed", red), listed("b", "failed", red), listed("c", "passed", red)))).toBe(two);
+    // The one not known is another than the first change, whose failure is known.
+    expect(says(listed("a", "failed", red), listed("c", "passed", local))).toEqual([undefined, "The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here."]);
     // The first change says nothing of CI: every one that failed there is counted, none as other.
     const waits = listed("a", "waits", { ...local, waits: ["1 open note"] });
     expect(says(waits, listed("b", "failed", red))).toEqual([one, undefined]);

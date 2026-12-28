@@ -5,7 +5,7 @@
 
 import type { Admin, AdminRead } from "./admin";
 import type { Listed } from "./proof";
-import { type Works, type SectionId, conflictOf, isLocal, sections, wordOf } from "./repository";
+import { type Works, type SectionId, conflictOf, isLocal, openWork, sections, wordOf } from "./repository";
 
 /** Where a step leads: another page, or a section of this one. */
 type Way = { path: string } | { section: SectionId };
@@ -84,11 +84,6 @@ function held(admin: Admin, said: Set<string>): string {
   return [stuck, refused].filter(Boolean).join(", and ");
 }
 
-/** Every open work but the default branch's, in Open work's order. */
-function openWorks(state: Works): Listed[] {
-  return sections(state).groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works);
-}
-
 /** What needs action in the repository, the most pressing first; `admin` is what the host told
  * the person of its admin section, if it did. */
 export function guidance(state: Works, admin: Admin | undefined): Step[] {
@@ -96,7 +91,7 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
   const steps: Step[] = [];
   const asks = main && branchAsks(main);
   if (asks) steps.push({ kind: "branch", name: main.work.branch, ...asks, path: main.path });
-  const [first, ...more] = openWorks(state).filter(needsAction);
+  const [first, ...more] = openWork(state).filter(needsAction);
   if (first) {
     const pull = first.work.pull;
     steps.push({ kind: "change", name: pull?.title || first.work.branch, ...(pull ? { number: pull.number } : {}), ...ask(first), path: first.path });
@@ -115,7 +110,7 @@ const MORE = "More may be open than fit here.";
  * that needs action, which says so itself (`ask`). It is no step and in no count of its own, but
  * nothing is all well beside it. */
 export function failedInCi(state: Works): string | undefined {
-  const open = openWorks(state);
+  const open = openWork(state);
   const failed = open.filter((w) => w.ci_failed);
   const first = open.find(needsAction);
   const also = first !== undefined && failed.includes(first);
@@ -131,8 +126,9 @@ export function failedInCi(state: Works): string | undefined {
  * a branch without a pull request is not told of here. */
 export function unknownInCi(state: Works): string | undefined {
   const { main } = sections(state);
-  const hidden = openWorks(state).filter((w) => w.work.pull && isLocal(w) && !w.ci_failed && !needsAction(w)).length;
-  const other = failedInCi(state) ? "other " : "";
+  const open = openWork(state);
+  const hidden = open.filter((w) => w.work.pull && isLocal(w) && !w.ci_failed && !needsAction(w)).length;
+  const other = open.some((w) => w.ci_failed) ? "other " : "";
   const said = [
     main && isLocal(main) && `The newest run of ${main.work.branch} is a local one, so whether it passes in CI is not known here.`,
     hidden === 1 && `The newest run of 1 ${other}open pull request is a local one, so whether it passes in CI is not known here.`,
