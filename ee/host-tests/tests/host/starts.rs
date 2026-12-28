@@ -409,10 +409,19 @@ pub(crate) fn a_webhook_during_a_read_wins_over_what_it_found() {
     let writer = sees("writer-code", repo);
     let github = &world().github;
     let sweep = Sweep::hold();
-    // Another test's run of the schedule may have read it already, when it held nothing.
-    world()
-        .worker
-        .sql(&format!("DELETE FROM start_reads WHERE repo = '{repo}'"));
+    // Read a minute ago, when it held nothing, so pages show what is stored of it.
+    let worker = &world().worker;
+    worker.sql(&format!("DELETE FROM start_reads WHERE repo = '{repo}'"));
+    worker.sql(&format!(
+        "INSERT INTO start_reads (repo, due, read) VALUES ('{repo}', 1, unixepoch() - 60)"
+    ));
+    let kept = || {
+        let rows = worker.query(&format!(
+            "SELECT due, read, tried FROM start_reads WHERE repo = '{repo}'"
+        ));
+        rows[0].clone()
+    };
+    let before = kept();
     let head = hold(repo, 851, 8510);
     // The last thing a read asks: by then it holds that the run waits.
     let jobs = format!("/repos/{repo}/actions/runs/8510/jobs");
@@ -452,19 +461,13 @@ pub(crate) fn a_webhook_during_a_read_wins_over_what_it_found() {
         Vec::<u64>::new(),
         "it runs, and an older answer brought it back"
     );
-    let rows = world().worker.query(&format!(
-        "SELECT due, read, tried FROM start_reads WHERE repo = '{repo}'"
-    ));
+    let after = kept();
+    assert_eq!(after["due"], 0.0, "it is read again: {after}");
     assert_eq!(
-        rows[0]["due"].as_f64(),
-        Some(0.0),
-        "it is read again: {rows:?}"
+        after["read"], before["read"],
+        "that read is not trusted: {after}"
     );
-    assert!(
-        rows[0]["read"].is_null(),
-        "that read is not trusted: {rows:?}"
-    );
-    assert!(rows[0]["tried"].is_number(), "it had its turn: {rows:?}");
+    assert!(after["tried"].is_number(), "it had its turn: {after}");
 }
 
 /// One read looks at ten pull requests and at three held runs of each, however many there are.
