@@ -68,21 +68,19 @@ impl Source<'_> {
     }
 
     /// What the tool wrote there: one text for a stream or a file (empty when it wrote none),
-    /// or each report a glob matches. A glob that matches no report this run wrote is an
-    /// error saying `what` it looked for.
+    /// or each report a glob matches. A file that is there but cannot be read is an error, as
+    /// is a glob that matches no report this run wrote, saying `what` it looked for.
     pub(crate) fn read(self, run: &Run<'_>, what: &str) -> Result<Vec<Report>, String> {
-        // A byte that is not UTF-8 (Latin-1 output, binary data) never empties the text.
         let report = |path: PathBuf| {
-            let bytes = std::fs::read(&path).unwrap_or_default();
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            Report { path, text }
+            let text = text(&path)?;
+            Ok::<_, String>(Report { path, text })
         };
         let stdout = run.out.join(STDOUT);
         Ok(match self {
-            Source::Stdout => vec![report(stdout)],
+            Source::Stdout => vec![report(stdout)?],
             Source::Output => {
-                let mut log = report(run.out.join(LOG));
-                log.text.push_str(&report(stdout).text);
+                let mut log = report(run.out.join(LOG))?;
+                log.text.push_str(&report(stdout)?.text);
                 vec![log]
             }
             Source::Out { file, else_stdout } => {
@@ -91,11 +89,27 @@ impl Source<'_> {
                     stdout
                 } else {
                     file
-                })]
+                })?]
             }
             Source::Glob(glob) => return glob.reports(run, what),
         })
     }
+}
+
+/// The text of a file a run may have left, empty when it left none. A byte that is not UTF-8
+/// (Latin-1 output, binary data) never empties it, and the mark tools on Windows begin a file
+/// with is no part of it. The error names the file.
+pub(crate) fn text(path: &Path) -> Result<String, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            return Err(format!("{}: {e}", name.to_string_lossy()));
+        }
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
 }
 
 /// A glob a check names files by, as written: from `$FEARLEZZ_OUT` when it starts so.
