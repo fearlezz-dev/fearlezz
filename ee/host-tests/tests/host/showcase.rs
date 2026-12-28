@@ -314,7 +314,7 @@ pub(crate) fn a_showcase_picture_counts_a_weakening_only_once_an_admin_accepted_
     );
 
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&commit("w2")));
     assert_eq!(answer.status, 201, "{}", answer.text());
     assert_eq!(
         shows("weak-after", "home.png").as_deref(),

@@ -15,6 +15,16 @@ test("a verdict moves on to the next picture that waits", async ({ page }) => {
   await expect(page.locator(current)).not.toHaveAttribute("data-picture", first!);
 });
 
+test("an accept on the work's page says exactly the commit and weakenings it shows", async ({ page }) => {
+  const world = WORK["weaker-proof"]!.world;
+  await show(page, WORK_PATH, world);
+  const sent = page.waitForRequest("**/accept");
+  await page.locator("[data-accept]").first().click();
+  const { head, weakened } = (world.live as Snapshot).review!;
+  expect(weakened.length).toBeGreaterThan(0);
+  expect((await sent).postDataJSON()).toEqual({ head, weakened });
+});
+
 // The host may be on the far side of the world: what a person says shows before it answers.
 test("looks right shows at once, and a refusal takes it back", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);

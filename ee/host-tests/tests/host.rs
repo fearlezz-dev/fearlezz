@@ -1155,6 +1155,7 @@ fn main() {
         ("check_again_needs_write_access", admin::check_again_needs_write_access),
         ("a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing", admin::a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing),
         ("a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run", admin::a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run),
+        ("an_accept_of_anything_but_what_its_run_weakens_records_nothing", admin::an_accept_of_anything_but_what_its_run_weakens_records_nothing),
         ("send_now_needs_write_access", admin::send_now_needs_write_access),
         ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
         ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
@@ -2901,6 +2902,11 @@ fn weakenings() -> Value {
     }])
 }
 
+/// What a page sends to accept `weakenings()` of commit `head`: exactly what it showed.
+fn shown(head: &str) -> Value {
+    json!({ "head": head, "weakened": weakenings() })
+}
+
 /// A proof that weakens `weakenings()`, which fails it while no admin accepted it.
 fn weakened() -> Value {
     json!({ "weakened": weakenings() })
@@ -3480,7 +3486,7 @@ fn accept_needs_an_admin_and_runs_the_failed_proof_job_again() {
     assert!(answer.text().contains("admin"), "{}", answer.text());
     assert!(github.reruns("owner/review", 1106).is_empty());
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
     let accept = answer.json()["accept"].clone();
     assert_eq!(accept["by"], "admin", "{accept:#}");
@@ -3558,7 +3564,7 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
     let review = review_of(147);
     assert_eq!(review["state"], "failed", "{review:#}");
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
     assert_eq!(
         github.reruns("owner/review", 1147),
@@ -3595,7 +3601,7 @@ fn a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted() {
         .github
         .job_ended("owner/review", 1114, 11141, "proof", RUNNER, "failure");
     let admin = sign_in("admin-code", "/");
-    let answer = say(&first.id, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&first.id, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
 
     let job = job.again();
@@ -3751,7 +3757,7 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
     published(107);
     assert_eq!(check_run(&first).state(), "failure");
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run.id, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run.id, "accept", Some(&admin), &[], &shown(&first));
     assert_eq!(answer.status, 201, "{}", answer.text());
     assert_eq!(
         world()
@@ -4793,7 +4799,7 @@ fn a_partial_rerun_replaces_only_the_legs_it_ran() {
 
     // The accept runs only the linux leg again, in a new attempt on another runner.
     let admin = sign_in("admin-code", "/");
-    let answer = say(&linux_run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&linux_run, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
     let accept = answer.json()["accept"].clone();
     assert_eq!(github.reruns("owner/review", 1135).len(), 1);

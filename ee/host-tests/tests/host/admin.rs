@@ -217,6 +217,63 @@ pub(crate) fn a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run() 
     assert_eq!(listed(), before, "the same proof, under the same address");
 }
 
+/// What a page showed and what a run weakens can differ: the page may show a review from before
+/// the run, or of more runs than this one. Only an accept of exactly what the run weakens, at its
+/// commit, is recorded.
+pub(crate) fn an_accept_of_anything_but_what_its_run_weakens_records_nothing() {
+    let head = commit("a644");
+    let branch = "admin/shown";
+    webhook("pull_request", &pull_request("opened", 644, branch, &head));
+    let (mut look, files) = one_still(b"shown still", b"shown still");
+    look["items"][0]["change"] = json!("same");
+    let job = Job::pull("owner/review", 644, branch).at(&head, 1644);
+    let run = proven(&job, &look, &files, &weakened());
+    let github = &world().github;
+    github.job_ended("owner/review", 1644, 16441, "proof", RUNNER, "failure");
+    assert_eq!(review_of(644)["weakened"], weakenings());
+
+    let admin = sign_in("admin-code", "/");
+    let other = json!({
+        "check": "lint",
+        "hows": ["it is gone"],
+        "was": "[check.lint]\nrun = \"cargo clippy\"\n",
+    });
+    let mut more = weakenings();
+    more.as_array_mut().unwrap().push(other.clone());
+    let mut now = weakenings();
+    now[0]["now"] = json!("[check.tests]\nrun = \"true\"\n");
+    for (what, weakened) in [
+        ("other weakenings", json!([other])),
+        ("more than it weakens", more),
+        ("nothing", json!([])),
+        ("the same part with another config", now),
+    ] {
+        let body = json!({ "head": head, "weakened": weakened });
+        let answer = say(&run, "accept", Some(&admin), &[], &body);
+        assert_eq!(answer.status, 409, "{what}: {}", answer.text());
+        assert!(
+            answer.text().contains("nothing was accepted"),
+            "{what}: {}",
+            answer.text()
+        );
+    }
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&commit("b644")));
+    assert_eq!(answer.status, 409, "another commit: {}", answer.text());
+    // As a page from before pages said what they show.
+    let answer = say(&run, "accept", Some(&admin), &[], &json!({}));
+    assert_eq!(answer.status, 400, "nothing said: {}", answer.text());
+
+    let review = review_of(644);
+    assert!(review["accept"].is_null(), "{review:#}");
+    assert_eq!(review["state"], "failed", "{review:#}");
+    assert_eq!(github.reruns("owner/review", 1644), [], "no job runs again");
+
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&head));
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    assert_eq!(answer.json()["accept"]["weakened"], weakenings());
+    assert_eq!(review_of(644)["accept"]["by"], "admin");
+}
+
 pub(crate) fn send_now_needs_write_access() {
     review_proven();
     let reader = sign_in("reader-code", "/");
