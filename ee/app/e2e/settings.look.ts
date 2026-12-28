@@ -1148,12 +1148,34 @@ test("Jump offers a sign in and no works once the settings say the sign in ended
   await expect(signIn).toHaveCount(0);
   await page.keyboard.press("Escape");
   ended = true;
-  await page.route((url) => url.pathname === "/api/v2/push/test", (route) => route.fulfill({ status: 401, json: { error: "sign in first" } }));
-  await page.keyboard.press("t");
+  // The CLI is gone already, so the settings are read again, and only that read says it.
+  await page.route((url) => url.pathname === "/api/v2/settings/sign-out", (route) => route.fulfill({ status: 404, json: { error: "no such sign in" } }));
+  await page.locator("[data-sign-out-cli]").first().click();
   await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
   await page.keyboard.press("/");
   await expect(signIn).toHaveCount(1);
   await expect(theirs).toHaveCount(0);
+});
+
+test("what the host said of the person before the sign in ended brings no works back to Jump", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await open(page, SETTINGS_STATES.full!, async () => {
+    await meanwhile(page, "/api/v2/settings", () => ({ status: 401, error: "sign in first" }));
+    await page.route((url) => url.pathname === "/api/v2/home", async (route) => {
+      await held;
+      return route.fallback();
+    });
+  });
+  await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
+  const late = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/home");
+  answer();
+  await (await late).finished();
+  // The band names the person once that answer is in.
+  await expect(page.locator("[data-me]")).toHaveText("mara");
+  await page.keyboard.press("/");
+  await expect(page.getByRole("option", { name: /^Sign in\b/ })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: /(Work|Repository)$/ })).toHaveCount(0);
 });
 
 for (const { what, press } of [

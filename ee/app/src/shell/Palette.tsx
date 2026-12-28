@@ -33,8 +33,8 @@ export function signInEnded() {
  * after that only when the palette opens again or the person tries again. */
 async function ask(): Promise<string | undefined> {
   const state = await homeOf();
-  // An answer from before the sign in ended does not bring the person's works back: only a new sign
-  // in does, which loads the page anew.
+  // An answer from before the sign in ended does not bring the person's works back: that takes a
+  // page loaded anew, as signing in here does.
   if (known()?.kind === "signed-out") return undefined;
   setKnown(state);
   return state.kind === "failed" ? "Still not loaded. Try again in a moment." : undefined;
