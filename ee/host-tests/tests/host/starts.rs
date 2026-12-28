@@ -274,13 +274,11 @@ pub(crate) fn a_held_workflow_is_read_again_before_repositories_never_read() {
     );
 
     // Now nothing is stored of it and a webhook named it, while the others are due with some shown.
-    world()
-        .worker
-        .sql(&format!("DELETE FROM starts WHERE repo = '{repo}'"));
     let (shown, read) = read_beside(
         &writer,
         repo,
         &[
+            &format!("DELETE FROM starts WHERE repo = '{repo}'"),
             "INSERT INTO start_reads (repo, due, read) \
              SELECT repo, unixepoch() - 60, 1 FROM repositories WHERE repo LIKE 'aaa/made-%'",
             "INSERT INTO starts (repo, pull, repository, head, title, url, since) \

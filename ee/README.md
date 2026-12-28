@@ -24,8 +24,8 @@ is installed on the repository it runs in. The app needs these repository permis
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
-| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
-| **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
+| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), listing a repository's open pull requests to find those with workflows to start, and merging it when a person asks on the host |
+| **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, the runs GitHub holds until someone starts them and their jobs, also of pull requests from forks, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging), and reading a repository's releases for its page |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
@@ -637,7 +637,8 @@ hourly while its pull request is open, daily otherwise, so a delivery lost or la
 only how soon the host knows. A closed work (its pull request closed or its branch gone) is
 observed daily for a week after it closed, then, once it owes GitHub nothing (its check run
 and comment confirmed, or refused for good), only when a webhook names it again. The rooms' alarms observe; a cron
-trigger every 10 minutes only wakes a room whose observing is overdue. Each GET an observing
+trigger every 10 minutes only wakes a room whose observing is overdue (what else it does, listing
+repositories and reading which workflows wait to be started, observes no work). Each GET an observing
 makes asks with the ETag of GitHub's last answer to it (`If-None-Match`, kept in the isolate's
 memory), so an unchanged pull request, run list, attempt or job list is a `304` that costs no
 rate limit.
