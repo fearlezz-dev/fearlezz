@@ -11,7 +11,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use fearlezz_proof::look::{Change, FILM, Films, Item, Look, Varies};
@@ -20,12 +21,17 @@ use fearlezz_proof::{Proof, Ran};
 
 use crate::action::Workflow;
 use crate::files::sha256_hex;
-use crate::media::{self, Verdict};
+use crate::media::{self, Film, Verdict};
 
 /// The variable the action names the base's proof in, a folder with its `proof.json` and the
 /// films of the leg's checks. Not an option, since an older Fearlezz the action may run would refuse
 /// one it does not know.
 const DIR: &str = "FEARLEZZ_BASE_PROOF";
+
+/// How long a run may take in all to compare its films with the base branch's. A leg's time limit
+/// counts its checks and 15 minutes beside them, which its own looks need too, and a film where
+/// something never rests can take many minutes: it goes to a person instead of ending the leg.
+const BUDGET: Duration = Duration::from_mins(5);
 
 /// The proof of the base branch, with the films it saved, for a run of this repository on a
 /// platform. Read as the run starts, before any check of the change runs.
@@ -40,6 +46,8 @@ pub(crate) struct Saved {
     /// The address of this repository's runs, without the number.
     runs: Option<String>,
     platform: Option<String>,
+    /// What is left of [`BUDGET`].
+    left: Mutex<Duration>,
 }
 
 impl Saved {
@@ -69,6 +77,7 @@ impl Saved {
             repository: workflow.repository.clone(),
             runs: runs.and_then(|url| Some(url.rsplit_once('/')?.0.to_string())),
             platform,
+            left: Mutex::new(BUDGET),
         }
     }
 
@@ -103,12 +112,14 @@ impl Saved {
             }
         };
         let started = Instant::now();
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        let until = started + *left;
         let mut compared = 0;
         for some in asking.chunks_mut(crate::look::at_once()) {
             let told: Vec<_> = std::thread::scope(|s| {
                 let told: Vec<_> = some
                     .iter()
-                    .map(|item| s.spawn(|| self.varies(item, &dir, saved, run, &base)))
+                    .map(|item| s.spawn(|| self.varies(item, &dir, (saved, run), &base, until)))
                     .collect();
                 told.into_iter()
                     .map(std::thread::ScopedJoinHandle::join)
@@ -126,13 +137,13 @@ impl Saved {
                         item.varies = evidence;
                         compared += 1;
                     }
-                    Err(why) => println!(
-                        "look {check}: {} has no film of the base branch to compare with: {why:#}",
-                        item.name
-                    ),
+                    Err(why) => {
+                        println!("look {check}: {} is left to a person: {why:#}", item.name);
+                    }
                 }
             }
         }
+        *left = left.saturating_sub(started.elapsed());
         if compared > 0 {
             println!(
                 "look {check}: {} compared with the film of the base branch in {:.1} s",
@@ -201,14 +212,14 @@ impl Saved {
 
     /// Where the base's film of this run and the one it saved differ, when the saved one shows
     /// what the film `item` of the change shows and that explains each of its changes. The files
-    /// of `item` are in `dir`.
+    /// of `item` are in `dir`; `saved` is what run `run` kept. An error once it is `until`.
     fn varies(
         &self,
         item: &Item,
         dir: &Path,
-        saved: &Look,
-        run: u64,
+        (saved, run): (&Look, u64),
         base: &str,
+        until: Instant,
     ) -> Result<Option<Varies>> {
         let mut named = saved.items.iter().filter(|i| i.name == item.name);
         let (Some(film), None) = (named.next(), named.next()) else {
@@ -235,16 +246,18 @@ impl Saved {
             bail!("one side of it is missing here");
         };
         let (before, after) = (Exact::now(dir.join(before))?, Exact::now(dir.join(after))?);
+        let compare =
+            |before: &Film, after: &Film| media::compare_until(before, after, Some(until));
         let (mut saved_film, mut after_film) = media::decode_both(&file.path, &after.path)?;
         saved_film.cut.marks = film.marks.clone().unwrap_or_default();
         after_film.cut.marks = item.marks.clone().unwrap_or_default();
-        let shows = media::compare(&saved_film, &after_film)?;
+        let shows = compare(&saved_film, &after_film)?;
         if shows.verdict == Verdict::Changed {
             return Ok(None);
         }
         let mut before_film = media::decode(&before.path)?;
         before_film.cut.marks = item.before_marks.clone().unwrap_or_default();
-        let differs = media::compare(&before_film, &saved_film)?;
+        let differs = compare(&before_film, &saved_film)?;
         let told = Item {
             varies: Some(Varies {
                 run,
@@ -264,7 +277,7 @@ impl Saved {
         }
         // All three comparisons are of exactly these three files, also the one the look made.
         ensure!(
-            item.comparison == Some(media::compare(&before_film, &after_film)?),
+            item.comparison == Some(compare(&before_film, &after_film)?),
             "what changed was found in other files"
         );
         file.ensure("the film the base branch saved")?;
@@ -387,12 +400,35 @@ mod tests {
             repository: None,
             runs: None,
             platform: None,
+            left: Mutex::new(BUDGET),
         };
-        let told = |item: &Item| saved.varies(item, dir.path(), &look, 41, "b");
+        let until = |s| Instant::now() + Duration::from_secs(s);
+        let told = |item: &Item| saved.varies(item, dir.path(), (&look, 41), "b", until(600));
         assert!(told(&item).unwrap().is_some(), "of these files it is");
+        let late = saved.varies(&item, dir.path(), (&look, 41), "b", until(0));
+        assert!(late.is_err(), "not when the time for it is over");
         let mut other = item.clone();
         other.comparison.as_mut().unwrap().moments[0].px += 1;
         let why = told(&other).unwrap_err().to_string();
         assert_eq!(why, "what changed was found in other files");
+    }
+
+    /// A film can take longer to compare than its leg has left. The one that is being compared
+    /// when the time is over stops too, and is a person's to look at.
+    #[test]
+    fn a_comparison_stops_when_the_time_for_it_is_over() {
+        let films = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare");
+        let (before, after) =
+            media::decode_both(&films.join("base.webm"), &films.join("now.webm")).unwrap();
+        let found = media::compare_until(&before, &after, Some(Instant::now()));
+        let why = format!("{:#}", found.expect_err("its time is over"));
+        assert!(why.contains("the time a run has for this is over"), "{why}");
+        let later = Instant::now() + Duration::from_secs(600);
+        let found = media::compare_until(&before, &after, Some(later)).unwrap();
+        assert_eq!(
+            found,
+            media::compare(&before, &after).unwrap(),
+            "in time it finds the same"
+        );
     }
 }

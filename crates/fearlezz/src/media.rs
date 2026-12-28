@@ -22,6 +22,7 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
 use fearlezz_compare::{Cut, Format, Picture, Reread};
@@ -161,11 +162,21 @@ pub(crate) fn decode_both(before: &Path, after: &Path) -> Result<(Film, Film)> {
 /// Compares two stills or films; each is read again from disk for the pixel diffs, unless
 /// their sizes differ.
 pub(crate) fn compare(before: &Film, after: &Film) -> Result<Comparison> {
+    compare_until(before, after, None)
+}
+
+/// [`compare`], given up with an error at the first frame it reads after `until`. It reads the
+/// films as it walks them, so one that takes long stops soon after.
+pub(crate) fn compare_until(
+    before: &Film,
+    after: &Film,
+    until: Option<Instant>,
+) -> Result<Comparison> {
     fearlezz_compare::compare(
         &before.cut,
-        Again::new(before),
+        Again::new(before, until),
         &after.cut,
-        Again::new(after),
+        Again::new(after, until),
     )
     .with_context(|| {
         format!(
@@ -180,11 +191,16 @@ pub(crate) fn compare(before: &Film, after: &Film) -> Result<Comparison> {
 struct Again<'f> {
     film: &'f Film,
     frames: Option<Frames>,
+    until: Option<Instant>,
 }
 
 impl<'f> Again<'f> {
-    fn new(film: &'f Film) -> Self {
-        Again { film, frames: None }
+    fn new(film: &'f Film, until: Option<Instant>) -> Self {
+        Again {
+            film,
+            frames: None,
+            until,
+        }
     }
 }
 
@@ -192,6 +208,9 @@ impl Reread for Again<'_> {
     type Error = anyhow::Error;
 
     fn next(&mut self) -> Result<Option<(usize, Picture<'_>)>> {
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            bail!("the time a run has for this is over");
+        }
         if self.frames.is_none() {
             self.frames = Some(self.film.reread()?);
         }
