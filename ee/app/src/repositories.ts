@@ -56,7 +56,8 @@ export function detailOf(listed: Listed): string {
     listed.waits.join(", "),
     local ? "local run, not reviewed" : "",
     local && unfinished ? listed.word : "",
-    failed ? `${failed} failed${ended ? "" : " so far"}` : "",
+    // No line breaks between the number and its word.
+    failed ? `${failed}\u00a0failed${ended ? "" : " so far"}` : "",
   ]
     .filter(Boolean)
     .join(" · ");

@@ -33,7 +33,8 @@ function needsAction(listed: Listed): boolean {
 }
 
 /** Why a work needs action and what to do: look at what waits on it, or see what stopped it.
- * What stopped it comes before what also waits, since a look alone does not move it on. */
+ * What stopped it comes before what also waits, since a look alone does not move it on; a local
+ * run that did is said to be one, since it proves nothing. */
 function ask(listed: Listed): { detail: string; act: string } {
   const base = conflictOf(listed);
   const conflict = base ? [`conflicts with ${base}`] : [];
@@ -42,6 +43,7 @@ function ask(listed: Listed): { detail: string; act: string } {
       return { detail: [...(listed.waits.length > 0 ? listed.waits : [listed.word]), ...conflict].join(", "), act: "Review it" };
     case "failed":
     case "cancelled":
+      return { detail: [isLocal(listed) ? `local run ${listed.word}` : listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
     case "conflict":
       return { detail: [listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
     case "running":
