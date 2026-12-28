@@ -27,6 +27,9 @@ pub(crate) fn ran(
         key: Some(result.key.clone()),
         reused: None,
         on_main: None,
+        // A run with a report or line that could not be read fails, and a pass stored before it
+        // did is read as one that failed or not at all.
+        proofs_read: (result.outcome == Outcome::Passed).then_some(result.proofs.len()),
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome: match result.outcome {
@@ -108,6 +111,7 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         key: None,
         reused: None,
         on_main: None,
+        proofs_read: None,
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome,
