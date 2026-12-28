@@ -5,6 +5,7 @@
 // project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
+import type { Admin } from "../src/admin";
 import type { Listed, Listing } from "../src/proof";
 import { serve, settled, show } from "./host";
 import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
@@ -444,6 +445,12 @@ async function asking(page: Page, work?: Listed) {
     told: (answer: { status?: number; json: unknown }) => page.route("**/api/v2/admin/**", (route) => route.fulfill(answer)),
     back: () => page.evaluate(() => window.dispatchEvent(new Event("focus"))),
     confirm: page.locator("[data-accept-confirm]"),
+    cancel: page.locator("[data-accept-no]"),
+    /** Goes to Accept itself, which alone takes an Enter as a yes, and presses it. */
+    yes: async () => {
+      await page.locator("[data-accept-yes]").focus();
+      await page.keyboard.press("Enter");
+    },
     admin: page.locator('[data-section="admin"]'),
   };
 }
@@ -457,7 +464,7 @@ for (const [name, other] of [
   ["other weakenings", { weakened: [{ check: "clippy", hows: ["is turned off"] }] }],
 ] as const) {
   test(`Check again that finds ${name} ends the question, and Enter accepts nothing`, async ({ page }) => {
-    const { full, accepted, end, told, confirm, admin } = await asking(page);
+    const { full, accepted, end, told, yes, confirm, admin } = await asking(page);
     await told({ json: { ...full, stuck: [], weaker: full.weaker.map((w) => ({ ...w, ...other })) } });
     await page.keyboard.press("r");
     await page.keyboard.press("a");
@@ -471,20 +478,20 @@ for (const [name, other] of [
     // Asked anew, it is of the proof shown now.
     await page.keyboard.press("a");
     await expect(confirm).toHaveCount(1);
-    await page.keyboard.press("Enter");
+    await yes();
     await expect.poll(() => accepted).toEqual([`/api/v2/runs/${"run" in other ? other.run : "r7"}/accept`]);
   });
 }
 
 test("Check again that finds the same proof keeps the question", async ({ page }) => {
-  const { full, accepted, end, told, confirm, admin } = await asking(page);
+  const { full, accepted, end, told, yes, confirm, admin } = await asking(page);
   await told({ json: { ...full, stuck: [], weaker: full.weaker.map((w) => ({ ...w, title: `${w.title}, renamed` })) } });
   await page.keyboard.press("r");
   await page.keyboard.press("a");
   end();
   await expect(admin.locator("[data-weaker-work]")).toContainText("renamed");
   await expect(confirm).toHaveCount(1);
-  await page.keyboard.press("Enter");
+  await yes();
   await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
 });
 
@@ -511,7 +518,7 @@ for (const [whose, branch] of [
     ["a local run and a conflict", { latest: local, standing: "running", word: "running", conflict: "release" }],
   ] satisfies [string, Partial<Listed>][]) {
     test(`${what} of ${whose} under the question leaves it on the proof it asked about`, async ({ page }) => {
-      const { full, accepted, send, told, back, confirm, admin } = await asking(page, work);
+      const { full, accepted, send, told, back, yes, confirm, admin } = await asking(page, work);
       const step = page.locator(`[data-guide] [data-step="${branch === "main" ? "branch" : "change"}"]`);
       await expect(step).toContainText("a weakening to accept");
       await page.keyboard.press("a");
@@ -532,7 +539,7 @@ for (const [whose, branch] of [
       await expect(admin.locator("[data-weaker-work]")).toHaveCount(2);
       await expect(confirm).toHaveCount(1);
       await expect(admin.locator(`[data-weaker-work="${branch}"] [data-accept-confirm]`)).toHaveCount(1);
-      await page.keyboard.press("Enter");
+      await yes();
       await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
       await expect(confirm).toHaveCount(0);
     });
@@ -605,7 +612,7 @@ for (const [name, answer] of [
   ["fails", "failed"],
 ] as const) {
   test(`a read of Admin from before the question that ${name} ${answer === "same" ? "keeps" : "ends"} it`, async ({ page }) => {
-    const { full, accepted, back, confirm, admin } = await asking(page);
+    const { full, accepted, back, yes, confirm, admin } = await asking(page);
     let answers = () => {};
     const held = new Promise<void>((resolve) => (answers = resolve));
     let reads = 0;
@@ -626,11 +633,12 @@ for (const [name, answer] of [
     if (answer !== "failed") await expect(admin.locator("[data-weaker-work]")).toContainText("renamed");
     await expect(confirm).toHaveCount(answer === "same" ? 1 : 0);
     expect(reads).toBe(1);
-    await page.keyboard.press("Enter");
     if (answer === "same") {
+      await yes();
       await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
       return;
     }
+    await page.keyboard.press("Enter");
     await page.waitForTimeout(100);
     expect(accepted).toEqual([]);
     // What is shown stays, and nothing of it is asked about.
@@ -715,11 +723,11 @@ test("an accept says exactly the commit and weakenings that were shown", async (
 });
 
 test("an accept the host refuses says why, and the work still waits", async ({ page }) => {
-  const { confirm, admin } = await asking(page);
+  const { yes, confirm, admin } = await asking(page);
   const why = "this run weakens something else than was shown, so nothing was accepted";
   await page.route("**/accept", (route) => route.fulfill({ status: 409, json: { error: why } }));
   await page.keyboard.press("a");
-  await page.keyboard.press("Enter");
+  await yes();
   await expect(admin.getByRole("alert")).toContainText(why);
   await expect(confirm).toHaveCount(0);
   await expect(admin.locator("[data-admin-accept]")).toBeEnabled();
@@ -729,10 +737,9 @@ test("an accept the host refuses says why, and the work still waits", async ({ p
 test("while asked to accept, Enter on another button presses that one and accepts nothing", async ({ page }) => {
   const { accepted, confirm, admin } = await asking(page);
   const check = admin.locator("[data-check-again]");
-  await check.focus();
   await page.keyboard.press("a");
   await expect(confirm).toHaveCount(1);
-  await expect(check).toBeFocused();
+  await check.focus();
   const asked = page.waitForRequest("**/api/v2/check");
   await page.keyboard.press("Enter");
   await asked;
@@ -751,24 +758,86 @@ test("while asked to accept, Enter on a link follows it and accepts nothing", as
   expect(accepted).toEqual([]);
 });
 
-// The question goes with its buttons, so the focus must go on before they do.
-for (const [how, on] of [
-  ["Enter", undefined],
-  ["Enter on Accept", "[data-accept-yes]"],
+// Whatever had the focus before, the first Enter after the question takes it back.
+for (const [how, ask] of [
+  ["A", (page: Page) => page.keyboard.press("a")],
+  ["its button", (page: Page) => page.locator("[data-admin-accept]").press("Enter")],
+  [
+    "/accept",
+    async (page: Page) => {
+      await page.keyboard.press("/");
+      await page.keyboard.type("accept 137");
+      await page.keyboard.press("Enter");
+    },
+  ],
 ] as const) {
-  test(`${how} accepts and leaves the keyboard in the section`, async ({ page }) => {
-    const { accepted, confirm, admin } = await asking(page);
-    // Asked by its own button, which the question takes the place of.
-    await admin.locator("[data-admin-accept]").focus();
-    await page.keyboard.press("Enter");
+  test(`the question asked by ${how} opens on Cancel, so Enter takes it back`, async ({ page }) => {
+    const { accepted, cancel, confirm } = await asking(page);
+    await ask(page);
     await expect(confirm).toHaveCount(1);
-    if (on) await confirm.locator(on).focus();
+    await expect(cancel).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
     await expect(confirm).toHaveCount(0);
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
     await expect(page.locator("#section-admin")).toBeFocused();
   });
 }
+
+test("Enter with the focus nowhere answers nothing, and the question stays", async ({ page }) => {
+  const { accepted, confirm } = await asking(page);
+  await page.keyboard.press("a");
+  await expect(confirm).toHaveCount(1);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(page.locator("body")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(100);
+  expect(accepted).toEqual([]);
+  await expect(confirm).toHaveCount(1);
+});
+
+// A button that goes away, or is made anew where it moved to, leaves the focus nowhere. The next
+// Enter was meant for it.
+for (const [name, n, stuck] of [
+  ["whose work settled", 0, () => []],
+  ["whose row moved", 1, (rows: Admin["stuck"]) => [...rows].reverse()],
+] as const) {
+  test(`Enter again after a focused Check again ${name} accepts nothing`, async ({ page }) => {
+    const { full, accepted, end, told, yes, confirm, admin } = await asking(page);
+    const checks = admin.locator("[data-stuck-work] button");
+    await told({ json: { ...full, stuck: stuck(full.stuck), weaker: full.weaker.map((w) => ({ ...w, title: `${w.title}, renamed` })) } });
+    await page.keyboard.press("a");
+    await expect(confirm).toHaveCount(1);
+    await checks.nth(n).focus();
+    const asked = page.waitForRequest("**/api/v2/check");
+    await page.keyboard.press("Enter");
+    await asked;
+    // While it is checked its button cannot be pressed.
+    await page.keyboard.press("Enter");
+    end();
+    await expect(admin.locator("[data-weaker-work]")).toContainText("renamed");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+    // It is the same proof, so the question still stands, for whoever goes to its Accept.
+    await expect(confirm).toHaveCount(1);
+    await yes();
+    await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+  });
+}
+
+// The question goes with its buttons, so the focus must go on before they do.
+test("one step back from Cancel is Accept, whose Enter accepts and leaves the keyboard in the section", async ({ page }) => {
+  const { accepted, cancel, confirm } = await asking(page);
+  await page.keyboard.press("a");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(confirm.locator("[data-accept-yes]")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+  await expect(confirm).toHaveCount(0);
+  await expect(page.locator("#section-admin")).toBeFocused();
+});
 
 test("a held Enter asks to accept and never confirms, and a new press does", async ({ page }) => {
   const { accepted, confirm, admin } = await asking(page);
@@ -779,6 +848,7 @@ test("a held Enter asks to accept and never confirms, and a new press does", asy
   for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
   await page.waitForTimeout(100);
   expect(accepted).toEqual([]);
+  await expect(confirm).toHaveCount(1);
   // Nor on the button itself, where a browser presses it for each repeat.
   await confirm.locator("[data-accept-yes]").focus();
   for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");

@@ -53,7 +53,7 @@ test("a record GitHub refused is not said to be tried again", async ({ page }) =
   await expect(section(page).locator("[data-owed]")).not.toContainText("Fearlezz tries");
 });
 
-test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc takes it back", async ({ page }) => {
+test("A asks to confirm in place, the TOML still shown; Esc takes it back and Enter on Accept accepts", async ({ page }) => {
   await show(page, REPOSITORY_PATH, ADMIN_STATES.full!);
   await page.keyboard.press("6");
   const admin = section(page);
@@ -79,7 +79,7 @@ test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc ta
   await expect(confirm).toBeVisible();
   expect(accepted).toBe(0);
   const asked = page.waitForRequest((r) => r.url().endsWith("/api/v2/runs/r7/accept"));
-  await page.keyboard.press("Enter");
+  await confirm.locator("[data-accept-yes]").press("Enter");
   await asked;
 });
 
