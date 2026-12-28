@@ -668,7 +668,15 @@ function Weaker(props: {
           </code>
         }
       >
-        <ol class="ad-rows" data-weaker>
+        <ol
+          class="ad-rows"
+          data-weaker
+          // Once a question is answered a link takes its buttons' place, of its own work or, on a
+          // narrow page, of the next: the second click of a double click on one follows neither.
+          onClick={(e) => {
+            if (e.detail > 1 && e.target.closest("a")) e.preventDefault();
+          }}
+        >
           <For each={props.admin.weaker}>
             {(w, i) => (
               <li class="ad-row ad-weaker" data-weaker-work={w.branch}>
@@ -750,13 +758,7 @@ function Weaker(props: {
                     >
                       Accept
                     </Button>
-                    <LinkButton
-                      kind="text"
-                      href={w.path}
-                      // It comes back where the question's buttons were: the second click of a
-                      // double click on one of them does not leave the page.
-                      onClick={(e) => e.detail > 1 && e.preventDefault()}
-                    >
+                    <LinkButton kind="text" href={w.path}>
                       Open the work
                     </LinkButton>
                   </span>

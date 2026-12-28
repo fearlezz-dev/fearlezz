@@ -420,7 +420,7 @@ async function asking(page: Page, work?: Listed, rows = 1) {
   if (work) full.weaker = full.weaker.map((w) => ({ ...w, path: work.path, branch: work.work.branch }));
   for (let i = 1; i < rows; i++) {
     const first = full.weaker[0]!;
-    full.weaker = [...full.weaker, { ...first, path: `${first.path}-${i}`, branch: `${first.branch}-${i}`, run: `${first.run}-${i}` }];
+    full.weaker = [...full.weaker, { ...first, path: `${first.path}-${i}`, branch: `${first.branch}-${i}`, run: `${first.run}-${i}`, title: `${first.title}, and a title long enough to reach the right edge of every page that shows it in one line or in two` }];
   }
   const live = world.live as Extract<Listing, { kind: "snapshot" }>;
   const works = work ? [...live.works.filter((w) => w.path !== work.path), work] : live.works;
@@ -868,6 +868,12 @@ for (const [width, height, text] of [
       expect(yes.x).toBeGreaterThanOrEqual(0);
       const no = (await cancel.boundingBox())!;
       expect(no.x + no.width).toBeLessThanOrEqual(width);
+      const words = await confirm.locator(".ad-confirm-ask").evaluate((ask) => {
+        const range = document.createRange();
+        range.selectNodeContents(ask);
+        return range.getBoundingClientRect().right - ask.closest("li")!.getBoundingClientRect().right;
+      });
+      expect(words, "the ask stays in its row").toBeLessThanOrEqual(0);
       await page.keyboard.press("Escape");
       await expect(confirm).toHaveCount(0);
     }
@@ -875,9 +881,11 @@ for (const [width, height, text] of [
   });
 }
 
-// The question gives its place back to the button that asked and the way to the work.
-test("a double click on an answer never follows what takes its place", async ({ page }) => {
-  const { accepted, cancel, confirm, admin } = await asking(page);
+// The question gives its place back to the button that asked and the way to the work, and on a
+// narrow page the next work moves up to where the answers were.
+for (const width of [1280, 720, 360]) test(`a double click on an answer never follows what takes its place at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  const { accepted, cancel, confirm, admin } = await asking(page, undefined, 2);
   const ask = admin.locator("[data-admin-accept]");
   for (const answer of [cancel, confirm.locator("[data-accept-yes]")]) {
     for (const at of [0.1, 0.5, 0.9]) {
