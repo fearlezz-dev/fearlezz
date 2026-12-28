@@ -174,8 +174,8 @@ early yes is asked before its write, and every call to GitHub gives up after 10 
   (a new run), `started`, `finished` (with the check's look, its pictures' content keys and its
   `since`, if any), `done` (with every look and key) or `cancelled` (its job ended without done);
 - and `{"kind": "work", "seq", "change"}` for what belongs to the work, not one run: a
-  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), the head's `review`
-  as it now stands, or the CI jobs `waiting` for a runner.
+  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), several `said` at
+  once or a person's own taken back (`undone`, also on a film that varies by itself), the head's `review` as it now stands, or the CI jobs `waiting` for a runner.
 
 The snapshot also carries the work's `review`, its `verdicts`, its `early` yeses and its `waiting`
 jobs.
@@ -344,7 +344,9 @@ five ways (side by side, slider, see through, only changes, switch) with outline
 differ; films play on one clock, the comparison's timeline aligned at their marks (a film with no
 footage in a stretch holds its frame, under a veil when the stretch is long enough to see), with a lane per film and a jump to each change. A text shows as
 its diff, line by line with the words that differ marked, read from the files origin. Flaky
-pictures show, marked. `j` and `k` step between pictures, `1` to `5` pick the way to compare.
+pictures show, marked. So does a changed film that varies by itself, with where and when the base
+commit's own films differ there and a link to the run that filmed it. `j` and `k` step between
+pictures, `1` to `5` pick the way to compare.
 After the last looks right the review goes back to the work, once its stamp was seen and the host
 took every answer; a refusal, or anything a person does meanwhile, keeps it open.
 
@@ -417,7 +419,13 @@ longer installed, or GitHub answering `400`, `404` when it creates, `410` or `42
 `blocked` with its reason, until the review asks for another body. The outbox also holds the
 merge a person asked for: owed until GitHub says it merged, and one GitHub refuses is blocked
 with its reason in plain words, until a person asks again (the app gaining access never sends an
-old one). A merge whose review no longer passes when it is due is withdrawn, never sent.
+old one). A merge whose review no longer passes when it is due, whose head a newer push replaced or whose
+pull request became a draft is withdrawn, never sent, and the work's page, the comment and the check
+run say so and why until a person asks again or the pull request closes.
+
+**Films the host cannot check.** While the files a film's evidence is checked against cannot be read,
+a person is asked about it and no yes on it is taken. They are read again within ten minutes, also
+while GitHub does not answer.
 
 **Merging.** A head that is proven, looked at and, as GitHub says, merges shows a Merge button on
 its work's page to who may write (`Review::merging`: ready, asked, merged, or refused with why). Pressing
@@ -430,7 +438,13 @@ cannot take within a few minutes is given up, and one the app may not make is no
 gets the permission. Its person is asked again.
 
 - **Verdicts are per picture**, on a CI run only, by a signed in person with write access.
-  A picture to look at is changed, new, gone, timing or unreadable, and not flaky. A verdict is
+  A picture to look at is changed, new, gone, timing or unreadable, and not flaky,
+  nor a film that varies by itself (`Item::varies_by_itself`), on which an open note still holds
+  review until it is resolved. The evidence names the three films it was found in by SHA-256, and
+  each time the host reads it, it asks whether they are the run's own before and after and the film
+  a done push of the default branch saved in the run it names, of the look's base commit, by the
+  same check, which passed (`evidence.rs`). Evidence of any other file, or of a run the host does
+  not know, is left out and a person is asked. A verdict is
   kept by check, picture and the picture's own file: its SHA-256 (`gone:<before>` for a gone
   one). It holds for a later picture with the same file, or one its run found the same: before a
   CI run says a check finished, its CLI fetches each picture a person said something about
@@ -548,8 +562,8 @@ gets the permission. Its person is asked again.
 | Call | Does |
 | --- | --- |
 | `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when two pictures of the check have the name, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
-| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
-| `POST /api/v2/runs/<run>/said` | What a person said of pictures of a CI run, in order. Body `{"said": [{"check", "picture", "say": "looks_right" \| "take_back", "key"?}], "rest"?, "id"?, "after"?}`, 1 to 1000 of them; `key` is what the picture showed the person. `200 {"refused": [{"at", "error"}]}`: each saying that no longer fits, by its place, while the others hold. With `rest` it is everything that was left to look at: only `looks_right`, each with its `key`; a picture with an open note or that looks right already is refused, and `409` when the work has a newer head. Or, with `rest` and only `take_back`, that taken back: only the person's own verdict on what each picture shows goes, and one another person said it of since is refused. `id` is the page's own name of the ask, and `after` (at most 20) those of the asks this one was said after that have no answer yet: arriving later, they say nothing of these pictures any more. `400` for none or too many; `403` without write access; `409` for a local run. |
+| `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. On a film that varies by itself only the person's own verdicts, `409` when they gave none; with `"own": true` also `409` on any other picture, so a page that is behind never takes back someone else's. `403` without write access; `409` as for a verdict. |
+| `POST /api/v2/runs/<run>/said` | What a person said of pictures of a CI run, in order. Body `{"said": [{"check", "picture", "say": "looks_right" \| "take_back", "key"?, "own"?}], "rest"?, "id"?, "after"?}`, 1 to 1000 of them; `key` is what the picture showed the person, and `own` that they were shown that only their own is taken back, both kept to as for `DELETE` above. `200 {"refused": [{"at", "error"}]}`: each saying that no longer fits, by its place, while the others hold. With `rest` it is everything that was left to look at: only `looks_right`, each with its `key`; a picture with an open note or that looks right already is refused, and `409` when the work has a newer head. Or, with `rest` and only `take_back`, that taken back: only the person's own verdict on what each picture shows goes, and one another person said it of since is refused. `id` is the page's own name of the ask, and `after` (at most 20) those of the asks this one was said after that have no answer yet: arriving later, they say nothing of these pictures any more. `400` for none or too many; `403` without write access; `409` for a local run. |
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?, "after"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves; `after`: the ask it was made after, as for `said` above). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |

@@ -14,3 +14,10 @@ Stills of the proof host's own page from its CI runs, which `tests/media.rs` che
 - `jitter-before.png`, `jitter-after.png`: one phone still of the same code from two runs,
   an icon drawn a fraction of a pixel apart: the same.
 
+
+Made up answers, of no picture:
+
+- `varies.json`: a changed film with evidence that the base commit varies there by itself, and
+  cases that change it (`with`, merged into it, null taking a field away), each with whether it
+  still asks for a person's look. The proof model (`crates/fearlezz-proof/tests/varying.rs`) and
+  the page (`ee/app/src/review.test.ts`) must both answer all of them.

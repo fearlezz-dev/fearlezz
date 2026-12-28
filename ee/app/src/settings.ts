@@ -1,6 +1,5 @@
 // A person's own settings, as the host answers them (`GET /api/v2/settings`): where they are
-// signed in and the share links they made. Notifications and quiet time are shown but come
-// later. Every row is also a / command.
+// signed in and the share links they made.
 
 import { agoShort, span } from "./admin";
 

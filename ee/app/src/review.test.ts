@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { type Shown, picturesOf } from "./pictures";
 import type { Check, Comparison, Picture, Run, Snapshot } from "./proof";
-import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
+import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, lookAgain, mayTakeBack, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
 
 const picture: Picture = {
   name: "card.png",
@@ -259,6 +260,81 @@ describe("toLookAt", () => {
   test("time a check called free, such as a load, makes no film late, and hides no slower step", () => {
     expect(toLookAt(late(0.3, 0, 7.5, 0.3))).toBe(false);
     expect(toLookAt(late(0.9, 0.9, 3, 1.4))).toBe(true);
+  });
+});
+
+/** The made up cases the proof model answers too (`varies.json`, whose README says how it reads). */
+const VARIES = JSON.parse(readFileSync(new URL("../../../crates/fearlezz/tests/fixtures/compare/varies.json", import.meta.url), "utf8")) as {
+  film: Picture;
+  cases: { what: string; asks: boolean; with: Record<string, unknown> }[];
+};
+/** `fields` merged into `into`; null takes a field away. */
+const merged = (into: Record<string, unknown>, fields: Record<string, unknown>): Record<string, unknown> => {
+  const out = { ...into };
+  for (const [name, value] of Object.entries(fields)) {
+    if (value === null) delete out[name];
+    else if (typeof value === "object" && !Array.isArray(value)) out[name] = merged((out[name] ?? {}) as Record<string, unknown>, value as Record<string, unknown>);
+    else out[name] = value;
+  }
+  return out;
+};
+const shownOf = (items: Picture[]) =>
+  picturesOf({ ...run("r1", "aaa1111", "k1"), checks: [{ id: "screens", look: { check: "screens", base_commit: "b", base_result: "passed", items } }] });
+
+describe("a film that varies by itself", () => {
+  test("waits for nobody only when the base explains all of it, as the proof model says", () => {
+    expect(VARIES.cases.length).toBeGreaterThan(20);
+    const answers = VARIES.cases.map((c) => [c.what, toLookAt(shownOf([merged(VARIES.film as unknown as Record<string, unknown>, c.with) as unknown as Picture])[0]!)]);
+    expect(answers).toEqual(VARIES.cases.map((c) => [c.what, c.asks]));
+  });
+
+  test("never asks for another look over an earlier looks right, only over an earlier note, and keeps both", () => {
+    const name = VARIES.film.name;
+    const pushed = (id: string, film: Picture): Run => ({
+      ...run(id, id, ""),
+      checks: [{ id: "screens", look: { check: "screens", base_commit: "b", base_result: "passed", items: [film] }, keys: { [name]: `film-${id}` } }],
+    });
+    const case_ = (asks: boolean) => VARIES.cases.find((c) => c.asks === asks)!;
+    const film = (asks: boolean) => merged(VARIES.film as unknown as Record<string, unknown>, case_(asks).with) as unknown as Picture;
+    const verdicts = [{ check: "screens", picture: name, key: "film-r1", by: "writer", at: 1, run: "r1", head: "r1" }];
+    const notes = [{ id: "n1", check: "screens", picture: name, side: "after" as const, words: "too low", by: "writer", at: 2, run: "r1", head: "r1", state: "open" as const }];
+    const answer = (asks: boolean, noted: boolean) => {
+      const now = pushed("r2", film(asks));
+      const s = { ...state([now, pushed("r1", film(true))]), verdicts, notes: noted ? notes : [] } as unknown as Snapshot;
+      const p = picturesOf(now)[0]!;
+      const since = changedSince(s, now, p);
+      return { again: lookAgain(s, now, p), said: since?.verdict?.by, notes: since?.notes };
+    };
+    expect(answer(false, false)).toEqual({ again: false, said: "writer", notes: [] });
+    expect(answer(false, true)).toEqual({ again: true, said: "writer", notes: ["n1"] });
+    expect(answer(true, false)).toEqual({ again: true, said: "writer", notes: [] });
+  });
+
+  test("a person takes back only their own looks right on it, and anyone who may say it one on another picture", () => {
+    const name = VARIES.film.name;
+    const film = (asks: boolean) => merged(VARIES.film as unknown as Record<string, unknown>, VARIES.cases.find((c) => c.asks === asks)!.with) as unknown as Picture;
+    const said = (key: string, by: string) => ({ check: "screens", picture: name, key, by, at: 1, run: "r1", head: "r1" });
+    const may = (asks: boolean, by: string, ...verdicts: ReturnType<typeof said>[]) => {
+      const now: Run = {
+        ...run("r2", "r2", ""),
+        checks: [{ id: "screens", look: { check: "screens", base_commit: "b", base_result: "passed", items: [film(asks)] }, keys: { [name]: "now" } }],
+      };
+      return mayTakeBack({ ...state([now]), verdicts }, now, picturesOf(now)[0]!, { login: by, role: "write" });
+    };
+    // Its own yes, also one from before the film changed.
+    expect(may(false, "writer", said("now", "writer"))).toBe(true);
+    expect(may(false, "writer", said("then", "writer"))).toBe(true);
+    expect(may(false, "writer", said("then", "admin"), said("now", "writer"))).toBe(true);
+    expect(may(false, "admin", said("now", "writer"))).toBe(false);
+    expect(may(false, "writer")).toBe(false);
+    // As it is on every other picture.
+    expect(may(true, "admin", said("now", "writer"))).toBe(true);
+    expect(may(true, "writer", said("then", "writer"))).toBe(false);
+  });
+
+  test("comes after the changes a person looks at", () => {
+    const names = shownOf([VARIES.film, { ...picture, name: "b.png" }]).map((p) => p.picture.name);
+    expect(names).toEqual(["b.png", "home.webm"]);
   });
 });
 

@@ -22,6 +22,7 @@ use serde_json::json;
 use worker::{D1Database, Env, Request, Response};
 
 use crate::access::{self, Action, Viewer};
+use crate::evidence::Saved;
 use crate::work::{self, Derive, Event, RunRow, Statement, Write, read};
 use crate::{Answer, Config, Refusal, early, github, jobs, not_found, notes, now, room, session};
 
@@ -32,6 +33,10 @@ struct Ask {
     /// The picture of the same check the person looked at in this one's place, when one look
     /// answers for both. Only an early yes reads it.
     looked: Option<String>,
+    /// Whether the person was shown that only their own yes is taken back (`Saying::own`). Only
+    /// taking a verdict back reads it.
+    #[serde(default)]
+    own: bool,
 }
 
 /// The run `id`, CI's or local, when `viewer` may see it; a run they may not see is not
@@ -110,6 +115,8 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
 /// on a picture, as a note does, so it waits for a look again wherever it shows, also where a
 /// verdict on other content held by the same inputs stood, and the early yes on it. The run may be
 /// CI's or a local one. Taking back a verdict that is not there changes nothing.
+/// On a film that varies by itself, which asks nobody, a person takes back only their own: nobody is
+/// asked again in its place, so someone else's is not theirs to undo.
 pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "take back a verdict").await?;
     let ask: Ask = req
@@ -179,6 +186,7 @@ async fn one(
             picture: ask.picture,
             say,
             key: None,
+            own: ask.own,
         }],
         rest: false,
         id: None,
@@ -277,6 +285,7 @@ async fn take(
         .iter()
         .map(|s| (s.check.as_str(), s.picture.as_str()));
     let pictures = Pictures::read(db, run, named).await?;
+    let yours = pictures.yours(db, &run.work, login, ask).await?;
     let at = now() as f64;
     // Read only once the room says there is something: an ask is hardly ever overtaken.
     let mut later = BTreeSet::new();
@@ -302,10 +311,12 @@ async fn take(
                 refused.push(Refused { at: place, error });
                 continue;
             }
-            let fits = pictures.now(saying).and_then(|key| match &left {
-                Some(left) => left.waits(saying, &key, &open).map(|()| key),
-                None => Ok(key),
-            });
+            let fits = pictures
+                .now(saying, ask.rest, &yours)
+                .and_then(|key| match &left {
+                    Some(left) => left.waits(saying, &key, &open).map(|()| key),
+                    None => Ok(key),
+                });
             match fits {
                 Err(error) => refused.push(Refused { at: place, error }),
                 Ok(key) => {
@@ -314,8 +325,8 @@ async fn take(
                         picture: &saying.picture,
                         key: key.clone(),
                     });
-                    taken.push(match saying.say {
-                        Say::LooksRight => Taken::Right(Verdict {
+                    match saying.say {
+                        Say::LooksRight => taken.push(Taken::Right(Verdict {
                             check: saying.check.clone(),
                             picture: saying.picture.clone(),
                             key,
@@ -323,15 +334,18 @@ async fn take(
                             at,
                             run: run.id.clone(),
                             head: run.head.clone(),
-                        }),
-                        Say::TakeBack if ask.rest => Taken::Own(Undone {
+                        })),
+                        Say::TakeBack if ask.rest => taken.push(Taken::Own(Undone {
                             check: named.check,
                             picture: named.picture,
                             key,
                             by: login.to_owned(),
-                        }),
-                        Say::TakeBack => Taken::Back(named),
-                    });
+                        })),
+                        Say::TakeBack => match yours.get(&named) {
+                            Some(own) => taken.extend(own.iter().cloned().map(Taken::Own)),
+                            None => taken.push(Taken::Back(named)),
+                        },
+                    }
                 }
             }
         }
@@ -562,7 +576,8 @@ fn statements(work: &str, login: &str, said: &Said) -> Result<Vec<Statement>, Re
 }
 
 /// The pictures of a run something is said of, with the files the host holds of them, read once
-/// however many they are.
+/// however many they are. The evidence that a film varies by itself is checked with them, so what
+/// is said of one the host cannot tell of is refused.
 struct Pictures {
     /// Each by its check and name: more than one where a look has the name twice.
     items: BTreeMap<(String, String), Vec<Item>>,
@@ -595,16 +610,23 @@ impl Pictures {
             .all()
             .await?
             .results()?;
-        let mut items: BTreeMap<(String, String), Vec<Item>> = BTreeMap::new();
+        let mut looks = Vec::new();
         for row in rows {
-            for item in read::<Look>(&row.look)?.items {
-                if named.contains(&(row.id.as_str(), item.name.as_str())) {
-                    let of = (row.id.clone(), item.name.clone());
-                    items.entry(of).or_default().push(item);
-                }
+            let mut look = read::<Look>(&row.look)?;
+            look.items
+                .retain(|item| named.contains(&(row.id.as_str(), item.name.as_str())));
+            looks.push((row.id, look));
+        }
+        let held = work::held(db, &run.id, looks.iter().flat_map(|(_, l)| &l.items)).await?;
+        let saved = Saved::of(db, &run.work, looks.iter().map(|(_, look)| look)).await?;
+        let mut items: BTreeMap<(String, String), Vec<Item>> = BTreeMap::new();
+        for (check, mut look) in looks {
+            saved.check(&mut look, &held);
+            for item in look.items {
+                let of = (check.clone(), item.name.clone());
+                items.entry(of).or_default().push(item);
             }
         }
-        let held = work::held(db, &run.id, items.values().flatten()).await?;
         Ok(Pictures {
             items,
             held,
@@ -615,6 +637,16 @@ impl Pictures {
     /// The picture `picture` of check `check` and its content key, which a verdict is on: refused
     /// when the run has no such picture to look at, or not all its files yet.
     fn shown(&self, check: &str, picture: &str) -> Result<(&Item, String), Refusal> {
+        self.which(check, picture, Item::to_look_at)
+    }
+
+    /// As [`Pictures::shown`], for a picture that is `of` the kind asked for.
+    fn which(
+        &self,
+        check: &str,
+        picture: &str,
+        of: impl Fn(&Item) -> bool,
+    ) -> Result<(&Item, String), Refusal> {
         let named = self.items.get(&(check.to_owned(), picture.to_owned()));
         let named = named.map_or(&[][..], Vec::as_slice);
         if named.len() > 1 && self.local {
@@ -625,34 +657,117 @@ impl Pictures {
                 ),
             ));
         }
-        let item = named
-            .first()
-            .filter(|item| item.to_look_at())
-            .ok_or_else(|| {
-                Refusal::new(
-                    409,
-                    format!("no picture {picture} of `{check}` waits for a look in this run"),
-                )
-            })?;
+        let item = named.first().filter(|item| of(item)).ok_or_else(|| {
+            Refusal::new(
+                409,
+                format!("no picture {picture} of `{check}` waits for a look in this run"),
+            )
+        })?;
         let key = review::key(item, |path| self.held.get(path).cloned())
             .ok_or_else(|| Refusal::new(409, "its pictures are not all in yet; wait for them"))?;
         Ok((item, key))
     }
 
-    /// What the picture of `saying` shows, or why the saying does not fit it.
-    fn now(&self, saying: &Saying) -> Result<String, String> {
+    /// What the picture of `saying` shows, or why the saying does not fit it. On a film that varies
+    /// by itself nobody says anything new, and a person takes back only `yours`.
+    fn now(&self, saying: &Saying, rest: bool, yours: &Yours) -> Result<String, String> {
         let Saying { check, picture, .. } = saying;
-        let (_, key) = self
-            .shown(check, picture)
+        let back = saying.say == Say::TakeBack;
+        // Only a picture a person looks at, or could have, is taken back.
+        let of = |item: &Item| item.to_look_at() || (back && item.varies_by_itself());
+        let (item, key) = self
+            .which(check, picture, of)
             .map_err(|refusal| refusal.message)?;
-        if saying.say == Say::LooksRight && saying.key.as_ref().is_some_and(|saw| *saw != key) {
+        if !back && saying.key.as_ref().is_some_and(|saw| *saw != key) {
             return Err(format!(
                 "{picture} of `{check}` shows something else than you saw; look at it again"
             ));
         }
+        // All that was left, taken back, is of the person's own on any picture.
+        if !back || rest {
+            return Ok(key);
+        }
+        if !item.varies_by_itself() {
+            // Taking back everyone's is not what they pressed.
+            return if saying.own {
+                Err(format!(
+                    "{picture} of `{check}` no longer varies by itself, so taking back a looks right \
+                     takes back everyone's: reload the page and look at it again"
+                ))
+            } else {
+                Ok(key)
+            };
+        }
+        let named = Named {
+            check: check.clone(),
+            picture: picture.clone(),
+        };
+        if yours.get(&named).is_none_or(Vec::is_empty) {
+            return Err(format!(
+                "{picture} of `{check}` varies by itself, so only a looks right of your own is yours \
+                 to take back, and you gave none"
+            ));
+        }
         Ok(key)
     }
+
+    /// The verdicts `login` gave on the films that vary by themselves `ask` takes a looks right
+    /// back of, on whatever content: an entry for each such film, also when there are none.
+    async fn yours(
+        &self,
+        db: &D1Database,
+        work: &str,
+        login: &str,
+        ask: &said::Ask,
+    ) -> Result<Yours, Refusal> {
+        let varies = |s: &&Saying| {
+            self.which(&s.check, &s.picture, Item::varies_by_itself)
+                .is_ok()
+        };
+        let mut yours: Yours = ask
+            .said
+            .iter()
+            .filter(|s| s.say == Say::TakeBack && !ask.rest)
+            .filter(varies)
+            .map(|s| {
+                let named = Named {
+                    check: s.check.clone(),
+                    picture: s.picture.clone(),
+                };
+                (named, Vec::new())
+            })
+            .collect();
+        if yours.is_empty() {
+            return Ok(yours);
+        }
+        let films: Vec<&Named> = yours.keys().collect();
+        let given = db
+            .prepare(
+                "SELECT check_id AS \"check\", picture, key, login AS \"by\" FROM verdicts \
+                 WHERE work = ?1 AND login = ?2 AND (check_id, picture) IN \
+                 (SELECT json_extract(s.value, '$.check'), json_extract(s.value, '$.picture') FROM json_each(?3) s)",
+            )
+            .bind(&[
+                work.into(),
+                login.into(),
+                serde_json::to_string(&films)?.into(),
+            ])?
+            .all()
+            .await?
+            .results::<Undone>()?;
+        for own in given {
+            let named = Named {
+                check: own.check.clone(),
+                picture: own.picture.clone(),
+            };
+            yours.entry(named).or_default().push(own);
+        }
+        Ok(yours)
+    }
 }
+
+/// A person's own verdicts on each film that varies by itself they take a looks right back of.
+type Yours = BTreeMap<Named, Vec<Undone>>;
 
 /// `POST /api/v2/runs/<run>/accept`: an admin accepts exactly what a finished CI run's change
 /// weakens at its head, which failed its proof job. The host keeps it and runs that failed job

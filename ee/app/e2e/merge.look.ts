@@ -1,8 +1,9 @@
 // Merging from a work's page: who gets the button, what it sends, and how the page follows GitHub.
 
 import { expect, test } from "@playwright/test";
+import type { Snapshot } from "../src/proof";
 import { serve, settled, show } from "./host";
-import { READER, SIGNED_OUT, WORK, WORK_PATH, draftAfterLocalWorld, draftWorld, drafted, mergeAfterLocalWorld, mergeWorld, reviewed } from "./states";
+import { READER, SIGNED_OUT, WITHDRAWN, WORK, WORK_PATH, draftAfterLocalWorld, draftWorld, drafted, mergeAfterLocalWorld, mergeWorld, reviewed } from "./states";
 
 test("merge asks the host once, and the page follows what GitHub says", async ({ page }) => {
   const asked: string[] = [];
@@ -92,4 +93,24 @@ test("a draft never hides how a run of another commit went", async ({ page }) =>
   await expect(page.locator("[data-now]")).toHaveAttribute("data-now", "local");
   await expect(page.locator("[data-now] [data-unproven]")).toBeVisible();
   await expect(page.locator("[data-draft-held]")).toHaveCount(0);
+});
+
+test("a merge that was withdrawn says so and why, beside what waits now, until the page hears it was asked again", async ({ page }) => {
+  for (const world of [WORK["waits-for-you"]!.world, mergeWorld({ kind: "ready" })]) {
+    const live = structuredClone(world.live) as { kind: "snapshot" } & Snapshot;
+    live.review!.merge_withdrawn = WITHDRAWN;
+    const socket = await serve(page, { ...world, live });
+    await page.goto(WORK_PATH);
+    await settled(page, false);
+    await expect(page.locator("[data-merge-withdrawn]")).toHaveText(WITHDRAWN);
+    // Work whose pull request closed asks for no merge.
+    socket.send({ kind: "work", seq: 41, change: { kind: "closed", closed: true } });
+    await expect(page.locator("[data-merge-withdrawn]")).toHaveCount(0);
+  }
+  const socket = await serve(page, mergeWorld({ kind: "ready" }));
+  await page.goto(WORK_PATH);
+  await settled(page, false);
+  socket.send(reviewed(41, { kind: "asked" }));
+  await expect(page.locator("[data-merging]")).toBeVisible();
+  await expect(page.locator("[data-merge-withdrawn]")).toHaveCount(0);
 });
