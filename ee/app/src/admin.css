@@ -78,5 +78,5 @@
   .ad-table thead th:nth-child(2) { display: none; }
 }
 
-/* Accepting a weaker proof is asked in place: the ask in pen, Enter to accept, Esc to cancel. */
+/* Accepting a weaker proof is asked in place: the ask in pen, opened on Cancel, and only Accept itself accepts. */
 .ad-confirm-ask { color: var(--pen); font-weight: 800; font-size: 13px; white-space: nowrap; }
