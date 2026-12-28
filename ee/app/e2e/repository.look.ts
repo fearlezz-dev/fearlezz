@@ -274,7 +274,9 @@ for (const who of ["someone signed out", "someone signed in"]) test(`Open work t
   const stopped = one(6, { standing: "cancelled", word: "stopped", latest: { ...latest, state: "cancelled" } });
   const running = one(7, { standing: "running", word: "running", latest: { ...latest, state: "running" } });
   const broken = one(8, { standing: "failed", word: "failed", latest: { ...latest, source: ci, failed: 2 } });
-  const works = [passed, conflicts, proven, failed, waits, stopped, running, broken];
+  const both = one(9, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, conflict: "main" });
+  const look = one(10, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: { ...latest, source: ci } });
+  const works = [passed, conflicts, proven, failed, waits, stopped, running, broken, both, look];
   const at = (w: Listed) => page.locator(`.rp-work[data-listed="${w.path}"]`);
   const mark = (w: Listed) => at(w).locator(".rp-end > .bp-mark");
 
@@ -296,17 +298,22 @@ for (const who of ["someone signed out", "someone signed in"]) test(`Open work t
   for (const w of [failed, stopped, broken]) await expect(mark(w)).toHaveClass(/bp-mark-strong/);
   await expect(mark(running)).toHaveText("runs locally");
   await expect(mark(broken)).toHaveText("failed");
-  await expect(mark(waits)).toHaveText("waits for a person");
+  // What waits stays said, with beside it that the run it stands on is a local one; CI's says no more.
+  for (const w of [waits, both, look]) await expect(mark(w)).toHaveText("waits for a person");
+  for (const w of [waits, both]) await expect(at(w).locator(".rp-local")).toHaveText("local run");
+  await expect(at(both)).toContainText("conflicts with main");
+  for (const w of works.filter((w) => w !== waits && w !== both)) await expect(at(w).locator(".rp-local")).toHaveCount(0);
+  await expect(page.locator('[data-guide] [data-step="change"] .rp-why')).toHaveText("1 open note, newest run is local");
   // They stay in their groups: what waits, then what failed or conflicts, then the rest.
   expect(await page.locator(".rp-work").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-listed")))).toEqual(
-    [waits, conflicts, failed, stopped, broken, running, passed, proven].map((w) => w.path),
+    [waits, both, look, conflicts, failed, stopped, broken, running, passed, proven].map((w) => w.path),
   );
   if (who === "someone signed in") await stills(page, "repository/local-work");
-  // Each mark lies whole in its row, also on a short and narrow phone.
-  for (const [width, height] of [[412, 839], [360, 568], [320, 568]] as const) {
+  // Each mark lies whole in its row, also just above a phone's width and on a short and narrow one.
+  for (const [width, height] of [[721, 600], [412, 839], [360, 568], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
-    for (const w of works) {
-      const [row, said] = [(await at(w).boundingBox())!, (await mark(w).boundingBox())!];
+    for (const w of works) for (const label of await at(w).locator(".rp-end .bp-mark").all()) {
+      const [row, said] = [(await at(w).boundingBox())!, (await label.boundingBox())!];
       expect(said.x, `${w.word} at ${width}`).toBeGreaterThanOrEqual(row.x);
       expect(said.x + said.width, `${w.word} at ${width}`).toBeLessThanOrEqual(row.x + row.width);
       expect(said.height, `${w.word} on one line at ${width}`).toBeLessThan(32);

@@ -219,10 +219,9 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   minute while the page is seen, and when the person comes back to it, but not while a weaker
   proof is being confirmed, nor once a read somebody asked for failed, until Try again.
   A local run on a branch without a pull request, or on the default branch while its name is not
-  known, still hides a failure CI had there without a word of it. So does a newer local run that
-  passed on a pull request something waits on, here and in Open work: the listing holds nothing of
-  CI's proof behind it, so the page cannot tell and says only what waits. The work's own page has
-  the CI run among its runs.
+  known, still hides a failure CI had there without a word of it. On a pull request that asks for
+  something, both this and Open work say that the newest run is a local one, but not whether CI
+  failed: the listing does not hold that. The work's own page has the CI run among its runs.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
@@ -241,8 +240,9 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   prove keeps its word, and says "conflicts with `<base>`" beside it (the base in `conflict`, for
   both), among the failing ones unless it waits for a person. A work whose newest run is a local run (unproven, with who ran it),
   which never moves the review, or one with no review yet, stands where its newest run does; the row of
-  one whose local run passed is marked only "local run", never passed, and how another went is said to
-  be a local run's ("local run failed", "local run stopped", "runs locally"). The
+  one whose local run passed is marked only "local run", never passed, or beside what waits for a
+  person, and how another went is said to be a local run's ("local run failed", "local run stopped",
+  "runs locally"). The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and

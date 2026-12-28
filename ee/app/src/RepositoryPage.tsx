@@ -35,6 +35,7 @@ import {
   branchStands,
   dur,
   failsMost,
+  isLocal,
   openSummary,
   openStands,
   openWork,
@@ -405,6 +406,11 @@ function OpenWork(props: { works: Listed[]; now: number }) {
                 </a>
                 <span class="rp-mono rp-detail">{w.waits.length ? w.waits.join(", ") : ago(props.now - w.active)}</span>
                 <span class="rp-end">
+                  <Show when={isLocal(w) && w.standing === "waits"}>
+                    <span class="rp-local">
+                      <LocalRun seed={`${w.path} local`} />
+                    </span>
+                  </Show>
                   <Show when={openStands(w) === "local"} fallback={<Standing listed={w} />}>
                     <LocalRun seed={w.path} />
                   </Show>

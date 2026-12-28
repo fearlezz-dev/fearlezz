@@ -34,13 +34,15 @@ function needsAction(listed: Listed): boolean {
 
 /** Why a work needs action and what to do: look at what waits on it, or see what stopped it.
  * What stopped it comes before what also waits, since a look alone does not move it on; a local
- * run that did is said to be one, since it proves nothing. */
+ * run that did is said to be one, since it proves nothing. Where something else asks, a newest run that
+ * is local is said beside it: how CI went is not in the listing then, so it is never named. */
 function ask(listed: Listed): { detail: string; act: string } {
   const base = conflictOf(listed);
   const conflict = base ? [`conflicts with ${base}`] : [];
+  const local = isLocal(listed) ? ["newest run is local"] : [];
   switch (listed.standing) {
     case "waits":
-      return { detail: [...(listed.waits.length > 0 ? listed.waits : [listed.word]), ...conflict].join(", "), act: "Review it" };
+      return { detail: [...(listed.waits.length > 0 ? listed.waits : [listed.word]), ...conflict, ...local].join(", "), act: "Review it" };
     case "failed":
     case "cancelled":
       return { detail: [wordOf(listed), ...conflict, ...listed.waits].join(", "), act: "See why" };
@@ -48,8 +50,10 @@ function ask(listed: Listed): { detail: string; act: string } {
       return { detail: [listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
     case "running":
     case "passed":
-    case "none":
-      return besides(listed);
+    case "none": {
+      const { detail, act } = besides(listed);
+      return { detail: [detail, ...local].join(", "), act };
+    }
   }
 }
 

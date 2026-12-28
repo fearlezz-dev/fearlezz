@@ -103,6 +103,18 @@ describe("what a repository's page says needs action", () => {
     expect(detail(listed("red", "conflict", { ...by("local"), word: "merge conflict with main" }))).toBe("merge conflict with main");
   });
 
+  test("a change that asks for something else says that its newest run is a local one, and nothing of how CI went", () => {
+    const by = (head: string, kind: string) => ({ latest: { head, source: { kind, login: "mara" }, state: "done", failed: 0 } as unknown as NonNullable<Listed["latest"]> });
+    const detail = (work: Listed) => guidance(works(work), undefined)[0]?.detail;
+    const waits = ["1 open note"];
+    // Whatever CI said of this head or an older one: the listing does not hold it.
+    for (const head of ["a", "older"]) expect(detail(listed("look", "waits", { ...by(head, "local"), waits }))).toBe("1 open note, newest run is local");
+    expect(detail(listed("look", "waits", { ...by("a", "local"), waits, conflict: "main" }))).toBe("1 open note, conflicts with main, newest run is local");
+    expect(detail(listed("clash", "passed", { ...by("a", "local"), conflict: "main" }))).toBe("conflicts with main, newest run is local");
+    expect(detail(listed("look", "waits", { ...by("a", "ci"), waits }))).toBe("1 open note");
+    expect(detail(listed("clash", "passed", { ...by("a", "ci"), conflict: "main" }))).toBe("conflicts with main");
+  });
+
   test("what waits on the default branch still asks after a local run, which moves no review and itself says nothing", () => {
     const latest = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 1 } as NonNullable<Listed["latest"]>;
     for (const standing of ["passed", "failed", "cancelled", "running", "waits"] as const) {
@@ -124,7 +136,7 @@ describe("what a repository's page says needs action", () => {
     const waits = ["a weakening to accept"];
     const local = by({ kind: "local", login: "mara" });
     expect(guidance(works(listed("weaker", "running", { ...local, weakened: true, waits })), undefined)).toEqual([
-      { kind: "change", name: "feat: weaker", number: 7, detail: "a weakening to accept", act: "Review it", path: "/owner/site/weaker" },
+      { kind: "change", name: "feat: weaker", number: 7, detail: "a weakening to accept, newest run is local", act: "Review it", path: "/owner/site/weaker" },
     ]);
     expect(guidance(works(listed("clean", "running", local)), undefined)).toEqual([]);
     // CI is making the proof anew: what waits is known once it is there.
