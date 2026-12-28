@@ -784,7 +784,7 @@ type Yours = BTreeMap<Named, Vec<Undone>>;
 /// again as the app, so the job asks for the accept (`api::weakenings`) and passes with it: the
 /// job stays the one gate. When GitHub does not run it again, the accept is kept and the answer
 /// says to run the job again on GitHub.
-pub async fn accept(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
+pub(crate) async fn accept(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "accept a weakened proof").await?;
     let db = env.d1("DB")?;
     let viewer = Viewer::Person(&person);

@@ -230,7 +230,11 @@ pub(crate) fn an_accept_of_anything_but_what_its_run_weakens_records_nothing() {
     let run = proven(&job, &look, &files, &weakened());
     let github = &world().github;
     github.job_ended("owner/review", 1644, 16441, "proof", RUNNER, "failure");
-    assert_eq!(review_of(644)["weakened"], weakenings());
+    assert_eq!(
+        review_of(644)["weakened"],
+        weakenings(),
+        "what the run weakens is in the review"
+    );
 
     let admin = sign_in("admin-code", "/");
     let other = json!({
@@ -270,8 +274,12 @@ pub(crate) fn an_accept_of_anything_but_what_its_run_weakens_records_nothing() {
 
     let answer = say(&run, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
-    assert_eq!(answer.json()["accept"]["weakened"], weakenings());
-    assert_eq!(review_of(644)["accept"]["by"], "admin");
+    assert_eq!(
+        answer.json()["accept"]["weakened"],
+        weakenings(),
+        "the accept holds exactly what was shown"
+    );
+    assert_eq!(review_of(644)["accept"]["by"], "admin", "who accepted");
 }
 
 pub(crate) fn send_now_needs_write_access() {
