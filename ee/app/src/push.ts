@@ -74,12 +74,18 @@ export function nextStep(here: Here | undefined, failed: boolean): string | unde
 /** What a test push came to. */
 export type Tested = { sent: number; gone: number; failed: number };
 
-/** What the page says of a test push, with what to do when no browser took it. */
-export function testWords({ sent, gone, failed }: Tested): string {
+/** What the page says of a test push, with what to do about the browsers it did not reach. Push made
+ * with a key the host no longer has fails until it is turned on again in that browser, which a page
+ * knows only of the one it is in (`here`); of the others it says to try again first. */
+export function testWords({ sent, gone, failed }: Tested, here: Here | undefined): string {
   const parts = [sent === 0 ? "No browser took it." : sent === 1 ? "Sent to 1 browser." : `Sent to ${sent} browsers.`];
   if (gone) parts.push(gone === 1 ? "1 had turned push off and is gone." : `${gone} had turned push off and are gone.`);
   if (failed) parts.push(failed === 1 ? "1 could not be reached." : `${failed} could not be reached.`);
-  if (failed && sent === 0) parts.push("Try again in a few minutes.");
+  if (failed && here?.kind === "stale") {
+    parts.push(failed === 1 ? "Turn push on again here." : "Turn push on again here, and in each of the others that still fails in a few minutes.");
+  } else if (failed) {
+    parts.push(`Try again in a few minutes; if it still fails, turn push on again in ${failed === 1 ? "that browser" : "those browsers"}.`);
+  }
   return parts.join(" ");
 }
 

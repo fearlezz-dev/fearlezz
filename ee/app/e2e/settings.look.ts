@@ -232,6 +232,16 @@ test("push made with a key the host no longer has says so, and turns on again fr
   await expect(page.locator(".st-head p")).toHaveText("Only you see this page.");
 });
 
+test("a test push with a key the host no longer has says to turn push on again, not to wait", async ({ page }) => {
+  await open(page, SETTINGS_STATES["push-stale"]!, async () => {
+    await page.route((url) => url.pathname === "/api/v2/push/test", (route) => route.fulfill({ json: { sent: 1, gone: 0, failed: 1 } }));
+  });
+  const push = page.locator("[data-push]");
+  await expect(push.getByRole("button", { name: /Turn push on again/ })).toBeVisible();
+  await page.keyboard.press("t");
+  await expect(push.locator("[data-test-said]")).toHaveText("Sent to 1 browser. 1 could not be reached. Turn push on again here.");
+});
+
 test("turning push on again that fails leaves no row of the browser it was", async ({ page }) => {
   await open(page, SETTINGS_STATES["push-stale"]!, () => meanwhile(page, "/api/v2/push/browsers", () => ({ status: 500, error: "the proof host failed; try again" })));
   const push = page.locator("[data-push]");
@@ -1062,6 +1072,22 @@ test("settings that could not be loaded say how trying again went", async ({ pag
   down = false;
   await page.keyboard.press("Enter");
   await expect(page.locator("[data-signed-in]")).toBeVisible();
+  // The button went with what failed, so the keyboard goes on from the head of the page.
+  await expect(page.getByRole("heading", { name: "Your settings" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("[data-signed-in]").getByRole("link", { name: "Sign out" })).toBeFocused();
+});
+
+test("trying the settings again once the sign in ended keeps the keyboard beside Sign in", async ({ page }) => {
+  let answer = { status: 500, error: "the proof host failed; try again" };
+  await open(page, SETTINGS_STATES.full!, () => meanwhile(page, "/api/v2/settings", () => answer));
+  await page.locator("[data-fill]").getByRole("button", { name: "Try again" }).focus();
+  answer = { status: 401, error: "sign in first" };
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your settings" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeFocused();
 });
 
 test("notifications blocked for the site say how to allow them, and notice when they are", async ({ page }) => {
@@ -1102,6 +1128,24 @@ test("a sign in that ended while the page was open leads to signing in again", a
   await page.keyboard.press("t");
   await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login?next=%2Fsettings");
+});
+
+test("Jump offers a sign in and no works once the settings say the sign in ended", async ({ page }) => {
+  let ended = false;
+  await open(page, SETTINGS_STATES["push-on"]!, () => meanwhile(page, "/api/v2/settings", () => (ended ? { status: 401, error: "sign in first" } : undefined)));
+  const theirs = page.getByRole("option", { name: /(Work|Repository)$/ });
+  const signIn = page.getByRole("option", { name: /^Sign in\b/ });
+  await page.keyboard.press("/");
+  await expect(theirs).not.toHaveCount(0);
+  await expect(signIn).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  ended = true;
+  await page.route((url) => url.pathname === "/api/v2/push/test", (route) => route.fulfill({ status: 401, json: { error: "sign in first" } }));
+  await page.keyboard.press("t");
+  await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(signIn).toHaveCount(1);
+  await expect(theirs).toHaveCount(0);
 });
 
 /** Opens the page GitHub sends a person back to after a sign in that did not finish, with what

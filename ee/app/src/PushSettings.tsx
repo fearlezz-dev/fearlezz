@@ -236,7 +236,7 @@ export function pushState(onSignedOut: () => void) {
     setBusy("");
     settle("browsers", answer);
     if (!answer.ok) return;
-    setSaid(testWords(answer.answer));
+    setSaid(testWords(answer.answer, here()));
     if (answer.answer.gone) await reread();
   };
   /** What the host keeps once it took `ticks` too. */
