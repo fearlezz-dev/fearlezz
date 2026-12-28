@@ -127,11 +127,19 @@ export function pushState(onSignedOut: () => void) {
   // may be from before it.
   let sent = 0;
   let sending = false;
+  // How many reads of the list began, and which of them last said what is kept: one that ends after
+  // a newer one is from before it too.
+  let reads = 0;
+  let heard = 0;
   const [asked, { refetch }] = createResource(async (_: true, { value }: { value: Browser[] | undefined }) => {
     const before = sent;
     const during = sending;
+    const read = ++reads;
     const said = await pushOf();
-    if (!during && sent === before) setKept(said.off);
+    if (!during && sent === before && read > heard) {
+      heard = read;
+      setKept(said.off);
+    }
     // A browser that did not change keeps its row, and so the focus on its button.
     return said.browsers.map((b) => value?.find((had) => had.id === b.id && had.name === b.name && had.platform === b.platform && had.added === b.added) ?? b);
   });
@@ -140,10 +148,15 @@ export function pushState(onSignedOut: () => void) {
   const failed = () => !!(asked.error || key.error);
   /** Whether `kind` pushes, as the person last ticked it. */
   const pushes = (kind: AskKind) => ticks().filter((t) => t.kind === kind).at(-1)?.value ?? !kept().includes(kind);
-  /** Reads the browsers again: what this read found, or nothing when it failed. One that finds the
-   * sign in ended says so. */
+  let newest: ReturnType<typeof refetch>;
+  /** Reads the browsers again: what this read found, or when it failed, what one begun meanwhile
+   * did, which is what the page then shows; nothing when that failed too. One that finds the sign in
+   * ended says so. */
   const reread = async (): Promise<Browser[] | undefined> => {
-    const found = (await refetch()) ?? undefined;
+    // One asked for just as another began is that one.
+    newest = refetch() ?? newest;
+    let found: Browser[] | undefined;
+    for (let seen; !found && seen !== newest; ) found = (await (seen = newest)) ?? undefined;
     if (asked.error instanceof SignInEnded) onSignedOut();
     return found;
   };

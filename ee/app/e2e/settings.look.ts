@@ -4,6 +4,7 @@
 // project is the viewport.
 
 import { type Locator, type Page, type Route, expect, test } from "@playwright/test";
+import type { AskKind } from "../src/proof";
 import { type World, browserId, pushIn, serve, settled, show } from "./host";
 import { HERE_ENDPOINT, REPOSITORY_PATH, REPOSITORY_STATES, SETTINGS_STATES, WORK, WORK_PATH } from "./states";
 
@@ -415,7 +416,7 @@ test("a tick the host refused goes back alone, and leaves the browsers as they a
   await open(page, SETTINGS_STATES["push-on"]!, async () => {
     await page.route((url) => url.pathname === "/api/v2/push/preferences", async (route) => {
       await held;
-      return route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } });
+      return route.fulfill({ status: 403, json: { error: "not from here" } });
     });
   });
   const kinds = page.locator("[data-what-pushes]");
@@ -426,13 +427,14 @@ test("a tick the host refused goes back alone, and leaves the browsers as they a
   // The list read meanwhile knows nothing of the tick yet, which stands until its answer.
   await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
   answer();
-  await expect(kinds.getByRole("alert")).toHaveText("The proof host failed; try again.");
+  await expect(kinds.getByRole("alert")).toHaveText("Not from here.");
   await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
   await expect(phone).toHaveCount(0);
 });
 
 for (const [how, fail] of [
-  ["the host refused", (route: Route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } })],
+  ["the host refused", (route: Route) => route.fulfill({ status: 403, json: { error: "not from here" } })],
+  ["the host failed on", (route: Route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } })],
   ["never reached the host", (route: Route) => route.abort()],
 ] as const) {
   test(`a tick that ${how} leaves the one after it as the host keeps it`, async ({ page }) => {
@@ -458,6 +460,53 @@ for (const [how, fail] of [
     await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
     // The one that was not kept still says so after the other was.
     await expect(kinds.getByRole("alert")).toBeVisible();
+  });
+}
+
+for (const [how, late] of [
+  ["fails", (route: Route) => route.abort()],
+  ["still says what was before", (route: Route, was: object) => route.fulfill({ json: was })],
+] as const) {
+  test(`a tick made while the list is read again keeps the failed one that was kept, also when that read ends after a newer one and ${how}`, async ({ page }) => {
+    const world = SETTINGS_STATES["push-on"]!;
+    let off = world.push!.off;
+    const saves: AskKind[][] = [];
+    let end = () => {};
+    const held = new Promise<void>((done) => (end = done));
+    let reads = 0;
+    await open(page, world, async () => {
+      await page.route((url) => url.pathname === "/api/v2/push", async (route) => {
+        const now = { ...world.push, off };
+        // The read after the failed save is the slow one.
+        if (saves.length && ++reads === 1) {
+          await held;
+          return late(route, now);
+        }
+        return route.fulfill({ json: now });
+      });
+      await page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => {
+        const given = route.request().postDataJSON().off;
+        saves.push(given);
+        if (saves.length === 1) return route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } });
+        off = given;
+        return route.fulfill({ json: { off } });
+      });
+    });
+    const kinds = page.locator("[data-what-pushes]");
+    await kinds.locator("[data-kind='look'] label").click();
+    await expect.poll(() => reads).toBe(1);
+    // The host keeps the failed save only now.
+    off = saves[0]!;
+    await kinds.locator("[data-kind='merge'] label").click();
+    const newer = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/push");
+    await page.locator("[data-browser]", { hasText: "Home screen app" }).getByRole("button", { name: "Turn off" }).click();
+    await (await newer).finished();
+    end();
+    await expect.poll(() => saves.length, "the tick made meanwhile is sent").toBe(2);
+    expect([...saves[1]!].sort()).toEqual(["conflict", "look", "merge"]);
+    await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
+    await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
+    await expect(kinds.getByRole("alert")).toHaveCount(0);
   });
 }
 
@@ -708,7 +757,7 @@ test("a tick that worked though its answer got lost hides no refusal before it, 
       if (refuse) {
         refuse = false;
         await held;
-        return route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } });
+        return route.fulfill({ status: 403, json: { error: "not from here" } });
       }
       off = route.request().postDataJSON().off;
       return route.abort();
@@ -725,7 +774,7 @@ test("a tick that worked though its answer got lost hides no refusal before it, 
   await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done))));
   await expect(kinds.locator("[data-kind='look'] input")).toBeChecked();
   await expect(kinds.locator("[data-kind='merge'] input")).not.toBeChecked();
-  await expect(kinds.getByRole("alert")).toHaveText("The proof host failed; try again.");
+  await expect(kinds.getByRole("alert")).toHaveText("Not from here.");
   // One that worked is over: a list that cannot be read later does not bring its error back.
   again = read();
   await kinds.locator("[data-kind='accept'] label").click();
