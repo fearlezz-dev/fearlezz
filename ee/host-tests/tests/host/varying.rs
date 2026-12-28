@@ -685,13 +685,19 @@ pub(crate) fn many_at_once_save_nothing_while_evidence_cannot_be_read() {
         for rest in [false, true] {
             answers.push(say(&run, "said", Some(&writer), &[], &both_right(rest)));
         }
+        let back = json!({"said": [{"check": "screens", "picture": "home.webm", "say": "take_back", "own": true}]});
+        answers.push(say(&run, "said", Some(&writer), &[], &back));
     });
     let statuses: Vec<_> = answers.iter().map(|a| a.status).collect();
-    assert_eq!(statuses, [500, 500, 500], "one, quick presses, all left");
+    assert_eq!(
+        statuses, [500; 4],
+        "one, quick presses, all left, taken back"
+    );
     assert_eq!(said_of(951), (vec![], 0), "nothing was saved");
     let answer = say(&run, "said", Some(&writer), &[], &both_right(true));
     assert_eq!(refused(&answer), [0], "the film asks nobody again");
-    assert_eq!(said_of(951), (vec![STILL.to_owned()], 0));
+    let still = vec![STILL.to_owned()];
+    assert_eq!(said_of(951), (still, 0), "only the still looks right");
 }
 
 /// Several taken back at once: everyone's looks right on the still, and on the film that asks nobody
