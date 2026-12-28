@@ -582,12 +582,19 @@ const STILL_MIN: usize = 30;
 /// The largest squared YIQ distance two colours of a still may be apart and still be the same
 /// colour: pixelmatch's threshold 0.01 of the largest distance, 35215, about 2 levels of 255.
 const STILL_DELTA: f64 = 35215.0 * 0.01 * 0.01;
+/// How much of the spread of its ink ([`Spread`]) a thing on plain ground keeps at least when it
+/// is only drawn a fraction of a pixel apart. Measured: such a move changes at most 3.6% of it for
+/// icons of 18 to 38 pixels and 6.6% for words of up to four letters that move as one; an icon
+/// drawn 2 pixels smaller loses 9.4% or more. A letter that alone moves a whole pixel in a word of
+/// two or three can pass it, and is a change.
+const SPREAD_KEPT: f64 = 0.92;
 
 /// Pixels that differ between two stills, and boxes around them. Stills are lossless, so
 /// unlike film frames they get no codec noise allowance: every pixel more than about 2
 /// levels apart counts, however faint, unless it is antialiasing, and fewer than
-/// [`STILL_MIN`] count as none. The colour distance and the antialiasing rule are
-/// pixelmatch's (ISC licence, Mapbox), on RGB without alpha.
+/// [`STILL_MIN`] count as none. Where a whole thing is [`resized`], what looks like
+/// antialiasing counts too. The colour distance and the antialiasing rule are pixelmatch's (ISC
+/// licence, Mapbox), on RGB without alpha.
 pub(crate) fn still_diff(a: &Image, b: &Image) -> Diff {
     if a.w != b.w || a.h != b.h {
         return Diff {
@@ -596,18 +603,30 @@ pub(crate) fn still_diff(a: &Image, b: &Image) -> Diff {
         };
     }
     let (w, h) = (a.w, a.h);
-    let mut mask = Mask {
+    let blank = || Mask {
         w,
         h,
         on: vec![false; w * h],
     };
+    // Every pixel that differs, and those of them that are not antialiasing.
+    let (mut differs, mut mask) = (blank(), blank());
     for y in 0..h {
         for x in 0..w {
-            if delta(a, b, y * w + x, y * w + x, false).abs() > STILL_DELTA
-                && !antialiased(a, b, x, y)
-                && !antialiased(b, a, x, y)
-            {
-                mask.on[y * w + x] = true;
+            let i = y * w + x;
+            if delta(a, b, i, i, false).abs() > STILL_DELTA {
+                differs.on[i] = true;
+                mask.on[i] = !antialiased(a, b, x, y) && !antialiased(b, a, x, y);
+            }
+        }
+    }
+    if differs.count() >= STILL_MIN {
+        for mut part in differs.grown(BOX_GROW).parts() {
+            part.retain(|&i| differs.on[i]);
+            let counted = part.iter().filter(|&&i| mask.on[i]).count();
+            if part.len() >= STILL_MIN && counted < STILL_MIN && resized(a, b, bounds(&part, w)) {
+                for i in part {
+                    mask.on[i] = true;
+                }
             }
         }
     }
@@ -621,6 +640,79 @@ pub(crate) fn still_diff(a: &Image, b: &Image) -> Diff {
     Diff {
         px,
         boxes: mask.boxes(BOX_GROW),
+    }
+}
+
+/// Whether what differs within `area` is a whole thing on plain ground that is drawn larger or
+/// smaller, or is there in one still only. Every edge of a thin icon a little smaller moves by
+/// about a pixel, which pixel by pixel is what antialiasing does too, but a thing drawn a fraction
+/// of a pixel apart keeps the spread of its ink. What is not surely a whole thing (the edge of a
+/// large block, something on a gradient) is never said to be resized.
+fn resized(a: &Image, b: &Image, area: Box4) -> bool {
+    let [x0, y0, x1, y1] = area.map(|side| side as usize);
+    // A part of the thing that did not change may stand out of the area, so it grows to the
+    // first edge that is all ground.
+    let whole = (1..=BOX_GROW as usize).find_map(|by| {
+        let around = [x0.checked_sub(by)?, y0.checked_sub(by)?, x1 + by, y1 + by];
+        let fits = around[2] <= a.w && around[3] <= a.h;
+        (fits && plain_edge([a, b], around)).then_some(around)
+    });
+    let Some(whole) = whole else {
+        return false;
+    };
+    match (Spread::of(a, whole), Spread::of(b, whole)) {
+        (Some(a), Some(b)) => a.0.min(b.0) < a.0.max(b.0) * SPREAD_KEPT,
+        (a, b) => a.is_some() != b.is_some(),
+    }
+}
+
+/// The colour of the pixel at `x`, `y`.
+fn colour(img: &Image, x: usize, y: usize) -> [u8; 3] {
+    let i = (y * img.w + x) * 3;
+    [img.px[i], img.px[i + 1], img.px[i + 2]]
+}
+
+/// Whether the outermost pixels of a box are exactly one colour, the same in both stills.
+fn plain_edge(stills: [&Image; 2], [x0, y0, x1, y1]: [usize; 4]) -> bool {
+    let ground = colour(stills[0], x0, y0);
+    stills.iter().all(|img| {
+        (x0..x1).all(|x| colour(img, x, y0) == ground && colour(img, x, y1 - 1) == ground)
+            && (y0..y1).all(|y| colour(img, x0, y) == ground && colour(img, x1 - 1, y) == ground)
+    })
+}
+
+/// How far the ink of a thing lies from its own middle: the mean squared distance in pixels,
+/// each pixel weighing as much as it differs from the ground. Neither where the thing is nor how
+/// strongly it is drawn changes it.
+struct Spread(f64);
+
+impl Spread {
+    /// That of what is in a box whose first pixel is ground; none when all of it is ground.
+    fn of(img: &Image, [x0, y0, x1, y1]: [usize; 4]) -> Option<Spread> {
+        let ground = colour(img, x0, y0);
+        // Whole numbers, so nothing is rounded before the end; the squares of a tall page need
+        // more than 64 bits.
+        let (mut ink, mut across, mut down, mut squares) = (0u64, 0u64, 0u64, 0u128);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let apart = colour(img, x, y).into_iter().zip(ground);
+                let weight: u64 = apart.map(|(c, g)| u64::from(c.abs_diff(g))).sum();
+                let (dx, dy) = ((x - x0) as u64, (y - y0) as u64);
+                ink += weight;
+                across += weight * dx;
+                down += weight * dy;
+                squares += u128::from(weight * (dx * dx + dy * dy));
+            }
+        }
+        if ink == 0 {
+            return None;
+        }
+        let (n, x, y) = (
+            ink as f64,
+            across as f64 / ink as f64,
+            down as f64 / ink as f64,
+        );
+        Some(Spread(squares as f64 / n - x * x - y * y))
     }
 }
 
