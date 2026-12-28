@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use fearlezz_proof::asked::Shown;
 use fearlezz_proof::early::Early;
 use fearlezz_proof::events::{
     Change, Keys, Live, Run, RunCheck, RunState, Snapshot, Source, Work, WorkChange,
@@ -516,6 +517,8 @@ struct HeadRow {
 #[derive(Deserialize)]
 struct ReviewRow {
     review: Option<String>,
+    /// What was asked, as `review::refresh` last derived it.
+    asked_shown: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -865,7 +868,7 @@ async fn say_unshown(
 pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snapshot>> {
     let mut statements = vec![
         db.prepare(
-            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, seq, review, head FROM works WHERE id = ?1", closed_column("works")),
+            format!("SELECT id, repository, branch, pull, pull_title, pull_url, {}, seq, review, asked_shown, head FROM works WHERE id = ?1", closed_column("works")),
         )
         .bind(&[work.into()])?,
         db.prepare(VERDICTS).bind(&[work.into()])?,
@@ -893,11 +896,13 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         .results::<SeqRow>()?
         .first()
         .map_or(0, |s| s.seq as u64);
-    let review = works
+    let (review, asked) = works
         .results::<ReviewRow>()?
         .into_iter()
         .next()
-        .and_then(|r| r.review)
+        .map(|r| (r.review, r.asked_shown))
+        .unwrap_or_default();
+    let review = review
         // Its title is derived again, so a review stored before the host sent one has it too.
         .map(|r| read::<Review>(&r).map(Review::titled))
         .transpose()?;
@@ -918,6 +923,9 @@ pub async fn snapshot(db: &D1Database, work: &str) -> worker::Result<Option<Snap
         work: row.work(),
         runs: runs.into_iter().map(|(run, _)| run).collect(),
         review,
+        what_for: asked
+            .and_then(|a| told::<Option<Shown>>("what was asked", &a))
+            .flatten(),
         verdicts,
         early: early::yeses(yeses)?,
         waiting: jobs::read(waiting)?,
@@ -1017,6 +1025,14 @@ pub fn state(word: &str) -> RunState {
         "cancelled" => RunState::Cancelled,
         _ => RunState::Running,
     }
+}
+
+/// JSON the host stored that only tells, so one that does not read back (another version wrote it)
+/// is logged and left out: it never keeps a page from opening or a review from moving.
+pub(crate) fn told<T: serde::de::DeserializeOwned>(what: &str, json: &str) -> Option<T> {
+    read(json)
+        .inspect_err(|error| worker::console_error!("{what} was left out: {error}"))
+        .ok()
 }
 
 /// JSON the host stored, read back.

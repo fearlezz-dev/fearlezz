@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, edit_stored};
 
 /// A test runner that prints what `cargo test` prints, for the test files in `src/`: one
 /// `test result` line per file, with as many passed tests as the file has lines.
@@ -329,4 +329,334 @@ tests = { count = '(\d+) passed; (\d+) failed', passed = '(?m)^test (.+?) \.\.\.
         .map(|c| c["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["a::adds", "a::same", "a::same"]);
+}
+
+/// A tests check that runs `steps` and reads every report they leave in `$FEARLEZZ_OUT/reports`.
+fn reports(steps: &str, files: &[(&str, &str)]) -> Repo {
+    let config = format!(
+        r#"
+[check.tests]
+run = '''
+mkdir "$FEARLEZZ_OUT/reports"
+cd "$FEARLEZZ_OUT/reports"
+{steps}
+'''
+stage = "working"
+tests = {{ junit = "$FEARLEZZ_OUT/reports/*" }}
+"#
+    );
+    repo(&config, files)
+}
+
+/// The tests after the cut may have failed, and nothing says how many there were.
+#[test]
+fn a_junit_report_that_breaks_off_fails_the_check() {
+    let whole = report(2);
+    for cut in [
+        r#"<testsuites><testsuite name="a"><testcase name="t"/>"#,
+        // Between two suites, right after one closed.
+        r#"<testsuites><testsuite name="a"><testcase name="t"/></testsuite>"#,
+        r#"<testsuite name="a"><testsuite name="b"><testcase name="t"/></testsuite>"#,
+        r#"<testsuites><testsuite name="a"><testcase name="t"/><testcase na"#,
+        r#"<?xml version="1.0"?>"#,
+    ] {
+        let repo = reports(
+            "cp \"$OLDPWD\"/src/* .",
+            &[("src/a.xml", &whole), ("src/b.xml", cut)],
+        );
+        let out = repo.fz(&["run", "tests"]);
+        assert!(!out.ok, "{cut}: {}", out.stdout);
+        let said = out.stdout.contains("reports/b.xml") && out.stdout.contains("breaks off");
+        assert!(said, "{cut}: {}", out.stdout);
+    }
+}
+
+/// What a report says in another encoding is a guess, so it is no proof, also where every test it
+/// seems to name passed, and whatever another report says.
+#[test]
+fn a_junit_report_that_is_not_utf8_fails_the_check() {
+    let latin = "printf \"<testsuite><testcase name='caf\\351'/></testsuite>\" > b.xml";
+    // UTF-16, as PowerShell can write what a command prints.
+    let text = r#"<testsuite><testcase name="t"/></testsuite>"#;
+    let wide = format!(
+        "printf '\\376\\377{}' > b.xml",
+        text.split("").collect::<Vec<_>>().join("\\000")
+    );
+    for bad in [latin, &wide] {
+        for beside in ["", "cp \"$OLDPWD\"/src/a.xml .\n"] {
+            let repo = reports(&format!("{beside}{bad}"), &[("src/a.xml", &report(2))]);
+            let out = repo.fz(&["run", "tests"]);
+            assert!(!out.ok, "{beside}{bad}: {}", out.stdout);
+            let said = out.stdout.contains("reports/b.xml is not UTF-8");
+            assert!(said, "{beside}{bad}: {}", out.stdout);
+        }
+    }
+}
+
+/// The mark some tools begin a file with is UTF-8, and a glob may match binary files too.
+#[test]
+fn a_junit_report_with_a_byte_order_mark_passes_beside_a_binary_file() {
+    let repo = reports(
+        "printf '\\357\\273\\277' > a.xml; cat \"$OLDPWD\"/src/a.xml >> a.xml\nprintf '\\211PNG\\000\\377<x' > b.png",
+        &[("src/a.xml", &report(2))],
+    );
+    let (ok, line, out) = ci_line(&repo);
+    assert!(ok, "{out}");
+    assert!(line.contains("  2 tests  "), "{line}");
+}
+
+/// A report nobody can open may name a failure, and its path says which one it is.
+#[test]
+fn a_junit_report_that_cannot_be_opened_fails_the_check() {
+    // Paths are kept with forward slashes, so this name leads nowhere.
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/a.xml .\ncp a.xml 'b\\c.xml'",
+        &[("src/a.xml", &report(2))],
+    );
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write("fearlezz.toml", &config.replace("reports/*", "reports/**"));
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    let said = "the JUnit report reports/b/c.xml cannot be opened";
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+}
+
+/// Another tool's report in another encoding is no JUnit report, whatever elements they share.
+#[test]
+fn another_tools_report_in_latin1_passes_beside_a_junit_report() {
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/a.xml .\nprintf '<checkstyle><file name=\"caf\\351\"><error line=\"1\"/></file></checkstyle>' > b.xml",
+        &[("src/a.xml", &report(2))],
+    );
+    let (ok, line, out) = ci_line(&repo);
+    assert!(ok, "{out}");
+    assert!(line.contains("  2 tests  "), "{line}");
+}
+
+/// The failures such a report names are still named.
+#[test]
+fn a_junit_report_that_is_not_utf8_still_names_its_failures() {
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/a.xml .\nprintf \"<testsuite><testcase name='caf\\351'><failure/></testcase></testsuite>\" > b.xml",
+        &[("src/a.xml", &report(2))],
+    );
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: caf"), "{}", out.stdout);
+}
+
+#[test]
+fn whole_junit_reports_pass_beside_an_empty_suite_and_files_of_another_kind() {
+    let careless = "<testsuite><testcase name=\"c\"><system-out>a < b</system-out></testcase></testsuite>\n<!-- done -->\n";
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/* .",
+        &[
+            ("src/a.xml", &report(2)),
+            ("src/b.xml", "<testsuite name=\"none\" tests=\"0\"/>\n"),
+            ("src/c.xml", careless),
+            ("src/d.txt", "Tests run: 2, Failures: 0\n"),
+            (
+                "src/e.html",
+                "<!DOCTYPE html><html><br><p>2 passed</html>\n",
+            ),
+            ("src/f.xml", ""),
+            ("src/g.txt", "at Foo.<init>(Foo.java:3)\nVec<u8>\n"),
+            ("src/h.html", "<!DOCTYPE html><meta charset=\"utf-8\"><p>ok"),
+            ("src/j.txt", "<<< running tests\n"),
+            ("src/k.xml", "<!-- nothing here -->\n"),
+            (
+                "src/l.xml",
+                "<testsuite><testcase name=\"l\"><system-out>a < b, don't c < d</system-out></testcase></testsuite>",
+            ),
+            (
+                "src/m.xml",
+                "<testsuite><testcase name=\"m\"><system-out><![CDATA[<testcase]]></system-out></testcase></testsuite>",
+            ),
+            (
+                "src/i.xml",
+                "<testsuite><testcase name=\"i\"/><system-out>a < b</testsuite>\n",
+            ),
+        ],
+    );
+    let (ok, line, out) = ci_line(&repo);
+    assert!(ok, "{out}");
+    assert!(line.contains("  6 tests  "), "{line}");
+}
+
+/// Whatever a tag's quotes took with them, a test whose end they took failed all the same.
+#[test]
+fn a_failure_whose_closing_tag_a_quote_swallowed_still_counts() {
+    let report = "<testsuite><testcase name=\"b\"><failure message=\"5\" disk\"/></testcase>\
+                  <properties><property name=\"p > q\"/></properties><testcase name=\"c\"></testcase></testsuite>";
+    let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]);
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: b\n"), "{}", out.stdout);
+}
+
+/// An empty test case a test prints, unescaped, does not end the test.
+#[test]
+fn a_failure_after_a_printed_test_case_still_counts() {
+    let report = "<testsuite><testcase name=\"a\"><system-out><testcase name=\"x\"/></system-out>\
+                  <failure/></testcase></testsuite>";
+    let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]);
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: a\n"), "{}", out.stdout);
+}
+
+/// Quotes and tags in an attribute that is written well, and quotes too many in a tag that
+/// loses nothing by them.
+#[test]
+fn quotes_and_tags_in_whole_attributes_pass() {
+    let report = "<?xml version=\"1.0\"?><!DOCTYPE testsuite [<!ELEMENT testsuite (testcase)>]>\
+        <!-- <testcase name=\"5\" disk\"/> --><testsuite name='a \"b\"'>\
+        <testcase name=\"5&quot; disk &lt;testcase name=&quot;x&quot;/&gt;\" classname='say \"hi\"'/>\
+        <testcase name=\"it's > 3\"/>\
+        <testcase name=\"a < b, <b>bold</b>\"/>\
+        <testcase name = \"spaced\"\n  time=\"1\" ></testcase>\
+        <testcase name=\"say \"hi\" twice\"/>\
+        <testcase name=\"twice\" name=\"twice\"/>\
+        <testcase name=\"last\"/></testsuite>";
+    let (ok, line, out) = ci_line(&reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]));
+    assert!(ok, "{out}");
+    assert!(line.contains("  7 tests  "), "{line}");
+}
+
+/// Closing tags a test prints close nothing of the report.
+#[test]
+fn a_failure_that_prints_closing_tags_still_counts() {
+    let report = "<testsuite><testsuite><testcase name=\"a\"><failure>got </b></i></failure></testcase>\
+                  <testcase name=\"b\"><system-out>x</system-out></testcase></testsuite></testsuite>";
+    let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]);
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: a\n"), "{}", out.stdout);
+    assert!(!out.stdout.contains("breaks off"), "{}", out.stdout);
+}
+
+/// Markup the reader cannot get past hides what it took with it, however well the report closes.
+#[test]
+fn a_junit_report_that_cannot_be_read_past_a_mistake_fails_the_check() {
+    let b = "<testcase name=\"b\"><failure/></testcase>";
+    for (tests, past) in [
+        // Read to its end as a comment that never closes.
+        (
+            format!("<testcase name=\"a\"><system-out>x <! y</system-out></testcase>{b}"),
+            "<! y",
+        ),
+        (
+            format!("<testcase name=\"a\"><system-out>Class<?> x</system-out></testcase>{b}"),
+            "<?> x",
+        ),
+        (
+            format!(
+                "<testcase name=\"a\"><system-out>List<? extends A></system-out></testcase>{b}\
+                 <testcase name=\"c\"><system-out>Class<?></system-out></testcase>"
+            ),
+            "<? extends A>",
+        ),
+        // A quote too many swallows the failure itself.
+        (
+            "<testcase name=\"b\"><failure message=\"expected 5\" got 6\"/></testcase>".into(),
+            "<failure message",
+        ),
+        // One in a test's own tag, up to a `>` in a later value: in its name, in a failure's
+        // message, where a value does not close, and in a tag that is none of the report's.
+        (
+            "<testcase name=\"5\" disk\"/><testcase name=\"b\"><failure message=\"no\"/></testcase>\
+             <testcase name=\"c > d\"/>"
+                .into(),
+            "<testcase name=\\\"5",
+        ),
+        (
+            "<testcase name=\"a/><testcase name=\"b\"><failure message=\"no\"/></testcase>\
+             <testcase name=\"c > d\"/>"
+                .into(),
+            "<testcase name=\\\"a/>",
+        ),
+        (
+            "<testcase name='it's'/><testcase name='b'><failure/></testcase><testcase name='c > d'/>"
+                .into(),
+            "<testcase name=\\'it",
+        ),
+        (
+            "<properties><property name=\"5\" disk\"/></properties>\
+             <testcase name=\"b\"><failure message=\"no\"/></testcase><testcase name=\"c > d\"/>"
+                .into(),
+            "<property name",
+        ),
+        // In a closing tag, which reads its quotes too.
+        (
+            "<testcase name=\"a\"></testcase\"><testcase name=\"b\"><failure/></testcase>\
+             <testcase name=\"c > d\"/>"
+                .into(),
+            "</testcase",
+        ),
+        // In a document type a test prints, cut off.
+        (
+            format!(
+                "<testcase name=\"a\"><system-out><!DOCTYPE html PUBLIC \"-//W3C</system-out></testcase>{b}\
+                 <testcase name=\"c > d\"/>"
+            ),
+            "<!DOCTYPE html",
+        ),
+        // The same where the quotes match again: a value further down starts with `>`.
+        (
+            "<testcase name=\"b><failure message=\"> 3\"/></testcase>".into(),
+            "<testcase name=\\\"b>",
+        ),
+        (
+            "<testcase name=\"a/><testcase name=\"/> b\"><failure/></testcase>".into(),
+            "<testcase name=\\\"a/>",
+        ),
+        (
+            "<properties><property name=\"5/></properties><testcase name=\"> b\"><failure/></testcase>\
+             <testcase name=\"c\"/>"
+                .into(),
+            "<property name",
+        ),
+        (
+            "<testcase name=\"b\"><system-out>Foo<'a></system-out><failure>can't</failure></testcase>"
+                .into(),
+            "<\\'a>",
+        ),
+        // One in the output, up to the next in another test.
+        (
+            format!(
+                "<testcase name=\"a\"><system-out>a < b isn't</system-out></testcase>{b}\
+                 <testcase name=\"it's\"/>"
+            ),
+            "< b isn",
+        ),
+    ] {
+        let report = format!("<testsuite>{tests}</testsuite>\n");
+        let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", &report)]);
+        let out = repo.fz(&["run", "tests"]);
+        assert!(!out.ok, "{report}: {}", out.stdout);
+        let said = format!("reports/a.xml cannot be read past `{past}");
+        assert!(out.stdout.contains(&said), "{report}: {}", out.stdout);
+    }
+}
+
+/// A pass an older Fearlezz kept may stand on a report cut short; one that counts its tests in
+/// what the runner printed never did.
+#[test]
+fn a_stored_pass_with_junit_from_an_older_fearlezz_runs_once_more() {
+    for (config, once_more) in [(JUNIT, true), (CARGO, false)] {
+        let repo = repo(config, &[("src/a.txt", "a\nb\n")]);
+        repo.write("src/a.txt", "a\nb\nc\n");
+        let reused = || {
+            let out = repo.fz(&["run", "tests"]);
+            assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+            out.stdout.contains("1 reused")
+        };
+        assert!(!reused());
+        assert!(reused());
+        edit_stored(&repo, |r| {
+            r.as_object_mut().unwrap().remove("readers");
+        });
+        assert_eq!(reused(), !once_more);
+        assert!(reused());
+    }
 }

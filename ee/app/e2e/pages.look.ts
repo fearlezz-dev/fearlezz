@@ -188,6 +188,12 @@ test("work page: all that its proof does not show", async ({ page }) => {
   await stills(page, "work/proof-limits-all", false);
 });
 
+test("work page: all that was asked", async ({ page }) => {
+  await show(page, WORK_PATH, WORK.asked!.world);
+  await page.locator("[data-asked] li").last().evaluate((e) => e.scrollIntoView({ block: "end" }));
+  await stills(page, "work/asked-all", false);
+});
+
 test("work page: a weakening's change opened", async ({ page }) => {
   await show(page, WORK_PATH, WORK["weaker-proof"]!.world);
   await page.locator("[data-show-change]").first().click();

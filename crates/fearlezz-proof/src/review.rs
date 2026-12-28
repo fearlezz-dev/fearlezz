@@ -6,17 +6,17 @@
 //! A verdict follows the picture, not the run: it is kept by check, picture name and content, so
 //! a picture that did not change keeps its verdict across pushes and runs of the same work.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::early::Early;
 use crate::events::{Run, RunCheck, RunState, Source};
 use crate::floor::Weakening;
-use crate::look::Item;
+use crate::look::{Item, Look};
 use crate::media::Marks;
 use crate::notes::{Note, NoteState};
-use crate::{Proof, Ran, short};
+use crate::{Check, Proof, Ran, short};
 
 /// What a person may do on a repository, as GitHub's collaborator permission says it. Which
 /// act needs which role is the host's one rule (`Act` in its `say.rs`).
@@ -872,6 +872,12 @@ impl Actions {
                 && (a.run_attempt > run_attempt || a.run_attempt == run_attempt && a.ended)
         })
     }
+
+    /// Whether an attempt of a proof workflow of the head has not ended.
+    fn going(&self) -> bool {
+        let mut attempts = self.attempts.iter();
+        attempts.any(|a| !self.ended((a.run_id, a.run_attempt)))
+    }
 }
 
 /// Whether `run` is the gate of a split proof.
@@ -891,28 +897,13 @@ fn attempt_of(run: &Run) -> Option<(u64, u32)> {
     }
 }
 
-/// The review of `head` from the work's runs (newest first, each with its proof once done),
-/// what GitHub Actions said of their jobs (`actions`), its verdicts, its early yeses, its notes
-/// and the head's accept. Only CI runs of the head count, the newest of each leg that did not end without its
-/// proof: a workflow run again replaces the legs it ran, every other leg keeps its newest run,
-/// and a run again that is cancelled replaces nothing, so the older run's failure and pictures
-/// stay in review. While a run or an attempt of a proof workflow of the head is still going,
-/// nothing is taken as lost. Once none is, a leg without proof is [`Missing`] and keeps the
-/// review from approving: one whose every run was cancelled, one the newest attempt of a
-/// workflow run planned that opened no run, or, with no run of the head at all, the proof
-/// workflow that ended without reaching the host. A head with no run and no attempt whose pull
-/// request GitHub says conflicts with its base is [`State::Conflict`]: no CI will come.
-pub fn review(
+/// Each leg of `head`, with its newest run, and its newest run that did not end without its
+/// proof, if it has one. `runs` are newest first.
+fn legs<'a>(
     head: &str,
-    runs: &[(Run, Option<Proof>)],
-    actions: &Actions,
-    verdicts: &[Verdict],
-    early: &[Early],
-    notes: &[Note],
-    accept: Option<&Accept>,
-) -> Review {
-    // Each leg, with its newest run, and its newest run that did not end without its proof,
-    // if it has one.
+    runs: &'a [ProvenRun],
+    actions: &'a Actions,
+) -> Vec<(Leg<'a>, &'a Run, Option<&'a ProvenRun>)> {
     let mut seen: Vec<(Leg<'_>, &Run, Option<&ProvenRun>)> = Vec::new();
     for entry in runs {
         let Some(leg) = Leg::of(&entry.0, head, &actions.legs) else {
@@ -924,6 +915,17 @@ pub fn review(
             None => seen.push((leg, &entry.0, counts)),
         }
     }
+    seen
+}
+
+/// Each leg a plan of `head` made that is not among `seen`, its [`legs`], since it has not opened
+/// a run, with the newest attempt that planned it and whether every attempt that did ended.
+fn unopened<'a>(
+    head: &str,
+    runs: &'a [ProvenRun],
+    actions: &Actions,
+    seen: &[(Leg<'_>, &Run, Option<&ProvenRun>)],
+) -> Vec<(&'a str, (u64, u32), bool)> {
     // The plans that count: the newest attempt of each workflow run of the head, since running
     // it again plans anew and may leave out a leg whose pass it reuses. A leg's run and the
     // gate's name the plan, the gate's also when it is empty.
@@ -947,8 +949,6 @@ pub fn review(
             None => plans.push((attempt, planned)),
         }
     }
-    // A leg a plan made that has not opened a run, with the newest attempt that planned it and
-    // whether every attempt that did ended.
     let mut unopened: Vec<(&str, (u64, u32), bool)> = Vec::new();
     for (attempt, planned) in plans {
         let ended = actions.ended(attempt);
@@ -965,15 +965,139 @@ pub fn review(
             }
         }
     }
+    unopened
+}
+
+/// What CI showed of a head: what a part of what was asked is looked up in.
+#[derive(Clone, Debug, Default)]
+pub struct Evidence<'a> {
+    /// The entry of each check, a check on several platforms once for each.
+    pub checks: Vec<&'a Check>,
+    /// Its pictures compared with the base commit.
+    pub looks: Vec<&'a Look>,
+    /// The checks that may still come out otherwise: those of a run still going, since a check's
+    /// entry comes before red before green judged it, and every one while CI goes on and a leg
+    /// gave no proof yet (it opened no run, or stopped), since nothing says which it takes.
+    pub pending: Vec<&'a str>,
+    /// The checks a leg ended without proving, though another may have: those its newest run
+    /// listed, or every one when it opened no run, since nothing says which it takes. None once a
+    /// gate that finished after it speaks for them.
+    pub lost: Vec<&'a str>,
+}
+
+/// What CI showed of `head`: the checks and looks of the newest run of each leg that did not end
+/// without its proof, as [`review`] takes them, and the checks the newest finished gate adds. Only
+/// the gate holds a pass its plan reused, or one a leg that ran again with fewer checks no longer
+/// has, so it keeps speaking for each check, on each platform, that no leg took up again after it.
+/// It holds no looks: those stay with the legs that took them.
+#[must_use]
+pub fn evidence<'a>(head: &str, runs: &'a [ProvenRun], actions: &'a Actions) -> Evidence<'a> {
+    let at = |run: &Run| runs.iter().position(|(r, _)| r.id == run.id);
+    let seen = legs(head, runs, actions);
+    let unopened = unopened(head, runs, actions, &seen);
+    let goes_on = actions.going()
+        || unopened.iter().any(|(.., ended)| !ended)
+        || (seen.iter().filter_map(|(.., chosen)| *chosen))
+            .any(|(run, _)| run.state == RunState::Running);
+    let stopped = |(leg, _, chosen): &(Leg<'_>, &Run, Option<&ProvenRun>)| {
+        *leg != Leg::Gate && chosen.is_none()
+    };
+    let waiting = goes_on && (!unopened.is_empty() || seen.iter().any(stopped));
+    let gone: Vec<&Run> = (seen.iter().filter(|leg| !goes_on && stopped(leg)))
+        .map(|(_, newest, _)| *newest)
+        .collect();
+    let proving: Vec<(Leg<'_>, &Run)> = seen
+        .into_iter()
+        .filter_map(|(leg, _, chosen)| Some((leg, &chosen?.0)))
+        .filter(|(_, run)| !is_gate(run))
+        .collect();
+    let gate = runs
+        .iter()
+        .find(|(run, _)| run.head == head && is_gate(run) && run.state == RunState::Done);
+    // Each check a leg took up again after the gate, with the entry that says its platform: its
+    // own, or, while it runs, the one an earlier run of the leg gave it. None says nothing of it.
+    let mut again: Vec<(&str, Option<&Check>)> = Vec::new();
+    for (leg, run) in &proving {
+        if gate.is_none_or(|(gate, _)| at(run) > at(gate)) {
+            continue;
+        }
+        for check in &run.checks {
+            let before = || {
+                runs.iter()
+                    .filter(|(r, _)| Leg::of(r, head, &actions.legs).as_ref() == Some(leg))
+                    .flat_map(|(r, _)| &r.checks)
+                    .filter(|c| c.id == check.id)
+                    .find_map(|c| c.entry.as_ref())
+            };
+            again.push((&check.id, check.entry.as_ref().or_else(before)));
+        }
+    }
+    let added = gate
+        .and_then(|(_, proof)| proof.as_ref())
+        .into_iter()
+        .flat_map(|proof| &proof.checks)
+        .filter(|check| {
+            !again.iter().any(|(id, entry)| {
+                *id == check.id && entry.is_none_or(|e| e.platform == check.platform)
+            })
+        });
+    let own = || proving.iter().flat_map(|(_, run)| &run.checks);
+    let checks: Vec<&Check> = own()
+        .filter_map(|c| c.entry.as_ref())
+        .chain(added)
+        .collect();
+    let going = proving
+        .iter()
+        .filter(|(_, run)| run.state == RunState::Running)
+        .flat_map(|(_, run)| &run.checks)
+        .map(|c| c.id.as_str());
+    let any = checks.iter().filter(|_| waiting).map(|c| c.id.as_str());
+    let pending: BTreeSet<&str> = going.chain(any).collect();
+    let never = !goes_on
+        && unopened.iter().any(|(_, attempt, _)| {
+            gate.is_none_or(|(gate, _)| attempt_of(gate).is_none_or(|a| a < *attempt))
+        });
+    let lost: BTreeSet<&str> = gone
+        .into_iter()
+        .filter(|run| gate.is_none_or(|(gate, _)| at(run) < at(gate)))
+        .flat_map(|run| &run.checks)
+        .map(|c| c.id.as_str())
+        .chain(checks.iter().filter(|_| never).map(|c| c.id.as_str()))
+        .collect();
+    Evidence {
+        looks: own().filter_map(|c| c.look.as_ref()).collect(),
+        pending: pending.into_iter().collect(),
+        lost: lost.into_iter().collect(),
+        checks,
+    }
+}
+
+/// The review of `head` from the work's runs (newest first, each with its proof once done),
+/// what GitHub Actions said of their jobs (`actions`), its verdicts, its early yeses, its notes
+/// and the head's accept. Only CI runs of the head count, the newest of each leg that did not end without its
+/// proof: a workflow run again replaces the legs it ran, every other leg keeps its newest run,
+/// and a run again that is cancelled replaces nothing, so the older run's failure and pictures
+/// stay in review. While a run or an attempt of a proof workflow of the head is still going,
+/// nothing is taken as lost. Once none is, a leg without proof is [`Missing`] and keeps the
+/// review from approving: one whose every run was cancelled, one the newest attempt of a
+/// workflow run planned that opened no run, or, with no run of the head at all, the proof
+/// workflow that ended without reaching the host. A head with no run and no attempt whose pull
+/// request GitHub says conflicts with its base is [`State::Conflict`]: no CI will come.
+pub fn review(
+    head: &str,
+    runs: &[(Run, Option<Proof>)],
+    actions: &Actions,
+    verdicts: &[Verdict],
+    early: &[Early],
+    notes: &[Note],
+    accept: Option<&Accept>,
+) -> Review {
+    let seen = legs(head, runs, actions);
+    let unopened = unopened(head, runs, actions, &seen);
     let live: Vec<&ProvenRun> = seen.iter().filter_map(|(.., chosen)| *chosen).collect();
     let unopened_going = unopened.iter().any(|(.., ended)| !ended);
     let running = live.iter().any(|(run, _)| run.state == RunState::Running);
-    let going = unopened_going
-        || actions
-            .attempts
-            .iter()
-            .any(|a| !actions.ended((a.run_id, a.run_attempt)))
-        || running;
+    let going = unopened_going || actions.going() || running;
     let mut missing: Vec<Missing> = Vec::new();
     if !going {
         for (leg, newest, chosen) in &seen {

@@ -24,7 +24,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
-| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
+| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, what its description says was asked, whether it merges into its base), and merging it when a person asks on the host |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging), and reading a repository's releases for its page |
 
@@ -183,6 +183,14 @@ jobs.
 A look reaches pages, in a snapshot or an event, only once every picture it names is held: CI
 sends a check's end before the pictures the host lacks, so until then a page could only show
 them broken. The blob upload that completes a look sends it as a `finished` event of its check.
+
+**What was asked.** When a pull request's description carries the block `fearlezz --asked` prints, the
+work's page shows what the work is for and where each part stands, also through a share link. Until
+CI starts on the newest commit it shows the words alone, below "No runs yet." or beside the local
+runs and the runs of older commits there are, also when CI never starts. An edit of the description
+shows without a new CI run. Whoever may edit the description chooses the words and which tests and
+pictures a part links; what those show comes only from CI's checks of the newest commit and what
+people said of the pictures. It never blocks.
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the
@@ -398,8 +406,8 @@ counts, and a run again, whole or of failed jobs only, replaces just the legs it
 `workflow_job` webhook names a run's job, the run is a leg of its own, so its pictures never drop
 out; a run that ended without done replaces nothing, so the leg's older run keeps its failure
 and pictures in review, and a leg with no run that said done keeps the review from approving; so does a leg a split proof's plan made that opened no run before the `workflow_run` webhook said every attempt that planned it completed, while until then the review waits for it; the newest attempt of each workflow run plans its legs, since running every job again plans anew and may reuse a leg's pass from the base commit, and a leg's run or the gate's names a plan, the gate's also when it is empty, so a run again that reuses every pass proves the head with its gate alone; the gate's run, told apart by its `gate`, failing beside a leg without its proof leaves that leg named instead of failing the head), the work's verdicts and the head's accept, and stored in `works.review` only to tell when it changed.
-Every write that can move it (a run opening, a look arriving, done, a cancel, a verdict, an
-accept, a push to the pull request) derives it again in the work's room, after the writes
+Every write that can move it (a run opening, a look arriving, a check failing, done, a cancel, a
+verdict, an accept, a push to the pull request) derives it again in the work's room, after the writes
 before it; when it changed, open pages get it live. What GitHub should show of it, the check
 run and the comment, is stored in the same commit as a desired state with its hash, in the
 `outbox` table (`ee/host/src/outbox.rs`): a record is owed while its desired hash differs from

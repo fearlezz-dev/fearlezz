@@ -231,7 +231,7 @@ impl Ran {
                 Some(ran) if ran.key == wt.inputs(check)?.key => ctx.store.get(ran.key, ran.result),
                 _ => None,
             };
-            let Some(result) = result.filter(|r| !r.may_be_unread()) else {
+            let Some(result) = result.filter(|r| !r.may_be_unread(check)) else {
                 let away = Away::Skipped("it has not run on this code".into());
                 checks.push(proof::not_run(check, stage, &away));
                 continue;
@@ -243,7 +243,7 @@ impl Ran {
                 looks.extend(crate::look::saved(dir));
             }
             checks.push(proof::Check {
-                unstable: ctx.store.unstable(&result.key),
+                unstable: ctx.store.unstable(check, &result.key),
                 red: against.red.and_then(|m| m.red),
                 ..proof::ran(check, stage, &result, None)
             });
@@ -266,6 +266,9 @@ impl Ran {
             checks: &self.checks.iter().collect::<Vec<_>>(),
             looks: &self.looks.iter().collect::<Vec<_>>(),
             pictures: &pictures,
+            pending: &[],
+            lost: &[],
+            going: false,
         };
         println!("asked: {}", list.purpose);
         for (i, part) in list.parts.iter().enumerate() {
