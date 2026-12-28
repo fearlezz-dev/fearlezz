@@ -88,7 +88,19 @@ describe("what a repository's page says needs action", () => {
       expect(guidance(works(main(standing, ci)), undefined)).toMatchObject([{ kind: "branch", name: "main" }]);
     }
     // A change is not a default branch: its own local run still says what stopped it.
-    expect(guidance(works(main("failed", local), listed("red", "failed", local)), undefined)).toMatchObject([{ kind: "change", name: "feat: red" }]);
+    expect(guidance(works(main("failed", local), listed("red", "failed", local)), undefined)).toMatchObject([{ kind: "change", name: "feat: red", detail: "local run failed" }]);
+  });
+
+  test("a local run that stopped a change is said to be one, and CI's is not", () => {
+    const by = (kind: string) => ({ latest: { head: "a", source: { kind, login: "mara" }, state: "done", failed: 2 } as unknown as NonNullable<Listed["latest"]> });
+    const detail = (work: Listed) => guidance(works(work), undefined)[0]?.detail;
+    expect(detail(listed("red", "failed", by("local")))).toBe("local run failed");
+    expect(detail(listed("red", "failed", { ...by("local"), conflict: "main", waits: ["1 open note"] }))).toBe("local run failed, conflicts with main, 1 open note");
+    expect(detail(listed("red", "cancelled", { ...by("local"), word: "stopped" }))).toBe("local run stopped");
+    expect(detail(listed("red", "failed", by("ci")))).toBe("failed");
+    expect(detail(listed("red", "cancelled", { ...by("ci"), word: "stopped" }))).toBe("stopped");
+    // A conflict is GitHub's word, also when the newest run is a local one.
+    expect(detail(listed("red", "conflict", { ...by("local"), word: "merge conflict with main" }))).toBe("merge conflict with main");
   });
 
   test("what waits on the default branch still asks after a local run, which moves no review and itself says nothing", () => {

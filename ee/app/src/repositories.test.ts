@@ -83,18 +83,19 @@ describe("the repositories page", () => {
     const local = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 2 } as NonNullable<Listed["latest"]>;
     expect(detailOf(listed("passed", { latest: { ...local, failed: 0 } }))).toBe("owner/site · local run, not reviewed");
     const running = { ...local, source: { kind: "ci" }, state: "running", failed: 1 } as unknown as NonNullable<Listed["latest"]>;
-    expect(detailOf(listed("running", { latest: running }))).toBe("owner/site · 1 failed so far");
+    expect(detailOf(listed("running", { latest: running }))).toBe("owner/site · 1\u00a0failed so far");
   });
 
+  // The number and its word are joined by a space no line breaks at, so a narrow row keeps them together.
   test("a local run of a work is no pass or failure of it, and its line keeps what went wrong", () => {
     const latest = (state: string, failed: number) => ({ head: "a", source: { kind: "local", login: "mara" }, state, failed }) as NonNullable<Listed["latest"]>;
     const went = [
       ["passed", "passed", latest("done", 0), ""],
-      ["failed", "failed", latest("done", 2), " · 2 failed"],
+      ["failed", "failed", latest("done", 2), " · 2\u00a0failed"],
       ["running", "running", latest("running", 0), " · running"],
-      ["running", "running", latest("running", 1), " · running · 1 failed so far"],
+      ["running", "running", latest("running", 1), " · running · 1\u00a0failed so far"],
       ["cancelled", "stopped", latest("cancelled", 0), " · stopped"],
-      ["cancelled", "stopped", latest("cancelled", 1), " · stopped · 1 failed so far"],
+      ["cancelled", "stopped", latest("cancelled", 1), " · stopped · 1\u00a0failed so far"],
     ] as const;
     for (const [standing, word, latest, said] of went) {
       const work = listed(standing, { latest, word });
@@ -109,7 +110,7 @@ describe("the repositories page", () => {
     expect(workStands(waits)).toBe("waits");
     expect(detailOf(waits)).toBe("owner/site · 1 open note · local run, not reviewed");
     expect(workStands(listed("conflict", { latest: local }))).toBe("conflict");
-    expect(detailOf(listed("conflict", { latest: { ...local, failed: 2 } }))).toBe("owner/site · local run, not reviewed · 2 failed");
+    expect(detailOf(listed("conflict", { latest: { ...local, failed: 2 } }))).toBe("owner/site · local run, not reviewed · 2\u00a0failed");
     const ci = { ...local, source: { kind: "ci" } } as unknown as NonNullable<Listed["latest"]>;
     for (const standing of ["passed", "failed", "running", "waits", "cancelled", "conflict"] as const) expect(workStands(listed(standing, { latest: ci }))).toBe(standing);
     expect(workStands(listed("none"))).toBe("none");

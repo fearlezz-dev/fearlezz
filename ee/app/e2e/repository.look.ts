@@ -279,6 +279,24 @@ test("a change CI left failed is not passed over once a local run of it passed",
   await expect(guide).toContainText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
 });
 
+test("a change a local run left failed needs action, and is said to be a local run's", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  const step = page.locator('[data-guide] [data-step="change"]');
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const change = { ...main, work: { ...main.work, branch: "fix/red", pull: { number: 7, title: "fix: red" } }, path: "/fearlezz-dev/fearlezz/pull/7" };
+  const failed = (seq: number, source: NonNullable<typeof main.latest>["source"]) =>
+    socket.send({ kind: "work", ...change, seq, standing: "failed", word: "failed", latest: { ...main.latest!, source, failed: 2 } });
+
+  failed(main.seq + 1, { kind: "local", login: "mara" });
+  await expect(step.locator(".rp-why")).toHaveText("local run failed");
+  await expect(step.getByRole("link")).toHaveAccessibleName("See why: fix: red");
+  failed(main.seq + 2, main.latest!.source);
+  await expect(step.locator(".rp-why")).toHaveText("failed");
+});
+
 test("the sections stay once they were shown", async ({ page }) => {
   const world = REPOSITORY_STATES["no-open"]!;
   const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
