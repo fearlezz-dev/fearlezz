@@ -1027,6 +1027,7 @@ fn a_broken_proof_line_on_the_base_is_never_reused() {
 fn by_an_older_fearlezz(proof: &mut Value) {
     for check in proof["checks"].as_array_mut().unwrap() {
         check.as_object_mut().unwrap().remove("proofs_read");
+        check.as_object_mut().unwrap().remove("readers");
     }
 }
 
@@ -1037,9 +1038,9 @@ fn shows_ui(proof: &mut Value) {
     }]);
 }
 
-/// Each way the config says that `ui` lists pictures or texts, or reports findings, which an
-/// older Fearlezz passed though it could not read them.
-fn reporting_configs() -> [(&'static str, String); 5] {
+/// Each way the config says that `ui` leaves something an older Fearlezz passed though it could
+/// not read it: pictures or texts, findings, a JUnit report or coverage.
+fn reporting_configs() -> [(&'static str, String); 7] {
     let ui = "run = \"echo run >> .runs/ui\"\nstage = \"merge\"";
     let as_ = |to: &str| {
         assert!(CONFIG.contains(ui));
@@ -1063,6 +1064,18 @@ fn reporting_configs() -> [(&'static str, String); 5] {
         (
             "findings",
             as_("run = \"echo run >> .runs/ui\"\nstage = \"merge\"\nfindings = \"jsonl\""),
+        ),
+        (
+            "junit",
+            as_(
+                "run = \"echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml\"\nstage = \"merge\"\ntests = \"junit\"",
+            ),
+        ),
+        (
+            "coverage",
+            as_(
+                "run = \"echo TN: > $FEARLEZZ_OUT/lcov.info\"\nstage = \"merge\"\ncoverage = \"lcov\"",
+            ),
         ),
         (
             "texts and findings",
@@ -1096,6 +1109,26 @@ fn a_pass_of_the_base_from_an_older_fearlezz_that_may_hide_an_unread_report_runs
     // One nothing says takes pictures or reports findings stands, whoever proved it.
     edit_base(&repo, |p| p["looks"] = serde_json::json!([]));
     assert_eq!(planned(&repo), ["linux", "mac"]);
+}
+
+/// A Fearlezz that already failed unread findings and pictures did not yet fail a JUnit or
+/// coverage report cut short, so only passes that stand on one of those run once more.
+#[test]
+fn a_pass_that_does_not_say_its_test_reports_were_whole_runs_once_more() {
+    for (how, config) in reporting_configs() {
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            for check in p["checks"].as_array_mut().unwrap() {
+                check.as_object_mut().unwrap().remove("readers");
+            }
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, ["junit", "coverage"].contains(&how), "{how}");
+    }
 }
 
 /// A pass that stands in for a run says no more than the run it stands in for.

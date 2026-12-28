@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, edit_stored};
 
 /// A test runner that measures `src/*.txt` as lcov: a line holding `miss` ran in no test, a
 /// line holding `skip` is not code, every other line ran. It fails while `src/fail` exists.
@@ -765,4 +765,131 @@ fn files_a_check_generates_are_never_measured() {
         out.stdout
     );
     assert!(!out.stdout.contains("app/gen/bridge.txt"), "{}", out.stdout);
+}
+
+/// A runner that leaves `src/report` as its coverage report `file`, read by `coverage`.
+fn leaves(coverage: &str, file: &str, report: &str) -> Repo {
+    let config = format!(
+        r#"
+[check.tests]
+run = "cp src/report $FEARLEZZ_OUT/{file}"
+stage = "working"
+coverage = {coverage}
+"#
+    );
+    let files = [
+        ("src/report", report),
+        ("src/a.txt", "one\n"),
+        ("go.mod", "module m\n"),
+    ];
+    let repo = feature(&config, &files);
+    repo.write("src/a.txt", "one\ntwo\n");
+    repo
+}
+
+/// The same, where `reader` finds its report by itself.
+fn leaves_for(reader: &str, report: &str) -> Repo {
+    let file = match reader {
+        "lcov" => "lcov.info",
+        "go" => "cover.out",
+        _ => "jacoco.xml",
+    };
+    leaves(&format!("\"{reader}\""), file, report)
+}
+
+/// What nobody could read may be lines no test ran, so it never counts as covered.
+#[test]
+fn a_coverage_report_that_breaks_off_or_is_another_format_fails_the_check() {
+    let unsaid = r#"<report name="a"><package name="x"><sourcefile name="A.kt"><line nr="1" mi="" ci="2"/></sourcefile></package></report>"#;
+    for (reader, report, said) in [
+        ("lcov", "SF:src/a.txt\nDA:1,3\n", "end_of_record"),
+        ("lcov", "SF:src/a.txt\nDA:1\nend_of_record\n", "`DA:1`"),
+        ("lcov", "TN:\nDA:1,0\nend_of_record\n", "`DA:1,0`"),
+        (
+            "lcov",
+            "SF:src/a.txt\nDA:1,3\nend_of_record\nSF",
+            "nobody can read: `SF`",
+        ),
+        ("lcov", "Error: no coverage data\n", "no lcov report"),
+        (
+            "jacoco",
+            "<?xml version=\"1.0\"?>",
+            "breaks off before its first",
+        ),
+        (
+            "go",
+            "mode: set\nm/src/a.txt:1.1,2.4 1",
+            "`m/src/a.txt:1.1,2.4 1`",
+        ),
+        ("go", "<html></html>\n", "no go report"),
+        (
+            "jacoco",
+            r#"<report name="a"><package name="x"><sourcefile name="A.kt">"#,
+            "</report>",
+        ),
+        ("jacoco", "", "no jacoco report"),
+        ("jacoco", r#"<coverage line-rate="1"/>"#, "no jacoco report"),
+        ("jacoco", unsaid, "<line>"),
+    ] {
+        let repo = leaves_for(reader, report);
+        let out = repo.fz(&["run", "tests"]);
+        assert!(!out.ok, "{report}: {}", out.stdout);
+        assert!(out.stdout.contains(said), "{report}: {}", out.stdout);
+        let ci = repo.fz(&["run", "--ci"]);
+        assert!(!ci.stdout.contains("coverage 100%"), "{}", ci.stdout);
+    }
+}
+
+/// What was read of a broken report is no share of the project, whatever failed the check.
+#[test]
+fn a_failed_test_run_with_a_broken_coverage_report_gives_no_share() {
+    let repo = leaves_for("lcov", "Error: no coverage data\n");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let steps = config.replace("run = \"cp", "run = \"trap 'exit 1' EXIT; cp");
+    repo.write("fearlezz.toml", &steps);
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.stdout.contains("failed tests"), "{}", out.stdout);
+    assert!(!out.stdout.contains("coverage 100%"), "{}", out.stdout);
+}
+
+/// A runner that measured nothing says so in its own format, and that is no broken report.
+#[test]
+fn a_whole_coverage_report_with_nothing_measured_passes() {
+    let full = "TN:\nSF:src/a.txt\nFNF:0\nDA:1,3,c2hh\nDA:2,1.0\nLF:2\nend_of_record\n";
+    let session = r#"<?xml version="1.0"?><report name="a"><sessioninfo id="s" start="1" dump="2"/></report>"#;
+    for (reader, report) in [
+        ("lcov", ""),
+        ("lcov", "TN:\n"),
+        ("lcov", full),
+        ("go", ""),
+        ("go", "mode: atomic\n"),
+        ("jacoco", r#"<report name="a"/>"#),
+        ("jacoco", session),
+    ] {
+        let repo = leaves_for(reader, report);
+        let out = repo.fz(&["run", "tests"]);
+        assert!(out.ok, "{report}: {}\n{}", out.stdout, out.stderr);
+    }
+    // A glob may match files of another kind beside the report, such as the run's log.
+    let repo = leaves("{ lcov = \"$FEARLEZZ_OUT/*\" }", "lcov.info", full);
+    let out = repo.fz(&["run", "tests"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+}
+
+/// A pass an older Fearlezz kept may stand on such a report, on the same inputs.
+#[test]
+fn a_stored_pass_with_coverage_from_an_older_fearlezz_runs_once_more() {
+    let repo = leaves_for("lcov", "SF:src/a.txt\nDA:2,1\nend_of_record\n");
+    let reused = || {
+        let out = repo.fz(&["run", "tests"]);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        out.stdout.contains("1 reused")
+    };
+    assert!(!reused());
+    assert!(reused());
+    edit_stored(&repo, |r| {
+        r.as_object_mut().unwrap().remove("readers");
+    });
+    assert!(!reused());
+    assert!(reused());
 }

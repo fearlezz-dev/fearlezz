@@ -99,7 +99,7 @@ fn taken(git: &Git, config: &Config, store: &Store, journal: &Journal) -> Vec<Ta
                     .get_or_insert_with(|| Worktree::read(git.clone(), config).ok())
                     .as_mut()?;
                 let inputs = wt.inputs(check).ok()?;
-                store.for_key(&inputs.key).pop()
+                store.for_key(check, &inputs.key).pop()
             });
         all.extend(ran.iter().flat_map(|run| pictures(&check.id, run)));
     }

@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::Repo;
+use common::{Repo, edit_stored};
 
 /// A test runner that prints what `cargo test` prints, for the test files in `src/`: one
 /// `test result` line per file, with as many passed tests as the file has lines.
@@ -329,4 +329,172 @@ tests = { count = '(\d+) passed; (\d+) failed', passed = '(?m)^test (.+?) \.\.\.
         .map(|c| c["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["a::adds", "a::same", "a::same"]);
+}
+
+/// A tests check that runs `steps` and reads every report they leave in `$FEARLEZZ_OUT/reports`.
+fn reports(steps: &str, files: &[(&str, &str)]) -> Repo {
+    let config = format!(
+        r#"
+[check.tests]
+run = '''
+mkdir "$FEARLEZZ_OUT/reports"
+cd "$FEARLEZZ_OUT/reports"
+{steps}
+'''
+stage = "working"
+tests = {{ junit = "$FEARLEZZ_OUT/reports/*" }}
+"#
+    );
+    repo(&config, files)
+}
+
+/// The tests after the cut may have failed, and nothing says how many there were.
+#[test]
+fn a_junit_report_that_breaks_off_fails_the_check() {
+    let whole = report(2);
+    for cut in [
+        r#"<testsuites><testsuite name="a"><testcase name="t"/>"#,
+        // Between two suites, right after one closed.
+        r#"<testsuites><testsuite name="a"><testcase name="t"/></testsuite>"#,
+        r#"<testsuite name="a"><testsuite name="b"><testcase name="t"/></testsuite>"#,
+        r#"<testsuites><testsuite name="a"><testcase name="t"/><testcase na"#,
+        r#"<?xml version="1.0"?>"#,
+    ] {
+        let repo = reports(
+            "cp \"$OLDPWD\"/src/* .",
+            &[("src/a.xml", &whole), ("src/b.xml", cut)],
+        );
+        let out = repo.fz(&["run", "tests"]);
+        assert!(!out.ok, "{cut}: {}", out.stdout);
+        let said = out.stdout.contains("reports/b.xml") && out.stdout.contains("breaks off");
+        assert!(said, "{cut}: {}", out.stdout);
+    }
+}
+
+/// A report in Latin-1 is read like any other, not left out with the failures it names.
+#[test]
+fn a_junit_report_that_is_not_utf8_still_counts() {
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/a.xml .\nprintf \"<testsuite><testcase name='caf\\351'><failure/></testcase></testsuite>\" > b.xml",
+        &[("src/a.xml", &report(2))],
+    );
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: caf"), "{}", out.stdout);
+}
+
+#[test]
+fn whole_junit_reports_pass_beside_an_empty_suite_and_files_of_another_kind() {
+    let careless = "<testsuite><testcase name=\"c\"><system-out>a < b</system-out></testcase></testsuite>\n<!-- done -->\n";
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/* .",
+        &[
+            ("src/a.xml", &report(2)),
+            ("src/b.xml", "<testsuite name=\"none\" tests=\"0\"/>\n"),
+            ("src/c.xml", careless),
+            ("src/d.txt", "Tests run: 2, Failures: 0\n"),
+            (
+                "src/e.html",
+                "<!DOCTYPE html><html><br><p>2 passed</html>\n",
+            ),
+            ("src/f.xml", ""),
+            ("src/g.txt", "at Foo.<init>(Foo.java:3)\nVec<u8>\n"),
+            ("src/h.html", "<!DOCTYPE html><meta charset=\"utf-8\"><p>ok"),
+            ("src/j.txt", "<<< running tests\n"),
+            ("src/k.xml", "<!-- nothing here -->\n"),
+            (
+                "src/l.xml",
+                "<testsuite><testcase name=\"l\"><system-out>a < b, don't c < d</system-out></testcase></testsuite>",
+            ),
+            (
+                "src/m.xml",
+                "<testsuite><testcase name=\"m\"><system-out><![CDATA[<testcase]]></system-out></testcase></testsuite>",
+            ),
+            (
+                "src/i.xml",
+                "<testsuite><testcase name=\"i\"/><system-out>a < b</testsuite>\n",
+            ),
+        ],
+    );
+    let (ok, line, out) = ci_line(&repo);
+    assert!(ok, "{out}");
+    assert!(line.contains("  6 tests  "), "{line}");
+}
+
+/// Closing tags a test prints close nothing of the report.
+#[test]
+fn a_failure_that_prints_closing_tags_still_counts() {
+    let report = "<testsuite><testsuite><testcase name=\"a\"><failure>got </b></i></failure></testcase>\
+                  <testcase name=\"b\"><system-out>x</system-out></testcase></testsuite></testsuite>";
+    let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]);
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: a\n"), "{}", out.stdout);
+    assert!(!out.stdout.contains("breaks off"), "{}", out.stdout);
+}
+
+/// Markup the reader cannot get past hides what it took with it, however well the report closes.
+#[test]
+fn a_junit_report_that_cannot_be_read_past_a_mistake_fails_the_check() {
+    let b = "<testcase name=\"b\"><failure/></testcase>";
+    for (tests, past) in [
+        // Read to its end as a comment that never closes.
+        (
+            format!("<testcase name=\"a\"><system-out>x <! y</system-out></testcase>{b}"),
+            "<! y",
+        ),
+        (
+            format!("<testcase name=\"a\"><system-out>Class<?> x</system-out></testcase>{b}"),
+            "<?> x",
+        ),
+        (
+            format!(
+                "<testcase name=\"a\"><system-out>List<? extends A></system-out></testcase>{b}\
+                 <testcase name=\"c\"><system-out>Class<?></system-out></testcase>"
+            ),
+            "<? extends A>",
+        ),
+        // A quote too many swallows the failure itself.
+        (
+            "<testcase name=\"b\"><failure message=\"expected 5\" got 6\"/></testcase>".into(),
+            "<failure message",
+        ),
+        // One in the output, up to the next in another test.
+        (
+            format!(
+                "<testcase name=\"a\"><system-out>a < b isn't</system-out></testcase>{b}\
+                 <testcase name=\"it's\"/>"
+            ),
+            "< b isn",
+        ),
+    ] {
+        let report = format!("<testsuite>{tests}</testsuite>\n");
+        let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", &report)]);
+        let out = repo.fz(&["run", "tests"]);
+        assert!(!out.ok, "{report}: {}", out.stdout);
+        let said = format!("reports/a.xml cannot be read past `{past}");
+        assert!(out.stdout.contains(&said), "{report}: {}", out.stdout);
+    }
+}
+
+/// A pass an older Fearlezz kept may stand on a report cut short; one that counts its tests in
+/// what the runner printed never did.
+#[test]
+fn a_stored_pass_with_junit_from_an_older_fearlezz_runs_once_more() {
+    for (config, once_more) in [(JUNIT, true), (CARGO, false)] {
+        let repo = repo(config, &[("src/a.txt", "a\nb\n")]);
+        repo.write("src/a.txt", "a\nb\nc\n");
+        let reused = || {
+            let out = repo.fz(&["run", "tests"]);
+            assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+            out.stdout.contains("1 reused")
+        };
+        assert!(!reused());
+        assert!(reused());
+        edit_stored(&repo, |r| {
+            r.as_object_mut().unwrap().remove("readers");
+        });
+        assert_eq!(reused(), !once_more);
+        assert!(reused());
+    }
 }
