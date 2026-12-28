@@ -840,6 +840,62 @@ fn a_coverage_report_that_breaks_off_or_is_another_format_fails_the_check() {
     }
 }
 
+/// A report in another encoding may name files nobody can find, so it is no proof, alone or beside
+/// a whole one. The mark some tools begin a file with is UTF-8, and a binary file is no report.
+#[test]
+fn a_coverage_report_that_is_not_utf8_fails_the_check() {
+    let reports: [(&str, &str, &[u8]); 3] = [
+        (
+            "lcov",
+            "TN:\nSF:src/a.txt\nDA:1,3\nDA:2,1\nend_of_record\n",
+            b"TN:\nSF:src/caf\xe9.txt\nDA:1,0\nend_of_record\n",
+        ),
+        (
+            "go",
+            "mode: set\nm/src/a.txt:1.1,2.4 1 1\n",
+            b"mode: set\nm/src/caf\xe9.go:1.1,2.4 1 0\n",
+        ),
+        (
+            "jacoco",
+            r#"<report name="a"/>"#,
+            b"<report name=\"caf\xe9\"/>",
+        ),
+    ];
+    for (reader, whole, bad) in reports {
+        let marked = [b"\xef\xbb\xbf", whole.as_bytes()].concat();
+        let both = [whole.as_bytes(), bad].concat();
+        let alone = if reader == "jacoco" { bad } else { &both };
+        let binary: &[u8] = b"\x89PNG\x00\xff<x";
+        for (first, second, passes) in [
+            (alone, None, false),
+            (whole.as_bytes(), Some(bad), false),
+            (&marked, None, true),
+            (whole.as_bytes(), Some(binary), true),
+        ] {
+            // Printed byte by byte, since the config and the change are text.
+            let print = |bytes: &[u8], file: &str| {
+                let octal: String = bytes.iter().map(|b| format!("\\{b:03o}")).collect();
+                format!("printf '{octal}' > $FEARLEZZ_OUT/{file}\n")
+            };
+            let steps =
+                print(first, "report") + &second.map_or(String::new(), |b| print(b, "report2"));
+            let glob = format!("{{ {reader} = \"$FEARLEZZ_OUT/report*\" }}");
+            let repo = leaves(&glob, "report", "");
+            let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+            let config = config.replace(
+                "\"cp src/report $FEARLEZZ_OUT/report\"",
+                &format!("'''\n{steps}'''"),
+            );
+            assert!(config.contains("printf"), "{config}");
+            repo.write("fearlezz.toml", &config);
+            let out = repo.fz(&["run", "tests"]);
+            let what = format!("{reader} {second:?}: {}\n{}", out.stdout, out.stderr);
+            assert_eq!(out.ok, passes, "{what}");
+            assert_eq!(out.stdout.contains("is not UTF-8"), !passes, "{what}");
+        }
+    }
+}
+
 /// What was read of a broken report is no share of the project, whatever failed the check.
 #[test]
 fn a_failed_test_run_with_a_broken_coverage_report_gives_no_share() {

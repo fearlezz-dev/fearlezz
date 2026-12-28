@@ -59,6 +59,50 @@ pub(crate) enum Source<'a> {
 pub(crate) struct Report {
     pub path: PathBuf,
     pub text: String,
+    /// Why the text of a report a glob matched is only a guess. A glob may match binary files
+    /// beside the reports, so it is for the reader of a format to say this of its own.
+    pub garbled: Option<&'static str>,
+}
+
+impl Report {
+    /// A report a glob matched, which has to be there and in UTF-8 to be proof.
+    fn matched(path: PathBuf) -> Result<Report, String> {
+        let bytes = std::fs::read(&path).map_err(|e| unopened(&path, &e))?;
+        let (text, garbled) = match std::str::from_utf8(&bytes) {
+            Ok(text) => (unmarked(text), None),
+            Err(_) => (guess(&bytes), Some("is not UTF-8")),
+        };
+        Ok(Report {
+            path,
+            text,
+            garbled,
+        })
+    }
+}
+
+/// What bytes that are not UTF-8 seem to say: UTF-16 when they begin with its mark, as
+/// PowerShell writes it, else with each byte that does not fit replaced.
+fn guess(bytes: &[u8]) -> String {
+    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let pairs = rest.chunks_exact(2).filter_map(|pair| pair.try_into().ok());
+        String::from_utf16_lossy(&pairs.map(unit).collect::<Vec<u16>>())
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => wide(rest, u16::from_be_bytes),
+        _ => unmarked(&String::from_utf8_lossy(bytes)),
+    }
+}
+
+/// A text without the mark tools on Windows begin a file with.
+fn unmarked(text: &str) -> String {
+    text.strip_prefix('\u{feff}').unwrap_or(text).to_string()
+}
+
+/// Why a file could not be opened, naming it.
+fn unopened(path: &Path, why: &std::io::Error) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    format!("{}: {why}", name.to_string_lossy())
 }
 
 impl Source<'_> {
@@ -80,7 +124,11 @@ impl Source<'_> {
     pub(crate) fn read(self, run: &Run<'_>, what: &str) -> Result<Vec<Report>, String> {
         let report = |path: PathBuf| {
             let text = text(&path)?;
-            Ok::<_, String>(Report { path, text })
+            Ok::<_, String>(Report {
+                path,
+                text,
+                garbled: None,
+            })
         };
         let stdout = run.out.join(STDOUT);
         Ok(match self {
@@ -110,13 +158,9 @@ pub(crate) fn text(path: &Path) -> Result<String, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            return Err(format!("{}: {e}", name.to_string_lossy()));
-        }
+        Err(e) => return Err(unopened(path, &e)),
     };
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+    Ok(unmarked(&String::from_utf8_lossy(&bytes)))
 }
 
 /// A glob a check names files by, as written: from `$FEARLEZZ_OUT` when it starts so.
@@ -214,10 +258,7 @@ impl Glob {
                     .and_then(|m| m.modified())
                     .is_ok_and(|m| m >= run.since)
             })
-            .map(|path| {
-                let text = text(&path)?;
-                Ok(Report { path, text })
-            })
+            .map(Report::matched)
             .collect::<Result<Vec<Report>, String>>()?;
         if reports.is_empty() {
             return Err(format!(
@@ -490,6 +531,18 @@ mod tests {
             panic!("a lone [ is no glob");
         };
         assert!(format!("{e:#}").starts_with("tests junit \"[\": "), "{e:#}");
+    }
+
+    /// One that goes between the match and the read may have named a failure.
+    #[test]
+    fn a_matched_report_that_is_gone_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("junit.xml");
+        assert_eq!(text(&path).unwrap(), "");
+        let Err(why) = Report::matched(path) else {
+            panic!("a report that is gone says nothing");
+        };
+        assert!(why.starts_with("junit.xml: "), "{why}");
     }
 
     #[test]

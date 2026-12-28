@@ -234,8 +234,9 @@ fn junit(glob: &Glob, run: &Run<'_>) -> Counted<Result<u64, String>> {
             let mut unread = Vec::new();
             let mut cases = Vec::new();
             for report in &read {
-                let (named, broken) = junit_cases(&report.text, &mut skipped);
+                let (named, ours, cut) = junit_cases(&report.text, &mut skipped);
                 cases.extend(named);
+                let broken = report.garbled.filter(|_| ours).map(String::from).or(cut);
                 unread.extend(
                     broken.map(|how| format!("the JUnit report {} {how}", run.shown(&report.path))),
                 );
@@ -461,9 +462,9 @@ const ELEMENTS: [&str; 8] = [
 /// inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
 /// failed attempt before a pass, which Playwright and nextest write too) passed only on a
 /// rerun. A `<rerunFailure>` comes after a `<failure>`, so a test that failed its reruns too
-/// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut, and
-/// how it breaks off.
-fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, Option<String>) {
+/// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut. Also
+/// whether it is a JUnit report at all, and how it breaks off.
+fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<String>) {
     #[derive(Default)]
     struct Open {
         case: Option<Case>,
@@ -536,7 +537,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, Option<String
             _ => {}
         }
     }
-    (cases, xml.breaks_off())
+    (cases, xml.seen, xml.breaks_off())
 }
 
 #[cfg(test)]

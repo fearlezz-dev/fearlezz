@@ -371,9 +371,39 @@ fn a_junit_report_that_breaks_off_fails_the_check() {
     }
 }
 
-/// A report in Latin-1 is read like any other, not left out with the failures it names.
+/// What a report says in another encoding is a guess, so it is no proof, also where every test it
+/// seems to name passed, and whatever another report says.
 #[test]
-fn a_junit_report_that_is_not_utf8_still_counts() {
+fn a_junit_report_that_is_not_utf8_fails_the_check() {
+    let latin = "printf \"<testsuite><testcase name='caf\\351'/></testsuite>\" > b.xml";
+    // As PowerShell writes what it is told to put in a file.
+    let wide = "printf '\\377\\376' > b.xml; printf '<testsuite><testcase name=\"t\"/></testsuite>' | sed 's/./&\\n/g' | tr '\\n' '\\000' >> b.xml";
+    for bad in [latin, wide] {
+        for beside in ["", "cp \"$OLDPWD\"/src/a.xml .\n"] {
+            let repo = reports(&format!("{beside}{bad}"), &[("src/a.xml", &report(2))]);
+            let out = repo.fz(&["run", "tests"]);
+            assert!(!out.ok, "{beside}{bad}: {}", out.stdout);
+            let said = out.stdout.contains("reports/b.xml is not UTF-8");
+            assert!(said, "{beside}{bad}: {}", out.stdout);
+        }
+    }
+}
+
+/// The mark some tools begin a file with is UTF-8, and a glob may match binary files too.
+#[test]
+fn a_junit_report_with_a_byte_order_mark_passes_beside_a_binary_file() {
+    let repo = reports(
+        "printf '\\357\\273\\277' > a.xml; cat \"$OLDPWD\"/src/a.xml >> a.xml\nprintf '\\211PNG\\000\\377<x' > b.png",
+        &[("src/a.xml", &report(2))],
+    );
+    let (ok, line, out) = ci_line(&repo);
+    assert!(ok, "{out}");
+    assert!(line.contains("  2 tests  "), "{line}");
+}
+
+/// The failures such a report names are still named.
+#[test]
+fn a_junit_report_that_is_not_utf8_still_names_its_failures() {
     let repo = reports(
         "cp \"$OLDPWD\"/src/a.xml .\nprintf \"<testsuite><testcase name='caf\\351'><failure/></testcase></testsuite>\" > b.xml",
         &[("src/a.xml", &report(2))],

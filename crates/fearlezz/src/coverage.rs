@@ -339,7 +339,8 @@ impl Reader {
             }
             ours = true;
             named += parsed.named;
-            unread.extend(parsed.broken.map(|how| {
+            let broken = report.garbled.map(String::from).or(parsed.broken);
+            unread.extend(broken.map(|how| {
                 let path = run.shown(&report.path);
                 format!("the {} report {path} {how}", self.name())
             }));

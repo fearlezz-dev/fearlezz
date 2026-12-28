@@ -1,6 +1,6 @@
 # Test counts
 
-A check that runs tests says where its runner reports how many ran, with `tests`. A run of zero tests fails the check, as does a run with no count, so a filter that matches nothing or a runner that found no tests cannot pass. A JUnit report that breaks off fails it too, since the tests after the cut may have failed. CI shows each count. Every language piece sets it, so a project only writes `tests` when it changes its test runner.
+A check that runs tests says where its runner reports how many ran, with `tests`. A run of zero tests fails the check, as does a run with no count, so a filter that matches nothing or a runner that found no tests cannot pass. A JUnit report that breaks off or is not UTF-8 fails it too, since a test nobody could read may have failed. CI shows each count. Every language piece sets it, so a project only writes `tests` when it changes its test runner.
 
 ```toml
 tests = "junit"                                   # the JUnit report in $FEARLEZZ_OUT/junit.xml
