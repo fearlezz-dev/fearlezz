@@ -117,17 +117,23 @@ test("a local run of the person's own work says only that, and keeps what failed
     await expect(at(w)).not.toContainText("passed");
   }
   await expect(at(failed)).toContainText("2 failed");
-  // On one line, also where a phone's row wraps.
-  const lines = await at(failed).locator(".rl-detail").evaluate((e) => {
+  // On one line at every width the row may have, so also where a line would break between them.
+  const lines = await at(failed).locator(".rl-detail").evaluate((e: HTMLElement) => {
     const text = e.firstChild!;
-    const range = document.createRange();
     const start = text.textContent!.search(/2\sfailed/);
+    const range = document.createRange();
     range.setStart(text, start);
     range.setEnd(text, start + "2 failed".length);
-    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    let most = 0;
+    for (let width = 80; width <= 400; width += 4) {
+      e.style.width = `${width}px`;
+      most = Math.max(most, new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size);
+    }
+    e.style.width = "";
+    return most;
   });
   expect(lines).toBe(1);
-  await expect(at(failed).getByRole("link")).toHaveAccessibleDescription(/2 failed local run$/);
+  await expect(at(failed).getByRole("link")).toHaveAccessibleDescription(/2\sfailed local run$/);
   await expect(at(waits).locator(".bp-mark")).toHaveText("waits for a person");
   await expect(at(waits)).toContainText("1 open note · local run, not reviewed");
   await expect(at(proven).locator(".bp-mark")).toHaveText("passed");

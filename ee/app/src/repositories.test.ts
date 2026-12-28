@@ -111,6 +111,9 @@ describe("the repositories page", () => {
     expect(detailOf(waits)).toBe("owner/site · 1 open note · local run, not reviewed");
     expect(workStands(listed("conflict", { latest: local }))).toBe("conflict");
     expect(detailOf(listed("conflict", { latest: { ...local, failed: 2 } }))).toBe("owner/site · local run, not reviewed · 2\u00a0failed");
+    // A conflict stands before how the run goes, so the line says that it has not ended.
+    expect(detailOf(listed("conflict", { latest: { ...local, state: "running", failed: 1 } }))).toBe("owner/site · local run, not reviewed · running · 1\u00a0failed so far");
+    expect(detailOf(listed("conflict", { latest: { ...local, state: "cancelled" } }))).toBe("owner/site · local run, not reviewed · stopped");
     const ci = { ...local, source: { kind: "ci" } } as unknown as NonNullable<Listed["latest"]>;
     for (const standing of ["passed", "failed", "running", "waits", "cancelled", "conflict"] as const) expect(workStands(listed(standing, { latest: ci }))).toBe(standing);
     expect(workStands(listed("none"))).toBe("none");

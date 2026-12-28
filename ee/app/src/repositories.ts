@@ -43,21 +43,23 @@ export function openLine(watched: Watched): string {
   return [waits, failing].filter(Boolean).join(", ");
 }
 
+/** The word for a local run that did not end, as a work's standing says it. */
+const UNFINISHED = { running: "running", cancelled: "stopped" } as const;
+
 /** The line under a work's title: its repository, what waits on it, and what its word does not
  * say of its newest run. */
 export function detailOf(listed: Listed): string {
-  const local = isLocal(listed);
-  const unfinished = listed.standing === "running" || listed.standing === "cancelled";
-  // The mark of a local run does not say how it went, so this does.
-  const ended = local && !unfinished;
-  const failed = ended ? (listed.latest?.failed ?? 0) : failedSoFar(listed);
+  // No mark says how a local run went, so this does: from the run itself, since a conflict stands
+  // before it.
+  const local = isLocal(listed) ? listed.latest : null;
+  const failed = local ? local.failed : failedSoFar(listed);
   return [
     listed.work.repository,
     listed.waits.join(", "),
     local ? "local run, not reviewed" : "",
-    local && unfinished ? listed.word : "",
+    local && local.state !== "done" ? UNFINISHED[local.state] : "",
     // No line breaks between the number and its word.
-    failed ? `${failed}\u00a0failed${ended ? "" : " so far"}` : "",
+    failed ? `${failed}\u00a0failed${local?.state === "done" ? "" : " so far"}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
