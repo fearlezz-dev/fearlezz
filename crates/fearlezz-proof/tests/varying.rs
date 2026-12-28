@@ -140,6 +140,9 @@ fn a_film_that_varies_by_itself_shows_no_part_of_the_work() {
         checks: &checks,
         looks: &looks,
         pictures: &[],
+        pending: &[],
+        lost: &[],
+        going: false,
     };
     let part = Part {
         links: Link::parse("screens: home.webm").into_iter().collect(),
