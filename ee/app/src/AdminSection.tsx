@@ -711,7 +711,10 @@ function Weaker(props: {
                       </span>
                       <Button
                         kind="filled"
-                        onClick={() => props.onConfirm()}
+                        // It lies partly over the button that asked: the second click of a
+                        // double click there is not an answer, and leaves the focus on Cancel.
+                        onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
+                        onClick={(e) => e.detail < 2 && props.onConfirm()}
                         data-accept-yes
                       >
                         Accept
