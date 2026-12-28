@@ -415,6 +415,11 @@ impl Reuse {
         Some(base)
     }
 
+    /// Whether the base's proof shows pictures or texts of the check `id`.
+    pub(crate) fn shows(&self, id: &str) -> bool {
+        self.base.looks.iter().any(|l| l.check == id)
+    }
+
     /// The base's pass of `id` on `platform` that read exactly `key`, when it saw one there;
     /// never one whose inputs gave both outcomes.
     /// A pass it reused itself counts too: it read the same inputs.

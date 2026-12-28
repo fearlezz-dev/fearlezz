@@ -76,7 +76,8 @@ pub(crate) fn execute(
 
     let (mut proofs, mut errors) = read_proofs(&dir.join("proof.jsonl"));
     proofs.extend(check.pictures.proofs(&dir));
-    let mut passed = true;
+    // A line nobody can read may name a picture, which would be missing without a word.
+    let mut passed = errors.is_empty();
     if let Some(name) = crate::look::shared_name(&proofs) {
         errors.push(format!(
             "two pictures are both named {name}: give each its own file name"
@@ -90,12 +91,14 @@ pub(crate) fn execute(
         // too; a tool's are read from what it wrote.
         let (found, unread) = match builtin_found.take() {
             Some(found) => (found, Vec::new()),
-            None => spec.read.read(&run, &spec.in_tests),
+            None => spec.read.read(&run, &check.command.steps, &spec.in_tests),
         };
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
         if !exit_ok && !found.is_empty() {
             end = explained(spec, exit_code, reported, &unread, &run)?;
         }
+        // What it could not read may be a finding that blocks, however well the tool ended.
+        passed &= unread.is_empty();
         errors.extend(unread);
         let verdict = crate::findings::judge(found, spec.on, at.changed);
         passed &= verdict.passed;
@@ -180,6 +183,7 @@ pub(crate) fn execute(
         tests,
         cases,
         skipped,
+        reports_read: true,
         why,
         before_why: crate::store::BeforeWhy::default(),
         dir,
@@ -982,9 +986,10 @@ fn run_builtin(
     })
 }
 
-fn read_proofs(path: &Path) -> (Vec<serde_json::Value>, Vec<String>) {
-    let Ok(text) = fs::read_to_string(path) else {
-        return (Vec::new(), Vec::new());
+pub(crate) fn read_proofs(path: &Path) -> (Vec<serde_json::Value>, Vec<String>) {
+    let text = match crate::read::text(path) {
+        Ok(text) => text,
+        Err(why) => return (Vec::new(), vec![why]),
     };
     let mut proofs = Vec::new();
     let mut errors = Vec::new();
@@ -993,9 +998,10 @@ fn read_proofs(path: &Path) -> (Vec<serde_json::Value>, Vec<String>) {
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
     {
-        match serde_json::from_str(line) {
+        let read = serde_json::from_str(line).map_err(|e| e.to_string());
+        match read.and_then(crate::look::listed) {
             Ok(v) => proofs.push(v),
-            Err(e) => errors.push(format!("proof.jsonl line {}: {e}", n + 1)),
+            Err(why) => errors.push(format!("proof.jsonl line {}: {why}", n + 1)),
         }
     }
     (proofs, errors)

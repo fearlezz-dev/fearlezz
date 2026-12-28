@@ -171,21 +171,34 @@ impl Reader {
         self.format().source.reads_stdout()
     }
 
-    /// Reads the findings a run left, placed in the repository, and what could not be read.
-    pub(crate) fn read(self, run: &Run<'_>, in_tests: &InTests) -> Read {
+    /// Reads the findings a run of `steps` left, placed in the repository, and what could not be
+    /// read.
+    pub(crate) fn read(self, run: &Run<'_>, steps: &[String], in_tests: &InTests) -> Read {
         let format = self.format();
-        let (found, errors) = (format.parse)(&self.text(run), format.levels, in_tests);
+        let text = match self.text(run) {
+            Ok(text) => text,
+            Err(why) => return (Vec::new(), vec![why]),
+        };
+        if !text.trim_start().starts_with('{') && self.wrote_no_file(run, steps) {
+            return (Vec::new(), Vec::new());
+        }
+        let (found, errors) = (format.parse)(&text, format.levels, in_tests);
         (place(found, run), errors)
     }
 
-    fn text(self, run: &Run<'_>) -> String {
+    fn text(self, run: &Run<'_>) -> Result<String, String> {
         let format = self.format();
-        // A stream or a file: never a glob, so never an error.
-        format
-            .source
-            .read(run, format.name)
-            .map(|reports| reports.into_iter().map(|r| r.text).collect())
-            .unwrap_or_default()
+        let reports = format.source.read(run, format.name)?;
+        Ok(reports.into_iter().map(|r| r.text).collect())
+    }
+
+    /// Whether a step names the file its tool writes the findings into and none is there, so
+    /// what stands on stdout instead may be the tool's words for people, no report.
+    fn wrote_no_file(self, run: &Run<'_>, steps: &[String]) -> bool {
+        let Source::Out { file, .. } = self.format().source else {
+            return false;
+        };
+        steps.iter().any(|step| step.contains(file)) && !run.out.join(file).exists()
     }
 
     /// The file in `out` its tool writes the findings into, and when and how long it is; None
@@ -205,6 +218,7 @@ impl Reader {
         self != Reader::Cargo
             || self
                 .text(run)
+                .unwrap_or_default()
                 .lines()
                 .filter(|line| line.starts_with("{\"reason\":\"build-finished\""))
                 .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -417,6 +431,34 @@ fn line_of(v: &Value) -> Option<u32> {
     u32::try_from(v.as_u64()?).ok()
 }
 
+/// The report `tool` wrote as one JSON document, none when it said nothing at all.
+fn document(tool: &str, text: &str) -> Result<Option<Value>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(text)
+        .map(Some)
+        .map_err(|e| format!("{tool}: {e}"))
+}
+
+/// The objects of `list`, the `what` of a report `tool` wrote. A part of another shape than the
+/// tool writes cannot be read, which goes to `errors`.
+fn objects<'v>(
+    (tool, what): (&str, &str),
+    list: Option<&'v Value>,
+    errors: &mut Vec<String>,
+) -> Vec<&'v Value> {
+    let Some(list) = list.and_then(Value::as_array) else {
+        errors.push(format!("{tool}: it has no list of {what}"));
+        return Vec::new();
+    };
+    let (objects, others): (Vec<_>, Vec<_>) = list.iter().partition(|v| v.is_object());
+    if !others.is_empty() {
+        errors.push(format!("{tool}: its list of {what} holds something else"));
+    }
+    objects
+}
+
 /// Cargo names files from its workspace folder, which may be a subfolder of the repository:
 /// the file is looked up from the crate's folder upwards, and made absolute when found.
 fn cargo_path(file: &str, manifest: Option<&str>) -> String {
@@ -465,7 +507,11 @@ fn cargo(text: &str, levels: Levels, in_tests: &InTests) -> Read {
             continue;
         }
         let m = &v["message"];
-        let Some(level) = level(levels, m["level"].as_str().unwrap_or("")) else {
+        let Some(word) = m["level"].as_str() else {
+            errors.push(format!("cargo line {}: its message has no level", n + 1));
+            continue;
+        };
+        let Some(level) = level(levels, word) else {
             continue;
         };
         let message = m["message"].as_str().unwrap_or("");
@@ -521,10 +567,11 @@ fn cargo(text: &str, levels: Levels, in_tests: &InTests) -> Read {
                 .trim_start_matches("for further information visit ")
                 .to_string()
         });
-        let file = cargo_path(
-            span["file_name"].as_str().unwrap_or(""),
-            v["manifest_path"].as_str(),
-        );
+        let Some(file) = span["file_name"].as_str() else {
+            errors.push(format!("cargo line {}: its message names no file", n + 1));
+            continue;
+        };
+        let file = cargo_path(file, v["manifest_path"].as_str());
         found.push(Finding {
             end_line: line_of(&span["line_end"]),
             fix,
@@ -570,8 +617,17 @@ fn dart(text: &str, levels: Levels, _: &InTests) -> Read {
     for (n, line) in text.lines().enumerate() {
         let fields: Vec<&str> = line.splitn(8, '|').collect();
         let [severity, kind, code, file, number, _, _, message] = fields[..] else {
+            if let [severity, _, ..] = fields[..]
+                && level(levels, severity).is_some()
+            {
+                errors.push(format!("dart line {}: it breaks off", n + 1));
+            }
             continue;
         };
+        // A table another tool printed: the analyzer's severities are words in capitals.
+        if severity.is_empty() || !severity.bytes().all(|b| b.is_ascii_uppercase()) {
+            continue;
+        }
         match (level(levels, severity), number.parse()) {
             (Some(level), Ok(number)) => found.push(Finding {
                 anywhere: matches!(kind, "COMPILE_TIME_ERROR" | "SYNTACTIC_ERROR"),
@@ -590,16 +646,21 @@ fn dart(text: &str, levels: Levels, _: &InTests) -> Read {
 /// ESLint's JSON: one entry per file with its messages. Severity 2 blocks; a message without
 /// a rule is a parse error, which counts anywhere.
 fn eslint(text: &str, levels: Levels, _: &InTests) -> Read {
-    if text.trim().is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let files: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(e) => return (Vec::new(), vec![format!("ESLint JSON: {e}")]),
+    let files = match document("ESLint JSON", text) {
+        Ok(Some(json)) => json,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return (Vec::new(), vec![why]),
     };
-    let mut found = Vec::new();
-    for file in files.as_array().into_iter().flatten() {
-        for m in file["messages"].as_array().into_iter().flatten() {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for file in objects(("ESLint JSON", "files"), Some(&files), &mut errors) {
+        if !file["filePath"].is_string() {
+            errors.push("ESLint JSON: a file has no filePath".into());
+        }
+        for m in objects(
+            ("ESLint JSON", "messages in a file"),
+            file.get("messages"),
+            &mut errors,
+        ) {
             let Some(level) = level(levels, &m["severity"].to_string()) else {
                 continue;
             };
@@ -617,7 +678,7 @@ fn eslint(text: &str, levels: Levels, _: &InTests) -> Read {
             });
         }
     }
-    (found, Vec::new())
+    (found, errors)
 }
 
 /// svelte-check's machine-verbose lines: a timestamp, then one diagnostic as JSON, its lines
@@ -631,10 +692,12 @@ fn svelte(text: &str, levels: Levels, _: &InTests) -> Read {
     let mut found = Vec::new();
     let mut errors = Vec::new();
     for line in text.lines() {
-        let Some((_, json)) = line.split_once(' ') else {
+        // Other tools print among them, such as the `svelte-kit sync` before it. Its lines
+        // begin with the time in milliseconds.
+        let Some((time, json)) = line.split_once(' ') else {
             continue;
         };
-        if !json.starts_with('{') {
+        if !json.starts_with('{') || time.len() < 13 || time.parse::<u64>().is_err() {
             continue;
         }
         let d: Value = match serde_json::from_str(json) {
@@ -644,7 +707,11 @@ fn svelte(text: &str, levels: Levels, _: &InTests) -> Read {
                 continue;
             }
         };
-        let Some(level) = level(levels, d["type"].as_str().unwrap_or("")) else {
+        let Some(word) = d["type"].as_str() else {
+            errors.push("svelte-check line: it has no type".into());
+            continue;
+        };
+        let Some(level) = level(levels, word) else {
             continue;
         };
         let from_zero = |at: &Value| line_of(&at["line"])?.checked_add(1);
@@ -699,25 +766,31 @@ fn sarif_file(run: &Value, location: &Value) -> String {
 }
 
 /// SARIF 2.1: each run's results at their first location. A result without a level is a
-/// warning, as the standard says.
+/// warning, as the standard says, and a run without results (or null, as Go writes an empty
+/// list) found none.
 #[expect(
     clippy::indexing_slicing,
     reason = "a serde_json Value indexed by a missing key or position is Null; it never panics"
 )]
 fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
-    if text.trim().is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let doc: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(e) => return (Vec::new(), vec![format!("SARIF: {e}")]),
+    let doc = match document("SARIF", text) {
+        Ok(Some(json)) => json,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return (Vec::new(), vec![why]),
     };
-    let mut found = Vec::new();
-    for run in doc["runs"].as_array().into_iter().flatten() {
-        for r in run["results"].as_array().into_iter().flatten() {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for run in objects(("SARIF", "runs"), doc.get("runs"), &mut errors) {
+        let results = run.get("results").filter(|r| !r.is_null());
+        if results.is_none() {
+            continue;
+        }
+        for r in objects(("SARIF", "results in a run"), results, &mut errors) {
             let Some(level) = level(levels, r["level"].as_str().unwrap_or("warning")) else {
                 continue;
             };
+            if !r["message"].is_object() {
+                errors.push("SARIF: a result has no message".into());
+            }
             let place = &r["locations"][0]["physicalLocation"];
             found.push(Finding {
                 end_line: line_of(&place["region"]["endLine"]),
@@ -734,24 +807,21 @@ fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
             });
         }
     }
-    (found, Vec::new())
+    (found, errors)
 }
 
 /// `validate -json` diagnostics. An error means the configuration does not hold together, so
 /// it counts wherever it is, as a compile error does; a warning counts on changed lines.
 fn terraform(text: &str, levels: Levels, _: &InTests) -> Read {
-    if text.trim().is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let doc: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(e) => return (Vec::new(), vec![format!("validate -json: {e}")]),
+    let doc = match document("validate -json", text) {
+        Ok(Some(json)) => json,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return (Vec::new(), vec![why]),
     };
-    let found = doc
-        .get("diagnostics")
-        .and_then(Value::as_array)
+    let mut errors = Vec::new();
+    let listed = doc.get("diagnostics");
+    let found = objects(("validate -json", "diagnostics"), listed, &mut errors)
         .into_iter()
-        .flatten()
         .filter_map(|d| {
             let text = |key: &str| d.get(key).and_then(Value::as_str);
             let level = level(levels, text("severity").unwrap_or(""))?;
@@ -775,7 +845,7 @@ fn terraform(text: &str, levels: Levels, _: &InTests) -> Read {
             })
         })
         .collect();
-    (found, Vec::new())
+    (found, errors)
 }
 
 /// `file:line:column: [level] message (rule)`: an error is a gate, a warning a flag, as the
@@ -787,6 +857,12 @@ fn yamllint(text: &str, levels: Levels, _: &InTests) -> Read {
         let Some((place, rest)) = l.split_once(": [") else {
             continue;
         };
+        // Another tool's line: yamllint's name a file, a line and a column.
+        let mut parts = place.rsplitn(3, ':');
+        let column = parts.next().is_some_and(|c| c.parse::<u32>().is_ok());
+        if !column || parts.nth(1).is_none_or(str::is_empty) {
+            continue;
+        }
         let read = || -> Option<Finding> {
             let mut parts = place.rsplitn(3, ':');
             let _column = parts.next()?;

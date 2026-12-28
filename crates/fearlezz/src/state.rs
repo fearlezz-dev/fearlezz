@@ -83,7 +83,8 @@ pub enum CheckState {
     Unstable,
     /// Inputs changed since the last run; holds what changed.
     Stale(Vec<String>),
-    /// Passed, but not by a run the final stage counts.
+    /// Passed, but not by a run the final stage counts, or by an older Fearlezz that may have
+    /// passed a report it could not read.
     NeedsFresh,
     /// Passed, but not yet compared with the base commit the work stands on now (its
     /// pictures, or red before green for a fix at the final stage).
@@ -442,10 +443,15 @@ fn live_check(
         return Ok(None);
     }
     let inputs = wt.inputs(check)?;
-    let passed = latest
+    let stored = latest
         .as_ref()
         .filter(|ran| ran.key == inputs.key && ran.outcome == Outcome::Passed)
         .and_then(|ran| store.get(ran.key, ran.result));
+    // A pass an older Fearlezz kept may read otherwise now; the check runs once more.
+    let no_longer =
+        |run: &crate::store::RunResult| run.outcome != Outcome::Passed || run.may_be_unread();
+    let outdated = stored.as_ref().is_some_and(no_longer);
+    let passed = stored.filter(|_| !outdated);
     let compared = match &passed {
         Some(run) => compared(config, wt, check, run, at_final, fix)?,
         None => Compared::default(),
@@ -461,6 +467,7 @@ fn live_check(
         Some(ran) if ran.key != inputs.key => CheckState::Stale(changed_parts(store, ran, &inputs)),
         Some(_) if store.unstable(&inputs.key) => CheckState::Unstable,
         Some(ran) if ran.outcome == Outcome::Failed => CheckState::Failed,
+        Some(_) if outdated => CheckState::NeedsFresh,
         Some(ran) => {
             let last = stages.name(stages.last());
             let counts = !at_final

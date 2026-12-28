@@ -641,26 +641,82 @@ impl Kept {
             own: legs::Own::read(dir, now, workflow.pushed_default().is_some()),
         }
     }
-}
 
-/// The pass of `check` on `platform` that `reuse` shows and that still holds for this change.
-/// The proof may be of a commit before the base, so the check must read the same on the base
-/// commit too: a change that takes files back to what they were there differs from its base,
-/// and what it changes must run and show.
-fn reused(
-    ctx: &Ctx,
-    wt: &mut Worktree,
-    reuse: &legs::Reuse,
-    check: &config::Check,
-    platform: Option<&str>,
-) -> Result<Option<proof::Check>> {
-    let key = wt.inputs(check)?.key;
-    let Some(pass) = reuse.pass(&check.id, platform, &key) else {
-        return Ok(None);
-    };
-    let base = ctx.bases.at(&wt.git, &wt.base)?;
-    let on_base = base.plain(&ctx.config)?.wt.inputs(check)?.key;
-    Ok((on_base == key).then_some(pass))
+    /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings or
+    /// picture lines could not be read, so of a check that has either only a pass that says
+    /// they were read. The key does not tell, since a verdict on a picture holds by it.
+    /// What takes pictures is told by the config, by its command and by what either proof shows;
+    /// a script that lists them itself, outside the look stage, and of which no proof shows any,
+    /// is not known to.
+    fn stands(&self, ctx: &Ctx, check: &config::Check, pass: &proof::Check) -> bool {
+        let takes_pictures = || {
+            ctx.config.takes_pictures(check)
+                || check
+                    .command
+                    .steps
+                    .iter()
+                    .any(|s| s.contains("proof.jsonl"))
+                || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
+                || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
+        };
+        pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures()
+    }
+
+    /// The base branch's pass of `check` on `platform` that still holds for this change.
+    /// The proof may be of a commit before the base, so the check must read the same on the base
+    /// commit too: a change that takes files back to what they were there differs from its base,
+    /// and what it changes must run and show.
+    fn base_pass(
+        &self,
+        ctx: &Ctx,
+        wt: &mut Worktree,
+        check: &config::Check,
+        platform: Option<&str>,
+    ) -> Result<Option<proof::Check>> {
+        let Some(reuse) = &self.base else {
+            return Ok(None);
+        };
+        let key = wt.inputs(check)?.key;
+        let pass = reuse.pass(&check.id, platform, &key);
+        let Some(pass) = pass.filter(|p| self.stands(ctx, check, p)) else {
+            return Ok(None);
+        };
+        let base = ctx.bases.at(&wt.git, &wt.base)?;
+        let on_base = base.plain(&ctx.config)?.wt.inputs(check)?.key;
+        Ok((on_base == key).then_some(pass))
+    }
+
+    /// The pass of `check` on `platform` an earlier push to the default branch kept.
+    fn push_pass(
+        &self,
+        ctx: &Ctx,
+        wt: &mut Worktree,
+        check: &config::Check,
+        platform: Option<&legs::Platform>,
+    ) -> Result<Option<proof::Check>> {
+        let Some(own) = &self.own else {
+            return Ok(None);
+        };
+        let key = wt.inputs(check)?.key;
+        let pass = own.pass(check, platform, &key);
+        Ok(pass.filter(|p| self.stands(ctx, check, p)))
+    }
+
+    /// The pass of `check` on `platform` an earlier run of this same commit proved.
+    fn earlier_pass(
+        &self,
+        ctx: &Ctx,
+        wt: &mut Worktree,
+        check: &config::Check,
+        platform: Option<&str>,
+    ) -> Result<Option<proof::Check>> {
+        let Some(earlier) = &self.earlier else {
+            return Ok(None);
+        };
+        let key = wt.inputs(check)?.key;
+        let pass = earlier.pass(&check.id, platform, &key);
+        Ok(pass.filter(|p| self.stands(ctx, check, p)))
+    }
 }
 
 /// The legs of the plan: each leg with the checks whose pass no proof in `kept` shows, and none
@@ -675,25 +731,21 @@ fn legs_planned<'c>(ctx: &'c Ctx, wt: &mut Worktree, kept: &Kept) -> Result<Vec<
         let platform = leg.platform_name();
         let mut keep = Vec::new();
         for check in leg.checks {
-            if let Some(base) = &kept.base
-                && reused(ctx, wt, base, check, platform.as_deref())?.is_some()
+            if kept
+                .base_pass(ctx, wt, check, platform.as_deref())?
+                .is_some()
+                || kept.push_pass(ctx, wt, check, leg.platform)?.is_some()
             {
                 continue;
             }
-            if let Some(own) = &kept.own {
-                let key = wt.inputs(check)?.key;
-                if own.pass(check, leg.platform, &key).is_some() {
-                    continue;
+            if kept
+                .earlier_pass(ctx, wt, check, platform.as_deref())?
+                .is_some()
+            {
+                if kept.earlier.as_ref().is_some_and(|e| e.shows(&check.id)) {
+                    showing.push((planned.len(), check));
                 }
-            }
-            if let Some(earlier) = &kept.earlier {
-                let key = wt.inputs(check)?.key;
-                if earlier.pass(&check.id, platform.as_deref(), &key).is_some() {
-                    if earlier.shows(&check.id) {
-                        showing.push((planned.len(), check));
-                    }
-                    continue;
-                }
+                continue;
             }
             keep.push(check);
         }
@@ -765,20 +817,17 @@ fn ci_gate(dir: &Path, bundle: Option<&Path>, reuse: Option<&Path>) -> Result<bo
                 let left_out = !to_run
                     .iter()
                     .any(|l| l.id == leg.id && l.checks.iter().any(|c| c.id == check.id));
-                if let Some(base) = kept.base.as_ref().filter(|_| left_out) {
-                    pass = reused(&ctx, &mut wt, base, check, platform.as_deref())?;
+                if left_out {
+                    pass = kept.base_pass(&ctx, &mut wt, check, platform.as_deref())?;
                 }
-                if let Some(own) = kept.own.as_ref().filter(|_| left_out) {
-                    let key = wt.inputs(check)?.key;
-                    pass = own.pass(check, leg.platform, &key);
+                if left_out && pass.is_none() {
+                    pass = kept.push_pass(&ctx, &mut wt, check, leg.platform)?;
                     if let Some(pass) = &pass {
                         own_lines.push(kept_on_main(pass));
                     }
                 }
-                if let Some(earlier) = kept.earlier.as_ref().filter(|_| left_out && pass.is_none())
-                {
-                    let key = wt.inputs(check)?.key;
-                    pass = earlier.pass(&check.id, platform.as_deref(), &key);
+                if left_out && pass.is_none() {
+                    pass = kept.earlier_pass(&ctx, &mut wt, check, platform.as_deref())?;
                     if let Some(pass) = &pass {
                         from_earlier.push(check.id.clone());
                         kept_names.push(pass.name());
