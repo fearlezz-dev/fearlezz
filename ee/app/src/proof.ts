@@ -651,7 +651,12 @@ say: Say,
  * What the picture showed the person (`review::key`): a looks right is refused when the run
  * holds something else there.
  */
-key?: string, };
+key?: string, 
+/**
+ * Whether the person was shown that only their own looks right is taken back, as on a film that
+ * varies by itself: refused when the picture is no such film, whose every looks right would go.
+ */
+own?: boolean, };
 
 export type Say = "looks_right" | "take_back";
 
@@ -730,6 +735,11 @@ stuck?: Stuck | null,
  * Where merging it stands, once it is approved, no draft and GitHub says it merges.
  */
 merging?: Merging | null, 
+/**
+ * That a merge a person asked for was withdrawn before GitHub made it, and why, in plain
+ * words, wherever the proof stands since; none once a person asked again.
+ */
+merge_withdrawn?: string | null, 
 /**
  * Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
  * review stored before the host sent it, until [`Review::titled`].
@@ -1313,6 +1323,12 @@ after: string | null,
  */
 comparison: Comparison | null, 
 /**
+ * Of a changed film: what one more film of the base commit shows. Whether that makes this
+ * one a film that varies by itself is for [`Item::varies_by_itself`] to say.
+ * None too when it cannot be read or is of another commit than the look's base.
+ */
+varies?: Varies | null, 
+/**
  * Named by the check's `flaky`: compared and shown, but never waits for a person's look.
  */
 flaky?: boolean, 
@@ -1353,6 +1369,42 @@ before_marks?: Marks | null,
 parts?: PictureParts | null, };
 
 export type PictureChange = "changed" | "timing" | "new" | "gone" | "unreadable" | "same";
+
+export type Varies = { 
+/**
+ * The GitHub Actions run of this repository that saved that film.
+ */
+run: number, 
+/**
+ * The commit that film is of, which has to be the one the look compares with.
+ */
+commit: string, 
+/**
+ * The three films it is found in, by what is in their files.
+ */
+films: Films, 
+/**
+ * That film, as the before, against the whole film of the change.
+ */
+shows: Comparison, 
+/**
+ * The base's film of this run, as the before, against that film.
+ */
+differs: Comparison, };
+
+export type Films = { 
+/**
+ * The base commit's, as the base branch's own run saved it.
+ */
+saved: string, 
+/**
+ * The base commit's of this run, the picture's before.
+ */
+before: string, 
+/**
+ * The change's, the picture's after.
+ */
+after: string, };
 
 export type PictureParts = { 
 /**

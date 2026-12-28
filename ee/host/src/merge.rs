@@ -65,7 +65,10 @@ pub(crate) async fn merge(req: Request, env: &Env, config: &Config, id: &str) ->
             };
             let title = row.pull_title.as_deref().unwrap_or_default();
             let write = Write {
-                statements: vec![outbox::merge(&of, head, title).await?],
+                statements: vec![
+                    outbox::merge(&of, head, title).await?,
+                    outbox::asked_again(&row.repo, of.pull),
+                ],
                 event: None,
                 // The review says the merge is asked, and the room sends it right after.
                 derive: Derive::Review,

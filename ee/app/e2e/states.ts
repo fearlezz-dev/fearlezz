@@ -345,11 +345,14 @@ function stuckWorld(viewer: Viewer): World {
   };
 }
 
+/** Why a merge was withdrawn, as the host words it. */
+export const WITHDRAWN = 'The merge asked for at 8f3c2a1 was withdrawn: its review then said "The proof of 8f3c2a1 failed". Once it is ready to merge, ask again.';
+
 /** A proven work whose merge stands as `merging`, shown to `viewer`. */
-export function mergeWorld(merging: Merging, viewer: Viewer = WRITER): World {
+export function mergeWorld(merging: Merging, viewer: Viewer = WRITER, more: Partial<Review> = {}): World {
   return {
     viewer,
-    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging }) })),
+    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging, ...more }) })),
   };
 }
 
@@ -673,6 +676,8 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       why: "GitHub would not merge it: the Fearlezz app may not merge in this repository. It needs the permissions Contents write and Pull requests write.",
     }),
   },
+  // The merge a person asked for was withdrawn when a rerun failed, and it passes again.
+  "merge-withdrawn": { world: mergeWorld({ kind: "ready" }, WRITER, { merge_withdrawn: WITHDRAWN }) },
   failed: {
     world: {
       viewer: WRITER,
@@ -1011,6 +1016,38 @@ export const STRIP: { world: World; still: string; film: string } = {
             })),
           }),
           verdicts: [lookedAt(STRIP_STILL, "r2", OLD_HEAD, NOW - 5000), lookedAt(STRIP_FILM, "r2", OLD_HEAD, NOW - 5000)],
+        },
+      ),
+    ),
+  },
+};
+
+/** The strip's newest push alone, whose film changed only where the base's own two films differ:
+ * it asks nobody, and says why, while its still waits. The saved film is the after of `differs` and
+ * the before of `shows`, so both must say the same of it. */
+export const VARIES: { world: World; film: string } = {
+  film: STRIP.film,
+  world: {
+    viewer: WRITER,
+    files: stripFiles("now"),
+    live: live(
+      snapshot(
+        [stripRun("r3", HEAD, "now", ci("linux", 1201), NOW - 240)].map((r) => ({
+          ...r,
+          checks: r.checks.map((c) => ({
+            ...c,
+            ...(c.look && {
+              look: {
+                ...c.look,
+                items: c.look.items.map((p) => ({ ...p, ...(p.kind === "film" && { varies: { run: 9120, commit: c.look!.base_commit, films: { saved: "5".repeat(64), before: "b".repeat(64), after: "a".repeat(64) }, shows: { ...p.comparison!, states_before: p.comparison!.states_after, verdict: "same", moments: [], pairs: [] }, differs: p.comparison! } }) })),
+              },
+            }),
+          })),
+        })),
+        {
+          review: review("waits", "1 picture waits for your look at 8f3c2a1", {
+            pictures: [{ check: "ee-page-look", name: STRIP_STILL, key: "still-now", standing: "waits" }],
+          }),
         },
       ),
     ),

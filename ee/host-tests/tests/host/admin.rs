@@ -21,7 +21,7 @@ pub(crate) fn tool(path: &str, cookie: &str, body: &Value) -> Answer {
 }
 
 /// Check again on the work of `branch` of `owner/review`.
-fn check_again(cookie: &str, branch: &str) -> Answer {
+pub(crate) fn check_again(cookie: &str, branch: &str) -> Answer {
     tool(
         "/api/v2/check",
         cookie,
