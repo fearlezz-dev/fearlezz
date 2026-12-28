@@ -65,18 +65,22 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    /// A report a glob matched, which has to be there and in UTF-8 to be proof.
-    fn matched(path: PathBuf) -> Result<Report, String> {
-        let bytes = std::fs::read(&path).map_err(|e| unopened(&path, &e))?;
+    /// The report a glob matched at `path`, which has to open and be in UTF-8 to be proof; none
+    /// when it is from before `since`.
+    fn matched(path: PathBuf, since: SystemTime) -> std::io::Result<Option<Report>> {
+        if std::fs::metadata(&path)?.modified()? < since {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&path)?;
         let (text, garbled) = match std::str::from_utf8(&bytes) {
             Ok(text) => (unmarked(text), None),
             Err(_) => (guess(&bytes), Some("is not UTF-8")),
         };
-        Ok(Report {
+        Ok(Some(Report {
             path,
             text,
             garbled,
-        })
+        }))
     }
 }
 
@@ -84,8 +88,8 @@ impl Report {
 /// PowerShell writes it, else with each byte that does not fit replaced.
 fn guess(bytes: &[u8]) -> String {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
-        let pairs = rest.chunks_exact(2).filter_map(|pair| pair.try_into().ok());
-        String::from_utf16_lossy(&pairs.map(unit).collect::<Vec<u16>>())
+        let (pairs, _) = rest.as_chunks::<2>();
+        String::from_utf16_lossy(&pairs.iter().copied().map(unit).collect::<Vec<u16>>())
     };
     match bytes {
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
@@ -97,12 +101,6 @@ fn guess(bytes: &[u8]) -> String {
 /// A text without the mark tools on Windows begin a file with.
 fn unmarked(text: &str) -> String {
     text.strip_prefix('\u{feff}').unwrap_or(text).to_string()
-}
-
-/// Why a file could not be opened, naming it.
-fn unopened(path: &Path, why: &std::io::Error) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    format!("{}: {why}", name.to_string_lossy())
 }
 
 impl Source<'_> {
@@ -158,7 +156,10 @@ pub(crate) fn text(path: &Path) -> Result<String, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => return Err(unopened(path, &e)),
+        Err(e) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            return Err(format!("{}: {e}", name.to_string_lossy()));
+        }
     };
     Ok(unmarked(&String::from_utf8_lossy(&bytes)))
 }
@@ -249,17 +250,14 @@ impl Glob {
         } else {
             folder.as_deref().unwrap_or(run.root)
         };
-        let reports = self
-            .matches(base, false)
-            .into_iter()
-            .map(|rel| base.join(rel))
-            .filter(|path| {
-                std::fs::metadata(path)
-                    .and_then(|m| m.modified())
-                    .is_ok_and(|m| m >= run.since)
-            })
-            .map(Report::matched)
-            .collect::<Result<Vec<Report>, String>>()?;
+        let mut reports = Vec::new();
+        for rel in self.matches(base, false) {
+            let path = base.join(rel);
+            let shown = run.shown(&path);
+            let report = Report::matched(path, run.since)
+                .map_err(|e| format!("the {what} {shown} cannot be opened: {e}"))?;
+            reports.extend(report);
+        }
         if reports.is_empty() {
             return Err(format!(
                 "no {what} matching {} written by this run; the runner wrote none, or wrote it \
@@ -539,10 +537,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("junit.xml");
         assert_eq!(text(&path).unwrap(), "");
-        let Err(why) = Report::matched(path) else {
+        let Err(why) = Report::matched(path, SystemTime::UNIX_EPOCH) else {
             panic!("a report that is gone says nothing");
         };
-        assert!(why.starts_with("junit.xml: "), "{why}");
+        assert_eq!(why.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]

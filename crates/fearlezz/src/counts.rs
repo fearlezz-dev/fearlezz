@@ -487,6 +487,8 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
     let mut xml = Xml::new(text, &ELEMENTS);
     let mut cases = Vec::new();
     let mut open = Open::default();
+    // Other tools' reports have an `<error>` too.
+    let mut ours = false;
     loop {
         let event = xml.next();
         let (tag, empty) = match event {
@@ -502,6 +504,10 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             }
             Some(_) => continue,
         };
+        ours |= matches!(
+            tag.local_name().as_ref(),
+            "testsuites" | "testsuite" | "testcase"
+        );
         match tag.local_name().as_ref() {
             "testcase" => {
                 let name = attr(&tag, "name").unwrap_or_default();
@@ -537,7 +543,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             _ => {}
         }
     }
-    (cases, xml.seen, xml.breaks_off())
+    (cases, ours, xml.breaks_off())
 }
 
 #[cfg(test)]

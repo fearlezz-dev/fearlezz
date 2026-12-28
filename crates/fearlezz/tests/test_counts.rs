@@ -376,9 +376,13 @@ fn a_junit_report_that_breaks_off_fails_the_check() {
 #[test]
 fn a_junit_report_that_is_not_utf8_fails_the_check() {
     let latin = "printf \"<testsuite><testcase name='caf\\351'/></testsuite>\" > b.xml";
-    // As PowerShell writes what it is told to put in a file.
-    let wide = "printf '\\377\\376' > b.xml; printf '<testsuite><testcase name=\"t\"/></testsuite>' | sed 's/./&\\n/g' | tr '\\n' '\\000' >> b.xml";
-    for bad in [latin, wide] {
+    // UTF-16, as PowerShell can write what a command prints.
+    let text = r#"<testsuite><testcase name="t"/></testsuite>"#;
+    let wide = format!(
+        "printf '\\376\\377{}' > b.xml",
+        text.split("").collect::<Vec<_>>().join("\\000")
+    );
+    for bad in [latin, &wide] {
         for beside in ["", "cp \"$OLDPWD\"/src/a.xml .\n"] {
             let repo = reports(&format!("{beside}{bad}"), &[("src/a.xml", &report(2))]);
             let out = repo.fz(&["run", "tests"]);
@@ -394,6 +398,34 @@ fn a_junit_report_that_is_not_utf8_fails_the_check() {
 fn a_junit_report_with_a_byte_order_mark_passes_beside_a_binary_file() {
     let repo = reports(
         "printf '\\357\\273\\277' > a.xml; cat \"$OLDPWD\"/src/a.xml >> a.xml\nprintf '\\211PNG\\000\\377<x' > b.png",
+        &[("src/a.xml", &report(2))],
+    );
+    let (ok, line, out) = ci_line(&repo);
+    assert!(ok, "{out}");
+    assert!(line.contains("  2 tests  "), "{line}");
+}
+
+/// A report nobody can open may name a failure, and its path says which one it is.
+#[test]
+fn a_junit_report_that_cannot_be_opened_fails_the_check() {
+    // Paths are kept with forward slashes, so this name leads nowhere.
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/a.xml .\ncp a.xml 'b\\c.xml'",
+        &[("src/a.xml", &report(2))],
+    );
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write("fearlezz.toml", &config.replace("reports/*", "reports/**"));
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    let said = "the JUnit report reports/b/c.xml cannot be opened";
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+}
+
+/// Another tool's report in another encoding is no JUnit report, whatever elements they share.
+#[test]
+fn another_tools_report_in_latin1_passes_beside_a_junit_report() {
+    let repo = reports(
+        "cp \"$OLDPWD\"/src/a.xml .\nprintf '<checkstyle><file name=\"caf\\351\"><error line=\"1\"/></file></checkstyle>' > b.xml",
         &[("src/a.xml", &report(2))],
     );
     let (ok, line, out) = ci_line(&repo);

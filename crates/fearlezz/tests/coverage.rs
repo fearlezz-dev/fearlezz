@@ -874,7 +874,9 @@ fn a_coverage_report_that_is_not_utf8_fails_the_check() {
         ] {
             // Printed byte by byte, since the config and the change are text.
             let print = |bytes: &[u8], file: &str| {
-                let octal: String = bytes.iter().map(|b| format!("\\{b:03o}")).collect();
+                let octal = bytes
+                    .iter()
+                    .fold(String::new(), |said, b| said + &format!("\\{b:03o}"));
                 format!("printf '{octal}' > $FEARLEZZ_OUT/{file}\n")
             };
             let steps =
