@@ -1,6 +1,6 @@
 //! A work's review, where the host is the authority: derived again on every event that can
-//! change it (a run opening, a look arriving, done, a cancelled job, a verdict, an accept, a new
-//! head, what GitHub said when the work was observed or a merge was asked of it), sent to the work's open pages when it
+//! change it (a run opening, a look arriving, a check failing, done, a cancelled job, a verdict, an
+//! accept, a new head, what GitHub said when the work was observed or a merge was asked of it), sent to the work's open pages when it
 //! changed, and stored as what GitHub should show (`outbox.rs`), which the work room's alarm
 //! sends right after: one check run per pull request head, `Fearlezz review`, and one comment on
 //! the pull request.
@@ -17,6 +17,7 @@
 //! required check blocks the merge), and GitHub sends people to its `details_url`, the work's
 //! page, which is where they act.
 
+use fearlezz_proof::asked::{Asked, Seen, Shown};
 use fearlezz_proof::events::WorkChange;
 use fearlezz_proof::review::{self, Merging, Review, State};
 use serde::Deserialize;
@@ -38,6 +39,10 @@ struct Row {
     head: Option<String>,
     review: Option<String>,
     mergeable: Option<f64>,
+    /// What its pull request's description says was asked, as `reconcile.rs` keeps it.
+    asked: Option<String>,
+    /// What was asked with where its parts stand, as pages last got it.
+    asked_shown: Option<String>,
     /// Why the merge last asked of its pull request was withdrawn, until a person asks again.
     merge_withdrawn: Option<String>,
     /// Whether evidence could not be read when the review was last derived.
@@ -106,19 +111,46 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
         // cannot be read, nor needed once it can, so the work is looked at again soon.
         statements.push(reconcile::again(work));
     }
-    let changed = row.review.as_deref() != Some(text.as_str());
+    let asked = asked(&row, &of, &review);
+    let shown = asked.as_ref().map(serde_json::to_string).transpose()?;
+    let changed = row.review.as_deref() != Some(text.as_str()) || row.asked_shown != shown;
     if changed {
         statements.push(Statement::new(
-            "UPDATE works SET review = ?2 WHERE id = ?1",
-            [work.into(), text.into()],
+            "UPDATE works SET review = ?2, asked_shown = ?3 WHERE id = ?1",
+            [
+                work.into(),
+                text.into(),
+                shown.map_or(serde_json::Value::Null, Into::into),
+            ],
         ));
     }
     let event = changed.then(|| {
         Event::work(WorkChange::Review {
             review: Some(review),
+            what_for: asked,
         })
     });
     work::commit(env, &db, pages, work, statements, event).await
+}
+
+/// What was asked of the work, with where each part stands on what the runs of the head `review`
+/// is of showed, by the checks that count for it and the verdicts `review` holds. None without a
+/// pull request whose description says it.
+fn asked(row: &Row, of: &work::OfHead, review: &Review) -> Option<Shown> {
+    let asked = row
+        .asked
+        .as_deref()
+        .and_then(|a| work::told::<Asked>("what was asked", a))?;
+    let ci = review::evidence(&review.head, &of.runs, &of.actions);
+    let seen = Seen {
+        checks: &ci.checks,
+        looks: &ci.looks,
+        pending: &ci.pending,
+        lost: &ci.lost,
+        pictures: &review.pictures,
+        going: matches!(review.state, State::Ci | State::Running),
+    };
+    Some(Shown::of(&asked, &review.head, &seen))
 }
 
 /// Where merging the head `review` is of stands: nothing to say until it is approved and GitHub
@@ -142,7 +174,8 @@ fn merging(row: &Row, review: &Review, merge: Option<outbox::Merge>) -> Option<M
 
 async fn row(db: &D1Database, work: &str) -> worker::Result<Option<Row>> {
     db.prepare(format!(
-        "SELECT repo, repository, branch, pull, head, review, mergeable, unread, \
+        "SELECT repo, repository, branch, pull, head, review, mergeable, asked_shown, unread, \
+         (SELECT asked FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) AS asked, \
          (SELECT merge_withdrawn FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) \
          AS merge_withdrawn, {} \
          FROM works WHERE id = ?1",

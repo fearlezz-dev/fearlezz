@@ -88,7 +88,14 @@ pub(crate) fn lines(look: &Look) -> Vec<String> {
                 }
             })
             .unwrap_or_default();
-        lines.push(format!("  {}{flaky}: {}{same}", item.name, item.summary));
+        let varies = varying(item)
+            .map(|(what, _)| format!("; {what}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  {}{flaky}: {}{same}{varies}",
+            item.name, item.summary
+        ));
+        lines.extend(varying(item).map(|(_, fix)| format!("    fix: {fix}")));
         for (side, rel) in [("before", &item.before), ("after", &item.after)] {
             if let Some(rel) = rel {
                 lines.push(format!("    {side}: {}", look.dir.join(rel).display()));
@@ -106,6 +113,40 @@ pub(crate) fn lines(look: &Look) -> Vec<String> {
         }
     }
     lines
+}
+
+/// How many places where the base varies a line names before it counts the rest.
+const PLACES: usize = 5;
+
+/// What the agent reads of a film that varies by itself: where and when, with what shows it, and
+/// what to do. None for any other picture.
+pub(crate) fn varying(item: &Item) -> Option<(String, &'static str)> {
+    let varies = item.varies.as_ref().filter(|_| item.varies_by_itself())?;
+    let moments = &varies.differs.moments;
+    let mut places: Vec<String> = moments
+        .iter()
+        .take(PLACES)
+        .map(|m| {
+            let [x0, y0, x1, y1] = m.area;
+            format!(
+                "from {:.2} s to {:.2} s at x {x0} to {x1}, y {y0} to {y1}",
+                m.before.0, m.before.1
+            )
+        })
+        .collect();
+    if moments.len() > PLACES {
+        places.push(format!("in {} more", moments.len() - PLACES));
+    }
+    Some((
+        format!(
+            "varies by itself {}: the base commit showed the same in Actions run {}",
+            places.join(" and "),
+            varies.run
+        ),
+        "freeze what varies there (a clock, random values, an order that is not fixed), or give \
+         a stretch that looks different each time a free span; if this change was meant to settle \
+         it, say so in the pull request",
+    ))
 }
 
 /// How many other pictures a line names before it counts the rest.
@@ -804,9 +845,7 @@ fn compare_all(check: &Check, pending: &[(Item, Option<(PathBuf, PathBuf)>)]) ->
         None
     };
     // Compare a few items at a time; each decodes two films in memory.
-    let width = std::thread::available_parallelism()
-        .map_or(2, std::num::NonZero::get)
-        .clamp(1, 4);
+    let width = at_once();
     let mut items = Vec::new();
     for chunk in pending.chunks(width) {
         let done: Result<Vec<Item>> = std::thread::scope(|s| {
@@ -829,6 +868,13 @@ fn compare_all(check: &Check, pending: &[(Item, Option<(PathBuf, PathBuf)>)]) ->
         items.extend(done?);
     }
     Ok(items)
+}
+
+/// How many films are compared at once.
+pub(crate) fn at_once() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, std::num::NonZero::get)
+        .clamp(1, 4)
 }
 
 /// One item compared with its before: a text by its lines, a still or film by its states. An

@@ -30,8 +30,8 @@ import { type Looks, looksOf, roundOf } from "./rounds";
 import { type Headline, conflictBeside, conflictLine, headline } from "./standing";
 import { Unshown } from "./Unshown";
 import { Now } from "./WorkNow";
-import { askedOf } from "./asked";
-import { First, Rest, WhatFor, firstOf } from "./WorkPictures";
+import { WhatFor } from "./WhatFor";
+import { First, Rest, firstOf } from "./WorkPictures";
 import { Checks, Runs } from "./WorkRuns";
 import { Weakenings } from "./Weakenings";
 import { lastOf, webAddress } from "./work";
@@ -122,6 +122,9 @@ export function App(props: { shared?: string | undefined }) {
       setPicked(l.run.id);
       door.show(true, l.pictures[0]!.key);
     });
+  // Until CI starts on the commit the parts of what was asked are about, none stands anywhere: a
+  // local run is the agent's word, and CI of an older commit says nothing of this one.
+  const ciStarted = createMemo(() => !!work.state?.runs.some((r) => r.source.kind === "ci" && r.head === work.state?.what_for?.head));
   const pictured = () => !!shown()?.checks.some((c) => c.look);
   const keys = (): Key[] => {
     const k: Key[] = [];
@@ -149,12 +152,15 @@ export function App(props: { shared?: string | undefined }) {
               <Show
                 when={state().runs.length > 0}
                 fallback={
-                  <div class="bp-hatched wk-quiet" data-empty>
-                    <section class="wk-sheet wk-in">
-                      <p class="wk-big">No runs yet.</p>
-                      <p class="wk-soft">The page fills as CI proves the work.</p>
-                    </section>
-                  </div>
+                  <>
+                    <div class="bp-hatched wk-quiet" data-empty>
+                      <section class="wk-sheet wk-in">
+                        <p class="wk-big">No runs yet.</p>
+                        <p class="wk-soft">The page fills as CI proves the work.</p>
+                      </section>
+                    </div>
+                    <Show when={state().what_for}>{(asked) => <WhatFor asked={asked()} />}</Show>
+                  </>
                 }
               >
                 <div class="wk-cols">
@@ -183,7 +189,7 @@ export function App(props: { shared?: string | undefined }) {
                             <Failures checks={failedOf(run)} />
                           </Show>
                           <Show when={review()?.weakened.length ? review() : undefined}>{(r) => <Weakenings review={r()} />}</Show>
-                          <Show when={askedOf(state())}>{(asked) => <WhatFor asked={asked()} run={run} state={said() ?? state()} onOpen={(key) => door.show(true, key)} />}</Show>
+                          <Show when={state().what_for}>{(asked) => <WhatFor asked={asked()} run={ciStarted() ? run : undefined} mine={!props.shared && !state().work.closed && canSay(viewer())} onOpen={(key) => door.show(true, key)} />}</Show>
                           <Show when={limitsOf(run, state().runs).length}>
                             <Unshown items={limitsOf(run, state().runs)} />
                           </Show>

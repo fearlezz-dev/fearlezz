@@ -54,6 +54,7 @@ mod tap;
 mod text;
 mod title;
 mod untested;
+mod varies;
 mod version;
 mod wait;
 mod workarounds;
@@ -590,10 +591,37 @@ fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let kept = Kept::read(reuse, &workflow, &report::ci_proof(&ctx, &workflow)?);
     let planned = legs_planned(&ctx, &mut wt, &kept)?;
     let ids: Vec<String> = planned.iter().map(|l| l.id.clone()).collect();
-    let entries: Vec<serde_json::Value> = planned.iter().map(|l| legs::entry(l, &ids)).collect();
+    let entries: Vec<serde_json::Value> = planned
+        .iter()
+        .map(|l| legs::entry(l, &ids, films_for(&ctx, &wt, l, reuse, &workflow)))
+        .collect();
     // Output for a program: the JSON alone, with no next: line.
     println!("{}", serde_json::to_string(&entries)?);
     Ok(true)
+}
+
+/// The run of the base branch whose proof, in `reuse`, holds films of exactly the base commit
+/// that a check of `leg` can be compared with. None costs only that a person looks, so nothing
+/// that goes wrong here fails the plan.
+fn films_for(
+    ctx: &Ctx,
+    wt: &Worktree,
+    leg: &legs::Leg<'_>,
+    reuse: Option<&Path>,
+    workflow: &action::Workflow,
+) -> Option<String> {
+    workflow.pull()?;
+    let dir = reuse.filter(|d| d.join("proof.json").is_file())?;
+    let saved = varies::Saved::in_dir(dir.to_path_buf(), workflow, leg.platform_name());
+    let base = ctx.bases.at(&wt.git, &wt.base).ok()?;
+    let mut plain = base.plain(&ctx.config).ok()?;
+    leg.checks
+        .iter()
+        .filter(|c| ctx.config.takes_pictures(c))
+        .find_map(|c| {
+            let key = plain.wt.inputs(c).ok()?.key.clone();
+            saved.run_with_films(&c.id, &wt.base, &key)
+        })
 }
 
 /// The CI proofs a run keeps passes of. A pull request: the base branch's, and the one an
@@ -614,9 +642,10 @@ impl Kept {
         }
     }
 
-    /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings or
-    /// picture lines could not be read, so of a check that has either only a pass that says
-    /// they were read. The key does not tell, since a verdict on a picture holds by it.
+    /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings,
+    /// picture lines, JUnit or coverage reports could not be read, so of a check that has any
+    /// only a pass that says they were read. The key does not tell, since a verdict on a
+    /// picture holds by it.
     /// What takes pictures is told by the config, by its command and by what either proof shows;
     /// a script that lists them itself, outside the look stage, and of which no proof shows any,
     /// is not known to.
@@ -631,7 +660,9 @@ impl Kept {
                 || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
-        pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures()
+        let tests = pass.readers.is_some_and(|by| by >= read::READERS);
+        (tests || !check.reads_test_reports())
+            && (pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures())
     }
 
     /// The base branch's pass of `check` on `platform` that still holds for this change.

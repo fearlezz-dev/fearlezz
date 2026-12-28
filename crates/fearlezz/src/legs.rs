@@ -609,8 +609,9 @@ fn read_proof(path: &Path) -> Result<Proof> {
 }
 
 /// The plan's entry of `leg` for GitHub's `matrix.include`: its id, platform, runner, checks
-/// (space separated), time limit, every leg of the plan, and its platform's matrix values.
-pub(crate) fn entry(leg: &Leg<'_>, planned: &[String]) -> Value {
+/// (space separated), time limit, every leg of the plan, the run whose proof holds films of the
+/// base commit to compare its own with (`films`), and its platform's matrix values.
+pub(crate) fn entry(leg: &Leg<'_>, planned: &[String], films: Option<String>) -> Value {
     let mut entry = Map::new();
     entry.insert("leg".into(), leg.id.clone().into());
     if let Some(p) = leg.platform {
@@ -633,6 +634,9 @@ pub(crate) fn entry(leg: &Leg<'_>, planned: &[String]) -> Value {
         .map_or(GITHUB_MINUTES, |m| m + SETUP_MINUTES);
     entry.insert("timeout-minutes".into(), minutes.into());
     entry.insert("planned".into(), planned.join(" ").into());
+    if let Some(run) = films {
+        entry.insert("base-films".into(), run.into());
+    }
     if let Some(p) = leg.platform {
         for (key, value) in &p.matrix {
             if !entry.contains_key(key) {
