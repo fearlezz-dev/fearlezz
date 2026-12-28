@@ -289,6 +289,46 @@ test("work page: an open note on a film that varies by itself is not folded away
   await expect(page.locator("[data-fold-quiet]")).toHaveCount(0);
 });
 
+// It changed since mara said it looks right, which stays on the page, but nothing asks for that
+// look again while the page says it asks for none. The still beside it does ask.
+test("work page: a film that varies by itself never says to look again, and keeps your look", async ({ page }) => {
+  await show(page, REVIEW_PATH, variesSinceLook());
+  await openIndex(page);
+  await expect(page.locator(`[data-screen]:has([data-picture="${STRIP.still}"]) [data-again-mark]`)).toHaveText("Look again");
+  await page.locator("[data-fold-quiet]").click();
+  const film = page.locator(`[data-screen]:has([data-picture="${VARIES.film}"])`);
+  await expect(film).toBeVisible();
+  await expect(film.locator("[data-again-mark]")).toHaveCount(0);
+  await expect(film.locator("[data-again]")).toHaveCount(0);
+  await pick(page, VARIES.film);
+  await expect(page.locator("[data-varies-note]")).toContainText("it asks for no look");
+  await page.keyboard.press("b");
+  const since = page.locator(".verdict [data-again]");
+  await expect(since).toContainText("said it looks right at");
+  await expect(since).not.toContainText("look again");
+  await since.locator("[data-compare-look]").click();
+  await expect(page.locator("[data-stage]")).toHaveAttribute("data-against", "look");
+});
+
+test("work page: a note from before a film that varies by itself changed still says to look again", async ({ page }) => {
+  const world = variesSinceLook();
+  const live = world.live as { kind: "snapshot" } & Snapshot;
+  const [check, picture] = [live.runs[0]!.checks.find((c) => c.look)!.id, VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
+  live.notes = [{ ...(WORK["needs-change"]!.world.live as Snapshot).notes![0]!, check, picture, also: [], run: "r2" }];
+  await show(page, REVIEW_PATH, world);
+  await openIndex(page);
+  await expect(page.locator(`[data-screen]:has([data-picture="${VARIES.film}"]) [data-again-mark]`)).toHaveText("Look again");
+  await pick(page, VARIES.film);
+  await expect(page.locator(".verdict [data-again]")).toContainText("Changed since note 1");
+});
+
+/** The strip's pushes and mara's looks, with the newest push's film found to vary by itself. */
+function variesSinceLook(): typeof STRIP.world {
+  const live = structuredClone(STRIP.world.live) as { kind: "snapshot" } & Snapshot;
+  live.runs[0] = structuredClone((VARIES.world.live as Snapshot).runs[0]!);
+  return { ...STRIP.world, live };
+}
+
 test("work page: the strip of runs in full screen", async ({ page }) => {
   await show(page, REVIEW_PATH, STRIP.world);
   await fullScreen(page);

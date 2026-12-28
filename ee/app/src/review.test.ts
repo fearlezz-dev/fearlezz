@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { type Shown, picturesOf } from "./pictures";
 import type { Check, Comparison, Picture, Run, Snapshot } from "./proof";
-import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
+import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, lookAgain, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
 
 const picture: Picture = {
   name: "card.png",
@@ -286,6 +286,28 @@ describe("a film that varies by itself", () => {
     expect(VARIES.cases.length).toBeGreaterThan(20);
     const answers = VARIES.cases.map((c) => [c.what, toLookAt(shownOf([merged(VARIES.film as unknown as Record<string, unknown>, c.with) as unknown as Picture])[0]!)]);
     expect(answers).toEqual(VARIES.cases.map((c) => [c.what, c.asks]));
+  });
+
+  test("never asks for another look over an earlier looks right, only over an earlier note, and keeps both", () => {
+    const name = VARIES.film.name;
+    const pushed = (id: string, film: Picture): Run => ({
+      ...run(id, id, ""),
+      checks: [{ id: "screens", look: { check: "screens", base_commit: "b", base_result: "passed", items: [film] }, keys: { [name]: `film-${id}` } }],
+    });
+    const case_ = (asks: boolean) => VARIES.cases.find((c) => c.asks === asks)!;
+    const film = (asks: boolean) => merged(VARIES.film as unknown as Record<string, unknown>, case_(asks).with) as unknown as Picture;
+    const verdicts = [{ check: "screens", picture: name, key: "film-r1", by: "writer", at: 1, run: "r1", head: "r1" }];
+    const notes = [{ id: "n1", check: "screens", picture: name, side: "after" as const, words: "too low", by: "writer", at: 2, run: "r1", head: "r1", state: "open" as const }];
+    const answer = (asks: boolean, noted: boolean) => {
+      const now = pushed("r2", film(asks));
+      const s = { ...state([now, pushed("r1", film(true))]), verdicts, notes: noted ? notes : [] } as unknown as Snapshot;
+      const p = picturesOf(now)[0]!;
+      const since = changedSince(s, now, p);
+      return { again: lookAgain(s, now, p), said: since?.verdict?.by, notes: since?.notes };
+    };
+    expect(answer(false, false)).toEqual({ again: false, said: "writer", notes: [] });
+    expect(answer(false, true)).toEqual({ again: true, said: "writer", notes: ["n1"] });
+    expect(answer(true, false)).toEqual({ again: true, said: "writer", notes: [] });
   });
 
   test("comes after the changes a person looks at", () => {

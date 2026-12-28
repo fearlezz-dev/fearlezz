@@ -992,7 +992,8 @@ export const STRIP: { world: World; still: string; film: string } = {
 };
 
 /** The strip's newest push alone, whose film changed only where the base's own two films differ:
- * it asks nobody, and says why, while its still waits. */
+ * it asks nobody, and says why, while its still waits. The saved film is the after of `differs` and
+ * the before of `shows`, so both must say the same of it. */
 export const VARIES: { world: World; film: string } = {
   film: STRIP.film,
   world: {
@@ -1007,7 +1008,7 @@ export const VARIES: { world: World; film: string } = {
             ...(c.look && {
               look: {
                 ...c.look,
-                items: c.look.items.map((p) => ({ ...p, ...(p.kind === "film" && { varies: { run: 9120, commit: c.look!.base_commit, films: { saved: "5".repeat(64), before: "b".repeat(64), after: "a".repeat(64) }, shows: { ...p.comparison!, verdict: "same", moments: [], pairs: [] }, differs: p.comparison! } }) })),
+                items: c.look.items.map((p) => ({ ...p, ...(p.kind === "film" && { varies: { run: 9120, commit: c.look!.base_commit, films: { saved: "5".repeat(64), before: "b".repeat(64), after: "a".repeat(64) }, shows: { ...p.comparison!, states_before: p.comparison!.states_after, verdict: "same", moments: [], pairs: [] }, differs: p.comparison! } }) })),
               },
             }),
           })),

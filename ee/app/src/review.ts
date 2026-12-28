@@ -175,6 +175,13 @@ export function changedSince(state: Snapshot, run: Run, p: Shown): Since | undef
   return verdict || notes.length ? { verdict, notes } : undefined;
 }
 
+/** Whether the page asks for another look at a picture that changed since a person said something
+ * of it. A film that varies by itself asks for none, so only a note made before it changed does. */
+export function lookAgain(state: Snapshot, run: Run, p: Shown): boolean {
+  const since = changedSince(state, run, p);
+  return !!since && (since.notes.length > 0 || !variesByItself(p));
+}
+
 /** Where a verdict came from, beside who gave it: an earlier push, or an earlier run. */
 export function carried(verdict: PictureVerdict, run: Run): string {
   if (verdict.head !== run.head) return `carried over from an earlier push (${short(verdict.head)})`;
