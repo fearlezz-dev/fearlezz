@@ -22,6 +22,8 @@ use fearlezz_proof::review::{ActionsJob, Attempt, Job};
 use serde::Deserialize;
 use worker::{D1Database, D1PreparedStatement, D1Result};
 
+use crate::work::Statement;
+
 /// Whether a job named `name` is the job `job` (`GITHUB_JOB`) names, alone or in a matrix.
 fn named(name: &str, job: &str) -> bool {
     name == job
@@ -45,22 +47,56 @@ pub fn own<'a>(names: impl IntoIterator<Item = &'a str>, job: &str) -> Option<&'
     }
 }
 
-/// The statement that reads, for each CI run of work `work` at `head`, the names of the jobs
-/// of its workflow run and attempt that its runner took.
+/// For each CI run of work `?1` at head `?2`, the names of the jobs of its workflow run and
+/// attempt that its runner took.
+const LEGS: &str = "SELECT r.id AS run, json_extract(r.source, '$.job') AS job, j.name FROM runs r \
+     JOIN works w ON w.id = r.work \
+     JOIN jobs j ON j.repo = w.repo AND j.workflow_run = json_extract(r.source, '$.run_id') \
+       AND j.run_attempt = json_extract(r.source, '$.run_attempt') \
+       AND j.runner = json_extract(r.source, '$.runner_name') \
+     WHERE r.work = ?1 AND r.head = ?2 AND json_extract(r.source, '$.kind') = 'ci'";
+
+/// The statement that reads `LEGS`.
 pub fn legs_statement(
     db: &D1Database,
     work: &str,
     head: &str,
 ) -> worker::Result<D1PreparedStatement> {
-    db.prepare(
-        "SELECT r.id AS run, json_extract(r.source, '$.job') AS job, j.name FROM runs r \
-         JOIN works w ON w.id = r.work \
-         JOIN jobs j ON j.repo = w.repo AND j.workflow_run = json_extract(r.source, '$.run_id') \
-           AND j.run_attempt = json_extract(r.source, '$.run_attempt') \
-           AND j.runner = json_extract(r.source, '$.runner_name') \
-         WHERE r.work = ?1 AND r.head = ?2 AND json_extract(r.source, '$.kind') = 'ci'",
-    )
-    .bind(&[work.into(), head.into()])
+    db.prepare(LEGS).bind(&[work.into(), head.into()])
+}
+
+/// What tells which CI runs of a head are live, in one text: each with its state, and the job
+/// names GitHub gave them. A local run is no part of it.
+pub(crate) struct Standing(String);
+
+impl Standing {
+    /// The query whose one row, `standing`, is that text for work `?1` at head `?2`.
+    fn query() -> String {
+        format!(
+            "SELECT (SELECT json_group_array(json_array(id, state)) FROM \
+             (SELECT id, state FROM runs WHERE work = ?1 AND head = ?2 \
+              AND json_extract(source, '$.kind') = 'ci' ORDER BY rowid)) || \
+             (SELECT json_group_array(json_array(run, name)) FROM ({LEGS} ORDER BY r.id, j.name)) \
+             AS standing"
+        )
+    }
+
+    pub(crate) async fn read(db: &D1Database, work: &str, head: &str) -> worker::Result<Standing> {
+        let standing: Option<String> = db
+            .prepare(Standing::query())
+            .bind(&[work.into(), head.into()])?
+            .first(Some("standing"))
+            .await?;
+        Ok(Standing(standing.unwrap_or_default()))
+    }
+
+    /// Answers a row while it is still so, for a write that holds only then.
+    pub(crate) fn still(&self, work: &str, head: &str) -> Statement {
+        Statement::new(
+            format!("SELECT 1 FROM ({}) WHERE standing = ?3", Standing::query()),
+            [work.into(), head.into(), self.0.as_str().into()],
+        )
+    }
 }
 
 /// The leg of each run `legs_statement` read, by run id: the name of the job that is the run's

@@ -780,7 +780,9 @@ type Yours = BTreeMap<Named, Vec<Undone>>;
 /// `POST /api/v2/runs/<run>/accept`: an admin accepts exactly what a finished CI run's change
 /// weakens at its head, which failed its proof job. The page says what it showed, and anything
 /// else is refused: a review is of every live run of the head and may be older than this run, so
-/// what was shown need not be what this run weakens. The host keeps it and runs that failed job
+/// what was shown need not be what this run weakens. So is a run a newer CI run took the place of
+/// (`review::may_accept`): a page may be behind, and the accept would stand in for the newer one's.
+/// The host keeps it and runs that failed job
 /// again as the app, so the job asks for the accept (`api::weakenings`) and passes with it: the
 /// job stays the one gate. When GitHub does not run it again, the accept is kept and the answer
 /// says to run the job again on GitHub.
@@ -809,8 +811,9 @@ pub(crate) async fn accept(mut req: Request, env: &Env, config: &Config, id: &st
 }
 
 /// `login`, an admin, accepts `weakened`, what CI run `run` weakens at its head: kept in its
-/// work's room, then the failed proof job runs again. `502` when the accept is kept but GitHub
-/// did not run the job again.
+/// work's room, then the failed proof job runs again. `409`, nothing kept and nothing run, once a
+/// newer CI run took its place, asked again in the room, so none comes between. `502` when the
+/// accept is kept but GitHub did not run the job again.
 async fn accept_as(
     env: &Env,
     config: &Config,
@@ -818,11 +821,33 @@ async fn accept_as(
     weakened: Vec<Weakening>,
     login: &str,
 ) -> Result<review::Accept, Refusal> {
+    let db = env.d1("DB")?;
     let (accept, write) = accept_write(run, weakened, login)?;
-    room::write(env, &run.work, &write).await?;
-    rerun_or_say(config, run).await?;
-    Ok(accept)
+    for _ in 0..ACCEPT_TRIES {
+        // Read before the runs, so whatever changes after it keeps the write from holding.
+        let standing = jobs::Standing::read(&db, &run.work, &run.head).await?;
+        let of_head = work::of_head(&db, &run.work, &run.head).await?;
+        if !review::may_accept(&run.id, &run.head, &of_head.runs, &of_head.actions.legs) {
+            return Err(Refusal::new(
+                409,
+                "a newer CI run of this commit took this one's place, so nothing was accepted; load the page again",
+            ));
+        }
+        let only = standing.still(&run.work, &run.head);
+        if room::write_if(env, &run.work, only, &write).await? {
+            rerun_or_say(config, run).await?;
+            return Ok(accept);
+        }
+    }
+    Err(Refusal::new(
+        409,
+        "the CI runs of this commit kept changing, so nothing was accepted; try again",
+    ))
 }
+
+/// How often an accept is tried when a CI run of its head opens, ends or gets its job's name
+/// while it is asked.
+const ACCEPT_TRIES: usize = 3;
 
 /// What CI run `run` weakens at its head: `409` unless it is done with weakenings.
 async fn weakened(db: &D1Database, run: &RunRow) -> Result<Vec<Weakening>, Refusal> {

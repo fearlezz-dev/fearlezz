@@ -282,6 +282,137 @@ pub(crate) fn an_accept_of_anything_but_what_its_run_weakens_records_nothing() {
     assert_eq!(review_of(644)["accept"]["by"], "admin", "who accepted");
 }
 
+/// The accepts the host holds for commit `head`, each with who gave it.
+fn accepts(head: &str) -> Vec<Value> {
+    world().worker.query(&format!(
+        "SELECT weakened, login FROM accepts WHERE head = '{head}'"
+    ))
+}
+
+/// A page still open on CI run A sends A's own commit and weakenings once CI run B of the same job
+/// took A's place at that commit: nothing is kept, B's accept stays as it was and no job runs again.
+pub(crate) fn an_accept_of_a_run_a_newer_one_replaced_records_nothing() {
+    let head = commit("a645");
+    let branch = "admin/replaced";
+    webhook("pull_request", &pull_request("opened", 645, branch, &head));
+    let (mut look, files) = one_still(b"replaced still", b"replaced still");
+    look["items"][0]["change"] = json!("same");
+    let job = Job::pull("owner/review", 645, branch).at(&head, 1645);
+    let github = &world().github;
+    let older = proven(&job, &look, &files, &weakened());
+    github.job_ended("owner/review", 1645, 16451, "proof", RUNNER, "failure");
+    review_of(645);
+    let admin = sign_in("admin-code", "/");
+    let refused = |when: &str| {
+        let answer = say(&older, "accept", Some(&admin), &[], &shown(&head));
+        assert_eq!(answer.status, 409, "{when}: {}", answer.text());
+        assert!(
+            answer.text().contains("newer CI run"),
+            "{when}: {}",
+            answer.text()
+        );
+        assert_eq!(github.reruns("owner/review", 1645), [], "{when}: A's job");
+    };
+
+    // B weakens the same part in the same way, with another config.
+    let mut other = weakenings();
+    other[0]["now"] = json!("[check.tests]\nrun = \"cargo test --bins\"\n");
+    let job = job.at(&head, 2645);
+    let newer = job.open(&["screens"]);
+    refused("while B runs");
+    let answer = job.close_with(
+        &newer.id,
+        &[entry("screens", "passed")],
+        &[],
+        &[],
+        &json!({ "weakened": other }),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    github.job_ended("owner/review", 2645, 26451, "proof", RUNNER, "failure");
+    review_of(645);
+    refused("once B is done");
+    assert_eq!(accepts(&head), Vec::<Value>::new(), "nothing is kept");
+    assert_eq!(github.reruns("owner/review", 2645), [], "B's job");
+
+    // A local run is newer than B and takes no CI run's place.
+    let local = Job::local("owner/review", branch, &cli_token("writer")).at(&head, 1);
+    local.open(&["screens"]);
+    let body = json!({ "head": head, "weakened": other });
+    let answer = say(&newer.id, "accept", Some(&admin), &[], &body);
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    assert_eq!(answer.json()["accept"]["weakened"], other, "what B weakens");
+    let kept = accepts(&head);
+    assert_eq!(kept.len(), 1, "{kept:#?}");
+    let reruns = github.reruns("owner/review", 2645);
+    assert_eq!(reruns.len(), 1, "B's job runs again: {reruns:?}");
+
+    refused("once B is accepted");
+    assert_eq!(accepts(&head), kept, "B's accept stays as it was");
+    assert_eq!(
+        github.reruns("owner/review", 2645),
+        reruns,
+        "B's job runs again only once"
+    );
+}
+
+/// A newer workflow run of a split proof takes the place of the older one's gate and of every leg
+/// of it, also a leg the newer plan leaves out, since that one's gate now holds the commit.
+pub(crate) fn an_accept_of_an_older_split_proof_records_nothing() {
+    let head = commit("a646");
+    let branch = "admin/split";
+    webhook("pull_request", &pull_request("opened", 646, branch, &head));
+    let (mut look, files) = one_still(b"older split", b"older split");
+    look["items"][0]["change"] = json!("same");
+    let job = Job::pull("owner/review", 646, branch);
+    let older = job.at(&head, 1646);
+    let both = ["linux", "mac"];
+    let [linux, mac, gate] = [
+        older.on("runner-linux").leg("linux", &both),
+        older.on("runner-mac").leg("mac", &both),
+        older.gate(&both),
+    ]
+    .map(|job| proven(&job, &look, &files, &weakened()));
+    let newer = job.at(&head, 2646);
+    proven(
+        &newer.on("runner-linux").leg("linux", &["linux"]),
+        &look,
+        &files,
+        &weakened(),
+    );
+    let admin = sign_in("admin-code", "/");
+    let github = &world().github;
+    let refused = |when: &str| {
+        for (what, run) in [("linux", &linux), ("mac", &mac), ("the gate", &gate)] {
+            let answer = say(run, "accept", Some(&admin), &[], &shown(&head));
+            assert_eq!(answer.status, 409, "{what} {when}: {}", answer.text());
+        }
+        assert_eq!(github.reruns("owner/review", 1646), [], "{when}");
+        let failed = github.failed_reruns("owner/review");
+        assert!(
+            !failed.iter().any(|(run, _)| *run == 1646),
+            "{when}: {failed:?}"
+        );
+    };
+    refused("before the newer gate opens");
+    assert_eq!(accepts(&head), Vec::<Value>::new(), "nothing is kept");
+
+    let gate_job = newer.gate(&["linux"]);
+    let newest = proven(&gate_job, &look, &files, &weakened());
+    github.job_ended(
+        "owner/review",
+        2646,
+        26462,
+        "proof",
+        "runner-gate",
+        "failure",
+    );
+    let answer = say(&newest, "accept", Some(&admin), &[], &shown(&head));
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    let kept = accepts(&head);
+    refused("once the newer gate is accepted");
+    assert_eq!(accepts(&head), kept, "the newer accept stays as it was");
+}
+
 pub(crate) fn send_now_needs_write_access() {
     review_proven();
     let reader = sign_in("reader-code", "/");

@@ -865,6 +865,126 @@ fn with_jobs(actions: Actions, jobs: &[(u64, u64, u32, &str)]) -> Actions {
     }
 }
 
+/// `entry` in workflow run `id`, attempt `attempt`.
+fn in_workflow(
+    (mut run, proof): (Run, Option<Proof>),
+    id: u64,
+    attempt: u32,
+) -> (Run, Option<Proof>) {
+    if let Source::Ci {
+        run_id,
+        run_attempt,
+        ..
+    } = &mut run.source
+    {
+        *run_id = id;
+        *run_attempt = attempt;
+    }
+    (run, proof)
+}
+
+/// The runs of `runs` (newest first) whose weakenings may be accepted at `aaa`.
+fn acceptable<'a>(runs: &'a [(Run, Option<Proof>)], legs: &Actions) -> Vec<&'a str> {
+    runs.iter()
+        .map(|(run, _)| run.id.as_str())
+        .filter(|id| review::may_accept(id, "aaa", runs, &legs.legs))
+        .collect()
+}
+
+#[test]
+fn only_a_run_no_newer_one_replaced_may_be_accepted() {
+    let done = |id: &str, workflow, attempt| {
+        in_workflow(run(id, "aaa", RunState::Done, &[]), workflow, attempt)
+    };
+    let ended = |id: &str, state| in_workflow(run(id, "aaa", state, &[]), 2, 1);
+    for (what, runs, may) in [
+        (
+            "done again",
+            vec![done("a2", 2, 1), done("a1", 1, 1)],
+            vec!["a2"],
+        ),
+        (
+            "running again",
+            vec![ended("a2", RunState::Running), done("a1", 1, 1)],
+            vec!["a2"],
+        ),
+        (
+            "cancelled again",
+            vec![ended("a2", RunState::Cancelled), done("a1", 1, 1)],
+            vec!["a1"],
+        ),
+        (
+            "another leg",
+            vec![done("b1", 2, 1), done("a1", 1, 1)],
+            vec!["b1", "a1"],
+        ),
+        (
+            "not named yet",
+            vec![done("new", 1, 2), done("a1", 1, 1)],
+            vec!["new"],
+        ),
+        (
+            "never named",
+            vec![done("a1", 1, 2), done("old", 1, 1)],
+            vec!["a1"],
+        ),
+        (
+            "siblings not named",
+            vec![done("y", 1, 1), done("x", 1, 1)],
+            vec!["y", "x"],
+        ),
+    ] {
+        assert_eq!(acceptable(&runs, &two_legs()), may, "{what}");
+    }
+
+    // Neither a local run nor one of another commit takes a CI run's place, or may be accepted.
+    let mut local = run("local", "aaa", RunState::Done, &[]);
+    local.0.source = Source::Local {
+        login: "dev".into(),
+    };
+    let runs = [
+        local,
+        run("a2", "bbb", RunState::Done, &[]),
+        done("a1", 1, 1),
+    ];
+    assert_eq!(acceptable(&runs, &two_legs()), ["a1"], "other runs");
+}
+
+#[test]
+fn a_split_proof_is_accepted_by_its_newest_plan() {
+    let plan = ["linux", "mac"];
+    let gate = |id: &str, workflow, attempt| {
+        in_workflow(gate_run(id, &plan, attempt, false), workflow, attempt)
+    };
+    let older = [
+        gate("gate1", 1, 1),
+        leg_run_of("mac1", "mac", &plan, 1, 1),
+        leg_run_of("linux1", "linux", &plan, 1, 1),
+    ];
+    let legs = Actions::default();
+    assert_eq!(
+        acceptable(&older, &legs),
+        ["gate1", "mac1", "linux1"],
+        "one plan"
+    );
+
+    let after = |newer: Vec<(Run, Option<Proof>)>| [newer, older.to_vec()].concat();
+    let again = after(vec![leg_run_of("mac2", "mac", &plan, 1, 2)]);
+    assert_eq!(
+        acceptable(&again, &legs),
+        ["mac2", "linux1"],
+        "its failed jobs run again"
+    );
+    let anew = after(vec![leg_run_of("linux2", "linux", &["linux"], 2, 1)]);
+    assert_eq!(acceptable(&anew, &legs), ["linux2"], "another workflow run");
+    let empty = after(vec![gate("gate2", 2, 1)]);
+    assert_eq!(
+        acceptable(&empty, &legs),
+        ["gate2"],
+        "a plan that needs no leg"
+    );
+}
+
 /// A leg run `id` of workflow run `run_id`, attempt `attempt`.
 fn leg_run_of(
     id: &str,

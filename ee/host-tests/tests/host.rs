@@ -1214,6 +1214,8 @@ fn main() {
         ("a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing", admin::a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing),
         ("a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run", admin::a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run),
         ("an_accept_of_anything_but_what_its_run_weakens_records_nothing", admin::an_accept_of_anything_but_what_its_run_weakens_records_nothing),
+        ("an_accept_of_a_run_a_newer_one_replaced_records_nothing", admin::an_accept_of_a_run_a_newer_one_replaced_records_nothing),
+        ("an_accept_of_an_older_split_proof_records_nothing", admin::an_accept_of_an_older_split_proof_records_nothing),
         ("send_now_needs_write_access", admin::send_now_needs_write_access),
         ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
         ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),

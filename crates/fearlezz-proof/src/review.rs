@@ -911,19 +911,7 @@ pub fn review(
     notes: &[Note],
     accept: Option<&Accept>,
 ) -> Review {
-    // Each leg, with its newest run, and its newest run that did not end without its proof,
-    // if it has one.
-    let mut seen: Vec<(Leg<'_>, &Run, Option<&ProvenRun>)> = Vec::new();
-    for entry in runs {
-        let Some(leg) = Leg::of(&entry.0, head, &actions.legs) else {
-            continue;
-        };
-        let counts = (entry.0.state != RunState::Cancelled).then_some(entry);
-        match seen.iter_mut().find(|(l, ..)| *l == leg) {
-            Some((_, _, chosen)) => *chosen = chosen.or(counts),
-            None => seen.push((leg, &entry.0, counts)),
-        }
-    }
+    let seen = legs_of(head, runs, &actions.legs);
     // The plans that count: the newest attempt of each workflow run of the head, since running
     // it again plans anew and may leave out a leg whose pass it reuses. A leg's run and the
     // gate's name the plan, the gate's also when it is empty.
@@ -1113,6 +1101,73 @@ fn web_address(url: &str) -> bool {
 
 /// A run with its proof once done.
 type ProvenRun = (Run, Option<Proof>);
+
+/// A leg, with its newest run, and its newest run that did not end without its proof, if it has
+/// one: the live one, which review reads.
+type Seen<'a> = (Leg<'a>, &'a Run, Option<&'a ProvenRun>);
+
+/// Every leg CI runs of `head` proved, from the work's runs, newest first, and the job names
+/// GitHub gave them.
+fn legs_of<'a>(
+    head: &str,
+    runs: &'a [ProvenRun],
+    legs: &'a BTreeMap<String, String>,
+) -> Vec<Seen<'a>> {
+    let mut seen: Vec<Seen<'a>> = Vec::new();
+    for entry in runs {
+        let Some(leg) = Leg::of(&entry.0, head, legs) else {
+            continue;
+        };
+        let counts = (entry.0.state != RunState::Cancelled).then_some(entry);
+        match seen.iter_mut().find(|(l, ..)| *l == leg) {
+            Some((_, _, chosen)) => *chosen = chosen.or(counts),
+            None => seen.push((leg, &entry.0, counts)),
+        }
+    }
+    seen
+}
+
+/// Whether what CI run `id` weakens may still be accepted at `head`: it is live, as [`review`]
+/// reads it from the same `runs` (newest first) and `legs`, and no newer live run has the word on
+/// the head in its place. An accept is of the whole head, so this asks more than being live: the
+/// gate and the legs of a split proof go together ([`replaces`]). The newest run always may.
+pub fn may_accept(
+    id: &str,
+    head: &str,
+    runs: &[ProvenRun],
+    legs: &BTreeMap<String, String>,
+) -> bool {
+    let live: Vec<(Leg<'_>, &Run)> = legs_of(head, runs, legs)
+        .into_iter()
+        .filter_map(|(leg, _, chosen)| Some((leg, &chosen?.0)))
+        .collect();
+    let Some(mine) = live.iter().find(|(_, run)| run.id == id) else {
+        return false;
+    };
+    runs.iter()
+        .take_while(|(run, _)| run.id != id)
+        .filter_map(|(newer, _)| live.iter().find(|(_, run)| run.id == newer.id))
+        .all(|newer| !replaces(newer, mine))
+}
+
+/// Whether `newer`, a live run of another leg, still has the word in place of the live run
+/// `older`. A split proof is judged by its gate, over the legs of its plan: a gate is behind once
+/// any leg ran after it, and a leg once another workflow run split the proof anew, also when that
+/// plan left the leg out. And while GitHub named the job of only one of two runs of a job, or of
+/// neither, a later attempt may be the same leg again, so it is taken as that.
+fn replaces((leg, newer): &(Leg<'_>, &Run), (old_leg, older): &(Leg<'_>, &Run)) -> bool {
+    let (Source::Ci { job, .. }, Source::Ci { job: old_job, .. }) = (&newer.source, &older.source)
+    else {
+        return false;
+    };
+    let (attempt, old_attempt) = (attempt_of(newer), attempt_of(older));
+    let split = |leg: &Leg<'_>| matches!(leg, Leg::Planned(_) | Leg::Gate);
+    let unnamed = |leg: &Leg<'_>| matches!(leg, Leg::Unknown { .. });
+    if split(leg) && split(old_leg) {
+        return *old_leg == Leg::Gate || attempt.map(|(id, _)| id) != old_attempt.map(|(id, _)| id);
+    }
+    (unnamed(leg) || unnamed(old_leg)) && job == old_job && attempt != old_attempt
+}
 
 /// The leg of a CI job a run proves: the job (`GITHUB_JOB`) with the display name GitHub gives
 /// it, which tells the legs of a matrix apart (`proof (macos-latest)`) and stays the same when
