@@ -126,7 +126,7 @@ pub(crate) fn a_burst_is_one_write_that_holds_after_a_reload() {
 }
 
 pub(crate) fn sayings_hold_in_order_and_settle_notes_as_each_alone() {
-    let job = Job::pull("owner/review", 172, "review/order").at(&commit("a172"), 1172);
+    let job = Job::pull("owner/review", 172, "review/sayings").at(&commit("a172"), 1172);
     let run = proven_stills(&job, "order", 5);
     let writer = sign_in("writer-code", "/");
     note(&run, &writer, 0, &[]);
