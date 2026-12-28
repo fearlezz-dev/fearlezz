@@ -1814,6 +1814,7 @@ proofs_read?: number | null,
  * in for a run only with this.
  */
 joined_judged?: boolean | null, 
+/**
  * Which reading of JUnit and coverage reports judged it, counted up when a report that
  * passed before fails. An older Fearlezz passed one that breaks off and did not say so, so
  * a pass of a check that reads such a report stands in for a run only with this.
