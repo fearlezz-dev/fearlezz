@@ -33,7 +33,7 @@ use crate::floor::Weakening;
 use crate::look::Look;
 use crate::review::Accept;
 use crate::suppressions::Suppression;
-use crate::unshown::Claim;
+use crate::unshown::{Blank, Claim};
 
 /// The version of `proof.json`; a reader refuses one it does not know.
 pub const SCHEMA: u32 = 1;
@@ -90,11 +90,15 @@ pub struct Proof {
     pub accepted: Option<Accept>,
     /// Every comparison of pictures with the base commit, unchanged ones too.
     pub looks: Vec<Look>,
-    /// Whether a picture or text of the change is new or other than before, said by a gate that
-    /// left `looks` to its legs' runs on the proof host ([`Proof::leave_looks`]); none for any
-    /// other proof, whose looks say it, and from a gate older than this.
+    /// Whether a new or changed picture or text may show what the change claims, said by a gate
+    /// that left `looks` to its legs' runs on the proof host ([`Proof::leave_looks`]); none for
+    /// any other proof, whose looks say it, and from a gate older than this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<bool>,
+    /// The pictures with nothing on them, said by the same gate; empty for any other proof,
+    /// whose looks say it, and from a gate older than this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blank: Vec<Blank>,
     /// Where the preview deploy of the proven tree lives, when a check needed one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
@@ -382,6 +386,7 @@ impl Proof {
             accepted: None,
             looks: Vec::new(),
             seen: None,
+            blank: Vec::new(),
             preview: None,
         }
     }

@@ -1312,6 +1312,14 @@ comparison: Comparison | null,
  */
 flaky?: boolean, 
 /**
+ * Whether nothing is on a new or changed picture: one colour from edge to edge, a film from
+ * start to end, while its before, if any, had something on it. The CLI measures it, and it
+ * only warns ([`crate::Proof::unshown`]). None when that is not known: for a text, any other
+ * picture, one that could not be read, on a push to the default branch, and in a bundle from
+ * a CLI that did not write it.
+ */
+blank?: boolean | null, 
+/**
  * A changed text's lines against its before, as the CLI compared them: kept lines folded
  * to a count past a few on each side of a change. None for a still or film, and in a
  * bundle from a CLI that did not write it.
