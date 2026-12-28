@@ -440,7 +440,11 @@ pub(crate) fn a_merge_withdrawn_over_films_that_cannot_be_read_says_so() {
     // It passes again, and still says that nothing merges by the old yes.
     merge::merging(918, "ready");
     merge::says_withdrawn(918, &head, "its films could not be checked");
-    assert_eq!(github.merges("owner/review", 918), [json!(null); 0]);
+    assert_eq!(
+        github.merges("owner/review", 918),
+        [json!(null); 0],
+        "none merged"
+    );
     assert_eq!(merge::press(&writer, 918).status, 202, "asked again");
     merge::merging(918, "merged");
     assert_eq!(
@@ -502,7 +506,7 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
     // The same film again, now with its evidence.
     let run = shown(&second.again(), &FILMS, 90_018);
     assert_eq!(standing(919), (true, false), "it varies by itself");
-    assert_eq!(given(), [json!("admin"), json!("writer")]);
+    assert_eq!(given(), [json!("admin"), json!("writer")], "both said yes");
 
     let reader = sign_in("reader-code", "/");
     assert_eq!(withdraw(&run, None, &right).status, 401, "nobody");

@@ -471,15 +471,22 @@ pub(crate) fn a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_c
     says_withdrawn(850, &next, "a newer push replaced it");
     let told = review_of(850)["merge_withdrawn"].clone();
     let told = told.as_str().unwrap_or_default();
-    assert!(told.contains(&head[..7]), "which merge: {told}");
+    assert!(
+        told.contains(fearlezz_proof::short(&head)),
+        "which merge: {told}"
+    );
     assert_eq!(owed_merge(850), Vec::<Value>::new(), "nothing owed GitHub");
     webhook(
         "pull_request",
         &pull_request("closed", 850, "merge/pushed", &next),
     );
-    eventually(|| match &review_of(850)["merge_withdrawn"] {
-        Value::Null => Ok(()),
-        told => Err(format!("a closed pull request still says {told}")),
+    eventually(|| {
+        let told = &review_of(850)["merge_withdrawn"];
+        if told.is_null() {
+            Ok(())
+        } else {
+            Err(format!("a closed pull request still says {told}"))
+        }
     });
     // Nor does its comment go on telling people to ask again.
     eventually(|| {

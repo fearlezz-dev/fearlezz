@@ -67,7 +67,7 @@ pub(crate) async fn merge(req: Request, env: &Env, config: &Config, id: &str) ->
             let write = Write {
                 statements: vec![
                     outbox::merge(&of, head, title).await?,
-                    outbox::asked_again(&row.repo, pull as u64),
+                    outbox::asked_again(&row.repo, of.pull),
                 ],
                 event: None,
                 // The review says the merge is asked, and the room sends it right after.
