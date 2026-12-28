@@ -663,28 +663,60 @@ fn a_folders_check_loses_only_code_it_may_measure() {
         let named = lost("go", base, head, &go).unwrap_or_default();
         assert!(named.ends_with(how), "{how}: {named}");
     }
+    // Beside each file no report names, one that it does.
     let kotlin = [
         "api/src/A.kt",
+        "api/more/B.kt",
         "api/build.gradle.kts",
-        "api/settings.gradle.kts",
         "api/gradle/deps.kts",
     ];
-    assert_eq!(
-        lost("jacoco", "", "inputs = [\"api/src/**\"]\n", &kotlin),
-        None
-    );
+    let named = lost("jacoco", "", "inputs = [\"api/src/**\"]\n", &kotlin).unwrap_or_default();
+    assert!(named.ends_with("counts api/more/B.kt"), "{named}");
     let scripts = [
         "api/a.rb",
+        "api/b.rb",
         "api/a.fish",
         "api/a.zsh",
         "api/a.ps1",
         "api/a.bat",
         "api/a.prisma",
     ];
-    assert_eq!(
-        lost("lcov", "", "inputs = [\"api/*.rb\"]\n", &scripts),
-        None
-    );
+    let named = lost("lcov", "", "inputs = [\"api/a.rb\"]\n", &scripts).unwrap_or_default();
+    assert!(named.ends_with("counts api/b.rb"), "{named}");
+}
+
+/// The root's copy of a check for each project leaves a nested project's code to its own copy.
+#[test]
+fn a_copy_loses_no_code_another_copy_measures() {
+    let config = |inputs: &str| {
+        format!(
+            "[check.tests]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+             coverage = \"lcov\"\n{inputs}"
+        )
+    };
+    for (inputs, how) in [
+        ("inputs = [\"src/**\"]\n", None),
+        ("inputs = [\"src/a.rs\"]\n", Some("counts src/b.rs")),
+    ] {
+        let repo = Repo::new(
+            &config(""),
+            &[
+                ("Cargo.toml", "[workspace]\n"),
+                ("src/a.rs", "one\n"),
+                ("src/b.rs", "one\n"),
+                ("ee/Cargo.toml", "[workspace]\n"),
+                ("ee/c.rs", "one\n"),
+            ],
+        );
+        repo.branch("feat/x");
+        repo.write("fearlezz.toml", &config(inputs));
+        repo.commit("config");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        assert!(out.contains("tests/ee"), "{out}");
+        let named: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        assert_eq!(named.len(), usize::from(how.is_some()), "{out}");
+        assert!(how.is_none_or(|how| named[0].ends_with(how)), "{out}");
+    }
 }
 
 #[test]

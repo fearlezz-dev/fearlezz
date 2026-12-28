@@ -609,10 +609,14 @@ fn coverage(
     let whole_tree = |c: &config::Check| c.inputs.patterns().first().is_some_and(|p| p == "**");
     let exempted =
         |file: &str| whole_tree(h) && head.no_proof.is_match(file) && !base.no_proof.is_match(file);
-    // One of a folder then says nothing of what it measures, which is its folder's code.
-    let folder = b.command.dir.as_deref().filter(|_| whole_tree(b));
-    let elsewhere =
-        |file: &str| folder.is_some_and(|dir| !std::path::Path::new(file).starts_with(dir));
+    // It then says nothing of what it measures, which is its folder's code, but for the projects
+    // its other copies measure.
+    let nested = base.nested_copies(b);
+    let elsewhere = |file: &str| {
+        let below = |dir: &str| std::path::Path::new(file).starts_with(dir);
+        let outside = b.command.dir.as_deref().is_some_and(|dir| !below(dir));
+        whole_tree(b) && (outside || nested.iter().any(|dir| below(dir)))
+    };
     // By the check that generates them, those no check does first.
     let mut lost: std::collections::BTreeMap<Option<&str>, Vec<&String>> =
         std::collections::BTreeMap::new();
