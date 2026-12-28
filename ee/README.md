@@ -563,14 +563,14 @@ gets the permission. Its person is asked again.
   left the leg out, and within one the gate after a leg or a leg after the gate. Within a workflow
   run the later run is the newer one. Of two, only the run number says, which the host takes from
   the job's signed token (`turn` in its source, over whatever the job sends) and compares only
-  within one workflow file; without two such numbers both are refused, until a push. Neither ids nor
+  within one workflow file; without two such numbers both are refused, until a push, and after it too while two
+  workflow files prove the same commit. Neither ids nor
   what opened first say it: a runner may come late, and running a workflow again proves its old merge
   commit. A local run takes no CI run's place. Review still reads the run of each leg that opened
   last, but names the run an accept is of (`to_accept`) and shows what that one weakens first. A
   weakening two runs read differently, since the base branch moved between them, is shown once; when
   another live run weakens something else, review shows both and the accept is refused, until a
-  push. The
-  host keeps it and runs that failed job again
+  push. An accept that holds is kept, and the host runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
   actions/runs/{run_id}/attempts/{attempt}/jobs`) and re-runs the run's own job when it failed
   (`POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun`): the job its runner took, see
