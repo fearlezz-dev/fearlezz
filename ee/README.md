@@ -217,6 +217,8 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   loaded or looks only at some. Admin is read again every
   minute while the page is seen, and when the person comes back to it, but not while a weaker
   proof is being confirmed, nor once a read somebody asked for failed, until Try again.
+  A local run on a branch without a pull request, or on the default branch while its name is not
+  known, still hides a failure CI had there without a word of it.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
