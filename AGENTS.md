@@ -1,6 +1,6 @@
 # Fearlezz
 
-Fearlezz helps coding agents prove their work. It is a Rust CLI in `crates/fearlezz`, with the proof bundle model in `crates/fearlezz-proof` and the picture comparison in `crates/fearlezz-compare`, both shared with the proof host. `crates/fearlezz-track` is the model of agent session tracking, which only the companion still uses; the proof host has none of it any more, and both crates go next. `crates/fearlezz-companion` is the companion, a binary of its own installed once per machine.
+Fearlezz helps coding agents prove their work. It is a Rust CLI in `crates/fearlezz`, with the proof bundle model in `crates/fearlezz-proof` and the picture comparison in `crates/fearlezz-compare`, both shared with the proof host. `crates/fearlezz-track` is the model of agent session tracking, which only the companion still uses; the proof host has none of it any more, and both crates are still to be removed. `crates/fearlezz-companion` is the companion, a binary of its own installed once per machine.
 
 ## Working here
 
