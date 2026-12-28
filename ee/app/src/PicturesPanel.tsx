@@ -31,15 +31,17 @@ import {
   keyOf,
   localBy,
   lookAgain,
+  mayTakeBack,
   maySignIn,
   signIn,
   signedIn,
   standingOf,
   toLookAt,
+  looksRight,
+  takeBack,
+  takeBackOwn,
   unstableOf,
-  verdict as say,
   verdictOf,
-  withdraw,
 } from "./review";
 import { variesByItself } from "./varies";
 import { type Shows, type Against, type Gestures, MODES, type Mode, type Noting, Stage, comparable, stepSpeed } from "./Stage";
@@ -56,6 +58,8 @@ import { narrow } from "./phone";
 import { paletteOpen } from "./shell/Palette";
 import { kept } from "./shell/keys";
 import { ProofSheet } from "./ProofSheet";
+import { type Everything, EverythingElse, hear, keepUnheard } from "./EverythingElse";
+import { leftOf } from "./left";
 import { Button } from "./parts/Button";
 import { CheckBox } from "./parts/CheckBox";
 import { Mark } from "./parts/Mark";
@@ -235,6 +239,9 @@ export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker
     </Show>
   );
 }
+
+/** The work a page's words are of, by its repository and branch. */
+const workOf = (state: Snapshot) => `${state.work.repository} ${state.work.branch}`;
 
 /** The review: the passes, the sidebar of the pass shown, the stage with its strip of runs and
  * the bar under it, and the rest of the proof on P. It opens on the picture it was opened
@@ -583,12 +590,14 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const [shows, setShows] = createSignal<Shows>("loading");
   let hold: HTMLElement | undefined;
   // The last looks right given in this visit: what it was said on, and where, to take it back.
-  const [gave, setGave] = createSignal<{ list: Shown[]; pass: Pass; key: string }>();
+  // `rest`: it was said of everything else, so only one's own is taken back.
+  const [gave, setGave] = createSignal<{ list: Shown[]; pass: Pass; key: string; rest?: boolean }>();
   const said = (list: Shown[], taken: Promise<boolean>) => {
     asking.add(taken);
     void taken.then(() => asking.delete(taken));
     const key = currentKey();
     if (!key) return;
+    doneAll();
     setGave({ list, pass: pass(), key });
     const next = upNext();
     setFresh(next ? undefined : key);
@@ -625,11 +634,21 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     });
   });
   const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right" && !!verdictOf(props.state, props.run, p);
+  /** Whether this person may take back what was said of it: on a film that varies by itself, their own. */
+  const mine = (p: Shown) => (variesByItself(p) ? mayTakeBack(props.state, props.run, p, props.viewer) : right(p));
+  /** Whether the looks right that stands on `p` is the viewer's own, given on this run. */
+  const own = (p: Shown) => {
+    const v = verdictOf(props.state, props.run, p);
+    return !!v && v.by === me() && v.run === props.run.id;
+  };
+  const me = () => signedIn(props.viewer)?.login ?? "";
+  /** Those of the last looks right given that Undo can take back. */
+  const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => mine(p) && (!g.rest || own(p)));
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
     const g = gave();
     const p = current();
-    return g && p && !right(p) && g.list.some(right) ? g : undefined;
+    return g && p && !mine(p) && standing(g).length ? g : undefined;
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
    * the one on the picture shown (on all of its change it answers for, once those look right), else the last. */
@@ -638,22 +657,109 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const g = gave();
     if (!p) return { list: [], last: false };
     const members = answered() ?? [p];
-    const here = members.every(right) ? members : [p].filter(right);
-    const last = g?.list.filter(right) ?? [];
+    const here = members.every(mine) ? members : [p].filter(mine);
+    const last = g ? standing(g) : [];
     return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
   });
   /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
   const undo = async () => {
     const g = gave();
     const { list, last } = toUndo();
+    doneAll();
     if (g && last) {
       show(g.pass, g.key);
       setGave(undefined);
     }
-    const refused = (await Promise.all(batch(() => list.map((q) => withdraw(props.run, q))))).find((r) => r);
+    const all = await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.state, props.run, list, me()));
+    const refused = all[0]?.error;
+    if (refused && gone && last && g?.rest) keepUnheard({ ...origin, now: { step: "undone", refused: all } });
     // Refused, it stands again, so the next Undo is of all of it too.
     if (refused && last) setGave((now) => now ?? g);
     return refused;
+  };
+  // Everything that is left, said to look right in one go: a step of its own, never part of Y.
+  /** The pictures a note not sent yet would be on: the one it is written on, also with only its place
+   * drawn, and those of its change that show the same. */
+  const drafted = createMemo(() => {
+    const on = new Set<string>();
+    for (const p of pictures()) {
+      if (!unsaidOn(p.key) && !(composing() && draft() && p.key === currentKey())) continue;
+      const of = changes().find((c) => c.members.some((m) => m.key === p.key));
+      for (const q of of ? alikeOf(p, of) : [p]) on.add(q.key);
+    }
+    return on;
+  });
+  const left = createMemo(() => leftOf(props.state, props.run, pictures(), (key) => drafted().has(key)));
+  /** Whether the run is of the newest head: the host takes it of everything else of no other. */
+  const newest = () => !props.state.review || props.state.review.head === props.run.head;
+  const mayAll = () => canSay(props.viewer) && !localBy(props.run) && newest() && left().list.length > 0;
+  const [everything, setEverything] = createSignal<Everything>();
+  /** The work and the run this review is of, for what the host refuses once the review is gone. */
+  const origin = untrack(() => ({ work: workOf(props.state), of: props.run.id }));
+  let gone = false;
+  onCleanup(() => {
+    gone = true;
+    const now = everything();
+    if (now && now.step !== "ask" && now.refused.length) keepUnheard({ work: origin.work, of: now.run ?? origin.of, now });
+  });
+  const askAll = () => {
+    if (!mayAll()) return;
+    setMenu(false);
+    setIndexOpen(false);
+    setKeysShown(false);
+    setEverything({ step: "ask", kept: left().list });
+  };
+  const closeAll = () => {
+    setEverything(undefined);
+    root.focus({ preventScroll: true });
+  };
+  /** Closes what the panel says of how it went: something else was said or taken back since. */
+  const doneAll = () => {
+    if (everything() && everything()?.step !== "ask") closeAll();
+  };
+  // A refusal is said whatever became of its panel: here once nothing else is open, or by the work's
+  // next review when this one is gone before the host answers.
+  createEffect(() => {
+    if (everything()) return;
+    const now = hear(origin.work, origin.of);
+    if (now) setEverything(now);
+  });
+  const sayAll = async (list: Shown[]) => {
+    const key = currentKey();
+    const mine = { step: "said" as const, list, refused: [] };
+    const taken = looksRight(props.state, props.run, list, me(), true);
+    batch(() => {
+      setEverything(mine);
+      if (key) setGave({ list, pass: pass(), key, rest: true });
+    });
+    // What the host refused is not right on the page, so neither counted nor taken back; one whose
+    // answer was lost still is both, once the page hears that the host took it.
+    const refused = await taken;
+    if (!refused.length) return;
+    const now = { ...mine, refused };
+    if (!gone && everything() === mine) setEverything(now);
+    else keepUnheard({ ...origin, now });
+  };
+  /** Those the panel is of that one's own looks right stands on, which Undo takes back. */
+  const ownAll = createMemo(() => {
+    const now = everything();
+    if (!now || now.step === "ask" || now.run) return [];
+    return (now.step === "said" ? now.list : now.refused.map((r) => r.shown)).filter(own);
+  });
+  /** Takes back what saying it of everything else gave, and nothing another person said. */
+  const undoAll = async () => {
+    const list = ownAll();
+    if (!list.length) return;
+    const g = gave();
+    closeAll();
+    if (g?.rest) setGave(undefined);
+    const refused = await takeBackOwn(props.run, list, me());
+    if (!refused.length) return;
+    // It stands again, so another Undo is of it too.
+    batch(() => {
+      setGave((now) => now ?? g);
+      keepUnheard({ ...origin, now: { step: "undone", refused } });
+    });
   };
   const [keysShown, setKeysShown] = createSignal(false);
   // A phone's layout has no button to close the keys with, and a desk's no index to pull up.
@@ -819,6 +925,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       }
       // The first note offered from another variant, added here; pressed again, the next.
       else if (e.key === "a") press("[data-copy-note]");
+      else if (e.key === "E") askAll();
       else if (e.key === "t") swap("theme");
       else if (e.key === "v") swap("viewport");
       else if (e.key === "?") setKeysShown((v) => !v);
@@ -991,6 +1098,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
               {passes()}
               {modes()}
             </div>
+          </Show>
+          <Show when={mayAll()}>
+            <button type="button" class="rv-all" data-everything-else aria-haspopup="dialog" title="Say it of all that is left, once you saw what that is (Shift+E)" onClick={askAll}>
+              Everything else looks right <b class="num">{left().list.length}</b>
+              <kbd class="rv-key">⇧E</kbd>
+            </button>
           </Show>
           <Show
             when={pass() === "changes"}
@@ -1173,6 +1286,20 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
           <Show when={proof()}>
             <ProofSheet run={props.run} runs={props.state.runs} now={Date.now() / 1000} onClose={() => setProof(false)} />
           </Show>
+          <Show when={everything()}>
+            {(now) => (
+              <EverythingElse
+                now={now()}
+                left={left()}
+                own={ownAll()}
+                where={`${props.state.work.pull ? `pull ${props.state.work.pull.number}` : props.state.work.branch} at ${short(props.run.head)}`}
+                onSay={(list) => void sayAll(list)}
+                onAgain={askAll}
+                onUndo={() => void undoAll()}
+                onClose={closeAll}
+              />
+            )}
+          </Show>
           <Show when={keysShown()}>
             <dl class="keys" data-keys aria-label="Keys">
               <For each={KEYS}>
@@ -1258,6 +1385,7 @@ const KEYS: [string[], string][] = [
   [["X"], "Split the picture off its change: it waits in the rest"],
   [["Y"], "Looks right: on each picture of the change this one answers for, or as far as the last reach"],
   [["⇧", "Y"], "How far looks right reaches: 1 to 4 pick a shape, arrows or H J K L and Space a tile, Y says it"],
+  [["⇧", "E"], "Everything else looks right: first says what is left, then asks"],
   [["U"], "Take back looks right, here or the last one you gave"],
   [["N"], "Note the whole picture, also on those on which exactly the same changed; drag on it to mark a region"],
   [["A"], "Add a note of another variant here, in its place"],
@@ -1353,12 +1481,19 @@ const columnOf = (columns: string[], p: Shown) => {
   return at < 0 ? 0 : at;
 };
 
+/** How many lines the cells of `variants` take: as many as the most that share a column. */
+const linesOf = (columns: string[], variants: Shown[]) => {
+  const taken = columns.map(() => 0);
+  for (const p of variants) taken[columnOf(columns, p)]!++;
+  return Math.max(...taken);
+};
+
 /** A column's head in a few letters: the viewport over the theme. */
 const SHORT: Record<string, string> = { desktop: "desk", mobile: "phone", tablet: "tab", light: "light", dark: "dark" };
 const shortOf = (word: string) => SHORT[word] ?? word.slice(0, 5);
 
 /** The second pass's sheet index: a row per screen of the rest as the tool took it, a cell per
- * variant in a column per theme and viewport, its films on a line of their own under its stills
+ * variant in a column per theme and viewport, its films on lines of their own under its stills
  * in the same columns, so hundreds of pictures stay a short list that never scrolls sideways;
  * what has nothing to look at folds behind a break line after them. */
 function RestList(props: {
@@ -1403,8 +1538,11 @@ function RestList(props: {
     const stills = s.variants.filter((p) => !isFilm(p.picture));
     return stills.length ? stills : s.variants;
   };
+  // Its films on lines of their own, when it has stills too.
+  const filmsUnder = (s: Screen) => (stillsOr(s) === s.variants ? [] : s.variants.filter((p) => isFilm(p.picture)));
+  const lines = (s: Screen) => linesOf(columns(), stillsOr(s)) + linesOf(columns(), filmsUnder(s));
   const screen = (s: Screen) => (
-    <li class="rv-screen" data-screen={s.key}>
+    <li class="rv-screen" data-screen={s.key} style={{ "--lines": lines(s) }}>
       <span class="rv-screen-name" title={s.label}>
         {s.label}
       </span>
@@ -1414,9 +1552,9 @@ function RestList(props: {
         </span>
       </Show>
       <Line variants={stillsOr(s)} />
-      <Show when={stillsOr(s) !== s.variants && s.variants.some((p) => isFilm(p.picture))}>
+      <Show when={filmsUnder(s).length}>
         <span class="rv-line-name">film</span>
-        <Line variants={s.variants.filter((p) => isFilm(p.picture))} />
+        <Line variants={filmsUnder(s)} />
       </Show>
     </li>
   );
@@ -1616,11 +1754,10 @@ function ReviewBar(props: {
     props.onMenu(false);
     const named = title(props.shown.parts);
     // Shown as one step, however many pictures it is on.
-    const said = batch(() => list.map((q) => say(props.state, props.run, q, by())));
-    const answers = Promise.all(said);
-    props.onSaid(list, answers.then((all) => all.every((r) => !r)));
-    const refused = (await answers).filter((r): r is string => !!r);
-    if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]}` : `Looks right on ${named}: ${refused[0]}`);
+    const answer = looksRight(props.state, props.run, list, by());
+    props.onSaid(list, answer.then((refused) => !refused.length));
+    const refused = await answer;
+    if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]!.error}` : `Looks right on ${named}: ${refused[0]!.error}`);
   };
   // A press outside the choice closes it.
   onMount(() => {
@@ -1819,6 +1956,11 @@ function ReviewBar(props: {
               </Show>
             </p>
           )}
+        </Show>
+        <Show when={variesByItself(props.shown) && !localBy(props.run) && mayTakeBack(props.state, props.run, props.shown, props.viewer)}>
+          <Button kind="text" keyHint="U" data-withdraw title="Take back your own looks right on this film (u)" onClick={() => void undo()}>
+            Undo your looks right
+          </Button>
         </Show>
         <Show when={canSay(props.viewer) && props.undoes}>
           {(list) => (

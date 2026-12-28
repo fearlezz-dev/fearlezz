@@ -1,4 +1,4 @@
-// The review never scrolls: the room above the verdict holds the sheets of the drawing, each as
+// The review never scrolls, but for a film with words on it on a short phone: the room above the verdict holds the sheets of the drawing, each as
 // big as its picture, centred with paper around them. A picture gets the height the room leaves
 // once its sheet's title strip and its own controls (the scale bar, a film's timeline, the
 // legend) and what stacks beside its sheet are laid out, so stepping through pictures always

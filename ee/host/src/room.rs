@@ -74,6 +74,17 @@ impl Held {
     }
 }
 
+/// The kind of event that came after pages first listened: a page says in its live address that it
+/// knows it (`?knows=said`), and its socket then carries this tag.
+pub(crate) const SAID: &str = "knows:said";
+
+/// How a page's live address says it knows [`SAID`].
+const KNOWS_SAID: (&str, &str) = ("knows", "said");
+
+/// How the socket of a page that does not know an event is closed: any code but `1008`, on which a
+/// page opens again and gets a fresh snapshot, which holds what the event said.
+const OPEN_AGAIN: u16 = 4000;
+
 /// Why a page whose viewer may no longer see it is closed.
 const ACCESS_ENDED: &str = "Your access to this page ended; sign in again to see it.";
 
@@ -131,10 +142,17 @@ impl Pages {
     }
 
     /// Sends `text` to every open page whose viewer may still see it, as the cache says. When
-    /// it cannot say, the page gets it and the alarm asks GitHub right after.
-    pub async fn send(&self, text: &str) {
+    /// it cannot say, the page gets it and the alarm asks GitHub right after. A page opened from an
+    /// older version that does not know the kind `new` of the event opens again instead.
+    pub(crate) async fn send(&self, text: &str, new: Option<&str>) {
         let (open, unknown) = self.admitted(Asking::Cache).await;
         for socket in open {
+            if new.is_some_and(|new| !self.state.get_tags(&socket).iter().any(|tag| tag == new)) {
+                if let Err(error) = socket.close(Some(OPEN_AGAIN), Some("open again")) {
+                    worker::console_log!("a page did not close: {error}");
+                }
+                continue;
+            }
             // A page that went away is cleaned up by its close; the rest still get it.
             if let Err(error) = socket.send_with_str(text) {
                 worker::console_log!("a page missed an event: {error}");
@@ -315,6 +333,14 @@ pub(crate) async fn connect(
     url.query_pairs_mut()
         .append_pair(of.0, of.1)
         .append_pair("viewer", &serde_json::to_string(held)?);
+    let (name, value) = KNOWS_SAID;
+    if req
+        .url()?
+        .query_pairs()
+        .any(|(n, v)| n == name && v == value)
+    {
+        url.query_pairs_mut().append_pair(name, value);
+    }
     let mut init = RequestInit::new();
     init.with_headers(req.headers().clone());
     fetch(env, room, url.as_str(), &init).await
@@ -376,16 +402,15 @@ impl WorkRoom {
         };
         // Stored even when sending failed, so a failed send never makes the work observed again.
         let owed = outbox::send(&self.env, work).await;
-        // The review says where the merge stands, which GitHub's answer moved.
+        // The review says where the merge stands, which GitHub's answer moved, and what it now asks
+        // GitHub to show is owed only since: the alarm runs again at once to send it.
+        let mut told = None;
         if owed.as_ref().is_ok_and(|sent| sent.merge_ended) {
-            let again = work::Write {
-                statements: Vec::new(),
-                event: None,
-                derive: Derive::Review,
-                wake: None,
-            };
-            if let Err(error) = self.run(work, vec![again]).await {
-                worker::console_error!("work {work} does not say its merge ended: {error}");
+            match self.derive(work).await {
+                Ok(()) => told = Some(crate::now() as f64),
+                Err(error) => {
+                    worker::console_error!("work {work} does not say its merge ended: {error}");
+                }
             }
         }
         let due = if observing {
@@ -402,7 +427,10 @@ impl WorkRoom {
                 None
             }
         };
-        Ok([due, owed, untold].into_iter().flatten().reduce(f64::min))
+        Ok([due, owed, told, untold]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min))
     }
 
     /// Tells people that work `work` started or stopped waiting for them (`notify::tell`), and
@@ -414,13 +442,32 @@ impl WorkRoom {
     /// Asks GitHub where work `work` stands and runs what it found as writes.
     async fn observe(&self, work: &str) -> Result<Ended> {
         let config = Config::from(&self.env)?;
-        let observed = reconcile::observe(&self.env, &config, work).await?;
+        let observed = reconcile::observe(&self.env, &config, work).await;
+        // Evidence that could not be read is the host's own to read again: GitHub not answering
+        // says nothing of it.
+        if !observed.as_ref().is_ok_and(reconcile::Observed::derives)
+            && reconcile::unread(&self.env.d1("DB")?, work).await?
+        {
+            self.derive(work).await?;
+        }
+        let observed = observed?;
         self.run(work, observed.writes).await?;
         Ok(if observed.computing {
             Ended::Computing
         } else {
             Ended::Settled
         })
+    }
+
+    /// Derives the review of work `work` again, with nothing else to write.
+    async fn derive(&self, work: &str) -> Result<()> {
+        let again = work::Write {
+            statements: Vec::new(),
+            event: None,
+            derive: Derive::Review,
+            wake: None,
+        };
+        self.run(work, vec![again]).await
     }
 
     /// Runs `writes` on work `work`, one at a time while no other write to the work runs.
@@ -495,12 +542,14 @@ impl DurableObject for WorkRoom {
                 // Accepted before the snapshot is read: an event that lands meanwhile reaches
                 // this socket too, and the page drops what its snapshot already holds by
                 // sequence number, so nothing between the two is missed.
-                match &held {
-                    Held::Link { tag } => self
-                        .state
-                        .accept_websocket_with_tags(&pair.server, &[tag.as_str()]),
-                    Held::Person { .. } => self.state.accept_web_socket(&pair.server),
-                }
+                let link = match &held {
+                    Held::Link { tag } => Some(tag.as_str()),
+                    Held::Person { .. } => None,
+                };
+                let (knows, kind) = KNOWS_SAID;
+                let knows = param(knows).is_some_and(|v| v == kind).then_some(SAID);
+                let tags: Vec<&str> = link.into_iter().chain(knows).collect();
+                self.state.accept_websocket_with_tags(&pair.server, &tags);
                 pair.server.serialize_attachment(&held)?;
                 if matches!(held, Held::Person { .. }) {
                     self.watch().await?;
@@ -513,7 +562,7 @@ impl DurableObject for WorkRoom {
             }
             "/event" => {
                 Pages::of(&self.state, &self.env)
-                    .send(&req.text().await?)
+                    .send(&req.text().await?, None)
                     .await;
                 Response::empty()
             }

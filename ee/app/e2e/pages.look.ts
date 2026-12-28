@@ -5,9 +5,9 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { cutOff } from "./fit";
-import { connecting, openIndex, pick, settled, show } from "./host";
+import { connecting, onScreen, openIndex, pick, saidIn, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
-import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
+import { ADMIN, HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -105,9 +105,7 @@ for (const [name, world] of Object.entries(HOME_STATES)) {
   test(`home page: ${name}`, async ({ page }) => {
     // Signed in, `/` is what needs the person; the list of repositories is at `/repositories`.
     await show(page, world.home === "signed-out" ? "/" : "/repositories", world);
-    // Signed out the window holds the landing's story, which only scrolling plays, so a still of
-    // the whole page shows only its first frame drawn tall; the window shows that frame as it is.
-    await stills(page, `home/${name}`, world.home !== "signed-out");
+    await stills(page, `home/${name}`);
   });
 }
 
@@ -321,6 +319,59 @@ test("work page: a note from before a film that varies by itself changed still s
   await pick(page, VARIES.film);
   await expect(page.locator(".verdict [data-again]")).toContainText("Changed since note 1");
 });
+
+// Nobody is asked about it, so nobody else's yes is to take back either: only a person's own.
+test("work page: nobody takes back another person's looks right on a film that varies by itself", async ({ page }) => {
+  await show(page, REVIEW_PATH, { ...variesSinceLook(), viewer: ADMIN });
+  await pickVarying(page);
+  await expect(page.locator("[data-varies-note]")).toBeVisible();
+  await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+});
+
+test("work page: a person takes back their own looks right on a film that varies by itself", async ({ page }) => {
+  const taken: unknown[] = [];
+  page.on("request", (r) => {
+    taken.push(...saidIn(r));
+  });
+  await show(page, REVIEW_PATH, variesSinceLook());
+  await pickVarying(page);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(1);
+  await page.keyboard.press("u");
+  // It says that only their own is meant, so a page that is behind never takes back another's.
+  const [check, picture] = [VARIES.film.slice(0, VARIES.film.indexOf("/")), VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
+  await expect.poll(() => taken).toEqual([{ check, picture, say: "take_back", own: true }]);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+  await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
+});
+
+// The words take the room a short phone has for the film: it then scrolls under them, never over
+// them or under the verdict, which stays in reach.
+for (const [width, height] of [[412, 600], [360, 568]] as const) {
+  test(`work page: a film that varies by itself keeps clear of its words on a phone of ${width} by ${height}`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "a desk has the room");
+    await page.setViewportSize({ width, height });
+    await show(page, REVIEW_PATH, variesSinceLook());
+    await pickVarying(page);
+    await settled(page, true);
+    await onScreen(page);
+    const box = async (of: string) => (await page.locator(of).filter({ visible: true }).first().boundingBox())!;
+    const words = await box("[data-varies-note]");
+    expect((await box("figure.plate")).y, "the film starts below its words").toBeGreaterThanOrEqual(words.y + words.height);
+    await page.locator(".stage").evaluate((e) => e.scrollTo(0, e.scrollHeight));
+    const [film, verdict] = [await box(".plates > .film"), await box(".verdict")];
+    expect(film.y + film.height, "its timeline ends above the verdict").toBeLessThanOrEqual(verdict.y);
+    expect(verdict.y + verdict.height, "the verdict is in the window").toBeLessThanOrEqual(height);
+    await page.locator("[data-withdraw]").click();
+    await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+  });
+}
+
+/** Picks the film that varies by itself, out of its fold. */
+async function pickVarying(page: Page): Promise<void> {
+  await openIndex(page);
+  await page.locator("[data-fold-quiet]").click();
+  await pick(page, VARIES.film);
+}
 
 /** The strip's pushes and mara's looks, with the newest push's film found to vary by itself. */
 function variesSinceLook(): typeof STRIP.world {
