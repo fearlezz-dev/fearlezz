@@ -72,11 +72,11 @@ pub async fn refresh(env: &Env, pages: &Pages, work: &str) -> worker::Result<()>
     };
     review.merging = merging(&row, &review, merge);
     review.merge_withdrawn.clone_from(&row.merge_withdrawn);
+    // One another version of the host wrote, which this one cannot read, tells of none.
     let told = row
         .review
         .as_deref()
-        .map(work::read::<Review>)
-        .transpose()?;
+        .and_then(|r| work::read::<Review>(r).ok());
     let untrue =
         review.merge_withdrawn.is_none() && told.is_some_and(|r| r.merge_withdrawn.is_some());
     let text = serde_json::to_string(&review)?;

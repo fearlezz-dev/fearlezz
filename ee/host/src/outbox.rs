@@ -554,7 +554,7 @@ async fn unwanted(db: &D1Database, work: &str, row: &Row) -> worker::Result<Opti
         Some(DRAFTED.to_owned())
     } else if review.state == State::Approved {
         None
-    } else if unread != 0.0 {
+    } else if unread != 0.0 && review.state == State::Waits {
         Some("its films could not be checked at that moment".to_owned())
     } else {
         Some(format!("its review then said \"{}\"", review.title()))

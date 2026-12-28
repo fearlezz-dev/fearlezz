@@ -376,10 +376,15 @@ impl WorkRoom {
         };
         // Stored even when sending failed, so a failed send never makes the work observed again.
         let owed = outbox::send(&self.env, work).await;
-        // The review says where the merge stands, which GitHub's answer moved.
+        // The review says where the merge stands, which GitHub's answer moved, and what it now asks
+        // GitHub to show is owed only since: the alarm runs again at once to send it.
+        let mut told = None;
         if owed.as_ref().is_ok_and(|sent| sent.merge_ended) {
-            if let Err(error) = self.derive(work).await {
-                worker::console_error!("work {work} does not say its merge ended: {error}");
+            match self.derive(work).await {
+                Ok(()) => told = Some(crate::now() as f64),
+                Err(error) => {
+                    worker::console_error!("work {work} does not say its merge ended: {error}");
+                }
             }
         }
         let due = if observing {
@@ -396,7 +401,10 @@ impl WorkRoom {
                 None
             }
         };
-        Ok([due, owed, untold].into_iter().flatten().reduce(f64::min))
+        Ok([due, owed, told, untold]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min))
     }
 
     /// Tells people that work `work` started or stopped waiting for them (`notify::tell`), and
