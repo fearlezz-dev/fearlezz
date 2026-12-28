@@ -315,6 +315,8 @@ struct Run<'a> {
     branch: Option<String>,
     /// The default branch, when a push to it started this CI run: its pictures go as taken.
     pushed_default: Option<String>,
+    /// The films the base branch's CI saved, for the CI run of a pull request.
+    saved: Option<crate::varies::Saved>,
     prepared: bool,
     held: Option<Hold>,
     started: Instant,
@@ -358,6 +360,10 @@ pub(crate) fn run(
         .as_ref()
         .and_then(|o| o.workflow.pushed_default())
         .map(str::to_string);
+    let saved = out.as_ref().and_then(|o| {
+        let platform = leg.as_ref().and_then(legs::Leg::platform_name);
+        crate::varies::Saved::of(&o.workflow, platform)
+    });
     let mut report = if let Some(out) = out {
         Report::ci(ctx, &wt, &targets, out, leg.as_ref())?
     } else {
@@ -386,6 +392,7 @@ pub(crate) fn run(
         fresh,
         branch,
         pushed_default,
+        saved,
         prepared: false,
         held: None,
         started: Instant::now(),
@@ -530,6 +537,7 @@ impl Run<'_> {
                 &result,
                 &self.stage,
                 self.pushed_default.as_deref(),
+                self.saved.as_ref(),
             )?
         } else {
             None
@@ -862,7 +870,8 @@ fn red_before_green(
 /// Compares the stills and films of a green check with the base commit, says what it found,
 /// and records the comparison against it. The look it made, if any. On a push to the default
 /// branch (`pushed_default`) nothing is compared: its pull request showed what changed, so
-/// the pictures go as taken, with no before and no run on the base.
+/// the pictures go as taken, with no before and no run on the base. A film that would ask for a
+/// look is compared with the one in `saved` too.
 fn look_at(
     ctx: &Ctx,
     wt: &Worktree,
@@ -870,6 +879,7 @@ fn look_at(
     result: &RunResult,
     stage: &str,
     pushed_default: Option<&str>,
+    saved: Option<&crate::varies::Saved>,
 ) -> Result<Option<look::Look>> {
     // A check that takes pictures is compared even without any, so all gone shows.
     let has_media = look::has_media(result);
@@ -912,6 +922,10 @@ fn look_at(
         ),
         Err(e) => Err(anyhow::anyhow!("the base checkout failed: {e:#}")),
     };
+    let base_key = before
+        .as_ref()
+        .ok()
+        .and_then(|run| Some(run.as_ref()?.key.clone()));
     let outcome = look::look(check, result, before, &ctx.git.common, &wt.base, ctx.now)
         .map_err(|e| e.context(format!("look {} failed", check.id)))?;
     let looked = match &outcome {
@@ -928,7 +942,10 @@ fn look_at(
             );
             Ok(None)
         }
-        look::LookOutcome::Done(l) => {
+        look::LookOutcome::Done(mut l) => {
+            if let (Some(saved), Some(key)) = (saved, &base_key) {
+                saved.tell(&mut l, key);
+            }
             match &l.no_before {
                 Some(why) => println!("look {}: no before ({why}); {}", check.id, l.counts()),
                 None => println!("look {}: {}", check.id, l.counts()),

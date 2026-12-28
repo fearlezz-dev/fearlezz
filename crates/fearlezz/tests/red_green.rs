@@ -1800,3 +1800,38 @@ fn a_proof_line_nobody_can_read_on_the_base_commit_is_no_broken_base() {
         out.stdout
     );
 }
+
+/// Nor is a JUnit or coverage report cut short there: only the tests it names say so.
+#[test]
+fn a_test_report_cut_short_on_the_base_commit_neither_shows_nor_hides_a_fix() {
+    let lcov = r#"tests = "junit"
+coverage = "lcov""#;
+    let measures = r#"printf 'SF:src/value\nDA:1,1\n' > "$FEARLEZZ_OUT/lcov.info"
+grep -q 2 src/value && echo end_of_record >> "$FEARLEZZ_OUT/lcov.info"
+exit $r"#;
+    let junit = "grep -q 2 src/value && echo '</testsuite>'";
+    let coverage = [("tests = \"junit\"", lcov), ("exit $r", measures)];
+    for edits in [&[("echo '</testsuite>'", junit)][..], &coverage] {
+        let repo = junit_repo();
+        let mut config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+        for (from, to) in edits {
+            config = config.replace(from, to);
+        }
+        repo.git(&["switch", "-q", "main"]);
+        repo.write("fearlezz.toml", &config);
+        repo.commit("a report that breaks off");
+        repo.git(&["switch", "-q", "change"]);
+        repo.git(&["merge", "-q", "--no-edit", "main"]);
+        change(&repo, PASSES_ANYWAY, "fix: the value is two");
+        let (out, _) = ci(&repo);
+        assert!(!out.ok, "{}", out.stdout);
+        let said = "not red before green tests";
+        assert!(out.stdout.contains(said), "{}", out.stdout);
+        repo.write("tests/new.sh", SHOWS_IT);
+        repo.commit("fix: a test that shows it");
+        let (out, _) = ci(&repo);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        let said = "failed on the base, passed here: tests/new.sh::works";
+        assert!(out.stdout.contains(said), "{}", out.stdout);
+    }
+}

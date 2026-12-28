@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Repo, executable};
+use common::{Repo, edit_stored, executable};
 
 /// A linter that flags every line containing TODO (gate) or XXX (flag), anywhere in src.
 const CONFIG: &str = r#"
@@ -46,28 +46,6 @@ fn reading_findings_another_way_runs_the_check_again() {
     );
     let out = repo.fz(&["run", "lint"]);
     assert!(!out.stdout.contains("1 reused"), "{}", out.stdout);
-}
-
-/// Leaves every stored result as `edit` makes it.
-fn edit_stored(repo: &Repo, edit: impl Fn(&mut serde_json::Value)) {
-    let mut edited = 0;
-    for key in std::fs::read_dir(repo.path(".git/fearlezz/results")).unwrap() {
-        let key = key.unwrap().path();
-        if !key.is_dir() {
-            continue;
-        }
-        for file in std::fs::read_dir(key).unwrap() {
-            let file = file.unwrap().path();
-            if file.extension().is_some_and(|e| e == "json") {
-                let bytes = std::fs::read(&file).unwrap();
-                let mut result = serde_json::from_slice(&bytes).unwrap();
-                edit(&mut result);
-                std::fs::write(&file, serde_json::to_vec(&result).unwrap()).unwrap();
-                edited += 1;
-            }
-        }
-    }
-    assert!(edited > 0);
 }
 
 /// Leaves a result as a Fearlezz stored it that passed a report it could not read.

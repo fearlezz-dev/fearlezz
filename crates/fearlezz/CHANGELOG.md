@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.18.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.17.0...v0.18.0) (2026-12-28)
+
+
+### Features
+
+* a film that varies by itself asks nobody to look, and its page says why ([#268](https://github.com/fearlezz-dev/fearlezz/issues/268)) ([bc03e68](https://github.com/fearlezz-dev/fearlezz/commit/bc03e6884aad43c089e5b29c696525fe768b6711))
+* a film that varies by itself is told from one the change made different ([#272](https://github.com/fearlezz-dev/fearlezz/issues/272)) ([5e7c257](https://github.com/fearlezz-dev/fearlezz/commit/5e7c257fbfd3a8951a5d34c85ecc670a21576689))
+* a work's page says what was asked and where each part stands ([#266](https://github.com/fearlezz-dev/fearlezz/issues/266)) ([2482bbc](https://github.com/fearlezz-dev/fearlezz/commit/2482bbc64a7371117ee886306d458a07aed86c49))
+
+
+### Bug Fixes
+
+* a report nobody can read fails its check however well the tool ended ([#271](https://github.com/fearlezz-dev/fearlezz/issues/271)) ([a676e17](https://github.com/fearlezz-dev/fearlezz/commit/a676e177e71875e195d086727f2932da1a3d2737))
+
 ## [0.17.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.16.0...v0.17.0) (2026-12-28)
 
 

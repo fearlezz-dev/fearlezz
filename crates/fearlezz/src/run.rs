@@ -143,10 +143,13 @@ pub(crate) fn execute(
         count: tests,
         cases,
         skipped,
+        unread,
     } = count_tests(check, &run, &mut errors);
-    if tests == Some(0) || cases.iter().any(|c| c.failed) {
+    // The tests after a report's cut may have failed.
+    if tests == Some(0) || cases.iter().any(|c| c.failed) || !unread.is_empty() {
         passed = false;
     }
+    errors.extend(unread);
     let why = (!passed).then(|| {
         never.unwrap_or_else(|| {
             // An exit its findings explain is not what failed it, but for a test that failed too.
@@ -186,6 +189,7 @@ pub(crate) fn execute(
         skipped,
         reports_read: true,
         joined_judged: true,
+        readers: crate::read::READERS,
         why,
         before_why: crate::store::BeforeWhy::default(),
         dir,
@@ -302,10 +306,9 @@ fn cover(
         .and_then(|code| coverage.findings(run, changed, &code))
     {
         Ok(m) => {
-            *passed &= !m
-                .found
-                .iter()
-                .any(|f| f.level == crate::findings::Level::Gate);
+            let gate = |f: &crate::findings::Finding| f.level == crate::findings::Level::Gate;
+            *passed &= m.unread.is_empty() && !m.found.iter().any(gate);
+            errors.splice(0..0, m.unread);
             findings.extend(m.found);
             append(&run.out.join(crate::read::LOG), &m.log)?;
             findings.sort_by(|a, b| (b.level, &a.file, a.line).cmp(&(a.level, &b.file, b.line)));
@@ -332,6 +335,7 @@ fn count_tests(
             count: None,
             cases: Vec::new(),
             skipped: Vec::new(),
+            unread: Vec::new(),
         };
     };
     let mut counted = Counted {
@@ -341,6 +345,7 @@ fn count_tests(
         })),
         cases: read.cases,
         skipped: read.skipped,
+        unread: read.unread,
     };
     for case in counted.cases.iter_mut().filter(|c| c.flaky) {
         case.failed = !check.flaky_tests.is_match(&case.name);

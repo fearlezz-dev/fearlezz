@@ -187,6 +187,11 @@ pub struct Check {
     /// in for a run only with this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined_judged: Option<bool>,
+    /// Which reading of JUnit and coverage reports judged it, counted up when a report that
+    /// passed before fails. An older Fearlezz passed one that breaks off and did not say so, so
+    /// a pass of a check that reads such a report stands in for a run only with this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readers: Option<u32>,
     /// The whole command.
     pub run: String,
     /// The stage it belongs to.

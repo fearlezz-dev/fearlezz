@@ -158,5 +158,12 @@ pub(crate) async fn checked(
     for look in &mut proof.looks {
         saved.check(look, &held);
     }
+    // Whether a picture shows a gate's claim is for its legs' looks to say.
+    let gate = work::Gate {
+        run: &run.id,
+        head: &run.head,
+        proof: &mut proof,
+    };
+    work::hear_legs(db, &run.work, vec![gate]).await;
     proof
 }
