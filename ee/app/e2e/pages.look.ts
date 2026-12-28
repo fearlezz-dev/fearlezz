@@ -321,28 +321,35 @@ test("work page: a note from before a film that varies by itself changed still s
 });
 
 // Nobody is asked about it, so nobody else's yes is to take back either: only a person's own.
-test("work page: a person takes back only their own looks right on a film that varies by itself", async ({ page }) => {
+test("work page: nobody takes back another person's looks right on a film that varies by itself", async ({ page }) => {
   await show(page, REVIEW_PATH, { ...variesSinceLook(), viewer: ADMIN });
-  await openIndex(page);
-  await page.locator("[data-fold-quiet]").click();
-  await pick(page, VARIES.film);
+  await pickVarying(page);
   await expect(page.locator("[data-varies-note]")).toBeVisible();
   await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+});
 
-  const taken: string[] = [];
+test("work page: a person takes back their own looks right on a film that varies by itself", async ({ page }) => {
+  const taken: unknown[] = [];
   page.on("request", (r) => {
-    if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) taken.push(r.postDataJSON().picture);
+    if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) taken.push(r.postDataJSON());
   });
   await show(page, REVIEW_PATH, variesSinceLook());
-  await openIndex(page);
-  await page.locator("[data-fold-quiet]").click();
-  await pick(page, VARIES.film);
+  await pickVarying(page);
   await expect(page.locator("[data-withdraw]")).toHaveCount(1);
   await page.keyboard.press("u");
-  await expect.poll(() => taken).toEqual([VARIES.film.slice(VARIES.film.indexOf("/") + 1)]);
+  // It says that only their own is meant, so a page that is behind never takes back another's.
+  const [check, picture] = [VARIES.film.slice(0, VARIES.film.indexOf("/")), VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
+  await expect.poll(() => taken).toEqual([{ check, picture, own: true }]);
   await expect(page.locator("[data-withdraw]")).toHaveCount(0);
   await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
 });
+
+/** Picks the film that varies by itself, out of its fold. */
+async function pickVarying(page: Page): Promise<void> {
+  await openIndex(page);
+  await page.locator("[data-fold-quiet]").click();
+  await pick(page, VARIES.film);
+}
 
 /** The strip's pushes and mara's looks, with the newest push's film found to vary by itself. */
 function variesSinceLook(): typeof STRIP.world {

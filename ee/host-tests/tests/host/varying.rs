@@ -392,6 +392,11 @@ pub(crate) fn films_that_cannot_be_read_are_read_again_soon_though_github_fails(
     unreadable(&base, || {
         observed_again(917);
         assert_eq!(standing(917), (false, true), "a person is asked");
+        // GitHub did answer, whatever the films say.
+        let writer = sign_in("writer-code", "/");
+        let said = admin::check_again(&writer, branch).json();
+        assert_eq!(said["checked"], true, "{said:#}");
+        assert_eq!(said["review"]["state"], "waits", "{said:#}");
         // Each look doubles the wait, which never passes ten minutes.
         for look in 1..=6 {
             let due = looked_without_github(917);
@@ -456,12 +461,15 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
     let right = looks_right("home.webm");
     let shown = |attempt: &Job, films: &Films, run: u64| {
         let files = films.files().map(|(path, bytes)| (path, bytes.to_vec()));
-        proven(
+        let id = proven(
             attempt,
             &look(films, &base, run, |_| {}),
             &files,
             &json!({}),
-        )
+        );
+        // GitHub names the job, so a newer attempt of it replaces this one.
+        attempt.picked_up("proof");
+        id
     };
     let yes = |run: &str, who: &str| {
         let answer = say(run, "verdicts", Some(who), &[], &right);

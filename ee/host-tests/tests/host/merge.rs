@@ -405,7 +405,7 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft()
     let review = once_draft(848, true);
     assert_eq!(review["merging"], Value::Null, "{review:#}");
     assert_eq!(owed_merge(848), Vec::<Value>::new(), "nothing owed GitHub");
-    says_withdrawn(848, &head, "it had become a draft");
+    says_withdrawn(848, &head, "its pull request had become a draft");
 
     // Ready again: a person is asked again, and the old yes merges nothing.
     github.merges_again("owner/review", 848);
@@ -417,7 +417,7 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft()
     merging(848, "ready");
     wakes(848);
     merging(848, "ready");
-    says_withdrawn(848, &head, "it had become a draft");
+    says_withdrawn(848, &head, "its pull request had become a draft");
     assert_eq!(
         github.merges("owner/review", 848),
         Vec::<Value>::new(),

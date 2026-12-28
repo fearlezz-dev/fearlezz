@@ -344,11 +344,14 @@ function stuckWorld(viewer: Viewer): World {
   };
 }
 
+/** Why a merge was withdrawn, as the host words it. */
+export const WITHDRAWN = 'The merge asked for at 8f3c2a1 was withdrawn: its review then said "The proof of 8f3c2a1 failed". Once it is ready to merge, ask again.';
+
 /** A proven work whose merge stands as `merging`, shown to `viewer`. */
-export function mergeWorld(merging: Merging, viewer: Viewer = WRITER): World {
+export function mergeWorld(merging: Merging, viewer: Viewer = WRITER, more: Partial<Review> = {}): World {
   return {
     viewer,
-    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging }) })),
+    live: live(snapshot([run("r2", HEAD, "done", allPassed()), earlierRun], { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging, ...more }) })),
   };
 }
 
@@ -672,6 +675,8 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       why: "GitHub would not merge it: the Fearlezz app may not merge in this repository. It needs the permissions Contents write and Pull requests write.",
     }),
   },
+  // The merge a person asked for was withdrawn when a rerun failed, and it passes again.
+  "merge-withdrawn": { world: mergeWorld({ kind: "ready" }, WRITER, { merge_withdrawn: WITHDRAWN }) },
   failed: {
     world: {
       viewer: WRITER,

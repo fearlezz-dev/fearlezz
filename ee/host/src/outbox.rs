@@ -16,16 +16,16 @@
 //! longer installed) is blocked with its reason, kept to show, until the review asks for another
 //! body. A completed check run that goes back to running is a new one (GitHub keeps a completed
 //! one completed): its generation counts up. Once the pull request is closed only its head's
-//! check run is still updated, and the review asks for no other comment; one it asked for before
-//! is still sent.
+//! check run is still updated, and the review asks for no other comment, but for one that still
+//! tells of a withdrawn merge; one it asked for before is still sent.
 //!
 //! A merge is a squash merge of exactly the head it was asked for (GitHub refuses it once the
 //! head moved), whose commit is the pull request's title. It is owed until GitHub says it
 //! merged; one GitHub refuses (not mergeable, the head moved, the app may not) is blocked with
 //! GitHub's reason in plain words, which the review says (`Review::merging`), until a person asks
 //! again: a merge is never sent by itself later, whatever the app may do by then. One whose
-//! review no longer passes when it is due, or whose pull request became a draft, is withdrawn, never sent, and
-//! the review says why (`Review::merge_withdrawn`) until a person asks again.
+//! review no longer passes when it is due, or whose pull request became a draft, is withdrawn,
+//! never sent, and the review says why (`Review::merge_withdrawn`) until a person asks again.
 //!
 //! Every query of the outbox is here, so the store under it can move.
 

@@ -860,19 +860,15 @@ pub(crate) fn wake_by(work: &str, at: f64) -> Statement {
     )
 }
 
-/// The statement that makes work `work` due again on its cadence, half a minute doubling to ten,
-/// since something its review needs could not be read. It counts as a hint, so an observing that
-/// goes on keeps this time instead of its own.
+/// The statement that makes work `work` due on its cadence, within ten minutes, or sooner when it
+/// already is, since something its review needs could not be read. It is no hint: GitHub has
+/// nothing new to say, so an observing that goes on still counts for Check again, and
+/// `schedule` keeps the cadence from there.
 pub(crate) fn again(work: &str) -> Statement {
     Statement::new(
-        "UPDATE works SET hinted = hinted + 1, due = ?2 + COALESCE(due_step, ?3), \
-         due_step = MIN(2 * COALESCE(due_step, ?3), ?4) WHERE id = ?1",
-        [
-            work.into(),
-            (now() as f64).into(),
-            FIRST_STEP.into(),
-            LONGEST_STEP.into(),
-        ],
+        "UPDATE works SET due = MIN(COALESCE(due, ?2 + COALESCE(due_step, ?3)), \
+         ?2 + COALESCE(due_step, ?3)) WHERE id = ?1",
+        [work.into(), (now() as f64).into(), FIRST_STEP.into()],
     )
 }
 
