@@ -4,7 +4,8 @@
 //! A film whose frames are `yuv420p` (what VP9 and H.264 recordings hold) is read as those
 //! planes at its own size, so ffmpeg neither converts nor scales it: the comparison does both,
 //! the same way here, on CI and in the proof host's page. Other pictures (a PNG still, a GIF's
-//! palette) are read as RGB.
+//! palette) are read as RGB. Whether nothing is on one ([`blank`]) is read apart from that, at
+//! its own size and, but for such a film, with what is see through.
 //!
 //! Films are read twice: once for the states' timing and thumbnails, and once more, both
 //! films in step along their time, for the pixel diffs. Only the states a few seconds around the
@@ -91,11 +92,24 @@ impl Film {
         let pick = (starts.len() * 2 <= self.cut.frames).then_some(starts);
         Frames::open(
             &self.path,
-            self.format,
-            (self.cut.w, self.cut.h),
+            pix_fmt(self.format),
+            self.format.len(self.cut.w, self.cut.h),
             self.times.clone(),
             pick,
         )
+    }
+
+    /// The last frame `frames`, its second read, gave.
+    fn picture<'a>(&self, frames: &'a Frames) -> Result<Picture<'a>> {
+        frames.picture(self.format, (self.cut.w, self.cut.h))
+    }
+}
+
+/// What ffmpeg calls a format the comparison reads.
+fn pix_fmt(format: Format) -> &'static str {
+    match format {
+        Format::Yuv420 => "yuv420p",
+        Format::Rgb => "rgb24",
     }
 }
 
@@ -115,9 +129,9 @@ pub(crate) fn decode(path: &Path) -> Result<Film> {
         Format::Rgb
     };
     let mut cut = Cut::new(w, h, times.len());
-    let mut frames = Frames::open(path, format, (w, h), times, None)?;
+    let mut frames = Frames::open(path, pix_fmt(format), format.len(w, h), times, None)?;
     while let Some((_, start, dur)) = frames.advance()? {
-        cut.push(&frames.picture()?, start, dur)
+        cut.push(&frames.picture(format, (w, h))?, start, dur)
             .with_context(|| format!("reading frames of {}", path.display()))?;
     }
     Ok(Film {
@@ -187,8 +201,108 @@ impl Reread for Again<'_> {
         let Some((index, _, _)) = frames.advance()? else {
             return Ok(None);
         };
-        Ok(Some((index, frames.picture()?)))
+        Ok(Some((index, self.film.picture(frames)?)))
     }
+}
+
+/// How far apart the samples of one frame of a compressed film may be, of 255, and for how many
+/// frames in a row and seconds, before that is something on it: a frame that is coded anew comes
+/// out rough and settles. The seconds are for a recorder that keeps only what changed, whose one
+/// frame may be a screen that stood still. Plain films as Playwright records them (VP8) came out
+/// up to 6 apart for at most 2 frames, those of H.264 not at all, while a card one or two shades
+/// off its page, no further apart, stays. What is that faint and that short is not told from
+/// noise, and VP9 made in a hurry leaves noise that stays, so a plain one may not be called blank.
+const ROUGH: u8 = 8;
+const SETTLES: usize = 3;
+const SETTLES_WITHIN: f64 = 0.5;
+
+/// How far the brightness and the colour of the same films wander from first to last frame: at
+/// most 2 and 8.
+const DRIFT: [u8; 3] = [3, 8, 8];
+
+/// Whether a still or film shows one colour from edge to edge and from start to end, so nothing
+/// is on it. It reads no further than the first frame that shows something. Exact, what is see
+/// through included, but for what compression does to a film ([`ROUGH`], [`SETTLES`],
+/// [`SETTLES_WITHIN`], [`DRIFT`]), which is read without what is see through, as the comparison
+/// reads it.
+pub(crate) fn blank(path: &Path) -> Result<bool> {
+    let Probe {
+        w,
+        h,
+        format,
+        times,
+    } = probe(path)?;
+    if format == "yuv420p" {
+        blank_planes(path, (w, h), times)
+    } else {
+        blank_exactly(path, w * h * 4, times)
+    }
+}
+
+/// [`blank`] of pictures read as they are: each frame is the first pixel of the first one.
+fn blank_exactly(path: &Path, len: usize, times: Vec<(f64, f64)>) -> Result<bool> {
+    let mut frames = Frames::open(path, "rgba", len, times, None)?;
+    let mut first: Option<Vec<u8>> = None;
+    while frames.advance()?.is_some() {
+        let pixel = &frames.buf[..4];
+        // Every pixel is the one before it, so the first stands for all.
+        if frames.buf[4..] != frames.buf[..len - 4]
+            || *first.get_or_insert_with(|| pixel.to_vec()) != pixel
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// [`blank`] of a compressed film.
+fn blank_planes(path: &Path, (w, h): (usize, usize), times: Vec<(f64, f64)>) -> Result<bool> {
+    let yuv = Format::Yuv420;
+    let mut frames = Frames::open(path, pix_fmt(yuv), yuv.len(w, h), times, None)?;
+    let mut film = [(u8::MAX, u8::MIN); 3];
+    // How many frames in a row were rough, and when the first of them came.
+    let (mut rough, mut since) = (0, 0.0);
+    while let Some((_, start, _)) = frames.advance()? {
+        // By when the next frame comes: a WebM does not say how long each is shown.
+        if rough > 0 && start - since > SETTLES_WITHIN {
+            return Ok(false);
+        }
+        let (luma, chroma) = frames.buf.split_at(w * h);
+        let (blue, red) = chroma.split_at(chroma.len() / 2);
+        let mut even = true;
+        for ((plane, all), drift) in [luma, blue, red].iter().zip(&mut film).zip(DRIFT) {
+            let Some((lo, hi)) = spread(plane, ROUGH) else {
+                return Ok(false);
+            };
+            even &= lo == hi;
+            *all = (all.0.min(lo), all.1.max(hi));
+            if all.1 - all.0 > drift.max(hi - lo) {
+                return Ok(false);
+            }
+        }
+        if rough == 0 {
+            since = start;
+        }
+        rough = if even { 0 } else { rough + 1 };
+        if rough > SETTLES {
+            return Ok(false);
+        }
+    }
+    // One that ends before it settled may as well have something on it.
+    Ok(rough == 0)
+}
+
+/// The least and the most of `samples`, or none as soon as they are more than `most` apart.
+fn spread(samples: &[u8], most: u8) -> Option<(u8, u8)> {
+    let first = *samples.first()?;
+    // Most plain planes hold one value, which comparing them as a whole tells at once.
+    if samples.get(1..) == samples.get(..samples.len() - 1) {
+        return Some((first, first));
+    }
+    samples.iter().try_fold((first, first), |(lo, hi), v| {
+        let (lo, hi) = (lo.min(*v), hi.max(*v));
+        (hi - lo <= most).then_some((lo, hi))
+    })
 }
 
 /// A film's frames as ffmpeg streams them, one at a time, in its own size.
@@ -200,8 +314,6 @@ struct Frames {
     times: Vec<(f64, f64)>,
     /// When only some frames are asked for, their indices in the film, in order.
     pick: Option<Vec<usize>>,
-    format: Format,
-    size: (usize, usize),
     /// How many frames ffmpeg sent.
     sent: usize,
     /// The last frame read.
@@ -214,13 +326,13 @@ struct Frames {
 }
 
 impl Frames {
-    /// Streams every frame in `format` at the film's own `size`, or with `pick` only the
-    /// frames at those indices (ascending). Times come from the probe, never from ffmpeg's
-    /// output.
+    /// Streams every frame at the film's own size in `pix_fmt`, `len` bytes each, or with
+    /// `pick` only the frames at those indices (ascending). Times come from the probe, never
+    /// from ffmpeg's output.
     fn open(
         path: &Path,
-        format: Format,
-        size: (usize, usize),
+        pix_fmt: &str,
+        len: usize,
         times: Vec<(f64, f64)>,
         pick: Option<Vec<usize>>,
     ) -> Result<Frames> {
@@ -230,10 +342,6 @@ impl Frames {
             // The filter still decodes every frame, but sends only these.
             cmd.args(["-vf", &format!("select='{}'", any_frame(pick))]);
         }
-        let pix_fmt = match format {
-            Format::Yuv420 => "yuv420p",
-            Format::Rgb => "rgb24",
-        };
         let mut child = cmd
             .args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt"])
             .args([pix_fmt, "-"])
@@ -264,10 +372,8 @@ impl Frames {
             errors,
             times,
             pick,
-            format,
-            size,
             sent: 0,
-            buf: vec![0u8; format.len(size.0, size.1)],
+            buf: vec![0u8; len],
             read: 0,
             end: 0.0,
             done: false,
@@ -319,9 +425,9 @@ impl Frames {
         Ok(Some((index, start, dur)))
     }
 
-    /// The last frame read.
-    fn picture(&self) -> Result<Picture<'_>> {
-        Picture::new(self.format, self.size.0, self.size.1, &self.buf)
+    /// The last frame read, asked for in `format` at `size`.
+    fn picture(&self, format: Format, (w, h): (usize, usize)) -> Result<Picture<'_>> {
+        Picture::new(format, w, h, &self.buf)
             .with_context(|| format!("reading frames of {}", self.path.display()))
     }
 }
