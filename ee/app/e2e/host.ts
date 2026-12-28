@@ -6,6 +6,7 @@ import type { Page, Route } from "@playwright/test";
 import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
 import type { Push } from "../src/push";
+import type { Releases } from "../src/releases";
 import type { Settings } from "../src/settings";
 import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
 
@@ -24,6 +25,8 @@ export type World = {
   works?: Record<string, Live>;
   /** The repository's stored health, which a repository page reads. */
   health?: Health;
+  /** What the host answers for the repository's releases; none is a host that cannot say. */
+  releases?: Releases | undefined;
   /** What the home page is told: a signed in person's home, or nobody signed in. */
   home?: Home | "signed-out";
   /** What the landing page shows of the host's own proof; its pictures load from `files`
@@ -93,6 +96,7 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     }
     if (url.pathname === "/api/v2/landing") return world.landing ? route.fulfill({ json: world.landing }) : route.fulfill({ status: 404, json: { error: "not found" } });
     if (url.pathname.startsWith("/api/v2/health/")) return world.health ? route.fulfill({ json: world.health }) : route.fulfill({ status: 404, json: { error: "not found" } });
+    if (url.pathname.startsWith("/api/v2/releases/")) return world.releases ? route.fulfill({ json: world.releases }) : route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } });
     if (url.pathname.startsWith("/api/v2/viewer/")) return route.fulfill({ json: world.viewer ?? { login: null } });
     if (url.pathname.endsWith("/grant")) {
       const run = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");

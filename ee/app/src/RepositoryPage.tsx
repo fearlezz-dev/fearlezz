@@ -1,25 +1,26 @@
-// A repository's page, in the shell: its name and where its default branch stands, then its
-// sections stacked, each in the form that answers it best. 1 open work, live from the listing;
+// A repository's page, in the shell: its name and where its default branch stands, what needs
+// action with the way to it (`guidance.ts`), then its sections stacked, each in the form that answers it best. 1 open work, live from the listing;
 // 2 how a run spends its time, one lane per CI job; 3 health with what is flaky; 4 each check
-// with its time trend; 5 releases; 6 admin, what the automation could not settle by itself
+// with its time trend; 5 published releases (`ReleasesSection.tsx`); 6 admin, what the automation could not settle by itself
 // (`Admin.tsx`). Keys 1 to 6 jump to a section, in the page's one scrolling region; the palette
 // offers the same jumps. Health, time and checks read the host's stored health of the
-// repository; nothing here asks GitHub.
+// repository; only the releases are GitHub's, which the host asks for.
 
-import { For, type JSX, Match, Show, Switch, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Match, Show, Switch, createComputed, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { ago } from "./ago";
 import { passRate } from "./checks";
 import { Sketch } from "./draw/Sketch";
 import { type Rng, box, hatch, ln, seg } from "./draw/pencil";
 import { AdminSection, adminKeys } from "./AdminSection";
-import type { Admin } from "./admin";
+import type { AdminRead } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
+import { type Step, calmLine, guidance, unknownInCi, partLine } from "./guidance";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
-import { Button } from "./parts/Button";
+import { Button, LinkButton } from "./parts/Button";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
@@ -31,6 +32,7 @@ import {
   SECTIONS,
   type SectionId,
   type Works,
+  branchStands,
   dur,
   failsMost,
   openSummary,
@@ -42,6 +44,7 @@ import {
   steps,
   trend,
 } from "./repository";
+import { ReleasesSection } from "./ReleasesSection";
 import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { commands } from "./shell/commands";
 import { Frame } from "./shell/Frame";
@@ -73,7 +76,11 @@ export function RepositoryPage(props: { repository: string }) {
     },
   );
   const [health, { refetch }] = createResource(() => props.repository, healthOf);
-  const [admin, setAdmin] = createSignal<Admin>();
+  const [adminRead, setAdminRead] = createSignal<AdminRead>({ kind: "loading" });
+  const admin = () => {
+    const read = adminRead();
+    return read.kind === "admin" ? read.admin : undefined;
+  };
   onCleanup(() => {
     stop();
     clearInterval(tick);
@@ -81,13 +88,17 @@ export function RepositoryPage(props: { repository: string }) {
   document.title = `${props.repository} · Fearlezz`;
   const name = () => list.state?.repository ?? props.repository;
   const shown = () => status() !== "gone" && !!list.state;
+  // Sections once shown stay, whatever is asked again or changes.
+  const [laid, setLaid] = createSignal(false);
   // No open work: the health decides between the sections and a fresh sheet, so neither is
   // drawn until it came.
   const blank = () => !!list.state && openWork(list.state).length === 0;
-  const deciding = () => blank() && health.loading;
-  // A repository nothing has proven yet: no open work, and no CI run ended with its proof.
-  const fresh = () => blank() && !health.loading && !health.error && health()?.runs === 0;
+  const deciding = () => !laid() && blank() && health.loading;
+  // A repository nothing has proven yet: no open work, no CI run ended with its proof, and
+  // nothing to do about its default branch.
+  const fresh = () => !laid() && blank() && !health.loading && !health.error && health()?.runs === 0 && guidance(list.state!, undefined).length === 0;
   const sectioned = () => shown() && !deciding() && !fresh();
+  createEffect(() => sectioned() && setLaid(true));
   onMount(() => {
     const keys = (e: KeyboardEvent) => {
       if (!sectioned() || paletteOpen() || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
@@ -138,6 +149,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
+              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut, unknownInCi(state()))} part={partLine(adminRead(), state().cut, unknownInCi(state()))} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
@@ -165,15 +177,13 @@ export function RepositoryPage(props: { repository: string }) {
                 </Healthy>
               </Section>
               <Section id="releases" n={5}>
-                <Sheet n={5} title="Releases">
-                  <Ghost shape={<GhostRows rows={2} />} fill={<Fill icon={<Icon name="commit" />}>The host keeps no releases yet.</Fill>} />
-                </Sheet>
+                <ReleasesSection repository={name()} now={now()} />
               </Section>
               <Section id="admin" n={6}>
                 <AdminSection
                   repository={name()}
                   now={now()}
-                  onAdmin={setAdmin}
+                  onRead={setAdminRead}
                   sheet={(title, sum, body) => (
                     <Sheet n={6} title={title} sum={sum}>
                       {body}
@@ -202,9 +212,9 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
         </h1>
         <Show when={props.main}>
           {(main) => (
-            <a class={`rp-main is-${main().standing}`} href={main().path} data-main data-state={main().standing}>
+            <a class={`rp-main is-${branchStands(main())}`} href={main().path} data-main data-state={branchStands(main())}>
               <code>{main().work.branch}</code>
-              <span class="rp-main-word">{main().word}</span>
+              <span class="rp-main-word">{branchStands(main()) === "local" ? "local run" : main().word}</span>
               <span class="rp-quiet">{ago(props.now - main().active)}</span>
             </a>
           )}
@@ -214,6 +224,59 @@ function Head(props: { repository: string; main: Listed | undefined; now: number
         <Jumps sections={SECTIONS} />
       </Show>
     </header>
+  );
+}
+
+/** What needs action, the most pressing first, each with the way to it; the line `calm` when
+ * nothing does, and `part` below the steps when they may not be all. A step keeps its row, and so
+ * the focus on it, while what it says changes; once the first change is settled, its row names the
+ * next one. */
+function Guide(props: { steps: Step[]; calm: string; part: string | undefined }) {
+  const [kept, keep] = createStore<{ steps: Step[] }>({ steps: [] });
+  createComputed(() => keep("steps", reconcile(props.steps, { key: "kind" })));
+  return (
+    <section class="rp-guide" aria-label="What needs action" data-guide>
+      <Sheet title="What needs action">
+        <Show when={kept.steps.length > 0} fallback={<p class="rp-note">{props.calm}</p>}>
+          <ol class="rp-rows">
+            <For each={kept.steps}>{(step) => <GuideRow step={step} />}</For>
+          </ol>
+          <Show when={props.part}>
+            {(part) => (
+              <p class="rp-note rp-part" data-part>
+                {part()}
+              </p>
+            )}
+          </Show>
+        </Show>
+      </Sheet>
+    </section>
+  );
+}
+
+function GuideRow(props: { step: Step }) {
+  const step = () => props.step;
+  const go = (e: MouseEvent) => {
+    const s = step();
+    if (!("section" in s)) return;
+    e.preventDefault();
+    jump(s.section);
+  };
+  const href = () => {
+    const s = step();
+    return "path" in s ? s.path : `#section-${s.section}`;
+  };
+  return (
+    <li class="rp-row rp-step-row" data-step={step().kind}>
+      <span class="rp-what">
+        <b>{step().name}</b>
+        <Show when={step().number}>{(n) => <span class="rp-mono"> #{n()}</span>}</Show>
+        <Show when={step().detail}>{(detail) => <span class="rp-why">{detail()}</span>}</Show>
+      </span>
+      <LinkButton kind="outline" href={href()} onClick={go} seed={step().kind} aria-label={`${step().act}: ${step().name}`}>
+        {step().act}
+      </LinkButton>
+    </li>
   );
 }
 

@@ -9,7 +9,7 @@
 //! in it waits for GitHub: the default branch, whose work the page shows apart, is what the
 //! schedule last stored of the app's installations (`refresh`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fearlezz_proof::events::{Latest, Listed, Listing, Source, Standing};
 use fearlezz_proof::review::{Ask, AskKind, Merges, Review};
@@ -22,7 +22,7 @@ use crate::session;
 use crate::work::{self, WorkRow};
 use crate::{Answer, Config, Refusal, github, not_found, now, pages, repo_key, room};
 
-/// How many works the repository page lists at most, newest activity first.
+/// How many works the repository page lists at most, open ones before closed ones.
 const LISTED: u32 = 200;
 
 /// Every column a listed work is read from; a `WHERE` on `w` follows.
@@ -163,19 +163,29 @@ impl Row {
 }
 
 /// The works of the repository `repo` (lowercased), newest activity first, with its default
-/// branch as the schedule stored it; none when the host holds no work of it. It needs no
-/// config: the parameter stays only while the repository's room (`room.rs`) passes one.
+/// branch as the schedule stored it: the open ones, and closed ones while there is room; none
+/// when the host holds no work of it. It needs no config: the parameter stays only while the
+/// repository's room (`room.rs`) passes one.
 pub(crate) async fn listing(
     env: &Env,
     _config: &Config,
     repo: &str,
 ) -> worker::Result<Option<Listing>> {
     let db = env.d1("DB")?;
-    let works: Vec<Listed> = owned(&db, repo, Works::All)
-        .await?
-        .into_iter()
-        .map(|h| h.listed)
-        .collect();
+    let room = LISTED as usize;
+    let read = async |which| -> worker::Result<Vec<Listed>> {
+        let owned = owned(&db, repo, which).await?;
+        Ok(owned.into_iter().map(|h| h.listed).collect())
+    };
+    let mut works = read(Works::Open).await?;
+    let cut = works.len() >= room;
+    if !cut {
+        let open: HashSet<String> = works.iter().map(|w| w.path.clone()).collect();
+        let others = read(Works::All).await?;
+        works.extend(others.into_iter().filter(|w| !open.contains(&w.path)));
+        works.truncate(room);
+        works.sort_by(|a, b| b.active.total_cmp(&a.active));
+    }
     let Some(repository) = works.first().map(|w| w.work.repository.clone()) else {
         return Ok(None);
     };
@@ -186,15 +196,17 @@ pub(crate) async fn listing(
         repository,
         main,
         works,
+        cut,
     }))
 }
 
 /// Which works of a repository to read.
 #[derive(Clone, Copy)]
 pub(crate) enum Works {
-    /// Every one, closed too: the repository page.
+    /// Every one, closed too: what the repository page lists beside the open ones.
     All,
-    /// Only those still open: the home page, where nothing waits on a closed one.
+    /// Only those still open: the home page, where nothing waits on a closed one, and what the
+    /// repository page lists first.
     Open,
 }
 

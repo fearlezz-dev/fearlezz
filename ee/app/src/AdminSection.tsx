@@ -7,6 +7,8 @@
 import {
   For,
   type JSX,
+  type Setter,
+  type Signal,
   Match,
   Show,
   Switch,
@@ -16,8 +18,10 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import { createStore, reconcile, unwrap } from "solid-js/store";
 import {
   type Admin,
+  type AdminRead,
   type Checked,
   agoShort,
   allClear,
@@ -40,6 +44,7 @@ import { Card } from "./parts/Card";
 import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
+import { whileSeen } from "./reading";
 import { accept } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -55,6 +60,21 @@ async function adminOf(repository: string): Promise<Read> {
   if (answer.status === 401) return { kind: "signed-out" };
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
   return { kind: "admin", admin: (await answer.json()) as Admin };
+}
+
+/** How long a shown page keeps what the host said of Admin, in milliseconds. */
+const EVERY = 60_000;
+
+/** Keeps what was read as one store, so that reading it again changes only what differs: a row
+ * stays, and so does the focus on it. */
+function kept<T>(first: T): Signal<T> {
+  const [store, setStore] = createStore<{ said: T }>({ said: first });
+  const set = (next: unknown) => {
+    const said = (typeof next === "function" ? next(unwrap(store.said)) : next) as T;
+    setStore("said", reconcile(said, { key: "path" }));
+    return store.said;
+  };
+  return [() => store.said, set as Setter<T>];
 }
 
 /** The roles GitHub gives and what each may do here. */
@@ -90,19 +110,48 @@ export function adminKeys(admin: Admin | undefined): [string, string][] {
 export function AdminSection(props: {
   repository: string;
   now: number;
-  onAdmin?: (admin: Admin | undefined) => void;
+  /** Told what the section knows, each time that changes. */
+  onRead?: (read: AdminRead) => void;
   sheet: (
     title: string,
     sum: JSX.Element | undefined,
     body: JSX.Element,
   ) => JSX.Element;
 }) {
-  const [read, { refetch }] = createResource(() => props.repository, adminOf);
+  // Whether the last read, one nobody asked for, failed: what is shown is then from before.
+  const [old, setOld] = createSignal(false);
+  const [read, { refetch, mutate }] = createResource(
+    () => props.repository,
+    async (repository) => {
+      const said = await adminOf(repository);
+      setOld(false);
+      return said;
+    },
+    { storage: kept },
+  );
   const admin = () => {
     const r = read.error ? undefined : read();
     return r?.kind === "admin" ? r.admin : undefined;
   };
-  createEffect(() => props.onAdmin?.(admin()));
+  // Nothing to show until the host answers. While it is asked again the resource keeps its error,
+  // and also what it answered before that; read again after a good answer, that stays shown.
+  const asking = () => read.loading && (!!read.error || !read.latest);
+  const known = (): AdminRead => {
+    if (asking()) return { kind: "loading" };
+    if (read.error) return { kind: "failed" };
+    const said = read() ?? { kind: "loading" };
+    return said.kind === "admin" && old() ? { ...said, old: true } : said;
+  };
+  createEffect(() => props.onRead?.(known()));
+  // Asks the host again. That takes Try again away, whoever asked: the focus it had goes on to
+  // its section.
+  let asked = 0;
+  const reload = () => {
+    asked++;
+    const section = document.getElementById("section-admin");
+    if (document.activeElement?.matches("[data-retry]") && section?.contains(document.activeElement)) section.focus({ preventScroll: true });
+    void refetch();
+  };
   // What Check again said last, by the work it checked, and what is being sent now.
   const [checked, setChecked] = createSignal<{
     path: string;
@@ -123,7 +172,7 @@ export function AdminSection(props: {
     setBusy("");
     if (!said.ok) setError(said.error);
     else if (branch) setChecked({ path, said: said.answer });
-    refetch();
+    reload();
   };
   const sendNow = async () => {
     setBusy("owed");
@@ -133,14 +182,14 @@ export function AdminSection(props: {
     });
     setBusy("");
     if (!said.ok) setError(said.error);
-    refetch();
+    reload();
   };
   const acceptOf = async (run: string | undefined, path: string) => {
     if (!run) return;
     setBusy(path);
     setError((await accept(run)) ?? "");
     setBusy("");
-    refetch();
+    reload();
   };
 
   // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
@@ -153,6 +202,34 @@ export function AdminSection(props: {
       .querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`)
       ?.scrollIntoView({ block: "nearest" });
   };
+  // Read again by itself, one read at a time, so that the top of the page stays true. It changes
+  // what is shown only once it answers. An answer is let go of when a read somebody asked for
+  // overtook it, or while a weaker proof shown is being confirmed, so that it never changes what
+  // is asked about. Failed or loading, the section has its own way on.
+  let reading = false;
+  const questioned = () => !!admin()?.weaker.some((w) => w.path === confirming());
+  whileSeen(
+    () => {
+      if (reading || questioned() || read.loading || read.error) return;
+      const before = asked;
+      const late = () => asked !== before || questioned();
+      reading = true;
+      adminOf(props.repository)
+        .then(
+          (said) => {
+            if (late()) return;
+            // A question whose proof is no longer shown ends here, so that it never comes back by
+            // itself on a newer run.
+            setConfirming(undefined);
+            setOld(false);
+            mutate(said);
+          },
+          () => late() || setOld(true),
+        )
+        .finally(() => (reading = false));
+    },
+    () => EVERY,
+  );
   const confirmed = () => {
     const w = admin()?.weaker.find((x) => x.path === confirming());
     setConfirming(undefined);
@@ -255,7 +332,7 @@ export function AdminSection(props: {
 
   return (
     <Switch>
-      <Match when={read.loading && !read.latest}>
+      <Match when={asking()}>
         {props.sheet("Admin", undefined, <Loader rows={3} label="Loading" />)}
       </Match>
       <Match when={read.error}>
@@ -266,7 +343,7 @@ export function AdminSection(props: {
             pen
             icon={<Icon name="alert" />}
             action={
-              <Button kind="text" onClick={() => refetch()} data-retry>
+              <Button kind="text" onClick={reload} data-retry>
                 Try again
               </Button>
             }

@@ -3,7 +3,7 @@
 
 import { asksLine, gapLine } from "./needs";
 import type { Home, Listed, ListedStanding, Watched } from "./proof";
-import { failedSoFar } from "./repository";
+import { branchStands, failedSoFar, isLocal } from "./repository";
 
 /** The way to the overview, by the overview's own count of asks. */
 export const inboxLine = (asks: number): string => (asks === 0 ? "Nothing needs you" : `${asksLine(asks)} ${asks === 1 ? "needs" : "need"} you`);
@@ -15,14 +15,8 @@ export function asksKnown(home: Pick<Home, "asks" | "unsure" | "finding">): stri
   return n ? `${n} or more` : "not known";
 }
 
-const isLocal = (listed: Listed): boolean => listed.latest?.source.kind === "local";
-
-/** Where a repository's default branch stands: `local` when its newest run was a local one,
- * however that went, since it proves nothing of the branch. */
-export function mainStands({ main }: Watched): ListedStanding | "local" {
-  if (!main) return "none";
-  return isLocal(main) ? "local" : main.standing;
-}
+/** Where a repository's default branch stands, `none` while no run of it is known. */
+export const mainStands = ({ main }: Watched): ListedStanding | "local" => (main ? branchStands(main) : "none");
 
 /** How many repositories there are and how their default branches stand: how many fail, or that
  * every one here passed, which is only said when each has a run that did and all of them are
