@@ -520,7 +520,8 @@ pub(crate) fn a_listed_local_run_says_that_ci_failed_the_newest_head() {
         assert_eq!(answer.status, 202, "{}", answer.text());
         let ci = Job::pull("owner/listing", *number, &branch).at(&head, *number);
         let run = ci.open(&["tests"]);
-        ci.close_with(&run.id, &[entry("tests", outcome)], &[], &[], more);
+        let answer = ci.close_with(&run.id, &[entry("tests", outcome)], &[], &[], more);
+        assert_eq!(answer.status, 200, "{}", answer.text());
         // CI's own run says it itself.
         let before = shown(*number, &|pull| pull["latest"]["state"] == "done");
         assert!(silent(&before), "{before:#}");

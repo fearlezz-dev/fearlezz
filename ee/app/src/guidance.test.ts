@@ -265,9 +265,16 @@ describe("what a repository's page says needs action", () => {
     // The rows behind "more" say it in Open work; the count stays what it was.
     const more = guidance(works(listed("a", "failed", red), listed("b", "failed", red), listed("c", "passed", red)), undefined);
     expect(more.map((s) => s.name)).toEqual(["feat: a", "1 more change needs action"]);
-    // Beside one that says so itself, the others are said to be others.
-    expect(failedInCi(works(listed("a", "failed", red), listed("b", "failed", red), listed("c", "passed", red)))).toBe("CI also failed on 1 other open pull request whose newest run is a local one.");
-    expect(failedInCi(works(listed("a", "failed", red), listed("b", "passed", red), listed("c", "passed", red)))).toBe("CI also failed on 2 other open pull requests whose newest runs are local ones.");
+    // Beside a first change that says so itself, the others are said to be others, also those that
+    // only "more" counts.
+    const two = "CI also failed on 2 other open pull requests whose newest runs are local ones.";
+    expect(failedInCi(works(listed("a", "failed", red), listed("b", "failed", red), listed("c", "passed", red)))).toBe(two);
+    // The first change says nothing of CI: every one that failed there is counted, none as other.
+    const waits = listed("a", "waits", { ...local, waits: ["1 open note"] });
+    expect(says(waits, listed("b", "failed", red))).toEqual([one, undefined]);
+    expect(says(waits, listed("b", "failed", red), listed("c", "passed", red))).toEqual(["CI failed on 2 open pull requests whose newest runs are local ones.", undefined]);
+    expect(says(waits, listed("b", "failed", red), listed("c", "passed", local))[1]).toBe("The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here.");
+    expect(failedInCi(works(listed("a", "failed", red), listed("b", "passed", red), listed("c", "passed", red)))).toBe(two);
     expect(failedInCi(works(listed("a", "failed", local), listed("b", "passed", red)))).toBe(one);
   });
 

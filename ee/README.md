@@ -214,9 +214,9 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   more works may be open than are listed, that whether the default branch or an open pull request
   that asks nothing passes in CI is not known while its newest run is a local one, or that what
   waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works).
-  When it knows that CI failed on open pull requests whose newer local run asks nothing
-  (`ci_failed`), it says on how many instead of that no change needs action; they are no step and in
-  no count. Below the steps one line
+  When it knows that CI failed on open pull requests whose newest run is a local one
+  (`ci_failed`), it says on how many, but for the first change, which says so itself, and never that no
+  change needs action; that makes none a step or part of another count. Below the steps one line
   says when they may not be all: the same of open works, of CI and of local runs, or Admin could not be
   loaded or looks only at some. Admin is read again every
   minute while the page is seen, and when the person comes back to it, but not while a weaker

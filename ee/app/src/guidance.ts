@@ -84,14 +84,19 @@ function held(admin: Admin, said: Set<string>): string {
   return [stuck, refused].filter(Boolean).join(", and ");
 }
 
+/** Every open work but the default branch's, in Open work's order. */
+function openWorks(state: Works): Listed[] {
+  return sections(state).groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works);
+}
+
 /** What needs action in the repository, the most pressing first; `admin` is what the host told
  * the person of its admin section, if it did. */
 export function guidance(state: Works, admin: Admin | undefined): Step[] {
-  const { main, groups } = sections(state);
+  const { main } = sections(state);
   const steps: Step[] = [];
   const asks = main && branchAsks(main);
   if (asks) steps.push({ kind: "branch", name: main.work.branch, ...asks, path: main.path });
-  const [first, ...more] = groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works.filter(needsAction));
+  const [first, ...more] = openWorks(state).filter(needsAction);
   if (first) {
     const pull = first.work.pull;
     steps.push({ kind: "change", name: pull?.title || first.work.branch, ...(pull ? { number: pull.number } : {}), ...ask(first), path: first.path });
@@ -106,32 +111,28 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
 const LOST = "What waits in Admin could not be loaded.";
 const MORE = "More may be open than fit here.";
 
-/** The open pull requests whose newest run is a local one and that ask nothing, so no step names
- * them. CI runs for no branch without a pull request. */
-function behindLocal(groups: ReturnType<typeof sections>["groups"]): Listed[] {
-  return groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works.filter((w) => w.work.pull && isLocal(w) && !needsAction(w)));
-}
-
-/** That CI failed on open pull requests whose newer local run asks nothing: no step and in no
- * count, but nothing is all well beside it. One that needs action says it itself (`ask`), and in
- * Open work. */
+/** That CI failed on open pull requests whose newest run is a local one, but for the first change
+ * that needs action, which says so itself (`ask`). It is no step and in no count of its own, but
+ * nothing is all well beside it. */
 export function failedInCi(state: Works): string | undefined {
-  const { groups } = sections(state);
-  const n = behindLocal(groups).filter((w) => w.ci_failed).length;
+  const open = openWorks(state);
+  const failed = open.filter((w) => w.ci_failed);
+  const first = open.find(needsAction);
+  const also = first !== undefined && failed.includes(first);
+  const n = failed.length - (also ? 1 : 0);
   if (n === 0) return undefined;
-  const also = groups.some((g) => g.kind !== "closed" && g.works.some((w) => w.ci_failed && needsAction(w)));
   const [said, other] = also ? ["CI also failed on", "other "] : ["CI failed on", ""];
   return n === 1 ? `${said} 1 ${other}open pull request whose newest run is a local one.` : `${said} ${n} ${other}open pull requests whose newest runs are local ones.`;
 }
 
 /** What the listing does not say of CI: it says how a work's newest run went, so behind a local
  * one it no longer says whether the default branch or an open pull request passes there. One that
- * needs action is among the steps already, and one CI is known to have failed is in `failedInCi`. */
+ * needs action is among the steps already, one CI is known to have failed is in `failedInCi`, and
+ * a branch without a pull request is not told of here. */
 export function unknownInCi(state: Works): string | undefined {
-  const { main, groups } = sections(state);
-  const local = behindLocal(groups);
-  const hidden = local.filter((w) => !w.ci_failed).length;
-  const other = hidden < local.length ? "other " : "";
+  const { main } = sections(state);
+  const hidden = openWorks(state).filter((w) => w.work.pull && isLocal(w) && !w.ci_failed && !needsAction(w)).length;
+  const other = failedInCi(state) ? "other " : "";
   const said = [
     main && isLocal(main) && `The newest run of ${main.work.branch} is a local one, so whether it passes in CI is not known here.`,
     hidden === 1 && `The newest run of 1 ${other}open pull request is a local one, so whether it passes in CI is not known here.`,
