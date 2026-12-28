@@ -2,11 +2,12 @@
 //!
 //! Every work has a `due` time (`works.due`) at which its room observes it (`observe`): it asks
 //! GitHub again for the work's pull request (open or closed, a draft or not, its head, title and
-//! author, whether it merges into its base), or for a work without one whether its branch is
-//! still there, then for the workflow runs of its branch, their attempts and their jobs, and keeps
-//! what changed. A job that ended closes, as cancelled, its own run if that never said done; a
-//! local run that said nothing for an hour is closed too, as it has no job. Then the review is
-//! derived again from what GitHub said, and what it asks GitHub to show is owed (`outbox.rs`).
+//! author, what its description says was asked, whether it merges into its base), or for a work
+//! without one whether its branch is still there, then for the workflow runs of its branch, their
+//! attempts and their jobs, and keeps what changed. A job that ended closes, as cancelled, its own
+//! run if that never said done; a local run that said nothing for an hour is closed too, as it has
+//! no job. Then the review is derived again from what GitHub said, and what it asks GitHub to show
+//! is owed (`outbox.rs`).
 //!
 //! When it is due next (`schedule`): half a minute after it last moved, doubling to ten minutes
 //! while its review waits on CI or a run still runs, or its pull request has no head the host knows
@@ -31,6 +32,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fearlezz_proof::asked::Asked;
 use fearlezz_proof::events::{Change, Source};
 use fearlezz_proof::review::{Review, State};
 use serde::Deserialize;
@@ -76,6 +78,8 @@ struct Watched {
     pull_title: Option<String>,
     pull_url: Option<String>,
     author: Option<String>,
+    /// What its pull request's description says was asked, as kept.
+    asked: Option<String>,
 }
 
 /// A job as the host holds it.
@@ -150,7 +154,8 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
         .prepare(
             "SELECT repo, repository, branch, pull, head, gone, mergeable, draft, base, pull_title, pull_url, author, \
              (SELECT MAX(rowid) FROM runs WHERE work = works.id) AS last_run, \
-             COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed \
+             COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) AS closed, \
+             (SELECT asked FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull) AS asked \
              FROM works WHERE id = ?1",
         )
         .bind(&[work.into()])?
@@ -177,6 +182,7 @@ pub(crate) async fn observe(env: &Env, config: &Config, work: &str) -> worker::R
             let said = github::pull(&token, config, &watched.repository, number).await?;
             if let Some(said) = said {
                 closed_moved = pull(&watched, work, number, &said, asked, &mut statements);
+                statements.extend(described(&watched, number, &said)?);
                 computing = said.open && said.mergeable.is_none();
                 if (said.open || head.is_empty()) && !said.head.is_empty() {
                     head = said.head;
@@ -258,6 +264,36 @@ pub(crate) fn cancelled(run: &str, local: bool) -> Write {
         derive: if local { Derive::No } else { Derive::Review },
         wake: None,
     }
+}
+
+/// Keeps what the description of pull request `number` says was asked of it, when that moved, also
+/// once it closed, so words taken out of a description leave the page too. Kept by pull request,
+/// so another one of the same branch never shows them. The description is anyone's words who may
+/// edit it: only what `Asked::read` takes from it is kept, and nothing in it says where a part
+/// stands.
+fn described(
+    watched: &Watched,
+    number: u64,
+    said: &github::Pull,
+) -> worker::Result<Option<Statement>> {
+    let Some(description) = &said.description else {
+        return Ok(None);
+    };
+    let asked = Asked::read(description)
+        .map(|asked| serde_json::to_string(&asked))
+        .transpose()?;
+    if asked == watched.asked {
+        return Ok(None);
+    }
+    Ok(Some(Statement::new(
+        "INSERT INTO pulls (repo, number, asked) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (repo, number) DO UPDATE SET asked = excluded.asked",
+        [
+            watched.repo.as_str().into(),
+            (number as f64).into(),
+            asked.map_or(Value::Null, Into::into),
+        ],
+    )))
 }
 
 /// Keeps what GitHub said of pull request `number` of the work: whether it is closed, its head

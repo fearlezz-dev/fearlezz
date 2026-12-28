@@ -6,6 +6,10 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use fearlezz_proof::asked::{
+    Link as AskedLink, LinkStands as AskedLinkStands, Shown as AskedShown,
+    ShownPart as AskedShownPart, Standing as AskedStanding, Stands as AskedStands,
+};
 use fearlezz_proof::early::Early;
 use fearlezz_proof::events::{
     Change, Home, Latest, Listed, Listing, Live, Run, RunCheck, RunState, Share, Snapshot, Source,
@@ -75,6 +79,12 @@ fn declarations() -> String {
         SaidAnswer::decl(&cfg),
         Refused::decl(&cfg),
         Review::decl(&cfg),
+        AskedShown::decl(&cfg),
+        AskedShownPart::decl(&cfg),
+        AskedStands::decl(&cfg),
+        AskedLinkStands::decl(&cfg),
+        AskedLink::decl(&cfg),
+        AskedStanding::decl(&cfg),
         Stuck::decl(&cfg),
         Merging::decl(&cfg),
         StuckCause::decl(&cfg),
@@ -154,6 +164,16 @@ fn declarations() -> String {
     ] {
         writeln!(text, "\nexport const {name} = {words:?};").unwrap();
     }
+    let stands: Vec<String> = AskedStanding::ALL
+        .iter()
+        .map(|s| format!("{}: {:?}", serde_json::json!(s).as_str().unwrap(), s.word()))
+        .collect();
+    writeln!(
+        text,
+        "\nexport const ASKED_STANDS: Record<AskedStanding, string> = {{ {} }};",
+        stands.join(", ")
+    )
+    .unwrap();
     text
 }
 

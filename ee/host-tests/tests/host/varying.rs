@@ -4,6 +4,8 @@
 
 use super::*;
 
+use fearlezz_proof::asked::Asked;
+
 const SAVED: &[u8] = b"varying: the base, as main filmed it";
 
 /// The three films evidence is found in.
@@ -199,6 +201,54 @@ pub(crate) fn an_open_note_holds_a_film_that_varies_by_itself() {
     let review = review_of(930);
     assert_eq!(review["state"], "needs_change", "{review:#}");
     assert_eq!(standing(930), (true, false), "it still varies by itself");
+}
+
+/// A part of what was asked that a film should show stands by the evidence the host believes: a
+/// film that varies by itself shows no part, and one a person is asked about waits for them, also
+/// while its evidence only cannot be read.
+pub(crate) fn a_part_linked_to_a_film_stands_by_the_evidence_the_host_believes() {
+    let base = commit("ba5f7");
+    let main = Job::push("owner/review", "main").at(&base, 90_024);
+    saved(&main, "passed", SAVED);
+    let body = Asked {
+        purpose: "It moves".into(),
+        parts: vec![asked::part("The card slides", &["screens: home.webm"])],
+    }
+    .block();
+    let filmed = |pull: u64, edit: Edit| {
+        let (head, branch) = (commit(&format!("e{pull}")), format!("varying/{pull}"));
+        asked::described("opened", pull, &branch, &head, Some(&body));
+        let run = changed(pull, &base, 90_024, edit);
+        observed_again(pull);
+        run
+    };
+    let part = |pull: u64, standing: &str, why: &str| {
+        let asked = asked::asked_of(&format!("/owner/review/pull/{pull}"));
+        assert_eq!(asked::stands(&asked), [standing], "{why}: {asked:#}");
+    };
+
+    filmed(954, Box::new(|_| {}));
+    part(954, "weak", "the base shows the same by itself");
+    unreadable(&base, || {
+        observed_again(954);
+        part(954, "waits", "nothing says it varies by itself");
+    });
+    observed_again(954);
+    part(954, "weak", "the evidence is back");
+
+    let another = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let run = filmed(955, Box::new(another));
+    part(955, "waits", "its evidence is of another film");
+    let writer = sign_in("writer-code", "/");
+    let answer = say(
+        &run,
+        "verdicts",
+        Some(&writer),
+        &[],
+        &looks_right("home.webm"),
+    );
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    part(955, "shown", "a person said it looks right");
 }
 
 /// What an open page hears of the film of pull request `pull` as its check ends and as its run

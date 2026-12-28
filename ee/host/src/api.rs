@@ -14,7 +14,7 @@ use fearlezz_proof::events::{
     Source, Step, Weakened,
 };
 use fearlezz_proof::look::Look;
-use fearlezz_proof::{Check, SCHEMA};
+use fearlezz_proof::{Check, Ran, SCHEMA};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
@@ -160,6 +160,7 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
         db.prepare(
             "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, head_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
              ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, \
+             asked_shown = CASE WHEN works.pull IS COALESCE(excluded.pull, works.pull) THEN works.asked_shown ELSE 'null' END, \
              pull = COALESCE(excluded.pull, works.pull), pull_title = COALESCE(excluded.pull_title, works.pull_title), \
              pull_url = COALESCE(excluded.pull_url, works.pull_url), gone = NULL, \
              head_at = CASE WHEN works.head IS NOT excluded.head AND NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
@@ -525,13 +526,15 @@ pub async fn step(mut req: Request, env: &Env, config: &Config, id: &str) -> Ans
         }
     };
     statements.push(touch(id));
-    // A look moves the review once its pictures are all in, which the room tells.
-    let looks = matches!(&change, Change::Finished { look: Some(_), .. });
+    // A look moves the review once its pictures are all in, which the room tells. A failure
+    // moves where what was asked stands, before its run ends.
+    let moves = matches!(&change, Change::Finished { check, look, .. }
+        if look.is_some() || check.outcome == Ran::Failed);
     let write = Write {
         statements,
         event: Some(Event::run(id, change)),
         wake: None,
-        derive: if looks && !run.local()? {
+        derive: if moves && !run.local()? {
             Derive::Review
         } else {
             Derive::No
