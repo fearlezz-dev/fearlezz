@@ -903,6 +903,10 @@ fn main() {
             starts::a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long,
         ),
         (
+            "a_held_workflow_is_read_again_before_repositories_never_read",
+            starts::a_held_workflow_is_read_again_before_repositories_never_read,
+        ),
+        (
             "the_overview_asks_each_person_only_what_they_may_do",
             home::the_overview_asks_each_person_only_what_they_may_do,
         ),

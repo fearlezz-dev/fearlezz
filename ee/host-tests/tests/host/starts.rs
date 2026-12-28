@@ -243,3 +243,106 @@ pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long
     );
     drop(failing);
 }
+
+/// More repositories nobody read yet than the schedule reads at once must not keep it from what
+/// it already shows: that would go from the page while GitHub still holds it. One a webhook named
+/// comes before both.
+pub(crate) fn a_held_workflow_is_read_again_before_repositories_never_read() {
+    let repo = "owner/backlog";
+    Job::push(repo, "main").open(&["tests"]);
+    let writer = sees("writer-code", repo);
+    hold(repo, 831, 8310);
+    swept(|| shows(&writer, repo, 831));
+
+    // Its hour is over, and what was read of it is too old to show until it is read again. No
+    // webhook named it lately.
+    let (shown, read) = read_beside(
+        &writer,
+        repo,
+        &[],
+        "due = unixepoch() - 60, read = unixepoch() - 7300, hinted = 0",
+    );
+    assert_eq!(
+        shown,
+        [831],
+        "it waited behind repositories never read, of which {read} were"
+    );
+    // One run still reads five at most, and what is left of them goes to the others.
+    assert!(
+        (1..=4).contains(&read),
+        "{read} of the repositories never read were read beside it"
+    );
+
+    // Now nothing is stored of it and a webhook named it, while the others are due with some shown.
+    world()
+        .worker
+        .sql(&format!("DELETE FROM starts WHERE repo = '{repo}'"));
+    let (shown, read) = read_beside(
+        &writer,
+        repo,
+        &[
+            "INSERT INTO start_reads (repo, due, read) \
+             SELECT repo, unixepoch() - 60, 1 FROM repositories WHERE repo LIKE 'aaa/made-%'",
+            "INSERT INTO starts (repo, pull, repository, head, title, url, since) \
+             SELECT repo, 1, repo, 'made', 'Made up', 'https://github.com', 1 \
+             FROM repositories WHERE repo LIKE 'aaa/made-%'",
+        ],
+        "due = 0, read = NULL",
+    );
+    assert_eq!(
+        shown,
+        [831],
+        "one a webhook named waited behind those with some shown, of which {read} were read"
+    );
+}
+
+/// What the home of `cookie` shows of `repo`, whose `start_reads` row is `set`, after one run of
+/// the schedule with ten more repositories due, and how many of those that run read. They are
+/// made up and on no GitHub, so each costs one call, and are as `more` leaves them: never read
+/// without it.
+fn read_beside(cookie: &str, repo: &str, more: &[&str], set: &str) -> (Vec<u64>, u64) {
+    let worker = &world().worker;
+    let ten = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)";
+    let count = |rows: &str| {
+        let counted = worker.query(&format!("SELECT COUNT(*) AS n FROM {rows}"));
+        counted[0]["n"].as_u64().unwrap()
+    };
+    eventually(|| {
+        let sweep = Sweep::hold();
+        // Those a webhook of another test named are rightly read before all others.
+        let named = count("start_reads JOIN repositories USING (repo) WHERE due = 0");
+        if named > 0 {
+            sweep.run();
+            return Err(format!("webhooks named {named} repositories"));
+        }
+        worker.sql(&format!(
+            "INSERT INTO works (id, repo, repository, branch, active, gone) \
+             {ten} SELECT 'made-' || i, 'aaa/made-' || i, 'aaa/made-' || i, 'main', 1, 1 FROM n"
+        ));
+        // Seen just now, so the schedule does not list the repositories again and drop them.
+        worker.sql(&format!(
+            "INSERT INTO repositories (repo, installation, default_branch, seen) \
+             {ten} SELECT 'aaa/made-' || i, 44, 'main', unixepoch() FROM n"
+        ));
+        for statement in more {
+            worker.sql(statement);
+        }
+        worker.sql(&format!(
+            "UPDATE start_reads SET {set} WHERE repo = '{repo}'"
+        ));
+        let before = starts(cookie, repo);
+        sweep.run();
+        let kept = count("repositories WHERE repo LIKE 'aaa/made-%'");
+        let read = count("start_reads WHERE repo LIKE 'aaa/made-%' AND read > 1");
+        let shown = starts(cookie, repo);
+        for table in ["starts", "start_reads", "works", "repositories"] {
+            worker.sql(&format!("DELETE FROM {table} WHERE repo LIKE 'aaa/made-%'"));
+        }
+        assert_eq!(before, Vec::<u64>::new(), "it showed before it was read");
+        // Another test's installation webhook lists them all again, which leaves no others.
+        if kept < 10 {
+            return Err(format!("only {kept} of the 10 repositories stayed"));
+        }
+        Ok((shown, read))
+    })
+}
