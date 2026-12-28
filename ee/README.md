@@ -826,10 +826,10 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
   (`quiet`), so a kind added later pushes from the start.
   An earlier save of a page that ends after a later one of the same page changes nothing. Saves
-  of different pages, as in two tabs, count in the order they arrive, so the newest choice need
-  not win, and an open page shows what another saved only once it reads the list again. When the
-  answer to a save is lost and the list cannot be read after it, the page says the host could not
-  be reached, though the choice may have been kept: Try again shows what is.
+  of different pages, as in two tabs, count in the order they arrive. Each carries every box, so
+  one from a page that has not read the list since also takes back what another page chose. A save
+  that the host failed on, or whose answer got lost, may have been kept: the page reads the list
+  again, and one kept only after that shows once the page is loaded anew.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).

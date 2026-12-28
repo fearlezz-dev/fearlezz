@@ -368,37 +368,46 @@ test("a press whose answer got lost while the sign in ended leads to signing in 
   await expect(page.getByText("Sign in to see your settings.")).toBeVisible();
 });
 
-test("a tick whose answer got lost shows what the host kept", async ({ page }) => {
-  const world = SETTINGS_STATES["push-on"]!;
-  let off = world.push!.off;
-  let keeps = true;
-  await open(page, world, async () => {
-    await page.route((url) => url.pathname === "/api/v2/push", (route) => route.fulfill({ json: { ...world.push, off } }));
-    await page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => {
-      if (keeps) off = route.request().postDataJSON().off;
-      return route.abort();
+for (const [how, says, fail] of [
+  ["whose answer got lost", "The host could not be reached; try again.", (route: Route) => route.abort()],
+  // The host may fail once it has kept the save.
+  ["the host failed on", "The proof host failed; try again.", (route: Route) => route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } })],
+] as const) {
+  test(`a tick ${how} shows what the host kept, and the next one keeps it`, async ({ page }) => {
+    const world = SETTINGS_STATES["push-on"]!;
+    let off = world.push!.off;
+    let keeps = true;
+    let sent: string[] = [];
+    await open(page, world, async () => {
+      await page.route((url) => url.pathname === "/api/v2/push", (route) => route.fulfill({ json: { ...world.push, off } }));
+      await page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => {
+        sent = route.request().postDataJSON().off;
+        if (keeps) off = route.request().postDataJSON().off;
+        return fail(route);
+      });
     });
+    const kinds = page.locator("[data-what-pushes]");
+    /** Resolves once the page has the list it read after a tick, and drew what it makes of it. */
+    const read = async () => {
+      await (await page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/push")).finished();
+      await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done))));
+    };
+    let again = read();
+    await kinds.locator("[data-kind='look'] label").click();
+    await again;
+    await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
+    await expect(kinds.getByRole("alert")).toHaveCount(0);
+    // One the host never kept goes back, and says so.
+    keeps = false;
+    again = read();
+    await kinds.locator("[data-kind='merge'] label").click();
+    await again;
+    expect(sent, "what was kept before goes along").toContain("look");
+    await expect(kinds.getByRole("alert")).toHaveText(says);
+    await expect(kinds.locator("[data-kind='merge'] input")).toBeChecked();
+    await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
   });
-  const kinds = page.locator("[data-what-pushes]");
-  /** Resolves once the page has the list it read after a tick, and drew what it makes of it. */
-  const read = async () => {
-    await (await page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v2/push")).finished();
-    await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done))));
-  };
-  let again = read();
-  await kinds.locator("[data-kind='look'] label").click();
-  await again;
-  await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
-  await expect(kinds.getByRole("alert")).toHaveCount(0);
-  // One the host never kept goes back, and says so.
-  keeps = false;
-  again = read();
-  await kinds.locator("[data-kind='merge'] label").click();
-  await again;
-  await expect(kinds.getByRole("alert")).toHaveText("The host could not be reached; try again.");
-  await expect(kinds.locator("[data-kind='merge'] input")).toBeChecked();
-  await expect(kinds.locator("[data-kind='look'] input")).not.toBeChecked();
-});
+}
 
 test("a tick the host refused goes back alone, and leaves the browsers as they are now", async ({ page }) => {
   let answer = () => {};

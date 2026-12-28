@@ -262,8 +262,9 @@ export function pushState(onSignedOut: () => void) {
       setKept(answer.answer.off ?? next);
       return true;
     }
-    // One whose answer got lost may have been kept all the same: then the host says so.
-    const known = answer.status === undefined ? await reread() : browsers();
+    // One whose answer got lost, or that the host failed on, may have been kept all the same: then
+    // the host says so.
+    const known = answer.unsure ? await reread() : browsers();
     settle("kinds", answer, () => !!browsers() && ticks.every(({ kind }) => kept().includes(kind) === next.includes(kind)));
     return !!known && !signedOut(answer);
   };
