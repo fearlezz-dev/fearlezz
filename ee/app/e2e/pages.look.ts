@@ -5,7 +5,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { cutOff } from "./fit";
-import { connecting, openIndex, pick, settled, show } from "./host";
+import { connecting, openIndex, pick, saidIn, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
 import { ADMIN, HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
 
@@ -331,7 +331,7 @@ test("work page: nobody takes back another person's looks right on a film that v
 test("work page: a person takes back their own looks right on a film that varies by itself", async ({ page }) => {
   const taken: unknown[] = [];
   page.on("request", (r) => {
-    if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) taken.push(r.postDataJSON());
+    taken.push(...saidIn(r));
   });
   await show(page, REVIEW_PATH, variesSinceLook());
   await pickVarying(page);
@@ -339,7 +339,7 @@ test("work page: a person takes back their own looks right on a film that varies
   await page.keyboard.press("u");
   // It says that only their own is meant, so a page that is behind never takes back another's.
   const [check, picture] = [VARIES.film.slice(0, VARIES.film.indexOf("/")), VARIES.film.slice(VARIES.film.indexOf("/") + 1)];
-  await expect.poll(() => taken).toEqual([{ check, picture, own: true }]);
+  await expect.poll(() => taken).toEqual([{ check, picture, say: "take_back", own: true }]);
   await expect(page.locator("[data-withdraw]")).toHaveCount(0);
   await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
 });

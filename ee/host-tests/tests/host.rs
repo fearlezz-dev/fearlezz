@@ -39,8 +39,12 @@ mod owner;
 mod push;
 #[path = "host/reconcile.rs"]
 mod reconcile;
+#[path = "host/releases.rs"]
+mod releases;
 #[path = "host/repository.rs"]
 mod repository;
+#[path = "host/said.rs"]
+mod said;
 #[path = "host/share.rs"]
 mod share;
 #[path = "host/showcase.rs"]
@@ -425,6 +429,54 @@ fn main() {
             a_verdict_is_taken_back_by_someone_with_write_access,
         ),
         (
+            "a_burst_is_one_write_that_holds_after_a_reload",
+            said::a_burst_is_one_write_that_holds_after_a_reload,
+        ),
+        (
+            "sayings_hold_in_order_and_settle_notes_as_each_alone",
+            said::sayings_hold_in_order_and_settle_notes_as_each_alone,
+        ),
+        (
+            "a_saying_that_no_longer_fits_is_refused_by_itself",
+            said::a_saying_that_no_longer_fits_is_refused_by_itself,
+        ),
+        (
+            "everything_left_leaves_notes_and_others_words_alone",
+            said::everything_left_leaves_notes_and_others_words_alone,
+        ),
+        (
+            "everything_left_is_of_the_newest_head_only",
+            said::everything_left_is_of_the_newest_head_only,
+        ),
+        (
+            "many_at_once_need_what_one_verdict_needs",
+            said::many_at_once_need_what_one_verdict_needs,
+        ),
+        (
+            "a_local_run_takes_no_verdicts_at_once",
+            said::a_local_run_takes_no_verdicts_at_once,
+        ),
+        (
+            "taking_everything_back_leaves_what_another_person_said",
+            said::taking_everything_back_leaves_what_another_person_said,
+        ),
+        (
+            "everything_left_and_notes_at_once_never_settle_a_note",
+            said::everything_left_and_notes_at_once_never_settle_a_note,
+        ),
+        (
+            "taking_everything_back_leaves_words_on_other_content",
+            said::taking_everything_back_leaves_words_on_other_content,
+        ),
+        (
+            "a_late_ask_never_undoes_what_was_said_after_it",
+            said::a_late_ask_never_undoes_what_was_said_after_it,
+        ),
+        (
+            "a_page_that_does_not_know_many_at_once_opens_again",
+            said::a_page_that_does_not_know_many_at_once_opens_again,
+        ),
+        (
             "a_bearer_token_never_gives_a_verdict_or_an_accept",
             a_bearer_token_never_gives_a_verdict_or_an_accept,
         ),
@@ -761,6 +813,10 @@ fn main() {
             share::a_writer_makes_lists_and_revokes_share_links_and_a_reader_cannot,
         ),
         (
+            "an_open_work_is_listed_before_any_closed_one",
+            repository::an_open_work_is_listed_before_any_closed_one,
+        ),
+        (
             "the_repository_page_lists_its_works_with_what_waits",
             repository::the_repository_page_lists_its_works_with_what_waits,
         ),
@@ -933,6 +989,22 @@ fn main() {
             varying::a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_back,
         ),
         (
+            "many_at_once_never_reach_a_film_that_varies_by_itself",
+            varying::many_at_once_never_reach_a_film_that_varies_by_itself,
+        ),
+        (
+            "many_at_once_take_a_film_whose_evidence_is_of_another_file",
+            varying::many_at_once_take_a_film_whose_evidence_is_of_another_file,
+        ),
+        (
+            "many_at_once_save_nothing_while_evidence_cannot_be_read",
+            varying::many_at_once_save_nothing_while_evidence_cannot_be_read,
+        ),
+        (
+            "many_taken_back_at_once_leave_anothers_on_a_film_that_varies_by_itself",
+            varying::many_taken_back_at_once_leave_anothers_on_a_film_that_varies_by_itself,
+        ),
+        (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",
             showcase::a_showcase_picture_is_the_newest_proven_push_to_the_default_branch,
         ),
@@ -1019,6 +1091,30 @@ fn main() {
         (
             "the_policy_decides_who_writes_notes",
             access::the_policy_decides_who_writes_notes,
+        ),
+        (
+            "releases_are_the_published_ones_newest_first",
+            releases::releases_are_the_published_ones_newest_first,
+        ),
+        (
+            "a_private_repositorys_releases_show_only_to_who_may_read_it",
+            releases::a_private_repositorys_releases_show_only_to_who_may_read_it,
+        ),
+        (
+            "releases_github_does_not_give_are_never_called_none",
+            releases::releases_github_does_not_give_are_never_called_none,
+        ),
+        (
+            "releases_behind_many_drafts_are_still_found",
+            releases::releases_behind_many_drafts_are_still_found,
+        ),
+        (
+            "kept_releases_that_no_longer_read_are_asked_again",
+            releases::kept_releases_that_no_longer_read_are_asked_again,
+        ),
+        (
+            "releases_are_read_only_as_far_as_they_are_needed",
+            releases::releases_are_read_only_as_far_as_they_are_needed,
         ),
         (
             "the_cli_is_told_the_newest_release_and_the_lowest_version_taken",

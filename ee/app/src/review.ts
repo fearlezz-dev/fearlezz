@@ -2,11 +2,12 @@
 // they can say (looks right, and an accept). Notes are in notes.ts.
 // The host derives where review stands and words it for each role; the page shows that.
 
-import type { PictureVerdict, Role, Run, Snapshot, Viewer } from "./proof";
+import type { PictureVerdict, Role, Run, Saying, Snapshot, Viewer, WorkChange } from "./proof";
 import { type Shown, isFilm, picturesOf } from "./pictures";
-import { post, refusal, send } from "./api";
+import { post, refusal } from "./api";
 import { notesOn } from "./notes";
-import { hoping, verdictChange } from "./hopes";
+import { hoping, saidRight } from "./hopes";
+import { type Refusals, tell } from "./line";
 import { short } from "./short";
 import { variesByItself, withinBudget } from "./varies";
 
@@ -199,45 +200,79 @@ export function carried(verdict: PictureVerdict, run: Run): string {
   return "";
 }
 
-/** Sends what a person says about run `run` (`verdicts`, `accept` or `merge`). The error the host
+/** Sends what a person says about run `run` (`accept` or `merge`). The error the host
  * gave, if it refused. */
-const say = async (run: string, what: "verdicts" | "accept" | "merge", body: object) =>
+const say = async (run: string, what: "accept" | "merge", body: object) =>
   refusal(await post(`/api/v2/runs/${encodeURIComponent(run)}/${what}`, body));
 
-/** Says picture `p` of run `run` looks right, as `by`, shown at once with the picture's open
- * notes made on it resolved and the others on it letting go of it. The error the host gave,
- * if it refused. */
-export function verdict(state: Snapshot, run: Run, p: Shown, by: string): Promise<string | undefined> {
-  const ask = () => inTurn(run, p, () => post(`/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name }));
-  const key = keyOf(run, p);
-  if (!key) return ask().then(refusal);
-  const open = notesOn(state, p.check, p.picture.name, run).map((n) => n.note);
-  const given = { check: p.check, picture: p.picture.name, key, by, at: Date.now() / 1000, run: run.id, head: run.head };
-  return hoping(verdictChange(given, open), ask);
+/** A picture the host refused what was said of, and why. */
+export type Refused = { shown: Shown; error: string };
+
+/** Says pictures `list` of CI run `run` look right, as `by`, all shown at once with the open notes made
+ * on them resolved and the others on them letting go of them. Those the host refused, which then
+ * stand as they did. With `rest` they are everything that was left to look at, which the host
+ * takes only as long as nothing else was said of them. */
+export async function looksRight(state: Snapshot, run: Run, list: readonly Shown[], by: string, rest = false): Promise<Refused[]> {
+  const at = Date.now() / 1000;
+  const right = (ps: readonly Shown[]) =>
+    saidRight(
+      ps.flatMap((p) => {
+        const key = keyOf(run, p);
+        return key ? [{ check: p.check, picture: p.picture.name, key, by, at, run: run.id, head: run.head }] : [];
+      }),
+      rest ? [] : (state.notes ?? []).filter((n) => n.state === "open"),
+    );
+  const said = list.map((p): Saying => {
+    const key = keyOf(run, p);
+    return { check: p.check, picture: p.picture.name, say: "looks_right", ...(key ? { key } : {}) };
+  });
+  return told(list, right, () => tell(run.id, said, rest));
 }
 
-/** What was last asked about each picture and has no answer yet. */
-const asked = new Map<string, Promise<unknown>>();
-
-/** Asks once what was asked before about the same picture is answered: a looks right taken back
- * right away must not reach the host before the looks right itself. */
-function inTurn<T>(run: Run, p: Shown, ask: () => Promise<T>): Promise<T> {
-  const id = `${run.id} ${p.key}`;
-  const before = asked.get(id);
-  const turn = before ? before.then(ask) : ask();
-  asked.set(id, turn);
-  void turn.then(() => asked.get(id) === turn && asked.delete(id));
-  return turn;
+/** Takes back every verdict on pictures `list` of CI run `run` as `by`, as the host does, shown at
+ * once: on a film that varies by itself only their own, on whatever it showed. Those the host refused. */
+export function takeBack(state: Snapshot, run: Run, list: readonly Shown[], by: string): Promise<Refused[]> {
+  // As it stands now: the host's own event may come before the answer that asks for these again.
+  const own = new Map(
+    list.filter(variesByItself).map((p) => [p.key, verdictsOn(state, p).flatMap((v) => (v.by === by ? [{ check: v.check, picture: v.picture, key: v.key, by }] : []))]),
+  );
+  return back(run, list, false, (ps) => ({
+    kind: "said",
+    withdrawn: ps.flatMap((p) => (own.has(p.key) ? [] : [{ check: p.check, picture: p.picture.name }])),
+    undone: ps.flatMap((p) => own.get(p.key) ?? []),
+  }));
 }
 
-/** Takes back every verdict on a picture as `by`, as the host does, shown at once: only their own on a
- * film that varies by itself. The error the host gave, if it refused. */
-export function withdraw(run: Run, p: Shown, by: string): Promise<string | undefined> {
-  const own = variesByItself(p);
-  const of = { check: p.check, picture: p.picture.name };
-  const ask = () => inTurn(run, p, () => send("DELETE", `/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { ...of, ...(own && { own }) }));
-  if (!keyOf(run, p)) return ask().then(refusal);
-  return hoping({ kind: "withdrawn", ...of, ...(own && { by }) }, ask);
+/** Takes back only what `by` said themselves of pictures `list` as run `run` shows them: what saying it
+ * of everything else gave. What another person said, of this or of what they showed before, stands. */
+export function takeBackOwn(run: Run, list: readonly Shown[], by: string): Promise<Refused[]> {
+  return back(run, list, true, (ps) => ({
+    kind: "said",
+    undone: ps.flatMap((p) => {
+      const key = keyOf(run, p);
+      return key ? [{ check: p.check, picture: p.picture.name, key, by }] : [];
+    }),
+  }));
+}
+
+function back(run: Run, list: readonly Shown[], rest: boolean, change: (ps: readonly Shown[]) => WorkChange): Promise<Refused[]> {
+  const said = list.map((p): Saying => ({ check: p.check, picture: p.picture.name, say: "take_back", ...(!rest && variesByItself(p) ? { own: true } : {}) }));
+  return told(list, change, () => tell(run.id, said, rest));
+}
+
+/** Shows `change` of `list` at once and tells the host with `ask`; what it refused no longer shows. */
+async function told(list: readonly Shown[], change: (ps: readonly Shown[]) => WorkChange, ask: () => Promise<Refusals>): Promise<Refused[]> {
+  let refusals: Refusals = new Map();
+  await hoping(
+    change(list),
+    async () => {
+      refusals = await ask();
+      const all = list.length > 0 && refusals.size === list.length;
+      return all ? { ok: false, error: [...refusals.values()][0]! } : { ok: true, answer: undefined };
+    },
+    () => (refusals.size ? change(list.filter((_, k) => !refusals.has(k))) : undefined),
+  );
+  return [...refusals].map(([k, error]) => ({ shown: list[k]!, error }));
 }
 
 export const accept = (run: string) => say(run, "accept", {});

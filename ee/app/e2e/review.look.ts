@@ -3,7 +3,7 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import type { Note, Snapshot } from "../src/proof";
-import { NOW, onScreen, pick, serve, settled, show } from "./host";
+import { NOW, onScreen, pick, saidIn, serve, settled, show } from "./host";
 import { ALIGNED, MANY, SHARED, STRIP, WORK, REVIEW_PATH, WORK_PATH, oneChange } from "./states";
 
 const current = "[data-picture][aria-current=true]";
@@ -19,7 +19,7 @@ test("a verdict moves on to the next picture that waits", async ({ page }) => {
 test("looks right shows at once, and a refusal takes it back", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);
   let answer: (refuse: boolean) => Promise<void> = async () => {};
-  await page.route("**/verdicts", (route) => {
+  await page.route("**/said", (route) => {
     answer = (refuse) => route.fulfill(refuse ? { status: 403, json: { error: "no write access" } } : { json: {} });
   });
   const first = await page.locator(current).getAttribute("data-picture");
@@ -151,7 +151,7 @@ test("u goes back to the last looks right and takes it back, on the whole change
   const first = await page.locator(current).getAttribute("data-picture");
   const taken: string[] = [];
   page.on("request", (r) => {
-    if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) taken.push(r.postDataJSON().picture);
+    for (const s of saidIn(r)) if (s.say === "take_back") taken.push(s.picture);
   });
   await onScreen(page);
   await page.keyboard.press("y");
@@ -181,8 +181,8 @@ test("u on another picture of the last looks right takes back all of it, again a
   const film = page.locator('[data-picture="ee-page-look/profile/desktop/light.webm"]');
   const still = page.locator('[data-picture="ee-page-look/profile/desktop/light.png"]');
   let refuse = true;
-  await page.route("**/verdicts", (route) =>
-    route.request().method() === "DELETE" && refuse ? route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }) : route.fulfill({ json: {} }),
+  await page.route("**/said", (route) =>
+    saidIn(route.request())[0]!.say === "take_back" && refuse ? route.fulfill({ status: 500, json: { error: "the proof host failed; try again" } }) : route.fulfill({ json: {} }),
   );
   await pick(page, "ee-page-look/profile/desktop/light.webm");
   await onScreen(page);
@@ -205,20 +205,20 @@ test("a looks right taken back at once reaches the host after the looks right", 
   const asked: string[] = [];
   let answer = () => {};
   const held = new Promise<void>((done) => (answer = done));
-  await page.route("**/verdicts", async (route) => {
-    asked.push(route.request().method());
-    if (route.request().method() === "POST") await held;
+  await page.route("**/said", async (route) => {
+    asked.push(...saidIn(route.request()).map((s) => s.say));
+    if (asked.length === 1) await held;
     await route.fulfill({ json: {} });
   });
   await onScreen(page);
   await page.keyboard.press("y");
   await page.keyboard.press("u");
-  await expect.poll(() => asked).toEqual(["POST"]);
+  await expect.poll(() => asked).toEqual(["looks_right"]);
   // Long enough for one sent beside it to have come too.
   await page.waitForTimeout(200);
-  expect(asked).toEqual(["POST"]);
+  expect(asked).toEqual(["looks_right"]);
   answer();
-  await expect.poll(() => asked).toEqual(["POST", "DELETE"]);
+  await expect.poll(() => asked).toEqual(["looks_right", "take_back"]);
 });
 
 // Drawn again after each picture, a change of a hundred froze the page for half a minute.
@@ -244,9 +244,17 @@ test.describe("a change of 60 pictures", () => {
     expect(await steps(page)).toEqual(["0"]);
   });
 
+  test("looks right on it is one request", async ({ page }) => {
+    const asks: number[] = [];
+    page.on("request", (r) => saidIn(r).length && asks.push(saidIn(r).length));
+    await watched(page);
+    await page.keyboard.press("y");
+    await expect.poll(() => asks).toEqual([60]);
+  });
+
   test("a refusal of each is taken back in a few steps, not one by one", async ({ page }) => {
     const change = await watched(page);
-    await page.route("**/verdicts", (route) => route.fulfill({ status: 403, json: { error: "no write access" } }));
+    await page.route("**/said", (route) => route.fulfill({ status: 403, json: { error: "no write access" } }));
     await page.keyboard.press("y");
     await expect(page.getByRole("alert")).toContainText("no write access");
     await expect(change).toHaveAttribute("data-waits", "60");
@@ -518,7 +526,7 @@ test("a verdict given shows Undo, which takes it back", async ({ page }) => {
   await pick(page, "ee-page-look/profile/desktop/dark.png");
   let withdrawn = false;
   page.on("request", (r) => {
-    if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) withdrawn = true;
+    if (saidIn(r).some((s) => s.say === "take_back")) withdrawn = true;
   });
   await page.keyboard.press("u");
   await expect.poll(() => withdrawn).toBe(true);
@@ -529,7 +537,7 @@ test("looks right pressed again takes it back", async ({ page }) => {
   await pick(page, "ee-page-look/profile/desktop/dark.png");
   const said = page.locator('[data-say="looks_right"]');
   await expect(said).toHaveAttribute("aria-pressed", "true");
-  const withdrawn = page.waitForRequest((r) => r.method() === "DELETE" && r.url().endsWith("/verdicts"));
+  const withdrawn = page.waitForRequest((r) => saidIn(r).some((s) => s.say === "take_back"));
   await said.click();
   await withdrawn;
 });
@@ -1077,7 +1085,7 @@ test("after the last picture one that came to wait meanwhile keeps the review op
 test("after the last picture the review waits for the host: a late refusal is said in it, a late yes closes it", async ({ page }) => {
   await show(page, REVIEW_PATH, oneChange(60));
   let refuse = true;
-  await page.route("**/verdicts", async (route) => {
+  await page.route("**/said", async (route) => {
     // Longer than the stamp shows.
     await new Promise((done) => setTimeout(done, 1500));
     await route.fulfill(refuse ? { status: 403, json: { error: "no write access" } } : { json: {} });

@@ -531,3 +531,221 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
     let answer = say(&run, "verdicts", Some(&writer), &[], &right);
     assert_eq!(answer.status, 409, "no new yes: {}", answer.text());
 }
+
+const STILL: &str = "card/light.png";
+
+/// A done run of pull request `pull` with a changed still beside its film, which is as `look` says.
+fn with_still(pull: u64, base: &str, run: u64, edit: impl Fn(&mut Value)) -> String {
+    still_beside(&job(pull), &FILMS, base, run, edit)
+}
+
+/// As `with_still`, a run of `attempt` whose films are `films`.
+fn still_beside(
+    attempt: &Job,
+    films: &Films,
+    base: &str,
+    run: u64,
+    edit: impl Fn(&mut Value),
+) -> String {
+    let mut look = look(films, base, run, edit);
+    let (stills, more) = one_still(b"varying: a still before", b"varying: a still after");
+    look["items"]
+        .as_array_mut()
+        .unwrap()
+        .push(stills["items"][0].clone());
+    let mut files = films
+        .files()
+        .map(|(path, bytes)| (path, bytes.to_vec()))
+        .to_vec();
+    files.extend(more);
+    proven(attempt, &look, &files, &json!({}))
+}
+
+/// A looks right on the film and then on the still of `with_still`, each with the key of what it
+/// showed, as everything that was left when `rest`.
+fn both_right(rest: bool) -> Value {
+    let right = |picture: &str, after: &[u8]| json!({"check": "screens", "picture": picture, "say": "looks_right", "key": sha256(after)});
+    json!({
+        "said": [right("home.webm", FILMS.after), right(STILL, b"varying: a still after")],
+        "rest": rest,
+    })
+}
+
+/// The sayings of an ask the host refused, by their place in it.
+fn refused(answer: &Answer) -> Vec<u64> {
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let answer = answer.json();
+    let refused = answer["refused"].as_array().into_iter().flatten();
+    refused.filter_map(|r| r["at"].as_u64()).collect()
+}
+
+/// The pictures that look right on pull request `pull`, by name, and how many notes are open.
+fn said_of(pull: u64) -> (Vec<String>, usize) {
+    let shown = live(&format!("/owner/review/pull/{pull}"), &[]).json();
+    let all = |what: &str| shown[what].as_array().cloned().unwrap_or_default();
+    let mut names: Vec<String> = all("verdicts")
+        .iter()
+        .filter_map(|v| v["picture"].as_str().map(str::to_owned))
+        .collect();
+    names.sort();
+    let open = all("notes").iter().filter(|n| n["state"] == "open").count();
+    (names, open)
+}
+
+fn note_on_film(run: &str, cookie: &str) {
+    let mut note = notes::ask("home.webm", "after", [0.1, 0.1, 0.2, 0.2], "Not this one");
+    note["time"] = json!(1.5);
+    let answer = say(run, "notes", Some(cookie), &[], &note);
+    assert_eq!(answer.status, 201, "{}", answer.text());
+}
+
+/// Whoever says many at once, no yes lands on a film that asks nobody, and its note stays open.
+pub(crate) fn many_at_once_never_reach_a_film_that_varies_by_itself() {
+    let base = commit("ba5f3");
+    saved(
+        &Job::push("owner/review", "main").at(&base, 90_020),
+        "passed",
+        SAVED,
+    );
+    let writer = sign_in("writer-code", "/");
+    let still = || vec![STILL.to_owned()];
+    for (pull, rest, noted) in [
+        (944, true, false),
+        (945, true, true),
+        (946, false, false),
+        (947, false, true),
+    ] {
+        let what = format!("everything left: {rest}, a note on the film: {noted}");
+        let run = with_still(pull, &base, 90_020, |_| {});
+        assert_eq!(standing(pull), (true, true), "only the still waits, {what}");
+        if noted {
+            note_on_film(&run, &writer);
+        }
+        let answer = say(&run, "said", Some(&writer), &[], &both_right(rest));
+        assert_eq!(refused(&answer), [0], "the film, {what}");
+        assert_eq!(said_of(pull), (still(), usize::from(noted)), "{what}");
+        let stands = if noted { "needs_change" } else { "approved" };
+        let review = review_of(pull);
+        assert_eq!(review["state"], stands, "{what}: {review:#}");
+    }
+}
+
+/// Evidence that was read and is not of the films the host knows explains nothing: the film is one
+/// to look at as any other, so a person's yes on it is taken, by the same rules.
+pub(crate) fn many_at_once_take_a_film_whose_evidence_is_of_another_file() {
+    let base = commit("ba5f4");
+    saved(
+        &Job::push("owner/review", "main").at(&base, 90_021),
+        "passed",
+        SAVED,
+    );
+    let other = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let writer = sign_in("writer-code", "/");
+    let reader = sign_in("reader-code", "/");
+    let still = || vec![STILL.to_owned()];
+    for (pull, rest) in [(948, true), (949, false)] {
+        let run = with_still(pull, &base, 90_021, other);
+        assert_eq!(standing(pull), (false, true), "a person is asked");
+        let answer = say(&run, "said", Some(&reader), &[], &both_right(rest));
+        assert_eq!(answer.status, 403, "without write access");
+        assert_eq!(said_of(pull), (vec![], 0), "nothing was said");
+        let answer = say(&run, "said", Some(&writer), &[], &both_right(rest));
+        assert_eq!(refused(&answer), [0; 0], "{}", answer.text());
+        let both = vec![STILL.to_owned(), "home.webm".to_owned()];
+        assert_eq!(said_of(pull), (both, 0), "everything left: {rest}");
+        let review = review_of(pull);
+        assert_eq!(review["state"], "approved", "{review:#}");
+    }
+    // Everything that is left never settles a note, on this film as on any.
+    let run = with_still(950, &base, 90_021, other);
+    note_on_film(&run, &writer);
+    let answer = say(&run, "said", Some(&writer), &[], &both_right(true));
+    assert_eq!(refused(&answer), [0], "{}", answer.text());
+    assert_eq!(said_of(950), (still(), 1), "the note stays open");
+    let review = review_of(950);
+    assert_eq!(review["state"], "needs_change", "{review:#}");
+}
+
+/// While the evidence cannot be read, whether the film asks anybody is not known: no yes that
+/// names it is saved, and it is no other film for that once it can be read again.
+pub(crate) fn many_at_once_save_nothing_while_evidence_cannot_be_read() {
+    let base = commit("ba5f5");
+    saved(
+        &Job::push("owner/review", "main").at(&base, 90_022),
+        "passed",
+        SAVED,
+    );
+    let run = with_still(951, &base, 90_022, |_| {});
+    let writer = sign_in("writer-code", "/");
+    // Asserted once the evidence reads again, so a failure here leaves nothing broken behind.
+    let mut answers = Vec::new();
+    unreadable(&base, || {
+        let right = looks_right("home.webm");
+        answers.push(say(&run, "verdicts", Some(&writer), &[], &right));
+        for rest in [false, true] {
+            answers.push(say(&run, "said", Some(&writer), &[], &both_right(rest)));
+        }
+    });
+    let statuses: Vec<_> = answers.iter().map(|a| a.status).collect();
+    assert_eq!(statuses, [500, 500, 500], "one, quick presses, all left");
+    assert_eq!(said_of(951), (vec![], 0), "nothing was saved");
+    let answer = say(&run, "said", Some(&writer), &[], &both_right(true));
+    assert_eq!(refused(&answer), [0], "the film asks nobody again");
+    assert_eq!(said_of(951), (vec![STILL.to_owned()], 0));
+}
+
+/// Several taken back at once: everyone's looks right on the still, and on the film that asks nobody
+/// only the person's own, whatever it showed; as all that was left, only their own on either.
+pub(crate) fn many_taken_back_at_once_leave_anothers_on_a_film_that_varies_by_itself() {
+    let base = commit("ba5f6");
+    saved(
+        &Job::push("owner/review", "main").at(&base, 90_023),
+        "passed",
+        SAVED,
+    );
+    let (writer, admin) = (sign_in("writer-code", "/"), sign_in("admin-code", "/"));
+    let earlier = Films {
+        after: b"varying: an earlier change",
+        ..FILMS
+    };
+    let shown = |attempt: &Job, films: &Films, run: u64| {
+        let id = still_beside(attempt, films, &base, run, |_| {});
+        // GitHub names the job, so a newer attempt of it replaces this one.
+        attempt.picked_up("proof");
+        id
+    };
+    let yes = |run: &str, who: &str, picture: &str| {
+        let answer = say(run, "verdicts", Some(who), &[], &looks_right(picture));
+        assert_eq!(answer.status, 201, "{picture}: {}", answer.text());
+    };
+    let back = |picture: &str, own: bool| json!({"check": "screens", "picture": picture, "say": "take_back", "own": own});
+    let film = || "home.webm".to_owned();
+    for (pull, rest, not, left) in [
+        (952, false, vec![], vec![film()]),
+        (953, true, vec![0], vec![STILL.to_owned(), film()]),
+    ] {
+        // The admin's on the still and on what the film showed first, the writer's on the film now.
+        let first = job(pull);
+        let run = shown(&first, &earlier, 90_099);
+        yes(&run, &admin, STILL);
+        yes(&run, &admin, "home.webm");
+        let second = first.again();
+        yes(&shown(&second, &FILMS, 90_099), &writer, "home.webm");
+        let run = shown(&second.again(), &FILMS, 90_023);
+        assert_eq!(standing(pull), (true, false), "the film varies by itself");
+
+        let both = json!({"said": [back(STILL, false), back("home.webm", true)], "rest": rest});
+        let answer = say(&run, "said", Some(&writer), &[], &both);
+        assert_eq!(refused(&answer), not, "all left: {rest}, {}", answer.text());
+        assert_eq!(said_of(pull), (left, 0), "all left: {rest}");
+        let page = live(&format!("/owner/review/pull/{pull}"), &[]).json();
+        let by: Vec<_> = page["verdicts"].as_array().unwrap().iter().collect();
+        assert!(by.iter().all(|v| v["by"] == "admin"), "{by:#?}");
+
+        // Nothing of theirs is left on the film, and a page that takes the still for a film that
+        // varies by itself takes back nobody's.
+        let again = json!({"said": [back("home.webm", true), back(STILL, true)]});
+        let answer = say(&run, "said", Some(&writer), &[], &again);
+        assert_eq!(refused(&answer), [0, 1], "{}", answer.text());
+    }
+}

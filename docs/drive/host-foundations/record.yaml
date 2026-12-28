@@ -644,9 +644,9 @@ slices:
       done (PR 134, merged after four rounds of notes: one cause said once; sheets fill their
       row and match heights; empty sections drawn as dashed sketches and a new repository as a
       fresh sheet; status labels are the Mark part, pen filled for problems, a new ok green
-      filled tone for passed, quiet for running and steady). Missing data, not built: releases
-      (a releases table from the release webhook plus a reconcile read) and the wait before a
-      job starts (started_at from workflow_job). Open: section keys in chalk read poorly on the
+      filled tone for passed, quiet for running and steady). Releases came later, read from
+      GitHub when the page asks and kept five minutes, with no table. Missing data, not built:
+      the wait before a job starts (started_at from workflow_job). Open: section keys in chalk read poorly on the
       light band (shared shell).
   - id: u7-settings-admin-check-again
     tests: [your settings page, admin section on the repository page, Check again re-reads a stuck work at once for write access, R on a stuck work page]

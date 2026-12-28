@@ -26,7 +26,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
 | **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
-| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging) |
+| **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging), and reading a repository's releases for its page |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
 `<APP_ORIGIN>/api/github/webhook` with the webhook secret. GitHub also sends every app the
@@ -174,8 +174,8 @@ early yes is asked before its write, and every call to GitHub gives up after 10 
   (a new run), `started`, `finished` (with the check's look, its pictures' content keys and its
   `since`, if any), `done` (with every look and key) or `cancelled` (its job ended without done);
 - and `{"kind": "work", "seq", "change"}` for what belongs to the work, not one run: a
-  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`, and
-  `by` when only that person's was, on a film that varies by itself), the head's `review` as it now stands, or the CI jobs `waiting` for a runner.
+  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), several `said` at
+  once or a person's own taken back (`undone`, also on a film that varies by itself), the head's `review` as it now stands, or the CI jobs `waiting` for a runner.
 
 The snapshot also carries the work's `review`, its `verdicts`, its `early` yeses and its `waiting`
 jobs.
@@ -198,14 +198,34 @@ holds its listing inline (a `<script type="application/json" id="data">` block, 
 escaped), so it draws before its live connection opens.
 
 The page sits in the shell with no sidebar: the repository's name and where its default branch
-stands, then five sections stacked in its one scrolling region, which keys 1 to 5 and the
-palette jump to (a sixth, admin, comes later).
+stands, then what needs action and six sections stacked in its one scrolling region; keys 1 to
+6 and the palette jump to the sections.
+
+- **What needs action** (`ee/app/src/guidance.ts`) comes first, each line with the way there: the
+  default branch when it failed, stopped, conflicts or waits for a person (after a local
+  run only for its conflict and what waited before it, since that moves no review; beside the name it says only
+  that it is one, as `/repositories` does), the first open change that needs something with what it asks (also while a local run of
+  it goes, which moves no review; while its newest run is CI's and still going, what waits is known once
+  that is done), how many more do, and what Admin holds that does not settle by itself (a stuck
+  review, unless its work is counted already as stopped, whose own page says why, or a record GitHub refused; what is only owed goes out by
+  itself). It reads the same listing and admin answer as the sections below, asks nothing of its
+  own, and says that no change needs action only while the page is connected, with beside it that
+  more works may be open than are listed, that whether the default branch or an open pull request
+  that asks nothing passes in CI is not known while its newest run is a local one, or that what
+  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
+  says when they may not be all: the same of open works and of local runs, or Admin could not be
+  loaded or looks only at some. Admin is read again every
+  minute while the page is seen, and when the person comes back to it, but not while a weaker
+  proof is being confirmed, nor once a read somebody asked for failed, until Try again.
+  A local run on a branch without a pull request, or on the default branch while its name is not
+  known, still hides a failure CI had there without a word of it.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
   closed works are left out. Newest
   activity first in each group (when the work last changed: `works.active`, set by every write
-  that bumps its `seq`), at most 200. A row shows its branch, its pull request's number and
+  that bumps its `seq`), at most 200, with closed works only listed where open ones leave room
+  (`cut` says that more may be open than that). A row shows its branch, its pull request's number and
   title when a run named one, where it stands, and what waits on it: pictures of its head
   without a verdict, open notes, and a weakening to accept. Where it stands is where the stored
   review of its head says (`Listed::worded`), the same review the work page shows, so the home
@@ -244,12 +264,20 @@ palette jump to (a sixth, admin, comes later).
   that sets the pace; section 3 how often a run passed, the checks and tests that are flaky, the check that fails
   most and every run's failed checks; section 4 each check's time trend over the runs, the quick
   steady ones folded.
-- **5 Releases**: the host keeps no releases yet, so it says so.
+- **5 Releases** reads `GET /api/v2/releases/<owner>/<repo>`: at most ten published releases, the
+  last published first, each leading to its page on GitHub. The host only reads them, as the
+  app, with the Contents access it has, and leaves out drafts, which GitHub lists to an app that
+  may write. None published, releases GitHub does not show the app, and a GitHub that did not
+  answer (try again) are told apart. The host reads GitHub's list in pages of
+  100, only until it has more than ten published ones, and shows the last published of those.
+  GitHub does not document the order of that list, so with more releases than were read, a newer
+  one may be missing; the page then links to all of them on GitHub.
+- **6 Admin**: what the automation could not settle by itself.
 
 Each row leads to the work's page; the work page's repository name leads back. Who sees it is
 the work page's rule. Its live connection (`/live/<owner>/<repo>`, held by the repository's own
 Durable Object) sends `events::Listing`: first `{"kind": "snapshot", "repository", "main",
-"works": [...]}`, then `{"kind": "work", ...}` with one work as it now stands each time that
+"works": [...], "cut"?}`, then `{"kind": "work", ...}` with one work as it now stands each time that
 work changes; the page keeps the newest of each work by its `seq`. This replaces the old local
 overview page; `fearlezz --all` prints text.
 
@@ -351,6 +379,8 @@ not hold), and is asked again before it ends.
 The room takes a socket before it reads the snapshot, so nothing written between the two is
 missed; the page drops events its snapshot already holds by `seq`. A dropped connection opens
 again with a fresh snapshot. Asked without upgrading, `/live/...` answers the snapshot as JSON.
+A page names the kinds of event that came after the first in its address (`?knows=said`); one that
+does not know a kind, opened before a deploy, is closed with `4000` in its place and opens again.
 A live connection without access gets `401`, an unknown work `404`, and a work that is gone
 closes with `1008`, as does a share link's page when the link is revoked and a page whose
 viewer lost access (Who sees a page).
@@ -469,6 +499,21 @@ gets the permission. Its person is asked again.
 - **One press is one picture.** Looks right moves on at once, so ten presses are ten pictures:
   a held key counts once, and a picture not on the screen yet gets no verdict (the page says the
   press came too early). Undo takes back all the last press said, however many pictures it reached.
+- **Everything else looks right** is a step of its own (Shift+E, or the button on the sheet index),
+  never part of Y or of how far it reaches. It first shows how many pictures and films are left in
+  the run, on which screens, and what stays out: a picture with an open note, one a note not sent
+  yet would be on, or one with files still arriving. Only its own button then says it. It is of
+  exactly what was counted: each picture goes with the key of what it showed, what comes later is
+  not in it, what changed or was judged meanwhile falls out, and another run closes it. A refusal is
+  said as long as the page is open: the panel opens again for one that comes after it was closed,
+  and the work's next review says one that came when its review was closed or that a newer run took
+  from the screen before the person closed it. The host takes it on a CI run of the work's newest
+  head only, settles no note with it, never says again what looks right already, and checks all of
+  this once more in the work's room, so a note made at the same moment wins. It accepts no weakening
+  and merges nothing. Undo takes back what it gave, on any head: only the person's own word on what
+  each picture showed. What another person said, of that or of what it showed before, stands, and so
+  does an early yes. U is of the last thing said: a single looks right after it closes the panel
+  that offers to undo it all.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
@@ -483,9 +528,24 @@ gets the permission. Its person is asked again.
   resolve shows as the event the host will send (`ee/app/src/hopes.ts`), until the host's own
   event comes; a refusal takes it back and says why. The events and refusals of one press on many
   pictures are gathered for a moment and drawn once, and a hope the host confirms draws nothing
-  new, so a press on a large change does not redraw the page once per picture. The Worker runs
-  beside D1 (`placement` in `wrangler.toml`) and rooms are made there, since one write queries D1
-  some twenty times in turn.
+  new, so a press on a large change does not redraw the page once per picture.
+- **Quick presses leave together** (`ee/app/src/line.ts`). What a person says goes to the host in
+  the order they said it, one ask at a time: the first press leaves at once, and those made while it
+  is under way leave together in the next. A press on many pictures is one ask too. A note, its edit
+  or its resolve waits its turn in the same line, so it never overtakes a looks right said before
+  it. The host reads the run, writes, sends its event and derives the review once per ask, however
+  many pictures it holds. A page that is left sends what still waits at once, and what is under way
+  still reaches the host. Requests sent at once may arrive in any order, so of each picture only the
+  last word goes (among those of one run that still wait, an undo of anyone's word before one of
+  only the person's own), and no looks right that a later note is on; a note such a looks right
+  would have settled stays open. A note, its edit or its resolve that has no answer yet then may
+  arrive after what was said later, so the note may stay open. An ask of looks right under way, or
+  one that never got an answer (it gives up after a minute), may still reach the host: every such
+  ask has an `id`, and what is said later of a picture of it names it in `after`. The host keeps
+  that for a day (`overtaken`), so when the older ask arrives last it says nothing of those
+  pictures. While more waits or is under way than a browser sends for a page that is gone (64 KiB),
+  the browser asks the person to stay. The Worker runs beside D1 (`placement` in `wrangler.toml`)
+  and rooms are made there, since one write queries D1 some twenty times in turn.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
   of it weakens, which failed its proof job. The host keeps it and runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
@@ -499,16 +559,18 @@ gets the permission. Its person is asked again.
 | --- | --- |
 | `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when two pictures of the check have the name, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
 | `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. On a film that varies by itself only the person's own verdicts, `409` when they gave none; with `"own": true` also `409` on any other picture, so a page that is behind never takes back someone else's. `403` without write access; `409` as for a verdict. |
-| `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
+| `POST /api/v2/runs/<run>/said` | What a person said of pictures of a CI run, in order. Body `{"said": [{"check", "picture", "say": "looks_right" \| "take_back", "key"?, "own"?}], "rest"?, "id"?, "after"?}`, 1 to 1000 of them; `key` is what the picture showed the person, and `own` that they were shown that only their own is taken back, both kept to as for `DELETE` above. `200 {"refused": [{"at", "error"}]}`: each saying that no longer fits, by its place, while the others hold. With `rest` it is everything that was left to look at: only `looks_right`, each with its `key`; a picture with an open note or that looks right already is refused, and `409` when the work has a newer head. Or, with `rest` and only `take_back`, that taken back: only the person's own verdict on what each picture shows goes, and one another person said it of since is refused. `id` is the page's own name of the ask, and `after` (at most 20) those of the asks this one was said after that have no answer yet: arriving later, they say nothing of these pictures any more. `400` for none or too many; `403` without write access; `409` for a local run. |
+| `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?, "after"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves; `after`: the ask it was made after, as for `said` above). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
 | `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or it is not ready. |
 | `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
+| `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, the last published first of those read (**5 Releases** above), kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |
 | `GET /api/v2/landing` | `{"repository", "files", "health"}`: what the landing page shows of `SHOWCASE_REPOSITORY`, `health` `null` unless anyone may read it. No sign in. |
 | `GET /api/v2/viewer/<owner>/<repo>` | `{"login", "role": "admin" \| "write" \| "read"}`, or `{"login": null}` signed out. |
-| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked and at how many open works. `401` without a session. |
+| `GET /api/v2/admin/<owner>/<repo>` | The repository page's admin section: `{"role", "stuck", "weaker", "owed", "roles", "swept"}`. `stuck`: each of the 100 most active open works whose review is stuck past its grace, with its `review::Stuck`; `weaker`: each work whose head waits for an admin's accept, with its run and weakenings; `owed`: what GitHub is owed (`check_runs`, `comments`, `merges`, `tried_at`, `error`, `next_at`, and `blocked`, each refused record with its reason); `roles`: who has which role on GitHub (`read_at`, `admin`, `write`, `read`), read from GitHub's collaborators at most every 5 minutes, `null` for a reader or when GitHub could not be asked; `swept`: when the sweep last looked, at how many open works, and `cut` when that is as many as the section looks at. `401` without a session. |
 | `POST /api/v2/check` | Check again. Body `{"repository", "branch"?}`: the work's room observes GitHub at once, as the sweep does every 10 minutes (the pull request, the proof workflow's runs and jobs, a run whose job ended closed), and the review is derived again. `200 {"checked": true, "review"}` once it observed, `202 {"checked": false}` when that takes over 20 seconds (the page hears it live); without a branch the 100 most active open works of the repository are asked, `202 {"asked"}`. Asking again changes nothing GitHub did not change. `403` without write access. |
 | `POST /api/v2/owed/send` | Body `{"repository"}`: every record GitHub is owed for the repository is due now, and each work's room sends it. `202 {"works"}`. `403` without write access. |
 | `GET /api/v2/settings` | The session's person's own settings: `{"login", "session": {"ends"}, "clis": [{"id", "used", "ends", "signed_in", "client"}], "shares": [{"id", "hidden", "repository", "branch", "pull", "title", "path", "made_at", "opened", "opened_at"}]}`. A CLI says when it signed in and which Fearlezz its `User-Agent` named (`null` for one older than those columns). A share of a repository the person can no longer read is `"hidden": true` and names nothing of it, so they can still revoke it. Sign ins and shares are the person's by their GitHub user id, never their login, so someone who takes a login another person gave up sees nothing of theirs; rows from before ids were kept learned them from a sign in of the same login (`0021_people_by_id.sql`), and one nothing knew the id of is nobody's. `401` without a session. |
