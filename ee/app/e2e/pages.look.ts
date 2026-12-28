@@ -5,7 +5,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/proof";
 import { cutOff } from "./fit";
-import { connecting, openIndex, pick, saidIn, settled, show } from "./host";
+import { connecting, onScreen, openIndex, pick, saidIn, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
 import { ADMIN, HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
 
@@ -353,10 +353,11 @@ for (const [width, height] of [[412, 600], [360, 568]] as const) {
     await show(page, REVIEW_PATH, variesSinceLook());
     await pickVarying(page);
     await settled(page, true);
+    await onScreen(page);
     const box = async (of: string) => (await page.locator(of).filter({ visible: true }).first().boundingBox())!;
     const words = await box("[data-varies-note]");
     expect((await box("figure.plate")).y, "the film starts below its words").toBeGreaterThanOrEqual(words.y + words.height);
-    await page.locator(".stage-hold").evaluate((e) => e.scrollTo(0, e.scrollHeight));
+    await page.locator(".stage").evaluate((e) => e.scrollTo(0, e.scrollHeight));
     const [film, verdict] = [await box(".plates > .film"), await box(".verdict")];
     expect(film.y + film.height, "its timeline ends above the verdict").toBeLessThanOrEqual(verdict.y);
     expect(verdict.y + verdict.height, "the verdict is in the window").toBeLessThanOrEqual(height);
