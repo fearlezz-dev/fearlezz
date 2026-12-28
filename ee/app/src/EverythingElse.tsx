@@ -188,7 +188,9 @@ export function EverythingElse(props: {
               </p>
             </Show>
             <Show when={out().length}>
-              <ul class="rv-else-out" id="rv-else-out" aria-label="Left out">
+              {/* No name of its own: a screen reader would say that in place of the lines, which the
+                  panel is described by. */}
+              <ul class="rv-else-out" id="rv-else-out">
                 <For each={out()}>{(line) => <li>{line}</li>}</For>
               </ul>
             </Show>
