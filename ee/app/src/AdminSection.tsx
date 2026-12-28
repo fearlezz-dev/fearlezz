@@ -47,7 +47,7 @@ import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { whileSeen } from "./reading";
-import { type Weakened, accept } from "./review";
+import { NO_ACCEPT, type Weakened, accept } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./admin.css";
@@ -111,7 +111,7 @@ export function adminKeys(admin: Admin | undefined): [string, string][] {
   const keys: [string, string][] = [];
   if (admin.stuck.length && !cannot(admin.role, "write"))
     keys.push(["R", "check again"]);
-  if (admin.weaker.length && !cannot(admin.role, "admin"))
+  if (admin.weaker[0]?.run && !cannot(admin.role, "admin"))
     keys.push(["A", "accept"]);
   return keys;
 }
@@ -704,6 +704,11 @@ function Weaker(props: {
                     Fearlezz can't tell if it still proves as much. Accept only if
                     it does.
                   </p>
+                  <Show when={!w.run}>
+                    <p class="ad-means" data-accept-none>
+                      {NO_ACCEPT}
+                    </p>
+                  </Show>
                 </div>
                 <Show
                   when={props.confirming !== w.path}

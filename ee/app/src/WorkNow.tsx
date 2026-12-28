@@ -11,7 +11,7 @@ import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
 import type { Merging, Review, Run, Snapshot } from "./proof";
-import { type Looker, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
+import { type Looker, NO_ACCEPT, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
 import { short } from "./short";
 import type { Looks } from "./rounds";
 import { type Headline, conflictBeside, draftHeld, headline } from "./standing";
@@ -22,7 +22,7 @@ import { list, sentence, stopped } from "./words";
 
 type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "draft" | "merge" | "calm";
 
-/** The newest finished CI run of the head `review` is of: what an accept or a merge is asked on,
+/** The newest finished CI run of the head `review` is of: what a merge is asked on,
  * since a local run proves nothing. */
 const provenRun = (runs: Run[], review: Review): Run | undefined => runs.find((r) => r.head === review.head && r.state === "done" && r.source.kind === "ci");
 
@@ -420,7 +420,7 @@ function Merge(props: { merging: Merging; run: Run; line: Headline; pull: string
 function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker | undefined; repository: string }) {
   const [error, setError] = createSignal("");
   const [sending, setSending] = createSignal(false);
-  const target = () => props.runs.find((r) => r.id === props.review.to_accept) ?? provenRun(props.runs, props.review);
+  const target = () => props.runs.find((r) => r.id === props.review.to_accept);
   const send = async () => {
     const run = target();
     if (!run) return;
@@ -470,6 +470,11 @@ function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker |
               Accept
             </Button>
           </div>
+          <Show when={!target()}>
+            <p class="wk-soft" data-accept-none>
+              {NO_ACCEPT}
+            </p>
+          </Show>
           <Show when={error()}>
             <p class="wk-error" role="alert">
               {error()}

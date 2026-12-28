@@ -228,7 +228,7 @@ pub struct Review {
     /// it, and the accept runs the proof job again.
     pub weakened: Vec<Weakening>,
     /// The id of the run an accept is of: the newest done one that weakens something and has the
-    /// word on the head ([`Word::Current`]). None when no such run is done.
+    /// word on the head ([`Word::Current`]). None when there is no such run: then nothing is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_accept: Option<String>,
     /// The accept of exactly those weakenings, once an admin gave it.
@@ -1160,7 +1160,7 @@ pub enum Word {
     Current,
     /// A newer run took its place, or it was cancelled.
     Replaced,
-    /// Another workflow run proved the same, and nothing says which of them is newer.
+    /// Another workflow run proved the head too, and nothing says which of them is newer.
     Unclear,
 }
 
@@ -1170,8 +1170,11 @@ pub enum Word {
 /// Within one workflow run the later run is the newer one, since GitHub runs an attempt only once
 /// the one before it ended, and the gate after its legs. Of two workflow runs only their signed
 /// [`Turn`]s say which is newer, never which opened first: a runner may come late, and running a
-/// workflow again proves the merge commit it began with. Review itself keeps the run that opened
-/// last, so a live run may have no word.
+/// workflow again proves the merge commit it began with. The newer one speaks for the head whatever
+/// its jobs are called, since the base branch may have renamed or split them, and an accept is of
+/// the whole head. For the same reason neither has the word when their turns do not say, as of two
+/// workflow files or of a run from before the host kept them. Review itself keeps the newest opened
+/// run of each job, so a live run may have no word.
 pub fn word_of(id: &str, head: &str, runs: &[ProvenRun], legs: &BTreeMap<String, String>) -> Word {
     let mine = runs
         .iter()
@@ -1191,11 +1194,8 @@ pub fn word_of(id: &str, head: &str, runs: &[ProvenRun], legs: &BTreeMap<String,
         let Some(other_leg) = Leg::of(other, head, legs) else {
             continue;
         };
-        if !stands_in((&other_leg, other), (&leg, run)) {
-            continue;
-        }
         let newer = if workflow_run(other) == workflow_run(run) {
-            Some(place < at)
+            Some(place < at && stands_in((&other_leg, other), (&leg, run)))
         } else {
             turn_of(other)
                 .zip(turn_of(run))
@@ -1210,25 +1210,18 @@ pub fn word_of(id: &str, head: &str, runs: &[ProvenRun], legs: &BTreeMap<String,
     word
 }
 
-/// Whether one of these two runs, the newer, speaks for the head in place of the other. They prove
-/// the same leg, or both are of a split proof, which is judged by its gate over the legs of its
-/// plan: so any two of two workflow runs, also a leg the other plan left out, and within one the
-/// gate and each leg. And while GitHub named the job of only one of two runs of a job, or of
-/// neither, two attempts may be the same leg, so they are taken as that.
+/// Whether the later of these two runs of one workflow run speaks in place of the other. They prove
+/// the same leg, or one is the gate of a split proof and the other a leg it is judged over. And
+/// while GitHub named the job of only one of two runs of a job, or of neither, two attempts may be
+/// the same leg, so they are taken as that.
 fn stands_in((leg, run): (&Leg<'_>, &Run), (other_leg, other): (&Leg<'_>, &Run)) -> bool {
     let split = |leg: &Leg<'_>| matches!(leg, Leg::Planned(_) | Leg::Gate);
     let unnamed = |leg: &Leg<'_>| matches!(leg, Leg::Unknown { .. });
-    if leg == other_leg {
-        return true;
-    }
-    if split(leg) && split(other_leg) {
-        return workflow_run(run) != workflow_run(other)
-            || *leg == Leg::Gate
-            || *other_leg == Leg::Gate;
-    }
-    (unnamed(leg) || unnamed(other_leg))
-        && job_of(run) == job_of(other)
-        && attempt_of(run) != attempt_of(other)
+    leg == other_leg
+        || split(leg) && split(other_leg) && (*leg == Leg::Gate || *other_leg == Leg::Gate)
+        || (unnamed(leg) || unnamed(other_leg))
+            && job_of(run) == job_of(other)
+            && attempt_of(run) != attempt_of(other)
 }
 
 /// The run an accept of what `head` weakens is of, and what it weakens: the newest done one that

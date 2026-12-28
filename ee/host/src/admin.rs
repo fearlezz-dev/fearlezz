@@ -74,8 +74,8 @@ struct StuckWork {
 struct Weaker {
     #[serde(flatten)]
     work: Named,
-    /// The run an accept is of: the one the review names (`Review::to_accept`), else the newest
-    /// finished CI run of the head.
+    /// The run an accept is of, as the review names it (`Review::to_accept`); none while the host
+    /// would refuse an accept of any.
     #[serde(skip_serializing_if = "Option::is_none")]
     run: Option<String>,
     head: String,
@@ -129,13 +129,9 @@ pub(crate) async fn data(
             });
         }
         if review.weakenings_wait() && row.head.as_deref() == Some(review.head.as_str()) {
-            let run = match review.to_accept {
-                Some(run) => Some(run),
-                None => accepted_run(&db, &row.work.id, &review.head).await?,
-            };
             weaker.push(Weaker {
                 work: Named::of(&row.work),
-                run,
+                run: review.to_accept,
                 head: review.head.clone(),
                 weakened: review.weakened,
             });
@@ -182,19 +178,6 @@ async fn open(db: &D1Database, repo: &str) -> worker::Result<Vec<OpenRow>> {
     .all()
     .await?
     .results()
-}
-
-/// The newest finished CI run of `head` of work `work`, for a review that names none to accept: one
-/// stored before reviews did, or when no run that has the word is done and weakens something, when
-/// the host refuses the accept and says why.
-async fn accepted_run(db: &D1Database, work: &str, head: &str) -> worker::Result<Option<String>> {
-    db.prepare(
-        "SELECT id FROM runs WHERE work = ?1 AND head = ?2 AND state = 'done' \
-         AND json_extract(source, '$.kind') = 'ci' ORDER BY rowid DESC LIMIT 1",
-    )
-    .bind(&[work.into(), head.into()])?
-    .first(Some("id"))
-    .await
 }
 
 /// What the repository `repo` (lowercased) owes GitHub: how many check runs, comments and merges, the
