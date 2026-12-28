@@ -7,7 +7,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import type { Listed, Listing } from "../src/proof";
 import { serve, settled, show } from "./host";
-import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
+import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES, WRITER } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -259,7 +259,7 @@ test("a local run of the default branch says only that, passed or failed, where 
   await stills(page, "repository/local-run");
 });
 
-test("a local run that passed says only that it is one in Open work, and every other word stays", async ({ page }) => {
+for (const who of ["someone signed out", "someone signed in"]) test(`Open work tells a local run from CI's for ${who}`, async ({ page }) => {
   const world = REPOSITORY_STATES.works!;
   const live = world.live as Extract<Listing, { kind: "snapshot" }>;
   const work = live.works.find((w) => w.latest?.source.kind === "local")!;
@@ -271,11 +271,14 @@ test("a local run that passed says only that it is one in Open work, and every o
   const proven = one(3, { standing: "passed", word: "passed", latest: { ...latest, source: ci } });
   const failed = one(4, { standing: "failed", word: "failed", latest: { ...latest, failed: 2 } });
   const waits = one(5, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1 });
-  const works = [passed, conflicts, proven, failed, waits];
+  const stopped = one(6, { standing: "cancelled", word: "stopped", latest: { ...latest, state: "cancelled" } });
+  const running = one(7, { standing: "running", word: "running", latest: { ...latest, state: "running" } });
+  const broken = one(8, { standing: "failed", word: "failed", latest: { ...latest, source: ci, failed: 2 } });
+  const works = [passed, conflicts, proven, failed, waits, stopped, running, broken];
   const at = (w: Listed) => page.locator(`.rp-work[data-listed="${w.path}"]`);
   const mark = (w: Listed) => at(w).locator(".rp-end > .bp-mark");
 
-  await show(page, REPOSITORY_PATH, { ...world, live: { ...live, works: [...live.works.filter((w) => w.work.branch === live.main), ...works] } });
+  await show(page, REPOSITORY_PATH, { ...world, ...(who === "someone signed in" ? { viewer: WRITER } : {}), live: { ...live, works: [...live.works.filter((w) => w.work.branch === live.main), ...works] } });
   for (const w of [passed, conflicts]) {
     await expect(mark(w)).toHaveText("local run");
     await expect(mark(w)).toHaveClass(/bp-mark-quiet/);
@@ -287,12 +290,32 @@ test("a local run that passed says only that it is one in Open work, and every o
   await expect(mark(proven)).toHaveText("passed");
   await expect(mark(proven)).toHaveClass(/bp-mark-strong is-ok/);
   await expect(at(proven)).toHaveAttribute("data-state", "passed");
-  await expect(mark(failed)).toHaveText("failed");
+  // One that needs action still does, drawn as strongly, with the word that it is a local run's.
+  await expect(mark(failed)).toHaveText("local run failed");
+  await expect(mark(stopped)).toHaveText("local run stopped");
+  for (const w of [failed, stopped, broken]) await expect(mark(w)).toHaveClass(/bp-mark-strong/);
+  await expect(mark(running)).toHaveText("runs locally");
+  await expect(mark(broken)).toHaveText("failed");
   await expect(mark(waits)).toHaveText("waits for a person");
   // They stay in their groups: what waits, then what failed or conflicts, then the rest.
   expect(await page.locator(".rp-work").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-listed")))).toEqual(
-    [waits, conflicts, failed, passed, proven].map((w) => w.path),
+    [waits, conflicts, failed, stopped, broken, running, passed, proven].map((w) => w.path),
   );
+  if (who === "someone signed in") await stills(page, "repository/local-work");
+  // Each mark lies whole in its row, also on a short and narrow phone.
+  for (const [width, height] of [[412, 839], [360, 568], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const w of works) {
+      const [row, said] = [(await at(w).boundingBox())!, (await mark(w).boundingBox())!];
+      expect(said.x, `${w.word} at ${width}`).toBeGreaterThanOrEqual(row.x);
+      expect(said.x + said.width, `${w.word} at ${width}`).toBeLessThanOrEqual(row.x + row.width);
+      expect(said.height, `${w.word} on one line at ${width}`).toBeLessThan(32);
+      const name = (await at(w).locator(".rp-name").boundingBox())!;
+      const apart = said.x >= name.x + name.width || said.y >= name.y + name.height || said.y + said.height <= name.y;
+      expect(apart, `${w.word} beside its name at ${width}`).toBe(true);
+      expect(name.width).toBeGreaterThan(80);
+    }
+  }
 });
 
 test("a change CI left failed is not passed over once a local run of it passed", async ({ page }) => {

@@ -5,7 +5,7 @@
 
 import type { Admin, AdminRead } from "./admin";
 import type { Listed } from "./proof";
-import { type Works, type SectionId, conflictOf, isLocal, sections } from "./repository";
+import { type Works, type SectionId, conflictOf, isLocal, sections, wordOf } from "./repository";
 
 /** Where a step leads: another page, or a section of this one. */
 type Way = { path: string } | { section: SectionId };
@@ -43,7 +43,7 @@ function ask(listed: Listed): { detail: string; act: string } {
       return { detail: [...(listed.waits.length > 0 ? listed.waits : [listed.word]), ...conflict].join(", "), act: "Review it" };
     case "failed":
     case "cancelled":
-      return { detail: [isLocal(listed) ? `local run ${listed.word}` : listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
+      return { detail: [wordOf(listed), ...conflict, ...listed.waits].join(", "), act: "See why" };
     case "conflict":
       return { detail: [listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
     case "running":

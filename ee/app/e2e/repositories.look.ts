@@ -139,6 +139,16 @@ test("a local run of the person's own work says only that, and keeps what failed
   await expect(at(proven).locator(".bp-mark")).toHaveText("passed");
   await expect(at(proven).locator(".bp-mark")).toHaveClass(/bp-mark-strong is-ok/);
   await stills(page, "repositories/local-work");
+  // Whole in its row on a short and narrow phone too, clear of its words.
+  for (const [width, height] of [[360, 568], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const w of [failed, passed, waits, proven]) {
+      const [row, said, what] = [(await at(w).boundingBox())!, (await at(w).locator(".bp-mark").boundingBox())!, (await at(w).locator(".rl-what").boundingBox())!];
+      expect(said.x).toBeGreaterThanOrEqual(row.x);
+      expect(said.x + said.width).toBeLessThanOrEqual(row.x + row.width);
+      expect(said.x >= what.x + what.width || said.y >= what.y + what.height || said.y + said.height <= what.y, `${w.word} beside its words at ${width}`).toBe(true);
+    }
+  }
 });
 
 test("the page is read again when a person returns to it, and keeps the focus", async ({ page }) => {

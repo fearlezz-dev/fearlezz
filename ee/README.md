@@ -238,7 +238,8 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   prove keeps its word, and says "conflicts with `<base>`" beside it (the base in `conflict`, for
   both), among the failing ones unless it waits for a person. A work whose newest run is a local run (unproven, with who ran it),
   which never moves the review, or one with no review yet, stands where its newest run does; the row of
-  one whose local run passed is marked only "local run", never passed. The
+  one whose local run passed is marked only "local run", never passed, and how another went is said to
+  be a local run's ("local run failed", "local run stopped", "runs locally"). The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and

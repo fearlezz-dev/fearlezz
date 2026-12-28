@@ -5,7 +5,7 @@
 import { type JSX, Show } from "solid-js";
 import { Mark, type MarkLevel, type MarkTone } from "./parts/Mark";
 import type { Listed } from "./proof";
-import { conflictOf } from "./repository";
+import { conflictOf, wordOf } from "./repository";
 import "./repository.css";
 
 /** A sheet with its title strip: the section's number in chalk, its title, and a summary. */
@@ -37,12 +37,12 @@ function standingMark(standing: Listed["standing"]): { level: MarkLevel; tone: M
   return { level: "strong", tone: "pen" };
 }
 
-/** Where a work stands, as a mark. */
+/** Where a work stands, as a mark, which says so when it is only how a local run went. */
 export function Standing(props: { listed: Listed }) {
   const mark = () => standingMark(props.listed.standing);
   return (
     <Mark level={mark().level} tone={mark().tone} seed={props.listed.path}>
-      {props.listed.word}
+      {wordOf(props.listed)}
     </Mark>
   );
 }
