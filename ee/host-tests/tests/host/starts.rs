@@ -229,7 +229,17 @@ pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long
         github::Failure::Down,
     );
     sql("due = 0");
-    Sweep::hold().run();
+    // Other repositories may be read first. That GitHub was asked and failed shows in when it is
+    // read again: only a failed read makes that half an hour on.
+    swept(|| {
+        let rows = world().worker.query(&format!(
+            "SELECT due - unixepoch() AS until FROM start_reads WHERE repo = '{repo}'"
+        ));
+        match rows[0]["until"].as_i64() {
+            Some(1..=1800) => Ok(()),
+            until => Err(format!("no failed read yet: {until:?}")),
+        }
+    });
     assert_eq!(
         starts(&writer, repo),
         [821],
