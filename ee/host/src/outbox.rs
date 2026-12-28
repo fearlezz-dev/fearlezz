@@ -577,7 +577,7 @@ async fn withdrawn(db: &D1Database, work: &str, due: Vec<Row>) -> worker::Result
             kept.push(row);
             continue;
         };
-        let taken = withdraw_merge(&row.repo, row.pull as u64, Some(&row.desired_hash), &why);
+        let taken = withdraw_merge(&row.repo, row.pull, Some(&row.desired_hash), &why);
         let taken = taken.iter().map(|s| s.prepare(db));
         db.batch(taken.collect::<worker::Result<_>>()?).await?;
     }
