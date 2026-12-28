@@ -19,7 +19,8 @@ export function asksKnown(home: Pick<Home, "asks" | "unsure" | "finding">): stri
 export const mainStands = ({ main }: Watched): ListedStanding | "local" => (main ? branchStands(main) : "none");
 
 /** Where a work of the person's stands: `local` in place of how its newest run went, when that was
- * a local one, which proves nothing. What waits for a person and a conflict are not that run's word. */
+ * a local one, which proves nothing. What waits for a person and a conflict keep their word: neither
+ * is settled by that run. */
 export function workStands(work: Listed): ListedStanding | "local" {
   return isLocal(work) && work.standing !== "waits" && work.standing !== "conflict" ? "local" : work.standing;
 }

@@ -111,7 +111,7 @@ describe("the repository page", () => {
     expect(at("failed", "failed", "local")).toBe("local run failed");
     expect(at("cancelled", "stopped", "local")).toBe("local run stopped");
     expect(at("running", "running", "local")).toBe("runs locally");
-    // What waits for a person and a conflict are not that run's word.
+    // What waits for a person and a conflict keep their word.
     expect(at("waits", "waits for a person", "local")).toBe("waits for a person");
     expect(at("conflict", "merge conflict with main", "local")).toBe("merge conflict with main");
     for (const [standing, word] of [["failed", "needs change"], ["cancelled", "stopped"], ["running", "waits for CI"], ["passed", "passed"]] as const) expect(at(standing, word, "ci")).toBe(word);

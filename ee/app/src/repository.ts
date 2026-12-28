@@ -37,7 +37,7 @@ export const branchStands = (main: Listed): ListedStanding | "local" => (isLocal
 export const openStands = (work: Listed): ListedStanding | "local" => (isLocal(work) && work.standing === "passed" ? "local" : work.standing);
 
 /** The word for where a work stands, which says so when it is only how a local run went. What waits
- * for a person and a conflict are not that run's word. */
+ * for a person and a conflict keep their word: neither is settled by that run. */
 export function wordOf(listed: Listed): string {
   if (!isLocal(listed)) return listed.word;
   switch (listed.standing) {
