@@ -24,8 +24,8 @@
 //! merged; one GitHub refuses (not mergeable, the head moved, the app may not) is blocked with
 //! GitHub's reason in plain words, which the review says (`Review::merging`), until a person asks
 //! again: a merge is never sent by itself later, whatever the app may do by then. One whose
-//! review no longer passes when it is due, or whose pull request became a draft, is withdrawn,
-//! never sent.
+//! review no longer passes, or whose pull request became a draft, is withdrawn, never sent, and
+//! the review says why (`Review::merge_withdrawn`) until a person asks again.
 //!
 //! Every query of the outbox is here, so the store under it can move.
 
@@ -178,13 +178,18 @@ pub(crate) async fn desire(
 
     // The comment: made once a CI run of the work opened, or by a conflict, which no run
     // follows; left as it is once the pull request is closed.
+    let withdrawn = review
+        .merge_withdrawn
+        .as_ref()
+        .map(|why| format!(" {why}"))
+        .unwrap_or_default();
     let preview = review
         .preview
         .as_ref()
         .map(|url| format!(" Preview: {url}"))
         .unwrap_or_default();
     let body = format!(
-        "**{}**: {}. See [the work's page]({page}).{preview} {MARKER}",
+        "**{}**: {}.{withdrawn} See [the work's page]({page}).{preview} {MARKER}",
         review::NAME,
         review.title()
     );
@@ -215,8 +220,7 @@ pub(crate) async fn merge(of: &Of<'_>, head: &str, title: &str) -> worker::Resul
 }
 
 /// The statement that takes back the merge asked of pull request `number` of `repo`, owed or
-/// refused, since it is a draft now: once ready for review a person is asked afresh. One GitHub
-/// made stays.
+/// refused (`review::refresh` says when, and tells people). One GitHub made stays.
 pub(crate) fn withdraw_merge(repo: &str, number: u64) -> Statement {
     Statement::new(
         "DELETE FROM outbox WHERE repo = ?1 AND pull = ?2 AND kind = 'merge' \
@@ -359,8 +363,12 @@ pub(crate) async fn send(env: &Env, work: &str) -> worker::Result<Sent> {
         });
     }
     let owed = due.len();
-    let due = withdrawn(&db, work, due).await?;
+    let due = wanted(&db, work, due).await?;
+    // One no longer wanted that deriving the review did not take back yet: it is derived again.
     let mut merge_ended = due.len() < owed;
+    if merge_ended {
+        next = min(next, Some(now + FIRST_WAIT));
+    }
     let config = Config::from(env)?;
     let token = match github::installation_token(&config, &repository).await {
         Ok(Some(token)) => Some(token),
@@ -509,23 +517,15 @@ async fn still_merges(db: &D1Database, work: &str, row: &Row) -> worker::Result<
         && !review.draft)
 }
 
-/// The records of `due` still to send: a merge no longer wanted (`still_merges`) is taken back,
-/// since the yes it was given no longer stands, and a person is asked again once it passes.
-async fn withdrawn(db: &D1Database, work: &str, due: Vec<Row>) -> worker::Result<Vec<Row>> {
+/// The records of `due` to send now: never a merge no longer wanted (`still_merges`), since the
+/// yes it was given no longer stands. Deriving the review takes it back and says so
+/// (`review::refresh`).
+async fn wanted(db: &D1Database, work: &str, due: Vec<Row>) -> worker::Result<Vec<Row>> {
     let mut kept = Vec::with_capacity(due.len());
     for row in due {
         if kind(&row) != Some(Kind::Merge) || still_merges(db, work, &row).await? {
             kept.push(row);
-            continue;
         }
-        let mut binds = key(&row).to_vec();
-        binds.push(row.desired_hash.as_str().into());
-        db.prepare(format!(
-            "DELETE FROM outbox {WHERE_KEY} AND desired_hash = ?6"
-        ))
-        .bind(&binds)?
-        .run()
-        .await?;
     }
     Ok(kept)
 }

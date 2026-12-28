@@ -69,6 +69,8 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
     }
     case "withdrawn": {
       const gone = (o: { check: string; picture: string }) => o.check === change.check && o.picture === change.picture;
+      // Only their own, on a film that asks nobody: everyone else's, and any early yes, stay.
+      if (change.by != null) return { ...next, verdicts: (state.verdicts ?? []).filter((o) => !gone(o) || o.by !== change.by) };
       return { ...next, verdicts: (state.verdicts ?? []).filter((o) => !gone(o)), early: (state.early ?? []).filter((o) => !gone(o) && !(o.check === change.check && o.looked === change.picture)) };
     }
     case "note": {

@@ -182,6 +182,16 @@ export function lookAgain(state: Snapshot, run: Run, p: Shown): boolean {
   return !!since && (since.notes.length > 0 || !variesByItself(p));
 }
 
+/** Whether `looker` may take back a looks right on a picture: the one that holds on it, whoever gave
+ * it, or, on a film that varies by itself, only their own, also one from before it changed: nobody
+ * is asked about it, so nobody else would say it again. The host refuses the rest. */
+export function mayTakeBack(state: Snapshot, run: Run, p: Shown, looker: Looker | undefined): boolean {
+  if (!canSay(looker)) return false;
+  if (!variesByItself(p)) return verdictOf(state, run, p) !== undefined;
+  const login = signedIn(looker)?.login;
+  return verdictsOn(state, p).some((v) => v.by === login);
+}
+
 /** Where a verdict came from, beside who gave it: an earlier push, or an earlier run. */
 export function carried(verdict: PictureVerdict, run: Run): string {
   if (verdict.head !== run.head) return `carried over from an earlier push (${short(verdict.head)})`;
@@ -220,12 +230,12 @@ function inTurn<T>(run: Run, p: Shown, ask: () => Promise<T>): Promise<T> {
   return turn;
 }
 
-/** Takes back every verdict on a picture, as the host does, shown at once; the error the host
- * gave, if it refused. */
-export function withdraw(run: Run, p: Shown): Promise<string | undefined> {
+/** Takes back every verdict on a picture as `by`, as the host does, shown at once: only their own on a
+ * film that varies by itself. The error the host gave, if it refused. */
+export function withdraw(run: Run, p: Shown, by: string): Promise<string | undefined> {
   const ask = () => inTurn(run, p, () => send("DELETE", `/api/v2/runs/${encodeURIComponent(run.id)}/verdicts`, { check: p.check, picture: p.picture.name }));
   if (!keyOf(run, p)) return ask().then(refusal);
-  return hoping({ kind: "withdrawn", check: p.check, picture: p.picture.name }, ask);
+  return hoping({ kind: "withdrawn", check: p.check, picture: p.picture.name, ...(variesByItself(p) && { by }) }, ask);
 }
 
 export const accept = (run: string) => say(run, "accept", {});

@@ -357,12 +357,15 @@ pub enum WorkChange {
         /// The early yes.
         early: Early,
     },
-    /// Someone took back every verdict on a picture, and the early yes on it.
+    /// Someone took back every verdict on a picture, and the early yes on it, or only their own.
     Withdrawn {
         /// The check that took the picture.
         check: String,
         /// The picture's name.
         picture: String,
+        /// Whose verdicts, when only theirs were taken back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
     },
     /// Someone changed the words of notes: one, or a group linked by `link`.
     Edited {

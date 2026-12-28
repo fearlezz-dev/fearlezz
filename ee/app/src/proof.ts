@@ -529,7 +529,11 @@ check: string,
 /**
  * The picture's name.
  */
-picture: string, } | { "kind": "edited", 
+picture: string, 
+/**
+ * Whose verdicts, when only theirs were taken back.
+ */
+by?: string | null, } | { "kind": "edited", 
 /**
  * The notes as they are now.
  */
@@ -614,6 +618,11 @@ stuck?: Stuck | null,
  * Where merging it stands, once it is approved, no draft and GitHub says it merges.
  */
 merging?: Merging | null, 
+/**
+ * That a merge a person asked for was withdrawn before GitHub made it, and why, in plain
+ * words, wherever the proof stands since; none once a person asked again.
+ */
+merge_withdrawn?: string | null, 
 /**
  * Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
  * review stored before the host sent it, until [`Review::titled`].

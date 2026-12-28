@@ -378,13 +378,7 @@ impl WorkRoom {
         let owed = outbox::send(&self.env, work).await;
         // The review says where the merge stands, which GitHub's answer moved.
         if owed.as_ref().is_ok_and(|sent| sent.merge_ended) {
-            let again = work::Write {
-                statements: Vec::new(),
-                event: None,
-                derive: Derive::Review,
-                wake: None,
-            };
-            if let Err(error) = self.run(work, vec![again]).await {
+            if let Err(error) = self.derive(work).await {
                 worker::console_error!("work {work} does not say its merge ended: {error}");
             }
         }
@@ -414,13 +408,32 @@ impl WorkRoom {
     /// Asks GitHub where work `work` stands and runs what it found as writes.
     async fn observe(&self, work: &str) -> Result<Ended> {
         let config = Config::from(&self.env)?;
-        let observed = reconcile::observe(&self.env, &config, work).await?;
+        let observed = reconcile::observe(&self.env, &config, work).await;
+        // Evidence that could not be read is the host's own to read again: GitHub not answering
+        // says nothing of it.
+        if !observed.as_ref().is_ok_and(reconcile::Observed::derives)
+            && reconcile::unread(&self.env.d1("DB")?, work).await?
+        {
+            self.derive(work).await?;
+        }
+        let observed = observed?;
         self.run(work, observed.writes).await?;
         Ok(if observed.computing {
             Ended::Computing
         } else {
             Ended::Settled
         })
+    }
+
+    /// Derives the review of work `work` again, with nothing else to write.
+    async fn derive(&self, work: &str) -> Result<()> {
+        let again = work::Write {
+            statements: Vec::new(),
+            event: None,
+            derive: Derive::Review,
+            wake: None,
+        };
+        self.run(work, vec![again]).await
     }
 
     /// Runs `writes` on work `work`, one at a time while no other write to the work runs.

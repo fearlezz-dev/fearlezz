@@ -81,10 +81,14 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
-    let (item, key) = content(&db, &run, &ask.check, &ask.picture).await?;
+    let (item, key) = content(&db, &run, &ask.check, &ask.picture, Item::to_look_at).await?;
     if run.local()? {
         let looked = match ask.looked.as_ref().filter(|l| **l != ask.picture) {
-            Some(looked) => Some(content(&db, &run, &ask.check, looked).await?.0),
+            Some(looked) => Some(
+                content(&db, &run, &ask.check, looked, Item::to_look_at)
+                    .await?
+                    .0,
+            ),
             None => None,
         };
         let of = (ask.check.as_str(), &item, looked.as_ref());
@@ -165,12 +169,14 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
 }
 
 /// The picture `picture` of check `check` in `run` and its content key, which a verdict is on: refused when
-/// the run has no such picture to look at, or not all its files yet.
+/// the run has no such picture that is `of` the kind asked for, or not all its files yet. Its evidence is
+/// checked first, so a film the host cannot tell of is refused too.
 async fn content(
     db: &D1Database,
     run: &RunRow,
     check: &str,
     picture: &str,
+    of: impl Fn(&Item) -> bool,
 ) -> Result<(Item, String), Refusal> {
     let look: Option<String> = db
         .prepare("SELECT look FROM checks WHERE run = ?1 AND id = ?2")
@@ -197,7 +203,7 @@ async fn content(
             ),
         ));
     }
-    let item = item.filter(Item::to_look_at).ok_or_else(|| {
+    let item = item.filter(of).ok_or_else(|| {
         Refusal::new(
             409,
             format!("no picture {picture} of `{check}` waits for a look in this run"),
@@ -212,6 +218,8 @@ async fn content(
 /// on a picture, as a note does, so it waits for a look again wherever it shows, also where a
 /// verdict on other content held by the same inputs stood, and the early yes on it. The run may be
 /// CI's or a local one. Taking back a verdict that is not there changes nothing.
+/// On a film that varies by itself, which asks nobody, a person takes back only their own: nobody is
+/// asked again in its place, so someone else's is not theirs to undo.
 pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "take back a verdict").await?;
     let ask: Ask = req
@@ -222,29 +230,59 @@ pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
-    // Only a picture of this run that waits for a look, with all its files in, is taken back.
-    content(&db, &run, &ask.check, &ask.picture).await?;
+    // Only a picture of this run a person looks at or could have, with all its files in, is taken back.
+    let of = |item: &Item| item.to_look_at() || item.varies_by_itself();
+    let (item, _) = content(&db, &run, &ask.check, &ask.picture, of).await?;
+    let on = [run.work.as_str(), ask.check.as_str(), ask.picture.as_str()];
+    let (statements, by) = if item.varies_by_itself() {
+        (own(&db, on, &person.login).await?, Some(person.login))
+    } else {
+        let all = Statement::new(
+            "DELETE FROM verdicts WHERE work = ?1 AND check_id = ?2 AND picture = ?3",
+            on.map(Into::into),
+        );
+        let early = early::take_back(&run.work, &ask.check, &ask.picture);
+        (vec![all, early], None)
+    };
     let write = Write {
-        statements: vec![
-            Statement::new(
-                "DELETE FROM verdicts WHERE work = ?1 AND check_id = ?2 AND picture = ?3",
-                [
-                    run.work.as_str().into(),
-                    ask.check.as_str().into(),
-                    ask.picture.as_str().into(),
-                ],
-            ),
-            early::take_back(&run.work, &ask.check, &ask.picture),
-        ],
+        statements,
         event: Some(Event::work(WorkChange::Withdrawn {
             check: ask.check,
             picture: ask.picture,
+            by,
         })),
         wake: None,
         derive: Derive::Review,
     };
     room::write(env, &run.work, &write).await?;
     Ok(Response::from_json(&json!({}))?)
+}
+
+/// What takes back the verdicts `login` gave `on` a picture (its work, check and name): `409` when
+/// they gave none.
+async fn own(db: &D1Database, on: [&str; 3], login: &str) -> Result<Vec<Statement>, Refusal> {
+    let [work, check, picture] = on;
+    let given: Option<f64> = db
+        .prepare(
+            "SELECT COUNT(*) AS given FROM verdicts \
+             WHERE work = ?1 AND check_id = ?2 AND picture = ?3 AND login = ?4",
+        )
+        .bind(&[work.into(), check.into(), picture.into(), login.into()])?
+        .first(Some("given"))
+        .await?;
+    if given.is_none_or(|given| given == 0.0) {
+        return Err(Refusal::new(
+            409,
+            format!(
+                "{picture} of `{check}` varies by itself, so only a looks right of your own is yours \
+                 to take back, and you gave none"
+            ),
+        ));
+    }
+    Ok(vec![Statement::new(
+        "DELETE FROM verdicts WHERE work = ?1 AND check_id = ?2 AND picture = ?3 AND login = ?4",
+        [work.into(), check.into(), picture.into(), login.into()],
+    )])
 }
 
 /// `POST /api/v2/runs/<run>/accept`: an admin accepts exactly what a finished CI run's change

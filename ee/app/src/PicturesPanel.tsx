@@ -31,6 +31,7 @@ import {
   keyOf,
   localBy,
   lookAgain,
+  mayTakeBack,
   maySignIn,
   signIn,
   signedIn,
@@ -625,11 +626,13 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     });
   });
   const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right" && !!verdictOf(props.state, props.run, p);
+  /** Whether this person may take back what was said of it: on a film that varies by itself, their own. */
+  const mine = (p: Shown) => (variesByItself(p) ? mayTakeBack(props.state, props.run, p, props.viewer) : right(p));
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
     const g = gave();
     const p = current();
-    return g && p && !right(p) && g.list.some(right) ? g : undefined;
+    return g && p && !mine(p) && g.list.some(mine) ? g : undefined;
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
    * the one on the picture shown (on all of its change it answers for, once those look right), else the last. */
@@ -638,8 +641,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const g = gave();
     if (!p) return { list: [], last: false };
     const members = answered() ?? [p];
-    const here = members.every(right) ? members : [p].filter(right);
-    const last = g?.list.filter(right) ?? [];
+    const here = members.every(mine) ? members : [p].filter(mine);
+    const last = g?.list.filter(mine) ?? [];
     return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
   });
   /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
@@ -650,7 +653,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       show(g.pass, g.key);
       setGave(undefined);
     }
-    const refused = (await Promise.all(batch(() => list.map((q) => withdraw(props.run, q))))).find((r) => r);
+    const refused = (await Promise.all(batch(() => list.map((q) => withdraw(props.run, q, signedIn(props.viewer)?.login ?? ""))))).find((r) => r);
     // Refused, it stands again, so the next Undo is of all of it too.
     if (refused && last) setGave((now) => now ?? g);
     return refused;
@@ -1829,6 +1832,11 @@ function ReviewBar(props: {
               </Show>
             </p>
           )}
+        </Show>
+        <Show when={variesByItself(props.shown) && !localBy(props.run) && mayTakeBack(props.state, props.run, props.shown, props.viewer)}>
+          <Button kind="text" keyHint="U" data-withdraw title="Take back your own looks right on this film (u)" onClick={() => void undo()}>
+            Undo your looks right
+          </Button>
         </Show>
         <Show when={canSay(props.viewer) && props.undoes}>
           {(list) => (

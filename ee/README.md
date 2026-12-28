@@ -174,8 +174,8 @@ early yes is asked before its write, and every call to GitHub gives up after 10 
   (a new run), `started`, `finished` (with the check's look, its pictures' content keys and its
   `since`, if any), `done` (with every look and key) or `cancelled` (its job ended without done);
 - and `{"kind": "work", "seq", "change"}` for what belongs to the work, not one run: a
-  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), the head's `review`
-  as it now stands, or the CI jobs `waiting` for a runner.
+  `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`, and
+  `by` when only that person's was, on a film that varies by itself), the head's `review` as it now stands, or the CI jobs `waiting` for a runner.
 
 The snapshot also carries the work's `review`, its `verdicts`, its `early` yeses and its `waiting`
 jobs.
@@ -385,7 +385,13 @@ longer installed, or GitHub answering `400`, `404` when it creates, `410` or `42
 `blocked` with its reason, until the review asks for another body. The outbox also holds the
 merge a person asked for: owed until GitHub says it merged, and one GitHub refuses is blocked
 with its reason in plain words, until a person asks again (the app gaining access never sends an
-old one). A merge whose review no longer passes when it is due is withdrawn, never sent.
+old one). A merge whose review no longer passes, whose head a newer push replaced or whose
+pull request became a draft is withdrawn, never sent, and the work's page, the comment and the check
+run say so and why until a person asks again or the pull request closes.
+
+**Films the host cannot check.** While the files a film's evidence is checked against cannot be read,
+a person is asked about it and no yes on it is taken. They are read again within ten minutes, also
+while GitHub does not answer.
 
 **Merging.** A head that is proven, looked at and, as GitHub says, merges shows a Merge button on
 its work's page to who may write (`Review::merging`: ready, asked, merged, or refused with why). Pressing

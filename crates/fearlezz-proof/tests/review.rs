@@ -2045,6 +2045,13 @@ fn a_merge_under_way_asks_nobody_and_one_github_refused_asks_again_with_why() {
     let why = "GitHub would not merge it: a check is missing.";
     let refused = Merging::Refused { why: why.into() };
     assert_eq!(words(merging(refused)), [why]);
+    // One withdrawn asks again too, with why it was.
+    let why = "The merge asked for at aaa was withdrawn: it is a draft.";
+    let withdrawn = Review {
+        merge_withdrawn: Some(why.into()),
+        ..merging(Merging::Ready {})
+    };
+    assert_eq!(words(withdrawn), [why]);
 }
 
 #[test]

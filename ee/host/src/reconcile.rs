@@ -10,8 +10,9 @@
 //!
 //! When it is due next (`schedule`): half a minute after it last moved, doubling to ten minutes
 //! while its review waits on CI or a run still runs, or its pull request has no head the host knows
-//! yet, or GitHub still computes whether it merges; an hour once the review stands while its pull
-//! request is open; a day otherwise, but a
+//! yet, or GitHub still computes whether it merges, or what its films' evidence is checked against
+//! could not be read (which the room reads again whether or not GitHub answers); an hour once the
+//! review stands while its pull request is open; a day otherwise, but a
 //! closed work (its pull request closed or its branch gone) that owes GitHub nothing (each record
 //! confirmed, or refused for good) is left alone a week after it closed. A webhook is only a hint
 //! (`hint`): it makes its work due now and wakes its room, whose alarm observes it, so a webhook
@@ -37,7 +38,7 @@ use serde_json::Value;
 use worker::{D1Database, Env};
 
 use crate::work::{Derive, Event, RUNS, RunRow, Statement, Write};
-use crate::{Config, github, jobs, now, outbox, room};
+use crate::{Config, github, jobs, now, room};
 
 /// The first and the longest step while a review waits on CI, then the step while a pull request
 /// is open and otherwise, in seconds.
@@ -131,6 +132,13 @@ pub(crate) struct Observed {
     /// Whether GitHub still computes if the open pull request merges into its base, as it does
     /// each time either moved: it answers when asked again soon.
     pub(crate) computing: bool,
+}
+
+impl Observed {
+    /// Whether what was found derives the work's review again, which reads its films' evidence.
+    pub(crate) fn derives(&self) -> bool {
+        self.writes.iter().any(|w| w.derive == Derive::Review)
+    }
 }
 
 /// Asks GitHub where work `work` stands. Nothing is written until the room runs the writes, so
@@ -303,9 +311,6 @@ fn pull(
             "UPDATE works SET draft = ?2 WHERE id = ?1",
             [work.into(), f64::from(u8::from(said.draft)).into()],
         ));
-    }
-    if said.draft {
-        statements.push(outbox::withdraw_merge(&watched.repo, number));
     }
     let new_head = !said.head.is_empty() && watched.head.as_deref() != Some(said.head.as_str());
     // What GitHub says of merging this head into its base: 0 conflicts, 1 merges, null while it
@@ -714,10 +719,11 @@ pub(crate) async fn schedule(
         owed: f64,
         running: f64,
         silent_at: Option<f64>,
+        unread: f64,
     }
     let Some(standing) = db
         .prepare(
-            "SELECT head, pull, review, due, due_step, hinted, \
+            "SELECT head, pull, review, due, due_step, hinted, unread, \
              (COALESCE((SELECT closed FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), 0) \
                OR gone IS NOT NULL) AS closed, \
              COALESCE((SELECT closed_at FROM pulls WHERE pulls.repo = works.repo AND pulls.number = works.pull), gone) AS closed_at, \
@@ -765,7 +771,7 @@ pub(crate) async fn schedule(
         let due = now + step;
         step = (step * 2.0).clamp(FIRST_STEP, LONGEST_STEP);
         Some(due)
-    } else if (waits_on_ci || standing.head.is_none()) && open {
+    } else if (waits_on_ci || standing.head.is_none() || standing.unread != 0.0) && open {
         step = (step * 2.0).clamp(FIRST_STEP, LONGEST_STEP);
         Some(now + step)
     } else if standing.pull.is_some() && open {
@@ -805,6 +811,17 @@ pub(crate) async fn schedule(
     db.batch(writes).await?;
     // A hint that came between reading and storing keeps the time it set.
     Ok(self::due(db, work).await?.0)
+}
+
+/// Whether what the films of work `work` are checked against could not be read when its review was
+/// last derived.
+pub(crate) async fn unread(db: &D1Database, work: &str) -> worker::Result<bool> {
+    let unread: Option<f64> = db
+        .prepare("SELECT unread FROM works WHERE id = ?1")
+        .bind(&[work.into()])?
+        .first(Some("unread"))
+        .await?;
+    Ok(unread.is_some_and(|unread| unread != 0.0))
 }
 
 /// When work `work` is due, as stored, and how many hints and run openings made it due so far.
