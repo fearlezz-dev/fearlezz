@@ -259,6 +259,10 @@ pub struct Review {
     /// Where merging it stands, once it is approved, no draft and GitHub says it merges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merging: Option<Merging>,
+    /// That a merge a person asked for was withdrawn before GitHub made it, and why, in plain
+    /// words, wherever the proof stands since; none once a person asked again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_withdrawn: Option<String>,
     /// Where it stands in one line, as [`Review::title_for`] says it to each role; empty in a
     /// review stored before the host sent it, until [`Review::titled`].
     #[serde(default)]
@@ -622,7 +626,13 @@ fn looked_at(
     for (run, _) in live {
         for check in &run.checks {
             let Some(look) = &check.look else { continue };
-            for item in look.items.iter().filter(|i| i.to_look_at()) {
+            // A film found to vary by itself asks nobody, but what a person asked for on it stays.
+            let noted = |i: &Item| open.iter().any(|n| n.on(&check.id, &i.name));
+            for item in look
+                .items
+                .iter()
+                .filter(|i| i.to_look_at() || i.varies_by_itself() && noted(i))
+            {
                 let Some(key) = check.keys.get(&item.name) else {
                     continue;
                 };
@@ -647,7 +657,7 @@ fn looked_at(
                     .map(|(v, _)| *v)
                     .max_by(|a, b| a.at.total_cmp(&b.at))
                     .cloned();
-                let noted = open.iter().any(|n| n.on(&check.id, &item.name));
+                let noted = noted(item);
                 // Another run may show the same after and not what the early yes was about: its
                 // before may be another. It counts only where it counts for each of them.
                 let yes = early
@@ -997,8 +1007,9 @@ pub fn review(
 
     let open: Vec<&Note> = notes.iter().filter(|n| n.is_open()).collect();
     let pictures = looked_at(&live, runs, verdicts, early, &open);
-    // An open note holds review only on a picture the head asks a person to look at: one on a
-    // picture renamed, removed or no longer changed lapses, since nothing shows it.
+    // An open note holds review on a picture the head asks a person to look at, and on a film
+    // that varies by itself: one on a picture renamed, removed or no longer changed lapses, since
+    // nothing shows it.
     let open: Vec<&Note> = open
         .into_iter()
         .filter(|n| pictures.iter().any(|p| n.on(&p.check, &p.name)))
@@ -1061,6 +1072,7 @@ pub fn review(
         preview,
         stuck: stuck(state, actions, running, unopened_going),
         merging: None,
+        merge_withdrawn: None,
         missing,
         conflict: actions.conflict.clone(),
         draft: actions.draft,
@@ -1183,10 +1195,10 @@ impl Review {
                 Some(Merging::Asked {} | Merging::Merged {}) => {}
                 Some(Merging::Refused { why }) => ask(AskKind::Merge, why.clone()),
                 Some(Merging::Ready {}) | None => {
-                    let words = if self.pictures.is_empty() {
-                        "Proven, and nothing to look at."
-                    } else {
-                        "Proven, and every picture looks right."
+                    let words = match &self.merge_withdrawn {
+                        Some(why) => why.as_str(),
+                        None if self.pictures.is_empty() => "Proven, and nothing to look at.",
+                        None => "Proven, and every picture looks right.",
                     };
                     ask(AskKind::Merge, words.to_owned());
                 }
@@ -1317,6 +1329,7 @@ impl Review {
     /// What waits and what is settled, in Markdown, as the check run's summary says it.
     pub fn summary(&self) -> String {
         let mut lines = vec![format!("{}.", self.title())];
+        lines.extend(self.merge_withdrawn.iter().map(|why| format!("\n{why}")));
         if self.state == State::Conflict {
             lines.push(
                 "\nGitHub cannot build the merge commit of a pull request that conflicts with \
@@ -1343,6 +1356,10 @@ impl Review {
             .iter()
             .filter_map(|p| {
                 let since = p.changed_since.as_ref()?;
+                // Its open note, made on what it shows now, is what waits: it is said below.
+                if p.standing == Standing::NeedsChange && since.notes.is_empty() {
+                    return None;
+                }
                 let what = match (&since.verdict, since.notes.len()) {
                     (Some(v), 0) => format!("{} said it looks right", v.by),
                     (_, 1) => "its note".to_owned(),

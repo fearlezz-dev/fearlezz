@@ -29,7 +29,7 @@ pub const AFTER_MOST: usize = 20;
 pub enum Say {
     /// It looks right.
     LooksRight,
-    /// Every looks right on it is taken back.
+    /// Every looks right on it is taken back, or on a film that varies by itself the person's own.
     TakeBack,
 }
 
@@ -48,6 +48,10 @@ pub struct Saying {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub key: Option<String>,
+    /// Whether the person was shown that only their own looks right is taken back, as on a film that
+    /// varies by itself: refused when the picture is no such film, whose every looks right would go.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 /// What a page asks: `POST /api/v2/runs/<run>/said`.
@@ -214,6 +218,7 @@ impl Said {
     /// knows too.
     pub fn change(mut self) -> WorkChange {
         match (self.verdicts.len(), self.withdrawn.len()) {
+            _ if !self.undone.is_empty() => WorkChange::Said(self),
             (1, 0) => WorkChange::Verdict {
                 verdict: self.verdicts.remove(0),
                 resolved: self.resolved,
@@ -307,6 +312,23 @@ mod tests {
         // Neither every verdict on the picture, nor its early yes.
         assert!(said.withdrawn.is_empty(), "{said:?}");
         assert!(matches!(said.change(), WorkChange::Said(_)));
+    }
+
+    #[test]
+    fn ones_own_taken_back_beside_one_other_saying_is_heard_too() {
+        let own = Undone {
+            check: "screens".into(),
+            picture: "film".into(),
+            key: "film showed".into(),
+            by: "writer".into(),
+        };
+        for beside in [right("a", 1.0), Taken::Back(named("a"))] {
+            let change = Said::of([beside, Taken::Own(own.clone())], vec![]).change();
+            let WorkChange::Said(said) = change else {
+                panic!("the film's is lost: {change:?}");
+            };
+            assert_eq!(said.undone, [own.clone()], "the film's own");
+        }
     }
 
     #[test]

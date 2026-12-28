@@ -255,11 +255,13 @@ impl Proof {
 }
 
 /// Whether a picture or text may show what the change claims: one that is new or other than
-/// before, but no new one with nothing on it. One that went blank may: what left the screen can
-/// be the change.
+/// before, but no new one with nothing on it, nor a film that varies by itself. One that went
+/// blank may: what left the screen can be the change.
 fn may_show(item: &Picture) -> bool {
     let new = item.change == Change::New;
-    !item.flaky && (new && item.blank != Some(true) || item.change == Change::Changed)
+    !item.flaky
+        && !item.varies_by_itself()
+        && (new && item.blank != Some(true) || item.change == Change::Changed)
 }
 
 impl Weak {

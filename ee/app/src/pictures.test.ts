@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { apply } from "./live";
-import { counts, filmAt, gaps, grouped, groupings, hundredths, lanes, marksAt, parts, picturesOf, plainSummary, screensOf, stepAt, stillMarks, timelineAt, timelineEnd } from "./pictures";
-import type { Check, Comparison, Look, Pair, Picture, PictureChange, Run, Snapshot } from "./proof";
+import { counts, filmAt, gaps, grouped, groupings, hundredths, lanes, marksAt, parts, picturesOf, plainSummary, screensOf, stepAt, stillMarks, timelineAt, timelineEnd, variesWhere } from "./pictures";
+import type { Check, Comparison, Look, Moment, Pair, Picture, PictureChange, Run, Snapshot } from "./proof";
 
 const picture = (name: string, change: PictureChange, extra: Partial<Picture> = {}): Picture => ({
   name,
@@ -158,6 +158,17 @@ describe("grouped", () => {
       { change: "same", n: 1 },
     ]);
   });
+});
+
+describe("what a film that varies by itself says", () => {
+  const moment = (from: number, to: number): Moment => ({ before: [from, to], after: [from, to], box: [10, 20, 70, 50], px: 9 });
+
+  test("each place and moment, the first two in full", () => {
+    expect(variesWhere([moment(1, 2.004)])).toBe("from 1 s to 2 s at x 10 to 70, y 20 to 50");
+    expect(variesWhere([moment(1, 2), moment(3, 3.25)])).toBe("from 1 s to 2 s at x 10 to 70, y 20 to 50, and from 3 s to 3.25 s at x 10 to 70, y 20 to 50");
+    expect(variesWhere([1, 2, 3, 4].map((n) => moment(n, n + 0.5)))).toEndWith("y 20 to 50, and 2 more");
+  });
+
 });
 
 describe("live looks", () => {

@@ -2,7 +2,8 @@
 // order that directs attention (what changed first, what stayed the same folded last), grouped
 // by the parts of their names, and what a film's lanes and outlines show at a time.
 
-import type { Comparison, Footage, Look, Marks, Pair, Picture, PictureChange, PictureParts, Run, Section } from "./proof";
+import type { Comparison, Footage, Look, Marks, Moment, Pair, Picture, PictureChange, PictureParts, Run, Section } from "./proof";
+import { variesByItself } from "./varies";
 
 /** One picture of a run, by the check that took it. */
 export type Shown = {
@@ -74,10 +75,10 @@ export function parts(name: string, given?: PictureParts | null): Parts {
   return out;
 }
 
-const rank = (p: Shown) => ORDER.indexOf(p.picture.change) * 2 + (p.picture.flaky ? 1 : 0);
+const rank = (p: Shown) => ORDER.indexOf(p.picture.change) * 2 + (p.picture.flaky || variesByItself(p) ? 1 : 0);
 
-/** Every picture of the run's looks, in its checks' order: changed first, flaky ones after the
- * rest of their kind, each kind in the order its look lists them. */
+/** Every picture of the run's looks, in its checks' order: changed first, flaky ones and
+ * films that vary by themselves after the rest of their kind, each kind in the order its look lists them. */
 export function picturesOf(run: Run): Shown[] {
   const all = run.checks.flatMap(({ id, look }) =>
     look
@@ -334,6 +335,18 @@ export function plainSummary(picture: Picture): string {
 /** A film's moment as the page shows and keeps it: to the hundredth of a second, rounded once,
  * so the clock a person reads and the moment a note keeps are the same. */
 export const hundredths = (t: number) => Math.round(t * 100) / 100;
+
+/** How many places where the base varies are said in full. */
+const PLACES = 2;
+
+/** Where and when the base commit's own two films differ, in words. */
+export function variesWhere(moments: readonly Moment[]): string {
+  const said = moments
+    .slice(0, PLACES)
+    .map(({ before: [from, to], box: [x0, y0, x1, y1] }) => `from ${hundredths(from)} s to ${hundredths(to)} s at x ${x0} to ${x1}, y ${y0} to ${y1}`);
+  const more = moments.length - said.length;
+  return [...said, ...(more > 0 ? [`${more} more`] : [])].join(", and ");
+}
 
 /** The step of a film at `t` seconds, by what its check said happened in it: the newest shown
  * mark at or before `t`, or the span `t` is in when that started later. A free span after a

@@ -30,6 +30,8 @@ import {
   covered,
   keyOf,
   localBy,
+  lookAgain,
+  mayTakeBack,
   maySignIn,
   signIn,
   signedIn,
@@ -41,6 +43,7 @@ import {
   unstableOf,
   verdictOf,
 } from "./review";
+import { variesByItself } from "./varies";
 import { type Shows, type Against, type Gestures, MODES, type Mode, type Noting, Stage, comparable, stepSpeed } from "./Stage";
 import { opensOn, stripOf, worthShowing } from "./runs";
 import { Strip, dotName } from "./Strip";
@@ -256,8 +259,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const changes = createMemo(() => changesOf(props.run, pictures(), apart()));
   const rest = createMemo(() => restOf(props.run, pictures(), changes()));
   // The rest's pictures to look at first, those with nothing to look at after them, folded.
-  const restToLook = createMemo(() => rest().filter(toLookAt));
-  const restQuiet = createMemo(() => rest().filter((p) => !toLookAt(p)));
+  // A film that varies by itself asks nobody, but what a person asked for on it stays.
+  const asks = (p: Shown) => toLookAt(p) || (variesByItself(p) && standingOf(props.state, props.run, p) === "needs_change");
+  const restToLook = createMemo(() => rest().filter(asks));
+  const restQuiet = createMemo(() => rest().filter((p) => !asks(p)));
   const at = pictures().find((p) => p.key === first)?.key;
   const atRest = rest().some((p) => p.key === at);
   const [quietOpen, setQuietOpen] = createSignal(restQuiet().some((p) => p.key === at));
@@ -629,6 +634,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     });
   });
   const right = (p: Shown) => standingOf(props.state, props.run, p) === "looks_right" && !!verdictOf(props.state, props.run, p);
+  /** Whether this person may take back what was said of it: on a film that varies by itself, their own. */
+  const mine = (p: Shown) => (variesByItself(p) ? mayTakeBack(props.state, props.run, p, props.viewer) : right(p));
   /** Whether the looks right that stands on `p` is the viewer's own, given on this run. */
   const own = (p: Shown) => {
     const v = verdictOf(props.state, props.run, p);
@@ -636,12 +643,12 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   };
   const me = () => signedIn(props.viewer)?.login ?? "";
   /** Those of the last looks right given that Undo can take back. */
-  const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => right(p) && (!g.rest || own(p)));
+  const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => mine(p) && (!g.rest || own(p)));
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
     const g = gave();
     const p = current();
-    return g && p && !right(p) && standing(g).length ? g : undefined;
+    return g && p && !mine(p) && standing(g).length ? g : undefined;
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
    * the one on the picture shown (on all of its change it answers for, once those look right), else the last. */
@@ -650,7 +657,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const g = gave();
     if (!p) return { list: [], last: false };
     const members = answered() ?? [p];
-    const here = members.every(right) ? members : [p].filter(right);
+    const here = members.every(mine) ? members : [p].filter(mine);
     const last = g ? standing(g) : [];
     return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
   });
@@ -663,7 +670,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       show(g.pass, g.key);
       setGave(undefined);
     }
-    const all = await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.run, list));
+    const all = await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.state, props.run, list, me()));
     const refused = all[0]?.error;
     if (refused && gone && last && g?.rest) keepUnheard({ ...origin, now: { step: "undone", refused: all } });
     // Refused, it stands again, so the next Undo is of all of it too.
@@ -1155,6 +1162,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                   shown={current()!}
                   files={files()}
                   head={props.run.head}
+                  repository={props.state.work.repository}
                   mode={shownMode()}
                   onMode={setMode}
                   checks={checks()}
@@ -1426,7 +1434,7 @@ function Standing(props: { state: Snapshot; run: Run; members: Shown[] }) {
 function cellOf(state: Snapshot, run: Run, p: Shown): string {
   const standing = standingOf(state, run, p);
   const kind = standing === "looks_right" ? "ok" : standing === "needs_change" ? "noted" : toLookAt(p) ? "waits" : "quiet";
-  return `${kind}${isFilm(p.picture) ? " film" : ""}${changedSince(state, run, p) ? " again" : ""}`;
+  return `${kind}${isFilm(p.picture) ? " film" : ""}${lookAgain(state, run, p) ? " again" : ""}`;
 }
 
 /** What a picture's own attributes say, for a button that picks it. */
@@ -1436,8 +1444,19 @@ function pictureData(state: Snapshot, run: Run, p: Shown) {
     "data-change": p.picture.change,
     "data-flaky": String(!!p.picture.flaky),
     "data-verdict": standingOf(state, run, p),
-    "data-again": changedSince(state, run, p) ? "" : undefined,
+    "data-again": lookAgain(state, run, p) ? "" : undefined,
   };
+}
+
+/** What the fold of screens nobody has to look at says: how many are unchanged, and how many hold
+ * a film that varies by itself, which did change. */
+function quietWords(quiet: Screen[]): string {
+  const varying = quiet.filter((s) => s.variants.some((p) => variesByItself(p))).length;
+  const still = quiet.length - varying;
+  const count = (n: number) => `${n} ${n === 1 ? "screen" : "screens"}`;
+  if (!varying) return `${count(still)} unchanged`;
+  const vary = varying === 1 ? "varies by itself" : "vary by themselves";
+  return still ? `${count(still)} unchanged, ${varying} ${vary}` : `${count(varying)} ${vary}`;
 }
 
 /** The parts that place a variant in the sheet index: its viewport and theme. */
@@ -1527,7 +1546,7 @@ function RestList(props: {
       <span class="rv-screen-name" title={s.label}>
         {s.label}
       </span>
-      <Show when={s.variants.some((p) => changedSince(props.state, props.run, p))}>
+      <Show when={s.variants.some((p) => lookAgain(props.state, props.run, p))}>
         <span class="rv-again" data-again-mark title="It changed since a person said it looks right, or since its note">
           <Mark level="normal">Look again</Mark>
         </span>
@@ -1559,7 +1578,7 @@ function RestList(props: {
       <Show when={props.quiet.length}>
         <button type="button" class="rv-fold" data-fold-quiet aria-expanded={props.quietOpen} onClick={() => props.onQuiet(!props.quietOpen)}>
           <BreakLine seed="quiet">
-            {props.quiet.length} {props.quiet.length === 1 ? "screen" : "screens"} unchanged
+            {quietWords(props.quiet)}
           </BreakLine>
         </button>
         <ol class="rv-list rv-sheets" hidden={!props.quietOpen}>
@@ -1684,12 +1703,14 @@ function ReviewBar(props: {
   const never = (): [string, string] | undefined => {
     if (localBy(props.run)) return ["Verdicts on CI", "A local run is unproven, so its pictures get a verdict on CI."];
     if (props.shown.picture.flaky) return ["Flaky", "Flaky pictures change from run to run, so they never wait for a verdict."];
+    if (variesByItself(props.shown)) return ["Varies by itself", "The base commit differs there from run to run too, so this film asks for no look."];
     if (!toLookAt(props.shown)) return ["Unchanged", "Unchanged pictures need no verdict."];
     return undefined;
   };
   const standing = createMemo(() => standingOf(props.state, props.run, props.shown));
   const state = () => (never() ? "never" : standing());
   const since = createMemo(() => changedSince(props.state, props.run, props.shown));
+  const again = createMemo(() => lookAgain(props.state, props.run, props.shown));
   // The numbers of the notes made before it changed, as the list numbers them.
   const sinceNotes = () => props.notes.filter((n) => since()?.notes.includes(n.note.id)).map((n) => n.n);
   // With an earlier run on the left, a note goes on now's side only: the before it would also
@@ -1936,6 +1957,11 @@ function ReviewBar(props: {
             </p>
           )}
         </Show>
+        <Show when={variesByItself(props.shown) && !localBy(props.run) && mayTakeBack(props.state, props.run, props.shown, props.viewer)}>
+          <Button kind="text" keyHint="U" data-withdraw title="Take back your own looks right on this film (u)" onClick={() => void undo()}>
+            Undo your looks right
+          </Button>
+        </Show>
         <Show when={canSay(props.viewer) && props.undoes}>
           {(list) => (
             <Button
@@ -1960,12 +1986,13 @@ function ReviewBar(props: {
         </Show>
         <Show when={since() && (sinceNotes().length || !props.onYourLook) ? since() : undefined}>
           {(s) => (
-            <p class="said again" data-again title="The verdict and the notes stay as they were: say looks right again, or resolve the notes">
+            <p class="said again" data-again title={again() ? "The verdict and the notes stay as they were: say looks right again, or resolve the notes" : "The verdict stays as it was; this film asks for no look"}>
               <Show
                 when={sinceNotes().length}
                 fallback={
                   <span>
-                    Changed since <b>{s().verdict?.by}</b> said it looks right at {short(s().verdict?.head ?? "")}: look again
+                    Changed since <b>{s().verdict?.by}</b> said it looks right at {short(s().verdict?.head ?? "")}
+                    {again() ? ": look again" : ""}
                     <Show when={props.onLook}>
                       {(go) => (
                         <>

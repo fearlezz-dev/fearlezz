@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { picturesOf, screensOf, type Shown } from "./pictures";
 import type { Picture, Run } from "./proof";
-import { type Standing, moved, shape, shapeOf, standingFrom, tally, toggled } from "./board";
+import { type Standing, moved, neverWord, shape, shapeOf, standingFrom, tally, toggled } from "./board";
 
 const variant = (name: string, fields: Partial<Picture> = {}): Picture => ({
   name,
@@ -97,5 +98,15 @@ describe("the board", () => {
     const same = picturesOf({ ...run, checks: [{ id: "screens", look: { check: "screens", base_commit: "b", base_result: "passed", items: [variant("x/desktop/light.png", { change: "same" })] } }] })[0]!;
     expect(standingFrom(same, "none")).toBe("never");
     expect(standingFrom(here, "needs_change")).toBe("note");
+  });
+
+  test("a film that varies by itself says its open note, though no looks right reaches it", () => {
+    const { film } = JSON.parse(readFileSync(new URL("../../../crates/fearlezz/tests/fixtures/compare/varies.json", import.meta.url), "utf8")) as { film: Picture };
+    const look = { check: "screens", base_commit: "b", base_result: "passed", items: [film, variant("x/desktop/light.png", { change: "same" })] };
+    const [varies, same] = picturesOf({ ...run, checks: [{ id: "screens", look }] });
+    expect(standingFrom(varies!, "needs_change")).toBe("never");
+    expect(neverWord(varies!, "needs_change")).toBe("has a note");
+    expect(neverWord(varies!, "none")).toBe("asks for no look");
+    expect(neverWord(same!, "none")).toBe("unchanged");
   });
 });
