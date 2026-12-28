@@ -25,7 +25,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
 | **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), listing a repository's open pull requests to find those with workflows to start, and merging it when a person asks on the host |
-| **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, the runs GitHub holds until someone starts them and their jobs, also of pull requests from forks, and running a failed proof job again once an admin accepts what it weakens |
+| **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, the runs GitHub holds until someone starts them, the other runs at those commits and the held ones' jobs, also of pull requests from forks, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging), and reading a repository's releases for its page |
 
 and subscribes to the webhook events **Pull request**, **Workflow job**, **Workflow run** and **Delete**, sent to
@@ -333,7 +333,8 @@ newest commit of exactly one open pull request, the newest of its workflow there
 A run waiting for an environment or its timer is `waiting`, and Fearlezz's own review is a check run,
 so neither counts. Pages read what is stored (`ee/host/src/starts.rs`) and ask GitHub only the
 person's role there, kept five minutes; the ten minute schedule asks GitHub for at most 5
-repositories each time: those a `workflow_run` said hold one, then those with some shown every hour,
+repositories each time: those a webhook named (a `workflow_run` said one is held, or one that was
+shown moved on), then those with some shown every hour,
 then any other the host holds works of once a day. One that holds none costs one call. A
 `workflow_run` that runs, a new commit or a closed pull request drops its own at once, and what was
 not read for two hours is not shown.
@@ -669,7 +670,7 @@ not read GitHub does not count as one for Check again.
   its room reads the pull request's head, so the check run says it waits for CI. Only in a repository a CI proof reached before:
   the app may be installed on every repository of an owner, and one that does not prove with
   Fearlezz gets no check run waiting forever (its first proof makes the work itself). A pull
-  request from a fork is passed over: its CI gets no OIDC token, so no hosted run comes. Closed: the comment is no longer edited, and
+  request from a fork makes no work: its CI gets no OIDC token, so no hosted run comes. A new commit or a close drops what was stored of its workflows to start, a fork's too. Closed: the comment is no longer edited, and
   no check run is created; the head's own check run is still finished.
 - A pull request that conflicts with its base runs no `pull_request` workflow (GitHub cannot
   build its merge commit), so no CI run of its head would ever end the wait. Each time its
@@ -707,11 +708,11 @@ not read GitHub does not count as one for Check again.
   Once a runner took a job (in progress or completed), its name is the leg of that same run, and
   the review is derived again.
 - `workflow_run` (requested, in progress or completed) of the repository's own commits (a fork's
-  is dropped, as its pull requests are): the attempt (`id`, `run_attempt`,
+  makes or observes no work, and only says whether its pull request has workflows to start): the attempt (`id`, `run_attempt`,
   `head_sha`, its workflow file `path`, its `status`, and when the host `heard` it) is kept in
   `attempts` when it is of a proof workflow (a file a CI run of the repository named as its
   `workflow`, or the workflow run of a run that reached the host), and the review of its
-  branch's work is derived again. A fork's only says whether its pull request has workflows to start. The status is the run's own, except that an attempt waiting
+  branch's work is derived again. The status is the run's own, except that an attempt waiting
   for a person to approve it, which GitHub says is `completed` as `action_required`, is kept as
   `action_required`: it has not ended. An attempt has also ended once a newer attempt of its
   workflow run is known, since GitHub runs a workflow again only once its attempt ended, and
