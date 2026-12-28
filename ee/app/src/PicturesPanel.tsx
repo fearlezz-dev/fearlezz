@@ -30,6 +30,7 @@ import {
   covered,
   keyOf,
   localBy,
+  lookAgain,
   maySignIn,
   signIn,
   signedIn,
@@ -1305,7 +1306,7 @@ function Standing(props: { state: Snapshot; run: Run; members: Shown[] }) {
 function cellOf(state: Snapshot, run: Run, p: Shown): string {
   const standing = standingOf(state, run, p);
   const kind = standing === "looks_right" ? "ok" : standing === "needs_change" ? "noted" : toLookAt(p) ? "waits" : "quiet";
-  return `${kind}${isFilm(p.picture) ? " film" : ""}${changedSince(state, run, p) ? " again" : ""}`;
+  return `${kind}${isFilm(p.picture) ? " film" : ""}${lookAgain(state, run, p) ? " again" : ""}`;
 }
 
 /** What a picture's own attributes say, for a button that picks it. */
@@ -1315,7 +1316,7 @@ function pictureData(state: Snapshot, run: Run, p: Shown) {
     "data-change": p.picture.change,
     "data-flaky": String(!!p.picture.flaky),
     "data-verdict": standingOf(state, run, p),
-    "data-again": changedSince(state, run, p) ? "" : undefined,
+    "data-again": lookAgain(state, run, p) ? "" : undefined,
   };
 }
 
@@ -1407,7 +1408,7 @@ function RestList(props: {
       <span class="rv-screen-name" title={s.label}>
         {s.label}
       </span>
-      <Show when={s.variants.some((p) => changedSince(props.state, props.run, p))}>
+      <Show when={s.variants.some((p) => lookAgain(props.state, props.run, p))}>
         <span class="rv-again" data-again-mark title="It changed since a person said it looks right, or since its note">
           <Mark level="normal">Look again</Mark>
         </span>
@@ -1571,6 +1572,7 @@ function ReviewBar(props: {
   const standing = createMemo(() => standingOf(props.state, props.run, props.shown));
   const state = () => (never() ? "never" : standing());
   const since = createMemo(() => changedSince(props.state, props.run, props.shown));
+  const again = createMemo(() => lookAgain(props.state, props.run, props.shown));
   // The numbers of the notes made before it changed, as the list numbers them.
   const sinceNotes = () => props.notes.filter((n) => since()?.notes.includes(n.note.id)).map((n) => n.n);
   // With an earlier run on the left, a note goes on now's side only: the before it would also
@@ -1842,12 +1844,13 @@ function ReviewBar(props: {
         </Show>
         <Show when={since() && (sinceNotes().length || !props.onYourLook) ? since() : undefined}>
           {(s) => (
-            <p class="said again" data-again title="The verdict and the notes stay as they were: say looks right again, or resolve the notes">
+            <p class="said again" data-again title={again() ? "The verdict and the notes stay as they were: say looks right again, or resolve the notes" : "The verdict stays as it was; this film asks for no look"}>
               <Show
                 when={sinceNotes().length}
                 fallback={
                   <span>
-                    Changed since <b>{s().verdict?.by}</b> said it looks right at {short(s().verdict?.head ?? "")}: look again
+                    Changed since <b>{s().verdict?.by}</b> said it looks right at {short(s().verdict?.head ?? "")}
+                    {again() ? ": look again" : ""}
                     <Show when={props.onLook}>
                       {(go) => (
                         <>
