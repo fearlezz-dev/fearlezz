@@ -861,6 +861,8 @@ test("a double click on Accept only asks, and a click of its own accepts", async
     await page.waitForTimeout(100);
     expect(accepted).toEqual([]);
     await expect(confirm).toHaveCount(1);
+    // Nor does it take the focus to Accept, whose Enter would answer.
+    await expect(yes).not.toBeFocused();
     await page.keyboard.press("Escape");
     await expect(confirm).toHaveCount(0);
   }
