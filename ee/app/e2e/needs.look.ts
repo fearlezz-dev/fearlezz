@@ -182,6 +182,51 @@ for (const opened of [false, true]) {
   });
 }
 
+test("the workflows to start keep the focus and stay open when the last ask leaves and a first one comes", async ({ page }) => {
+  const world = NEEDS_STATES["starts-many"]!;
+  const home = world.home as Home;
+  const links = page.locator("[data-start]");
+  const rest = page.locator("[data-starts]").getByRole("button");
+  /** The page reads again and shows what the host says now, under `headline`. */
+  const reads = async (more: Partial<Home>, headline: string) => {
+    await serve(page, { home: { ...home, ...more } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator("[data-headline]")).toHaveText(headline);
+  };
+  /** Every way the page may look, from asks to none and back. */
+  const everyWay = async (stays: () => Promise<void>) => {
+    await stays();
+    await reads({ asks: [] }, "Only workflows to start");
+    await stays();
+    await reads({ asks: [], unsure: 1 }, "Not known right now");
+    await stays();
+    await reads({ asks: [], finding: true }, "Finding your repositories");
+    await stays();
+    await reads({}, "Needs you");
+    await stays();
+  };
+  await show(page, "/", world);
+
+  await links.nth(1).focus();
+  await everyWay(async () => {
+    await expect(links).toHaveCount(5);
+    await expect(links.nth(1)).toBeFocused();
+  });
+  // Opened, the rest stays open, also the link in it that has the focus, then its button.
+  await rest.click();
+  await links.nth(6).focus();
+  await everyWay(async () => {
+    await expect(links).toHaveCount(8);
+    await expect(rest).toHaveAttribute("aria-expanded", "true");
+    await expect(links.nth(6)).toBeFocused();
+  });
+  await rest.focus();
+  await everyWay(async () => {
+    await expect(rest).toHaveText("Show fewer");
+    await expect(rest).toBeFocused();
+  });
+});
+
 test("repositories GitHub did not answer about are said, never shown as nothing waiting", async ({ page }) => {
   await show(page, "/", NEEDS_STATES["unsure-some"]!);
   await expect(page.locator("[data-unsure]")).toContainText("GitHub did not answer about 1 repository");
