@@ -102,6 +102,14 @@ describe("review", () => {
     expect(three.verdicts).toEqual([elsewhere]);
   });
 
+  test("a person's own verdict taken back leaves everyone else's on the picture", () => {
+    const earlier = { ...verdict("admin"), key: "still:c:d" };
+    const one = applyWork(snapshot, 4, { kind: "verdict", verdict: earlier });
+    const two = applyWork(one, 5, { kind: "verdict", verdict: verdict("writer") });
+    const change = { kind: "withdrawn" as const, check: "screens", picture: verdict("x").picture, by: "writer" };
+    expect(applyWork(two, 6, change).verdicts).toEqual([earlier]);
+  });
+
   test("a verdict that resolved notes takes them off the page", () => {
     const note = { id: "n1", check: "screens", picture: verdict("x").picture, run: "r1", head: "abc1234", side: "after" as const, region: { x: 0, y: 0, w: 1, h: 1 }, words: "tight", by: "w", at: 1, state: "open" as const };
     const noted = { ...snapshot, notes: [note, { ...note, id: "n2", picture: "other.png" }] };

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { type Shown, picturesOf } from "./pictures";
 import type { Check, Comparison, Picture, Run, Snapshot } from "./proof";
-import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, lookAgain, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
+import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, lookAgain, mayTakeBack, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
 
 const picture: Picture = {
   name: "card.png",
@@ -308,6 +308,28 @@ describe("a film that varies by itself", () => {
     expect(answer(false, false)).toEqual({ again: false, said: "writer", notes: [] });
     expect(answer(false, true)).toEqual({ again: true, said: "writer", notes: ["n1"] });
     expect(answer(true, false)).toEqual({ again: true, said: "writer", notes: [] });
+  });
+
+  test("a person takes back only their own looks right on it, and anyone who may say it one on another picture", () => {
+    const name = VARIES.film.name;
+    const film = (asks: boolean) => merged(VARIES.film as unknown as Record<string, unknown>, VARIES.cases.find((c) => c.asks === asks)!.with) as unknown as Picture;
+    const said = (key: string, by: string) => ({ check: "screens", picture: name, key, by, at: 1, run: "r1", head: "r1" });
+    const may = (asks: boolean, by: string, ...verdicts: ReturnType<typeof said>[]) => {
+      const now: Run = {
+        ...run("r2", "r2", ""),
+        checks: [{ id: "screens", look: { check: "screens", base_commit: "b", base_result: "passed", items: [film(asks)] }, keys: { [name]: "now" } }],
+      };
+      return mayTakeBack({ ...state([now]), verdicts }, now, picturesOf(now)[0]!, { login: by, role: "write" });
+    };
+    // Its own yes, also one from before the film changed.
+    expect(may(false, "writer", said("now", "writer"))).toBe(true);
+    expect(may(false, "writer", said("then", "writer"))).toBe(true);
+    expect(may(false, "writer", said("then", "admin"), said("now", "writer"))).toBe(true);
+    expect(may(false, "admin", said("now", "writer"))).toBe(false);
+    expect(may(false, "writer")).toBe(false);
+    // As it is on every other picture.
+    expect(may(true, "admin", said("now", "writer"))).toBe(true);
+    expect(may(true, "writer", said("then", "writer"))).toBe(false);
   });
 
   test("comes after the changes a person looks at", () => {

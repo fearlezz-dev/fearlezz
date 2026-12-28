@@ -7,7 +7,7 @@ import type { Snapshot } from "../src/proof";
 import { cutOff } from "./fit";
 import { connecting, openIndex, pick, settled, show } from "./host";
 import { FONT_FACE, screen } from "./screens";
-import { HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
+import { ADMIN, HOME_STATES, LONG_STRIP, NEEDS_STATES, REPOSITORY, REVIEW_PATH, STRIP, UNSTABLE_WORLD, VARIES, WORK, WORK_PATH } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -318,6 +318,30 @@ test("work page: a note from before a film that varies by itself changed still s
   await expect(page.locator(`[data-screen]:has([data-picture="${VARIES.film}"]) [data-again-mark]`)).toHaveText("Look again");
   await pick(page, VARIES.film);
   await expect(page.locator(".verdict [data-again]")).toContainText("Changed since note 1");
+});
+
+// Nobody is asked about it, so nobody else's yes is to take back either: only a person's own.
+test("work page: a person takes back only their own looks right on a film that varies by itself", async ({ page }) => {
+  await show(page, REVIEW_PATH, { ...variesSinceLook(), viewer: ADMIN });
+  await openIndex(page);
+  await page.locator("[data-fold-quiet]").click();
+  await pick(page, VARIES.film);
+  await expect(page.locator("[data-varies-note]")).toBeVisible();
+  await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+
+  const taken: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "DELETE" && r.url().endsWith("/verdicts")) taken.push(r.postDataJSON().picture);
+  });
+  await show(page, REVIEW_PATH, variesSinceLook());
+  await openIndex(page);
+  await page.locator("[data-fold-quiet]").click();
+  await pick(page, VARIES.film);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(1);
+  await page.keyboard.press("u");
+  await expect.poll(() => taken).toEqual([VARIES.film.slice(VARIES.film.indexOf("/") + 1)]);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+  await expect(page.locator('[data-say="looks_right"]')).toHaveCount(0);
 });
 
 /** The strip's pushes and mara's looks, with the newest push's film found to vary by itself. */

@@ -29,7 +29,7 @@ fn run_of(pull: u64) -> String {
 }
 
 /// Where merging pull request `pull` stands on its page once it is `kind`.
-fn merging(pull: u64, kind: &str) -> Value {
+pub(crate) fn merging(pull: u64, kind: &str) -> Value {
     eventually(|| {
         let review = review_of(pull);
         if review["merging"]["kind"] == kind {
@@ -41,8 +41,29 @@ fn merging(pull: u64, kind: &str) -> Value {
 }
 
 /// `cookie`'s person presses merge on the page of pull request `pull`.
-fn press(cookie: &str, pull: u64) -> Answer {
+pub(crate) fn press(cookie: &str, pull: u64) -> Answer {
     say(&run_of(pull), "merge", Some(cookie), &[], &json!({}))
+}
+
+/// Waits until people are told that the merge asked of pull request `pull` was withdrawn, and
+/// `why`: on its page, in its one comment and in the check run of `head`.
+pub(crate) fn says_withdrawn(pull: u64, head: &str, why: &str) {
+    let said = |text: &str| text.contains("was withdrawn") && text.contains(why);
+    eventually(|| {
+        let review = review_of(pull);
+        let page = review["merge_withdrawn"].as_str().unwrap_or_default();
+        let comments = world().github.comments("owner/review", pull);
+        let comment = comments.first().and_then(|c| c.bodies.last());
+        let output = check_run(head).field("output");
+        let summary = output["summary"].as_str().unwrap_or_default();
+        if said(page) && comment.is_some_and(|c| said(c)) && said(summary) {
+            Ok(())
+        } else {
+            Err(format!(
+                "not told: {page:?}, {comment:?}, {summary:?} of {review:#}"
+            ))
+        }
+    });
 }
 
 /// Has the room of pull request `pull` send what it owes GitHub now, after `tries` failures.
@@ -241,6 +262,7 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_proof_fails() {
     let review = review_of(845);
     assert_eq!(review["state"], "failed", "{review:#}");
     assert_eq!(review["merging"], Value::Null, "nothing to merge any more");
+    says_withdrawn(845, &head, "The proof of a845000 failed");
     // GitHub would merge it now, but the host no longer asks it to.
     github.merges_again("owner/review", 845);
     world()
@@ -378,6 +400,7 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft()
     let review = once_draft(848, true);
     assert_eq!(review["merging"], Value::Null, "{review:#}");
     assert_eq!(owed_merge(848), Vec::<Value>::new(), "nothing owed GitHub");
+    says_withdrawn(848, &head, "it is a draft");
 
     // Ready again: a person is asked again, and the old yes merges nothing.
     github.merges_again("owner/review", 848);
@@ -389,6 +412,7 @@ pub(crate) fn a_merge_still_owed_is_withdrawn_once_its_pull_request_is_a_draft()
     merging(848, "ready");
     wakes(848);
     merging(848, "ready");
+    says_withdrawn(848, &head, "it is a draft");
     assert_eq!(
         github.merges("owner/review", 848),
         Vec::<Value>::new(),
@@ -419,4 +443,37 @@ pub(crate) fn a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one()
         &pull_request("ready_for_review", 849, "merge/unheard", &head),
     );
     merging(849, "ready");
+}
+
+pub(crate) fn a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_closes() {
+    let head = passed(850, "merge/pushed");
+    merging(850, "ready");
+    assert_eq!(review_of(850)["merge_withdrawn"], Value::Null, "none asked");
+    let writer = sign_in("writer-code", "/");
+    // GitHub fails for now, so the merge stays owed.
+    world()
+        .github
+        .refuse_merge("owner/review", 850, 502, "Server Error");
+    assert_eq!(press(&writer, 850).status, 202, "asked");
+    assert_eq!(
+        review_of(850)["merge_withdrawn"],
+        Value::Null,
+        "still asked"
+    );
+    let next = commit("b850");
+    let job = Job::pull("owner/review", 850, "merge/pushed").at(&next, 1850);
+    job.open(&["screens"]);
+    says_withdrawn(850, &next, "CI is proving b850000");
+    let told = review_of(850)["merge_withdrawn"].clone();
+    let told = told.as_str().unwrap_or_default();
+    assert!(told.contains(&head[..7]), "which merge: {told}");
+    assert_eq!(owed_merge(850), Vec::<Value>::new(), "nothing owed GitHub");
+    webhook(
+        "pull_request",
+        &pull_request("closed", 850, "merge/pushed", &next),
+    );
+    eventually(|| match &review_of(850)["merge_withdrawn"] {
+        Value::Null => Ok(()),
+        told => Err(format!("a closed pull request still says {told}")),
+    });
 }

@@ -805,6 +805,10 @@ fn main() {
             merge::a_merge_asked_of_a_draft_the_host_did_not_hear_of_says_it_is_one,
         ),
         (
+            "a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_closes",
+            merge::a_merge_withdrawn_by_a_newer_push_says_so_until_the_pull_request_closes,
+        ),
+        (
             "the_home_page_is_for_anyone_and_its_data_needs_a_sign_in",
             home::the_home_page_is_for_anyone_and_its_data_needs_a_sign_in,
         ),
@@ -915,6 +919,18 @@ fn main() {
         (
             "a_passed_review_never_rests_on_evidence_that_cannot_be_read",
             varying::a_passed_review_never_rests_on_evidence_that_cannot_be_read,
+        ),
+        (
+            "films_that_cannot_be_read_are_read_again_soon_though_github_fails",
+            varying::films_that_cannot_be_read_are_read_again_soon_though_github_fails,
+        ),
+        (
+            "a_merge_withdrawn_over_films_that_cannot_be_read_says_so",
+            varying::a_merge_withdrawn_over_films_that_cannot_be_read_says_so,
+        ),
+        (
+            "a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_back",
+            varying::a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_back,
         ),
         (
             "a_showcase_picture_is_the_newest_proven_push_to_the_default_branch",

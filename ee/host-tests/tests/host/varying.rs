@@ -362,3 +362,153 @@ pub(crate) fn a_passed_review_never_rests_on_evidence_that_cannot_be_read() {
     );
     assert!(!looks_again_soon(916), "all is well again");
 }
+
+/// Has the room of pull request `pull` look again now while GitHub does not answer for it, and
+/// waits until it did. Answers in how many seconds it looks next.
+fn looked_without_github(pull: u64) -> f64 {
+    let work = format!("repo = 'owner/review' AND pull = {pull}");
+    let asked = format!("/repos/owner/review/pulls/{pull}");
+    let _down = world().github.fail(&asked, github::Failure::Down);
+    let sweep = Sweep::hold();
+    overdue_where(&work);
+    let answer = sweep.run();
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    observed_where(&work);
+    let due = format!("SELECT due - unixepoch() AS due FROM works WHERE {work}");
+    world().worker.query(&due)[0]["due"].as_f64().unwrap()
+}
+
+/// GitHub failing says nothing of the films: they are read again within ten minutes all the
+/// same, a person is asked until they can be, and nobody once they are.
+pub(crate) fn films_that_cannot_be_read_are_read_again_soon_though_github_fails() {
+    let base = commit("ba5f0");
+    let main = Job::push("owner/review", "main").at(&base, 90_016);
+    saved(&main, "passed", SAVED);
+    let (head, branch) = (commit("e917"), "varying/917");
+    webhook("pull_request", &pull_request("opened", 917, branch, &head));
+    changed(917, &base, 90_016, |_| {});
+    observed_again(917);
+    assert_eq!(review_of(917)["state"], "approved", "it varies by itself");
+    unreadable(&base, || {
+        observed_again(917);
+        assert_eq!(standing(917), (false, true), "a person is asked");
+        // Each look doubles the wait, which never passes ten minutes.
+        for look in 1..=6 {
+            let due = looked_without_github(917);
+            assert!(due <= 600.0, "look {look}: again only in {due} seconds");
+            assert_eq!(
+                review_of(917)["state"],
+                "waits",
+                "look {look}: never passed"
+            );
+        }
+    });
+    let due = looked_without_github(917);
+    assert_eq!(standing(917), (true, false), "nobody is asked any more");
+    assert!(due > 600.0, "nothing is wrong any more: {due} seconds");
+}
+
+/// A merge asked for is withdrawn when its film's evidence cannot be read, and whoever asked is
+/// told so and why, until someone asks for it again.
+pub(crate) fn a_merge_withdrawn_over_films_that_cannot_be_read_says_so() {
+    let base = commit("ba5f1");
+    let main = Job::push("owner/review", "main").at(&base, 90_017);
+    saved(&main, "passed", SAVED);
+    let (head, branch) = (commit("e918"), "varying/918");
+    webhook("pull_request", &pull_request("opened", 918, branch, &head));
+    changed(918, &base, 90_017, |_| {});
+    observed_again(918);
+    merge::merging(918, "ready");
+    let writer = sign_in("writer-code", "/");
+    let github = &world().github;
+    // GitHub fails for now, so the merge stays owed.
+    github.refuse_merge("owner/review", 918, 502, "Server Error");
+    assert_eq!(merge::press(&writer, 918).status, 202, "asked");
+    unreadable(&base, || {
+        observed_again(918);
+        let review = review_of(918);
+        assert_eq!(review["state"], "waits", "{review:#}");
+        merge::says_withdrawn(918, &head, "1 picture waits for a look at e918");
+    });
+    github.merges_again("owner/review", 918);
+    observed_again(918);
+    // It passes again, and still says that nothing merges by the old yes.
+    merge::merging(918, "ready");
+    merge::says_withdrawn(918, &head, "1 picture waits for a look at e918");
+    assert_eq!(github.merges("owner/review", 918), [json!(null); 0]);
+    assert_eq!(merge::press(&writer, 918).status, 202, "asked again");
+    merge::merging(918, "merged");
+    assert_eq!(
+        review_of(918)["merge_withdrawn"],
+        Value::Null,
+        "all is said"
+    );
+    assert_eq!(github.merges("owner/review", 918).len(), 1, "merged once");
+}
+
+/// A person may take back their own looks right on a film that asks nobody any more, never
+/// someone else's.
+pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_back() {
+    let base = commit("ba5f2");
+    let main = Job::push("owner/review", "main").at(&base, 90_018);
+    saved(&main, "passed", SAVED);
+    let (writer, admin) = (sign_in("writer-code", "/"), sign_in("admin-code", "/"));
+    let right = looks_right("home.webm");
+    let shown = |attempt: &Job, films: &Films, run: u64| {
+        let files = films.files().map(|(path, bytes)| (path, bytes.to_vec()));
+        proven(
+            attempt,
+            &look(films, &base, run, |_| {}),
+            &files,
+            &json!({}),
+        )
+    };
+    let yes = |run: &str, who: &str| {
+        let answer = say(run, "verdicts", Some(who), &[], &right);
+        assert_eq!(answer.status, 201, "{}", answer.text());
+    };
+    let given = || {
+        let page = live("/owner/review/pull/919", &[]).json();
+        let verdicts = page["verdicts"].as_array().cloned().unwrap_or_default();
+        let mut by: Vec<Value> = verdicts.iter().map(|v| v["by"].clone()).collect();
+        by.sort_by_key(Value::to_string);
+        by
+    };
+    // An admin's yes on what it showed first, then a writer's on what it shows now. Neither
+    // names a run that saved the base's film, so a person was asked.
+    let first = job(919);
+    let earlier = Films {
+        after: b"varying: an earlier change",
+        ..FILMS
+    };
+    yes(&shown(&first, &earlier, 90_099), &admin);
+    let second = first.again();
+    yes(&shown(&second, &FILMS, 90_099), &writer);
+    // The same film again, now with its evidence.
+    let run = shown(&second.again(), &FILMS, 90_018);
+    assert_eq!(standing(919), (true, false), "it varies by itself");
+    assert_eq!(given(), [json!("admin"), json!("writer")]);
+
+    let reader = sign_in("reader-code", "/");
+    assert_eq!(withdraw(&run, None, &right).status, 401, "nobody");
+    assert_eq!(
+        withdraw(&run, Some(&reader), &right).status,
+        403,
+        "a reader"
+    );
+    unreadable(&base, || {
+        let answer = withdraw(&run, Some(&writer), &right);
+        assert_eq!(answer.status, 500, "not known: {}", answer.text());
+    });
+    assert_eq!(given(), [json!("admin"), json!("writer")], "all stand");
+
+    let answer = withdraw(&run, Some(&writer), &right);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(given(), [json!("admin")], "only the writer's own");
+    let answer = withdraw(&run, Some(&writer), &right);
+    assert_eq!(answer.status, 409, "none of theirs: {}", answer.text());
+    assert_eq!(given(), [json!("admin")], "never the admin's");
+    assert_eq!(standing(919), (true, false), "it still asks nobody");
+    let answer = say(&run, "verdicts", Some(&writer), &[], &right);
+    assert_eq!(answer.status, 409, "no new yes: {}", answer.text());
+}

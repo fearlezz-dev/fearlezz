@@ -1427,6 +1427,47 @@ fn an_open_note_on_older_content_says_the_picture_changed_since() {
 }
 
 #[test]
+fn a_picture_with_an_open_note_is_said_to_need_change_and_not_to_look_right_again() {
+    let shows = |id: &str, head: &str| {
+        let card = still("card.png", Change::Changed);
+        run(id, head, RunState::Done, &[card])
+    };
+    let (now, before) = (shows("r1", "bbb"), shows("r0", "aaa"));
+    let given = verdict("card.png", &before.0.checks[0].keys["card.png"], "aaa");
+    let on_now = Note {
+        run: "r1".into(),
+        head: "bbb".into(),
+        ..note("card.png", "too low", NoteState::Open)
+    };
+    let of = |notes: &[Note]| {
+        let runs = [now.clone(), before.clone()];
+        let given = std::slice::from_ref(&given);
+        judged("bbb", &runs, &Actions::default(), given, notes, None)
+    };
+    let review = of(std::slice::from_ref(&on_now));
+    let summary = review.summary();
+    assert_eq!(review.state, State::NeedsChange, "the note holds");
+    assert_eq!(review.noted().len(), 1, "one needs change");
+    assert!(
+        summary.contains("Pictures that need change, by their open notes:"),
+        "{summary}"
+    );
+    assert!(!summary.contains("to look at again"), "{summary}");
+    assert!(
+        review.pictures[0].changed_since.is_some(),
+        "what was said of it before stays"
+    );
+    // A note made before it changed is to be looked at again, and still needs change.
+    let older = note("card.png", "too low", NoteState::Open);
+    let summary = of(&[older]).summary();
+    assert!(
+        summary.contains("- `screens` card.png, changed since its note"),
+        "{summary}"
+    );
+    assert!(summary.contains("by their open notes:"), "{summary}");
+}
+
+#[test]
 fn a_note_whose_run_is_not_known_says_nothing_about_change() {
     let now = run(
         "r1",
