@@ -1,8 +1,9 @@
 // What the page sends the host: JSON from this page with its session, which every write needs.
 
-/** What the host said to a write: its answer, or why it refused. `unsure` when it said neither: it may
- * have taken it, or still take it. */
-export type Said<T> = { ok: true; answer: T } | { ok: false; error: string; unsure?: boolean };
+/** What the host said to a write: its answer, or why it refused with the `status` it answered; one
+ * whose answer never came has none. `unsure` when it said neither: it may have taken it, or still
+ * take it. */
+export type Said<T> = { ok: true; answer: T } | { ok: false; error: string; status?: number; unsure?: boolean };
 
 /** What a browser sends in all for a page that is gone. */
 export const OUTLIVES = 64 * 1024;
@@ -42,7 +43,7 @@ export async function send<T = unknown>(method: "POST" | "PATCH" | "DELETE", pat
     });
     if (answer.ok) return { ok: true, answer: (await answer.json().catch(() => ({}))) as T };
     const refused = (await answer.json().catch(() => ({}))) as { error?: string };
-    return { ok: false, error: refused.error ?? `the host answered ${answer.status}`, unsure: answer.status >= 500 };
+    return { ok: false, error: refused.error ?? `the host answered ${answer.status}`, status: answer.status, unsure: answer.status >= 500 };
   } catch {
     return { ok: false, error: "the host could not be reached; try again", unsure: true };
   } finally {
@@ -50,6 +51,12 @@ export async function send<T = unknown>(method: "POST" | "PATCH" | "DELETE", pat
     if (outlives) outliving -= bytes;
   }
 }
+
+/** Whether a write failed since nobody is signed in on this page any more. */
+export const signedOut = (said: Said<unknown>) => !said.ok && said.status === 401;
+
+/** Whether what a write takes away is gone, by this write or, as the host then says, before it. */
+export const isGone = (said: Said<unknown>) => said.ok || said.status === 404;
 
 /** The error of a write the host refused, if it did. */
 export const refusal = (said: Said<unknown>) => (said.ok ? undefined : said.error);
