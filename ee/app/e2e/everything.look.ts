@@ -112,6 +112,10 @@ for (const noted of [false, true]) {
     await onScreen(page);
     await ask(page, isMobile);
     await expect(page.locator("[data-everything-count]")).toHaveText("1 picture on 1 screen");
+    // Its note is not settled by this, so the panel says that the review still waits for it.
+    const out = page.locator(panel).getByRole("list", { name: "Left out" });
+    if (noted) await expect(out).toHaveText("1 film that varies by itself has an open note: the review waits until it is resolved");
+    else await expect(out).toHaveCount(0);
     await page.locator("[data-everything-say]").click();
     await expect.poll(() => sent.map((s) => [s.said.map((x) => x.picture), !!s.rest])).toEqual([[[still], true]]);
   });

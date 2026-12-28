@@ -6,20 +6,25 @@
 import { type Shown, isFilm, isText } from "./pictures";
 import type { Run, Snapshot } from "./proof";
 import { keyOf, standingOf, toLookAt } from "./review";
+import { variesByItself } from "./varies";
 
 /** A picture left to look at, and what it shows. */
 export type Kept = { shown: Shown; key: string };
 
 /** What is left to look at in a run, and how many that wait are not among it: with an open note,
- * with words not sent yet, or with files the host does not hold yet. */
-export type Left = { list: Kept[]; noted: number; unsent: number; missing: number };
+ * with words not sent yet, or with files the host does not hold yet. `varying`: how many films that
+ * vary by themselves, so wait for no look, have an open note, which holds the review all the same. */
+export type Left = { list: Kept[]; noted: number; unsent: number; missing: number; varying: number };
 
 /** What is left to look at of `pictures` of run `run`, `unsent` saying which have words not sent. */
 export function leftOf(state: Snapshot, run: Run, pictures: readonly Shown[], unsent: (key: string) => boolean): Left {
-  const left: Left = { list: [], noted: 0, unsent: 0, missing: 0 };
+  const left: Left = { list: [], noted: 0, unsent: 0, missing: 0, varying: 0 };
   for (const shown of pictures) {
-    if (!toLookAt(shown)) continue;
     const standing = standingOf(state, run, shown);
+    if (!toLookAt(shown)) {
+      if (standing === "needs_change" && variesByItself(shown)) left.varying += 1;
+      continue;
+    }
     const key = keyOf(run, shown);
     if (standing === "looks_right") continue;
     if (standing === "needs_change") left.noted += 1;
@@ -39,6 +44,22 @@ export function stillLeft(kept: readonly Kept[], left: Left): { list: Shown[]; o
     return is?.key === k.key ? [is.shown] : [];
   });
   return { list, out: kept.length - list.length, more: left.list.length - list.length };
+}
+
+/** What saying it of all that is left leaves alone, and why, a line for each reason. */
+export function outOf(left: Left): string[] {
+  const lines = (
+    [
+      [left.noted, "with an open note"],
+      [left.unsent, "with a note you have not sent"],
+      [left.missing, "still arriving"],
+    ] as const
+  )
+    .filter(([n]) => n > 0)
+    .map(([n, why]) => `${n} ${why}: left as ${n === 1 ? "it is" : "they are"}`);
+  if (left.varying === 1) lines.push("1 film that varies by itself has an open note: the review waits until it is resolved");
+  else if (left.varying) lines.push(`${left.varying} films that vary by themselves have open notes: the review waits until they are resolved`);
+  return lines;
 }
 
 /** How many `list` are, in words: `48 pictures and 3 films`. */
