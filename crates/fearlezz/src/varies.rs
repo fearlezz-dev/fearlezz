@@ -21,7 +21,7 @@ use fearlezz_proof::{Proof, Ran};
 
 use crate::action::Workflow;
 use crate::files::sha256_hex;
-use crate::media::{self, Film, Verdict};
+use crate::media::{self, Verdict};
 
 /// The variable the action names the base's proof in, a folder with its `proof.json` and the
 /// films of the leg's checks. Not an option, since an older Fearlezz the action may run would refuse
@@ -221,6 +221,7 @@ impl Saved {
         base: &str,
         until: Instant,
     ) -> Result<Option<Varies>> {
+        ensure!(Instant::now() < until, media::OVER);
         let mut named = saved.items.iter().filter(|i| i.name == item.name);
         let (Some(film), None) = (named.next(), named.next()) else {
             bail!("it is not named there once");
@@ -246,18 +247,17 @@ impl Saved {
             bail!("one side of it is missing here");
         };
         let (before, after) = (Exact::now(dir.join(before))?, Exact::now(dir.join(after))?);
-        let compare =
-            |before: &Film, after: &Film| media::compare_until(before, after, Some(until));
-        let (mut saved_film, mut after_film) = media::decode_both(&file.path, &after.path)?;
+        let (mut saved_film, mut after_film) =
+            media::decode_both_until(&file.path, &after.path, Some(until))?;
         saved_film.cut.marks = film.marks.clone().unwrap_or_default();
         after_film.cut.marks = item.marks.clone().unwrap_or_default();
-        let shows = compare(&saved_film, &after_film)?;
+        let shows = media::compare(&saved_film, &after_film)?;
         if shows.verdict == Verdict::Changed {
             return Ok(None);
         }
-        let mut before_film = media::decode(&before.path)?;
+        let mut before_film = media::decode_until(&before.path, Some(until))?;
         before_film.cut.marks = item.before_marks.clone().unwrap_or_default();
-        let differs = compare(&before_film, &saved_film)?;
+        let differs = media::compare(&before_film, &saved_film)?;
         let told = Item {
             varies: Some(Varies {
                 run,
@@ -277,7 +277,7 @@ impl Saved {
         }
         // All three comparisons are of exactly these three files, also the one the look made.
         ensure!(
-            item.comparison == Some(compare(&before_film, &after_film)?),
+            item.comparison == Some(media::compare(&before_film, &after_film)?),
             "what changed was found in other files"
         );
         file.ensure("the film the base branch saved")?;
@@ -405,30 +405,84 @@ mod tests {
         let until = |s| Instant::now() + Duration::from_secs(s);
         let told = |item: &Item| saved.varies(item, dir.path(), (&look, 41), "b", until(600));
         assert!(told(&item).unwrap().is_some(), "of these files it is");
-        let late = saved.varies(&item, dir.path(), (&look, 41), "b", until(0));
-        assert!(late.is_err(), "not when the time for it is over");
         let mut other = item.clone();
         other.comparison.as_mut().unwrap().moments[0].px += 1;
         let why = told(&other).unwrap_err().to_string();
         assert_eq!(why, "what changed was found in other files");
     }
 
-    /// A film can take longer to compare than its leg has left. The one that is being compared
-    /// when the time is over stops too, and is a person's to look at.
+    /// Every check of a run takes from the same time. Once it is over a film is a person's to look
+    /// at, and nothing of it is read any more, however many there are.
     #[test]
-    fn a_comparison_stops_when_the_time_for_it_is_over() {
+    fn a_run_compares_its_films_only_while_it_has_time() {
         let films = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare");
-        let (before, after) =
-            media::decode_both(&films.join("base.webm"), &films.join("now.webm")).unwrap();
-        let found = media::compare_until(&before, &after, Some(Instant::now()));
-        let why = format!("{:#}", found.expect_err("its time is over"));
-        assert!(why.contains("the time a run has for this is over"), "{why}");
-        let later = Instant::now() + Duration::from_secs(600);
-        let found = media::compare_until(&before, &after, Some(later)).unwrap();
-        assert_eq!(
-            found,
-            media::compare(&before, &after).unwrap(),
-            "in time it finds the same"
-        );
+        let dir = tempfile::tempdir().unwrap();
+        let (b, a) = (films.join("base.webm"), films.join("now.webm"));
+        for (from, to) in [(&b, "before"), (&a, "after"), (&a, "saved")] {
+            std::fs::copy(from, dir.path().join(to)).unwrap();
+        }
+        let (before, after) = media::decode_both(&b, &a).unwrap();
+        let found = media::compare(&before, &after).unwrap();
+        let look = |item: serde_json::Value| -> Look {
+            let mut look: Look = serde_json::from_value(serde_json::json!({
+                "check": "screens", "base_commit": "b", "base_result": "", "items": [item],
+            }))
+            .unwrap();
+            look.dir = dir.path().to_path_buf();
+            look
+        };
+        let changed = look(serde_json::json!({
+            "name": "home.webm", "kind": "film", "change": "changed", "summary": "",
+            "before": "before", "after": "after", "comparison": found,
+        }));
+        let mains = look(serde_json::json!({
+            "name": "home.webm", "kind": "film", "change": "new", "summary": "",
+            "before": null, "after": "saved", "comparison": null,
+        }));
+        let proof: Proof = serde_json::from_value(serde_json::json!({
+            "schema": 1, "repository": "acme/widget", "commit": "b", "head": "b", "base": "main",
+            "run_url": "https://github.com/acme/widget/actions/runs/41",
+            "checks": [{
+                "id": "screens", "key": "k", "run": "", "stage": "look", "outcome": "passed",
+                "seconds": 1.0,
+            }],
+            "weakened": [], "looks": [mains],
+        }))
+        .unwrap();
+        let saved = Saved {
+            dir: dir.path().to_path_buf(),
+            proof: Ok(proof),
+            films: BTreeMap::from([("saved".to_string(), print(&a).unwrap())]),
+            repository: Some("acme/widget".to_string()),
+            runs: Some("https://github.com/acme/widget/actions/runs".to_string()),
+            platform: None,
+            left: Mutex::new(BUDGET),
+        };
+        let left = || *saved.left.lock().unwrap();
+
+        for _ in 0..2 {
+            let (had, mut one) = (left(), changed.clone());
+            saved.tell(&mut one, "k");
+            assert!(one.items[0].varies.is_some(), "in time it is compared");
+            assert!(left() < had, "what one check took the next has not");
+        }
+
+        *saved.left.lock().unwrap() = Duration::ZERO;
+        let mut late = changed.clone();
+        saved.tell(&mut late, "k");
+        assert!(late.items[0].varies.is_none(), "a person looks at it");
+        // Its files are not there, which only reading one would tell.
+        std::fs::remove_file(dir.path().join("after")).unwrap();
+        let look = &saved.proof.as_ref().unwrap().looks[0];
+        let why = saved
+            .varies(
+                &changed.items[0],
+                dir.path(),
+                (look, 41),
+                "b",
+                Instant::now(),
+            )
+            .unwrap_err();
+        assert_eq!(why.to_string(), media::OVER);
     }
 }

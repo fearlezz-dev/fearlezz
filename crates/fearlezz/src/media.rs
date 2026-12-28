@@ -84,6 +84,8 @@ pub(crate) struct Film {
     pub(crate) cut: fearlezz_compare::Film,
     /// Each frame's start and duration, in seconds, so the second read needs no probe.
     times: Vec<(f64, f64)>,
+    /// When reading it is given up.
+    until: Option<Instant>,
 }
 
 impl Film {
@@ -98,6 +100,7 @@ impl Film {
             self.times.clone(),
             pick,
         )
+        .map(|frames| frames.until(self.until))
     }
 
     /// The last frame `frames`, its second read, gave.
@@ -114,8 +117,9 @@ fn pix_fmt(format: Format) -> &'static str {
     }
 }
 
-/// Reads a still or film's states: their timing and thumbnails.
-pub(crate) fn decode(path: &Path) -> Result<Film> {
+/// Reads a still or film's states: their timing and thumbnails. It is given up with an error at
+/// the first frame after `until`, now or while the film is compared, which reads it again.
+pub(crate) fn decode_until(path: &Path, until: Option<Instant>) -> Result<Film> {
     let Probe {
         w,
         h,
@@ -130,7 +134,8 @@ pub(crate) fn decode(path: &Path) -> Result<Film> {
         Format::Rgb
     };
     let mut cut = Cut::new(w, h, times.len());
-    let mut frames = Frames::open(path, pix_fmt(format), format.len(w, h), times, None)?;
+    let mut frames =
+        Frames::open(path, pix_fmt(format), format.len(w, h), times, None)?.until(until);
     while let Some((_, start, dur)) = frames.advance()? {
         cut.push(&frames.picture(format, (w, h))?, start, dur)
             .with_context(|| format!("reading frames of {}", path.display()))?;
@@ -140,14 +145,24 @@ pub(crate) fn decode(path: &Path) -> Result<Film> {
         format,
         cut: cut.finish(),
         times: std::mem::take(&mut frames.times),
+        until,
     })
 }
 
 /// Decodes a before and an after side by side.
 pub(crate) fn decode_both(before: &Path, after: &Path) -> Result<(Film, Film)> {
+    decode_both_until(before, after, None)
+}
+
+/// [`decode_both`], each as [`decode_until`] reads it.
+pub(crate) fn decode_both_until(
+    before: &Path,
+    after: &Path,
+    until: Option<Instant>,
+) -> Result<(Film, Film)> {
     std::thread::scope(|s| {
-        let b = s.spawn(|| decode(before));
-        let a = decode(after);
+        let b = s.spawn(|| decode_until(before, until));
+        let a = decode_until(after, until);
         let b = b.join().map_err(|panic| {
             anyhow::anyhow!(
                 "decoding {} crashed: {}",
@@ -162,21 +177,11 @@ pub(crate) fn decode_both(before: &Path, after: &Path) -> Result<(Film, Film)> {
 /// Compares two stills or films; each is read again from disk for the pixel diffs, unless
 /// their sizes differ.
 pub(crate) fn compare(before: &Film, after: &Film) -> Result<Comparison> {
-    compare_until(before, after, None)
-}
-
-/// [`compare`], given up with an error at the first frame it reads after `until`. It reads the
-/// films as it walks them, so one that takes long stops soon after.
-pub(crate) fn compare_until(
-    before: &Film,
-    after: &Film,
-    until: Option<Instant>,
-) -> Result<Comparison> {
     fearlezz_compare::compare(
         &before.cut,
-        Again::new(before, until),
+        Again::new(before),
         &after.cut,
-        Again::new(after, until),
+        Again::new(after),
     )
     .with_context(|| {
         format!(
@@ -191,16 +196,11 @@ pub(crate) fn compare_until(
 struct Again<'f> {
     film: &'f Film,
     frames: Option<Frames>,
-    until: Option<Instant>,
 }
 
 impl<'f> Again<'f> {
-    fn new(film: &'f Film, until: Option<Instant>) -> Self {
-        Again {
-            film,
-            frames: None,
-            until,
-        }
+    fn new(film: &'f Film) -> Self {
+        Again { film, frames: None }
     }
 }
 
@@ -208,9 +208,6 @@ impl Reread for Again<'_> {
     type Error = anyhow::Error;
 
     fn next(&mut self) -> Result<Option<(usize, Picture<'_>)>> {
-        if self.until.is_some_and(|until| Instant::now() >= until) {
-            bail!("the time a run has for this is over");
-        }
         if self.frames.is_none() {
             self.frames = Some(self.film.reread()?);
         }
@@ -324,6 +321,9 @@ fn spread(samples: &[u8], most: u8) -> Option<(u8, u8)> {
     })
 }
 
+/// Why reading a film was given up.
+pub(crate) const OVER: &str = "the time a run has for this is over";
+
 /// A film's frames as ffmpeg streams them, one at a time, in its own size.
 struct Frames {
     path: PathBuf,
@@ -342,6 +342,8 @@ struct Frames {
     /// Where the last frame read ends, in seconds.
     end: f64,
     done: bool,
+    /// When reading them is given up.
+    until: Option<Instant>,
 }
 
 impl Frames {
@@ -396,7 +398,14 @@ impl Frames {
             read: 0,
             end: 0.0,
             done: false,
+            until: None,
         })
+    }
+
+    /// These frames, given up with an error at the first one asked for after `until`.
+    fn until(mut self, until: Option<Instant>) -> Frames {
+        self.until = until;
+        self
     }
 
     /// Reads the next frame into `buf`: its index in the film, start and duration in
@@ -404,6 +413,9 @@ impl Frames {
     fn advance(&mut self) -> Result<Option<(usize, f64, f64)>> {
         if self.done {
             return Ok(None);
+        }
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            bail!(OVER);
         }
         match self.out.read_exact(&mut self.buf) {
             Ok(()) => {}
@@ -715,4 +727,38 @@ fn scan(path: &Path) -> Result<Scan> {
     let start = frames.first().map_or(0.0, |f| f.0);
     let content = frames.iter().find(|f| !f.1).map_or(start, |f| f.0);
     Ok(Scan { start, content })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// The time for a film can be over while it is read, first or again, as well as before.
+    #[test]
+    fn reading_a_film_stops_when_the_time_for_it_is_over() {
+        let films = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare");
+        let (b, a) = (films.join("base.webm"), films.join("now.webm"));
+        let (hour, over) = (Duration::from_secs(3600), Some(Instant::now()));
+        let in_time = Some(Instant::now() + hour);
+        let (before, mut after) = decode_both_until(&b, &a, in_time).unwrap();
+        let (own_before, own_after) = decode_both(&b, &a).unwrap();
+        assert_eq!(
+            compare(&before, &after).unwrap(),
+            compare(&own_before, &own_after).unwrap(),
+            "in time it finds the same"
+        );
+
+        let stopped = |why: Option<anyhow::Error>| {
+            let why = format!("{:#}", why.expect("its time is over"));
+            assert!(why.contains(OVER), "{why}");
+        };
+        let mut frames = before.reread().unwrap();
+        assert!(frames.advance().unwrap().is_some(), "the first is in time");
+        frames.until = over;
+        stopped(frames.advance().err());
+        after.until = over;
+        stopped(compare(&before, &after).err());
+        stopped(decode_until(&b, over).err());
+    }
 }
