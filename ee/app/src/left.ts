@@ -46,21 +46,11 @@ export function stillLeft(kept: readonly Kept[], left: Left): { list: Shown[]; o
   return { list, out: kept.length - list.length, more: left.list.length - list.length };
 }
 
-/** What saying it of all that is left leaves alone, and why, a line for each reason. */
-export function outOf(left: Left): string[] {
-  const lines = (
-    [
-      [left.noted, "with an open note"],
-      [left.unsent, "with a note you have not sent"],
-      [left.missing, "still arriving"],
-    ] as const
-  )
-    .filter(([n]) => n > 0)
-    .map(([n, why]) => `${n} ${why}: left as ${n === 1 ? "it is" : "they are"}`);
-  if (left.varying === 1) lines.push("1 film that varies by itself has an open note: the review waits until it is resolved");
-  else if (left.varying) lines.push(`${left.varying} films that vary by themselves have open notes: the review waits until they are resolved`);
-  return lines;
-}
+/** That the review waits for the open notes of `n` films that vary by themselves, in words. */
+export const varyingWait = (n: number) =>
+  n === 1
+    ? "1 film that varies by itself has an open note: the review waits until it is resolved"
+    : `${n} films that vary by themselves have open notes: the review waits until they are resolved`;
 
 /** How many `list` are, in words: `48 pictures and 3 films`. */
 export function countOf(list: readonly Shown[]): string {

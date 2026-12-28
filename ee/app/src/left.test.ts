@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { countOf, leftOf, outOf, screensIn, stillLeft } from "./left";
+import { countOf, leftOf, screensIn, stillLeft, varyingWait } from "./left";
 import { picturesOf } from "./pictures";
 import type { Note, Picture, Run, Snapshot } from "./proof";
 
@@ -114,12 +114,9 @@ describe("stillLeft", () => {
   });
 });
 
-test("what stays out is said with why, and that a note on a film that varies by itself still blocks", () => {
-  const left = { list: [], noted: 0, unsent: 0, missing: 0, varying: 0 };
-  expect(outOf(left)).toEqual([]);
-  expect(outOf({ ...left, noted: 2, unsent: 1, missing: 1 })).toEqual(["2 with an open note: left as they are", "1 with a note you have not sent: left as it is", "1 still arriving: left as it is"]);
-  expect(outOf({ ...left, varying: 1 })).toEqual(["1 film that varies by itself has an open note: the review waits until it is resolved"]);
-  expect(outOf({ ...left, noted: 1, varying: 2 })).toEqual(["1 with an open note: left as it is", "2 films that vary by themselves have open notes: the review waits until they are resolved"]);
+test("a note on a film that varies by itself is said to hold the review", () => {
+  expect(varyingWait(1)).toBe("1 film that varies by itself has an open note: the review waits until it is resolved");
+  expect(varyingWait(2)).toBe("2 films that vary by themselves have open notes: the review waits until they are resolved");
 });
 
 test("the count names pictures and films apart, and the screens once each", () => {

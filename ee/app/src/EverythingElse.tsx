@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
-import { type Kept, type Left, countOf, outOf, screensIn, stillLeft } from "./left";
+import { type Kept, type Left, countOf, screensIn, stillLeft, varyingWait } from "./left";
 import type { Shown } from "./pictures";
 import type { Refused } from "./review";
 import { Button } from "./parts/Button";
@@ -55,7 +55,14 @@ export function EverythingElse(props: {
   const undone = () => (props.now.step === "undone" ? props.now : undefined);
   const still = createMemo(() => stillLeft(asks()?.kept ?? [], props.left));
   const screens = createMemo(() => screensIn(still().list));
-  const out = () => outOf(props.left);
+  const out = () =>
+    (
+      [
+        [props.left.noted, "with an open note"],
+        [props.left.unsent, "with a note you have not sent"],
+        [props.left.missing, "still arriving"],
+      ] as const
+    ).filter(([n]) => n > 0);
   let panel!: HTMLDivElement;
   let main: HTMLButtonElement | undefined;
   // Once said, the focus is on no button, so an Enter pressed twice never takes it back. An answer that
@@ -187,11 +194,12 @@ export function EverythingElse(props: {
                 <Show when={still().more}>{still().more} came since and {still().more === 1 ? "is" : "are"} not in it.</Show>
               </p>
             </Show>
-            <Show when={out().length}>
+            <Show when={out().length || props.left.varying}>
               {/* No name of its own: a screen reader would say that in place of the lines, which the
                   panel is described by. */}
               <ul class="rv-else-out" id="rv-else-out">
-                <For each={out()}>{(line) => <li>{line}</li>}</For>
+                <For each={out()}>{([n, why]) => <li>{n} {why}: left as {n === 1 ? "it is" : "they are"}</li>}</For>
+                <Show when={props.left.varying}>{(n) => <li>{varyingWait(n())}</li>}</Show>
               </ul>
             </Show>
             <div class="act">
