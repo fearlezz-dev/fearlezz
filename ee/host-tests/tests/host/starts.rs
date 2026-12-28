@@ -409,6 +409,10 @@ pub(crate) fn a_webhook_during_a_read_wins_over_what_it_found() {
     let writer = sees("writer-code", repo);
     let github = &world().github;
     let sweep = Sweep::hold();
+    // Another test's run of the schedule may have read it already, when it held nothing.
+    world()
+        .worker
+        .sql(&format!("DELETE FROM start_reads WHERE repo = '{repo}'"));
     let head = hold(repo, 851, 8510);
     // The last thing a read asks: by then it holds that the run waits.
     let jobs = format!("/repos/{repo}/actions/runs/8510/jobs");
