@@ -61,6 +61,13 @@ pub struct Item {
     /// Named by the check's `flaky`: compared and shown, but never waits for a person's look.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flaky: bool,
+    /// Whether nothing is on a new or changed picture: one colour from edge to edge, a film from
+    /// start to end, while its before, if any, had something on it. The CLI measures it, and it
+    /// only warns ([`crate::Proof::unshown`]). None when that is not known: for a text, any other
+    /// picture, one that could not be read, on a push to the default branch, and in a bundle from
+    /// a CLI that did not write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blank: Option<bool>,
     /// A changed text's lines against its before, as the CLI compared them: kept lines folded
     /// to a count past a few on each side of a change. None for a still or film, and in a
     /// bundle from a CLI that did not write it.

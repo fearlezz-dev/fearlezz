@@ -241,7 +241,7 @@ export function pushState(onSignedOut: () => void) {
   };
   /** What the host keeps once it took `ticks` too. */
   const withTicks = (ticks: Tick[]) => ticks.reduce((off, { kind, value }) => toggled(off, kind, value), kept());
-  const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off }, true);
+  const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off });
   /** Sends the host `ticks`, on top of what it kept. Whether that is known to be kept or not, so the
    * ticks after them can go on. */
   const send = async (ticks: Tick[]): Promise<boolean> => {

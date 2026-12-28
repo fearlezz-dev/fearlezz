@@ -574,7 +574,8 @@ pub(crate) fn look(
         Ok(Some(run)) => run,
         Ok(None) if has_media(result) => return Ok(LookOutcome::SameInputs),
         Err(e) if has_media(result) => {
-            return without_before(check, result, common, &format!("{e:#}")).map(LookOutcome::Done);
+            return without_before(check, result, common, NoBefore::Failed(format!("{e:#}")))
+                .map(LookOutcome::Done);
         }
         Ok(None) | Err(_) => return Ok(LookOutcome::NoMedia),
     };
@@ -592,7 +593,16 @@ pub(crate) fn look(
             before.log.display()
         )
     });
-    let look = if let Some(look) = saved {
+    let look = if let Some(mut look) = saved {
+        // One an older Fearlezz saved does not say it, nor one whose pictures could not be read.
+        if tell_blank(check, &mut look.items, &dir)?
+            && let Err(e) = crate::files::write_atomic(
+                &dir.join("look.json"),
+                serde_json::to_vec_pretty(&look)?,
+            )
+        {
+            eprintln!("could not save comparison {}: {e:#}", dir.display());
+        }
         // Reusing an old look gives out its links again. Its base result can expire
         // today, in which case the next run will point at a different comparison.
         if let Err(e) =
@@ -607,24 +617,24 @@ pub(crate) fn look(
     Ok(LookOutcome::Done(look))
 }
 
+/// Why there is no before to compare with, as a person reads it.
+pub(crate) enum NoBefore {
+    /// The base commit could not give one, so nobody saw these pictures yet.
+    Failed(String),
+    /// A push to the default branch, whose pull request showed them.
+    Pushed(String),
+}
+
 /// The look when there is no before: every picture is new and shows as such, so a missing
 /// base never lets changed pictures through unseen.
 pub(crate) fn without_before(
     check: &Check,
     result: &RunResult,
     common: &Path,
-    reason: &str,
+    why: NoBefore,
 ) -> Result<Look> {
     let dir = look_dir(common, check, "", &result.id);
-    build(
-        check,
-        None,
-        result,
-        "",
-        Some(reason.to_string()),
-        None,
-        &dir,
-    )
+    build(check, None, result, "", Some(why), None, &dir)
 }
 
 /// One folder per pair of runs and the pictures called flaky, with a short name people can
@@ -644,7 +654,7 @@ fn build(
     before: Option<&RunResult>,
     after: &RunResult,
     base_commit: &str,
-    no_before: Option<String>,
+    no_before: Option<NoBefore>,
     note: Option<String>,
     dir: &Path,
 ) -> Result<Look> {
@@ -683,6 +693,7 @@ fn build(
             diff: None,
             webp: None,
             marks: marks_of(&after.proofs, &a.file),
+            blank: None,
             before_marks: b.and_then(|(run, b)| marks_of(&run.proofs, &b.file)),
             parts: check.pictures.parts(a),
         };
@@ -713,6 +724,7 @@ fn build(
                 diff: None,
                 webp: None,
                 marks: None,
+                blank: None,
                 before_marks: before.and_then(|run| marks_of(&run.proofs, &b.file)),
                 parts: check.pictures.parts(b),
             },
@@ -721,20 +733,31 @@ fn build(
     }
 
     let mut items = compare_all(check, &pending)?;
+    if !matches!(no_before, Some(NoBefore::Pushed(_))) {
+        tell_blank(check, &mut items, stage)?;
+    }
     items.sort_by(|a, b| a.change.cmp(&b.change).then(a.name.cmp(&b.name)));
 
     let look = Look {
         check: check.id.clone(),
         base_commit: base_commit.to_string(),
         base_result: before.map(|b| b.id.clone()).unwrap_or_default(),
-        no_before,
+        no_before: no_before.map(|why| match why {
+            NoBefore::Failed(why) | NoBefore::Pushed(why) => why,
+        }),
         note,
         items,
         dir: dir.to_path_buf(),
     };
     fs::write(stage.join("look.json"), serde_json::to_vec_pretty(&look)?)?;
-    // Publish a new comparison in one rename. A repair keeps the old paths, replacing
-    // whole files only, with the manifest last. Never truncate an existing inode.
+    publish(stage, dir, copied.keys())?;
+    Ok(look)
+}
+
+/// Publishes the comparison in `stage`, with its media `files`, at `dir` in one rename. A repair
+/// keeps the old paths, replacing whole files only, with the manifest last. It never truncates an
+/// existing inode.
+fn publish<'f>(stage: &Path, dir: &Path, files: impl Iterator<Item = &'f String>) -> Result<()> {
     if let Err(error) = fs::rename(stage, dir) {
         if !dir.symlink_metadata()?.is_dir() {
             return Err(error.into());
@@ -745,12 +768,12 @@ fn build(
             media.symlink_metadata()?.is_dir(),
             "expected a media folder"
         );
-        for rel in copied.keys() {
+        for rel in files {
             fs::rename(stage.join(rel), dir.join(rel))?;
         }
         fs::rename(stage.join("look.json"), dir.join("look.json"))?;
     }
-    Ok(look)
+    Ok(())
 }
 
 /// Compares every item that has a before, a few at a time.
@@ -829,6 +852,57 @@ fn compare_one(item: &Item, pair: Option<&(PathBuf, PathBuf)>) -> Item {
         }
     }
     item
+}
+
+/// Tells of each new or changed picture that does not say so yet whether it is blank, from its
+/// files in `dir`; whether that told anything. What cannot be read stays untold, so it is never
+/// taken for a no, and a later run tries again.
+fn tell_blank(check: &Check, items: &mut [Item], dir: &Path) -> Result<bool> {
+    let mut untold: Vec<&mut Item> = items
+        .iter_mut()
+        .filter(|i| {
+            i.kind != TEXT && matches!(i.change, Change::New | Change::Changed) && i.blank.is_none()
+        })
+        .collect();
+    if untold.is_empty() {
+        return Ok(false);
+    }
+    if let Some(missing) = crate::ffmpeg::missing() {
+        eprintln!("could not tell whether a picture is blank: {missing}");
+        return Ok(false);
+    }
+    let _slot = if check.light {
+        None
+    } else {
+        crate::queue::slot(&format!("look {}", check.id))?
+    };
+    let width = std::thread::available_parallelism()
+        .map_or(2, std::num::NonZero::get)
+        .clamp(1, 4);
+    for some in untold.chunks_mut(width) {
+        std::thread::scope(|s| {
+            for item in some {
+                s.spawn(move || match went_blank(item, dir) {
+                    Ok(blank) => item.blank = Some(blank),
+                    Err(e) => eprintln!("could not tell whether {} is blank: {e:#}", item.name),
+                });
+            }
+        });
+    }
+    Ok(untold.iter().any(|i| i.blank.is_some()))
+}
+
+/// Whether nothing is on a picture, while its before, if any, had something on it: a screen that
+/// is plain on purpose was plain before.
+fn went_blank(item: &Item, dir: &Path) -> Result<bool> {
+    let after = item.after.as_ref().context("it has no after")?;
+    if !media::blank(&dir.join(after))? {
+        return Ok(false);
+    }
+    match &item.before {
+        Some(before) => Ok(!media::blank(&dir.join(before))?),
+        None => Ok(true),
+    }
 }
 
 #[cfg(test)]

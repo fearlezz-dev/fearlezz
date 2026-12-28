@@ -2,7 +2,7 @@
 // later event applied in turn. Events the snapshot already holds (by sequence number) are
 // dropped, so a page opened while a run goes misses nothing and counts nothing twice.
 
-import type { Change, Check, Live, Look, Ran, Run, RunCheck, Snapshot, WorkChange } from "./proof";
+import type { Change, Check, Live, Look, Ran, Run, RunCheck, Said, Snapshot, WorkChange } from "./proof";
 
 /** A check as a person reads it: not started yet, running, or how it came out. */
 export type CheckState = "planned" | "running" | Ran;
@@ -50,27 +50,17 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
   if (seq <= state.seq) return state;
   const next = { ...state, seq };
   switch (change.kind) {
-    case "verdict": {
-      const v = change.verdict;
-      const same = (o: typeof v) => o.check === v.check && o.picture === v.picture && o.key === v.key;
-      // Looks right resolved the notes made on the picture, and the others on it let go of it.
-      const resolved = new Set((change.resolved ?? []).map((n) => n.id));
-      const narrowed = new Map((change.narrowed ?? []).map((n) => [n.id, n]));
-      const notes =
-        resolved.size || narrowed.size
-          ? { notes: (state.notes ?? []).filter((n) => !resolved.has(n.id)).map((n) => narrowed.get(n.id) ?? n) }
-          : {};
-      return { ...next, ...notes, verdicts: [...(state.verdicts ?? []).filter((o) => !same(o)), v] };
-    }
+    case "verdict":
+      return withSaid(next, { ...change, verdicts: [change.verdict] });
+    case "said":
+      return withSaid(next, change);
     case "early": {
       // One given by looking at this picture leans on the yes this one replaces, as at the host.
       const e = change.early;
       return { ...next, early: [...(state.early ?? []).filter((o) => o.check !== e.check || (o.picture !== e.picture && o.looked !== e.picture)), e] };
     }
-    case "withdrawn": {
-      const gone = (o: { check: string; picture: string }) => o.check === change.check && o.picture === change.picture;
-      return { ...next, verdicts: (state.verdicts ?? []).filter((o) => !gone(o)), early: (state.early ?? []).filter((o) => !gone(o) && !(o.check === change.check && o.looked === change.picture)) };
-    }
+    case "withdrawn":
+      return withSaid(next, { withdrawn: [change] });
     case "note": {
       const n = change.note;
       const others = (state.notes ?? []).filter((o) => o.id !== n.id);
@@ -93,7 +83,33 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
       return { ...next, waiting: change.waiting };
     case "closed":
       return { ...next, work: { ...state.work, closed: change.closed } };
+    default:
+      // One a newer host says and this page does not know. The page stays as it is.
+      change satisfies never;
+      return next;
   }
+}
+
+/** The work after what a person said of its pictures: first every looks right on those taken back
+ * goes, or only the one a person took back of their own, then the new verdicts are kept, each in place of one on the same content. */
+function withSaid(state: Snapshot, said: Said): Snapshot {
+  const of = (o: { check: string; picture: string }) => `${o.check}/${o.picture}`;
+  const back = new Set((said.withdrawn ?? []).map(of));
+  const undone = new Set((said.undone ?? []).map((v) => `${of(v)} ${v.key} ${v.by}`));
+  const given = new Set((said.verdicts ?? []).map((v) => `${of(v)} ${v.key}`));
+  // Looks right resolved the notes made on its picture, and the others on it let go of it.
+  const resolved = new Set((said.resolved ?? []).map((n) => n.id));
+  const narrowed = new Map((said.narrowed ?? []).map((n) => [n.id, n]));
+  return {
+    ...state,
+    verdicts: [...(state.verdicts ?? []).filter((o) => !back.has(of(o)) && !given.has(`${of(o)} ${o.key}`) && !undone.has(`${of(o)} ${o.key} ${o.by}`)), ...(said.verdicts ?? [])],
+    ...(back.size
+      ? { early: (state.early ?? []).filter((o) => !back.has(of(o)) && !(o.looked && back.has(of({ check: o.check, picture: o.looked })))) }
+      : {}),
+    ...(resolved.size || narrowed.size
+      ? { notes: (state.notes ?? []).filter((n) => !resolved.has(n.id)).map((n) => narrowed.get(n.id) ?? n) }
+      : {}),
+  };
 }
 
 function changeRun(run: Run, change: Change): Run {
@@ -178,7 +194,9 @@ export const GATHER_MS = 50;
  * fresh one, with a fresh snapshot, when it drops. A close with 1008 says the page is gone
  * for good: a work that is not here, or a share link that was revoked. With `gather`, states that
  * follow each other within so many milliseconds are handed on as the last of them, so only for a
- * feed nothing but its connection changes. */
+ * feed nothing but its connection changes. It names the kinds of event that came after the first
+ * (`knows`): the host closes a page that does not know one instead of sending it, and the page then
+ * opens again with a fresh snapshot. */
 export function connect<M, S>(
   path: string,
   feed: () => { take(message: M): S | undefined },
@@ -198,7 +216,7 @@ export function connect<M, S>(
       gathering = undefined;
       if (latest !== undefined) on({ kind: "live", state: latest });
     };
-    socket = new WebSocket(`${scheme}//${location.host}/live${path}`);
+    socket = new WebSocket(`${scheme}//${location.host}/live${path}?knows=said`);
     socket.onmessage = (event) => {
       const state = taking.take(JSON.parse(String(event.data)) as M);
       if (!state) return;

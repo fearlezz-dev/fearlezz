@@ -4,10 +4,10 @@
 // lays out its sections: which key jumps to which, and the shapes its drawings take from the
 // repository's health (how a run spends its time, each check's trend).
 
-import type { CheckHealth, LaneCheck, Lane, Listed, Listing } from "./proof";
+import type { CheckHealth, LaneCheck, Lane, Listed, ListedStanding, Listing } from "./proof";
 
 /** The works of a repository as its page shows them, with its default branch when known. */
-export type Works = { repository: string; main?: string | null | undefined; works: Listed[] };
+export type Works = { repository: string; main?: string | null | undefined; works: Listed[]; cut?: boolean };
 
 /** What a group of works asks of a person, in the order the page shows them. */
 export type GroupKind = "waits" | "failing" | "running" | "passed" | "closed";
@@ -23,6 +23,13 @@ export function conflictOf(listed: Listed): string | undefined {
   if (listed.work.closed || listed.standing === "conflict") return undefined;
   return listed.conflict ?? undefined;
 }
+
+/** Whether its newest run is a local one, the word of whoever ran it. */
+export const isLocal = (listed: Listed): boolean => listed.latest?.source.kind === "local";
+
+/** Where a default branch stands by its work: `local` when its newest run was a local one, however
+ * that went, since it proves nothing of the branch. */
+export const branchStands = (main: Listed): ListedStanding | "local" => (isLocal(main) ? "local" : main.standing);
 
 /** Which group a work is in: a closed pull request's is done whatever its run said, and a head
  * that conflicts with its base needs a push, also one that passed. What waits for a person is
@@ -63,11 +70,12 @@ export function sections(state: Works): { main: Listed | undefined; groups: Grou
 }
 
 /** The works with `listed` in place of the same work, newest activity first; the same works
- * when they hold that work's change already (by its sequence number). */
+ * when they hold that work's change already (by its sequence number). A work is its branch's:
+ * its address changes once a pull request opens. */
 export function upsert(state: Works, listed: Listed): Works {
-  const old = state.works.find((w) => w.path === listed.path);
+  const old = state.works.find((w) => w.work.branch === listed.work.branch);
   if (old && old.seq >= listed.seq) return state;
-  const works = [listed, ...state.works.filter((w) => w.path !== listed.path)];
+  const works = [listed, ...state.works.filter((w) => w.work.branch !== listed.work.branch)];
   works.sort((a, b) => b.active - a.active);
   return { ...state, works };
 }
@@ -80,7 +88,7 @@ export class ListingFeed {
 
   take(message: Listing): Works | undefined {
     if (message.kind === "snapshot") {
-      this.state = this.early.reduce(upsert, { repository: message.repository, main: message.main, works: message.works });
+      this.state = this.early.reduce(upsert, { repository: message.repository, main: message.main, works: message.works, ...(message.cut ? { cut: true } : {}) });
       this.early = [];
     } else {
       const { kind: _, ...listed } = message;
