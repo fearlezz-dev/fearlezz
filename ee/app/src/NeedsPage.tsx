@@ -48,19 +48,41 @@ export function NeedsPage(props: { first: Said }) {
   };
   return (
     <Frame page="overview" live={said().kind === "home"} asks={asks()} keys={keys()}>
-      <Show when={home()} fallback={<Unread why={why()} />}>
+      <Show
+        when={home()}
+        fallback={
+          <div class="ny-alone">
+            <Unread why={why()} />
+          </div>
+        }
+      >
         {(known) => (
-          <Switch fallback={<Overview cols={cols()} home={known()} now={now()} />}>
-            <Match when={!asks() && known().unsure > 0}>
-              <Unread why={`${gapLine(known())} If this stays, sign out and in again.`} starts={known().starts} />
-            </Match>
-            <Match when={!asks() && known().finding}>
-              <Finding starts={known().starts} />
-            </Match>
-            <Match when={!asks()}>
-              <Empty home={known()} />
-            </Match>
-          </Switch>
+          <div class={asks() ? "ny-overview" : "ny-alone"}>
+            <Switch fallback={<Overview cols={cols()} home={known()} now={now()} />}>
+              <Match when={!asks() && known().unsure > 0}>
+                <Unread why={`${gapLine(known())} If this stays, sign out and in again.`} />
+              </Match>
+              <Match when={!asks() && known().finding}>
+                <Finding />
+              </Match>
+              <Match when={!asks()}>
+                <Empty home={known()} />
+              </Match>
+            </Switch>
+            {/* One line whatever stands above it, so the last ask leaving or a first one coming
+                keeps the focus in it, and the rest of it open. */}
+            <Starts starts={known().starts} />
+            <Show when={asks()}>
+              <TitleFooter
+                cells={[
+                  { label: "signed in", value: known().login },
+                  { label: "CI proves, of yours", value: String(proving(known().mine)) },
+                  { label: "repositories", value: String(known().repositories.length) },
+                  { label: "asks", value: String(asks()) },
+                ]}
+              />
+            </Show>
+          </div>
         )}
       </Show>
     </Frame>
@@ -116,7 +138,7 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
   const columnOf = (kind: AskKind) => createMemo<Column>((had) => props.cols.find((c) => c.kind === kind) ?? had!);
   const askOf = (key: string) => createMemo<Waiting>((had) => asks().find((a) => keyOf(a) === key) ?? had!);
   return (
-    <div class="ny-overview">
+    <>
       <header class="ny-head">
         <div class="ny-title">
           <h1 data-headline>Needs you</h1>
@@ -151,16 +173,7 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
           }}
         </For>
       </div>
-      <Starts starts={props.home.starts} />
-      <TitleFooter
-        cells={[
-          { label: "signed in", value: props.home.login },
-          { label: "CI proves, of yours", value: String(proving(props.home.mine)) },
-          { label: "repositories", value: String(props.home.repositories.length) },
-          { label: "asks", value: String(asks().length) },
-        ]}
-      />
-    </div>
+    </>
   );
 }
 
@@ -257,43 +270,34 @@ function Empty(props: { home: Home }) {
     return true;
   });
   return (
-    <div class="ny-alone" data-empty>
-      <div class="bp-hatched ny-empty-cut">
-        <div class="ny-empty">
-          <h1 data-headline>{quietHead(props.home.starts)}</h1>
-          <p>{quietLine(props.home.mine)}</p>
-          <LinkButton kind="outline" keyHint="R" href="/repositories">
-            Your repositories
-          </LinkButton>
-        </div>
+    <div class="bp-hatched ny-empty-cut" data-empty>
+      <div class="ny-empty">
+        <h1 data-headline>{quietHead(props.home.starts)}</h1>
+        <p>{quietLine(props.home.mine)}</p>
+        <LinkButton kind="outline" keyHint="R" href="/repositories">
+          Your repositories
+        </LinkButton>
       </div>
-      <Starts starts={props.home.starts} />
     </div>
   );
 }
 
 /** The host has not found every repository of the person yet, and none it has asks for them. */
-function Finding(props: { starts: Start[] }) {
+function Finding() {
   return (
-    <div class="ny-alone" data-finding>
-      <div class="ny-empty" role="status">
-        <h1 data-headline>Finding your repositories</h1>
-        <p>What waits for you shows here as they are found.</p>
-      </div>
-      <Starts starts={props.starts} />
+    <div class="ny-empty" role="status" data-finding>
+      <h1 data-headline>Finding your repositories</h1>
+      <p>What waits for you shows here as they are found.</p>
     </div>
   );
 }
 
 /** The host could not say what waits, which is not the same as nothing waiting. */
-function Unread(props: { why: string; starts?: Start[] }) {
+function Unread(props: { why: string }) {
   return (
-    <div class="ny-alone" data-unread>
-      <div class="ny-empty" role="alert">
-        <h1 data-headline>Not known right now</h1>
-        <p>{props.why} This page keeps asking.</p>
-      </div>
-      <Starts starts={props.starts ?? []} />
+    <div class="ny-empty" role="alert" data-unread>
+      <h1 data-headline>Not known right now</h1>
+      <p>{props.why} This page keeps asking.</p>
     </div>
   );
 }

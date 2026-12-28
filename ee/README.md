@@ -324,8 +324,9 @@ is never shown as nothing waiting. The band of every page names how many asks wa
 **Workflows to start.** GitHub holds the workflows of some pull requests until someone who may write
 starts them: one from a fork by someone new, one a bot opened. The overview names those pull requests
 in one quiet line below everything else (`Home::starts`), each linking to its page on GitHub, for the
-people who may write there. They are no asks: no count, badge or notification has them, and the host
-never starts one. With nothing else to do the overview says "Only workflows to start" instead of
+people who may write there. It stays the same line when the last ask leaves or a first one comes, so
+it keeps the focus and stays open. They are no asks: no count, badge or notification has them, and
+the host never starts one. With nothing else to do the overview says "Only workflows to start" instead of
 "Nothing needs you". What counts is `fearlezz_proof::starts`: GitHub calls such a run `completed` as
 `action_required`, which its docs do not explain, so it must also be started by `pull_request`, at the
 newest commit of exactly one open pull request, the newest of its workflow there, and without a job.
