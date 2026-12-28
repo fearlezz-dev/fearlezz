@@ -7,6 +7,7 @@
 //! Each person sees where they are signed in and the share links they made, and may end only
 //! their own sign ins.
 
+use super::notes::cli_token;
 use super::*;
 
 /// What a page sends to a tool: JSON from the app origin with the session `cookie`.
