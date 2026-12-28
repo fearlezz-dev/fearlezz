@@ -9,17 +9,20 @@
 //! site cannot send with the cookie. Only CI runs are reviewed. A person may leave notes on a
 //! local run's pictures (`notes.rs`) and say its stills look right early (`early.rs`).
 
-use fearlezz_proof::events::{Source, WorkChange};
+use std::collections::{BTreeMap, BTreeSet};
+
+use fearlezz_proof::events::Source;
 use fearlezz_proof::look::{Item, Look};
-use fearlezz_proof::notes::{Note, NoteState};
+use fearlezz_proof::notes::Note;
 use fearlezz_proof::review::{self, Verdict};
+use fearlezz_proof::said::{self, Named, Refused, Said, Say, Saying, Taken, Undone};
 use fearlezz_proof::{Proof, events::RunState};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use worker::{D1Database, Env, Request, Response};
 
 use crate::access::{self, Action, Viewer};
-use crate::work::{self, Derive, Event, NOTE_COLUMNS, NoteRow, RunRow, Statement, Write, read};
+use crate::work::{self, Derive, Event, RunRow, Statement, Write, read};
 use crate::{Answer, Config, Refusal, early, github, jobs, not_found, notes, now, room, session};
 
 #[derive(Deserialize)]
@@ -67,7 +70,7 @@ pub(crate) fn reviewed(run: &RunRow, what: &str) -> Result<(), Refusal> {
 /// `POST /api/v2/runs/<run>/verdicts`: a person with write access says a picture of a CI run
 /// looks right. It holds for that picture's content, so later runs showing the same keep it.
 /// What should change is a note, never a verdict. On a local run it is an early yes, which is no
-/// verdict: CI settles whether it counts (`early.rs`).
+/// verdict: CI settles whether it counts (`early.rs`). On a CI run it is [`said`] of one picture.
 pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "give a verdict").await?;
     let ask: Ask = req
@@ -78,126 +81,29 @@ pub async fn verdict(mut req: Request, env: &Env, config: &Config, id: &str) -> 
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
-    let (item, key) = content(&db, &run, &ask.check, &ask.picture).await?;
     if run.local()? {
+        let both = [Some(&ask.picture), ask.looked.as_ref()];
+        let named = both
+            .into_iter()
+            .flatten()
+            .map(|p| (ask.check.as_str(), p.as_str()));
+        let pictures = Pictures::read(&db, &run, named).await?;
+        let (item, _) = pictures.shown(&ask.check, &ask.picture)?;
         let looked = match ask.looked.as_ref().filter(|l| **l != ask.picture) {
-            Some(looked) => Some(content(&db, &run, &ask.check, looked).await?.0),
+            Some(looked) => Some(pictures.shown(&ask.check, looked)?.0),
             None => None,
         };
-        let of = (ask.check.as_str(), &item, looked.as_ref());
+        let of = (ask.check.as_str(), item, looked);
         let early = early::give(env, config, &db, &person, &run, of).await?;
         return Ok(Response::from_json(&json!({ "early": early }))?.with_status(201));
     }
-    let verdict = Verdict {
-        check: ask.check,
-        picture: ask.picture,
-        key,
-        by: person.login,
-        at: now() as f64,
-        run: id.to_owned(),
-        head: run.head,
-    };
-    // Saying it looks right settles what the notes made on the picture asked: they are resolved
-    // by the same person, in the same write. A note made on another picture showing the same
-    // change only lets go of this one and stays open on the rest.
-    let open: Vec<NoteRow> = db
-        .prepare(format!(
-            "SELECT {NOTE_COLUMNS} FROM notes WHERE work = ?1 AND check_id = ?2 AND state = 'open' \
-             AND (picture = ?3 OR EXISTS (SELECT 1 FROM json_each(notes.also) WHERE value = ?3)) ORDER BY at, rowid"
-        ))
-        .bind(&[
-            run.work.as_str().into(),
-            verdict.check.as_str().into(),
-            verdict.picture.as_str().into(),
-        ])?
-        .all()
-        .await?
-        .results()?;
-    let (mut resolved, mut narrowed) = (Vec::new(), Vec::new());
-    for row in open {
-        let mut note = row.note();
-        match note.looks_right_on(&verdict.picture) {
-            Some(left) => narrowed.push(left),
-            None => {
-                note.state = NoteState::Resolved;
-                note.resolved_by = Some(verdict.by.clone());
-                resolved.push(note);
-            }
-        }
-    }
-    let resolves = resolved.iter().map(|note| {
-        Statement::new(
-            "UPDATE notes SET state = 'resolved', resolved_by = ?2 WHERE id = ?1 AND state = 'open'",
-            [note.id.as_str().into(), verdict.by.as_str().into()],
-        )
-    });
-    let narrows = narrowed.iter().map(|note| {
-        Statement::new(
-            "UPDATE notes SET also = ?2 WHERE id = ?1 AND state = 'open'",
-            [
-                note.id.as_str().into(),
-                notes::also_column(&note.also).into(),
-            ],
-        )
-    });
-    let write = Write {
-        statements: [verdict_statement(&run.work, &verdict)]
-            .into_iter()
-            .chain(resolves)
-            .chain(narrows)
-            .collect(),
-        event: Some(Event::work(WorkChange::Verdict {
-            verdict: verdict.clone(),
-            resolved: resolved.clone(),
-            narrowed: narrowed.clone(),
-        })),
-        wake: None,
-        derive: Derive::Review,
-    };
-    room::write(env, &run.work, &write).await?;
-    Ok(Response::from_json(
-        &json!({ "verdict": verdict, "resolved": resolved, "narrowed": narrowed }),
-    )?
+    let said = one(env, &db, &run, &person.login, ask, Say::LooksRight).await?;
+    Ok(Response::from_json(&json!({
+        "verdict": said.verdicts.first(),
+        "resolved": said.resolved,
+        "narrowed": said.narrowed,
+    }))?
     .with_status(201))
-}
-
-/// The picture `picture` of check `check` in `run` and its content key, which a verdict is on: refused when
-/// the run has no such picture to look at, or not all its files yet.
-async fn content(
-    db: &D1Database,
-    run: &RunRow,
-    check: &str,
-    picture: &str,
-) -> Result<(Item, String), Refusal> {
-    let look: Option<String> = db
-        .prepare("SELECT look FROM checks WHERE run = ?1 AND id = ?2")
-        .bind(&[run.id.as_str().into(), check.into()])?
-        .first(Some("look"))
-        .await?;
-    let look = look.map(|l| read::<Look>(&l)).transpose()?;
-    let mut named = look
-        .into_iter()
-        .flat_map(|l| l.items)
-        .filter(|i| i.name == picture);
-    let (item, another) = (named.next(), named.next());
-    if another.is_some() && run.local()? {
-        return Err(Refusal::new(
-            409,
-            format!(
-                "`{check}` has more than one picture named {picture} in this run, so which one you saw is not known"
-            ),
-        ));
-    }
-    let item = item.filter(Item::to_look_at).ok_or_else(|| {
-        Refusal::new(
-            409,
-            format!("no picture {picture} of `{check}` waits for a look in this run"),
-        )
-    })?;
-    let held = work::held(db, &run.id, [&item]).await?;
-    let key = review::key(&item, |path| held.get(path).cloned())
-        .ok_or_else(|| Refusal::new(409, "its pictures are not all in yet; wait for them"))?;
-    Ok((item, key))
 }
 
 /// `DELETE /api/v2/runs/<run>/verdicts`: a person with write access takes back every verdict
@@ -214,29 +120,538 @@ pub(crate) async fn withdraw(mut req: Request, env: &Env, config: &Config, id: &
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
-    // Only a picture of this run that waits for a look, with all its files in, is taken back.
-    content(&db, &run, &ask.check, &ask.picture).await?;
-    let write = Write {
-        statements: vec![
-            Statement::new(
-                "DELETE FROM verdicts WHERE work = ?1 AND check_id = ?2 AND picture = ?3",
-                [
-                    run.work.as_str().into(),
-                    ask.check.as_str().into(),
-                    ask.picture.as_str().into(),
-                ],
-            ),
-            early::take_back(&run.work, &ask.check, &ask.picture),
-        ],
-        event: Some(Event::work(WorkChange::Withdrawn {
+    one(env, &db, &run, &person.login, ask, Say::TakeBack).await?;
+    Ok(Response::from_json(&json!({}))?)
+}
+
+/// `POST /api/v2/runs/<run>/said`: what a person with write access said of pictures of a CI run,
+/// in the order they said it, taken in one write: one read of the run, one event, one review. A
+/// saying that no longer fits (the picture shows something else, or waits for no look) is refused
+/// by itself and named in the answer; the rest hold. With `rest` they are everything that was left
+/// to look at, and `409` once the work has a newer head; or that taken back, which is of the
+/// person's own words on what the pictures show, and of nothing else on them.
+pub(crate) async fn said(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
+    let person = access::speaker(&req, env, config, "give a verdict").await?;
+    let ask: said::Ask = req.json().await.map_err(|_not_json| {
+        Refusal::new(
+            400,
+            "send {\"said\": [{\"check\", \"picture\", \"say\", \"key\"?}], \"rest\"?}",
+        )
+    })?;
+    if ask.said.is_empty() || ask.said.len() > said::MOST {
+        return Err(Refusal::new(
+            400,
+            format!("say it of 1 to {} pictures at once", said::MOST),
+        ));
+    }
+    if ask.rest {
+        let right = |s: &Saying| s.say == Say::LooksRight && s.key.is_some();
+        let back = |s: &Saying| s.say == Say::TakeBack;
+        if !ask.said.iter().all(right) && !ask.said.iter().all(back) {
+            return Err(Refusal::new(
+                400,
+                "everything left to look at is said to look right, each with the key of what it showed, or all of it is taken back",
+            ));
+        }
+    }
+    fits(ask.id.as_deref(), &ask.after)?;
+    let db = env.d1("DB")?;
+    let viewer = Viewer::Person(&person);
+    let run = run(env, config, &db, viewer, id).await?;
+    reviewed(&run, "many pictures are judged at once")?;
+    access::can(env, config, viewer, Action::Verdict, &run.repository).await?;
+    let (_, refused) = take(env, &db, &run, &person.login, &ask).await?;
+    Ok(Response::from_json(&said::Answer { refused })?)
+}
+
+/// `login` says `say` of the one picture `ask` names: what came of it, or why it was refused.
+async fn one(
+    env: &Env,
+    db: &D1Database,
+    run: &RunRow,
+    login: &str,
+    ask: Ask,
+    say: Say,
+) -> Result<Said, Refusal> {
+    let ask = said::Ask {
+        said: vec![Saying {
             check: ask.check,
             picture: ask.picture,
-        })),
-        wake: None,
-        derive: Derive::Review,
+            say,
+            key: None,
+        }],
+        rest: false,
+        id: None,
+        after: Vec::new(),
     };
-    room::write(env, &run.work, &write).await?;
-    Ok(Response::from_json(&json!({}))?)
+    let (said, refused) = take(env, db, run, login, &ask).await?;
+    match refused.into_iter().next() {
+        Some(refused) => Err(Refusal::new(409, refused.error)),
+        None => Ok(said),
+    }
+}
+
+/// Refuses ids of asks that are too long, or too many, to keep.
+pub(crate) fn fits(id: Option<&str>, after: &[String]) -> Result<(), Refusal> {
+    if after.len() > said::AFTER_MOST {
+        return Err(Refusal::new(
+            400,
+            format!("name at most {} asks in `after`", said::AFTER_MOST),
+        ));
+    }
+    let mut ids = id.into_iter().chain(after.iter().map(String::as_str));
+    if ids.any(|id| id.is_empty() || id.len() > said::ID_MAX) {
+        return Err(Refusal::new(
+            400,
+            format!("an ask's id has 1 to {} characters", said::ID_MAX),
+        ));
+    }
+    Ok(())
+}
+
+/// How long what overtook an ask is kept, in seconds: far longer than a request is under way.
+const OVERTAKEN_FOR: f64 = 24.0 * 60.0 * 60.0;
+
+/// What `login` said of the pictures `named` of work `work` after their asks `after`, which
+/// may arrive later than this write and then say nothing of them.
+pub(crate) fn overtake(
+    work: &str,
+    login: &str,
+    after: &[String],
+    named: &[Named],
+) -> Result<[Statement; 2], Refusal> {
+    let at = now() as f64;
+    Ok([
+        Statement::new(
+            "DELETE FROM overtaken WHERE at < ?1",
+            [(at - OVERTAKEN_FOR).into()],
+        ),
+        Statement::new(
+            "INSERT INTO overtaken (work, login, ask, check_id, picture, at) \
+             SELECT ?1, ?2, a.value, json_extract(s.value, '$.check'), json_extract(s.value, '$.picture'), ?5 \
+             FROM json_each(?3) a, json_each(?4) s WHERE true ON CONFLICT DO NOTHING",
+            [
+                work.into(),
+                login.into(),
+                serde_json::to_string(after)?.into(),
+                serde_json::to_string(named)?.into(),
+                at.into(),
+            ],
+        ),
+    ])
+}
+
+/// The pictures of work `work` `login` said something of after their ask `id`, which arrived first.
+async fn overtaken(
+    db: &D1Database,
+    work: &str,
+    login: &str,
+    id: &str,
+) -> Result<BTreeSet<Named>, Refusal> {
+    Ok(db
+        .prepare(
+            "SELECT check_id AS \"check\", picture FROM overtaken WHERE work = ?1 AND login = ?2 AND ask = ?3",
+        )
+        .bind(&[work.into(), login.into(), id.into()])?
+        .all()
+        .await?
+        .results::<Named>()?
+        .into_iter()
+        .collect())
+}
+
+/// How often what is left is read again when something was said of the same pictures between the
+/// reading and the write, before the person is asked to look again.
+const TRIES: usize = 3;
+
+/// Takes what `login` said of run `run`: what came of it, and the sayings refused.
+async fn take(
+    env: &Env,
+    db: &D1Database,
+    run: &RunRow,
+    login: &str,
+    ask: &said::Ask,
+) -> Result<(Said, Vec<Refused>), Refusal> {
+    let named = ask
+        .said
+        .iter()
+        .map(|s| (s.check.as_str(), s.picture.as_str()));
+    let pictures = Pictures::read(db, run, named).await?;
+    let at = now() as f64;
+    // Read only once the room says there is something: an ask is hardly ever overtaken.
+    let mut later = BTreeSet::new();
+    for _ in 0..TRIES {
+        let open = work::notes_now(db, &run.work).await?;
+        let left = if ask.rest {
+            Some(Left::read(db, run, login, ask).await?)
+        } else {
+            None
+        };
+        let (mut taken, mut refused) = (Vec::new(), Vec::new());
+        let mut on = Vec::new();
+        for (place, saying) in ask.said.iter().enumerate() {
+            let named = Named {
+                check: saying.check.clone(),
+                picture: saying.picture.clone(),
+            };
+            if later.contains(&named) {
+                let error = format!(
+                    "you said something else of {} of `{}` since",
+                    named.picture, named.check
+                );
+                refused.push(Refused { at: place, error });
+                continue;
+            }
+            let fits = pictures.now(saying).and_then(|key| match &left {
+                Some(left) => left.waits(saying, &key, &open).map(|()| key),
+                None => Ok(key),
+            });
+            match fits {
+                Err(error) => refused.push(Refused { at: place, error }),
+                Ok(key) => {
+                    on.push(Showing {
+                        check: &saying.check,
+                        picture: &saying.picture,
+                        key: key.clone(),
+                    });
+                    taken.push(match saying.say {
+                        Say::LooksRight => Taken::Right(Verdict {
+                            check: saying.check.clone(),
+                            picture: saying.picture.clone(),
+                            key,
+                            by: login.to_owned(),
+                            at,
+                            run: run.id.clone(),
+                            head: run.head.clone(),
+                        }),
+                        Say::TakeBack if ask.rest => Taken::Own(Undone {
+                            check: named.check,
+                            picture: named.picture,
+                            key,
+                            by: login.to_owned(),
+                        }),
+                        Say::TakeBack => Taken::Back(named),
+                    });
+                }
+            }
+        }
+        let said = Said::of(taken, open);
+        if said.is_empty() {
+            return Ok((said, refused));
+        }
+        let mut statements = statements(&run.work, login, &said)?;
+        if !ask.after.is_empty() {
+            let named: Vec<Named> = ask
+                .said
+                .iter()
+                .map(|s| Named {
+                    check: s.check.clone(),
+                    picture: s.picture.clone(),
+                })
+                .collect();
+            statements.extend(overtake(&run.work, login, &ask.after, &named)?);
+        }
+        let write = Write {
+            statements,
+            event: Some(Event::work(said.clone().change())),
+            wake: None,
+            derive: Derive::Review,
+        };
+        if left.is_none() && ask.id.is_none() {
+            room::write(env, &run.work, &write).await?;
+            return Ok((said, refused));
+        }
+        // Asked in the room, so neither a note, a verdict, a push nor a later word comes between.
+        let only = still(run, login, ask.id.as_deref(), left.as_ref(), &on)?;
+        if room::write_if(env, &run.work, only, &write).await? {
+            return Ok((said, refused));
+        }
+        if let Some(id) = &ask.id {
+            later = overtaken(db, &run.work, login, id).await?;
+        }
+    }
+    Err(Refusal::new(
+        409,
+        "others said something of these pictures just now; look at what is left again",
+    ))
+}
+
+/// A picture something is said of, and what it shows.
+#[derive(Serialize)]
+struct Showing<'a> {
+    check: &'a str,
+    picture: &'a str,
+    key: String,
+}
+
+/// What stands of a work, as far as a looks right on all that is left of it, or taking that back,
+/// asks.
+struct Left<'a> {
+    /// Who said each verdict of the work, by its check, picture and content.
+    right: BTreeMap<(String, String, String), String>,
+    /// Who takes a looks right on all that was left back, when that is what is said: only their
+    /// own goes, on whatever head.
+    back: Option<&'a str>,
+}
+
+impl<'a> Left<'a> {
+    /// A looks right is refused once the work has a newer head than `run` proved: what waits there, nobody saw here.
+    async fn read(
+        db: &D1Database,
+        run: &RunRow,
+        login: &'a str,
+        ask: &said::Ask,
+    ) -> Result<Left<'a>, Refusal> {
+        let taken_back = ask.said.iter().all(|s| s.say == Say::TakeBack);
+        let back = taken_back.then_some(login);
+        #[derive(Deserialize)]
+        struct Row {
+            check_id: String,
+            picture: String,
+            key: String,
+            login: String,
+        }
+        let head: Option<String> = db
+            .prepare("SELECT head FROM works WHERE id = ?1")
+            .bind(&[run.work.as_str().into()])?
+            .first(Some("head"))
+            .await?;
+        if back.is_none() && head.is_some_and(|head| head != run.head) {
+            return Err(Refusal::new(
+                409,
+                "a newer push came since you opened this; look at what is left of it",
+            ));
+        }
+        let right = db
+            .prepare("SELECT check_id, picture, key, login FROM verdicts WHERE work = ?1")
+            .bind(&[run.work.as_str().into()])?
+            .all()
+            .await?
+            .results::<Row>()?
+            .into_iter()
+            .map(|row| ((row.check_id, row.picture, row.key), row.login))
+            .collect();
+        Ok(Left { right, back })
+    }
+
+    /// Why `saying` does not fit its picture, which shows `key`: it is not among what is left, or
+    /// another person's looks right is what would be taken back.
+    fn waits(&self, saying: &Saying, key: &str, open: &[Note]) -> Result<(), String> {
+        let Saying { check, picture, .. } = saying;
+        let shown = (check.clone(), picture.clone(), key.to_owned());
+        let by = self.right.get(&shown);
+        if let Some(login) = self.back {
+            return match by {
+                Some(by) if by != login => Err(format!(
+                    "{by} said {picture} of `{check}` looks right since"
+                )),
+                _ => Ok(()),
+            };
+        }
+        if open.iter().any(|note| note.on(check, picture)) {
+            return Err(format!("an open note is on {picture} of `{check}`"));
+        }
+        if by.is_some() {
+            return Err(format!("{picture} of `{check}` looks right already"));
+        }
+        Ok(())
+    }
+
+    /// The condition under which what is said still fits the pictures it is on (`?3`): for a looks
+    /// right no newer head, no open note on them and no verdict on what they show, and for one
+    /// taken back no other person's verdict on that.
+    fn holds(&self) -> &'static str {
+        if self.back.is_some() {
+            return "NOT EXISTS (SELECT 1 FROM json_each(?3) s JOIN verdicts v ON v.work = ?1 \
+                 AND v.check_id = json_extract(s.value, '$.check') \
+                 AND v.picture = json_extract(s.value, '$.picture') \
+                 AND v.key = json_extract(s.value, '$.key') AND v.login <> ?4)";
+        }
+        "NOT EXISTS (SELECT 1 FROM works WHERE id = ?1 AND head <> ?2) \
+         AND NOT EXISTS (SELECT 1 FROM notes n, json_each(?3) s WHERE n.work = ?1 AND n.state = 'open' \
+         AND n.check_id = json_extract(s.value, '$.check') \
+         AND (n.picture = json_extract(s.value, '$.picture') \
+         OR EXISTS (SELECT 1 FROM json_each(n.also) a WHERE a.value = json_extract(s.value, '$.picture')))) \
+         AND NOT EXISTS (SELECT 1 FROM json_each(?3) s JOIN verdicts v ON v.work = ?1 \
+         AND v.check_id = json_extract(s.value, '$.check') \
+         AND v.picture = json_extract(s.value, '$.picture') \
+         AND v.key = json_extract(s.value, '$.key'))"
+    }
+}
+
+/// The query that answers a row while what `login` says in ask `id` still fits each picture `on`:
+/// they said nothing of it after that ask, and `left` holds.
+fn still(
+    run: &RunRow,
+    login: &str,
+    id: Option<&str>,
+    left: Option<&Left<'_>>,
+    on: &[Showing<'_>],
+) -> Result<Statement, Refusal> {
+    let holds = left.map_or("true", Left::holds);
+    Ok(Statement::new(
+        format!(
+            "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM overtaken o JOIN json_each(?3) s \
+             ON o.check_id = json_extract(s.value, '$.check') AND o.picture = json_extract(s.value, '$.picture') \
+             WHERE o.work = ?1 AND o.login = ?4 AND o.ask = ?5) AND {holds}"
+        ),
+        [
+            run.work.as_str().into(),
+            run.head.as_str().into(),
+            serde_json::to_string(on)?.into(),
+            login.into(),
+            id.into(),
+        ],
+    ))
+}
+
+/// What `said` by `login` writes on work `work`: the same few statements however many pictures it
+/// is of, and one per note that lets go of some.
+fn statements(work: &str, login: &str, said: &Said) -> Result<Vec<Statement>, Refusal> {
+    let mut statements = Vec::new();
+    if !said.withdrawn.is_empty() {
+        let withdrawn = serde_json::to_string(&said.withdrawn)?;
+        statements.push(Statement::new(
+            "DELETE FROM verdicts WHERE work = ?1 AND (check_id, picture) IN \
+             (SELECT json_extract(s.value, '$.check'), json_extract(s.value, '$.picture') FROM json_each(?2) s)",
+            [work.into(), withdrawn.as_str().into()],
+        ));
+        statements.push(early::take_back_all(work, &withdrawn));
+    }
+    if !said.undone.is_empty() {
+        statements.push(Statement::new(
+            "DELETE FROM verdicts WHERE work = ?1 AND login = ?2 AND (check_id, picture, key) IN \
+             (SELECT json_extract(s.value, '$.check'), json_extract(s.value, '$.picture'), \
+             json_extract(s.value, '$.key') FROM json_each(?3) s)",
+            [
+                work.into(),
+                login.into(),
+                serde_json::to_string(&said.undone)?.into(),
+            ],
+        ));
+    }
+    if !said.verdicts.is_empty() {
+        statements.push(Statement::new(
+            // `WHERE true` tells SQLite the `ON` after it is no join's.
+            "INSERT INTO verdicts (work, check_id, picture, key, login, at, run, head) \
+             SELECT ?1, json_extract(s.value, '$.check'), json_extract(s.value, '$.picture'), \
+             json_extract(s.value, '$.key'), json_extract(s.value, '$.by'), json_extract(s.value, '$.at'), \
+             json_extract(s.value, '$.run'), json_extract(s.value, '$.head') FROM json_each(?2) s WHERE true \
+             ON CONFLICT (work, check_id, picture, key) DO UPDATE SET login = excluded.login, at = excluded.at, run = excluded.run, head = excluded.head",
+            [work.into(), serde_json::to_string(&said.verdicts)?.into()],
+        ));
+    }
+    if !said.resolved.is_empty() {
+        let ids: Vec<&str> = said.resolved.iter().map(|note| note.id.as_str()).collect();
+        statements.push(Statement::new(
+            "UPDATE notes SET state = 'resolved', resolved_by = ?1 WHERE state = 'open' \
+             AND id IN (SELECT s.value FROM json_each(?2) s)",
+            [login.into(), serde_json::to_string(&ids)?.into()],
+        ));
+    }
+    statements.extend(said.narrowed.iter().map(|note| {
+        Statement::new(
+            "UPDATE notes SET also = ?2 WHERE id = ?1 AND state = 'open'",
+            [
+                note.id.as_str().into(),
+                notes::also_column(&note.also).into(),
+            ],
+        )
+    }));
+    Ok(statements)
+}
+
+/// The pictures of a run something is said of, with the files the host holds of them, read once
+/// however many they are.
+struct Pictures {
+    /// Each by its check and name: more than one where a look has the name twice.
+    items: BTreeMap<(String, String), Vec<Item>>,
+    held: work::Files,
+    local: bool,
+}
+
+impl Pictures {
+    async fn read<'a>(
+        db: &D1Database,
+        run: &RunRow,
+        named: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<Pictures, Refusal> {
+        #[derive(Deserialize)]
+        struct Row {
+            id: String,
+            look: String,
+        }
+        let named: BTreeSet<(&str, &str)> = named.into_iter().collect();
+        let checks: BTreeSet<&str> = named.iter().map(|(check, _)| *check).collect();
+        let rows: Vec<Row> = db
+            .prepare(
+                "SELECT id, look FROM checks WHERE run = ?1 AND look IS NOT NULL \
+                 AND id IN (SELECT s.value FROM json_each(?2) s)",
+            )
+            .bind(&[
+                run.id.as_str().into(),
+                serde_json::to_string(&checks)?.into(),
+            ])?
+            .all()
+            .await?
+            .results()?;
+        let mut items: BTreeMap<(String, String), Vec<Item>> = BTreeMap::new();
+        for row in rows {
+            for item in read::<Look>(&row.look)?.items {
+                if named.contains(&(row.id.as_str(), item.name.as_str())) {
+                    let of = (row.id.clone(), item.name.clone());
+                    items.entry(of).or_default().push(item);
+                }
+            }
+        }
+        let held = work::held(db, &run.id, items.values().flatten()).await?;
+        Ok(Pictures {
+            items,
+            held,
+            local: run.local()?,
+        })
+    }
+
+    /// The picture `picture` of check `check` and its content key, which a verdict is on: refused
+    /// when the run has no such picture to look at, or not all its files yet.
+    fn shown(&self, check: &str, picture: &str) -> Result<(&Item, String), Refusal> {
+        let named = self.items.get(&(check.to_owned(), picture.to_owned()));
+        let named = named.map_or(&[][..], Vec::as_slice);
+        if named.len() > 1 && self.local {
+            return Err(Refusal::new(
+                409,
+                format!(
+                    "`{check}` has more than one picture named {picture} in this run, so which one you saw is not known"
+                ),
+            ));
+        }
+        let item = named
+            .first()
+            .filter(|item| item.to_look_at())
+            .ok_or_else(|| {
+                Refusal::new(
+                    409,
+                    format!("no picture {picture} of `{check}` waits for a look in this run"),
+                )
+            })?;
+        let key = review::key(item, |path| self.held.get(path).cloned())
+            .ok_or_else(|| Refusal::new(409, "its pictures are not all in yet; wait for them"))?;
+        Ok((item, key))
+    }
+
+    /// What the picture of `saying` shows, or why the saying does not fit it.
+    fn now(&self, saying: &Saying) -> Result<String, String> {
+        let Saying { check, picture, .. } = saying;
+        let (_, key) = self
+            .shown(check, picture)
+            .map_err(|refusal| refusal.message)?;
+        if saying.say == Say::LooksRight && saying.key.as_ref().is_some_and(|saw| *saw != key) {
+            return Err(format!(
+                "{picture} of `{check}` shows something else than you saw; look at it again"
+            ));
+        }
+        Ok(key)
+    }
 }
 
 /// `POST /api/v2/runs/<run>/accept`: an admin accepts exactly what a finished CI run's change
@@ -336,24 +751,6 @@ async fn rerun_or_say(config: &Config, run: &RunRow) -> Result<(), Refusal> {
         ));
     }
     Ok(())
-}
-
-/// The statement that keeps `verdict` on work `work`.
-fn verdict_statement(work: &str, verdict: &Verdict) -> Statement {
-    Statement::new(
-        "INSERT INTO verdicts (work, check_id, picture, key, login, at, run, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-         ON CONFLICT (work, check_id, picture, key) DO UPDATE SET login = excluded.login, at = excluded.at, run = excluded.run, head = excluded.head",
-        [
-            work.into(),
-            verdict.check.as_str().into(),
-            verdict.picture.as_str().into(),
-            verdict.key.as_str().into(),
-            verdict.by.as_str().into(),
-            verdict.at.into(),
-            verdict.run.as_str().into(),
-            verdict.head.as_str().into(),
-        ],
-    )
 }
 
 /// Runs the failed proof job of a CI run again, as the app: the one job of its workflow run's

@@ -377,6 +377,8 @@ not hold), and is asked again before it ends.
 The room takes a socket before it reads the snapshot, so nothing written between the two is
 missed; the page drops events its snapshot already holds by `seq`. A dropped connection opens
 again with a fresh snapshot. Asked without upgrading, `/live/...` answers the snapshot as JSON.
+A page names the kinds of event that came after the first in its address (`?knows=said`); one that
+does not know a kind, opened before a deploy, is closed with `4000` in its place and opens again.
 A live connection without access gets `401`, an unknown work `404`, and a work that is gone
 closes with `1008`, as does a share link's page when the link is revoked and a page whose
 viewer lost access (Who sees a page).
@@ -483,6 +485,21 @@ gets the permission. Its person is asked again.
 - **One press is one picture.** Looks right moves on at once, so ten presses are ten pictures:
   a held key counts once, and a picture not on the screen yet gets no verdict (the page says the
   press came too early). Undo takes back all the last press said, however many pictures it reached.
+- **Everything else looks right** is a step of its own (Shift+E, or the button on the sheet index),
+  never part of Y or of how far it reaches. It first shows how many pictures and films are left in
+  the run, on which screens, and what stays out: a picture with an open note, one a note not sent
+  yet would be on, or one with files still arriving. Only its own button then says it. It is of
+  exactly what was counted: each picture goes with the key of what it showed, what comes later is
+  not in it, what changed or was judged meanwhile falls out, and another run closes it. A refusal is
+  said as long as the page is open: the panel opens again for one that comes after it was closed,
+  and the work's next review says one that came when its review was closed or that a newer run took
+  from the screen before the person closed it. The host takes it on a CI run of the work's newest
+  head only, settles no note with it, never says again what looks right already, and checks all of
+  this once more in the work's room, so a note made at the same moment wins. It accepts no weakening
+  and merges nothing. Undo takes back what it gave, on any head: only the person's own word on what
+  each picture showed. What another person said, of that or of what it showed before, stands, and so
+  does an early yes. U is of the last thing said: a single looks right after it closes the panel
+  that offers to undo it all.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
@@ -497,9 +514,24 @@ gets the permission. Its person is asked again.
   resolve shows as the event the host will send (`ee/app/src/hopes.ts`), until the host's own
   event comes; a refusal takes it back and says why. The events and refusals of one press on many
   pictures are gathered for a moment and drawn once, and a hope the host confirms draws nothing
-  new, so a press on a large change does not redraw the page once per picture. The Worker runs
-  beside D1 (`placement` in `wrangler.toml`) and rooms are made there, since one write queries D1
-  some twenty times in turn.
+  new, so a press on a large change does not redraw the page once per picture.
+- **Quick presses leave together** (`ee/app/src/line.ts`). What a person says goes to the host in
+  the order they said it, one ask at a time: the first press leaves at once, and those made while it
+  is under way leave together in the next. A press on many pictures is one ask too. A note, its edit
+  or its resolve waits its turn in the same line, so it never overtakes a looks right said before
+  it. The host reads the run, writes, sends its event and derives the review once per ask, however
+  many pictures it holds. A page that is left sends what still waits at once, and what is under way
+  still reaches the host. Requests sent at once may arrive in any order, so of each picture only the
+  last word goes (among those of one run that still wait, an undo of anyone's word before one of
+  only the person's own), and no looks right that a later note is on; a note such a looks right
+  would have settled stays open. A note, its edit or its resolve that has no answer yet then may
+  arrive after what was said later, so the note may stay open. An ask of looks right under way, or
+  one that never got an answer (it gives up after a minute), may still reach the host: every such
+  ask has an `id`, and what is said later of a picture of it names it in `after`. The host keeps
+  that for a day (`overtaken`), so when the older ask arrives last it says nothing of those
+  pictures. While more waits or is under way than a browser sends for a page that is gone (64 KiB),
+  the browser asks the person to stay. The Worker runs beside D1 (`placement` in `wrangler.toml`)
+  and rooms are made there, since one write queries D1 some twenty times in turn.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
   of it weakens, which failed its proof job. The host keeps it and runs that failed job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
@@ -513,7 +545,8 @@ gets the permission. Its person is asked again.
 | --- | --- |
 | `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when two pictures of the check have the name, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
 | `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. `403` without write access; `409` as for a verdict. |
-| `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
+| `POST /api/v2/runs/<run>/said` | What a person said of pictures of a CI run, in order. Body `{"said": [{"check", "picture", "say": "looks_right" \| "take_back", "key"?}], "rest"?, "id"?, "after"?}`, 1 to 1000 of them; `key` is what the picture showed the person. `200 {"refused": [{"at", "error"}]}`: each saying that no longer fits, by its place, while the others hold. With `rest` it is everything that was left to look at: only `looks_right`, each with its `key`; a picture with an open note or that looks right already is refused, and `409` when the work has a newer head. Or, with `rest` and only `take_back`, that taken back: only the person's own verdict on what each picture shows goes, and one another person said it of since is refused. `id` is the page's own name of the ask, and `after` (at most 20) those of the asks this one was said after that have no answer yet: arriving later, they say nothing of these pictures any more. `400` for none or too many; `403` without write access; `409` for a local run. |
+| `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?, "after"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves; `after`: the ask it was made after, as for `said` above). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
 | `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or it is not ready. |

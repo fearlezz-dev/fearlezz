@@ -114,6 +114,7 @@ async fn route(req: Request, env: &Env, config: &Config, path: &str) -> Answer {
         ("DELETE", ["api", "v2", "runs", run, "verdicts"]) => {
             say::withdraw(req, env, config, run).await
         }
+        ("POST", ["api", "v2", "runs", run, "said"]) => say::said(req, env, config, run).await,
         ("POST", ["api", "v2", "runs", run, "accept"]) => say::accept(req, env, config, run).await,
         ("POST", ["api", "v2", "runs", run, "merge"]) => merge::merge(req, env, config, run).await,
         ("POST", ["api", "v2", "runs", run, "notes"]) => notes::make(req, env, config, run).await,

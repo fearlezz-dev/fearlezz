@@ -2,13 +2,13 @@
 // one message and stays open, the API answers who looks, the grant points at files this file
 // serves, and the clock stands still, so every still of a state comes out the same.
 
-import type { Page, Route } from "@playwright/test";
+import type { Page, Request, Route } from "@playwright/test";
 import type { Admin, Checked } from "../src/admin";
 import type { Showcase } from "../src/Landing";
 import type { Push } from "../src/push";
 import type { Releases } from "../src/releases";
 import type { Settings } from "../src/settings";
-import type { Health, Home, Listing, Live, Viewer } from "../src/proof";
+import type { Health, Home, Listing, Live, SaidAsk, Saying, Viewer } from "../src/proof";
 
 /** The moment every page is shown at, in seconds since the epoch. */
 export const NOW = 1_795_000_000;
@@ -60,6 +60,11 @@ export async function show(page: Page, path: string, world: World): Promise<void
   await settled(page, !!world.files, connecting(world));
 }
 
+/** What a request that says something of pictures says of each, in order; none for any other. */
+export function saidIn(request: Request): Saying[] {
+  return new URL(request.url()).pathname.endsWith("/said") ? (request.postDataJSON() as SaidAsk).said : [];
+}
+
 /** Whether a page shown `world` keeps waiting for the host on purpose: its live connection
  * sends nothing, so the page says it is connecting for as long as it is shown. */
 export function connecting(world: World): boolean {
@@ -108,8 +113,9 @@ export async function serve(page: Page, world: World): Promise<Socket> {
     if (url.pathname === "/api/v2/owed/send") return route.fulfill({ status: 202, json: { works: 1 } });
     if (url.pathname === "/api/v2/settings") return world.settings ? route.fulfill({ json: world.settings }) : route.fulfill({ status: 401, json: { error: "sign in first" } });
     if (url.pathname === "/api/v2/settings/sign-out") return route.fulfill({ json: { ended: 1 } });
-    // A verdict is taken; the page then waits for the live event that carries it.
-    if (url.pathname.endsWith("/verdicts") || url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
+    // What is said is taken; the page then waits for the live event that carries it.
+    if (url.pathname.endsWith("/said")) return route.fulfill({ json: { refused: [] } });
+    if (url.pathname.endsWith("/notes")) return route.fulfill({ json: {} });
     return route.fulfill({ status: 404, json: { error: "not in this world" } });
   });
   // After the routes of every other path of version 2: the route added last answers.

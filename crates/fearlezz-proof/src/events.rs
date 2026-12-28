@@ -16,6 +16,7 @@ use crate::floor::Weakening;
 use crate::look::Look;
 use crate::notes::Note;
 use crate::review::{Accept, AskKind, Job, Review, Since, State as ReviewState, Verdict};
+use crate::said::Said;
 use crate::{Check, Item, Proof, Pull};
 
 /// The content keys of a look's pictures (`review::key`), by picture name.
@@ -364,6 +365,9 @@ pub enum WorkChange {
         /// The picture's name.
         picture: String,
     },
+    /// Someone said several things of the pictures of one run at once: looks right, or that taken
+    /// back.
+    Said(Said),
     /// Someone changed the words of notes: one, or a group linked by `link`.
     Edited {
         /// The notes as they are now.

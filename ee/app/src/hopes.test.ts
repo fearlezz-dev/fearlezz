@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Said } from "./api";
-import { hoped, hoping, seen, verdictChange } from "./hopes";
+import { hoped, hoping, seen, saidRight } from "./hopes";
 import type { Note, Snapshot } from "./proof";
 
 const note = (id: string, fields: Partial<Note> = {}): Note => ({
@@ -29,7 +29,7 @@ function later<T>() {
 
 describe("hoped", () => {
   test("what a person said shows at once, as the host's event would, at the host's sequence", () => {
-    const shown = hoped(state, [verdictChange(verdict, [note("a")])]);
+    const shown = hoped(state, [saidRight([verdict], [note("a")])]);
     expect(shown.verdicts).toEqual([verdict]);
     expect(shown.notes).toEqual([]);
     expect(shown.seq).toBe(4);
@@ -38,9 +38,9 @@ describe("hoped", () => {
   test("looks right on another picture a note is on lets go of it, and the note stays open on the rest", () => {
     const shared = note("a", { also: ["b.png", "c.png"] });
     const onB = { ...verdict, picture: "b.png" };
-    const shown = hoped({ ...state, notes: [shared] }, [verdictChange(onB, [shared])]);
+    const shown = hoped({ ...state, notes: [shared] }, [saidRight([onB], [shared])]);
     expect(shown.notes).toEqual([{ ...shared, also: ["c.png"] }]);
-    const settled = hoped({ ...state, notes: [shared] }, [verdictChange(verdict, [shared])]);
+    const settled = hoped({ ...state, notes: [shared] }, [saidRight([verdict], [shared])]);
     expect(settled.notes).toEqual([]);
   });
 
