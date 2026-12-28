@@ -421,6 +421,46 @@ fn whole_junit_reports_pass_beside_an_empty_suite_and_files_of_another_kind() {
     assert!(line.contains("  6 tests  "), "{line}");
 }
 
+/// Whatever a tag's quotes took with them, a test whose end they took failed all the same.
+#[test]
+fn a_failure_whose_closing_tag_a_quote_swallowed_still_counts() {
+    let report = "<testsuite><testcase name=\"b\"><failure message=\"5\" disk\"/></testcase>\
+                  <properties><property name=\"p > q\"/></properties><testcase name=\"c\"></testcase></testsuite>";
+    let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]);
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: b\n"), "{}", out.stdout);
+}
+
+/// An empty test case a test prints, unescaped, does not end the test.
+#[test]
+fn a_failure_after_a_printed_test_case_still_counts() {
+    let report = "<testsuite><testcase name=\"a\"><system-out><testcase name=\"x\"/></system-out>\
+                  <failure/></testcase></testsuite>";
+    let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]);
+    let out = repo.fz(&["run", "tests"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("failed: a\n"), "{}", out.stdout);
+}
+
+/// Quotes and tags in an attribute that is written well, and quotes too many in a tag that
+/// loses nothing by them.
+#[test]
+fn quotes_and_tags_in_whole_attributes_pass() {
+    let report = "<?xml version=\"1.0\"?><!DOCTYPE testsuite [<!ELEMENT testsuite (testcase)>]>\
+        <!-- <testcase name=\"5\" disk\"/> --><testsuite name='a \"b\"'>\
+        <testcase name=\"5&quot; disk &lt;testcase name=&quot;x&quot;/&gt;\" classname='say \"hi\"'/>\
+        <testcase name=\"it's > 3\"/>\
+        <testcase name=\"a < b, <b>bold</b>\"/>\
+        <testcase name = \"spaced\"\n  time=\"1\" ></testcase>\
+        <testcase name=\"say \"hi\" twice\"/>\
+        <testcase name=\"twice\" name=\"twice\"/>\
+        <testcase name=\"last\"/></testsuite>";
+    let (ok, line, out) = ci_line(&reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", report)]));
+    assert!(ok, "{out}");
+    assert!(line.contains("  7 tests  "), "{line}");
+}
+
 /// Closing tags a test prints close nothing of the report.
 #[test]
 fn a_failure_that_prints_closing_tags_still_counts() {
@@ -458,6 +498,66 @@ fn a_junit_report_that_cannot_be_read_past_a_mistake_fails_the_check() {
         (
             "<testcase name=\"b\"><failure message=\"expected 5\" got 6\"/></testcase>".into(),
             "<failure message",
+        ),
+        // One in a test's own tag, up to a `>` in a later value: in its name, in a failure's
+        // message, where a value does not close, and in a tag that is none of the report's.
+        (
+            "<testcase name=\"5\" disk\"/><testcase name=\"b\"><failure message=\"no\"/></testcase>\
+             <testcase name=\"c > d\"/>"
+                .into(),
+            "<testcase name=\\\"5",
+        ),
+        (
+            "<testcase name=\"a/><testcase name=\"b\"><failure message=\"no\"/></testcase>\
+             <testcase name=\"c > d\"/>"
+                .into(),
+            "<testcase name=\\\"a/>",
+        ),
+        (
+            "<testcase name='it's'/><testcase name='b'><failure/></testcase><testcase name='c > d'/>"
+                .into(),
+            "<testcase name=\\'it",
+        ),
+        (
+            "<properties><property name=\"5\" disk\"/></properties>\
+             <testcase name=\"b\"><failure message=\"no\"/></testcase><testcase name=\"c > d\"/>"
+                .into(),
+            "<property name",
+        ),
+        // In a closing tag, which reads its quotes too.
+        (
+            "<testcase name=\"a\"></testcase\"><testcase name=\"b\"><failure/></testcase>\
+             <testcase name=\"c > d\"/>"
+                .into(),
+            "</testcase",
+        ),
+        // In a document type a test prints, cut off.
+        (
+            format!(
+                "<testcase name=\"a\"><system-out><!DOCTYPE html PUBLIC \"-//W3C</system-out></testcase>{b}\
+                 <testcase name=\"c > d\"/>"
+            ),
+            "<!DOCTYPE html",
+        ),
+        // The same where the quotes match again: a value further down starts with `>`.
+        (
+            "<testcase name=\"b><failure message=\"> 3\"/></testcase>".into(),
+            "<testcase name=\\\"b>",
+        ),
+        (
+            "<testcase name=\"a/><testcase name=\"/> b\"><failure/></testcase>".into(),
+            "<testcase name=\\\"a/>",
+        ),
+        (
+            "<properties><property name=\"5/></properties><testcase name=\"> b\"><failure/></testcase>\
+             <testcase name=\"c\"/>"
+                .into(),
+            "<property name",
+        ),
+        (
+            "<testcase name=\"b\"><system-out>Foo<'a></system-out><failure>can't</failure></testcase>"
+                .into(),
+            "<\\'a>",
         ),
         // One in the output, up to the next in another test.
         (

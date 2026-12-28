@@ -470,6 +470,19 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, Option<String
         skipped: bool,
         failed: bool,
     }
+    impl Open {
+        fn close(self, cases: &mut Vec<Case>, skips: &mut Vec<String>) {
+            let Some(mut case) = self.case else { return };
+            if self.skipped {
+                skips.push(case.name);
+            } else {
+                // nextest, by default, writes a `<failure>` beside the flaky attempts as well
+                // (and exits non zero, which fails the check on its own).
+                case.failed = self.failed && !case.flaky;
+                cases.push(case);
+            }
+        }
+    }
     let mut xml = Xml::new(text, &ELEMENTS);
     let mut cases = Vec::new();
     let mut open = Open::default();
@@ -480,20 +493,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, Option<String
             Some(Event::Empty(tag)) => (tag, true),
             Some(Event::End(ref tag)) if tag.local_name().as_ref() != "testcase" => continue,
             Some(Event::End(_)) | None => {
-                let Open {
-                    case,
-                    skipped,
-                    failed,
-                } = std::mem::take(&mut open);
-                if let Some(case) = case.as_ref().filter(|_| skipped) {
-                    skips.push(case.name.clone());
-                }
-                if let (Some(mut case), false) = (case, skipped) {
-                    // nextest, by default, writes a `<failure>` beside the flaky attempts as
-                    // well (and exits non zero, which fails the check on its own).
-                    case.failed = failed && !case.flaky;
-                    cases.push(case);
-                }
+                std::mem::take(&mut open).close(&mut cases, skips);
                 if event.is_none() {
                     break;
                 }
@@ -518,6 +518,8 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, Option<String
                 if empty {
                     cases.push(case);
                 } else {
+                    // One still open lost its closing tag to a mistake.
+                    std::mem::take(&mut open).close(&mut cases, skips);
                     open = Open {
                         case: Some(case),
                         ..Open::default()

@@ -284,15 +284,16 @@ impl<'t> Xml<'t> {
                     return None;
                 }
             };
+            // Comments and CDATA may hold any text.
+            let any = matches!(event, Event::Comment(_) | Event::CData(_));
+            if !any && self.swallows(at) {
+                self.lost.get_or_insert(at);
+            }
             match &event {
                 Event::Start(tag) | Event::Empty(tag) => {
                     let full = tag.name();
                     let name = full.as_ref();
-                    if self.elements.contains(&tag.local_name().as_ref()) {
-                        self.seen = true;
-                    } else if self.swallows(at) {
-                        self.lost.get_or_insert(at);
-                    }
+                    self.seen |= self.elements.contains(&tag.local_name().as_ref());
                     if self.open == 0 {
                         self.outer = Some(name.to_string());
                     }
@@ -300,10 +301,6 @@ impl<'t> Xml<'t> {
                         self.open += 1;
                         self.deepest = self.deepest.max(self.open);
                     }
-                }
-                // `List<? extends A>` up to the `?>` of a `Class<?>` further down.
-                Event::PI(_) if self.tags(at, self.at()).any(|tag| self.names(tag)) => {
-                    self.lost.get_or_insert(at);
                 }
                 Event::End(tag) if self.outer.as_deref() == Some(tag.name().as_ref()) => {
                     self.open = self.open.saturating_sub(1);
@@ -330,11 +327,13 @@ impl<'t> Xml<'t> {
         name.take(1).any(|name| self.elements.contains(&name))
     }
 
-    /// Whether what was read as one tag from `at` is an unescaped `<` that ran on, up to a quote
-    /// further down, past a closing tag and into one of `elements`.
+    /// Whether what was read from `at` as one tag ran on over one of `elements`. A quote too many
+    /// or an unescaped `<` takes all up to a quote further down, and a `List<? extends A>` all up
+    /// to the `?>` of a `Class<?>`. XML allows no `<` in a tag, so what is there is lost, also
+    /// where the quotes happen to match.
     fn swallows(&self, at: usize) -> bool {
-        let inside = || self.tags(at, self.at()).skip(1);
-        inside().any(|tag| tag.starts_with('/')) && inside().any(|tag| self.names(tag))
+        let mut inside = self.tags(at, self.at()).skip(1);
+        inside.any(|tag| self.names(tag))
     }
 
     /// Once read to its end: how the text stops before the report does, or where it cannot be
