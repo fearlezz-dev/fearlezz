@@ -742,6 +742,7 @@ mod tests {
         let (hour, over) = (Duration::from_secs(3600), Some(Instant::now()));
         let in_time = Some(Instant::now() + hour);
         let (before, mut after) = decode_both_until(&b, &a, in_time).unwrap();
+        assert_eq!(before.until, in_time, "reading it again has the same time");
         let (own_before, own_after) = decode_both(&b, &a).unwrap();
         assert_eq!(
             compare(&before, &after).unwrap(),
