@@ -140,7 +140,7 @@ impl Row {
             _ => None,
         };
         let work = self.work.work();
-        Ok(Listed {
+        let listed = Listed {
             path: work::page_path(
                 &work.repository,
                 &work.branch,
@@ -154,11 +154,15 @@ impl Row {
             notes: self.notes as u32,
             weakened: review.is_some_and(Review::weakenings_wait),
             conflict,
+            ci_failed: false,
             standing: Standing::None,
             word: String::new(),
             waits: Vec::new(),
-        }
-        .worded(review))
+        };
+        Ok(Listed {
+            ci_failed: listed.hides_failed_ci(self.head.as_deref(), review),
+            ..listed.worded(review)
+        })
     }
 }
 

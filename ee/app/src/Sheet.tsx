@@ -56,6 +56,15 @@ export function LocalRun(props: { seed: string }) {
   );
 }
 
+/** The mark that CI failed a pull request's newest commit, beside a local run that came after. */
+export function FailedCi(props: { seed: string }) {
+  return (
+    <Mark level="quiet" seed={props.seed}>
+      CI failed
+    </Mark>
+  );
+}
+
 /** The base a work conflicts with, as a mark beside where it stands; nothing when it merges. */
 export function Conflict(props: { listed: Listed }) {
   return (

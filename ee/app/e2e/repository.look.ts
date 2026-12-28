@@ -349,6 +349,60 @@ test("a change CI left failed is not passed over once a local run of it passed",
   await expect(guide).toContainText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
 });
 
+test("a CI failure behind a newer local run is said live, and moves nothing", async ({ page }) => {
+  const world = { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES["all-clear"]!.admin! };
+  const main = (world.live as Extract<Listing, { kind: "snapshot" }>).works[0]!;
+  const guide = page.locator("[data-guide]");
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  const local = { ...main.latest!, source: { kind: "local", login: "mara" } } as const;
+  let seq = main.seq;
+  const send = (n: number, more: Partial<Listed>) =>
+    socket.send({ kind: "work", ...main, work: { ...main.work, branch: `fix/${n}`, pull: { number: n, title: `fix: ${n}` } }, path: `${REPOSITORY_PATH}/pull/${n}`, latest: local, ...more, seq: ++seq });
+  const row = (n: number) => page.locator(`.rp-work[data-listed="${REPOSITORY_PATH}/pull/${n}"]`);
+  const marks = (n: number) => row(n).locator(".rp-end .bp-mark");
+  const sum = page.locator('[data-section="work"] .rp-sum');
+  const one = "CI failed on 1 open pull request whose newest run is a local one.";
+
+  // As an older host sends it: whether CI passes is not known.
+  send(7, {});
+  await expect(marks(7)).toHaveText(["local run"]);
+  await expect(guide.locator("p")).toHaveText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
+  const counted = await sum.textContent();
+  send(7, { ci_failed: true });
+  await expect(marks(7)).toHaveText(["local run", "CI failed"]);
+  await expect(guide.locator("p")).toHaveText(one);
+  expect(await steps(page)).toEqual([]);
+  await expect(sum).toHaveText(counted!);
+  await expect(row(7)).toHaveAttribute("data-state", "local");
+  // Beside one where it is not known, and one that waits, which says it in its step alone.
+  send(8, {});
+  await expect(guide.locator("p")).toHaveText(`${one} The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here.`);
+  send(9, { ci_failed: true, standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, conflict: "release/2026-12-hotfixes" });
+  await expect(marks(9)).toHaveText(["local run", "waits for a person", "CI failed", "conflicts with release/2026-12-hotfixes"]);
+  await expect(guide.locator('[data-step="change"] .rp-why')).toHaveText("1 open note, conflicts with release/2026-12-hotfixes, newest run is local, CI failed");
+  expect(await steps(page)).toEqual(["change"]);
+  await expect(guide.locator("[data-part]")).toHaveText(`CI also failed on 1 other open pull request whose newest run is a local one. The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here.`);
+  // It is not moved up: it stays below the one that changed last.
+  expect(await page.locator(".rp-work").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-work")))).toEqual(["fix/9", "fix/8", "fix/7"]);
+  await stills(page, "repository/ci-failed");
+  // Each label lies whole in its row at every width, clear of the title.
+  for (const width of [1024, 721, 412, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const n of [7, 9]) for (const label of await marks(n).all()) {
+      const [box, said, name] = [(await row(n).boundingBox())!, (await label.boundingBox())!, (await row(n).locator(".rp-name").boundingBox())!];
+      expect(said.x, `in its row at ${width}`).toBeGreaterThanOrEqual(box.x);
+      expect(said.x + said.width, `in its row at ${width}`).toBeLessThanOrEqual(box.x + box.width);
+      expect(said.x >= name.x + name.width || said.y >= name.y + name.height || said.y + said.height <= name.y, `beside its name at ${width}`).toBe(true);
+    }
+  }
+  // CI proves it again, or a push came: nothing of it is left.
+  send(7, {});
+  await expect(marks(7)).toHaveText(["local run"]);
+  await expect(guide.locator("[data-part]")).toHaveText("The newest runs of 2 open pull requests are local ones, so whether they pass in CI is not known here.");
+});
+
 test("an open work's label follows from a local run to CI's, and a conflict no CI ran for says only that", async ({ page }) => {
   const world = REPOSITORY_STATES["no-open"]!;
   const main = (world.live as Extract<Listing, { kind: "snapshot" }>).works[0]!;

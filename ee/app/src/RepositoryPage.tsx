@@ -16,7 +16,7 @@ import { AdminSection, adminKeys } from "./AdminSection";
 import type { AdminRead } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
-import { type Step, calmLine, guidance, unknownInCi, partLine } from "./guidance";
+import { type Step, calmLine, failedInCi, guidance, partLine, unknownInCi } from "./guidance";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
@@ -47,7 +47,7 @@ import {
   trend,
 } from "./repository";
 import { ReleasesSection } from "./ReleasesSection";
-import { Conflict, Jumps, LocalRun, RepositoryName, Sheet, Standing, jump } from "./Sheet";
+import { Conflict, FailedCi, Jumps, LocalRun, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { commands } from "./shell/commands";
 import { Frame } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -151,7 +151,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
-              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut, unknownInCi(state()))} part={partLine(adminRead(), state().cut, unknownInCi(state()))} />
+              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut, unknownInCi(state()), failedInCi(state()))} part={partLine(adminRead(), state().cut, unknownInCi(state()), failedInCi(state()))} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
@@ -413,6 +413,11 @@ function OpenWork(props: { works: Listed[]; now: number }) {
                   </Show>
                   <Show when={openStands(w) === "local"} fallback={<Standing listed={w} />}>
                     <LocalRun seed={w.path} />
+                  </Show>
+                  <Show when={w.ci_failed}>
+                    <span class="rp-ci">
+                      <FailedCi seed={`${w.path} ci`} />
+                    </span>
                   </Show>
                   <Conflict listed={w} />
                 </span>

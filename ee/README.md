@@ -213,15 +213,18 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   own, and says that no change needs action only while the page is connected, with beside it that
   more works may be open than are listed, that whether the default branch or an open pull request
   that asks nothing passes in CI is not known while its newest run is a local one, or that what
-  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
-  says when they may not be all: the same of open works and of local runs, or Admin could not be
+  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works).
+  When it knows that CI failed on open pull requests whose newer local run asks nothing
+  (`ci_failed`), it says on how many instead of that no change needs action; they are no step and in
+  no count. Below the steps one line
+  says when they may not be all: the same of open works, of CI and of local runs, or Admin could not be
   loaded or looks only at some. Admin is read again every
   minute while the page is seen, and when the person comes back to it, but not while a weaker
   proof is being confirmed, nor once a read somebody asked for failed, until Try again.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it. On a pull request that asks for
-  something, both this and Open work say that the newest run is a local one, but not whether CI
-  failed: the listing does not hold that. A merge conflict no CI ran for says only that, since there
+  something, both this and Open work say that the newest run is a local one, and "CI failed" beside
+  it when the host knows it did. A merge conflict no CI ran for says only that, since there
   is no word of CI's to miss. The work's own page has the CI run among its runs.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
@@ -243,7 +246,12 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   which never moves the review, or one with no review yet, stands where its newest run does; the row of
   one whose local run passed is marked only "local run", never passed, or beside what waits for a
   person, and how another went is said to be a local run's ("local run failed", "local run stopped",
-  "runs locally"). The
+  "runs locally"). "CI failed" stands beside it when CI failed the pull request before that run:
+  the host sets `ci_failed` (`Listed::hides_failed_ci`) only while the pull request is open and the
+  stored review is of exactly its newest head, `failed`, and for more than what the change weakens
+  (`Review::broken`). It moves the row nowhere and is in no count, and ends when CI runs again or a
+  push comes. Without it (also from an older host, or a review stored before `broken`) whether CI
+  passes is not known. `/repositories` does not show it. The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and

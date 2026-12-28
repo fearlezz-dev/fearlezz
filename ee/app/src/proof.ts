@@ -393,6 +393,11 @@ weakened: boolean,
  */
 conflict?: string | null, 
 /**
+ * Whether CI failed what its open pull request holds now while its newest run is a local one,
+ * which does not say so ([`Listed::hides_failed_ci`]). Where it stands does not say it either.
+ */
+ci_failed?: boolean, 
+/**
  * Where its head stands, as [`Listed::worded`] derives it from the stored review.
  */
 standing: ListedStanding, 
