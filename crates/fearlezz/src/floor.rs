@@ -1,7 +1,7 @@
 //! The floor of a change's proof: the config of the commit where the branch left the base
 //! branch. A change may add proof but never take it away, so a full run at the final stage
 //! compares the change's config with that one. Proof is about behaviour, so the floor judges
-//! the checks, never which files they read.
+//! the checks, never which files they read, but for the code a check measures the coverage of.
 //!
 //! Each part of the base's config is taken apart field by field, so a field someone adds does not
 //! compile until they decide here whether it can weaken the proof.
@@ -17,9 +17,9 @@ use fearlezz_proof::review::Accept;
 use crate::base::{Bases, plain};
 use crate::config::{self, Builtin, Config, Env, Ports};
 use crate::coverage::Coverage;
-use crate::findings::Scope;
+use crate::findings::{Level, Scope};
 use crate::legs::Platform;
-use crate::lints::Tool;
+use crate::lints::{Exception, Tool};
 use crate::names::Named as _;
 use crate::state::Worktree;
 
@@ -156,7 +156,7 @@ fn gone_with_its_folder(base: &Config, head: &Config, check: &config::Check) -> 
 /// stage, reporting or reading findings otherwise, taking fewer pictures (see
 /// [`config::Pictures::weakenings`]), rules covering fewer of `files`, and new `no_proof` globs
 /// or dropped negations, each as the part and how, in the order found. Which files a check
-/// reads is only a speed hint, so it never weakens.
+/// reads is only a speed hint, so it weakens only what its coverage counts.
 fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Change)> {
     let Config {
         checks,
@@ -264,11 +264,9 @@ fn check_weakenings(
         needs:
             config::Needs {
                 screen,
-                // Without what it needs its tests fail. Open (ROADMAP): unless they skip
-                // themselves.
-                services: _,
-                envtest: _,
-                preview: _,
+                services,
+                envtest,
+                preview,
             },
         // How it judges what it finds, in `findings` below.
         findings: _,
@@ -278,10 +276,10 @@ fn check_weakenings(
         pictures,
         flaky_tests,
         generates,
-        // Its rules; the settings are a part of their own. Open (ROADMAP): `[commits]`.
+        // Its rules and commit types; the settings are a part of their own.
         builtin,
         on,
-        // A speed hint. Open (ROADMAP): coverage counts only the files it names.
+        // A speed hint, but for the files coverage counts, in `coverage` below.
         inputs: _,
         // Where and when it runs, never what.
         job: _,
@@ -321,6 +319,16 @@ fn check_weakenings(
             h.needs.screen.describe(),
         ));
     }
+    // Tests that find nothing to run against may skip themselves.
+    for (needed, still, what) in [
+        (*services, h.needs.services, "the services of [env]"),
+        (*envtest, h.needs.envtest, "the envtest binaries"),
+        (*preview, h.needs.preview, "the preview"),
+    ] {
+        if needed && !still {
+            say(format!("it no longer gets {what}").into());
+        }
+    }
     for how in pictures.weakenings(&h.pictures) {
         say(how);
     }
@@ -357,10 +365,15 @@ fn check_weakenings(
         for tool in bf.tools.iter().filter(|t| hf.tools.contains(t)) {
             found.extend(settings(bf.levels.weakenings(&hf.levels, *tool)));
         }
+        found.extend(exceptions(base, b, bf, hf));
     }
-    found.extend(coverage(b, h));
+    found.extend(coverage((base, b), (head, h), files));
     if let (Some(Builtin::Rules(br)), Some(Builtin::Rules(hr))) = (builtin, &h.builtin) {
         found.extend(settings(br.weakenings(hr, files)));
+    }
+    if let (Some(Builtin::Commits(bc)), Some(Builtin::Commits(hc))) = (builtin, &h.builtin) {
+        let more = bc.widened(hc);
+        found.extend(more.map(|how| (Part::Setting("commits.types".into()), how)));
     }
     found
 }
@@ -460,6 +473,14 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                     )
                     .into(),
                 ),
+                // Every tool can say what blocks.
+                (None, Some(now)) if now < Level::Gate => found.push(
+                    format!(
+                        "its findings newly all get one level below gate ({})",
+                        now.name()
+                    )
+                    .into(),
+                ),
                 _ => {}
             }
         }
@@ -477,35 +498,143 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
     found
 }
 
+/// The entries the lint tables of the base's check `check` have beyond its own that give findings
+/// a lower level than they could have: each rule as a part of its own, but a table new to the
+/// check as one weakening of it.
+fn exceptions(
+    base: &Config,
+    check: &config::Check,
+    b: &config::FindingsSpec,
+    h: &config::FindingsSpec,
+) -> Vec<(Part, Change)> {
+    let unset = b.level.unwrap_or(Level::Gate);
+    let turned_on = |tool, rule: &str| base.settings.turn_on(tool, rule);
+    let (new, more): (Vec<Exception>, Vec<Exception>) = b
+        .levels
+        .exceptions(&b.tools, unset, (&h.levels, &h.tools), turned_on)
+        .into_iter()
+        .partition(|e| e.table_is_new);
+    let mut found: Vec<(Part, Change)> = more.iter().map(exception).collect();
+    for table in new.chunk_by(|a, b| a.tool == b.tool) {
+        let Some(tool) = table.first().map(|e| e.tool.name()) else {
+            continue;
+        };
+        let mut levels: std::collections::BTreeMap<_, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for e in table {
+            levels.entry(e.now).or_default().push(&e.rule);
+        }
+        // The lowest first, each with its number, so none is left unsaid.
+        let levels: Vec<String> = levels
+            .iter()
+            .map(|(level, rules)| {
+                let named = rules.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+                let more = match rules.len().saturating_sub(5) {
+                    0 => String::new(),
+                    n => format!(" and {n} more"),
+                };
+                format!("{}: {named}{more}", level.name())
+            })
+            .collect();
+        let how = format!(
+            "its findings newly get levels from [lints.{tool}] that may be below their own ({})",
+            levels.join("; ")
+        );
+        found.push((Part::Check(check.id.clone()), how.into()));
+    }
+    found
+}
+
+/// A lint table's entry that lowers its rule, as a part of its own.
+fn exception(e: &Exception) -> (Part, Change) {
+    let path = format!("lints.{}.{}", e.tool.name(), e.rule);
+    (Part::Setting(path), e.how())
+}
+
+/// `src/a.rs and 2 more files`, or nothing when there is none.
+pub(crate) fn some_files<'f>(mut files: impl Iterator<Item = &'f String>) -> Option<String> {
+    let first = files.next()?;
+    Some(match files.count() {
+        0 => first.clone(),
+        1 => format!("{first} and 1 more file"),
+        n => format!("{first} and {n} more files"),
+    })
+}
+
 /// What the head's check measures of coverage less than the base's: none at all, another
-/// report format, a lower target, or a lower level for `[lints.coverage]`.
-fn coverage(b: &config::Check, h: &config::Check) -> Vec<(Part, Change)> {
+/// report, a lower target, a lower level for `[lints.coverage]`, or fewer of `files`: its
+/// inputs leave them out, or a check newly says it generates them. Which files are tests and
+/// which need no proof is compared for itself.
+fn coverage(
+    (base, b): (&Config, &config::Check),
+    (head, h): (&Config, &config::Check),
+    files: &[String],
+) -> Vec<(Part, Change)> {
     let part = || Part::Check(b.id.clone());
     let Some(Coverage {
         read,
         target,
         levels,
-        // From every check's `generates`. Open (ROADMAP): naming more takes them out of here.
+        // From every check's `generates`, by `leaves_out` below.
         generated: _,
     }) = &b.coverage
     else {
         return Vec::new();
     };
+    let counted = |c: &config::Check, file: &str| {
+        c.reads(file) && !c.coverage.as_ref().is_some_and(|by| by.leaves_out(file))
+    };
     let Some(now) = &h.coverage else {
         return vec![(part(), "it no longer measures coverage".into())];
     };
+    let mut found = Vec::new();
     if read.name() != now.read.name() {
         let (is, was) = (now.read.name(), read.name());
         let how = format!("it reads its coverage as {is} instead of {was}");
-        return vec![(part(), how.into())];
+        found.push((part(), how.into()));
+    } else if read.report() != now.read.report() {
+        let how = Change::replaced(
+            "its coverage report is another one",
+            read.report(),
+            now.read.report(),
+        );
+        found.push((part(), how));
     }
-    let mut found = Vec::new();
     if now.target < *target {
         let (was, is) = (format!("{target}%"), format!("{}%", now.target));
         let how = Change::replaced("its coverage target is lower", was, is);
         found.push((part(), how));
     }
+    // A check without inputs of its own reads the whole tree but what needs no proof.
+    let whole_tree = h.inputs.patterns().first().is_some_and(|p| p == "**");
+    let exempted =
+        |file: &str| whole_tree && head.no_proof.is_match(file) && !base.no_proof.is_match(file);
+    // By the check that generates them, those no check does first.
+    let mut lost: std::collections::BTreeMap<Option<&str>, Vec<&String>> =
+        std::collections::BTreeMap::new();
+    for file in files
+        .iter()
+        .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f))
+        .filter(|f| counted(b, f) && !counted(h, f))
+    {
+        let by = head.checks.iter().find(|c| c.generated(file));
+        lost.entry(by.map(|c| c.id.as_str()))
+            .or_default()
+            .push(file);
+    }
+    for (by, files) in lost {
+        if let Some(files) = some_files(files.into_iter()) {
+            let by = by.map_or(String::new(), |id| {
+                format!(", which {id} says it generates")
+            });
+            let how = format!("its coverage no longer counts {files}{by}");
+            found.push((part(), how.into()));
+        }
+    }
     found.extend(settings(levels.weakenings(&now.levels, Tool::Coverage)));
+    let table = [Tool::Coverage];
+    let new = levels.exceptions(&table, Level::Gate, (&now.levels, &table), |_, _| false);
+    found.extend(new.iter().map(exception));
     found
 }
 

@@ -511,6 +511,134 @@ fn lowering_the_target_weakens_the_proof() {
     );
 }
 
+/// What CI says once a branch edits the config of [`LCOV`], in a project with two source files,
+/// a generated one, data, prose and a script.
+fn ci_after(edit: impl Fn(&str) -> String) -> common::Output {
+    let repo = Repo::new(
+        &LCOV.replace("*.txt", "*.rb"),
+        &[
+            ("src/a.rb", "one\n"),
+            ("src/b.rb", "one\n"),
+            ("src/gen/c.rb", "one\n"),
+            ("src/data.json", "{}\n"),
+            ("src/notes.md", "notes\n"),
+            ("api/d.rb", "one\n"),
+            ("src/run.sh", "one\n"),
+        ],
+    );
+    repo.branch("feat/x");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write("fearlezz.toml", &edit(&config));
+    repo.commit("config");
+    repo.fz(&["run", "--ci"])
+}
+
+const GENERATOR: &str = "[check.gen]\nrun = \"true\"\nstage = \"working\"\n";
+
+#[test]
+fn taking_code_out_of_what_coverage_measures_weakens_the_proof() {
+    let inputs = |to: &str| ci_after(|c| c.replace("inputs = [\"src/**\"]", to));
+    for (out, how) in [
+        (
+            inputs("inputs = [\"src/a.rb\"]"),
+            "its coverage no longer counts src/b.rb and 1 more file",
+        ),
+        (
+            inputs("inputs = [\"src/**\", \"!src/b.rb\"]"),
+            "its coverage no longer counts src/b.rb",
+        ),
+        (
+            ci_after(|c| format!("{GENERATOR}generates = [\"src/gen/**\"]\n{c}")),
+            "its coverage no longer counts src/gen/c.rb, which gen says it generates",
+        ),
+        (
+            ci_after(|c| {
+                c.replace(
+                    "coverage = \"lcov\"",
+                    "coverage = { lcov = \"$FEARLEZZ_OUT/*.info\" }",
+                )
+            }),
+            "its coverage report is another one ($FEARLEZZ_OUT/lcov.info, now $FEARLEZZ_OUT/*.info)",
+        ),
+        (
+            ci_after(|c| format!("{c}\n[lints.coverage]\nuncovered = \"hint\"\n")),
+            "it is added at hint, and without it a finding may be a gate",
+        ),
+        // Its own inputs leave it out, whatever needs no proof.
+        (
+            ci_after(|c| {
+                format!("no_proof = [\"src/b.rb\"]\n{c}").replace(
+                    "inputs = [\"src/**\"]",
+                    "inputs = [\"src/*/*\", \"src/a.rb\"]",
+                )
+            }),
+            "its coverage no longer counts src/b.rb",
+        ),
+        // Another format hides nothing else.
+        (
+            ci_after(|c| {
+                c.replace(
+                    "coverage = \"lcov\"",
+                    "coverage = { jacoco = \"*.xml\", target = 10 }",
+                ) + "\n[lints.coverage]\nuncovered = \"off\"\n"
+            }),
+            "it is added at off, and without it a finding may be a gate",
+        ),
+    ] {
+        assert!(!out.ok, "{how}: {}", out.stdout);
+        let line = |l: &str| l.starts_with("weakens ") && l.ends_with(how);
+        assert!(out.stdout.lines().any(line), "{how}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn what_coverage_still_measures_or_never_did_weakens_nothing() {
+    for (what, out) in [
+        (
+            "wider inputs",
+            ci_after(|c| c.replace("inputs = [\"src/**\"]\n", "")),
+        ),
+        (
+            "the same files, said otherwise",
+            ci_after(|c| c.replace("[\"src/**\"]", "[\"src/*.rb\", \"src/gen/**\"]")),
+        ),
+        (
+            "generated data and prose",
+            ci_after(|c| format!("{GENERATOR}generates = [\"src/*.json\", \"src/*.md\"]\n{c}")),
+        ),
+        (
+            "generated files it does not read",
+            ci_after(|c| format!("{GENERATOR}generates = [\"api/**\"]\n{c}")),
+        ),
+        (
+            "the report it read, by its path",
+            ci_after(|c| {
+                c.replace(
+                    "coverage = \"lcov\"",
+                    "coverage = { lcov = \"$FEARLEZZ_OUT/lcov.info\" }",
+                )
+            }),
+        ),
+        (
+            "a level no lower than it had",
+            ci_after(|c| format!("{c}\n[lints.coverage]\nuncovered = \"gate\"\n")),
+        ),
+    ] {
+        assert!(out.ok, "{what}: {}\n{}", out.stdout, out.stderr);
+        assert!(!out.stdout.contains("weakens"), "{what}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn code_that_newly_needs_no_proof_is_named_once() {
+    let out = ci_after(|c| {
+        format!("no_proof = [\"src/b.rb\"]\n{c}").replace("inputs = [\"src/**\"]\n", "")
+    });
+    assert!(!out.ok, "{}", out.stdout);
+    let named = out.stdout.lines().filter(|l| l.starts_with("weakens "));
+    assert_eq!(named.count(), 1, "{}", out.stdout);
+}
+
 #[test]
 fn ci_shows_what_was_measured() {
     let repo = Repo::new(LCOV, &[("src/a.txt", OLD)]);

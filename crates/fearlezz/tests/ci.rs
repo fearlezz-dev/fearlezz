@@ -524,6 +524,8 @@ fn ci_after(edit: impl Fn(&str) -> String) -> common::Output {
 fn ci_between(base: &str, head: &str) -> common::Output {
     let repo = repo_with(&format!("{NO_PROOF}{CHECKS}{base}"));
     repo.fz(&["setup", "sync"]);
+    // Without a table some check reads, there is nothing to sync.
+    repo.write("docs/synced.md", "synced\n");
     repo.commit("sync");
     repo.branch("feat/x");
     repo.write("src/lib.rs", "fn b() {}\n");
@@ -672,11 +674,267 @@ fn unsetting_the_findings_level_is_red_and_named() {
 
 #[test]
 fn raising_or_setting_the_findings_level_is_fine() {
-    for (from, to) in [("flag", "gate"), ("", "hint")] {
+    for (from, to) in [("flag", "gate"), ("", "gate")] {
         let out = ci_between(&findings_at(from), &findings_at(to));
         assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
         assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
     }
+}
+
+#[test]
+fn a_first_findings_level_below_what_the_tool_may_say_is_red() {
+    for level in ["flag", "hint"] {
+        let out = ci_between(&findings_at(""), &findings_at(level));
+        assert_weakens(
+            &out,
+            &format!("weakens lint: its findings newly all get one level below gate ({level})"),
+        );
+    }
+}
+
+/// `LINTED` with ESLint's rules in place of Ruff's: ESLint also runs what the project's own
+/// config turns on.
+fn eslint(rules: &str) -> String {
+    LINTED
+        .replace("lints = [\"ruff\"]", "lints = [\"eslint\"]")
+        .replace(
+            "[lints.ruff]\nE501 = \"gate\"\nF401 = \"flag\"\n",
+            &format!("[lints.eslint]\neqeqeq = \"flag\"\n{rules}"),
+        )
+}
+
+#[test]
+fn a_new_lint_exception_is_red_and_named() {
+    for level in ["off", "hint", "flag"] {
+        let out = ci_between(
+            &eslint(""),
+            &eslint(&format!("no-debugger = \"{level}\"\n")),
+        );
+        assert_weakens(
+            &out,
+            &format!(
+                "weakens lints.eslint.no-debugger: it is added at {level}, and without it a \
+                 finding may be a gate"
+            ),
+        );
+    }
+    // The table selects a whole family, and the new entry takes one out.
+    let family = |rules: &str| LINTED.replace("E501 = \"gate\"\n", rules);
+    let out = ci_between(
+        &family("E = \"gate\"\n"),
+        &family("E = \"gate\"\nE501 = \"off\"\n"),
+    );
+    assert_weakens(&out, "weakens lints.ruff.E501: it is added at off");
+    // The settings turn it on beside the table.
+    let selected = format!("{LINTED}\n[settings.ruff.lint]\nextend-select = [\"B\"]\n");
+    let out = ci_between(
+        &selected,
+        &selected.replace("[lints.ruff]\n", "[lints.ruff]\nB006 = \"off\"\n"),
+    );
+    assert_weakens(&out, "weakens lints.ruff.B006: it is added at off");
+    let golangci = |c: &str| {
+        c.replace("ruff", "golangci")
+            .replace("E501", "errcheck")
+            .replace("F401", "govet")
+    };
+    let formats = golangci(LINTED) + "\n[settings.golangci.formatters]\nenable = [\"gofumpt\"]\n";
+    let out = ci_between(
+        &formats,
+        &formats.replace(
+            "[lints.golangci]\n",
+            "[lints.golangci]\ngofumpt = \"off\"\n",
+        ),
+    );
+    assert_weakens(&out, "weakens lints.golangci.gofumpt: it is added at off");
+    // It was there, but a table read before it said more.
+    let both = |tools: &str| {
+        LINTED.replace("lints = [\"ruff\"]", tools).replace(
+            "[lints.ruff]",
+            "[lints.golangci]\nE501 = \"off\"\n\n[lints.ruff]",
+        )
+    };
+    let out = ci_between(
+        &both("lints = [\"ruff\", \"golangci\"]"),
+        &both("lints = [\"golangci\", \"ruff\"]"),
+    );
+    assert_weakens(
+        &out,
+        "weakens lints.golangci.E501: it now decides at off, before the table that said gate",
+    );
+    // Ruff says this without being asked to.
+    let out = ci_after(|c| c.replace("[lints.ruff]\n", "[lints.ruff]\ninvalid-syntax = \"off\"\n"));
+    assert_weakens(
+        &out,
+        "weakens lints.ruff.invalid-syntax: it is added at off",
+    );
+}
+
+#[test]
+fn a_lints_table_new_to_a_check_that_lowers_its_findings_is_red() {
+    let without = LINTED.replace(", lints = [\"ruff\"]", "");
+    let out = ci_between(&without, LINTED);
+    assert_weakens(
+        &out,
+        "weakens lint: its findings newly get levels from [lints.ruff] that may be below their \
+         own (flag: F401)",
+    );
+    // One read before the table it had decides in its place.
+    let out = ci_after(|c| {
+        c.replace("lints = [\"ruff\"]", "lints = [\"golangci\", \"ruff\"]")
+            .replace(
+                "[lints.ruff]",
+                "[lints.golangci]\nE501 = \"off\"\n\n[lints.ruff]",
+            )
+    });
+    assert_weakens(&out, "(off: E501)");
+}
+
+/// `LINTED` read by `tool`, whose rules name their group, with `rules` in its table and its
+/// `settings`.
+fn grouped(tool: &str, rules: &str, settings: &str) -> String {
+    let c = LINTED
+        .replace("ruff", tool)
+        .replace("E501 =", "\"correctness/noUnusedVariables\" =")
+        .replace("F401 =", "\"style/useConst\" =")
+        .replace(
+            &format!("[lints.{tool}]\n"),
+            &format!("[lints.{tool}]\n{rules}"),
+        );
+    format!("{c}\n{settings}\n")
+}
+
+#[test]
+fn a_new_entry_counts_when_the_settings_turn_its_rule_on() {
+    let rule = "\"correctness/useHookAtTopLevel\" = \"off\"\n";
+    for (tool, settings, weakens) in [
+        (
+            "biome",
+            "[settings.biome.linter.domains]\nreact = \"all\"",
+            true,
+        ),
+        (
+            "biome",
+            "[settings.biome.linter.rules.correctness]\nrecommended = true",
+            true,
+        ),
+        (
+            "biome",
+            "[settings.biome.linter.rules.correctness]\nuseHookAtTopLevel = \"error\"",
+            true,
+        ),
+        (
+            "biome",
+            "[settings.biome.linter.rules.correctness]\nnoUnusedVariables = \"error\"",
+            false,
+        ),
+        (
+            "biome",
+            "[[settings.biome.overrides]]\nincludes = [\"**/*.test.ts\"]\nlinter = { enabled = false }",
+            false,
+        ),
+        (
+            "oxlint",
+            "[settings.oxlint.categories]\ncorrectness = \"error\"",
+            true,
+        ),
+        (
+            "oxlint",
+            "[[settings.oxlint.overrides]]\nfiles = [\"a.js\"]\nrules = { \"correctness/useHookAtTopLevel\" = \"off\" }",
+            false,
+        ),
+        (
+            "oxlint",
+            "[[settings.oxlint.overrides]]\nfiles = [\"a.js\"]\nrules = { useHookAtTopLevel = [\"error\", {}] }",
+            true,
+        ),
+    ] {
+        let out = ci_between(&grouped(tool, "", settings), &grouped(tool, rule, settings));
+        let line =
+            format!("weakens lints.{tool}.correctness/useHookAtTopLevel: it is added at off");
+        assert_eq!(
+            out.stdout.contains(&line),
+            weakens,
+            "{settings}: {}\n{}",
+            out.stdout,
+            out.stderr
+        );
+        assert_eq!(
+            out.stdout.contains("weakens"),
+            weakens,
+            "{settings}: {}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn a_lint_that_only_adds_to_the_proof_is_fine() {
+    let more =
+        |c: &str, rules: &str| c.replace("[lints.ruff]\n", &format!("[lints.ruff]\n{rules}"));
+    for (base, head) in [
+        // Ruff runs only the rules the table turns on.
+        (
+            LINTED.to_string(),
+            more(LINTED, "B006 = \"flag\"\nC901 = \"hint\"\nD100 = \"off\"\n"),
+        ),
+        // A family of one letter is not another linter whose name starts with it.
+        (
+            more(LINTED, "F = \"gate\"\n") + "\n[settings.ruff.lint]\nextend-select = [\"B\"]\n",
+            more(
+                LINTED,
+                "F = \"gate\"\nFBT001 = \"flag\"\nBLE001 = \"flag\"\n",
+            ) + "\n[settings.ruff.lint]\nextend-select = [\"B\"]\n",
+        ),
+        (eslint(""), eslint("no-debugger = \"gate\"\n")),
+        // As mild as every finding was.
+        (
+            findings_at("flag")
+                .replace("ruff", "eslint")
+                .replace("E501", "eqeqeq")
+                .replace("F401", "no-var"),
+            findings_at("flag")
+                .replace("ruff", "eslint")
+                .replace("E501", "eqeqeq")
+                .replace("F401", "no-var")
+                .replace(
+                    "[lints.eslint]\n",
+                    "[lints.eslint]\nno-debugger = \"flag\"\n",
+                ),
+        ),
+        (
+            LINTED
+                .replace(", lints = [\"ruff\"]", "")
+                .replace("F401 = \"flag\"\n", ""),
+            LINTED.replace("F401 = \"flag\"\n", ""),
+        ),
+    ] {
+        let out = ci_between(&base, &head);
+        assert!(out.ok, "{head}: {}\n{}", out.stdout, out.stderr);
+        assert!(!out.stdout.contains("weakens"), "{head}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn no_longer_needing_what_its_tests_run_against_is_red() {
+    let needing = |needs: &str| {
+        let env =
+            "[env]\nup = \"true\"\ndown = \"true\"\npreview = \"echo https://a.example.dev\"\n";
+        let needs = LINTED.replace(
+            "env = [\"HOME\"]",
+            &format!("env = [\"HOME\"]\nneeds = {needs}"),
+        );
+        format!("{env}{needs}")
+    };
+    for (need, how) in [
+        ("services", "it no longer gets the services of [env]"),
+        ("envtest", "it no longer gets the envtest binaries"),
+        ("preview", "it no longer gets the preview"),
+    ] {
+        let out = ci_between(&needing(&format!("[\"{need}\"]")), &needing("[]"));
+        assert_weakens(&out, &format!("weakens lint: {how}"));
+    }
+    let out = ci_between(&needing("[]"), &needing("[\"services\"]"));
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
 }
 
 #[test]

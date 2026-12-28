@@ -148,6 +148,11 @@ impl Coverage {
         }))
     }
 
+    /// Whether a check generates `file`, so its lines do not count.
+    pub(crate) fn leaves_out(&self, file: &str) -> bool {
+        self.generated.iter().any(|g| g.is_match(file))
+    }
+
     /// The changed lines no test ran, at the level the project's coverage gives them (or
     /// `[lints.coverage]` does), what was measured, and lines for the check's log about what
     /// the report names but no file of the code is. `code` is the project's code, the only
@@ -159,9 +164,7 @@ impl Coverage {
         code: &BTreeSet<String>,
     ) -> Result<Measuring, String> {
         let (mut hits, unplaced) = self.read.hits(run, code)?;
-        hits.retain(|file, _| {
-            code.contains(file) && !self.generated.iter().any(|g| g.is_match(file))
-        });
+        hits.retain(|file, _| code.contains(file) && !self.leaves_out(file));
         let measured = measure(&hits, changed);
         let (level, why) = measured.level(self.target);
         let mut found = findings(&hits, changed);
@@ -186,6 +189,77 @@ impl Coverage {
         })
     }
 }
+
+/// The endings of files no lcov report is expected to name: data, prose, markup, and the scripts,
+/// schemas and build files beside the code.
+const NO_CODE: &[&str] = &[
+    "md",
+    "mdx",
+    "rst",
+    "adoc",
+    "txt",
+    "json",
+    "jsonc",
+    "json5",
+    "jsonl",
+    "yaml",
+    "yml",
+    "toml",
+    "lock",
+    "ini",
+    "cfg",
+    "conf",
+    "properties",
+    "env",
+    "csv",
+    "tsv",
+    "xml",
+    "plist",
+    "pdf",
+    "html",
+    "css",
+    "scss",
+    "less",
+    "svg",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "ico",
+    "avif",
+    "mp3",
+    "mp4",
+    "webm",
+    "ttf",
+    "otf",
+    "woff",
+    "woff2",
+    "snap",
+    "patch",
+    "diff",
+    "nix",
+    "sh",
+    "bash",
+    "sql",
+    "proto",
+    "graphql",
+    "mod",
+    "sum",
+    "tf",
+    "gradle",
+    "kts",
+    "pbxproj",
+    "xcconfig",
+    "xcscheme",
+    "xcworkspacedata",
+    "storyboard",
+    "xib",
+    "entitlements",
+    "arb",
+    "webmanifest",
+    "cmake",
+];
 
 /// What a coverage report gave a run.
 pub(crate) struct Measuring {
@@ -254,6 +328,23 @@ impl Reader {
             format,
             glob: Glob::parse(glob.unwrap_or(default), &format!("coverage {name}"))?,
         })
+    }
+
+    /// Whether a report of its format may name `file`, by its ending.
+    pub(crate) fn may_name(&self, file: &str) -> bool {
+        let Some(ending) = Path::new(file).extension().and_then(|e| e.to_str()) else {
+            return false;
+        };
+        match self.format {
+            Format::Go => ending == "go",
+            Format::Jacoco => matches!(ending, "kt" | "kts" | "java" | "scala" | "groovy"),
+            Format::Lcov => !NO_CODE.contains(&ending.to_ascii_lowercase().as_str()),
+        }
+    }
+
+    /// The glob its report is found by.
+    pub(crate) fn report(&self) -> &str {
+        self.glob.written()
     }
 
     /// As written in `coverage`.
