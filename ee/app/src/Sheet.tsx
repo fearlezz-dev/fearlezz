@@ -47,6 +47,15 @@ export function Standing(props: { listed: Listed }) {
   );
 }
 
+/** The mark of what only a local run says: that it is one, never how it went, since it proves nothing. */
+export function LocalRun(props: { seed: string }) {
+  return (
+    <Mark level="quiet" seed={props.seed}>
+      local run
+    </Mark>
+  );
+}
+
 /** The base a work conflicts with, as a mark beside where it stands; nothing when it merges. */
 export function Conflict(props: { listed: Listed }) {
   return (

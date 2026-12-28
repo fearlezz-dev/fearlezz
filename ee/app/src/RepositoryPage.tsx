@@ -36,6 +36,7 @@ import {
   dur,
   failsMost,
   openSummary,
+  openStands,
   openWork,
   pace,
   sectionOfKey,
@@ -45,7 +46,7 @@ import {
   trend,
 } from "./repository";
 import { ReleasesSection } from "./ReleasesSection";
-import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
+import { Conflict, Jumps, LocalRun, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { commands } from "./shell/commands";
 import { Frame } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -397,14 +398,16 @@ function OpenWork(props: { works: Listed[]; now: number }) {
         <ol class="rp-rows" aria-label="Open work">
           <For each={props.works}>
             {(w) => (
-              <li class="rp-row rp-work" data-work={w.work.branch} data-listed={w.path} data-state={w.standing}>
+              <li class="rp-row rp-work" data-work={w.work.branch} data-listed={w.path} data-state={openStands(w)}>
                 <a class="rp-name" href={w.path}>
                   <b>{w.work.pull?.title || w.work.branch}</b>
                   <Show when={w.work.pull}>{(pull) => <span class="rp-mono"> #{pull().number}</span>}</Show>
                 </a>
                 <span class="rp-mono rp-detail">{w.waits.length ? w.waits.join(", ") : ago(props.now - w.active)}</span>
                 <span class="rp-end">
-                  <Standing listed={w} />
+                  <Show when={openStands(w) === "local"} fallback={<Standing listed={w} />}>
+                    <LocalRun seed={w.path} />
+                  </Show>
                   <Conflict listed={w} />
                 </span>
               </li>

@@ -31,6 +31,10 @@ export const isLocal = (listed: Listed): boolean => listed.latest?.source.kind =
  * that went, since it proves nothing of the branch. */
 export const branchStands = (main: Listed): ListedStanding | "local" => (isLocal(main) ? "local" : main.standing);
 
+/** Where an open work stands in the list of them: `local` in place of passed when its newest run
+ * was a local one, which proves nothing. Every other word stays, also that a local run failed. */
+export const openStands = (work: Listed): ListedStanding | "local" => (isLocal(work) && work.standing === "passed" ? "local" : work.standing);
+
 /** Which group a work is in: a closed pull request's is done whatever its run said, and a head
  * that conflicts with its base needs a push, also one that passed. What waits for a person is
  * theirs first. */

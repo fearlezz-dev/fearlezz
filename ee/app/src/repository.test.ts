@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { grantPath } from "./grant";
 import { pageOf, placeOf, sharedBy } from "./place";
 import type { CheckHealth, Lane, Listed } from "./proof";
-import { ListingFeed, conflictOf, dur, failedSoFar, failsMost, openSummary, openWork, pace, sectionOfKey, sections, stacked, steps, trend, upsert } from "./repository";
+import { ListingFeed, conflictOf, dur, failedSoFar, failsMost, openStands, openSummary, openWork, pace, sectionOfKey, sections, stacked, steps, trend, upsert } from "./repository";
 import { canSay, maySignIn } from "./review";
 
 const listed = (branch: string, seq: number, active: number, more: Partial<Listed> = {}): Listed => ({
@@ -96,6 +96,14 @@ describe("the repository page", () => {
     expect(failedSoFar(listed("new", 1, 1))).toBe(0);
   });
 
+  test("only a passed newest run that is local stands as local in the open work", () => {
+    const at = (standing: Listed["standing"], kind: "local" | "ci") =>
+      openStands(listed("w", 1, 1, { standing, latest: { head: "a", source: kind === "local" ? { kind, login: "mara" } : { kind, job: "proof", run_id: 1, run_attempt: 1, runner_name: "runner" }, state: "done", failed: 0 } }));
+    expect(at("passed", "local")).toBe("local");
+    expect(at("passed", "ci")).toBe("passed");
+    for (const standing of ["waits", "failed", "cancelled", "conflict", "running"] as const) expect(at(standing, "local")).toBe(standing);
+    expect(openStands(listed("new", 1, 1))).toBe("none");
+  });
 
   test("a work that changes before the listing arrives is kept until it comes", () => {
     const feed = new ListingFeed();

@@ -18,7 +18,7 @@ import { TitleFooter } from "./parts/TitleBlock";
 import type { Home, Listed, Watched } from "./proof";
 import { type Said, keepReading } from "./reading";
 import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine, workStands } from "./repositories";
-import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
+import { Conflict, Jumps, LocalRun, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./repositories.css";
@@ -299,15 +299,6 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
         </Show>
       </span>
     </li>
-  );
-}
-
-/** The mark of what only a local run says: that it is one, never how it went, since it proves nothing. */
-function LocalRun(props: { seed: string }) {
-  return (
-    <Mark level="quiet" seed={props.seed}>
-      local run
-    </Mark>
   );
 }
 
