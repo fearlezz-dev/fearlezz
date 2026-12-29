@@ -174,6 +174,8 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
         table: _,
         origins: _,
         fanned: _,
+        // In `lost_report` below.
+        shared_report: _,
     } = base;
     // A scheduled check has a floor too: its run proves the default branch on a schedule.
     let mut found: Vec<(Part, Change)> = checks
@@ -292,6 +294,8 @@ fn check_weakenings(
                     Path::new(folder).starts_with(dir)
                 });
                 found.extend(tables(base, b, copy, above));
+                let how = lost_report((base, b), (head, copy), files);
+                found.extend(how.map(|how| (Part::Check(id.clone()), how)));
             }
             found.extend(lost_code((base, b), head, None, files));
             return found;
@@ -358,6 +362,38 @@ fn check_weakenings(
         found.extend(more.map(|how| (Part::Setting("commits.types".into()), how)));
     }
     found
+}
+
+/// How the findings report that the base's check `b`, gone with its folder, had to leave is no
+/// longer asked of `copy`, a new copy of the same check. Only of one that surely follows it: the
+/// table every copy shares no longer asks for the report, or the new folder took the old project
+/// in or lies in it. Another one that says so itself may be a project of its own.
+fn lost_report(
+    (base, b): (&Config, &config::Check),
+    (head, copy): (&Config, &config::Check),
+    files: &[String],
+) -> Option<Change> {
+    if !b.always_reports() || copy.always_reports() {
+        return None;
+    }
+    let shared = |config: &Config| {
+        base.copied_from(b)
+            .is_some_and(|id| config.shared_report.contains(id))
+    };
+    // At the root every folder lies in the old one, which says nothing.
+    let follows = b.command.dir.as_deref().is_some_and(|was| {
+        let now = copy.command.dir.as_deref();
+        let took_in = now.is_none_or(|now| Path::new(was).starts_with(now))
+            && files.iter().any(|f| Path::new(f).starts_with(was));
+        took_in || now.is_some_and(|now| Path::new(now).starts_with(was))
+    });
+    (follows || shared(base) && !shared(head)).then(|| {
+        if copy.findings.is_some() {
+            "its tool may leave no findings report".into()
+        } else {
+            "it no longer reports findings".into()
+        }
+    })
 }
 
 /// How the lint tables of the head's check `h` judge its findings and its untested lines more

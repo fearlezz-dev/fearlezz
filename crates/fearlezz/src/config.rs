@@ -59,6 +59,9 @@ pub(crate) struct Config {
     /// The project folders of each check with `each`, by its id (`.` the root): a check of a
     /// folder that is no longer a project goes with it, which never weakens the proof.
     pub fanned: BTreeMap<String, Vec<String>>,
+    /// The checks with `each` whose own table asks its tool for a findings report, by id, whatever
+    /// the table of one folder says beside it.
+    pub shared_report: BTreeSet<String>,
 }
 
 /// What makes a checkout usable and runs its services. Every part is optional; a project
@@ -663,8 +666,17 @@ enum RawFindings {
 }
 
 impl RawFindings {
+    /// Whether its tool may leave no report when it found nothing.
+    fn silent(&self) -> bool {
+        match self {
+            RawFindings::Read(read) => read.silent(),
+            RawFindings::Spec { read, silent, .. } => silent.unwrap_or_else(|| read.silent()),
+        }
+    }
+
     /// The spec it says, its lint tables taken from `all`.
     fn resolve(self, all: &Lints) -> Result<FindingsSpec> {
+        let may_be_silent = self.silent();
         let (read, on, lints, level, fix, exits, silent) = match self {
             RawFindings::Read(read) => (read, Scope::Changed, Vec::new(), None, None, None, None),
             RawFindings::Spec {
@@ -697,7 +709,7 @@ impl RawFindings {
             // Config::load fills it from the settings.
             in_tests: BTreeSet::new(),
             exits: exits.unwrap_or_else(|| read.exits().iter().copied().collect()),
-            silent: silent.unwrap_or_else(|| read.silent()),
+            silent: may_be_silent,
         })
     }
 }
@@ -876,6 +888,7 @@ impl Config {
     /// marker file. One pass expands the table first: `each` fans checks out, what is turned
     /// off goes, and each release place adds its dry run.
     fn from_table(mut table: toml::Table, found: &dyn Fn(&str) -> Vec<String>) -> Result<Config> {
+        let shared_report = ask_for_report(&table);
         let fanned = expand_each(&mut table, found)?;
         // The flutter-look helpers follow its check's folders, even while it is off.
         let flutter_look = flutter_look_folders(&table)?;
@@ -1013,6 +1026,7 @@ impl Config {
             table,
             origins: presets::Origins::new(),
             fanned,
+            shared_report,
         })
     }
 
@@ -1531,6 +1545,23 @@ pub(crate) fn projects(
         found.retain(|f| !all.iter().any(|o| above(o, f)));
     }
     found
+}
+
+/// The checks of `table` with `each` whose findings ask their tool for a report also when it finds
+/// nothing, before the tables of single folders are merged in. Findings nobody can read are told
+/// where each folder's check is.
+fn ask_for_report(table: &toml::Table) -> BTreeSet<String> {
+    let Some(toml::Value::Table(checks)) = table.get("check") else {
+        return BTreeSet::new();
+    };
+    checks
+        .iter()
+        .filter(|(_, check)| check.get("each").is_some())
+        .filter_map(|(id, check)| {
+            let findings = check.get("findings")?.clone().try_into::<RawFindings>();
+            findings.is_ok_and(|raw| !raw.silent()).then(|| id.clone())
+        })
+        .collect()
 }
 
 /// Each check with `each` made one check per project folder `found` names for its marker

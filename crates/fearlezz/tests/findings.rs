@@ -1362,6 +1362,206 @@ fn silence_is_named_beside_what_else_weakens_and_for_each_copy() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A report the check of a project had to leave stays asked for when the project moves: by the
+/// shared check, whatever the new folder, and by a table of its own where the new folder holds the
+/// old project or lies in it. A project beside it that is silent by its own table may be another.
+#[test]
+fn a_project_that_moves_keeps_the_report_its_check_had_to_leave() {
+    let config = |findings: &str, own: &str| {
+        format!(
+            "[check.lint]\nrun = \"echo '[]'\"\neach = \"package.json\"\nstage = \"working\"\n\
+             {findings}\n{own}"
+        )
+    };
+    let strict = "findings = { read = \"eslint\" }";
+    let loose = "findings = { read = \"eslint\", silent = true }";
+    let own = |folder: &str, silent: bool| {
+        format!("[check.\"lint/{folder}\".findings]\nsilent = {silent}\n")
+    };
+    let none = String::new;
+    let silent = |folder: &str| {
+        vec![format!(
+            "weakens lint/{folder}: its tool may leave no findings report"
+        )]
+    };
+    let mut wrong = Vec::new();
+    for (what, was, now, gone, new, expected) in [
+        (
+            "renamed, silent by the shared check",
+            config(strict, &none()),
+            config(loose, &none()),
+            &["ee"][..],
+            &["app"][..],
+            silent("ee"),
+        ),
+        (
+            "renamed, another reader that may be silent",
+            config(strict, &none()),
+            config("findings = \"yamllint\"", &none()),
+            &["ee"],
+            &["app"],
+            silent("ee"),
+        ),
+        (
+            "renamed, no findings any more",
+            config(strict, &none()),
+            config("", &none()),
+            &["ee"],
+            &["app"],
+            vec!["weakens lint/ee: it no longer reports findings".into()],
+        ),
+        (
+            "joins one above, silent by its own table",
+            config(strict, &none()),
+            config(strict, &own("a", true)),
+            &["a/b"],
+            &["a"],
+            silent("a/b"),
+        ),
+        (
+            "split, one silent by its own table",
+            config(strict, &none()),
+            config(strict, &own("ee/x", true)),
+            &["ee"],
+            &["ee/x", "ee/y"],
+            silent("ee"),
+        ),
+        (
+            "renamed only",
+            config(strict, &none()),
+            config(strict, &none()),
+            &["ee"],
+            &["app"],
+            vec![],
+        ),
+        (
+            "beside it, silent by its own table",
+            config(strict, &none()),
+            config(strict, &own("tools", true)),
+            &["ee"],
+            &["tools"],
+            vec![],
+        ),
+        (
+            "beside it, silent as the shared check was",
+            config(loose, &own("ee", false)),
+            config(loose, &none()),
+            &["ee"],
+            &["tools"],
+            vec![],
+        ),
+        (
+            "removed",
+            config(strict, &none()),
+            config(strict, &none()),
+            &["ee"],
+            &[],
+            vec![],
+        ),
+    ] {
+        let mut files = vec![("web/package.json".to_string(), "{}\n")];
+        // A project that stays names what the shared check no longer asks, so it is only there
+        // where the shared check stays as it was.
+        if was.contains(strict) != now.contains(strict) {
+            files.clear();
+        }
+        for folder in gone {
+            files.push((format!("{folder}/package.json"), "{}\n"));
+            files.push((format!("{folder}/main.js"), "one\n"));
+        }
+        let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+        let repo = Repo::new(&was, &files);
+        repo.branch("feat/x");
+        for folder in gone {
+            std::fs::remove_file(repo.path(&format!("{folder}/package.json"))).unwrap();
+        }
+        for folder in new {
+            repo.write(&format!("{folder}/package.json"), "{}\n");
+        }
+        repo.write("fearlezz.toml", &now);
+        repo.commit("move");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        assert!(out.contains("checks to run"), "{what}: {out}");
+        let found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        if found != expected {
+            wrong.push(format!("{what}: {found:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A project above one that was removed whole, not joined, is another project.
+#[test]
+fn a_project_above_a_removed_one_may_be_silent_by_its_own_table() {
+    let config = "[check.lint]\nrun = \"echo '[]'\"\neach = \"package.json\"\nstage = \"working\"\n\
+                  findings = { read = \"eslint\" }\n";
+    let repo = Repo::new(
+        config,
+        &[("a/b/package.json", "{}\n"), ("a/b/main.js", "one\n")],
+    );
+    repo.branch("feat/x");
+    std::fs::remove_dir_all(repo.path("a/b")).unwrap();
+    repo.write("a/package.json", "{}\n");
+    let own = "[check.\"lint/a\".findings]\nsilent = true\n";
+    repo.write("fearlezz.toml", &format!("{config}{own}"));
+    repo.commit("another");
+    let out = repo.fz(&["run", "--ci"]).stdout;
+    assert!(out.contains("passed lint/a"), "{out}");
+    assert!(!out.contains("weakens"), "{out}");
+}
+
+/// The base commit's tool may leave no report where the change's does: what else the run there
+/// shows still counts.
+#[test]
+fn a_base_run_without_its_report_still_shows_its_pictures() {
+    let repo = Repo::new(
+        "[check.page]\nrun = [\"cp src/a.txt $FEARLEZZ_OUT/home.txt\", \"cat report.txt\"]\nstage = \"working\"\ntexts = \"home.txt\"\nfindings = \"eslint\"\n",
+        &[("src/a.txt", OLD), ("report.txt", "")],
+    );
+    repo.branch("feat/x");
+    repo.write("src/a.txt", "one\n");
+    repo.write("report.txt", "[]\n");
+    let out = repo.fz(&["run", "page"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let look = "look page: 1 changed";
+    assert!(out.stdout.contains(look), "{}", out.stdout);
+}
+
+/// A run without its report that ran no tests either fails for that first, and still fails once
+/// the tool may leave no report.
+#[test]
+fn a_missing_report_does_not_hide_that_no_test_ran() {
+    let repo = printing("eslint", "");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let with = |silent: bool| {
+        let rest = format!(
+            "inputs = [\"src/**\"]\ntests = {{ count = '(\\d+) passed' }}\n\
+             findings = {{ read = \"eslint\", silent = {silent} }}"
+        );
+        repo.write(
+            "fearlezz.toml",
+            &config
+                .replace("cat report.txt", "echo '0 passed' >&2")
+                .replace("findings = \"eslint\"", &rest),
+        );
+    };
+    let none = "fail lint: it ran no tests, so it proves nothing";
+    with(false);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains(none), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("left no findings report"),
+        "{}",
+        out.stdout
+    );
+    with(true);
+    let stands = repo.fz(&[]).stdout;
+    assert!(stands.contains("lint failed"), "{stands}");
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok && out.stdout.contains(none), "{}", out.stdout);
+}
+
 /// A pass that does not say its tool left a report may stand on none. The inputs are the same,
 /// so what a person said of its pictures holds, and a check whose tool may be silent stands.
 #[test]
