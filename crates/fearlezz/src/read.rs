@@ -8,6 +8,8 @@ use std::time::SystemTime;
 
 use anyhow::{Context as _, Result};
 use globset::{GlobBuilder, GlobMatcher};
+use quick_xml::Error;
+use quick_xml::events::Event;
 
 /// What a glob starts with to name files in the run's own folder.
 const OUT: &str = "$FEARLEZZ_OUT/";
@@ -17,6 +19,26 @@ pub(crate) const STDOUT: &str = "stdout.txt";
 
 /// The file in a run's folder that holds everything it printed but a stdout kept apart.
 pub(crate) const LOG: &str = "output.log";
+
+/// Which reading of test and coverage reports, of cargo's builds and of joined commands judged a
+/// run, counted up when one that passed before fails: 1 fails a report that breaks off or that
+/// nobody can read, 2 a JUnit report with a failure that a skip or tags a test printed hid, 3 one
+/// with a failure that a comment or CDATA a test printed hid, 4 a cargo build whose failed build
+/// script an old lint hid, 5 joined commands before an `|| exit 1` whose last one an old finding
+/// hid. Stored with each result, never part of its key, by which verdicts on pictures hold.
+pub(crate) const READERS: u32 = 5;
+
+/// The first of [`READERS`] that reads a JUnit report as this one does.
+pub(crate) const JUNIT_READER: u32 = 3;
+
+/// The first of [`READERS`] that reads a coverage report as this one does.
+pub(crate) const COVERAGE_READER: u32 = 1;
+
+/// The first of [`READERS`] that reads a cargo build that failed as this one does.
+pub(crate) const CARGO_READER: u32 = 4;
+
+/// The first of [`READERS`] that finds the last of joined commands before an `|| exit 1`.
+pub(crate) const JOINED_READER: u32 = 5;
 
 /// Where a run left what its tools wrote.
 #[derive(Clone, Copy)]
@@ -52,6 +74,48 @@ pub(crate) enum Source<'a> {
 pub(crate) struct Report {
     pub path: PathBuf,
     pub text: String,
+    /// Why the text of a report a glob matched is only a guess. A glob may match binary files
+    /// beside the reports, so it is for the reader of a format to say this of its own.
+    pub garbled: Option<&'static str>,
+}
+
+impl Report {
+    /// The report a glob matched at `path`, which has to open and be in UTF-8 to be proof; none
+    /// when it is from before `since`.
+    fn matched(path: PathBuf, since: SystemTime) -> std::io::Result<Option<Report>> {
+        if std::fs::metadata(&path)?.modified()? < since {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&path)?;
+        let (text, garbled) = match std::str::from_utf8(&bytes) {
+            Ok(text) => (unmarked(text), None),
+            Err(_) => (guess(&bytes), Some("is not UTF-8")),
+        };
+        Ok(Some(Report {
+            path,
+            text,
+            garbled,
+        }))
+    }
+}
+
+/// What bytes that are not UTF-8 seem to say: UTF-16 when they begin with its mark, as
+/// PowerShell writes it, else with each byte that does not fit replaced.
+fn guess(bytes: &[u8]) -> String {
+    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let (pairs, _) = rest.as_chunks::<2>();
+        String::from_utf16_lossy(&pairs.iter().copied().map(unit).collect::<Vec<u16>>())
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => wide(rest, u16::from_be_bytes),
+        _ => unmarked(&String::from_utf8_lossy(bytes)),
+    }
+}
+
+/// A text without the mark tools on Windows begin a file with.
+fn unmarked(text: &str) -> String {
+    text.strip_prefix('\u{feff}').unwrap_or(text).to_string()
 }
 
 impl Source<'_> {
@@ -68,21 +132,23 @@ impl Source<'_> {
     }
 
     /// What the tool wrote there: one text for a stream or a file (empty when it wrote none),
-    /// or each report a glob matches. A glob that matches no report this run wrote is an
-    /// error saying `what` it looked for.
+    /// or each report a glob matches. A file that is there but cannot be read is an error, as
+    /// is a glob that matches no report this run wrote, saying `what` it looked for.
     pub(crate) fn read(self, run: &Run<'_>, what: &str) -> Result<Vec<Report>, String> {
-        // A byte that is not UTF-8 (Latin-1 output, binary data) never empties the text.
         let report = |path: PathBuf| {
-            let bytes = std::fs::read(&path).unwrap_or_default();
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            Report { path, text }
+            let text = text(&path)?;
+            Ok::<_, String>(Report {
+                path,
+                text,
+                garbled: None,
+            })
         };
         let stdout = run.out.join(STDOUT);
         Ok(match self {
-            Source::Stdout => vec![report(stdout)],
+            Source::Stdout => vec![report(stdout)?],
             Source::Output => {
-                let mut log = report(run.out.join(LOG));
-                log.text.push_str(&report(stdout).text);
+                let mut log = report(run.out.join(LOG))?;
+                log.text.push_str(&report(stdout)?.text);
                 vec![log]
             }
             Source::Out { file, else_stdout } => {
@@ -91,11 +157,26 @@ impl Source<'_> {
                     stdout
                 } else {
                     file
-                })]
+                })?]
             }
             Source::Glob(glob) => return glob.reports(run, what),
         })
     }
+}
+
+/// The text of a file a run may have left, empty when it left none. A byte that is not UTF-8
+/// (Latin-1 output, binary data) never empties it, and the mark tools on Windows begin a file
+/// with is no part of it. The error names the file.
+pub(crate) fn text(path: &Path) -> Result<String, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            return Err(format!("{}: {e}", name.to_string_lossy()));
+        }
+    };
+    Ok(unmarked(&String::from_utf8_lossy(&bytes)))
 }
 
 /// A glob a check names files by, as written: from `$FEARLEZZ_OUT` when it starts so.
@@ -176,7 +257,7 @@ impl Glob {
 
     /// Every report it matches that `run` wrote: in `$FEARLEZZ_OUT` for a glob that starts
     /// there, otherwise from the check's folder (or the root), changed since the run began.
-    /// None is an error saying `what` it looked for.
+    /// None is an error saying `what` it looked for, as is one that cannot be opened.
     fn reports(&self, run: &Run<'_>, what: &str) -> Result<Vec<Report>, String> {
         let folder = run.folder.map(|f| run.root.join(f));
         let base = if self.written.starts_with(OUT) {
@@ -184,20 +265,14 @@ impl Glob {
         } else {
             folder.as_deref().unwrap_or(run.root)
         };
-        let reports: Vec<Report> = self
-            .matches(base, false)
-            .into_iter()
-            .map(|rel| base.join(rel))
-            .filter(|path| {
-                std::fs::metadata(path)
-                    .and_then(|m| m.modified())
-                    .is_ok_and(|m| m >= run.since)
-            })
-            .filter_map(|path| {
-                let text = std::fs::read_to_string(&path).ok()?;
-                Some(Report { path, text })
-            })
-            .collect();
+        let mut reports = Vec::new();
+        for rel in self.matches(base, false) {
+            let path = base.join(rel);
+            let shown = run.shown(&path);
+            let report = Report::matched(path, run.since)
+                .map_err(|e| format!("the {what} {shown} cannot be opened: {e}"))?;
+            reports.extend(report);
+        }
         if reports.is_empty() {
             return Err(format!(
                 "no {what} matching {} written by this run; the runner wrote none, or wrote it \
@@ -206,6 +281,138 @@ impl Glob {
             ));
         }
         Ok(reports)
+    }
+}
+
+/// An XML report, read one event at a time. A careless reporter (an unescaped `<` in its
+/// output) is read past where that loses none of the report's own elements.
+pub(crate) struct Xml<'t> {
+    text: &'t str,
+    /// The elements that say something, the outermost ones included.
+    elements: &'t [&'t str],
+    reader: quick_xml::Reader<&'t [u8]>,
+    /// The outermost element, how many of its name are open now, and at most were.
+    outer: Option<String>,
+    open: usize,
+    deepest: usize,
+    /// Whether it held any of `elements`, so it is a report and not another kind of file.
+    pub seen: bool,
+    /// Where a mistake starts that took some of `elements` with it, the first one.
+    lost: Option<usize>,
+}
+
+impl<'t> Xml<'t> {
+    pub(crate) fn new(text: &'t str, elements: &'t [&'t str]) -> Self {
+        let mut reader = quick_xml::Reader::from_str(text);
+        reader.config_mut().check_end_names = false;
+        reader.config_mut().allow_unmatched_ends = true;
+        Xml {
+            text,
+            elements,
+            reader,
+            outer: None,
+            open: 0,
+            deepest: 0,
+            seen: false,
+            lost: None,
+        }
+    }
+
+    /// The next event, none at the end or where nothing more can be read.
+    pub(crate) fn next(&mut self) -> Option<Event<'t>> {
+        loop {
+            let at = self.at();
+            let event = match self.reader.read_event() {
+                Ok(Event::Eof) => return None,
+                Ok(event) => event,
+                Err(why) => {
+                    // The reader ends at any other mistake, wherever it stands.
+                    let on = matches!(why, Error::IllFormed(_)) && self.at() > at;
+                    let until = if on { self.at() } else { self.text.len() };
+                    if self.tags(at, until).any(|tag| self.names(tag)) {
+                        self.lost.get_or_insert(at);
+                    }
+                    if on {
+                        continue;
+                    }
+                    return None;
+                }
+            };
+            // Comments and CDATA may hold any text.
+            let any = matches!(event, Event::Comment(_) | Event::CData(_));
+            if !any && self.swallows(at) {
+                self.lost.get_or_insert(at);
+            }
+            match &event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    let full = tag.name();
+                    let name = full.as_ref();
+                    self.seen |= self.elements.contains(&tag.local_name().as_ref());
+                    if self.open == 0 {
+                        self.outer = Some(name.to_string());
+                    }
+                    if matches!(event, Event::Start(_)) && self.outer.as_deref() == Some(name) {
+                        self.open += 1;
+                        self.deepest = self.deepest.max(self.open);
+                    }
+                }
+                Event::End(tag) if self.outer.as_deref() == Some(tag.name().as_ref()) => {
+                    self.open = self.open.saturating_sub(1);
+                }
+                _ => {}
+            }
+            return Some(event);
+        }
+    }
+
+    /// Where in the text the next event starts.
+    pub(crate) fn at(&self) -> usize {
+        usize::try_from(self.reader.buffer_position()).unwrap_or(usize::MAX)
+    }
+
+    /// What follows each `<` of the text between two places, the first one's own included.
+    fn tags(&self, from: usize, until: usize) -> impl Iterator<Item = &'t str> {
+        let part = self.text.get(from..until).unwrap_or_default();
+        part.trim_start_matches('<').split('<')
+    }
+
+    /// Whether what follows a `<` starts one of `elements`.
+    fn names(&self, tag: &str) -> bool {
+        let name = tag.split(|c: char| c.is_whitespace() || c == '/' || c == '>');
+        name.take(1).any(|name| self.elements.contains(&name))
+    }
+
+    /// Whether what was read from `at` as one tag ran on over one of `elements`. A quote too many
+    /// or an unescaped `<` takes all up to a quote further down, and a `List<? extends A>` all up
+    /// to the `?>` of a `Class<?>`. XML allows no `<` in a tag, so what is there is lost, also
+    /// where the quotes happen to match.
+    fn swallows(&self, at: usize) -> bool {
+        let mut inside = self.tags(at, self.at()).skip(1);
+        inside.any(|tag| self.names(tag))
+    }
+
+    /// Once read to its end: how the text stops before the report does, or where it cannot be
+    /// read, if so. Another kind of file, whatever tags it holds, does neither.
+    pub(crate) fn breaks_off(&self) -> Option<String> {
+        let rest = self.text.trim_start().strip_prefix('<')?;
+        let Some(outer) = &self.outer else {
+            let name = rest.split(char::is_whitespace).next().unwrap_or(rest);
+            let starts = |e: &&str| !name.is_empty() && e.starts_with(name);
+            let report = rest.starts_with("?xml") || self.elements.iter().any(starts);
+            return report.then(|| "breaks off before its first element".into());
+        };
+        if !self.seen {
+            return None;
+        }
+        // An unescaped `<` right before the closing tag can swallow it.
+        let close = format!("</{outer}>");
+        let swallowed = self.deepest == 1 && self.text.trim_end().ends_with(&close);
+        if self.open > 0 && !swallowed {
+            return Some(format!("breaks off before its closing `{close}`"));
+        }
+        let from = self.text.get(self.lost?..)?;
+        let start: String = from.chars().take(40).collect();
+        Some(format!("cannot be read past `{}`", start.escape_debug()))
     }
 }
 
@@ -221,6 +428,13 @@ pub(crate) enum Place {
 }
 
 impl Run<'_> {
+    /// A report's path as a person finds it: from `$FEARLEZZ_OUT`, or from the root.
+    pub(crate) fn shown(&self, report: &Path) -> String {
+        let below = report.strip_prefix(self.out);
+        let below = below.or_else(|_| report.strip_prefix(self.root));
+        below.unwrap_or(report).to_string_lossy().into_owned()
+    }
+
     /// Where a path a tool names is: a `file://` URI or absolute path inside the checkout,
     /// or a relative path from the check's folder first (the root may hold a file of the same
     /// name), then from the root.
@@ -331,6 +545,18 @@ mod tests {
             panic!("a lone [ is no glob");
         };
         assert!(format!("{e:#}").starts_with("tests junit \"[\": "), "{e:#}");
+    }
+
+    /// One that goes between the match and the read may have named a failure.
+    #[test]
+    fn a_matched_report_that_is_gone_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("junit.xml");
+        assert_eq!(text(&path).unwrap(), "");
+        let Err(why) = Report::matched(path, SystemTime::UNIX_EPOCH) else {
+            panic!("a report that is gone says nothing");
+        };
+        assert_eq!(why.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]

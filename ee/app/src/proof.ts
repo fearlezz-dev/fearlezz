@@ -448,6 +448,12 @@ runs: Array<Run>,
  */
 review?: Review | null, 
 /**
+ * What was asked of it, from its pull request's description, with where each part stands on
+ * its newest head. Not named `asked`, which pages from before the host sent it read as
+ * another shape.
+ */
+what_for?: AskedShown | null, 
+/**
  * Every verdict given on its pictures.
  */
 verdicts?: Array<PictureVerdict>, 
@@ -551,7 +557,12 @@ closed: boolean, } | { "kind": "review",
 /**
  * The review, none while the work has no head.
  */
-review?: Review | null, } | { "kind": "note", 
+review?: Review | null, 
+/**
+ * What was asked of the work, where its parts stand now, none when its pull request's
+ * description does not say. It stands on what the review does, so they come together.
+ */
+what_for?: AskedShown | null, } | { "kind": "note", 
 /**
  * The note as it is now.
  */
@@ -578,6 +589,10 @@ withdrawn?: Array<NamedPicture>,
  * The verdicts a person took back of their own, with nothing else on those pictures.
  */
 undone?: Array<Undone>, 
+/**
+ * The pictures of which a person took back everything of their own, and nothing else.
+ */
+mine?: Array<Mine>, 
 /**
  * The notes the verdicts resolved, as they are now.
  */
@@ -612,6 +627,20 @@ picture: string,
 key: string, 
 /**
  * Whose verdict it was.
+ */
+by: string, };
+
+export type Mine = { 
+/**
+ * The check that took the picture.
+ */
+check: string, 
+/**
+ * Its name in the look.
+ */
+picture: string, 
+/**
+ * Whose it was.
  */
 by: string, };
 
@@ -661,7 +690,13 @@ key?: string,
  * Whether the person was shown that only their own looks right is taken back, as on a film that
  * varies by itself: refused when the picture is no such film, whose every looks right would go.
  */
-own?: boolean, };
+own?: boolean, 
+/**
+ * Whether it is the person's Undo of what they said last: on any picture everything of their own
+ * goes ([`Mine`]), and nothing of anyone else. Sent with `own`, so a host that does not know it
+ * refuses it, or on a film that varies by itself takes back only their own too.
+ */
+mine?: boolean, };
 
 export type Say = "looks_right" | "take_back";
 
@@ -750,6 +785,79 @@ merge_withdrawn?: string | null,
  * review stored before the host sent it, until [`Review::titled`].
  */
 title: ReviewTitle, };
+
+export type AskedShown = { 
+/**
+ * The head whose proof the parts stand on.
+ */
+head: string, 
+/**
+ * What the work is for, in one line.
+ */
+purpose: string, 
+/**
+ * Every part, dropped ones too, in the order they were asked.
+ */
+parts?: Array<AskedShownPart>, };
+
+export type AskedShownPart = { 
+/**
+ * What should change, in one line.
+ */
+text: string, 
+/**
+ * What it said before, oldest first.
+ */
+was?: Array<string>, 
+/**
+ * Why it was dropped, when it was.
+ */
+dropped?: string | null, 
+/**
+ * Where it stands; none for a dropped part.
+ */
+stands?: AskedStands | null, 
+/**
+ * The first pictures its links name, as `check/name`, those to look at first.
+ */
+pictures?: Array<string>, };
+
+export type AskedStands = { 
+/**
+ * What they come to.
+ */
+standing: AskedStanding, 
+/**
+ * Each link, in the part's order.
+ */
+links?: Array<AskedLinkStands>, };
+
+export type AskedLinkStands = { 
+/**
+ * The link.
+ */
+link: AskedLink, 
+/**
+ * Where it stands by itself.
+ */
+standing: AskedStanding, 
+/**
+ * Why, in a few words.
+ */
+why: string, };
+
+export type AskedLink = { 
+/**
+ * The check's id.
+ */
+check: string, 
+/**
+ * The name of a test, with or without its class, or of a picture, in which `*` stands for
+ * any text. None names only the whole check.
+ */
+name?: string | null, };
+
+export type AskedStanding = "shown" | "waits" | "weak" | "nothing";
 
 export type Stuck = { 
 /**
@@ -1721,6 +1829,39 @@ reused?: string | null,
  */
 on_main?: OnMain | null, 
 /**
+ * How many proofs it left, such as pictures and texts, when its findings report and every
+ * line of its `proof.jsonl` could be read; the files themselves may still not be. An older
+ * Fearlezz passed a check with one it could not read and did not say so, so a pass of a
+ * check that takes pictures or reports findings stands in for a run only with this; none
+ * left (0) says so too.
+ */
+proofs_read?: number | null, 
+/**
+ * Whether its tool left a findings report, where that was noted. An older Fearlezz passed a
+ * tool that left none though it always writes one, so a pass of such a check stands in for a
+ * run only when this says it did.
+ */
+report_left?: boolean | null, 
+/**
+ * Whether the last of the commands its step joins ran and gave the exit, for a pass of a
+ * check with findings that ended badly: its findings explain that exit only then. An older
+ * Fearlezz passed one whose last command never ran and did not say so, so such a pass stands
+ * in for a run only with this.
+ */
+joined_judged?: boolean | null, 
+/**
+ * Whether its recording got what the check asks for, for a pass of a check that records and
+ * has findings, whose exit those explain. An older Fearlezz let them explain a recording that
+ * failed and did not say so, so such a pass stands in for a run only with this.
+ */
+recording_judged?: boolean | null, 
+/**
+ * Which reading of JUnit and coverage reports judged it, counted up when a report that
+ * passed before fails. An older Fearlezz passed one that breaks off and did not say so, so
+ * a pass of a check that reads such a report stands in for a run only with this.
+ */
+readers?: number | null, 
+/**
  * The whole command.
  */
 run: string, 
@@ -1926,3 +2067,5 @@ export const UNSHOWN_HEAD = "What this proof does not show";
 export const RED_NEXT = "change a test so it fails without the fix; when the change fixes no bug, its pull request title does not start with fix: (nor, before there is one, any of its commits)";
 
 export const DID_NOT_RUN_FIX = "make the check run on the base commit";
+
+export const ASKED_STANDS: Record<AskedStanding, string> = { shown: "shown", waits: "waits for your look", weak: "weak", nothing: "nothing shows this" };

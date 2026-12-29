@@ -29,7 +29,7 @@ fn make(cookie: Option<&str>, headers: &[(&str, &str)], branch: &str) -> Answer 
 }
 
 /// A link to the work of `branch` made by `writer`: its path on the app origin and its id.
-fn link(writer: &str, branch: &str) -> (String, String) {
+pub(crate) fn link(writer: &str, branch: &str) -> (String, String) {
     let answer = make(Some(writer), &[], branch);
     assert_eq!(answer.status, 201, "{}", answer.text());
     let made = answer.json();
@@ -75,7 +75,7 @@ fn grant(run: &str, share: Option<&str>) -> Answer {
 }
 
 /// A finished CI run of pull request `number` of `owner/shared` with the pictures of `shots`.
-fn shared_with_pictures(number: u64, branch: &str) -> (Job, String) {
+pub(crate) fn shared_with_pictures(number: u64, branch: &str) -> (Job, String) {
     let job = Job::pull("owner/shared", number, branch).at(&commit(&format!("s{number}")), number);
     let run = job.open(&["screens"]);
     run_with_pictures(&job, &run.id);

@@ -1,5 +1,92 @@
 # Changelog
 
+## [0.18.10](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.9...v0.18.10) (2026-12-29)
+
+
+### Bug Fixes
+
+* a failure a printed comment or CDATA hides no longer passes ([#299](https://github.com/fearlezz-dev/fearlezz/issues/299)) ([edaebfa](https://github.com/fearlezz-dev/fearlezz/commit/edaebfa4b6659e36ab6afe283bbce87453a6f26d))
+
+## [0.18.9](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.8...v0.18.9) (2026-12-29)
+
+
+### Bug Fixes
+
+* a failed test that prints report tags no longer passes ([#297](https://github.com/fearlezz-dev/fearlezz/issues/297)) ([5bf0ead](https://github.com/fearlezz-dev/fearlezz/commit/5bf0eadc2f9b628383f6d19b442161f747330423))
+
+## [0.18.8](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.7...v0.18.8) (2026-12-29)
+
+
+### Bug Fixes
+
+* setup sync keeps a project's own agent hooks ([#295](https://github.com/fearlezz-dev/fearlezz/issues/295)) ([3e2dd26](https://github.com/fearlezz-dev/fearlezz/commit/3e2dd26648708782d0c7c5397351373a2206ea2f))
+
+## [0.18.7](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.6...v0.18.7) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check whose recording failed never passes, and says that its recording failed ([#293](https://github.com/fearlezz-dev/fearlezz/issues/293)) ([1d8268e](https://github.com/fearlezz-dev/fearlezz/commit/1d8268e7be8e9189dd941c3b64fd8c10f0578cb0))
+
+## [0.18.6](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.5...v0.18.6) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check is gone when its project moved to where no_proof already left it out ([#291](https://github.com/fearlezz-dev/fearlezz/issues/291)) ([23c75f0](https://github.com/fearlezz-dev/fearlezz/commit/23c75f0cd88acce63ccf74cdabc98d51fb837e40))
+
+## [0.18.5](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.4...v0.18.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check lost where its project moved, or when each names another file, is named ([#288](https://github.com/fearlezz-dev/fearlezz/issues/288)) ([d63dcd4](https://github.com/fearlezz-dev/fearlezz/commit/d63dcd44bff60f77ed6e4d0e718852a4366507ca))
+
+## [0.18.4](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.3...v0.18.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* a tool that always leaves a findings report fails its check without one ([#285](https://github.com/fearlezz-dev/fearlezz/issues/285)) ([026ad44](https://github.com/fearlezz-dev/fearlezz/commit/026ad44d9340cc2e716b994d12c7f4cb430ddd44))
+
+## [0.18.3](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.2...v0.18.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* the floor names what a change takes from coverage, lints, needs and commit types ([#282](https://github.com/fearlezz-dev/fearlezz/issues/282)) ([6616d04](https://github.com/fearlezz-dev/fearlezz/commit/6616d0445ae38ccdcfc8b8f430210bce0d04530d))
+
+## [0.18.2](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.1...v0.18.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* an old finding no longer hides a joined command that never ran ([#281](https://github.com/fearlezz-dev/fearlezz/issues/281)) ([605f6ae](https://github.com/fearlezz-dev/fearlezz/commit/605f6ae46d7a6fc4c6bb6c0ff2d29d9f3993c822))
+* every still is listed when several Flutter test files take them at once ([#278](https://github.com/fearlezz-dev/fearlezz/issues/278)) ([bc0c97d](https://github.com/fearlezz-dev/fearlezz/commit/bc0c97d576078161ca022c46c60b6d1fcea8ab2f))
+
+## [0.18.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.0...v0.18.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* a CI run in one job reads its base before anything of the change runs ([#274](https://github.com/fearlezz-dev/fearlezz/issues/274)) ([801b611](https://github.com/fearlezz-dev/fearlezz/commit/801b611feaf268f286b512049a6a9452ba79a74f))
+* a JUnit or coverage report nobody can read whole fails its check ([#275](https://github.com/fearlezz-dev/fearlezz/issues/275)) ([f385446](https://github.com/fearlezz-dev/fearlezz/commit/f385446fb3dd2d2aea46432e8b80f57a6d533b90))
+* a thin icon drawn smaller in a still is a change ([#277](https://github.com/fearlezz-dev/fearlezz/issues/277)) ([9c0c972](https://github.com/fearlezz-dev/fearlezz/commit/9c0c9726c65a4afafbb2f47e9f3c217133c949c5))
+
+## [0.18.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.17.0...v0.18.0) (2026-12-28)
+
+
+### Features
+
+* a film that varies by itself asks nobody to look, and its page says why ([#268](https://github.com/fearlezz-dev/fearlezz/issues/268)) ([bc03e68](https://github.com/fearlezz-dev/fearlezz/commit/bc03e6884aad43c089e5b29c696525fe768b6711))
+* a film that varies by itself is told from one the change made different ([#272](https://github.com/fearlezz-dev/fearlezz/issues/272)) ([5e7c257](https://github.com/fearlezz-dev/fearlezz/commit/5e7c257fbfd3a8951a5d34c85ecc670a21576689))
+* a work's page says what was asked and where each part stands ([#266](https://github.com/fearlezz-dev/fearlezz/issues/266)) ([2482bbc](https://github.com/fearlezz-dev/fearlezz/commit/2482bbc64a7371117ee886306d458a07aed86c49))
+
+
+### Bug Fixes
+
+* a report nobody can read fails its check however well the tool ended ([#271](https://github.com/fearlezz-dev/fearlezz/issues/271)) ([a676e17](https://github.com/fearlezz-dev/fearlezz/commit/a676e177e71875e195d086727f2932da1a3d2737))
+
 ## [0.17.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.16.0...v0.17.0) (2026-12-28)
 
 

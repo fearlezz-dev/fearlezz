@@ -10,6 +10,8 @@
 mod access;
 #[path = "host/admin.rs"]
 mod admin;
+#[path = "host/asked.rs"]
+mod asked;
 #[path = "host/browser.rs"]
 mod browser;
 #[path = "host/conflicts.rs"]
@@ -473,6 +475,14 @@ fn main() {
             said::taking_everything_back_leaves_words_on_other_content,
         ),
         (
+            "undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own",
+            said::undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own,
+        ),
+        (
+            "a_looks_right_and_its_undo_in_one_ask_come_to_nothing",
+            said::a_looks_right_and_its_undo_in_one_ask_come_to_nothing,
+        ),
+        (
             "a_late_ask_never_undoes_what_was_said_after_it",
             said::a_late_ask_never_undoes_what_was_said_after_it,
         ),
@@ -571,6 +581,26 @@ fn main() {
         (
             "what_a_proof_does_not_show_reaches_its_page_once",
             what_a_proof_does_not_show_reaches_its_page_once,
+        ),
+        (
+            "what_was_asked_stands_on_what_the_newest_head_showed",
+            asked::what_was_asked_stands_on_what_the_newest_head_showed,
+        ),
+        (
+            "a_leg_that_runs_again_keeps_what_the_gate_showed_of_its_other_checks",
+            asked::a_leg_that_runs_again_keeps_what_the_gate_showed_of_its_other_checks,
+        ),
+        (
+            "a_leg_that_stopped_shows_no_part_until_it_proved_again",
+            asked::a_leg_that_stopped_shows_no_part_until_it_proved_again,
+        ),
+        (
+            "an_edited_description_moves_what_was_asked_and_never_where_it_stands",
+            asked::an_edited_description_moves_what_was_asked_and_never_where_it_stands,
+        ),
+        (
+            "what_was_asked_is_seen_by_whoever_sees_the_work",
+            asked::what_was_asked_is_seen_by_whoever_sees_the_work,
         ),
         (
             "a_rerun_whose_gate_plans_nothing_proves_the_head",
@@ -727,6 +757,10 @@ fn main() {
         (
             "an_early_yes_taken_back_counts_no_more",
             early::an_early_yes_taken_back_counts_no_more,
+        ),
+        (
+            "undoing_ones_last_takes_ones_own_early_yeses_too",
+            early::undoing_ones_last_takes_ones_own_early_yeses_too,
         ),
         (
             "a_note_outweighs_an_early_yes",
@@ -977,6 +1011,22 @@ fn main() {
             varying::an_open_page_hears_only_evidence_of_files_the_host_knows,
         ),
         (
+            "a_part_linked_to_a_film_stands_by_the_evidence_the_host_believes",
+            varying::a_part_linked_to_a_film_stands_by_the_evidence_the_host_believes,
+        ),
+        (
+            "a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs",
+            varying::a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs,
+        ),
+        (
+            "a_gate_is_done_though_its_legs_cannot_be_read",
+            varying::a_gate_is_done_though_its_legs_cannot_be_read,
+        ),
+        (
+            "a_gate_hears_legs_its_page_no_longer_shows",
+            varying::a_gate_hears_legs_its_page_no_longer_shows,
+        ),
+        (
             "a_run_is_done_and_asks_though_its_evidence_cannot_be_read",
             varying::a_run_is_done_and_asks_though_its_evidence_cannot_be_read,
         ),
@@ -1165,6 +1215,22 @@ fn main() {
             push::a_browser_its_push_service_says_is_gone_is_forgotten,
         ),
         ("which_kinds_push_is_kept", push::which_kinds_push_is_kept),
+        (
+            "choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last",
+            push::choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last,
+        ),
+        (
+            "only_an_earlier_save_of_the_same_page_comes_too_late",
+            push::only_an_earlier_save_of_the_same_page_comes_too_late,
+        ),
+        (
+            "a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved",
+            push::a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved,
+        ),
+        (
+            "turns_older_than_a_day_go_with_the_persons_next_save",
+            push::turns_older_than_a_day_go_with_the_persons_next_save,
+        ),
         (
             "the_service_worker_and_manifest_are_served_from_the_root",
             push::the_service_worker_and_manifest_are_served_from_the_root,

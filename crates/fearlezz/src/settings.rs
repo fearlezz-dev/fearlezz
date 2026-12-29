@@ -26,6 +26,27 @@ use crate::names::{self, Named};
 
 const MANAGED: &str = "Managed by Fearlezz from [settings] in fearlezz.toml; change it there.";
 
+/// A hooks file, or the config's hooks for one, with something else where a list of hooks
+/// belongs, so writing would lose hooks. A sync stops at it and writes nothing; the settings
+/// check gives it as a finding.
+#[derive(Debug)]
+struct WrongShape {
+    path: String,
+    says: String,
+}
+
+impl WrongShape {
+    const FIX: &str = "correct it by hand, then run fearlezz setup sync";
+}
+
+impl std::fmt::Display for WrongShape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}; {}", self.path, self.says, Self::FIX)
+    }
+}
+
+impl std::error::Error for WrongShape {}
+
 /// A tool Fearlezz writes settings for; its row in `TOOLS` says how.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tool {
@@ -199,7 +220,7 @@ impl Shipped {
                     .filter_map(|agent| hooks_file(agent).map(|file| (agent, file)))
                     .map(|(agent, file)| {
                         let hooks: Table = serde_json::from_value(agent.settings())?;
-                        json_file(root, file, &hooks, false, &[], layout.clone())
+                        json_file(root, file, &hooks, Some(agent), false, &[], layout.clone())
                     })
                     .collect::<Result<_>>()?
             }
@@ -377,6 +398,32 @@ impl Settings {
         }
     }
 
+    /// Whether what `[settings.claude]` says of hooks, if anything, is a list per event.
+    /// Judged when written, not when read: a base branch's config that has it wrong still has
+    /// to load, for the change that repairs it.
+    fn claude_hooks_fit(&self) -> Result<(), WrongShape> {
+        let wrong = |says: String| WrongShape {
+            path: crate::config::FILE.to_string(),
+            says,
+        };
+        let Some(hooks) = self.tools.get(&Tool::Claude).and_then(|t| t.get("hooks")) else {
+            return Ok(());
+        };
+        let Value::Table(events) = hooks else {
+            return Err(wrong(format!(
+                "[settings.claude] hooks must be a table, not of type {}",
+                hooks.type_str()
+            )));
+        };
+        match events.iter().find(|(_, list)| !list.is_array()) {
+            Some((event, list)) => Err(wrong(format!(
+                "[settings.claude.hooks] {event} must be a list, not of type {}",
+                list.type_str()
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The files these settings may touch, as input globs.
     pub(crate) fn globs(&self) -> Vec<String> {
         let mut globs = self.files();
@@ -419,6 +466,26 @@ impl Settings {
                 }
             })
             .collect()
+    }
+
+    /// Whether the settings written here turn on `rule` of `tool` beside its lint table, for a
+    /// tool whose file otherwise runs the listed ones alone.
+    pub(crate) fn turn_on(&self, tool: lints::Tool, rule: &str) -> bool {
+        let (tool, on): (Tool, fn(&Table, &str) -> bool) = match tool {
+            lints::Tool::Ruff => (Tool::Ruff, ruff_turns_on),
+            lints::Tool::Biome => (Tool::Biome, biome_turns_on),
+            lints::Tool::Oxlint => (Tool::Oxlint, oxlint_turns_on),
+            lints::Tool::Golangci => (Tool::Golangci, golangci_turns_on),
+            lints::Tool::Clippy
+            | lints::Tool::Rustc
+            | lints::Tool::Dart
+            | lints::Tool::Eslint
+            | lints::Tool::Ktlint
+            | lints::Tool::Detekt
+            | lints::Tool::Coverage
+            | lints::Tool::Fearlezz => return false,
+        };
+        self.tools.get(&tool).is_some_and(|table| on(table, rule))
     }
 
     /// How `head` tunes the tools that judge code differently: any setting added, removed or
@@ -558,7 +625,13 @@ impl Settings {
                     .filter(|keys| given(&table, keys))
                     .collect();
                 let layout = self.layout(root)?;
-                vec![json_file(root, &path, &table, comments, &owned, layout)?]
+                let agent = (tool == Tool::Claude).then_some(Agent::Claude);
+                if agent.is_some() {
+                    self.claude_hooks_fit()?;
+                }
+                vec![json_file(
+                    root, &path, &table, agent, comments, &owned, layout,
+                )?]
             }
             Write::Whole => {
                 let ext = Path::new(&path)
@@ -679,8 +752,14 @@ impl Settings {
             why: Some("shared settings keep every project's tools alike".into()),
             anywhere: true,
         };
-        let mut found: Vec<Finding> = self
-            .render(root)?
+        let rendered = match self.render(root) {
+            Ok(files) => files,
+            Err(e) => {
+                let wrong = e.downcast::<WrongShape>()?;
+                return Ok(vec![finding(wrong.path, wrong.says, WrongShape::FIX)]);
+            }
+        };
+        let mut found: Vec<Finding> = rendered
             .into_iter()
             .map(|(path, _)| {
                 let from = if SKILL_FILES.iter().any(|(_, file)| *file == path) {
@@ -1165,12 +1244,14 @@ fn merge_toml(into: &mut toml_edit::Table, from: &toml_edit::Table) {
 /// A JSON file with the settings merged in; other keys stay. With `comments`, the file may
 /// hold comments and trailing commas (tsconfig.json does); they do not survive the rewrite.
 /// Each of `owned`, a path of keys, is written whole from the settings, so a key there that
-/// they no longer name goes. A file that indents already keeps its indentation, so the
+/// they no longer name goes. In the file of an `agent`'s hooks, the project's own hooks stay
+/// beside Fearlezz's. A file that indents already keeps its indentation, so the
 /// project's formatter agrees with the rewrite.
 fn json_file(
     root: &Path,
     path: &str,
     table: &Table,
+    agent: Option<Agent>,
     comments: bool,
     owned: &[&[&str]],
     mut layout: Layout,
@@ -1192,7 +1273,16 @@ fn json_file(
             }
         }
     }
-    merge_json(&mut doc, serde_json::to_value(table)?);
+    let mut wanted = serde_json::to_value(table)?;
+    if let Some(agent) = agent {
+        agent
+            .keep_project_hooks(&doc, &mut wanted)
+            .map_err(|says| WrongShape {
+                path: path.to_string(),
+                says,
+            })?;
+    }
+    merge_json(&mut doc, wanted);
     if let Some(own) = text.as_deref().and_then(json_indent) {
         own.clone_into(&mut layout.indent);
     }
@@ -1567,6 +1657,102 @@ fn ktlint_lint_table(lints: &Lints) -> Table {
             (format!("ktlint_{set}_{rule}"), Value::String(state.into()))
         })
         .collect()
+}
+
+/// The value at `keys` below `table`.
+fn at<'t>(table: &'t Table, keys: &[&str]) -> Option<&'t Value> {
+    let (first, rest) = keys.split_first()?;
+    rest.iter()
+        .try_fold(table.get(*first)?, |value, key| value.get(*key))
+}
+
+/// The words of the list at `keys` below `table`.
+fn words<'t>(table: &'t Table, keys: &[&str]) -> impl Iterator<Item = &'t str> {
+    let list = at(table, keys).and_then(Value::as_array);
+    list.into_iter().flatten().filter_map(Value::as_str)
+}
+
+/// `table` and each of its `overrides`.
+fn with_overrides(table: &Table) -> impl Iterator<Item = &Table> {
+    let overrides = table.get("overrides").and_then(Value::as_array);
+    std::iter::once(table).chain(overrides.into_iter().flatten().filter_map(Value::as_table))
+}
+
+/// Whether a rule's setting in a JSON config turns it on: its level, alone, first in a list or
+/// as `level` beside its options.
+fn is_on(setting: &Value) -> bool {
+    match setting {
+        Value::String(level) => !matches!(level.as_str(), "off" | "allow" | "none"),
+        Value::Integer(level) => *level != 0,
+        Value::Boolean(on) => *on,
+        Value::Array(parts) => parts.first().is_some_and(is_on),
+        Value::Table(parts) => parts.get("level").is_some_and(is_on),
+        Value::Float(_) | Value::Datetime(_) => false,
+    }
+}
+
+fn ruff_turns_on(table: &Table, rule: &str) -> bool {
+    let lists: [&[&str]; 4] = [
+        &["lint", "select"],
+        &["lint", "extend-select"],
+        &["select"],
+        &["extend-select"],
+    ];
+    table.contains_key("extend")
+        || lists
+            .iter()
+            .flat_map(|keys| words(table, keys))
+            .any(|family| lints::ruff_selects(family, rule))
+}
+
+fn biome_turns_on(table: &Table, rule: &str) -> bool {
+    let whole = |rules: &Table| {
+        ["preset", "recommended", "all"]
+            .iter()
+            .any(|key| rules.get(*key).is_some_and(is_on))
+    };
+    table.contains_key("extends")
+        || with_overrides(table).any(|table| {
+            // A domain turns on rules of any group.
+            let mut domains = at(table, &["linter", "domains"])
+                .and_then(Value::as_table)
+                .into_iter()
+                .flat_map(Table::values);
+            let rules = at(table, &["linter", "rules"]).and_then(Value::as_table);
+            domains.any(is_on)
+                || rules.is_some_and(|rules| {
+                    let (group, name) = rule.split_once('/').unwrap_or(("", rule));
+                    whole(rules)
+                        || match rules.get(group) {
+                            Some(Value::Table(group)) => {
+                                whole(group) || group.get(name).is_some_and(is_on)
+                            }
+                            Some(level) => is_on(level),
+                            None => false,
+                        }
+                })
+        })
+}
+
+fn oxlint_turns_on(table: &Table, rule: &str) -> bool {
+    // A plugin's rule may be written with the plugin or, of ESLint's own, without.
+    let same = |name: &str| name.rsplit('/').next() == rule.rsplit('/').next();
+    let any = |table: &Table, key: &str, on: &dyn Fn(&str, &Value) -> bool| {
+        let below = table.get(key).and_then(Value::as_table);
+        below.is_some_and(|below| below.iter().any(|(name, level)| on(name, level)))
+    };
+    table.contains_key("extends")
+        || any(table, "categories", &|_, level| is_on(level))
+        || with_overrides(table)
+            .any(|table| any(table, "rules", &|name, level| same(name) && is_on(level)))
+}
+
+fn golangci_turns_on(table: &Table, rule: &str) -> bool {
+    at(table, &["linters", "default"]).is_some_and(is_on)
+        || words(table, &["linters", "enable"])
+            // `golangci-lint run` reports what a formatter would change too.
+            .chain(words(table, &["formatters", "enable"]))
+            .any(|name| name == rule)
 }
 
 const EDITORCONFIG_BEGIN: &str = "# Fearlezz: begin";

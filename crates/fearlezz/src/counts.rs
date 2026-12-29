@@ -11,7 +11,7 @@ use fearlezz_proof::floor::Change;
 use quick_xml::events::{BytesStart, Event};
 use regex::Regex;
 
-use crate::read::{Glob, Run, Source};
+use crate::read::{Glob, Run, Source, Xml};
 
 /// Where a check's test runner says how many tests ran.
 #[derive(Clone)]
@@ -36,6 +36,8 @@ pub(crate) struct Counted<N> {
     pub cases: Vec<Case>,
     /// The names of those it skipped.
     pub skipped: Vec<String>,
+    /// How each report that is not whole breaks off: what comes after is not in the rest here.
+    pub unread: Vec<String>,
 }
 
 /// Only what was written, since this is part of a check's key.
@@ -212,30 +214,41 @@ impl Reader {
                     count,
                     cases,
                     skipped: skipped.filter_map(name).collect(),
+                    unread: Vec::new(),
                 }
             }
-            Reader::Junit(glob) => {
-                let at_root = Run {
-                    folder: None,
-                    ..*run
-                };
-                match Source::Glob(glob).read(&at_root, "JUnit report") {
-                    Ok(read) => {
-                        let mut skipped = Vec::new();
-                        let cases: Vec<Case> = read
-                            .iter()
-                            .flat_map(|r| junit_cases(&r.text, &mut skipped))
-                            .collect();
-                        Counted {
-                            count: Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)),
-                            cases,
-                            skipped,
-                        }
-                    }
-                    Err(why) => Counted::none(why),
-                }
+            Reader::Junit(glob) => junit(glob, run),
+        }
+    }
+}
+
+/// The tests the JUnit reports `glob` matches from the repository root name.
+fn junit(glob: &Glob, run: &Run<'_>) -> Counted<Result<u64, String>> {
+    let at_root = Run {
+        folder: None,
+        ..*run
+    };
+    match Source::Glob(glob).read(&at_root, "JUnit report") {
+        Ok(read) => {
+            let mut skipped = Vec::new();
+            let mut unread = Vec::new();
+            let mut cases = Vec::new();
+            for report in &read {
+                let (named, ours, cut) = junit_cases(&report.text, &mut skipped);
+                cases.extend(named);
+                let broken = report.garbled.filter(|_| ours).map(String::from).or(cut);
+                unread.extend(
+                    broken.map(|how| format!("the JUnit report {} {how}", run.shown(&report.path))),
+                );
+            }
+            Counted {
+                count: Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)),
+                cases,
+                skipped,
+                unread,
             }
         }
+        Err(why) => Counted::none(why),
     }
 }
 
@@ -246,6 +259,7 @@ impl Counted<Result<u64, String>> {
             count: Err(why),
             cases: Vec::new(),
             skipped: Vec::new(),
+            unread: Vec::new(),
         }
     }
 }
@@ -431,57 +445,281 @@ pub(crate) fn attr(tag: &BytesStart<'_>, name: &str) -> Option<String> {
     )
 }
 
-/// The test cases of one report that were not skipped, the names of the others going to
-/// `skips`: those with a `<failure>` or `<error>`
-/// inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
-/// failed attempt before a pass, which Playwright and nextest write too) passed only on a
-/// rerun. A `<rerunFailure>` comes after a `<failure>`, so a test that failed its reruns too
-/// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut.
-fn junit_cases(text: &str, skips: &mut Vec<String>) -> Vec<Case> {
-    #[derive(Default)]
-    struct Open {
-        case: Option<Case>,
-        skipped: bool,
-        failed: bool,
+/// The elements of a JUnit report that say which tests ran and how they went.
+const ELEMENTS: [&str; 8] = [
+    "testsuites",
+    "testsuite",
+    "testcase",
+    "skipped",
+    "failure",
+    "error",
+    "flakyFailure",
+    "flakyError",
+];
+
+/// How sure it is that a report says something of a test case.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Said {
+    #[default]
+    No,
+    /// It stands inside another element of the case, so the test may only have printed it.
+    Perhaps,
+    Surely,
+}
+
+/// Whether a report says a test case was skipped.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Skip {
+    #[default]
+    No,
+    Skipped,
+    /// It may fail, in the words of a runner that writes how it failed beside that and ends well.
+    MayFail,
+}
+
+impl Skip {
+    /// What the `<skipped>` of a test says: still to do as Node's runner writes it, or tagged
+    /// `[!mayfail]` or `[!shouldfail]` as Catch2 does.
+    fn of(tag: &BytesStart<'_>) -> Self {
+        let says = |name, words| attr(tag, name).is_some_and(|said| said == words);
+        if says("type", "todo") || says("message", "TEST_CASE tagged with !mayfail") {
+            Self::MayFail
+        } else {
+            Self::Skipped
+        }
     }
-    let mut reader = quick_xml::Reader::from_str(text);
-    reader.config_mut().check_end_names = false;
-    let mut cases = Vec::new();
+}
+
+/// What a report says of a test case.
+#[derive(Default)]
+struct Says {
+    skip: Skip,
+    flaky: Said,
+    failed: bool,
+    /// A test case it printed says failed or flaky.
+    printed_failed: bool,
+    /// A failure stands outside every test case, after this one.
+    failed_after: bool,
+    /// Where a comment or CDATA starts that took the end of the element it stands in and a failure
+    /// after that, while that element is open. In a report that nests it still ends, and then the
+    /// comment or CDATA holds only what the test printed.
+    hides: Option<usize>,
+}
+
+impl Says {
+    /// The case as the report leaves it, an error when it was skipped. A test that failed was not
+    /// skipped, unless it may fail, and where the tags do not nest nothing excuses a failure:
+    /// whose the words are is not sure then.
+    fn judge(&self, mut case: Case, nests: bool) -> Result<Case, Case> {
+        let failed = self.failed || self.printed_failed || self.failed_after && !nests;
+        // nextest, by default, writes a `<failure>` beside the flaky attempts as well
+        // (and exits non zero, which fails the check on its own).
+        case.flaky = match self.flaky {
+            Said::No => false,
+            Said::Surely if nests => !self.printed_failed,
+            Said::Perhaps | Said::Surely => !failed,
+        };
+        case.failed = failed && !case.flaky;
+        let skipped = match self.skip {
+            Skip::No => false,
+            Skip::MayFail if nests && !self.printed_failed => true,
+            Skip::Skipped | Skip::MayFail => !failed,
+        };
+        if skipped { Err(case) } else { Ok(case) }
+    }
+}
+
+/// The test case a report is in, from its start to its end.
+#[derive(Default)]
+struct Open {
+    case: Option<Case>,
+    says: Says,
+    /// The element of the case that is open, by its name, and how many of that name are.
+    inside: Option<(String, usize)>,
+    /// How many test cases it printed are open.
+    printed: usize,
+    /// A mistake took its closing tag, so the next test case is one beside it.
+    ended: bool,
+}
+
+impl Open {
+    /// Adds the case to `closed`. Gives its place when it ended inside an element of its own: a
+    /// closing tag the test printed may have ended it.
+    fn close(self, closed: &mut Vec<(Case, Says)>) -> Option<usize> {
+        let at = closed.len();
+        closed.push((self.case?, self.says));
+        self.inside.is_some().then_some(at)
+    }
+
+    /// Whether a test case that starts here is one the test printed.
+    fn prints(&self) -> bool {
+        self.case.is_some() && !self.ended
+    }
+
+    /// How sure it is that what stands here is the report's own word on the case.
+    fn sure(&self) -> Said {
+        match (self.printed, &self.inside) {
+            (0, None) => Said::Surely,
+            (0, Some(_)) => Said::Perhaps,
+            _ => Said::No,
+        }
+    }
+
+    /// The element `name`, no test case, starts.
+    fn enter(&mut self, name: &str) {
+        match &mut self.inside {
+            Some((inside, deep)) if inside == name => *deep += 1,
+            None if self.printed == 0 => self.inside = Some((name.to_owned(), 1)),
+            _ => {}
+        }
+    }
+
+    /// The element `name`, no test case, ends. What the test printed in it ends there too.
+    fn leave(&mut self, name: &str) {
+        if let Some((inside, deep)) = &mut self.inside
+            && inside == name
+        {
+            *deep -= 1;
+            if *deep == 0 {
+                self.inside = None;
+                self.printed = 0;
+                self.says.hides = None;
+            }
+        }
+    }
+
+    /// A comment or CDATA, `text`, starts at `at`.
+    fn hide(&mut self, text: &str, at: usize) {
+        if let Some((inside, _)) = &self.inside
+            && ends_then_fails(text, inside)
+        {
+            self.says.hides.get_or_insert(at);
+        }
+    }
+}
+
+/// How a report hides a failure, `text` being what stands from the comment or CDATA on.
+fn hidden(text: &str) -> String {
+    let start: String = text.chars().take(40).collect();
+    let start = start.escape_debug();
+    format!("hides a failure behind `{start}`, which a test printed unescaped")
+}
+
+/// Whether the tags in `text` end an element `name` that started before it, and a failure starts
+/// after that.
+fn ends_then_fails(text: &str, name: &str) -> bool {
+    let mut open = 0_usize;
+    let mut tags = text.split('<').skip(1).map(|tag| {
+        let (ends, tag) = tag
+            .strip_prefix('/')
+            .map_or((false, tag), |tag| (true, tag));
+        let empty = tag.split('>').next().is_some_and(|t| t.ends_with('/'));
+        let word = tag.split(|c: char| c.is_whitespace() || c == '/' || c == '>');
+        (ends, empty, word.take(1).collect::<String>())
+    });
+    let ended = tags.any(|(ends, empty, word)| {
+        if word != name || empty {
+            return false;
+        }
+        if ends && open == 0 {
+            return true;
+        }
+        open = if ends { open - 1 } else { open + 1 };
+        false
+    });
+    ended && tags.any(|(ends, _, word)| !ends && matches!(word.as_str(), "failure" | "error"))
+}
+
+/// Whether the tags of a report nest, as those of every whole one do. With what a test prints
+/// unescaped, or a closing tag a mistake took, they may not, and then a closing tag no longer says
+/// what it ends.
+#[derive(Default)]
+struct Nesting {
+    open: Vec<String>,
+    broken: bool,
+}
+
+impl Nesting {
+    fn read(&mut self, event: Option<&Event<'_>>) {
+        match event {
+            _ if self.broken => {}
+            Some(Event::Start(tag)) => self.open.push(tag.name().as_ref().to_owned()),
+            Some(Event::End(tag)) => {
+                self.broken = self.open.pop().as_deref() != Some(tag.name().as_ref());
+            }
+            None => self.broken = !self.open.is_empty(),
+            Some(_) => {}
+        }
+    }
+}
+
+/// The test cases of one report that were not skipped, the names of the others going to
+/// `skips`: those with a `<failure>` or `<error>` inside failed, and those with a
+/// `<flakyFailure>` or `<flakyError>` (Surefire's word for a failed attempt before a pass, which
+/// Playwright and nextest write too) passed only on a rerun. A `<rerunFailure>` comes after a
+/// `<failure>`, so a test that failed its reruns too is a failure. A report cut short (a runner that
+/// crashed) gives the cases up to the cut. Also whether it is a JUnit report at all, and how it
+/// breaks off or hides a failure.
+///
+/// A test case inside another is one the test printed without escaping it: it is no test, and a
+/// whole one does not end the test. A failure in it may be the test's own, so it fails the test. A
+/// failure outside every test case is the suite's own and says nothing of a test, but where the tags
+/// do not nest it is taken for the last test's, or for that of the last one surely cut short.
+fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<String>) {
+    let mut xml = Xml::new(text, &ELEMENTS);
+    let mut closed = Vec::new();
     let mut open = Open::default();
+    let mut nesting = Nesting::default();
+    // The last case that ended inside an element of its own, which no whole report has.
+    let mut cut: Option<usize> = None;
+    // Other tools' reports have an `<error>` too.
+    let mut ours = false;
     loop {
-        let at = reader.buffer_position();
-        let event = reader.read_event();
-        // A careless reporter (an unescaped `<` in its output) is read past where it can be.
-        if event.is_err() && reader.buffer_position() > at {
-            continue;
+        let from = xml.at();
+        let event = xml.next();
+        nesting.read(event.as_ref());
+        let read = text.get(from..xml.at()).unwrap_or_default();
+        // Comments and CDATA may hold any text.
+        if matches!(event, Some(Event::Comment(_) | Event::CData(_))) {
+            open.hide(read, from);
+        } else {
+            // Closing tags that what was read as something else took with it, all but the event's own.
+            let own = matches!(&event, Some(Event::End(tag)) if tag.name().as_ref() == "testcase");
+            for _ in read.matches("</testcase").skip(usize::from(own)) {
+                nesting.broken = true;
+                match open.printed.checked_sub(1) {
+                    Some(printed) => open.printed = printed,
+                    None => open.ended = true,
+                }
+            }
         }
         let (tag, empty) = match event {
-            Ok(Event::Start(tag)) => (tag, false),
-            Ok(Event::Empty(tag)) => (tag, true),
-            Ok(Event::End(ref tag)) if tag.local_name().as_ref() != "testcase" => continue,
-            Ok(Event::End(_) | Event::Eof) | Err(_) => {
-                let Open {
-                    case,
-                    skipped,
-                    failed,
-                } = std::mem::take(&mut open);
-                if let Some(case) = case.as_ref().filter(|_| skipped) {
-                    skips.push(case.name.clone());
-                }
-                if let (Some(mut case), false) = (case, skipped) {
-                    // nextest, by default, writes a `<failure>` beside the flaky attempts as
-                    // well (and exits non zero, which fails the check on its own).
-                    case.failed = failed && !case.flaky;
-                    cases.push(case);
-                }
-                if matches!(event, Ok(Event::End(_))) {
-                    continue;
-                }
+            Some(Event::Start(tag)) => (tag, false),
+            Some(Event::Empty(tag)) => (tag, true),
+            Some(Event::End(tag)) if tag.local_name().as_ref() != "testcase" => {
+                open.leave(tag.local_name().as_ref());
+                continue;
+            }
+            Some(Event::End(_)) if open.printed > 0 => {
+                open.printed -= 1;
+                continue;
+            }
+            Some(Event::End(_)) => {
+                cut = std::mem::take(&mut open).close(&mut closed).or(cut);
+                continue;
+            }
+            None => {
+                open.close(&mut closed);
                 break;
             }
-            Ok(_) => continue,
+            Some(_) => continue,
         };
+        ours |= matches!(
+            tag.local_name().as_ref(),
+            "testsuites" | "testsuite" | "testcase"
+        );
         match tag.local_name().as_ref() {
+            "testcase" if open.prints() => open.printed += usize::from(!empty),
             "testcase" => {
                 let name = attr(&tag, "name").unwrap_or_default();
                 let name = match attr(&tag, "classname").filter(|c| !c.is_empty()) {
@@ -496,25 +734,49 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> Vec<Case> {
                     output: None,
                 };
                 if empty {
-                    cases.push(case);
+                    closed.push((case, Says::default()));
                 } else {
-                    open = Open {
-                        case: Some(case),
-                        ..Open::default()
-                    };
+                    // One still open lost its closing tag to a mistake.
+                    cut = std::mem::take(&mut open).close(&mut closed).or(cut);
+                    open.case = Some(case);
                 }
+                continue;
             }
-            "skipped" => open.skipped = true,
-            "failure" | "error" => open.failed = true,
-            "flakyFailure" | "flakyError" => {
-                if let Some(case) = &mut open.case {
-                    case.flaky = true;
+            "skipped" => {
+                let skip = match open.sure() {
+                    Said::Surely => Skip::of(&tag),
+                    Said::Perhaps => Skip::Skipped,
+                    Said::No => Skip::No,
+                };
+                open.says.skip = open.says.skip.max(skip);
+            }
+            "failure" | "error" | "flakyFailure" | "flakyError" if open.printed > 0 => {
+                open.says.printed_failed = true;
+            }
+            "flakyFailure" | "flakyError" => open.says.flaky = open.says.flaky.max(open.sure()),
+            "failure" | "error" if open.case.is_some() => open.says.failed = true,
+            "failure" | "error" => {
+                let at = cut.or(closed.len().checked_sub(1));
+                if let Some((_, says)) = at.and_then(|at| closed.get_mut(at)) {
+                    says.failed_after = true;
                 }
             }
             _ => {}
         }
+        if !empty && open.case.is_some() && tag.local_name().as_ref() != "testcase" {
+            open.enter(tag.local_name().as_ref());
+        }
     }
-    cases
+    let hides = closed.iter().find_map(|(_, says)| says.hides);
+    let mut cases = Vec::new();
+    for (case, says) in closed {
+        match says.judge(case, !nesting.broken) {
+            Ok(case) => cases.push(case),
+            Err(skipped) => skips.push(skipped.name),
+        }
+    }
+    let hides = hides.and_then(|at| text.get(at..)).map(hidden);
+    (cases, ours, xml.breaks_off().or(hides))
 }
 
 #[cfg(test)]
@@ -569,7 +831,7 @@ mod tests {
     fn a_careless_junit_report_is_read_past_its_mistake() {
         let report = r#"<testsuite><testcase name="a"><system-out>a < b</system-out></testcase>
 <testcase name="b"><failure/></testcase></testsuite>"#;
-        let cases = super::junit_cases(report, &mut Vec::new());
+        let cases = super::junit_cases(report, &mut Vec::new()).0;
         let names: Vec<(&str, bool)> = cases.iter().map(|c| (c.name.as_str(), c.failed)).collect();
         assert_eq!(names, [("a", false), ("b", true)]);
     }
@@ -582,7 +844,7 @@ mod tests {
 <testcase classname="a.test.ts" name="errs" file="src/a.test.ts"><error/></testcase>
 <testcase classname="x" name="skip"><skipped/></testcase>
 </testsuite></testsuites>"#;
-        let cases = super::junit_cases(report, &mut Vec::new());
+        let cases = super::junit_cases(report, &mut Vec::new()).0;
         let names: Vec<(&str, bool)> = cases.iter().map(|c| (c.name.as_str(), c.failed)).collect();
         assert_eq!(
             names,

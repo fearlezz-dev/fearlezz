@@ -1036,6 +1036,8 @@ pub(crate) struct Pull {
     /// The head it says it of.
     pub head: String,
     pub title: String,
+    /// Its description, empty when it has none; None when GitHub's answer does not say.
+    pub description: Option<String>,
     pub url: Option<String>,
     pub author: Option<String>,
     /// Whether it merges: false when it conflicts, None while GitHub still computes it.
@@ -1067,6 +1069,9 @@ pub(crate) async fn pull(
                 open: text(body, "/state") == Some("open"),
                 head: owned("/head/sha").unwrap_or_default(),
                 title: owned("/title").unwrap_or_default(),
+                description: body
+                    .get("body")
+                    .map(|b| b.as_str().unwrap_or_default().to_owned()),
                 url: owned("/html_url"),
                 author: owned("/user/login"),
                 mergeable: body.get("mergeable").and_then(Value::as_bool),

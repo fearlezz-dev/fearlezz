@@ -1304,3 +1304,133 @@ fn stills_one_look_answers_for_are_named_together() {
         );
     }
 }
+
+/// A check that ends well and lists `line` after a picture that can be read.
+fn listing(line: &str) -> Repo {
+    let repo = Repo::new(
+        "[check.screens]\nrun = \"sh list.sh\"\nstage = \"working\"\n",
+        &[
+            (
+                "list.sh",
+                "echo shot > \"$FEARLEZZ_OUT/home.txt\"\n\
+                 echo '{\"kind\":\"text\",\"file\":\"home.txt\"}' > \"$FEARLEZZ_OUT/proof.jsonl\"\n\
+                 cat line.txt >> \"$FEARLEZZ_OUT/proof.jsonl\"\n",
+            ),
+            ("line.txt", "\n"),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("line.txt", line);
+    repo
+}
+
+/// The picture it names would be missing without a word.
+#[test]
+fn a_proof_line_nobody_can_read_fails_the_check() {
+    for line in [
+        "{\"kind\":\"still\",\"file\":\"ab",
+        "[]",
+        "{\"file\":\"about.png\"}",
+        "{\"kind\":\"still\"}",
+        "{\"kind\":\"film\",\"file\":3}",
+        "{\"kind\":\"text\",\"path\":\"about.txt\"}",
+    ] {
+        let out = listing(line).fz(&["run", "screens"]);
+        assert!(!out.ok, "{line}: {}", out.stdout);
+        assert!(
+            out.stdout.contains("fail screens: proof.jsonl line 2: "),
+            "{line}: {}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn proof_lines_of_other_kinds_and_empty_ones_pass() {
+    for line in [
+        "",
+        "\n\n",
+        "{\"kind\":\"trace\"}\n",
+        "{\"kind\":\"start\",\"film\":\"a.webm\",\"wall\":1}\n",
+    ] {
+        let out = listing(line).fz(&["run", "screens"]);
+        assert!(out.ok, "{line}: {}\n{}", out.stdout, out.stderr);
+    }
+}
+
+/// A Fearlezz from before such a line failed its check kept the run as a pass.
+#[test]
+fn a_kept_pass_with_a_proof_line_nobody_can_read_is_not_reused() {
+    let repo = listing("{\"kind\":\"still\",\"file\":\"ab");
+    assert!(!repo.fz(&["run", "screens"]).ok);
+    let mut kept = 0;
+    for key in std::fs::read_dir(repo.path(".git/fearlezz/results")).unwrap() {
+        for file in std::fs::read_dir(key.unwrap().path()).into_iter().flatten() {
+            let file = file.unwrap().path();
+            if file.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let mut run: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            if run["outcome"] == "failed" {
+                run["outcome"] = "passed".into();
+                run["why"] = serde_json::Value::Null;
+                std::fs::write(&file, run.to_string()).unwrap();
+                kept += 1;
+            }
+        }
+    }
+    assert_eq!(kept, 1);
+    let out = repo.fz(&["run", "screens"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("fail screens: proof.jsonl line 2: "),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("unstable"), "{}", out.stdout);
+}
+
+/// The change that repairs a broken line asks nobody to look at the pictures beside it.
+#[test]
+fn a_proof_line_nobody_can_read_on_the_base_leaves_its_other_pictures_to_compare() {
+    let repo = listing("");
+    repo.git(&["switch", "-q", "main"]);
+    repo.write("line.txt", "{\"kind\":\"still\",\"file\":\"ab");
+    repo.commit("a list that breaks off");
+    repo.branch("fix/list");
+    repo.write("line.txt", "\n");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    let out = repo.fz(&["run", "screens"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("look screens: 1 same"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("no before"), "{}", out.stdout);
+}
+
+/// Nor does a JUnit report cut short there take the pictures beside it away.
+#[test]
+fn a_junit_report_cut_short_on_the_base_leaves_its_pictures_to_compare() {
+    let repo = listing("");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let list = std::fs::read_to_string(repo.path("list.sh")).unwrap();
+    let tests = |end: &str| {
+        format!("{list}\necho '<testsuite><testcase name=\"a\"/>{end}' > $FEARLEZZ_OUT/junit.xml\n")
+    };
+    repo.git(&["switch", "-q", "main"]);
+    let counted = config.replace("stage = ", "tests = \"junit\"\nstage = ");
+    repo.write("fearlezz.toml", &counted);
+    repo.write("list.sh", &tests(""));
+    repo.commit("a test report that breaks off");
+    repo.branch("fix/report");
+    repo.write("list.sh", &tests("</testsuite>"));
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    let out = repo.fz(&["run", "screens"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let look = "look screens: 1 same";
+    assert!(out.stdout.contains(look), "{}", out.stdout);
+}

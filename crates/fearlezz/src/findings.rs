@@ -5,7 +5,7 @@
 //! break another.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -171,21 +171,90 @@ impl Reader {
         self.format().source.reads_stdout()
     }
 
-    /// Reads the findings a run left, placed in the repository, and what could not be read.
-    pub(crate) fn read(self, run: &Run<'_>, in_tests: &InTests) -> Read {
+    /// Reads the findings a run of `steps` left, placed in the repository, and what could not be
+    /// read.
+    pub(crate) fn read(self, run: &Run<'_>, steps: &[String], in_tests: &InTests) -> Read {
         let format = self.format();
-        let (found, errors) = (format.parse)(&self.text(run), format.levels, in_tests);
+        let text = match self.text(run) {
+            Ok(text) => text,
+            Err(why) => return (Vec::new(), vec![why]),
+        };
+        if !text.trim_start().starts_with('{') && self.wrote_no_file(run, steps) {
+            return (Vec::new(), Vec::new());
+        }
+        let (mut found, errors) = (format.parse)(&text, format.levels, in_tests);
+        // One that alone failed the build is told by the build that says nothing of why.
+        if self == Reader::Cargo && !found.iter().any(|f| f.message == UNSAID) {
+            let log = std::fs::read(run.out.join(crate::read::LOG)).unwrap_or_default();
+            found.extend(failed_scripts(&text, &String::from_utf8_lossy(&log)));
+        }
         (place(found, run), errors)
     }
 
-    fn text(self, run: &Run<'_>) -> String {
+    fn text(self, run: &Run<'_>) -> Result<String, String> {
         let format = self.format();
-        // A stream or a file: never a glob, so never an error.
-        format
-            .source
-            .read(run, format.name)
-            .map(|reports| reports.into_iter().map(|r| r.text).collect())
-            .unwrap_or_default()
+        let reports = format.source.read(run, format.name)?;
+        Ok(reports.into_iter().map(|r| r.text).collect())
+    }
+
+    /// Whether a step names the file its tool writes the findings into and none is there, so
+    /// what stands on stdout instead may be the tool's words for people, no report.
+    fn wrote_no_file(self, run: &Run<'_>, steps: &[String]) -> bool {
+        let Source::Out { file, .. } = self.format().source else {
+            return false;
+        };
+        steps.iter().any(|step| step.contains(file)) && !run.out.join(file).exists()
+    }
+
+    /// Whether its tools may leave no report when they found nothing, unless the check says. Any
+    /// tool may write SARIF or jsonl, and some of those stay silent.
+    pub(crate) fn silent(self) -> bool {
+        match self {
+            Reader::Sarif | Reader::Jsonl | Reader::Dart | Reader::Yamllint => true,
+            Reader::Cargo | Reader::Eslint | Reader::Svelte | Reader::Terraform => false,
+        }
+    }
+
+    /// Whether its tool prints only findings, so silence is all it says when there are none.
+    pub(crate) fn prints_only_findings(self) -> bool {
+        matches!(self, Reader::Dart | Reader::Yamllint)
+    }
+
+    /// Whether a run of `steps` left the report its tool writes, also when it finds nothing: a
+    /// document, a file, or the message or line its tool ends with.
+    pub(crate) fn left(self, run: &Run<'_>, steps: &[String]) -> bool {
+        // One that is there but cannot be opened is told by reading it.
+        let text = self.text(run).unwrap_or_default();
+        match self {
+            Reader::Cargo => text
+                .lines()
+                .any(|line| line.starts_with("{\"reason\":\"build-finished\"")),
+            Reader::Svelte => text
+                .lines()
+                .filter_map(svelte_record)
+                .any(|record| record.starts_with("COMPLETED ")),
+            Reader::Jsonl => self.report(run.out).is_some(),
+            Reader::Sarif => {
+                let text = text.trim_start();
+                !text.is_empty() && (text.starts_with('{') || !self.wrote_no_file(run, steps))
+            }
+            Reader::Eslint | Reader::Terraform | Reader::Dart | Reader::Yamllint => {
+                !text.trim().is_empty()
+            }
+        }
+    }
+
+    /// What [`Reader::left`] looked for and where.
+    pub(crate) fn looked_for(self) -> &'static str {
+        match self {
+            Reader::Cargo => "no build-finished message on stdout",
+            Reader::Sarif => "no $FEARLEZZ_OUT/findings.sarif and no SARIF on stdout",
+            Reader::Jsonl => "no $FEARLEZZ_OUT/findings.jsonl",
+            Reader::Eslint => "no ESLint JSON on stdout",
+            Reader::Svelte => "no COMPLETED line on stdout",
+            Reader::Terraform => "no validate -json document on stdout",
+            Reader::Dart | Reader::Yamllint => "nothing on stdout",
+        }
     }
 
     /// The file in `out` its tool writes the findings into, and when and how long it is; None
@@ -198,6 +267,28 @@ impl Reader {
         Some((written.modified().ok()?, written.len()))
     }
 
+    /// The files in `out` its tool may leave the findings in, the first that is there holding
+    /// them.
+    pub(crate) fn places(self, out: &Path) -> Vec<PathBuf> {
+        let source = self.format().source;
+        let file = match source {
+            Source::Out { file, .. } => Some(file),
+            Source::Stdout | Source::Output | Source::Glob(_) => None,
+        };
+        let stdout = source.reads_stdout().then_some(crate::read::STDOUT);
+        file.into_iter()
+            .chain(stdout)
+            .map(|name| out.join(name))
+            .collect()
+    }
+
+    /// Whether `text` holds what this reads: a finding, or a report it cannot read whole.
+    pub(crate) fn reads(self, text: &str, in_tests: &InTests) -> bool {
+        let format = self.format();
+        let (found, errors) = (format.parse)(text, format.levels, in_tests);
+        !found.is_empty() || !errors.is_empty()
+    }
+
     /// Whether the tool's own words allow that it failed for what it found: cargo says how its
     /// build ended, and one that succeeded, or never ended, failed for something else, such as
     /// a test after it.
@@ -205,6 +296,7 @@ impl Reader {
         self != Reader::Cargo
             || self
                 .text(run)
+                .unwrap_or_default()
                 .lines()
                 .filter(|line| line.starts_with("{\"reason\":\"build-finished\""))
                 .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -417,6 +509,34 @@ fn line_of(v: &Value) -> Option<u32> {
     u32::try_from(v.as_u64()?).ok()
 }
 
+/// The report `tool` wrote as one JSON document, none when it said nothing at all.
+fn document(tool: &str, text: &str) -> Result<Option<Value>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(text)
+        .map(Some)
+        .map_err(|e| format!("{tool}: {e}"))
+}
+
+/// The objects of `list`, the `what` of a report `tool` wrote. A part of another shape than the
+/// tool writes cannot be read, which goes to `errors`.
+fn objects<'v>(
+    (tool, what): (&str, &str),
+    list: Option<&'v Value>,
+    errors: &mut Vec<String>,
+) -> Vec<&'v Value> {
+    let Some(list) = list.and_then(Value::as_array) else {
+        errors.push(format!("{tool}: it has no list of {what}"));
+        return Vec::new();
+    };
+    let (objects, others): (Vec<_>, Vec<_>) = list.iter().partition(|v| v.is_object());
+    if !others.is_empty() {
+        errors.push(format!("{tool}: its list of {what} holds something else"));
+    }
+    objects
+}
+
 /// Cargo names files from its workspace folder, which may be a subfolder of the repository:
 /// the file is looked up from the crate's folder upwards, and made absolute when found.
 fn cargo_path(file: &str, manifest: Option<&str>) -> String {
@@ -465,7 +585,11 @@ fn cargo(text: &str, levels: Levels, in_tests: &InTests) -> Read {
             continue;
         }
         let m = &v["message"];
-        let Some(level) = level(levels, m["level"].as_str().unwrap_or("")) else {
+        let Some(word) = m["level"].as_str() else {
+            errors.push(format!("cargo line {}: its message has no level", n + 1));
+            continue;
+        };
+        let Some(level) = level(levels, word) else {
             continue;
         };
         let message = m["message"].as_str().unwrap_or("");
@@ -521,10 +645,11 @@ fn cargo(text: &str, levels: Levels, in_tests: &InTests) -> Read {
                 .trim_start_matches("for further information visit ")
                 .to_string()
         });
-        let file = cargo_path(
-            span["file_name"].as_str().unwrap_or(""),
-            v["manifest_path"].as_str(),
-        );
+        let Some(file) = span["file_name"].as_str() else {
+            errors.push(format!("cargo line {}: its message names no file", n + 1));
+            continue;
+        };
+        let file = cargo_path(file, v["manifest_path"].as_str());
         found.push(Finding {
             end_line: line_of(&span["line_end"]),
             fix,
@@ -542,11 +667,102 @@ fn cargo(text: &str, levels: Levels, in_tests: &InTests) -> Read {
     // A failed build script or a crash leaves no compiler message; it must not pass because
     // some unrelated warning exists.
     if build_failed && !found.iter().any(|f| f.level == Level::Gate) {
-        found.push(unplaced(
-            "cargo reported a failed build without saying where; see the log",
-        ));
+        found.push(unplaced(UNSAID));
     }
     (found, errors)
+}
+
+/// What a failed build is told by when cargo left no error in its messages.
+const UNSAID: &str = "cargo reported a failed build without saying where; see the log";
+
+/// The build scripts that failed in the last build of `messages`, cargo's JSON, which says nothing
+/// of them: an old lint that fails the build too would hide them. Cargo says it in a line of its
+/// own in `log`, and what a script or a tool quotes is no such line or names another crate, so the
+/// messages have to bear it out: that build made the crate's script, and not each of them ran.
+fn failed_scripts(messages: &str, log: &str) -> Vec<Finding> {
+    let messages: Vec<Value> = messages
+        .lines()
+        .filter(|line| line.starts_with("{\"reason\":"))
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let reason = |v: &Value| v.get("reason").and_then(Value::as_str).map(String::from);
+    let mut builds = messages.split_inclusive(|v| reason(v).as_deref() == Some("build-finished"));
+    let failed = |build: &&[Value]| {
+        let last = build.last().and_then(|v| v.get("success"));
+        last == Some(&Value::Bool(false))
+    };
+    let Some(build) = builds.next_back().filter(failed) else {
+        return Vec::new();
+    };
+    // Scripts made and not run, by the id of their crate.
+    let mut left: BTreeMap<&str, i32> = BTreeMap::new();
+    for v in build {
+        let script = v
+            .pointer("/target/kind")
+            .and_then(Value::as_array)
+            .is_some_and(|kinds| kinds.iter().any(|k| k == "custom-build"));
+        let one = match reason(v).as_deref() {
+            Some("compiler-artifact") if script => 1,
+            Some("build-script-executed") => -1,
+            _ => continue,
+        };
+        if let Some(id) = v.get("package_id").and_then(Value::as_str) {
+            *left.entry(id).or_default() += one;
+        }
+    }
+    log.lines()
+        .filter_map(|line| {
+            let line = said(line);
+            let (name, version) = failed_script(line.strip_prefix("error: ")?)?;
+            left.iter()
+                .any(|(id, &left)| left > 0 && is_crate(id, name, version))
+                .then(|| {
+                    unplaced(&format!(
+                        "the build script of {name} v{version} failed; see the log"
+                    ))
+                })
+        })
+        .collect()
+}
+
+/// Whether cargo's package id `id` is of the crate `name` at `version`: `<url>#<name>@<version>`,
+/// `<url>/<name>#<version>`, or before Cargo 1.77 `<name> <version> (<url>)`.
+fn is_crate(id: &str, name: &str, version: &str) -> bool {
+    if id.starts_with(&format!("{name} {version} (")) {
+        return true;
+    }
+    id.rsplit_once('#').is_some_and(|(url, of)| {
+        let path = url.split('?').next().unwrap_or(url);
+        of == format!("{name}@{version}") || of == version && path.rsplit('/').next() == Some(name)
+    })
+}
+
+/// The crate and version whose build script cargo's `error` is about: it exited badly, logged an
+/// error itself (`cargo::error`), or printed what cargo does not take, at all or for the oldest Rust
+/// the crate builds with.
+fn failed_script(error: &str) -> Option<(&str, &str)> {
+    let quoted = error
+        .strip_prefix("failed to run custom build command for `")
+        .or_else(|| Some(error.split_once(" build script of `")?.1))
+        .or_else(|| Some(error.split_once(" minimum supported Rust version of `")?.1));
+    let Some(named) = quoted else {
+        return error.split_once(": ")?.0.split_once('@');
+    };
+    let (name, rest) = named.split_once(" v")?;
+    Some((name, rest.split([' ', '`']).next()?))
+}
+
+/// What a terminal shows of `line` in the end: what came after its last progress bar, without
+/// colours and other escapes (`ESC [`, numbers, a letter).
+fn said(line: &str) -> String {
+    let last = line.trim_end().rsplit('\r').next().unwrap_or_default();
+    let mut parts = last.split("\u{1b}[");
+    let mut shown = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        shown.push_str(end.and_then(|at| part.get(at + 1..)).unwrap_or_default());
+    }
+    shown
 }
 
 /// Whether cargo's target is a library. A library's own build never reports
@@ -570,8 +786,17 @@ fn dart(text: &str, levels: Levels, _: &InTests) -> Read {
     for (n, line) in text.lines().enumerate() {
         let fields: Vec<&str> = line.splitn(8, '|').collect();
         let [severity, kind, code, file, number, _, _, message] = fields[..] else {
+            if let [severity, _, ..] = fields[..]
+                && level(levels, severity).is_some()
+            {
+                errors.push(format!("dart line {}: it breaks off", n + 1));
+            }
             continue;
         };
+        // A table another tool printed: the analyzer's severities are words in capitals.
+        if severity.is_empty() || !severity.bytes().all(|b| b.is_ascii_uppercase()) {
+            continue;
+        }
         match (level(levels, severity), number.parse()) {
             (Some(level), Ok(number)) => found.push(Finding {
                 anywhere: matches!(kind, "COMPILE_TIME_ERROR" | "SYNTACTIC_ERROR"),
@@ -590,16 +815,21 @@ fn dart(text: &str, levels: Levels, _: &InTests) -> Read {
 /// ESLint's JSON: one entry per file with its messages. Severity 2 blocks; a message without
 /// a rule is a parse error, which counts anywhere.
 fn eslint(text: &str, levels: Levels, _: &InTests) -> Read {
-    if text.trim().is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let files: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(e) => return (Vec::new(), vec![format!("ESLint JSON: {e}")]),
+    let files = match document("ESLint JSON", text) {
+        Ok(Some(json)) => json,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return (Vec::new(), vec![why]),
     };
-    let mut found = Vec::new();
-    for file in files.as_array().into_iter().flatten() {
-        for m in file["messages"].as_array().into_iter().flatten() {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for file in objects(("ESLint JSON", "files"), Some(&files), &mut errors) {
+        if !file["filePath"].is_string() {
+            errors.push("ESLint JSON: a file has no filePath".into());
+        }
+        for m in objects(
+            ("ESLint JSON", "messages in a file"),
+            file.get("messages"),
+            &mut errors,
+        ) {
             let Some(level) = level(levels, &m["severity"].to_string()) else {
                 continue;
             };
@@ -617,7 +847,14 @@ fn eslint(text: &str, levels: Levels, _: &InTests) -> Read {
             });
         }
     }
-    (found, Vec::new())
+    (found, errors)
+}
+
+/// What a line of svelte-check says after the time in milliseconds each begins with; None for one
+/// another tool printed among them, such as the `svelte-kit sync` before it.
+fn svelte_record(line: &str) -> Option<&str> {
+    let (time, record) = line.split_once(' ')?;
+    (time.len() >= 13 && time.parse::<u64>().is_ok()).then_some(record)
 }
 
 /// svelte-check's machine-verbose lines: a timestamp, then one diagnostic as JSON, its lines
@@ -631,12 +868,9 @@ fn svelte(text: &str, levels: Levels, _: &InTests) -> Read {
     let mut found = Vec::new();
     let mut errors = Vec::new();
     for line in text.lines() {
-        let Some((_, json)) = line.split_once(' ') else {
+        let Some(json) = svelte_record(line).filter(|record| record.starts_with('{')) else {
             continue;
         };
-        if !json.starts_with('{') {
-            continue;
-        }
         let d: Value = match serde_json::from_str(json) {
             Ok(v) => v,
             Err(e) => {
@@ -644,7 +878,11 @@ fn svelte(text: &str, levels: Levels, _: &InTests) -> Read {
                 continue;
             }
         };
-        let Some(level) = level(levels, d["type"].as_str().unwrap_or("")) else {
+        let Some(word) = d["type"].as_str() else {
+            errors.push("svelte-check line: it has no type".into());
+            continue;
+        };
+        let Some(level) = level(levels, word) else {
             continue;
         };
         let from_zero = |at: &Value| line_of(&at["line"])?.checked_add(1);
@@ -699,25 +937,31 @@ fn sarif_file(run: &Value, location: &Value) -> String {
 }
 
 /// SARIF 2.1: each run's results at their first location. A result without a level is a
-/// warning, as the standard says.
+/// warning, as the standard says, and a run without results (or null, as Go writes an empty
+/// list) found none.
 #[expect(
     clippy::indexing_slicing,
     reason = "a serde_json Value indexed by a missing key or position is Null; it never panics"
 )]
 fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
-    if text.trim().is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let doc: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(e) => return (Vec::new(), vec![format!("SARIF: {e}")]),
+    let doc = match document("SARIF", text) {
+        Ok(Some(json)) => json,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return (Vec::new(), vec![why]),
     };
-    let mut found = Vec::new();
-    for run in doc["runs"].as_array().into_iter().flatten() {
-        for r in run["results"].as_array().into_iter().flatten() {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for run in objects(("SARIF", "runs"), doc.get("runs"), &mut errors) {
+        let results = run.get("results").filter(|r| !r.is_null());
+        if results.is_none() {
+            continue;
+        }
+        for r in objects(("SARIF", "results in a run"), results, &mut errors) {
             let Some(level) = level(levels, r["level"].as_str().unwrap_or("warning")) else {
                 continue;
             };
+            if !r["message"].is_object() {
+                errors.push("SARIF: a result has no message".into());
+            }
             let place = &r["locations"][0]["physicalLocation"];
             found.push(Finding {
                 end_line: line_of(&place["region"]["endLine"]),
@@ -734,24 +978,21 @@ fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
             });
         }
     }
-    (found, Vec::new())
+    (found, errors)
 }
 
 /// `validate -json` diagnostics. An error means the configuration does not hold together, so
 /// it counts wherever it is, as a compile error does; a warning counts on changed lines.
 fn terraform(text: &str, levels: Levels, _: &InTests) -> Read {
-    if text.trim().is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let doc: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(e) => return (Vec::new(), vec![format!("validate -json: {e}")]),
+    let doc = match document("validate -json", text) {
+        Ok(Some(json)) => json,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return (Vec::new(), vec![why]),
     };
-    let found = doc
-        .get("diagnostics")
-        .and_then(Value::as_array)
+    let mut errors = Vec::new();
+    let listed = doc.get("diagnostics");
+    let found = objects(("validate -json", "diagnostics"), listed, &mut errors)
         .into_iter()
-        .flatten()
         .filter_map(|d| {
             let text = |key: &str| d.get(key).and_then(Value::as_str);
             let level = level(levels, text("severity").unwrap_or(""))?;
@@ -775,7 +1016,7 @@ fn terraform(text: &str, levels: Levels, _: &InTests) -> Read {
             })
         })
         .collect();
-    (found, Vec::new())
+    (found, errors)
 }
 
 /// `file:line:column: [level] message (rule)`: an error is a gate, a warning a flag, as the
@@ -787,6 +1028,12 @@ fn yamllint(text: &str, levels: Levels, _: &InTests) -> Read {
         let Some((place, rest)) = l.split_once(": [") else {
             continue;
         };
+        // Another tool's line: yamllint's name a file, a line and a column.
+        let mut parts = place.rsplitn(3, ':');
+        let column = parts.next().is_some_and(|c| c.parse::<u32>().is_ok());
+        if !column || parts.nth(1).is_none_or(str::is_empty) {
+            continue;
+        }
         let read = || -> Option<Finding> {
             let mut parts = place.rsplitn(3, ':');
             let _column = parts.next()?;
