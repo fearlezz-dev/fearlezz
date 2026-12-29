@@ -588,6 +588,11 @@ fn a_failure_after_a_whole_printed_test_case_still_counts() {
         ),
         ("in its failure", format!("<failure>{printed}</failure>")),
         (
+            "tags of its output and the word skipped in its failure",
+            "<system-out><system-out></system-out><failure><testcase name=\"x\"></system-out><skipped/></failure>"
+                .to_owned(),
+        ),
+        (
             "before its failure and in it",
             format!("<system-out>{printed}</system-out><failure>{printed}</failure>"),
         ),
@@ -693,6 +698,27 @@ fn a_printed_test_case_is_no_test() {
             "a suite's own error after its tests",
             "<testcase name=\"a\"></testcase><error/>".to_owned(),
             "1 test",
+            vec![],
+        ),
+        (
+            "in its failure, after a closing tag",
+            format!(
+                "<testcase name=\"a\"><system-out></testcase></system-out><failure>{printed}</failure></testcase>"
+            ),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "only its start in its failure, after a closing tag",
+            "<testcase name=\"a\"><system-out></testcase></system-out><failure><testcase name=\"x\"></failure></testcase>"
+                .to_owned(),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "after a suite's own error",
+            "<testcase name=\"a\"></testcase><error>no</error><testcase name=\"b\"></testcase>".to_owned(),
+            "2 tests",
             vec![],
         ),
         // Nothing tells it from the test's own.
