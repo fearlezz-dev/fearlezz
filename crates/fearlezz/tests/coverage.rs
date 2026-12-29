@@ -525,6 +525,8 @@ fn ci_after(edit: impl Fn(&str) -> String) -> common::Output {
             ("src/api.d.ts", "one\n"),
             ("api/d.rb", "one\n"),
             ("src/run.sh", "one\n"),
+            ("src/app.env.example", "A=1\n"),
+            ("src/wrapper.jar", "one\n"),
         ],
     );
     repo.branch("feat/x");
@@ -607,7 +609,8 @@ fn what_coverage_still_measures_or_never_did_weakens_nothing() {
             "generated data, prose and declarations",
             ci_after(|c| {
                 format!(
-                    "{GENERATOR}generates = [\"src/*.json\", \"src/*.md\", \"src/*.d.ts\"]\n{c}"
+                    "{GENERATOR}generates = [\"src/*.json\", \"src/*.md\", \"src/*.d.ts\", \
+                     \"src/*.example\", \"src/*.jar\"]\n{c}"
                 )
             }),
         ),
@@ -783,7 +786,8 @@ fn code_moves_between_the_copies_of_a_check_unless_no_copy_measures_it() {
 fn a_copy_that_proves_less_takes_no_code_over() {
     let config = |each: &str, more: &str| {
         format!(
-            "[check.tests]\nrun = \"true\"\n{each}stage = \"working\"\ncoverage = \"lcov\"\n{more}"
+            "[env]\nup = \"true\"\n[check.tests]\nrun = \"true\"\n{each}stage = \"working\"\n\
+             needs = [\"services\"]\ncoverage = \"lcov\"\n{more}"
         )
     };
     let each = "each = \"Cargo.toml\"\n";
@@ -810,6 +814,7 @@ fn a_copy_that_proves_less_takes_no_code_over() {
         ("on a schedule", each, own("schedule = true"), &lost),
         ("a later stage", each, own("stage = \"merge\""), &lost),
         ("another command", each, own("run = \"echo\""), &lost),
+        ("no services", each, own("needs = []"), &lost),
         ("inputs of its own", each, own("inputs = [\"ee/**\"]"), &[]),
         (
             "a higher target",
@@ -914,6 +919,76 @@ fn a_copy_that_already_measured_its_code_keeps_it_unless_by_a_lower_target() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A project that joins one above takes its check with it, but not the levels of the tables that
+/// judge what the check of the project above finds in the same code.
+#[test]
+fn a_lower_level_is_named_also_when_every_check_it_judged_goes_with_its_folder() {
+    let config = "[check.tests]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+                  coverage = \"lcov\"\n\
+                  [check.lint]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+                  findings = { read = \"cargo\", lints = [\"clippy\"] }\n\
+                  [lints.clippy]\nunwrap_used = \"gate\"\n";
+    let mut wrong = Vec::new();
+    for (what, head, expected) in [
+        ("the same levels", config.to_string(), &[][..]),
+        (
+            "untested lines are off",
+            format!("{config}[lints.coverage]\nuncovered = \"off\"\n"),
+            &[
+                "weakens lints.coverage.uncovered: it is added at off, and without it a finding may be a gate",
+            ],
+        ),
+        (
+            "a lint is off",
+            config.replace("\"gate\"", "\"off\""),
+            &["weakens lints.clippy.unwrap_used: it goes from gate to off"],
+        ),
+    ] {
+        let repo = Repo::new(
+            config,
+            &[
+                ("ee/Cargo.toml", "[package]\nname = \"ee\"\n"),
+                ("ee/c.rs", "one\n"),
+            ],
+        );
+        repo.branch("feat/x");
+        repo.write("Cargo.toml", "[workspace]\nmembers = [\"ee\"]\n");
+        repo.write("fearlezz.toml", &head);
+        repo.commit("join");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        let found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        if found != expected {
+            wrong.push(format!("{what}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The check of a project that is removed is not held against another project's own check, which
+/// reads more tables than it did.
+#[test]
+fn a_removed_projects_check_is_not_compared_with_one_that_was_there() {
+    let repo = Repo::new(
+        "[check.lint]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+         findings = { read = \"cargo\", lints = [\"clippy\", \"rustc\"] }\n\
+         [check.\"lint/ee\"]\nfindings = { read = \"cargo\", lints = [\"clippy\"] }\n\
+         [lints.clippy]\nunwrap_used = \"gate\"\n[lints.rustc]\nunused = \"flag\"\n",
+        &[
+            ("Cargo.toml", "[workspace]\n"),
+            ("ee/Cargo.toml", "[workspace]\n"),
+        ],
+    );
+    repo.branch("feat/x");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let own = "[check.\"lint/ee\"]\nfindings = { read = \"cargo\", lints = [\"clippy\"] }\n";
+    repo.write("fearlezz.toml", &config.replace(own, ""));
+    std::fs::remove_file(repo.path("ee/Cargo.toml")).unwrap();
+    repo.commit("remove");
+    let out = repo.fz(&["run", "--ci"]);
+    assert!(out.stdout.contains("passed lint"), "{}", out.stdout);
+    assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
 }
 
 #[test]

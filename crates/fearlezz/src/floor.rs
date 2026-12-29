@@ -255,13 +255,7 @@ fn check_weakenings(
         command: _,
         stage,
         schedule,
-        needs:
-            config::Needs {
-                screen,
-                services,
-                envtest,
-                preview,
-            },
+        needs: needed,
         // How it judges what it finds, in `findings` below.
         findings: _,
         tests,
@@ -284,8 +278,16 @@ fn check_weakenings(
     let mut say = |how: Change| found.push((Part::Check(id.clone()), how));
     let Some(h) = head.checks.iter().find(|h| h.id == *id) else {
         if gone_with_its_folder(base, head, b) {
-            // Its code may still be there, as part of a project above.
-            return lost_code((base, b), head, None, files);
+            // Its code may still be there, as part of a project above. A copy that is new for it is
+            // compared with nothing else, so how its lint tables judge is compared here.
+            let copies = head
+                .checks
+                .iter()
+                .filter(|c| head.copied_from(c) == base.copied_from(b))
+                .filter(|c| !base.checks.iter().any(|was| was.id == c.id));
+            found.extend(copies.flat_map(|c| tables(base, b, c)));
+            found.extend(lost_code((base, b), head, None, files));
+            return found;
         }
         say("it is gone".into());
         return found;
@@ -306,25 +308,7 @@ fn check_weakenings(
     for how in findings(b, h) {
         say(how);
     }
-    // Leaving the simulator or a Linux display moves the check to a screen CI cannot
-    // record (this machine's window) or another system's runner.
-    if screen.owned() && std::mem::discriminant(screen) != std::mem::discriminant(&h.needs.screen) {
-        say(Change::replaced(
-            "it runs on another screen",
-            screen.describe(),
-            h.needs.screen.describe(),
-        ));
-    }
-    // Tests that find nothing to run against may skip themselves.
-    for (needed, still, what) in [
-        (*services, h.needs.services, "the services of [env]"),
-        (*envtest, h.needs.envtest, "the envtest binaries"),
-        (*preview, h.needs.preview, "the preview"),
-    ] {
-        if needed && !still {
-            say(format!("it no longer gets {what}").into());
-        }
-    }
+    needs(needed, &h.needs).into_iter().for_each(&mut say);
     for how in pictures.weakenings(&h.pictures) {
         say(how);
     }
@@ -357,12 +341,7 @@ fn check_weakenings(
     {
         say("it names other test files".into());
     }
-    if let (Some(bf), Some(hf)) = (&b.findings, &h.findings) {
-        for tool in bf.tools.iter().filter(|t| hf.tools.contains(t)) {
-            found.extend(settings(bf.levels.weakenings(&hf.levels, *tool)));
-        }
-        found.extend(exceptions(base, b, bf, hf));
-    }
+    found.extend(tables(base, b, h));
     found.extend(coverage((base, b), (head, h), files));
     if let (Some(Builtin::Rules(br)), Some(Builtin::Rules(hr))) = (builtin, &h.builtin) {
         found.extend(settings(br.weakenings(hr, files)));
@@ -370,6 +349,59 @@ fn check_weakenings(
     if let (Some(Builtin::Commits(bc)), Some(Builtin::Commits(hc))) = (builtin, &h.builtin) {
         let more = bc.widened(hc);
         found.extend(more.map(|how| (Part::Setting("commits.types".into()), how)));
+    }
+    found
+}
+
+/// How the lint tables of the head's check `h` judge its findings and its untested lines more
+/// mildly than those of the base's check `b`.
+fn tables(base: &Config, b: &config::Check, h: &config::Check) -> Vec<(Part, Change)> {
+    let mut found = Vec::new();
+    if let (Some(bf), Some(hf)) = (&b.findings, &h.findings) {
+        for tool in bf.tools.iter().filter(|t| hf.tools.contains(t)) {
+            found.extend(settings(bf.levels.weakenings(&hf.levels, *tool)));
+        }
+        found.extend(exceptions(base, b, bf, hf));
+    }
+    if let (Some(was), Some(now)) = (&b.coverage, &h.coverage) {
+        let table = [Tool::Coverage];
+        found.extend(settings(was.levels.weakenings(&now.levels, Tool::Coverage)));
+        let now = (&now.levels, &table[..]);
+        let new = was
+            .levels
+            .exceptions(&table, Level::Gate, now, |_, _| false);
+        found.extend(new.iter().map(exception));
+    }
+    found
+}
+
+/// What the head's check no longer gets of what the base's `needs`.
+fn needs(b: &config::Needs, h: &config::Needs) -> Vec<Change> {
+    let config::Needs {
+        screen,
+        services,
+        envtest,
+        preview,
+    } = b;
+    let mut found = Vec::new();
+    // Leaving the simulator or a Linux display moves the check to a screen CI cannot
+    // record (this machine's window) or another system's runner.
+    if screen.owned() && std::mem::discriminant(screen) != std::mem::discriminant(&h.screen) {
+        found.push(Change::replaced(
+            "it runs on another screen",
+            screen.describe(),
+            h.screen.describe(),
+        ));
+    }
+    // Tests that find nothing to run against may skip themselves.
+    for (needed, still, what) in [
+        (*services, h.services, "the services of [env]"),
+        (*envtest, h.envtest, "the envtest binaries"),
+        (*preview, h.preview, "the preview"),
+    ] {
+        if needed && !still {
+            found.push(format!("it no longer gets {what}").into());
+        }
     }
     found
 }
@@ -558,9 +590,8 @@ pub(crate) fn some_files<'f>(mut files: impl Iterator<Item = &'f String>) -> Opt
 }
 
 /// What the head's check measures of coverage less than the base's: none at all, another
-/// report, a lower target, a lower level for `[lints.coverage]`, or fewer of `files`: its
-/// inputs leave them out, or a check newly says it generates them. Which files are tests and
-/// which need no proof is compared for itself.
+/// report, a lower target, or fewer of `files`: its inputs leave them out, or a check newly says
+/// it generates them. Which files are tests and which need no proof is compared for itself.
 fn coverage(
     (base, b): (&Config, &config::Check),
     (head, h): (&Config, &config::Check),
@@ -570,7 +601,8 @@ fn coverage(
     let Some(Coverage {
         read,
         target,
-        levels,
+        // In `tables` above.
+        levels: _,
         // From every check's `generates`, by `leaves_out` below.
         generated: _,
     }) = &b.coverage
@@ -599,10 +631,6 @@ fn coverage(
         found.push((part(), how));
     }
     found.extend(lost_code((base, b), head, Some(h), files));
-    found.extend(settings(levels.weakenings(&now.levels, Tool::Coverage)));
-    let table = [Tool::Coverage];
-    let new = levels.exceptions(&table, Level::Gate, (&now.levels, &table), |_, _| false);
-    found.extend(new.iter().map(exception));
     found
 }
 
@@ -640,7 +668,8 @@ fn later((base, was): (&Config, Stage), (head, now): (&Config, Stage)) -> bool {
 }
 
 /// Whether `copy` measures no less than `like`, a check whose code it takes over: the same way,
-/// as often and by the same bar. A copy that is new is compared with nothing else.
+/// with the same to run against, as often and by the same bar. A copy that is new is compared
+/// with nothing else, but for its lint tables when the check of its code went with its folder.
 fn proves_as_much(
     (config, like): (&Config, &config::Check),
     (head, copy): (&Config, &config::Check),
@@ -653,6 +682,7 @@ fn proves_as_much(
         ..like.command.clone()
     };
     command(&there, &copy.command).is_empty()
+        && needs(&like.needs, &copy.needs).is_empty()
         && now.read.name() == was.read.name()
         && now.read.report() == was.read.report()
         && now.target >= was.target
