@@ -485,8 +485,9 @@ fn switched_off(
 /// How the base's check `b`, whose folder is no longer a project, is lost because git shows its
 /// project moved to where `no_proof` leaves out the file that marks it, so that it is no project
 /// there. Only where the base's `no_proof` left it out too: a glob that newly does is named itself.
-/// Nothing is lost while the check of a project above reads that file there, and nothing is sure when a new
-/// project that has the check on has the same marking file, since that may be where it went.
+/// Nothing is lost while the check of a project above reads that file there, and nothing is sure
+/// when a new project that has the check on has the same marking file, since that may be where it
+/// went.
 fn left_out(
     (base, b): (&Config, &config::Check),
     head: &Config,
