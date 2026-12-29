@@ -20,6 +20,7 @@ test("an accept on the work's page says exactly the commit and weakenings it sho
   await show(page, WORK_PATH, world);
   const sent = page.waitForRequest("**/accept");
   await page.locator("[data-accept]").first().click();
+  await page.locator("[data-accept-yes]").click();
   const { head, weakened } = (world.live as Snapshot).review!;
   expect(weakened.length).toBeGreaterThan(0);
   expect((await sent).postDataJSON()).toEqual({ head, weakened });
@@ -35,6 +36,7 @@ test("an accept on the work's page is of the run its review names, not of whiche
   await show(page, WORK_PATH, world);
   const sent = page.waitForRequest("**/accept");
   await page.locator("[data-accept]").first().click();
+  await page.locator("[data-accept-yes]").click();
   expect(new URL((await sent).url()).pathname).toBe(`/api/v2/runs/${named.id}/accept`);
 });
 
