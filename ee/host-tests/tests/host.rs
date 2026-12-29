@@ -803,6 +803,10 @@ fn main() {
             local::many_local_runs_never_hide_the_ci_run_whose_pictures_wait,
         ),
         (
+            "a_local_run_before_the_push_never_keeps_the_work_at_an_older_commit",
+            local::a_local_run_before_the_push_never_keeps_the_work_at_an_older_commit,
+        ),
+        (
             "a_local_run_takes_notes_but_never_an_accept",
             local::a_local_run_takes_notes_but_never_an_accept,
         ),
