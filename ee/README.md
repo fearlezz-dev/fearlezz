@@ -845,6 +845,14 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
   (`quiet`), so a kind added later pushes from the start.
+  An earlier save of a page that ends after a later one of the same page changes nothing, nor
+  does one of a page left behind once the next settings page in its tab saved: a page that goes
+  while a save waits or has no answer leaves its random name, never a choice, in the tab's session storage
+  (`ee/app/src/turns.ts`). Saves of different tabs count in the order they arrive. Each carries every box, so
+  one from a page that has not read the list since also takes back what another page chose. A save
+  that the host failed on, or whose answer got lost, may have been kept: the page reads the list
+  again, and one kept only after that shows once the page is loaded anew. The list answers
+  `no-store`, so after Back the page shows what the host keeps now, for who is signed in now.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
@@ -885,7 +893,7 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
 | `GET /api/v2/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
 | `POST /api/v2/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
 | `POST /api/v2/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the person lacks. |
-| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the order pages show them; `400` for a kind there is not. |
+| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind], "turn": {"page", "n", "after": [page]}}`, kept each once in the order pages show them. `turn` may be left out: `page` is 32 hex digits the page picks for itself, `n` counts up over its saves, and one that is not above the last one taken changes nothing. `after`, which may be left out too, names at most 16 pages that were in the same tab before it: no later save of theirs changes anything. Answers `{"off"}` as kept; `400` for a kind there is not or a turn it cannot read. |
 | `POST /api/v2/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser

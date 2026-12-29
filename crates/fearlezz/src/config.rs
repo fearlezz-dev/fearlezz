@@ -62,6 +62,11 @@ pub(crate) struct Config {
     /// The checks with `each` whose own table asks its tool for a findings report, by id, whatever
     /// the table of one folder says beside it.
     pub shared_report: BTreeSet<String>,
+    /// The checks with `each` whose own table turns them off, by id, whatever the table of one
+    /// folder says beside it.
+    pub shared_off: BTreeSet<String>,
+    /// The file that marks a project folder of each check with `each`, by its id.
+    pub markers: BTreeMap<String, String>,
 }
 
 /// What makes a checkout usable and runs its services. Every part is optional; a project
@@ -889,6 +894,8 @@ impl Config {
     /// off goes, and each release place adds its dry run.
     fn from_table(mut table: toml::Table, found: &dyn Fn(&str) -> Vec<String>) -> Result<Config> {
         let shared_report = ask_for_report(&table);
+        let shared_off = turned_off(&table);
+        let markers = markers(&table);
         let fanned = expand_each(&mut table, found)?;
         // The flutter-look helpers follow its check's folders, even while it is off.
         let flutter_look = flutter_look_folders(&table)?;
@@ -1027,6 +1034,8 @@ impl Config {
             origins: presets::Origins::new(),
             fanned,
             shared_report,
+            shared_off,
+            markers,
         })
     }
 
@@ -1551,17 +1560,36 @@ pub(crate) fn projects(
 /// nothing, before the tables of single folders are merged in. Findings nobody can read are told
 /// where each folder's check is.
 fn ask_for_report(table: &toml::Table) -> BTreeSet<String> {
-    let Some(toml::Value::Table(checks)) = table.get("check") else {
-        return BTreeSet::new();
-    };
-    checks
-        .iter()
-        .filter(|(_, check)| check.get("each").is_some())
+    with_each(table)
         .filter_map(|(id, check)| {
             let findings = check.get("findings")?.clone().try_into::<RawFindings>();
             findings.is_ok_and(|raw| !raw.silent()).then(|| id.clone())
         })
         .collect()
+}
+
+/// The checks of `table` with `each` that are off, before the tables of single folders are merged in.
+fn turned_off(table: &toml::Table) -> BTreeSet<String> {
+    with_each(table)
+        .filter(|(_, check)| check.get("off").and_then(toml::Value::as_bool) == Some(true))
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// The file that marks a project folder of each check of `table` with `each`.
+fn markers(table: &toml::Table) -> BTreeMap<String, String> {
+    with_each(table)
+        .filter_map(|(id, check)| Some((id.clone(), check.get("each")?.as_str()?.to_owned())))
+        .collect()
+}
+
+/// The checks of `table` with `each`, by id.
+fn with_each(table: &toml::Table) -> impl Iterator<Item = (&String, &toml::Value)> {
+    let checks = table.get("check").and_then(toml::Value::as_table);
+    checks
+        .into_iter()
+        .flatten()
+        .filter(|(_, check)| check.get("each").is_some())
 }
 
 /// Each check with `each` made one check per project folder `found` names for its marker
