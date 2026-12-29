@@ -67,6 +67,8 @@ pub(crate) fn execute(
     let (ended, mut builtin_found) = start(check, at, &dir, &listed, out)?;
     let (exit_ok, exit_code, reported) = ended.exit();
     let unrecorded = ended.unrecorded();
+    // A command that ended well failed only for its recording, whatever was found.
+    let mut only_unrecorded = unrecorded && exit_code == Some(0);
     let never = ended.never(&log);
     let duration_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
     let run = crate::read::Run {
@@ -100,12 +102,12 @@ pub(crate) fn execute(
             spec.read.read(&run, steps, &spec.in_tests)
         };
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
-        if !exit_ok && !found.is_empty() {
+        if !exit_ok && !found.is_empty() && !only_unrecorded {
             end = explained(spec, exit_code, reported, &unread, &run)?;
-            // They say nothing of a picture that is missing, and a tool that ended well did not
-            // crash.
-            if unrecorded && matches!(end, End::Well | End::Badly(Why::Crashed(Some(0)))) {
-                end = End::Badly(Why::Unrecorded);
+            // They say nothing of a picture that is missing.
+            if unrecorded && matches!(end, End::Well) {
+                end = End::Failed;
+                only_unrecorded = true;
             }
         }
         // One that failed for something else is told by its exit.
@@ -187,6 +189,8 @@ pub(crate) fn execute(
             }
         })
     });
+    let told = !matches!(why, Some(Why::Exit(_))) || cases.iter().any(|c| c.failed);
+    let cause = (only_unrecorded && !told).then_some(crate::store::Cause::Recording);
     let result = RunResult {
         id,
         check: check.id.clone(),
@@ -217,6 +221,7 @@ pub(crate) fn execute(
         recording_judged: true,
         readers: crate::read::READERS,
         why,
+        cause,
         before_why: crate::store::BeforeWhy::default(),
         dir,
         log,

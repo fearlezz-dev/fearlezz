@@ -29,6 +29,14 @@ pub(crate) enum Report {
     Missing,
 }
 
+/// What alone failed a run whose exit does not say so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Cause {
+    /// Its recording did not get what the check asks for.
+    Recording,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Outcome {
@@ -104,6 +112,10 @@ pub(crate) struct RunResult {
     /// Why it failed, known where it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
+    /// What alone failed it, where `why` holds only its exit: an older Fearlezz skips a result
+    /// with a reason it does not know, and may reuse a pass before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
     /// What a result stored before `why` said instead, read only to derive it.
     #[serde(flatten, skip_serializing)]
     pub(crate) before_why: BeforeWhy,
@@ -114,7 +126,10 @@ pub(crate) struct RunResult {
 impl RunResult {
     /// Why this failed run failed.
     pub(crate) fn failure(&self) -> Why {
-        self.why.clone().unwrap_or(Why::Exit(self.exit_code))
+        match self.cause {
+            Some(Cause::Recording) => Why::Unrecorded,
+            None => self.why.clone().unwrap_or(Why::Exit(self.exit_code)),
+        }
     }
 
     /// It never got to say anything about its inputs, so it proves nothing either way.

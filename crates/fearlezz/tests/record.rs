@@ -423,6 +423,18 @@ fn app_lists(repo: &Repo) -> bool {
         .any(|said| said.contains(r#"{"kind":"still","file":"home.png","id":"home"}"#))
 }
 
+/// Why the one run of `app-look` failed, as its result keeps it.
+#[cfg(target_os = "linux")]
+fn stored_why(repo: &Repo) -> serde_json::Value {
+    let within = |dir: &std::path::Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let result = within(&repo.path(".git/fearlezz/results"))
+        .flat_map(|key| within(&key.path()))
+        .find(|file| file.path().extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let result = std::fs::read(result.path()).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&result).unwrap()["why"].take()
+}
+
 /// A machine without the screen's tool skips a recording test; CI's runners have it, so
 /// there a missing tool fails the test rather than letting it pass without proving anything.
 fn skip_off_ci(why: &str) {
@@ -586,7 +598,13 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
             Some(": its recording failed"),
             false,
         ),
-        // The tool ended well, so it did not crash.
+        // The tool ended well, so it did not crash, also when an earlier step reported it.
+        (
+            vec![lint.to_string(), "true".into()],
+            Some(": its recording failed"),
+            false,
+        ),
+        (vec!["true".into()], Some(": its recording failed"), false),
         (
             vec![lint.to_string()],
             Some(": its recording failed"),
@@ -625,6 +643,12 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
                 assert!(told.unwrap().starts_with(&start), "{start}\n{}", out.stdout);
             }
             None => assert_eq!(told, None),
+        }
+        // An older Fearlezz that shares the results skips one whose reason it does not know, and
+        // would reuse an earlier pass over this failure.
+        if fails.is_some_and(|why| why.contains("its recording failed")) {
+            let code = i32::from(steps[0].ends_with("exit 1"));
+            assert_eq!(stored_why(&repo), serde_json::json!({ "exit": code }));
         }
         // Advice about the findings only where they are the matter.
         let apart = log.contains("a check of its own");

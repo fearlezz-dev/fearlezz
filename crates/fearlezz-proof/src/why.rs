@@ -29,7 +29,7 @@ pub enum Why {
     /// it may not have looked at everything: its exit code, none when a signal stopped it.
     Crashed(Option<i32>),
     /// Its recording did not get what the check asks for, though its command ended well, or as
-    /// its findings explain.
+    /// its findings explain. A stored result says so beside its exit, never as this.
     Unrecorded,
     /// Its command failed with this exit code, or a signal.
     Exit(Option<i32>),
