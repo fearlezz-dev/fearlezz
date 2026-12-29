@@ -1,12 +1,12 @@
 // A run's pictures on the work page. The first changed one is large, before beside after, as the
 // first thing a person sees (`First`); what the work is for stands under it with its parts
-// (`WhatFor`); then the other pictures that changed on their own, and each change many pictures share
+// (`WhatFor.tsx`); then the other pictures that changed on their own, and each change many pictures share
 // as one row (`Rest`). A picture opens the review on itself. When none changed, nothing is said of
 // them, so what the work is for leads; only while a run goes on that took none yet, a quiet
 // sheet says they are to come.
 
 import { For, Show, createMemo } from "solid-js";
-import { type Asked, type AskedPart, type PartStanding, STANDS, askedOf, firstPicture } from "./asked";
+import { firstPicture } from "./asked";
 import { type Change, changesOf, restOf } from "./changes";
 import { fileUrl, grantOf } from "./grant";
 import { largeStyle } from "./large";
@@ -37,7 +37,7 @@ function split(run: Run) {
 export function firstOf(run: Run, state: Snapshot): Shown | undefined {
   const { look, alone, groups } = split(run);
   const seen = (list: Shown[]) => list.filter((p) => !isText(p.picture));
-  return firstPicture(seen(look), seen([...alone, ...groups.map((g) => g.members[0]!)]), askedOf(state));
+  return firstPicture(seen(look), seen([...alone, ...groups.map((g) => g.members[0]!)]), state.what_for);
 }
 
 /** The first changed picture, large: before beside after, or the one there is. */
@@ -76,56 +76,6 @@ export function First(props: { shown: Shown; run: Run; onOpen: (key: string) => 
         <b>{nameOf(props.shown)}</b> <span>{whereOf(props.shown)}</span>
       </span>
     </button>
-  );
-}
-
-/** What the work is for, and where each part of it stands. */
-export function WhatFor(props: { asked: Asked; run: Run; state: Snapshot; onOpen: (key: string) => void }) {
-  const pictures = createMemo(() => new Map(picturesOf(props.run).map((p) => [p.key, p])));
-  // A person's looks right shows here at once, as on the pictures. One with nothing to look at
-  // gets none, so it holds nothing.
-  const stands = (part: AskedPart): PartStanding => {
-    if (part.standing !== "waits") return part.standing;
-    const shown = (part.pictures ?? []).flatMap((key) => pictures().get(key) ?? []).filter(toLookAt);
-    return shown.length && shown.every((p) => standingOf(props.state, props.run, p) === "looks_right") ? "shown" : "waits";
-  };
-  return (
-    <Sheet title="What it is for" class="wk-for" data={{ "data-asked": "" }}>
-      <p class="wk-purpose">{props.asked.purpose}</p>
-      <Show when={props.asked.parts.length}>
-        <ul class="wk-parts">
-          <For each={props.asked.parts}>
-            {(part) => {
-              const stand = createMemo(() => stands(part));
-              const line = () => (
-                <>
-                  <span class="wk-part-text">
-                    <b>{part.text}</b>
-                    <Show when={part.why}>
-                      <span>{part.why}</span>
-                    </Show>
-                  </span>
-                  <Mark level={stand() === "shown" ? "quiet" : "normal"} tone={stand() === "shown" ? "ok" : "pen"} seed={part.text}>
-                    {STANDS[stand()]}
-                  </Mark>
-                </>
-              );
-              return (
-                <li data-part={stand()}>
-                  <Show when={part.pictures?.[0]} fallback={<span class="wk-part">{line()}</span>}>
-                    {(key) => (
-                      <button type="button" class="wk-part" title="Open the picture that shows it" onClick={() => props.onOpen(key())}>
-                        {line()}
-                      </button>
-                    )}
-                  </Show>
-                </li>
-              );
-            }}
-          </For>
-        </ul>
-      </Show>
-    </Sheet>
   );
 }
 

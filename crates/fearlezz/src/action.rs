@@ -413,6 +413,7 @@ fn diffs(proof: &Proof, text: &mut String) -> std::fmt::Result {
 /// one, a text with its diff, for a person to review on the pull request. They never keep the
 /// commit from being proven.
 fn looks(proof: &Proof, text: &mut String) -> std::fmt::Result {
+    varying(proof, text)?;
     let looks: Vec<_> = proof.looks.iter().filter(|l| l.to_look_at() > 0).collect();
     if looks.is_empty() {
         return Ok(());
@@ -440,7 +441,7 @@ fn looks(proof: &Proof, text: &mut String) -> std::fmt::Result {
         let items: Vec<&Picture> = look
             .items
             .iter()
-            .filter(|i| i.change != Change::Same)
+            .filter(|i| i.change != Change::Same && !i.varies_by_itself())
             .collect();
         let take = items.len().min(left);
         hidden += items.len() - take;
@@ -464,6 +465,46 @@ fn looks(proof: &Proof, text: &mut String) -> std::fmt::Result {
         writeln!(text, "And {hidden} more.\n")?;
     }
     Ok(())
+}
+
+/// The films that vary by themselves, for the agent: no person needs to look at them, unless
+/// the proof host, which checks the evidence itself, asks.
+fn varying(proof: &Proof, text: &mut String) -> std::fmt::Result {
+    let films: Vec<_> = proof
+        .looks
+        .iter()
+        .flat_map(|l| l.items.iter().map(move |i| (l, i)))
+        .filter_map(|(l, i)| Some((l, i, crate::look::varying(i)?)))
+        .collect();
+    if films.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        text,
+        "#### Varies by itself\n\nThese films changed, but the base commit already showed the \
+         same when it was filmed another time, so they need no look of a person, \
+         unless the proof host asks for one: when it does not know these films, or a note on one \
+         is open.\n"
+    )?;
+    for (look, film, (what, fix)) in films.iter().take(SHOWN) {
+        write!(
+            text,
+            "- **{}** of `{}` {}",
+            cell(&film.name),
+            code(&look.check),
+            cell(what)
+        )?;
+        // That run is one of this repository, as the run of this proof is.
+        let runs = proof.run_url.as_deref().and_then(|u| u.rsplit_once('/'));
+        if let (Some((runs, _)), Some(varies)) = (runs, &film.varies) {
+            write!(text, " ([open it]({runs}/{}))", varies.run)?;
+        }
+        writeln!(text, ". Fix: {fix}.")?;
+    }
+    if films.len() > SHOWN {
+        writeln!(text, "\nAnd {} more.", films.len() - SHOWN)?;
+    }
+    writeln!(text)
 }
 
 /// The start of a text's diff, folded under its line.

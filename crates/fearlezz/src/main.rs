@@ -23,6 +23,7 @@ mod guide;
 mod hooks;
 mod host;
 mod init;
+mod joined;
 mod journal;
 mod lease;
 mod legs;
@@ -54,6 +55,7 @@ mod tap;
 mod text;
 mod title;
 mod untested;
+mod varies;
 mod version;
 mod wait;
 mod workarounds;
@@ -511,6 +513,12 @@ impl Ctx {
 /// The repository read, after tidying up what other commands left.
 fn prepared() -> Result<Ctx> {
     let ctx = ctx()?;
+    stop_idle(&ctx);
+    Ok(ctx)
+}
+
+/// Stops the services other checkouts left idle, with this checkout's `down`.
+fn stop_idle(ctx: &Ctx) {
     if ctx.config.env.up.is_some() {
         // No background process keeps watch, so each command tidies up after others.
         let env = ctx.env();
@@ -527,14 +535,16 @@ fn prepared() -> Result<Ctx> {
             }
         }
     }
-    Ok(ctx)
 }
 
-/// Proves this commit for CI. On GitHub Actions it finds ffmpeg when checks take pictures
-/// and names the pull request the event is for; it writes nothing to GitHub.
+/// Proves this commit for CI. On GitHub Actions it names the pull request the event is for; it
+/// writes nothing to GitHub. The base commit is held before anything of the change runs, and
+/// what the change's own commands get ready waits for [`ready_job`].
 fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> Result<bool> {
     let workflow = action::Workflow::read();
-    let mut ctx = prepared()?;
+    let mut ctx = ctx()?;
+    let base = ctx.git.base_commit(&ctx.config.base)?;
+    ctx.config.hold_base(base);
     if scheduled {
         ctx.config.scheduled = true;
         // A scheduled workflow that proves nothing must not stay green.
@@ -543,23 +553,6 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
                 "no check has schedule = true, so a scheduled run proves nothing; give the slow \
                  checks schedule = true, or remove the scheduled workflow"
             );
-        }
-    }
-    if workflow.actions
-        && needs_ffmpeg(&ctx.config)
-        && let Some(dir) = ffmpeg::on_runner()
-    {
-        let mut path = std::ffi::OsString::from(&dir);
-        path.push(":");
-        path.push(std::env::var_os("PATH").unwrap_or_default());
-        #[expect(
-            unsafe_code,
-            reason = "the checks' own commands find the pinned ffmpeg through PATH"
-        )]
-        // SAFETY: Fearlezz runs no other thread yet, so nothing reads the environment while it
-        // changes.
-        unsafe {
-            std::env::set_var("PATH", path);
         }
     }
     let mut journal = Journal::in_memory("ci");
@@ -578,6 +571,32 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
     )
 }
 
+/// Gets the job of a CI run ready for its checks: stops idle services, and on GitHub Actions
+/// finds ffmpeg when checks take pictures. Both run commands the change names (its `down`, its
+/// `[env]` shell), so a run calls this only once the base commit, what it requires, the films its
+/// branch saved and the proof host it trusts are settled: such a command could move the branches
+/// or change the files those come from.
+fn ready_job(ctx: &Ctx, workflow: &action::Workflow) {
+    stop_idle(ctx);
+    if workflow.actions
+        && needs_ffmpeg(&ctx.config)
+        && let Some(dir) = ffmpeg::on_runner()
+    {
+        let mut path = std::ffi::OsString::from(&dir);
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        #[expect(
+            unsafe_code,
+            reason = "the checks' own commands find the pinned ffmpeg through PATH"
+        )]
+        // SAFETY: no check has started, and the only threads there can be still move the bytes
+        // of a program that ended (`process::read_fed`), which never read the environment.
+        unsafe {
+            std::env::set_var("PATH", path);
+        }
+    }
+}
+
 /// Prints the legs a matrix runs, as JSON for GitHub's `matrix.include`. A pull request leaves
 /// out each check whose pass the base branch's CI proof shows for the same inputs on the same
 /// platform, or an earlier run of its own shows of this very commit, a push to the default
@@ -590,10 +609,37 @@ fn ci_plan(reuse: Option<&Path>) -> Result<bool> {
     let kept = Kept::read(reuse, &workflow, &report::ci_proof(&ctx, &workflow)?);
     let planned = legs_planned(&ctx, &mut wt, &kept)?;
     let ids: Vec<String> = planned.iter().map(|l| l.id.clone()).collect();
-    let entries: Vec<serde_json::Value> = planned.iter().map(|l| legs::entry(l, &ids)).collect();
+    let entries: Vec<serde_json::Value> = planned
+        .iter()
+        .map(|l| legs::entry(l, &ids, films_for(&ctx, &wt, l, reuse, &workflow)))
+        .collect();
     // Output for a program: the JSON alone, with no next: line.
     println!("{}", serde_json::to_string(&entries)?);
     Ok(true)
+}
+
+/// The run of the base branch whose proof, in `reuse`, holds films of exactly the base commit
+/// that a check of `leg` can be compared with. None costs only that a person looks, so nothing
+/// that goes wrong here fails the plan.
+fn films_for(
+    ctx: &Ctx,
+    wt: &Worktree,
+    leg: &legs::Leg<'_>,
+    reuse: Option<&Path>,
+    workflow: &action::Workflow,
+) -> Option<String> {
+    workflow.pull()?;
+    let dir = reuse.filter(|d| d.join("proof.json").is_file())?;
+    let saved = varies::Saved::in_dir(dir.to_path_buf(), workflow, leg.platform_name());
+    let base = ctx.bases.at(&wt.git, &wt.base).ok()?;
+    let mut plain = base.plain(&ctx.config).ok()?;
+    leg.checks
+        .iter()
+        .filter(|c| ctx.config.takes_pictures(c))
+        .find_map(|c| {
+            let key = plain.wt.inputs(c).ok()?.key.clone();
+            saved.run_with_films(&c.id, &wt.base, &key)
+        })
 }
 
 /// The CI proofs a run keeps passes of. A pull request: the base branch's, and the one an
@@ -614,13 +660,16 @@ impl Kept {
         }
     }
 
-    /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings or
-    /// picture lines could not be read, so of a check that has either only a pass that says
-    /// they were read, and of one whose tool always leaves a findings report only a pass that
-    /// says it did. The key does not tell, since a verdict on a picture holds by it.
+    /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings,
+    /// picture lines, JUnit or coverage reports could not be read, so of a check that has any
+    /// only a pass that says they were read, and of one whose tool always leaves a findings
+    /// report only a pass that says it did. The key does not tell, since a verdict on a picture
+    /// holds by it.
     /// What takes pictures is told by the config, by its command and by what either proof shows;
     /// a script that lists them itself, outside the look stage, and of which no proof shows any,
     /// is not known to.
+    /// Nor did it know when findings hid a joined command that never ran, so of a check that joins
+    /// commands and ended badly only a pass that says so stands.
     fn stands(&self, ctx: &Ctx, check: &config::Check, pass: &proof::Check) -> bool {
         let takes_pictures = || {
             ctx.config.takes_pictures(check)
@@ -632,7 +681,12 @@ impl Kept {
                 || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
-        (pass.report_left == Some(true) || !check.always_reports())
+        let joined = pass.joined_judged.is_none() && joined::may_hide(check, pass.exit_code);
+        let tests = pass.readers.is_some_and(|by| by >= read::READERS);
+        let reported = pass.report_left == Some(true) || !check.always_reports();
+        !joined
+            && reported
+            && (tests || !check.reads_test_reports())
             && (pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures())
     }
 

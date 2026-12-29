@@ -17,6 +17,7 @@ use fearlezz_proof::why::{Generated, NoPreview, Why};
 use crate::config::Check;
 use crate::files::{sha256_hex, write_atomic};
 use crate::lease::{Lease, Mode};
+use crate::read::READERS;
 use crate::title::Whose;
 
 /// What a run left of the findings report its check reads.
@@ -88,6 +89,14 @@ pub(crate) struct RunResult {
     /// Whether its tool left a findings report, where that was noted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<Report>,
+    /// It was judged by a Fearlezz that knows whether the last of joined commands ran. False in
+    /// results stored before that, whose findings may have explained that it never did.
+    #[serde(default)]
+    pub joined_judged: bool,
+    /// The [`READERS`] that judged its test and coverage reports; 0 in results stored before
+    /// one that breaks off failed its check.
+    #[serde(default)]
+    pub readers: u32,
     /// Why it failed, known where it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
@@ -109,17 +118,20 @@ impl RunResult {
         self.why.as_ref().is_some_and(Why::proves_nothing)
     }
 
-    /// A pass of `check` that does not say its findings report could be read, or was there though
-    /// its tool always leaves one: the check runs once more, and until then this says nothing
-    /// about its inputs. It is no failure either, so the run that replaces it makes nothing
-    /// unstable. The key stays, since what a person said of a check's pictures holds while it does.
-    /// So does a failure for a missing report alone say nothing once the tool may leave none.
+    /// A pass of `check` that does not say its findings, JUnit or coverage reports could be read
+    /// to their end, or that a findings report was there though its tool always leaves one, or
+    /// whose findings may hide a joined command that never ran: the check runs once more, and
+    /// until then this says nothing about its inputs. It is no failure either, so the run that
+    /// replaces it makes nothing unstable. The key stays, since what a person said of a check's
+    /// pictures holds while it does. So does a failure for a missing report alone say nothing
+    /// once the tool may leave none.
     pub(crate) fn may_be_unread(&self, check: &Check) -> bool {
         let findings = !self.reports_read && self.parts.contains_key(FINDINGS_PART);
+        let missing = check.always_reports() && self.report != Some(Report::Left);
+        let tests = self.readers < READERS && check.reads_test_reports();
+        let joined = !self.joined_judged && crate::joined::may_hide(check, self.exit_code);
         match self.outcome {
-            Outcome::Passed => {
-                findings || check.always_reports() && self.report != Some(Report::Left)
-            }
+            Outcome::Passed => findings || missing || tests || joined,
             Outcome::Failed => !check.always_reports() && self.report == Some(Report::Missing),
         }
     }

@@ -11,7 +11,7 @@ use fearlezz_proof::floor::Change;
 use quick_xml::events::{BytesStart, Event};
 use regex::Regex;
 
-use crate::read::{Glob, Run, Source};
+use crate::read::{Glob, Run, Source, Xml};
 
 /// Where a check's test runner says how many tests ran.
 #[derive(Clone)]
@@ -36,6 +36,8 @@ pub(crate) struct Counted<N> {
     pub cases: Vec<Case>,
     /// The names of those it skipped.
     pub skipped: Vec<String>,
+    /// How each report that is not whole breaks off: what comes after is not in the rest here.
+    pub unread: Vec<String>,
 }
 
 /// Only what was written, since this is part of a check's key.
@@ -212,30 +214,41 @@ impl Reader {
                     count,
                     cases,
                     skipped: skipped.filter_map(name).collect(),
+                    unread: Vec::new(),
                 }
             }
-            Reader::Junit(glob) => {
-                let at_root = Run {
-                    folder: None,
-                    ..*run
-                };
-                match Source::Glob(glob).read(&at_root, "JUnit report") {
-                    Ok(read) => {
-                        let mut skipped = Vec::new();
-                        let cases: Vec<Case> = read
-                            .iter()
-                            .flat_map(|r| junit_cases(&r.text, &mut skipped))
-                            .collect();
-                        Counted {
-                            count: Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)),
-                            cases,
-                            skipped,
-                        }
-                    }
-                    Err(why) => Counted::none(why),
-                }
+            Reader::Junit(glob) => junit(glob, run),
+        }
+    }
+}
+
+/// The tests the JUnit reports `glob` matches from the repository root name.
+fn junit(glob: &Glob, run: &Run<'_>) -> Counted<Result<u64, String>> {
+    let at_root = Run {
+        folder: None,
+        ..*run
+    };
+    match Source::Glob(glob).read(&at_root, "JUnit report") {
+        Ok(read) => {
+            let mut skipped = Vec::new();
+            let mut unread = Vec::new();
+            let mut cases = Vec::new();
+            for report in &read {
+                let (named, ours, cut) = junit_cases(&report.text, &mut skipped);
+                cases.extend(named);
+                let broken = report.garbled.filter(|_| ours).map(String::from).or(cut);
+                unread.extend(
+                    broken.map(|how| format!("the JUnit report {} {how}", run.shown(&report.path))),
+                );
+            }
+            Counted {
+                count: Ok(u64::try_from(cases.len()).unwrap_or(u64::MAX)),
+                cases,
+                skipped,
+                unread,
             }
         }
+        Err(why) => Counted::none(why),
     }
 }
 
@@ -246,6 +259,7 @@ impl Counted<Result<u64, String>> {
             count: Err(why),
             cases: Vec::new(),
             skipped: Vec::new(),
+            unread: Vec::new(),
         }
     }
 }
@@ -431,56 +445,69 @@ pub(crate) fn attr(tag: &BytesStart<'_>, name: &str) -> Option<String> {
     )
 }
 
+/// The elements of a JUnit report that say which tests ran and how they went.
+const ELEMENTS: [&str; 8] = [
+    "testsuites",
+    "testsuite",
+    "testcase",
+    "skipped",
+    "failure",
+    "error",
+    "flakyFailure",
+    "flakyError",
+];
+
 /// The test cases of one report that were not skipped, the names of the others going to
 /// `skips`: those with a `<failure>` or `<error>`
 /// inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
 /// failed attempt before a pass, which Playwright and nextest write too) passed only on a
 /// rerun. A `<rerunFailure>` comes after a `<failure>`, so a test that failed its reruns too
-/// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut.
-fn junit_cases(text: &str, skips: &mut Vec<String>) -> Vec<Case> {
+/// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut. Also
+/// whether it is a JUnit report at all, and how it breaks off.
+fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<String>) {
     #[derive(Default)]
     struct Open {
         case: Option<Case>,
         skipped: bool,
         failed: bool,
     }
-    let mut reader = quick_xml::Reader::from_str(text);
-    reader.config_mut().check_end_names = false;
+    impl Open {
+        fn close(self, cases: &mut Vec<Case>, skips: &mut Vec<String>) {
+            let Some(mut case) = self.case else { return };
+            if self.skipped {
+                skips.push(case.name);
+            } else {
+                // nextest, by default, writes a `<failure>` beside the flaky attempts as well
+                // (and exits non zero, which fails the check on its own).
+                case.failed = self.failed && !case.flaky;
+                cases.push(case);
+            }
+        }
+    }
+    let mut xml = Xml::new(text, &ELEMENTS);
     let mut cases = Vec::new();
     let mut open = Open::default();
+    // Other tools' reports have an `<error>` too.
+    let mut ours = false;
     loop {
-        let at = reader.buffer_position();
-        let event = reader.read_event();
-        // A careless reporter (an unescaped `<` in its output) is read past where it can be.
-        if event.is_err() && reader.buffer_position() > at {
-            continue;
-        }
+        let event = xml.next();
         let (tag, empty) = match event {
-            Ok(Event::Start(tag)) => (tag, false),
-            Ok(Event::Empty(tag)) => (tag, true),
-            Ok(Event::End(ref tag)) if tag.local_name().as_ref() != "testcase" => continue,
-            Ok(Event::End(_) | Event::Eof) | Err(_) => {
-                let Open {
-                    case,
-                    skipped,
-                    failed,
-                } = std::mem::take(&mut open);
-                if let Some(case) = case.as_ref().filter(|_| skipped) {
-                    skips.push(case.name.clone());
+            Some(Event::Start(tag)) => (tag, false),
+            Some(Event::Empty(tag)) => (tag, true),
+            Some(Event::End(ref tag)) if tag.local_name().as_ref() != "testcase" => continue,
+            Some(Event::End(_)) | None => {
+                std::mem::take(&mut open).close(&mut cases, skips);
+                if event.is_none() {
+                    break;
                 }
-                if let (Some(mut case), false) = (case, skipped) {
-                    // nextest, by default, writes a `<failure>` beside the flaky attempts as
-                    // well (and exits non zero, which fails the check on its own).
-                    case.failed = failed && !case.flaky;
-                    cases.push(case);
-                }
-                if matches!(event, Ok(Event::End(_))) {
-                    continue;
-                }
-                break;
+                continue;
             }
-            Ok(_) => continue,
+            Some(_) => continue,
         };
+        ours |= matches!(
+            tag.local_name().as_ref(),
+            "testsuites" | "testsuite" | "testcase"
+        );
         match tag.local_name().as_ref() {
             "testcase" => {
                 let name = attr(&tag, "name").unwrap_or_default();
@@ -498,6 +525,8 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> Vec<Case> {
                 if empty {
                     cases.push(case);
                 } else {
+                    // One still open lost its closing tag to a mistake.
+                    std::mem::take(&mut open).close(&mut cases, skips);
                     open = Open {
                         case: Some(case),
                         ..Open::default()
@@ -514,7 +543,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> Vec<Case> {
             _ => {}
         }
     }
-    cases
+    (cases, ours, xml.breaks_off())
 }
 
 #[cfg(test)]
@@ -569,7 +598,7 @@ mod tests {
     fn a_careless_junit_report_is_read_past_its_mistake() {
         let report = r#"<testsuite><testcase name="a"><system-out>a < b</system-out></testcase>
 <testcase name="b"><failure/></testcase></testsuite>"#;
-        let cases = super::junit_cases(report, &mut Vec::new());
+        let cases = super::junit_cases(report, &mut Vec::new()).0;
         let names: Vec<(&str, bool)> = cases.iter().map(|c| (c.name.as_str(), c.failed)).collect();
         assert_eq!(names, [("a", false), ("b", true)]);
     }
@@ -582,7 +611,7 @@ mod tests {
 <testcase classname="a.test.ts" name="errs" file="src/a.test.ts"><error/></testcase>
 <testcase classname="x" name="skip"><skipped/></testcase>
 </testsuite></testsuites>"#;
-        let cases = super::junit_cases(report, &mut Vec::new());
+        let cases = super::junit_cases(report, &mut Vec::new()).0;
         let names: Vec<(&str, bool)> = cases.iter().map(|c| (c.name.as_str(), c.failed)).collect();
         assert_eq!(
             names,

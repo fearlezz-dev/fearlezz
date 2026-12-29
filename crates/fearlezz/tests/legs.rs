@@ -1027,6 +1027,7 @@ fn a_broken_proof_line_on_the_base_is_never_reused() {
 fn by_an_older_fearlezz(proof: &mut Value) {
     for check in proof["checks"].as_array_mut().unwrap() {
         check.as_object_mut().unwrap().remove("proofs_read");
+        check.as_object_mut().unwrap().remove("readers");
     }
 }
 
@@ -1037,9 +1038,9 @@ fn shows_ui(proof: &mut Value) {
     }]);
 }
 
-/// Each way the config says that `ui` lists pictures or texts, or reports findings, which an
-/// older Fearlezz passed though it could not read them.
-fn reporting_configs() -> [(&'static str, String); 5] {
+/// Each way the config says that `ui` leaves something an older Fearlezz passed though it could
+/// not read it: pictures or texts, findings, a JUnit report or coverage.
+fn reporting_configs() -> [(&'static str, String); 7] {
     let ui = "run = \"echo run >> .runs/ui\"\nstage = \"merge\"";
     let as_ = |to: &str| {
         assert!(CONFIG.contains(ui));
@@ -1063,6 +1064,18 @@ fn reporting_configs() -> [(&'static str, String); 5] {
         (
             "findings",
             as_("run = \"echo run >> .runs/ui\"\nstage = \"merge\"\nfindings = \"jsonl\""),
+        ),
+        (
+            "junit",
+            as_(
+                "run = \"echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml\"\nstage = \"merge\"\ntests = \"junit\"",
+            ),
+        ),
+        (
+            "coverage",
+            as_(
+                "run = \"echo TN: > $FEARLEZZ_OUT/lcov.info\"\nstage = \"merge\"\ncoverage = \"lcov\"",
+            ),
         ),
         (
             "texts and findings",
@@ -1136,6 +1149,93 @@ fn a_pass_that_does_not_say_its_tool_left_a_report_runs_once_more() {
         assert!(edit.plan().is_empty(), "{config}: {:?}", edit.plan());
         edit_same(&repo, silent);
         assert_eq!(!edit.plan().is_empty(), again, "{config}");
+    }
+}
+
+/// A Fearlezz that could read every report still passed a joined command that never ran, when
+/// an old finding explained the exit: only a pass that ended so, of a check that joins commands,
+/// runs once more.
+#[test]
+fn a_pass_of_the_base_that_may_hide_a_joined_command_that_never_ran_runs_once_more() {
+    let reports = "{ echo 'ui/app.rs:1:1: [warning] old (r)'; exit 1; }";
+    let judged_before = |p: &mut Value| {
+        ui(p).as_object_mut().unwrap().remove("joined_judged");
+    };
+    let plan = |run: &str, edit: &dyn Fn(&mut Value)| {
+        let findings = format!("run = \"\"\"{run}\"\"\"\nfindings = \"yamllint\"");
+        let config = CONFIG.replace("run = \"echo run >> .runs/ui\"", &findings);
+        assert_ne!(config, CONFIG);
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            edit(p);
+        });
+        planned(&repo)
+    };
+    let joined = format!("cd ui && {reports}");
+    assert_eq!(plan(&joined, &|_| ()), ["linux", "mac"]);
+    assert_eq!(plan(&joined, &judged_before), ["linux", "mac", "mac/ui"]);
+    for run in [reports, "cd ui && test -e app.rs"] {
+        assert_eq!(plan(run, &judged_before), ["linux", "mac"], "{run}");
+    }
+}
+
+/// Of a check that joins commands, counts its tests and whose tool always leaves a findings report,
+/// a pass has to say all four were judged: none of them speaks for another.
+#[test]
+fn a_pass_that_leaves_out_any_one_judgement_runs_once_more() {
+    let run = "echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml && { echo '{\"file\": \"ui/app.rs\", \"line\": 1, \"level\": \"flag\", \"message\": \"old\"}' > $FEARLEZZ_OUT/findings.jsonl; exit 1; }";
+    let findings = "{ read = \"jsonl\", silent = false, exits = [1] }";
+    let config = CONFIG.replace(
+        "run = \"echo run >> .runs/ui\"",
+        &format!("run = \"\"\"{run}\"\"\"\nfindings = {findings}\ntests = \"junit\""),
+    );
+    assert_ne!(config, CONFIG);
+    for unsaid in [
+        None,
+        Some("joined_judged"),
+        Some("readers"),
+        Some("proofs_read"),
+        Some("report_left"),
+    ] {
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed");
+            if let Some(unsaid) = unsaid {
+                let said = ui(p).as_object_mut().unwrap().remove(unsaid);
+                assert!(said.is_some(), "{unsaid}");
+            }
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, unsaid.is_some(), "{unsaid:?}");
+    }
+}
+
+/// A Fearlezz that already failed unread findings and pictures did not yet fail a JUnit or
+/// coverage report cut short, so only passes that stand on one of those run once more.
+#[test]
+fn a_pass_that_does_not_say_its_test_reports_were_whole_runs_once_more() {
+    for (how, config) in reporting_configs() {
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            for check in p["checks"].as_array_mut().unwrap() {
+                check.as_object_mut().unwrap().remove("readers");
+            }
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, ["junit", "coverage"].contains(&how), "{how}");
     }
 }
 

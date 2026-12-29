@@ -31,6 +31,11 @@ pub(crate) fn ran(
         // did is read as one that failed or not at all.
         proofs_read: (result.outcome == Outcome::Passed).then_some(result.proofs.len()),
         report_left: result.report.map(|report| report == Report::Left),
+        joined_judged: (result.outcome == Outcome::Passed
+            && result.joined_judged
+            && crate::joined::may_hide(check, result.exit_code))
+        .then_some(true),
+        readers: (result.readers > 0).then_some(result.readers),
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome: match result.outcome {
@@ -114,6 +119,8 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         on_main: None,
         proofs_read: None,
         report_left: None,
+        joined_judged: None,
+        readers: None,
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome,
