@@ -480,22 +480,26 @@ fn a_sarif_result_that_blocks_and_names_no_file_fails_the_check() {
     assert!(out.stdout.contains("exit 1"), "{}", out.stdout);
 }
 
+/// A SARIF location that names `file` at `line`.
+fn at(file: &str, line: u32) -> String {
+    format!(
+        r#"{{"physicalLocation":{{"artifactLocation":{{{file}}},"region":{{"startLine":{line}}}}}}}"#
+    )
+}
+
+/// What a run says of its base folders (`FILE` is a file, which no base may be) and its files.
+const FILES: &str = r#""originalUriBaseIds":{"SRC":{"uri":"file://ROOT/src/"},"FILE":{"uri":"file://ROOT/src/a.txt"},"TOP":{"uri":"file://ROOT/"},"HOME":{"uri":"file:///elsewhere/"}},"artifacts":[{"location":{"uri":"src/a.txt"}},{"location":{"uri":"src/old.txt"}},{"location":{"uri":"a.txt","uriBaseId":"SRC"}},{"location":{"uri":"src/gone.txt"}},{"description":{"text":"no location"}}],"#;
+
 /// The place of a result is its first location that names a file: itself, or by its index in the
 /// run's list of files, from the base folder it names.
 #[test]
 fn a_sarif_result_is_judged_at_the_first_file_it_names() {
-    let at = |file: &str, line: u32| {
-        format!(
-            r#"{{"physicalLocation":{{"artifactLocation":{{{file}}},"region":{{"startLine":{line}}}}}}}"#
-        )
-    };
     let (changed, old) = (r#""uri":"src/a.txt""#, r#""uri":"src/old.txt""#);
     let (gone, outside) = (
         r#""uri":"src/gone.txt""#,
         r#""uri":"file:///elsewhere/x.h""#,
     );
     let logical = r#"{"logicalLocations":[{"name":"app"}]}"#.to_string();
-    let files = r#""originalUriBaseIds":{"SRC":{"uri":"file://ROOT/src/"},"HOME":{"uri":"file:///elsewhere/"}},"artifacts":[{"location":{"uri":"src/a.txt"}},{"location":{"uri":"src/old.txt"}},{"location":{"uri":"a.txt","uriBaseId":"SRC"}},{"location":{"uri":"src/gone.txt"}},{"description":{"text":"no location"}}],"#;
     let index = |n: i32| format!(r#""index":{n}"#);
     let home = r#""uri":"","uriBaseId":"HOME""#;
     let line = Some("src/a.txt:5");
@@ -506,11 +510,6 @@ fn a_sarif_result_is_judged_at_the_first_file_it_names() {
         (vec![at(&index(1), 1)], None),
         (vec![at(&index(2), 5)], line),
         (vec![at(&index(2), 1)], None),
-        // With a base folder of its own and no name, its index still names the file.
-        (
-            vec![at(&format!(r#""uriBaseId":"SRC",{}"#, index(0)), 5)],
-            line,
-        ),
         // Its own name goes before its index, as a tool that always writes 0 needs.
         (vec![at(&format!("{old},{}", index(0)), 5)], None),
         (vec![at(&format!("{changed},{}", index(1)), 5)], line),
@@ -530,6 +529,8 @@ fn a_sarif_result_is_judged_at_the_first_file_it_names() {
         (vec![at(home, 5)], none),
         (vec![at(home, 5), at(changed, 5)], line),
         (vec![at(home, 5), at(changed, 1)], None),
+        (vec![at(&format!("{home},{}", index(0)), 5)], line),
+        (vec![at(&format!("{home},{}", index(1)), 5)], None),
         // An index that says nothing.
         (vec![at(&index(-1), 5)], none),
         (vec![at(&index(4), 5)], none),
@@ -540,34 +541,29 @@ fn a_sarif_result_is_judged_at_the_first_file_it_names() {
             let locations = locations.join(",");
             format!(r#""level":"{level}","locations":[{locations}]"#)
         };
-        let out = sarif(SARIF, &result("error"), files).fz(&["run", "lint"]);
+        let out = sarif(SARIF, &result("error"), FILES).fz(&["run", "lint"]);
         assert_eq!(out.ok, blocks.is_none(), "{locations:?}\n{}", out.stdout);
         let said = blocks.is_none_or(|b| out.stdout.contains(&format!("gate {b}  r  bad")));
         assert!(said, "{locations:?}\n{}", out.stdout);
         // A warning never blocks, whatever it names.
         for on in ["changed", "everywhere"] {
             let findings = format!(r#"{{ read = "sarif", on = "{on}" }}"#);
-            let out = sarif(&findings, &result("warning"), files).fz(&["run", "lint"]);
+            let out = sarif(&findings, &result("warning"), FILES).fz(&["run", "lint"]);
             assert!(out.ok, "{on} {locations:?}\n{}", out.stdout);
         }
     }
     // The first location's own name that is no file here still blocks, as for any other tool, and
     // no later location or index stands in for it.
-    let folder = r#""uriBaseId":"SRC""#.to_string();
-    for (first, name) in [
-        (gone.to_string(), "src/gone.txt"),
-        (format!("{gone},{}", index(0)), "src/gone.txt"),
-        (folder, "src"),
-    ] {
+    for first in [gone.to_string(), format!("{gone},{}", index(0))] {
         let result = format!(
             r#""level":"warning","locations":[{},{}]"#,
             at(&first, 1),
             at(changed, 1)
         );
-        let out = sarif(SARIF, &result, files).fz(&["run", "lint"]);
+        let out = sarif(SARIF, &result, FILES).fz(&["run", "lint"]);
         assert!(!out.ok, "{first}\n{}", out.stdout);
-        let said = format!("findings name {name}, which are not files");
-        assert!(out.stdout.contains(&said), "{first}\n{}", out.stdout);
+        let said = "findings name src/gone.txt, which are not files";
+        assert!(out.stdout.contains(said), "{first}\n{}", out.stdout);
     }
     // Only SARIF may leave the file out; what a jsonl finding means is for its author to say.
     let jsonl = r#"{"file":"","line":0,"level":"gate","message":"bad"}"#;
@@ -575,11 +571,82 @@ fn a_sarif_result_is_judged_at_the_first_file_it_names() {
     assert!(out.ok, "{}", out.stdout);
 }
 
+/// A first location that names only a base folder in this checkout always blocked, a warning too, as
+/// any path that is no file here. An index or a later location never excuses that.
+#[test]
+fn a_sarif_result_that_names_only_a_folder_here_blocks_whatever_else_it_names() {
+    let (changed, old) = (r#""uri":"src/a.txt""#, r#""uri":"src/old.txt""#);
+    for folder in [
+        r#""uriBaseId":"SRC""#,
+        r#""uri":"","uriBaseId":"SRC""#,
+        r#""uri":"","uriBaseId":"SRC","index":0"#,
+        r#""uri":"","uriBaseId":"SRC","index":1"#,
+        r#""uriBaseId":"SRC","index":1"#,
+    ] {
+        for later in [vec![], vec![at(old, 1)], vec![at(changed, 5)]] {
+            for level in ["error", "warning"] {
+                let mut locations = vec![at(folder, 1)];
+                locations.extend(later.clone());
+                let result = format!(r#""level":"{level}","locations":[{}]"#, locations.join(","));
+                let out = sarif(SARIF, &result, FILES).fz(&["run", "lint"]);
+                assert!(!out.ok, "{result}\n{}", out.stdout);
+                let said = "findings name src, which are not files";
+                assert!(out.stdout.contains(said), "{result}\n{}", out.stdout);
+            }
+        }
+    }
+}
+
+/// The checkout's own folder is no file, and a result that names only that is told apart from one
+/// that names none: it never takes the other's place, whatever level it has.
+#[test]
+fn a_sarif_result_without_a_file_blocks_beside_one_that_names_the_root_folder() {
+    let top = at(r#""uri":"","uriBaseId":"TOP""#, 1);
+    let home = at(r#""uri":"","uriBaseId":"HOME""#, 1);
+    for on in ["everywhere", "changed"] {
+        let raised =
+            format!(r#"{{ read = "sarif", on = "{on}", level = "flag", lints = ["eslint"] }}"#);
+        for first in [home.as_str(), ""] {
+            let two = format!(
+                r#""locations":[{first}]}},{{"ruleId":"r","message":{{"text":"top"}},"locations":[{top}]"#
+            );
+            let out = sarif(&raised, &two, FILES).fz(&["run", "lint"]);
+            assert!(!out.ok, "{on} {first}\n{}", out.stdout);
+            for said in ["gate (no file)  r  bad", "flag (no file)  findings name "] {
+                assert!(out.stdout.contains(said), "{on} {first}\n{}", out.stdout);
+            }
+        }
+    }
+}
+
+/// A base that is a file here, which SARIF does not allow, was always the place of its result, by
+/// its line: an index or a later location never moves it.
+#[test]
+fn a_sarif_result_whose_base_is_a_file_here_stays_at_that_file() {
+    let old = at(r#""uri":"src/old.txt""#, 1);
+    let changed = at(r#""uri":"src/a.txt""#, 5);
+    let base = r#""uri":"","uriBaseId":"FILE""#;
+    for first in [base.to_string(), format!(r#"{base},"index":1"#)] {
+        for later in [&old, &changed] {
+            for (line, blocks) in [(5, true), (1, false)] {
+                let result = format!(
+                    r#""level":"error","locations":[{},{later}]"#,
+                    at(&first, line)
+                );
+                let out = sarif(SARIF, &result, FILES).fz(&["run", "lint"]);
+                assert_eq!(out.ok, !blocks, "{result}\n{}", out.stdout);
+                let said = out.stdout.contains("gate src/a.txt:5  r  bad");
+                assert_eq!(said, blocks, "{result}\n{}", out.stdout);
+            }
+        }
+    }
+}
+
 /// An older Fearlezz counted a result without a file among those on other lines, and kept only how
 /// many there were: a pass of SARIF that left any out runs once more, and no other does.
 #[test]
 fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
-    let at = |line: u32| {
+    let on = |line: u32| {
         format!(
             r#""locations":[{{"physicalLocation":{{"artifactLocation":{{"uri":"src/a.txt"}},"region":{{"startLine":{line}}}}}}}]"#
         )
@@ -608,7 +675,7 @@ fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
     }
 
     // An old finding on a line looks the same in what was kept. It passes again, once.
-    let repo = sarif(SARIF, &format!(r#""level":"error",{}"#, at(1)), "");
+    let repo = sarif(SARIF, &format!(r#""level":"error",{}"#, on(1)), "");
     assert!(repo.fz(&["run", "lint"]).ok);
     before(&repo, None);
     for reused in ["0 reused", "1 reused"] {
@@ -617,15 +684,26 @@ fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
         assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
     }
 
+    // A folder here is one finding of no rule, so its check's own level counts, not the one the
+    // lint table gives the result's rule. That pass left nothing out, and would pass again.
+    let raised = r#"{ read = "sarif", level = "flag", lints = ["eslint"] }"#;
+    let folder = at(r#""uri":"","uriBaseId":"SRC","index":0"#, 5);
+    let result = format!(r#""level":"error","locations":[{folder}]"#);
+    let promoted = sarif(raised, &result, FILES);
+    let out = promoted.fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+    let said = "flag (no file)  findings name src, which are not files";
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+
     // One that left nothing out hides nothing, nor does another format.
-    let shown = sarif(SARIF, &format!(r#""level":"warning",{}"#, at(5)), "");
+    let shown = sarif(SARIF, &format!(r#""level":"warning",{}"#, on(5)), "");
     let everywhere = r#"{ read = "sarif", on = "everywhere" }"#;
     let all = sarif(everywhere, r#""level":"warning""#, "");
     let jsonl = printing(
         "jsonl",
         r#"{"file":"src/a.txt","line":1,"level":"gate","message":"old"}"#,
     );
-    for repo in [shown, all, jsonl] {
+    for repo in [promoted, shown, all, jsonl] {
         assert!(repo.fz(&["run", "lint"]).ok);
         before(&repo, None);
         let out = repo.fz(&["run", "lint"]);
