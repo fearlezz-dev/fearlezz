@@ -475,13 +475,16 @@ struct Open {
     skipped: Said,
     flaky: Said,
     failed: bool,
-    /// A failure or a flaky attempt stands in a test case it printed. That may as well be a later
-    /// test, when the one it printed never ends, so nothing the test says of itself excuses it.
+    /// A failure stands in or after a test case it printed, or a flaky attempt in one. That may as
+    /// well be a later test's, when the one it printed never ends, so nothing the test says of
+    /// itself excuses it.
     failed_within: bool,
     /// The element of the case that is open, by its name, and how many of that name are.
     inside: Option<(String, usize)>,
     /// How many test cases it printed are open.
     printed: usize,
+    /// It printed the start of a test case.
+    printed_any: bool,
     /// A mistake took its closing tag, so the next test case is one beside it.
     ended: bool,
 }
@@ -493,8 +496,8 @@ struct Closed {
 }
 
 impl Open {
-    /// Adds the case to `closed`. Gives its place when it ended inside an element of its own and is
-    /// not surely skipped: a closing tag the test printed may have ended it.
+    /// Adds the case to `closed`. Gives its place when it ended inside an element of its own: a
+    /// closing tag the test printed may have ended it.
     fn close(self, closed: &mut Vec<Closed>) -> Option<usize> {
         let mut case = self.case?;
         let failed = self.failed || self.failed_within;
@@ -510,7 +513,13 @@ impl Open {
         let skipped = holds(self.skipped);
         let at = closed.len();
         closed.push(Closed { case, skipped });
-        (self.inside.is_some() && self.skipped != Said::Surely).then_some(at)
+        self.inside.is_some().then_some(at)
+    }
+
+    /// The test prints the start of a test case.
+    fn print(&mut self) {
+        self.printed += 1;
+        self.printed_any = true;
     }
 
     /// Whether a test case that starts here is one the test printed.
@@ -550,6 +559,31 @@ impl Open {
     }
 }
 
+/// What stands outside every test case, though it may be of one a closing tag it printed ended.
+#[derive(Default)]
+struct Outside {
+    /// The last case that ended inside an element of its own.
+    cut: Option<usize>,
+    /// A failure stands here. A suite may have one of its own, so it is a test's only when a closing
+    /// tag of a test case is left over after it.
+    failed: bool,
+}
+
+impl Outside {
+    /// A closing tag of a test case is left over: a failure before it is of the case cut short, or
+    /// else of the last one.
+    fn left_over(&mut self, closed: &mut [Closed]) {
+        let Self { cut, failed } = std::mem::take(self);
+        let of = match cut {
+            Some(at) => closed.get_mut(at),
+            None => closed.last_mut(),
+        };
+        if failed && let Some(of) = of {
+            (of.case.failed, of.case.flaky, of.skipped) = (true, false, false);
+        }
+    }
+}
+
 /// The test cases of one report that were not skipped, the names of the others going to
 /// `skips`: those with a `<failure>` or `<error>` inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
 /// failed attempt before a pass, which Playwright and nextest write too) passed only on a
@@ -564,9 +598,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
     let mut xml = Xml::new(text, &ELEMENTS);
     let mut closed = Vec::new();
     let mut open = Open::default();
-    // The last case a closing tag it printed may have ended: a failure outside any case is taken for
-    // its own.
-    let mut cut: Option<usize> = None;
+    let mut outside = Outside::default();
     // Other tools' reports have an `<error>` too.
     let mut ours = false;
     loop {
@@ -580,6 +612,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             for _ in read.matches("</testcase").skip(usize::from(own)) {
                 match open.printed.checked_sub(1) {
                     Some(printed) => open.printed = printed,
+                    None if open.case.is_none() => outside.left_over(&mut closed),
                     None => open.ended = true,
                 }
             }
@@ -595,8 +628,13 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                 open.printed -= 1;
                 continue;
             }
+            Some(Event::End(_)) if open.case.is_none() => {
+                outside.left_over(&mut closed);
+                continue;
+            }
             Some(Event::End(_)) => {
-                cut = std::mem::take(&mut open).close(&mut closed).or(cut);
+                let cut = std::mem::take(&mut open).close(&mut closed);
+                outside.cut = cut.or(outside.cut);
                 continue;
             }
             None => {
@@ -610,8 +648,10 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             "testsuites" | "testsuite" | "testcase"
         );
         match tag.local_name().as_ref() {
-            "testcase" if open.prints() => open.printed += usize::from(!empty),
+            "testcase" if open.prints() && empty => {}
+            "testcase" if open.prints() => open.print(),
             "testcase" => {
+                outside.failed = false;
                 let name = attr(&tag, "name").unwrap_or_default();
                 let name = match attr(&tag, "classname").filter(|c| !c.is_empty()) {
                     Some(class) => format!("{class}::{name}"),
@@ -629,22 +669,18 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                     closed.push(Closed { case, skipped });
                 } else {
                     // One still open lost its closing tag to a mistake.
-                    cut = std::mem::take(&mut open).close(&mut closed).or(cut);
+                    let cut = std::mem::take(&mut open).close(&mut closed);
+                    outside.cut = cut.or(outside.cut);
                     open.case = Some(case);
                 }
                 continue;
             }
             "skipped" => open.skipped = open.skipped.max(open.sure()),
-            "failure" | "error" | "flakyFailure" | "flakyError" if open.printed > 0 => {
-                open.failed_within = true;
-            }
+            "failure" | "error" if open.printed_any => open.failed_within = true,
+            "flakyFailure" | "flakyError" if open.printed > 0 => open.failed_within = true,
             "flakyFailure" | "flakyError" => open.flaky = open.flaky.max(open.sure()),
             "failure" | "error" if open.case.is_some() => open.failed = true,
-            "failure" | "error" => {
-                if let Some(of) = cut.and_then(|at| closed.get_mut(at)) {
-                    (of.case.failed, of.case.flaky, of.skipped) = (true, false, false);
-                }
-            }
+            "failure" | "error" => outside.failed = true,
             _ => {}
         }
         if !empty && open.case.is_some() && tag.local_name().as_ref() != "testcase" {

@@ -570,6 +570,10 @@ fn a_failure_after_a_whole_printed_test_case_still_counts() {
             "<system-out></testcase></system-out><failure/>".to_owned(),
         ),
         (
+            "the end of a report",
+            "<system-out></system-out></testcase></system-out><failure/>".to_owned(),
+        ),
+        (
             "one whose end a stray < took",
             "<system-out><testcase name=\"x\">a <</testcase></system-out><failure/>".to_owned(),
         ),
@@ -677,6 +681,20 @@ fn a_printed_test_case_is_no_test() {
             "2 tests",
             vec!["a"],
         ),
+        (
+            "whole after the end of a report, in one that failed",
+            format!(
+                "<testcase name=\"a\"><system-out></system-out></testcase>{printed}</system-out><failure/></testcase>"
+            ),
+            "2 tests",
+            vec!["x"],
+        ),
+        (
+            "a suite's own error after its tests",
+            "<testcase name=\"a\"></testcase><error/>".to_owned(),
+            "1 test",
+            vec![],
+        ),
         // Nothing tells it from the test's own.
         (
             "printed with its failure",
@@ -719,6 +737,19 @@ fn a_failure_after_a_test_that_printed_half_a_report_still_counts() {
         let (passed, line, out) = ci_line(&repo(config, &[("src/a.xml", &report)]));
         if passed != ok || !line.contains("  2 tests  ") || out.contains("failed: a") == ok {
             wrong.push(format!("{own} then {next}: {out}"));
+        }
+    }
+    // The next one prints a closing tag of the output too, which ends what the first one printed.
+    for own in ["<skipped/>", flaky] {
+        let report = format!(
+            "<testsuite><testcase name=\"a\">{own}<system-out><system-out><testcase name=\"x\"></system-out></testcase>\
+             <testcase name=\"b\"><system-out></system-out></system-out><failure/></testcase></testsuite>"
+        );
+        let config = "\n[check.tests]\nrun = \"cp src/a.xml $FEARLEZZ_OUT/junit.xml\"\nstage = \"working\"\n\
+                      tests = \"junit\"\nflaky_tests = [\"a\"]\n";
+        let (passed, _, out) = ci_line(&repo(config, &[("src/a.xml", &report)]));
+        if passed || !out.contains("failed: a") {
+            wrong.push(format!("{own} then a closing tag: {out}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
