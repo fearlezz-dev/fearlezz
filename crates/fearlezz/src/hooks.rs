@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use anyhow::{Result, anyhow};
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
@@ -90,22 +91,58 @@ impl Agent {
     /// Puts the project's own hooks of `file`, the agent's settings file as it is, into
     /// `wanted`, what Fearlezz is about to write there: each event is one list, and merging
     /// replaces a list whole. An event whose list the config names itself stays as it says.
-    pub(crate) fn keep_project_hooks(self, file: &Value, wanted: &mut Value) {
+    /// Fails when `file` holds something else where such a list belongs, which would be lost.
+    pub(crate) fn keep_project_hooks(self, file: &Value, wanted: &mut Value) -> Result<()> {
         let shipped = self.settings();
         let events = shipped.get("hooks").and_then(Value::as_object);
         for (event, own) in events.into_iter().flatten() {
             let Some(list) = wanted.get_mut("hooks").and_then(|h| h.get_mut(event)) else {
                 continue;
             };
-            let there = file.get("hooks").and_then(|h| h.get(event));
             if list == own
                 && let Some([entry]) = list.as_array().map(Vec::as_slice)
-                && let Some(there) = there.and_then(Value::as_array)
+                && let Some(there) = event_list(file, event)?
             {
                 *list = Value::Array(beside(there, entry));
             }
         }
+        Ok(())
     }
+}
+
+/// The list `file` has for `event`, if any; an error naming the first thing on the way to it
+/// that has another shape.
+fn event_list<'a>(file: &'a Value, event: &str) -> Result<Option<&'a [Value]>> {
+    let wrong = |what: &str, value: &Value, wanted: &str| {
+        let is = match value {
+            Value::Null => "null",
+            Value::Bool(_) => "true or false",
+            Value::Number(_) => "a number",
+            Value::String(_) => "text",
+            Value::Array(_) => "a list",
+            Value::Object(_) => "an object",
+        };
+        anyhow!(
+            "{what} is {is}, not {wanted}, so Fearlezz's hooks would overwrite it; correct it by \
+             hand, then run fearlezz setup sync"
+        )
+    };
+    let keys = file
+        .as_object()
+        .ok_or_else(|| wrong("the file", file, "an object"))?;
+    let Some(hooks) = keys.get("hooks") else {
+        return Ok(None);
+    };
+    let events = hooks
+        .as_object()
+        .ok_or_else(|| wrong("hooks", hooks, "an object"))?;
+    let Some(list) = events.get(event) else {
+        return Ok(None);
+    };
+    let entries = list
+        .as_array()
+        .ok_or_else(|| wrong(&format!("hooks.{event}"), list, "a list"))?;
+    Ok(Some(entries))
 }
 
 /// `there`, one event's list, with `own`, Fearlezz's entry, in it once: where its first one was,

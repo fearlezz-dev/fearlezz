@@ -570,6 +570,87 @@ fn a_projects_own_hook_never_hides_that_fearlezzs_is_missing_or_changed() {
     }
 }
 
+/// What the file holds in a shape no hook has may still be someone's, so Fearlezz leaves it, and
+/// every other file, as it is and says where to look.
+#[test]
+fn a_hooks_file_of_the_wrong_shape_is_named_and_left_alone() {
+    let object = serde_json::json!({ "command": "true theirs" });
+    let list = serde_json::json!([object]);
+    let text = serde_json::json!("true theirs");
+    let null = serde_json::Value::Null;
+    let mut lost = Vec::new();
+    for (agent, path, event) in [
+        ("claude", CLAUDE, "Stop"),
+        ("codex", ".codex/hooks.json", "Stop"),
+        ("cursor", ".cursor/hooks.json", "stop"),
+    ] {
+        let mut cases = Vec::new();
+        for (shape, is) in [(&list, "a list"), (&text, "text"), (&null, "null")] {
+            cases.push((shape.clone(), format!("the file is {is}, not an object")));
+            cases.push((
+                serde_json::json!({ "hooks": shape }),
+                format!("hooks is {is}, not an object"),
+            ));
+        }
+        for (shape, is) in [(&object, "an object"), (&text, "text"), (&null, "null")] {
+            cases.push((
+                serde_json::json!({ "hooks": { event: shape } }),
+                format!("hooks.{event} is {is}, not a list"),
+            ));
+        }
+        for (existing, says) in cases {
+            // Clippy's settings are a second file for the sync to write.
+            let repo = repo(&format!(
+                "{CONFIG}\n[settings.hooks]\nagents = [\"{agent}\"]\n\n\
+                 [settings.clippy]\nmsrv = \"1.80\"\n"
+            ));
+            repo.write(path, &format!("{existing:#}\n"));
+            let before = std::fs::read(repo.path(path)).unwrap();
+            let home = [("HOME", repo.cache.to_str().unwrap())];
+            let out = repo.fz_env(&["setup", "sync"], &home);
+            if before != std::fs::read(repo.path(path)).unwrap() {
+                lost.push(format!("{agent} {existing}"));
+                continue;
+            }
+            assert!(!out.ok, "{agent} {existing}\n{}", out.stdout);
+            assert!(
+                out.stderr.contains(path) && out.stderr.contains(&says),
+                "{agent} {existing}\n{}",
+                out.stderr
+            );
+            assert!(
+                !repo.path("clippy.toml").exists(),
+                "{agent} {existing}: no other file is written"
+            );
+            let check = repo.fz_env(&["run", "settings"], &home);
+            assert!(!check.ok, "{agent} {existing}\n{}", check.stdout);
+            let told = format!("{}{}", check.stdout, check.stderr);
+            assert!(told.contains(&says), "{agent} {existing}\n{told}");
+            repo.write(path, "{}\n");
+            assert!(repo.fz_env(&["setup", "sync"], &home).ok);
+            assert!(
+                repo.path("clippy.toml").exists(),
+                "corrected, all is written"
+            );
+        }
+    }
+    assert!(lost.is_empty(), "overwritten:\n{}", lost.join("\n"));
+}
+
+/// The config names the event's whole list, so it says what stands there instead.
+#[test]
+fn a_hook_list_the_config_names_replaces_one_of_the_wrong_shape() {
+    let repo = repo(&format!(
+        "{CONFIG}\n[settings.hooks]\nagents = [\"claude\"]\n\n\
+         [[settings.claude.hooks.Stop]]\nhooks = [{{ type = \"command\", command = \"true config\" }}]\n"
+    ));
+    repo.write(CLAUDE, r#"{ "hooks": { "Stop": "true theirs" } }"#);
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["Stop"],
+        serde_json::json!([{ "hooks": [{ "type": "command", "command": "true config" }] }])
+    );
+}
+
 /// `[settings.claude.hooks]` names an event's whole list, as every list there does.
 #[test]
 fn a_hook_list_the_config_names_is_written_as_it_says() {

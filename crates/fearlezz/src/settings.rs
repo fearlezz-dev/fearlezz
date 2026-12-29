@@ -1219,7 +1219,9 @@ fn json_file(
     }
     let mut wanted = serde_json::to_value(table)?;
     if let Some(agent) = agent {
-        agent.keep_project_hooks(&doc, &mut wanted);
+        agent
+            .keep_project_hooks(&doc, &mut wanted)
+            .with_context(|| path.to_string())?;
     }
     merge_json(&mut doc, wanted);
     if let Some(own) = text.as_deref().and_then(json_indent) {
