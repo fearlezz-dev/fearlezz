@@ -825,8 +825,10 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
   (`quiet`), so a kind added later pushes from the start.
-  An earlier save of a page that ends after a later one of the same page changes nothing. Saves
-  of different pages, as in two tabs, count in the order they arrive. Each carries every box, so
+  An earlier save of a page that ends after a later one of the same page changes nothing, nor
+  does one of a page left behind once the next settings page in its tab saved: a page that goes
+  while a save waits or has no answer leaves its random name, never a choice, in the tab's session storage
+  (`ee/app/src/turns.ts`). Saves of different tabs count in the order they arrive. Each carries every box, so
   one from a page that has not read the list since also takes back what another page chose. A save
   that the host failed on, or whose answer got lost, may have been kept: the page reads the list
   again, and one kept only after that shows once the page is loaded anew. The list answers

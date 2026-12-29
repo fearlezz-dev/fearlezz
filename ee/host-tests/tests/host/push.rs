@@ -163,7 +163,10 @@ fn listed(cookie: &str) -> Value {
     let answer = get("/api/v2/push", &[("Cookie", cookie)]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(
-        (answer.header("content-type"), answer.header("cache-control")),
+        (
+            answer.header("content-type"),
+            answer.header("cache-control")
+        ),
         (Some("application/json"), Some("no-store")),
         "after Back a page never shows what was kept before, or for who was signed in before"
     );
@@ -608,6 +611,63 @@ pub(crate) fn only_an_earlier_save_of_the_same_page_comes_too_late() {
         assert_eq!(answer.status, 400, "{turn}: {}", answer.text());
     }
     assert_eq!(listed(&cookie)["off"], merge, "a refusal keeps what was");
+}
+
+/// A page loaded in the tab of one that is gone says so with its save, and a save of the one before
+/// that is still on its way then changes nothing, for that person alone.
+pub(crate) fn a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved() {
+    let cookie = person("push-left-page");
+    let someone = person("push-left-page-too");
+    let [left, next, other] = ["7", "8", "9"].map(|digit| digit.repeat(32));
+    let send = |cookie: &str, off: &[&str], turn: Value| {
+        say(
+            cookie,
+            "/api/v2/push/preferences",
+            &json!({"off": off, "turn": turn}),
+        )
+    };
+    let save = |cookie: &str, off: &[&str], turn: Value| {
+        let answer = send(cookie, off, turn);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json()["off"].clone()
+    };
+    save(&cookie, &["look"], json!({"page": left, "n": 1}));
+    assert_eq!(
+        save(
+            &cookie,
+            &["merge"],
+            json!({"page": next, "n": 1, "after": [left]})
+        ),
+        json!(["merge"]),
+        "the page that came after counts"
+    );
+    for n in [2, 3] {
+        assert_eq!(
+            save(&cookie, &["look"], json!({"page": left, "n": n})),
+            json!(["merge"]),
+            "a save of the page left behind comes too late"
+        );
+    }
+    assert_eq!(
+        save(&cookie, &["accept"], json!({"page": other, "n": 1})),
+        json!(["accept"]),
+        "a page in another tab counts as it comes"
+    );
+    assert_eq!(
+        save(&someone, &["look"], json!({"page": left, "n": 2})),
+        json!(["look"]),
+        "it ends the person's own pages only"
+    );
+    let many: Vec<String> = (0..17).map(|page| format!("{page:032x}")).collect();
+    for after in [json!([next]), json!(["a page"]), json!(many)] {
+        let answer = send(&cookie, &[], json!({"page": next, "n": 9, "after": after}));
+        assert_eq!(answer.status, 400, "{after}: {}", answer.text());
+    }
+    assert_eq!(
+        listed(&cookie)["off"],
+        json!(["accept"]),
+        "a refusal keeps what was"
+    );
 }
 
 /// A page's last turn is kept for a day after it came, then cleared by the person's next save, so

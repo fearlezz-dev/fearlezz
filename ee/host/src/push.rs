@@ -428,17 +428,24 @@ pub(crate) async fn off(req: Request, env: &Env, config: &Config, id: &str) -> A
 }
 
 /// Which save of a page's one of what pushes is: `n` counts up over the saves `page` sends, a
-/// name each page makes up for itself.
+/// name each page makes up for itself. `after` names the pages before it in the same tab, which are
+/// gone: a save of theirs that comes after this one is older, whatever its number.
 #[derive(Deserialize)]
 struct Turn {
     page: String,
     n: u32,
+    #[serde(default)]
+    after: Vec<String>,
 }
 
+/// The most pages one save may come after.
+const MOST_AFTER: usize = 16;
+
 /// `POST /api/v2/push/preferences`: which kinds of ask do not push, `{"off": [kind], "turn":
-/// {"page", "n"}}`; answers them as kept, each once and in the order pages show them. A page puts
-/// the whole list in each save, so one that ends after a later one of the same page changes
-/// nothing. Saves of other pages, and those that say no turn, count as they come.
+/// {"page", "n", "after": [page]}}`; answers them as kept, each once and in the order pages show
+/// them. A page puts the whole list in each save, so one that ends after a later one of the same
+/// page, or of a page that came after it in its tab, changes nothing. Saves of any other page, and
+/// those that say no turn, count as they come.
 pub(crate) async fn prefer(mut req: Request, env: &Env, config: &Config) -> Answer {
     #[derive(Deserialize)]
     struct Given {
@@ -459,6 +466,16 @@ pub(crate) async fn prefer(mut req: Request, env: &Env, config: &Config) -> Answ
     {
         return Err(Refusal::new(400, "a page's name is 32 hex digits"));
     }
+    if let Some(Turn { page, after, .. }) = &turn
+        && (after.len() > MOST_AFTER || after.iter().any(|gone| !is_id(gone) || gone == page))
+    {
+        return Err(Refusal::new(
+            400,
+            format!(
+                "a save comes after at most {MOST_AFTER} other pages, each named by 32 hex digits"
+            ),
+        ));
+    }
     off.sort();
     off.dedup();
     let user = person.id(env, config).await?;
@@ -469,8 +486,9 @@ pub(crate) async fn prefer(mut req: Request, env: &Env, config: &Config) -> Answ
 }
 
 /// Keeps `off` as the kinds that do not push to `user`, unless a later save of the page of `turn`
-/// was taken already; the kinds kept then. D1 runs a batch as one transaction, so no other save
-/// comes in between, and one that was kept never fails on reading what is kept.
+/// was taken already, and lets no save of the pages it comes after count from here on; the kinds
+/// kept then. D1 runs a batch as one transaction, so no other save comes in between, and one that
+/// was kept never fails on reading what is kept.
 async fn choose(
     db: &D1Database,
     user: u64,
@@ -479,14 +497,25 @@ async fn choose(
 ) -> worker::Result<Vec<AskKind>> {
     let kept = quiet_of(db, user)?;
     let user = user as f64;
-    let (page, n) = turn.map_or((JsValue::NULL, JsValue::NULL), |t| {
-        (t.page.into(), t.n.into())
+    let (page, n, after) = turn.map_or((JsValue::NULL, JsValue::NULL, Vec::new()), |t| {
+        (t.page.into(), t.n.into(), t.after)
     });
     let now = js_sys::Date::now();
     // Without a turn `page` is NULL, which no row has, so the save counts.
     let counts =
         "NOT EXISTS (SELECT 1 FROM choice_turns WHERE user_id = ?1 AND page = ?2 AND n >= ?3)";
     let results = db.batch(vec![
+        // A page that is gone has its last turn, which no save of it is newer than.
+        db.prepare(
+            "INSERT INTO choice_turns (user_id, page, n, at) SELECT ?1, value, ?3, ?4 FROM json_each(?2) WHERE true \
+             ON CONFLICT (user_id, page) DO UPDATE SET n = excluded.n, at = excluded.at",
+        )
+        .bind(&[
+            user.into(),
+            serde_json::to_string(&after)?.into(),
+            u32::MAX.into(),
+            now.into(),
+        ])?,
         db.prepare(format!("DELETE FROM quiet WHERE user_id = ?1 AND {counts}"))
             .bind(&[user.into(), page.clone(), n.clone()])?,
         db.prepare(format!(

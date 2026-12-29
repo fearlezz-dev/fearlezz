@@ -16,6 +16,7 @@ import { sentence } from "./words";
 import { paletteOpen, typing } from "./shell/Palette";
 import { until } from "./until";
 import type { AskKind } from "./proof";
+import { turnsIn } from "./turns";
 
 /** The host's public key, or null when it does not push. */
 async function keyOf(): Promise<string | null> {
@@ -100,15 +101,6 @@ async function forgetHere(): Promise<void> {
   const registration = await navigator.serviceWorker.getRegistration("/");
   await (await registration?.pushManager.getSubscription())?.unsubscribe();
 }
-
-// What this page calls itself beside each save of what pushes, and how many it sent, so the host
-// never puts an earlier save over a later. Each load of the page counts from one again, so it needs
-// a name of its own: under an old one the host would take its saves for ones that come too late.
-const PAGE = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-let saves = 0;
-
-/** Has the host keep `off` as the kinds that do not push; what it keeps then. */
-const prefer = (off: AskKind[]) => post<Pick<Push, "off">>("/api/v2/push/preferences", { off, turn: { page: PAGE, n: ++saves } });
 
 /** A kind of ask the person ticked, or unticked, to push. */
 type Tick = { kind: AskKind; value: boolean };
@@ -261,6 +253,14 @@ export function pushState(onSignedOut: () => void) {
     setSaid(testWords(answer.answer, here()));
     if (answer.answer.gone) await reread();
   };
+  const turns = turnsIn(() => sessionStorage);
+  /** Has the host keep `off` as the kinds that do not push; what it keeps then. */
+  const prefer = async (off: AskKind[]) => {
+    const turn = turns.next();
+    const said = await post<Pick<Push, "off">>("/api/v2/push/preferences", { off, turn });
+    if (said.ok) turns.took(turn);
+    return said;
+  };
   /** What the host keeps once it took `ticks` too. */
   const withTicks = (ticks: Tick[]) => ticks.reduce((off, { kind, value }) => toggled(off, kind, value), kept());
   /** Sends the host `ticks`, on top of what it kept. Whether that is known to be kept or not, so the
@@ -330,10 +330,18 @@ export function pushState(onSignedOut: () => void) {
     document.addEventListener("keydown", keys);
     window.addEventListener("focus", back);
     document.addEventListener("visibilitychange", hidden);
+    // A page the browser put away and shows again goes on as a new one.
+    const shown = (e: PageTransitionEvent) => void (e.persisted && turns.start());
+    // What waits goes out once more after this, as the page is hidden for good.
+    const leave = () => turns.leave(ticks().length > 0);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", shown);
     onCleanup(() => {
       document.removeEventListener("keydown", keys);
       window.removeEventListener("focus", back);
       document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", shown);
     });
   });
 

@@ -721,7 +721,7 @@ test("each tick is newer to the host than those before it, also after leaving th
   }
 });
 
-test("a tick that waits goes out as a link leaves the settings, and shows after coming back", async ({ page }) => {
+test("a tick that waits goes out as a link leaves the settings, shows after coming back, and is older than the next one", async ({ page }) => {
   const world = SETTINGS_STATES["push-on"]!;
   let off = world.push!.off;
   await open(page, world, async () => {
@@ -740,7 +740,7 @@ test("a tick that waits goes out as a link leaves the settings, and shows after 
     // The first is never answered, so the second still waits for it as the page is left.
     await page.route((url) => url.pathname === "/api/v2/push/preferences", () => {});
   });
-  type Save = { off: AskKind[]; turn: { page: string; n: number }; outlives: boolean };
+  type Save = { off: AskKind[]; turn: { page: string; n: number; after: string[] }; outlives: boolean };
   const sent = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("sent") ?? "[]") as Save[]);
   const kinds = page.locator("[data-what-pushes]");
   await kinds.locator("[data-kind='look'] label").click();
@@ -752,12 +752,50 @@ test("a tick that waits goes out as a link leaves the settings, and shows after 
   expect(saves.map((save) => save.off)).toEqual([["conflict", "look"], ["conflict", "look", "merge"]]);
   expect(saves.every((save) => save.outlives), "each arrives though the page is gone").toBe(true);
   // The host keeps the last one, also when the first arrives after it.
-  expect(saves[1]!.turn).toEqual({ page: saves[0]!.turn.page, n: saves[0]!.turn.n + 1 });
+  const { page: left, n } = saves[0]!.turn;
+  expect(saves[1]!.turn).toEqual({ page: left, n: n + 1, after: [] });
   off = saves[1]!.off;
   await page.goBack();
   await expect(page).toHaveURL((url) => url.pathname === "/settings");
   await settled(page, false);
   for (const kind of ["look", "merge"]) await expect(kinds.locator(`[data-kind='${kind}'] input`)).not.toBeChecked();
+  // Neither was answered, so the next one says that both come too late from here on.
+  await kinds.locator("[data-kind='accept'] label").click();
+  const next = (await sent())[2]!;
+  expect(next.off).toEqual(["conflict", "look", "merge", "accept"]);
+  expect(next.turn).toEqual({ page: expect.not.stringMatching(left), n: 1, after: [left] });
+});
+
+test("a tick sent once more as a link leaves the settings is older than the next one, though the host answered it before", async ({ page }) => {
+  const turns: { page: string; n: number; after: string[] }[] = [];
+  await open(page, SETTINGS_STATES["push-on"]!, async () => {
+    await page.route((url) => url.pathname === "/api/v2/push/preferences", (route) => {
+      const { off, turn } = route.request().postDataJSON();
+      turns.push(turn);
+      // The first is never answered, so the tick after it waits for as long as the page lives.
+      return turns.length > 1 ? route.fulfill({ json: { off } }) : undefined;
+    });
+  });
+  const kinds = page.locator("[data-what-pushes]");
+  await kinds.locator("[data-kind='look'] label").click();
+  await kinds.locator("[data-kind='merge'] label").click();
+  await expect.poll(() => turns.length).toBe(1);
+  // Seen again after another tab was, the page has an answer to the last save it sent.
+  const answered = page.waitForResponse((r) => r.url().endsWith("/api/v2/push/preferences"));
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    delete (document as { visibilityState?: string }).visibilityState;
+  });
+  await (await answered).finished();
+  await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(done))));
+  await page.locator("a[href='/']:visible").first().click();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  await page.goBack();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings");
+  await settled(page, false);
+  await kinds.locator("[data-kind='accept'] label").click();
+  await expect.poll(() => turns.at(-1)).toEqual({ page: expect.not.stringMatching(turns[0]!.page), n: 1, after: [turns[0]!.page] });
 });
 
 test("ticks that change nothing still lead to signing in again once the sign in ended", async ({ page }) => {
