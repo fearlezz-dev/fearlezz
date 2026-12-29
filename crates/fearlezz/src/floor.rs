@@ -171,6 +171,8 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
         // The branch itself: `head` says both below.
         base: _,
         base_written: _,
+        // What this run compares with, not what the config says.
+        base_held: _,
         // Both in `Config::proof_host` below.
         host: _,
         host_off: _,

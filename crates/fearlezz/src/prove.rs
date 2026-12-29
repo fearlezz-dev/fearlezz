@@ -365,7 +365,12 @@ pub(crate) fn run(
         crate::varies::Saved::of(&o.workflow, platform)
     });
     let mut report = if let Some(out) = out {
-        Report::ci(ctx, &wt, &targets, out, leg.as_ref())?
+        let workflow = out.workflow.clone();
+        let report = Report::ci(ctx, &wt, &targets, out, leg.as_ref())?;
+        // Runs commands of the change, so only now that the floor and the base's saved films are
+        // read and the run is open on the host the base commit trusts.
+        crate::ready_job(ctx, &workflow);
+        report
     } else {
         for note in ctx.base_notes() {
             println!("{note}");
