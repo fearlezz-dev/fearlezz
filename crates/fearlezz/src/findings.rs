@@ -182,7 +182,12 @@ impl Reader {
         if !text.trim_start().starts_with('{') && self.wrote_no_file(run, steps) {
             return (Vec::new(), Vec::new());
         }
-        let (found, errors) = (format.parse)(&text, format.levels, in_tests);
+        let (mut found, errors) = (format.parse)(&text, format.levels, in_tests);
+        // One that alone failed the build is told by the build that says nothing of why.
+        if self == Reader::Cargo && !found.iter().any(|f| f.message == UNSAID) {
+            let log = std::fs::read(run.out.join(crate::read::LOG)).unwrap_or_default();
+            found.extend(failed_scripts(&text, &String::from_utf8_lossy(&log)));
+        }
         (place(found, run), errors)
     }
 
@@ -662,11 +667,102 @@ fn cargo(text: &str, levels: Levels, in_tests: &InTests) -> Read {
     // A failed build script or a crash leaves no compiler message; it must not pass because
     // some unrelated warning exists.
     if build_failed && !found.iter().any(|f| f.level == Level::Gate) {
-        found.push(unplaced(
-            "cargo reported a failed build without saying where; see the log",
-        ));
+        found.push(unplaced(UNSAID));
     }
     (found, errors)
+}
+
+/// What a failed build is told by when cargo left no error in its messages.
+const UNSAID: &str = "cargo reported a failed build without saying where; see the log";
+
+/// The build scripts that failed in the last build of `messages`, cargo's JSON, which says nothing
+/// of them: an old lint that fails the build too would hide them. Cargo says it in a line of its
+/// own in `log`, and what a script or a tool quotes is no such line or names another crate, so the
+/// messages have to bear it out: that build made the crate's script, and not each of them ran.
+fn failed_scripts(messages: &str, log: &str) -> Vec<Finding> {
+    let messages: Vec<Value> = messages
+        .lines()
+        .filter(|line| line.starts_with("{\"reason\":"))
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let reason = |v: &Value| v.get("reason").and_then(Value::as_str).map(String::from);
+    let mut builds = messages.split_inclusive(|v| reason(v).as_deref() == Some("build-finished"));
+    let failed = |build: &&[Value]| {
+        let last = build.last().and_then(|v| v.get("success"));
+        last == Some(&Value::Bool(false))
+    };
+    let Some(build) = builds.next_back().filter(failed) else {
+        return Vec::new();
+    };
+    // Scripts made and not run, by the id of their crate.
+    let mut left: BTreeMap<&str, i32> = BTreeMap::new();
+    for v in build {
+        let script = v
+            .pointer("/target/kind")
+            .and_then(Value::as_array)
+            .is_some_and(|kinds| kinds.iter().any(|k| k == "custom-build"));
+        let one = match reason(v).as_deref() {
+            Some("compiler-artifact") if script => 1,
+            Some("build-script-executed") => -1,
+            _ => continue,
+        };
+        if let Some(id) = v.get("package_id").and_then(Value::as_str) {
+            *left.entry(id).or_default() += one;
+        }
+    }
+    log.lines()
+        .filter_map(|line| {
+            let line = said(line);
+            let (name, version) = failed_script(line.strip_prefix("error: ")?)?;
+            left.iter()
+                .any(|(id, &left)| left > 0 && is_crate(id, name, version))
+                .then(|| {
+                    unplaced(&format!(
+                        "the build script of {name} v{version} failed; see the log"
+                    ))
+                })
+        })
+        .collect()
+}
+
+/// Whether cargo's package id `id` is of the crate `name` at `version`: `<url>#<name>@<version>`,
+/// `<url>/<name>#<version>`, or before Cargo 1.77 `<name> <version> (<url>)`.
+fn is_crate(id: &str, name: &str, version: &str) -> bool {
+    if id.starts_with(&format!("{name} {version} (")) {
+        return true;
+    }
+    id.rsplit_once('#').is_some_and(|(url, of)| {
+        let path = url.split('?').next().unwrap_or(url);
+        of == format!("{name}@{version}") || of == version && path.rsplit('/').next() == Some(name)
+    })
+}
+
+/// The crate and version whose build script cargo's `error` is about: it exited badly, logged an
+/// error itself (`cargo::error`), or printed what cargo does not take, at all or for the oldest Rust
+/// the crate builds with.
+fn failed_script(error: &str) -> Option<(&str, &str)> {
+    let quoted = error
+        .strip_prefix("failed to run custom build command for `")
+        .or_else(|| Some(error.split_once(" build script of `")?.1))
+        .or_else(|| Some(error.split_once(" minimum supported Rust version of `")?.1));
+    let Some(named) = quoted else {
+        return error.split_once(": ")?.0.split_once('@');
+    };
+    let (name, rest) = named.split_once(" v")?;
+    Some((name, rest.split([' ', '`']).next()?))
+}
+
+/// What a terminal shows of `line` in the end: what came after its last progress bar, without
+/// colours and other escapes (`ESC [`, numbers, a letter).
+fn said(line: &str) -> String {
+    let last = line.trim_end().rsplit('\r').next().unwrap_or_default();
+    let mut parts = last.split("\u{1b}[");
+    let mut shown = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        shown.push_str(end.and_then(|at| part.get(at + 1..)).unwrap_or_default());
+    }
+    shown
 }
 
 /// Whether cargo's target is a library. A library's own build never reports

@@ -1182,6 +1182,102 @@ fn a_pass_of_the_base_that_may_hide_a_joined_command_that_never_ran_runs_once_mo
     for run in [reports, "cd ui && test -e app.rs"] {
         assert_eq!(plan(run, &judged_before), ["linux", "mac"], "{run}");
     }
+
+    // One before Fearlezz read an `|| exit 1` after them did not say so either.
+    let before_exit = |p: &mut Value| {
+        ui(p).as_object_mut().unwrap().remove("joined_judged");
+        ui(p)["readers"] = 4.into();
+    };
+    let reports_then = "{ echo 'ui/app.rs:1:1: [warning] old (r)'; false; }";
+    let exits = format!("cd ui && {reports_then} || exit 1");
+    assert_eq!(plan(&exits, &|_| ()), ["linux", "mac"]);
+    assert_eq!(plan(&exits, &before_exit), ["linux", "mac", "mac/ui"]);
+    // In a group it did, of the whole group.
+    let group = format!("cd ui && {{ test -e app.rs && {reports_then} || exit 1; }}");
+    assert_eq!(plan(&group, &|_| ()), ["linux", "mac"]);
+    let older = |p: &mut Value| ui(p)["readers"] = 4.into();
+    assert_eq!(plan(&group, &older), ["linux", "mac", "mac/ui"]);
+    for run in [reports, "cd ui && test -e app.rs || exit 1"] {
+        assert_eq!(plan(run, &before_exit), ["linux", "mac"], "{run}");
+    }
+}
+
+/// An older Fearlezz passed a build script that failed beside an old lint: only a pass of cargo's
+/// findings that ended badly runs once more.
+#[test]
+fn a_pass_of_the_base_that_may_hide_a_failed_build_script_runs_once_more() {
+    let old = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"old","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"ui/app.rs","line_start":1,"line_end":1}],"children":[]}}"#;
+    let ended = |built: bool, exit: u8| {
+        format!(
+            "echo '{old}'; echo '{{\"reason\":\"build-finished\",\"success\":{built}}}'; exit {exit}"
+        )
+    };
+    let warned = ended(true, 0).replace("\"error\"", "\"warning\"");
+    let tested = "echo '<testsuite><testcase name=\"a\"/></testsuite>' > $FEARLEZZ_OUT/junit.xml; ";
+    let cargo = "findings = \"cargo\"";
+    for (run, read, again) in [
+        (ended(false, 101), cargo, true),
+        (warned, cargo, false),
+        (tested.to_owned(), "tests = \"junit\"", false),
+        (
+            format!("{tested}{}", ended(false, 101)),
+            "findings = \"cargo\"\ntests = \"junit\"",
+            true,
+        ),
+    ] {
+        let findings = format!("run = '''{run}'''\n{read}");
+        let config = CONFIG.replace("run = \"echo run >> .runs/ui\"", &findings);
+        assert_ne!(config, CONFIG);
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        assert_eq!(planned(&repo), ["linux", "mac"], "{run}");
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            assert_eq!(ui(p)["readers"], 5, "{run}");
+            ui(p)["readers"] = 3.into();
+        });
+        assert_eq!(planned(&repo).contains(&"mac/ui".into()), again, "{run}");
+    }
+}
+
+/// A pass of cargo's findings before an exit needs the reader that finds the joined command, also
+/// one that says its cargo build and its joined commands were judged; cargo's alone does not.
+#[test]
+fn a_pass_of_the_base_of_cargo_before_an_exit_needs_the_newer_reader() {
+    let old = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"old","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"ui/app.rs","line_start":1,"line_end":1}],"children":[]}}"#;
+    let cargo = format!(
+        "{{ echo '{old}'; echo '{{\"reason\":\"build-finished\",\"success\":false}}'; (exit 101); }}"
+    );
+    let joined = format!("test -e ui/app.rs && {cargo}");
+    let exits = format!("{joined} || exit $?");
+    for (run, judged, readers, stands) in [
+        (&exits, true, 4, false),
+        (&exits, true, 5, true),
+        (&joined, true, 4, true),
+        (&cargo, false, 4, true),
+        (&cargo, false, 3, false),
+    ] {
+        let findings = format!("run = '''{run}'''\nfindings = \"cargo\"");
+        let config = CONFIG.replace("run = \"echo run >> .runs/ui\"", &findings);
+        assert_ne!(config, CONFIG);
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            assert_eq!(ui(p)["exit_code"], 101, "{run}");
+            assert_eq!(ui(p)["joined_judged"] == true, judged, "{run}");
+            assert_eq!(ui(p)["readers"], 5, "{run}");
+            ui(p)["readers"] = readers.into();
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, !stands, "{run} {readers}");
+    }
 }
 
 /// Of a check that joins commands, counts its tests and whose tool always leaves a findings report,
