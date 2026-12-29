@@ -712,12 +712,8 @@ fn failed_scripts(messages: &str, log: &str) -> Vec<Finding> {
     }
     log.lines()
         .filter_map(|line| {
-            let line = uncoloured(line);
-            let named = line
-                .strip_prefix("error: failed to run custom build command for `")?
-                .strip_suffix('`')?;
-            let mut words = named.split(' ');
-            let (name, version) = (words.next()?, words.next()?.strip_prefix('v')?);
+            let line = said(line);
+            let (name, version) = failed_script(line.strip_prefix("error: ")?)?;
             left.iter()
                 .any(|(id, &left)| left > 0 && is_crate(id, name, version))
                 .then(|| {
@@ -741,14 +737,30 @@ fn is_crate(id: &str, name: &str, version: &str) -> bool {
     })
 }
 
-/// `line` without the colours of a terminal (`ESC [ ... m`).
-fn uncoloured(line: &str) -> String {
-    let mut parts = line.split("\u{1b}[");
-    let mut plain = parts.next().unwrap_or_default().to_owned();
+/// The crate and version whose build script cargo's `error` is about: it exited badly, logged an
+/// error itself (`cargo::error`), or printed what cargo cannot read.
+fn failed_script(error: &str) -> Option<(&str, &str)> {
+    let quoted = error
+        .strip_prefix("failed to run custom build command for `")
+        .or_else(|| Some(error.split_once(" build script of `")?.1));
+    let Some(named) = quoted else {
+        return error.split_once(": ")?.0.split_once('@');
+    };
+    let (name, rest) = named.split_once(" v")?;
+    Some((name, rest.split([' ', '`']).next()?))
+}
+
+/// What a terminal shows of `line` in the end: what came after its last progress bar, without
+/// colours and other escapes (`ESC [`, numbers, a letter).
+fn said(line: &str) -> String {
+    let last = line.trim_end().rsplit('\r').next().unwrap_or_default();
+    let mut parts = last.split("\u{1b}[");
+    let mut shown = parts.next().unwrap_or_default().to_owned();
     for part in parts {
-        plain.push_str(part.split_once('m').map_or(part, |(_, rest)| rest));
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        shown.push_str(end.and_then(|at| part.get(at + 1..)).unwrap_or_default());
     }
-    plain
+    shown
 }
 
 /// Whether cargo's target is a library. A library's own build never reports

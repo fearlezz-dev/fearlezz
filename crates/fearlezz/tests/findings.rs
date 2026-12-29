@@ -694,14 +694,23 @@ findings = "cargo"
 
 #[test]
 fn an_old_lint_never_hides_a_build_script_that_failed() {
-    let out =
-        beside_an_old_lint("fn main() {\n    panic!(\"no schema\");\n}\n").fz(&["run", "lint"]);
-    assert!(!out.ok, "{}", out.stdout);
-    assert!(
-        out.stdout.contains("the build script of gen v0.1.0 failed"),
-        "{}",
-        out.stdout
-    );
+    for fails in [
+        "panic!(\"no schema\")",
+        // It ends well, but says so.
+        "println!(\"cargo::error=no schema\")",
+        // Cargo cannot read what it prints.
+        "println!(\"cargo::nonsense\")",
+        "println!(\"cargo::rustc-flags=-Z x\")",
+    ] {
+        let script = format!("fn main() {{\n    {fails};\n}}\n");
+        let out = beside_an_old_lint(&script).fz(&["run", "lint"]);
+        assert!(!out.ok, "{fails}: {}", out.stdout);
+        assert!(
+            out.stdout.contains("the build script of gen v0.1.0 failed"),
+            "{fails}: {}",
+            out.stdout
+        );
+    }
     // Its words are cargo's own only where cargo says them itself.
     let words = "fn main() {\n    let words = \"error: failed to run custom build command for `gen v0.1.0`\";\n    eprintln!(\"{words}\");\n    println!(\"{words}\");\n    println!(\"cargo:warning={words}\");\n}\n";
     let out = beside_an_old_lint(words).fz(&["run", "lint"]);
@@ -750,6 +759,33 @@ fn a_build_script_failed_only_when_cargo_itself_says_so() {
             vec![BUILT.to_owned()],
             BROKE.replace("error", "\u{1b}[1m\u{1b}[91merror\u{1b}[0m"),
             true,
+        ),
+        (
+            "after a progress bar",
+            vec![BUILT.to_owned()],
+            BROKE.replace(
+                "error",
+                "[=>  ] 1/2: gen(build)\r\u{1b}[K\u{1b}[1m\u{1b}[91merror\u{1b}[0m",
+            ),
+            true,
+        ),
+        (
+            "it logged an error",
+            vec![BUILT.to_owned()],
+            "error: gen@0.1.0: no schema\nerror: build script logged errors\n".to_owned(),
+            true,
+        ),
+        (
+            "it logged a warning",
+            vec![BUILT.to_owned()],
+            "warning: gen@0.1.0: error: no schema\n".to_owned(),
+            false,
+        ),
+        (
+            "its crate did not compile",
+            vec![BUILT.to_owned()],
+            "error: could not compile `gen` (lib) due to 1 previous error\n".to_owned(),
+            false,
         ),
         (
             "a crate in a folder of another name",
