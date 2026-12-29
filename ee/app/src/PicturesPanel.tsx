@@ -608,6 +608,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   let hold: HTMLElement | undefined;
   // The last looks right given in this visit: what it was said on, and where, to take it back.
   const [gave, setGave] = createSignal<Gave>();
+  // The picture it was said on, as long as the review stays there since, with none to go on to.
+  const [stayed, setStayed] = createSignal<string>();
   const said = (list: Shown[], taken: Promise<boolean>) => {
     asking.add(taken);
     void taken.then(() => asking.delete(taken));
@@ -617,6 +619,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     setGave({ list, pass: pass(), key });
     const next = upNext();
     setFresh(next ? undefined : key);
+    setStayed(next ? undefined : key);
     if (!next) return void ending();
     if (hold && table) leave(hold, table);
     show(...next);
@@ -669,7 +672,8 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return g && p && !mine(p) && standing(g).length ? g : undefined;
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
-   * the one on the picture shown (on all of its change it answers for, once those look right), else the last. */
+   * the one on the picture shown (on all of its change it answers for, once those look right), else the last.
+   * Right after the last looks right it is of that, though the picture shown was another person's and not in it. */
   const toUndo = createMemo((): { list: Shown[]; last: boolean } => {
     const p = current();
     const g = gave();
@@ -677,8 +681,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const members = answered() ?? [p];
     const here = members.every(mine) ? members : [p].filter(mine);
     const last = g ? standing(g) : [];
-    return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
+    return last.length && (!here.length || stayed() === p.key || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
   });
+  createEffect(on(currentKey, () => setStayed(undefined), { defer: true }));
   const undoing = (): Undoing => ({ ...toUndo(), gave: gave() });
   /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
   const undo = async ({ gave: g, list, last } = undoing()) => {
@@ -1851,7 +1856,7 @@ function ReviewBar(props: {
   };
   // A press of the mouse or a finger does what its button said as it began: what another person says
   // before it is let go never turns it into taking back theirs. A press by key is of what stands as it clicks.
-  let began: { undoing: Undoing; undone: Map<string, PictureVerdict | undefined>; pressed: boolean; run: string; key: string; reach: ({ shown: Shown } & Stood)[] } | undefined;
+  let began: { undoing: Undoing; undone: Map<string, PictureVerdict | undefined>; pressed: boolean; run: string; on: { shown: Shown } & Stood; reach: ({ shown: Shown } & Stood)[] } | undefined;
   /** The looks right that stands on a picture, and the words of its open notes by id: copies, since a live
    * update changes a note in place. */
   type Stood = { verdict: string; notes: Map<string, string> };
@@ -1867,7 +1872,7 @@ function ReviewBar(props: {
     const begin = () => {
       const undoing = props.undoing();
       const undone = new Map(undoing.list.map((q) => [q.key, verdictOf(props.state, props.run, q)] as const));
-      began = { undoing, undone, pressed: pressed(), run: props.run.id, key: props.shown.key, reach: reach().map((q) => ({ shown: q, ...stood(q) })) };
+      began = { undoing, undone, pressed: pressed(), run: props.run.id, on: { shown: props.shown, ...stood(props.shown) }, reach: reach().map((q) => ({ shown: q, ...stood(q) })) };
     };
     document.addEventListener("pointerdown", begin, { capture: true });
     onCleanup(() => document.removeEventListener("pointerdown", begin, { capture: true }));
@@ -1898,12 +1903,12 @@ function ReviewBar(props: {
     // Looks right is of what the press began on: on another picture by now it says nothing, nor over
     // words on this one that are new: another person's note, or any note edited, which anyone may do.
     // One another person answered or made a note on since is left out.
-    const noted = (q: (typeof at.reach)[number]) =>
+    const noted = (q: typeof at.on) =>
       notesOn(props.state, q.shown.check, q.shown.picture.name, props.run).some(({ note }) => {
         const was = q.notes.get(note.id);
         return was === undefined ? note.by !== by() : was !== note.words;
       });
-    if (at.key !== props.shown.key || at.run !== props.run.id || at.reach.some((q) => q.shown.key === at.key && noted(q))) return;
+    if (at.on.shown.key !== props.shown.key || at.run !== props.run.id || noted(at.on)) return;
     const list = at.reach.filter((q) => stood(q.shown).verdict === q.verdict && !noted(q)).map((q) => q.shown);
     if (list.length) void send(list);
   };
