@@ -446,7 +446,7 @@ fn live_check(
     let current = latest.as_ref().filter(|ran| ran.key == inputs.key);
     let stored = current.and_then(|ran| store.get(ran.key, ran.result));
     // A pass an older Fearlezz kept may read otherwise now, and a failure for a missing report
-    // says nothing once the tool may leave none; the check runs once more.
+    // says nothing once the tool may leave none; the check needs a run that counts.
     let said_passed = current.is_some_and(|ran| ran.outcome == Outcome::Passed);
     let outdated = stored.as_ref().is_some_and(|run| {
         run.may_be_unread(check) || said_passed && run.outcome != Outcome::Passed
