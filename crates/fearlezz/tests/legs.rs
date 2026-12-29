@@ -1229,6 +1229,14 @@ fn a_pass_that_does_not_say_its_test_reports_were_whole_runs_once_more() {
         repo.write("src/lib.rs", "fn b() {}\n");
         repo.commit("change");
         base_proof(&repo);
+        // One after it did, but let a test case a test printed in a JUnit report end that test.
+        edit_base(&repo, |p| {
+            for check in p["checks"].as_array_mut().unwrap() {
+                check["readers"] = 1.into();
+            }
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, how == "junit", "{how}");
         edit_base(&repo, |p| {
             for check in p["checks"].as_array_mut().unwrap() {
                 check.as_object_mut().unwrap().remove("readers");

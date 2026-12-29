@@ -457,6 +457,75 @@ const ELEMENTS: [&str; 8] = [
     "flakyError",
 ];
 
+/// The test case a report is in, from its start to its end.
+#[derive(Default)]
+struct Open {
+    case: Option<Case>,
+    skipped: bool,
+    failed: bool,
+    /// What an element says that stands inside another one of the case, so that the test may only
+    /// have printed it: it holds for a test that did not fail.
+    maybe_skipped: bool,
+    maybe_flaky: bool,
+    /// The element of the case that is open, by its name, and how many of that name are.
+    inside: Option<(String, usize)>,
+    /// How many test cases it printed are open.
+    printed: usize,
+    /// A mistake took its closing tag, so the next test case is one beside it.
+    ended: bool,
+}
+
+impl Open {
+    /// Adds the case to `cases`, or its name to `skips`. Gives its place when it ended inside an
+    /// element of its own: a closing tag the test printed may have ended it.
+    fn close(self, cases: &mut Vec<Case>, skips: &mut Vec<String>) -> Option<usize> {
+        let mut case = self.case?;
+        if self.skipped || self.maybe_skipped && !self.failed {
+            skips.push(case.name);
+            None
+        } else {
+            case.flaky |= self.maybe_flaky && !self.failed;
+            // nextest, by default, writes a `<failure>` beside the flaky attempts as well
+            // (and exits non zero, which fails the check on its own).
+            case.failed = self.failed && !case.flaky;
+            cases.push(case);
+            self.inside.and_then(|_| cases.len().checked_sub(1))
+        }
+    }
+
+    /// Whether a test case that starts here is one the test printed.
+    fn prints(&self) -> bool {
+        self.case.is_some() && !self.ended
+    }
+
+    /// Whether what stands here is the report's own word on the case.
+    fn sure(&self) -> bool {
+        self.inside.is_none() && self.printed == 0
+    }
+
+    /// The element `name`, no test case, starts.
+    fn enter(&mut self, name: &str) {
+        match &mut self.inside {
+            Some((inside, deep)) if inside == name => *deep += 1,
+            None if self.printed == 0 => self.inside = Some((name.to_owned(), 1)),
+            _ => {}
+        }
+    }
+
+    /// The element `name`, no test case, ends. What the test printed in it ends there too.
+    fn leave(&mut self, name: &str) {
+        if let Some((inside, deep)) = &mut self.inside
+            && inside == name
+        {
+            *deep -= 1;
+            if *deep == 0 {
+                self.inside = None;
+                self.printed = 0;
+            }
+        }
+    }
+}
+
 /// The test cases of one report that were not skipped, the names of the others going to
 /// `skips`: those with a `<failure>` or `<error>`
 /// inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
@@ -464,43 +533,52 @@ const ELEMENTS: [&str; 8] = [
 /// rerun. A `<rerunFailure>` comes after a `<failure>`, so a test that failed its reruns too
 /// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut. Also
 /// whether it is a JUnit report at all, and how it breaks off.
+///
+/// A test case inside another is one the test printed without escaping it: it is no test and ends
+/// nothing. A failure in it may be the test's own, after markup that hides where the printed one
+/// ends, so it fails the test.
 fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<String>) {
-    #[derive(Default)]
-    struct Open {
-        case: Option<Case>,
-        skipped: bool,
-        failed: bool,
-    }
-    impl Open {
-        fn close(self, cases: &mut Vec<Case>, skips: &mut Vec<String>) {
-            let Some(mut case) = self.case else { return };
-            if self.skipped {
-                skips.push(case.name);
-            } else {
-                // nextest, by default, writes a `<failure>` beside the flaky attempts as well
-                // (and exits non zero, which fails the check on its own).
-                case.failed = self.failed && !case.flaky;
-                cases.push(case);
-            }
-        }
-    }
     let mut xml = Xml::new(text, &ELEMENTS);
     let mut cases = Vec::new();
     let mut open = Open::default();
+    // The last case a closing tag it printed may have ended: a failure outside any case is taken for
+    // its own.
+    let mut cut: Option<usize> = None;
     // Other tools' reports have an `<error>` too.
     let mut ours = false;
     loop {
+        let from = xml.at();
         let event = xml.next();
+        // Comments and CDATA may hold any text.
+        if !matches!(event, Some(Event::Comment(_) | Event::CData(_))) {
+            // Closing tags that what was read as something else took with it.
+            let read = text.get(from..xml.at()).unwrap_or_default();
+            let read = read.strip_prefix(CASE_ENDS).unwrap_or(read);
+            for _ in read.matches(CASE_ENDS) {
+                match open.printed.checked_sub(1) {
+                    Some(printed) => open.printed = printed,
+                    None => open.ended = true,
+                }
+            }
+        }
         let (tag, empty) = match event {
             Some(Event::Start(tag)) => (tag, false),
             Some(Event::Empty(tag)) => (tag, true),
-            Some(Event::End(ref tag)) if tag.local_name().as_ref() != "testcase" => continue,
-            Some(Event::End(_)) | None => {
-                std::mem::take(&mut open).close(&mut cases, skips);
-                if event.is_none() {
-                    break;
-                }
+            Some(Event::End(tag)) if tag.local_name().as_ref() != "testcase" => {
+                open.leave(tag.local_name().as_ref());
                 continue;
+            }
+            Some(Event::End(_)) if open.printed > 0 => {
+                open.printed -= 1;
+                continue;
+            }
+            Some(Event::End(_)) => {
+                cut = std::mem::take(&mut open).close(&mut cases, skips).or(cut);
+                continue;
+            }
+            None => {
+                open.close(&mut cases, skips);
+                break;
             }
             Some(_) => continue,
         };
@@ -509,6 +587,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             "testsuites" | "testsuite" | "testcase"
         );
         match tag.local_name().as_ref() {
+            "testcase" if open.prints() => open.printed += usize::from(!empty),
             "testcase" => {
                 let name = attr(&tag, "name").unwrap_or_default();
                 let name = match attr(&tag, "classname").filter(|c| !c.is_empty()) {
@@ -526,25 +605,37 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                     cases.push(case);
                 } else {
                     // One still open lost its closing tag to a mistake.
-                    std::mem::take(&mut open).close(&mut cases, skips);
-                    open = Open {
-                        case: Some(case),
-                        ..Open::default()
-                    };
+                    cut = std::mem::take(&mut open).close(&mut cases, skips).or(cut);
+                    open.case = Some(case);
+                }
+                continue;
+            }
+            "skipped" if open.sure() => open.skipped = true,
+            "skipped" => open.maybe_skipped |= open.printed == 0,
+            "failure" | "error" if open.case.is_some() => open.failed = true,
+            "failure" | "error" => {
+                if let Some(case) = cut.and_then(|at| cases.get_mut(at)) {
+                    (case.failed, case.flaky) = (true, false);
                 }
             }
-            "skipped" => open.skipped = true,
-            "failure" | "error" => open.failed = true,
             "flakyFailure" | "flakyError" => {
+                let sure = open.sure();
                 if let Some(case) = &mut open.case {
-                    case.flaky = true;
+                    case.flaky |= sure;
+                    open.maybe_flaky |= !sure;
                 }
             }
             _ => {}
         }
+        if !empty && open.case.is_some() && tag.local_name().as_ref() != "testcase" {
+            open.enter(tag.local_name().as_ref());
+        }
     }
     (cases, ours, xml.breaks_off())
 }
+
+/// How the closing tag of a test case starts.
+const CASE_ENDS: &str = "</testcase";
 
 #[cfg(test)]
 mod tests {

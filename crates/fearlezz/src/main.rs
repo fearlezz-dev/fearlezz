@@ -682,11 +682,11 @@ impl Kept {
                 || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
-        let tests = pass.readers.is_some_and(|by| by >= read::READERS);
+        let tests = pass.readers.unwrap_or(0) >= check.needs_reader();
         let reported = pass.report_left == Some(true) || !check.always_reports();
         proof::exit_judged(check, pass)
             && reported
-            && (tests || !check.reads_test_reports())
+            && tests
             && (pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures())
     }
 

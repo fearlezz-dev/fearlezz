@@ -17,7 +17,6 @@ use fearlezz_proof::why::{Generated, NoPreview, Why};
 use crate::config::Check;
 use crate::files::{sha256_hex, write_atomic};
 use crate::lease::{Lease, Mode};
-use crate::read::READERS;
 use crate::title::Whose;
 
 /// What a run left of the findings report its check reads.
@@ -105,8 +104,8 @@ pub(crate) struct RunResult {
     /// results stored before that.
     #[serde(default)]
     pub recording_judged: bool,
-    /// The [`READERS`] that judged its test and coverage reports; 0 in results stored before
-    /// one that breaks off failed its check.
+    /// The [`crate::read::READERS`] that judged its test and coverage reports; 0 in results stored
+    /// before one that breaks off failed its check.
     #[serde(default)]
     pub readers: u32,
     /// Why it failed, known where it failed.
@@ -147,7 +146,7 @@ impl RunResult {
     pub(crate) fn may_be_unread(&self, check: &Check) -> bool {
         let findings = !self.reports_read && self.parts.contains_key(FINDINGS_PART);
         let missing = check.always_reports() && self.report != Some(Report::Left);
-        let tests = self.readers < READERS && check.reads_test_reports();
+        let tests = self.readers < check.needs_reader();
         let joined = !self.joined_judged && crate::joined::may_hide(check, self.exit_code);
         let recording = !self.recording_judged && crate::record::may_hide(check, self.exit_code);
         match self.outcome {
@@ -674,6 +673,7 @@ fn inventory(dir: &Path, key: &str, retained: &mut looks::Retained) -> Result<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::READERS;
 
     /// A failed result as Fearlezz stored it before results kept their `why`.
     const BEFORE_WHY: &str = r#"{

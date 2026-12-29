@@ -21,9 +21,16 @@ pub(crate) const STDOUT: &str = "stdout.txt";
 pub(crate) const LOG: &str = "output.log";
 
 /// Which reading of test and coverage reports judged a run, counted up when a report that
-/// passed before fails: 1 fails one that breaks off or that nobody can read. Stored with each
-/// result, never part of its key, by which verdicts on pictures hold.
-pub(crate) const READERS: u32 = 1;
+/// passed before fails: 1 fails one that breaks off or that nobody can read, 2 a JUnit report with
+/// a failure after a test case the test printed. Stored with each result, never part of its key, by
+/// which verdicts on pictures hold.
+pub(crate) const READERS: u32 = 2;
+
+/// The first of [`READERS`] that reads a JUnit report as this one does.
+pub(crate) const JUNIT_READER: u32 = 2;
+
+/// The first of [`READERS`] that reads a coverage report as this one does.
+pub(crate) const COVERAGE_READER: u32 = 1;
 
 /// Where a run left what its tools wrote.
 #[derive(Clone, Copy)]
@@ -350,7 +357,8 @@ impl<'t> Xml<'t> {
         }
     }
 
-    fn at(&self) -> usize {
+    /// Where in the text the next event starts.
+    pub(crate) fn at(&self) -> usize {
         usize::try_from(self.reader.buffer_position()).unwrap_or(usize::MAX)
     }
 

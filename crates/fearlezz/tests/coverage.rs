@@ -1562,4 +1562,7 @@ fn a_stored_pass_with_coverage_from_an_older_fearlezz_runs_once_more() {
     });
     assert!(!reused());
     assert!(reused());
+    // What changed since is how JUnit reports are read.
+    edit_stored(&repo, |r| r["readers"] = 1.into());
+    assert!(reused());
 }
