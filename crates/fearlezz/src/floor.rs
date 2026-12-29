@@ -474,7 +474,8 @@ fn switched_off(
 /// How the base's check `b`, whose folder no longer has a copy of it, is lost because `each` names
 /// another file now: its project is still there, by the file that marked it. The nearest project
 /// above that has the new file takes it in when it has the check on and was none of its projects
-/// before; one that was, beside `b`, never ran this project. The root the check falls back to without any project is none.
+/// before; one that was, beside `b`, never ran this project. The root the check falls back to
+/// without any project is none, unless it has the new file and `no_proof` leaves it out.
 fn left_behind(
     (base, b): (&Config, &config::Check),
     head: &Config,
@@ -528,7 +529,7 @@ fn runs_in(head: &Config, id: &str, folder: &str) -> bool {
 }
 
 /// The `folders` of a check with `each` that are projects by the file `marks`: without any, the
-/// check falls back to the root, which is none.
+/// check falls back to the root, which is none, unless it has the file and `no_proof` leaves it out.
 fn marked_by<'a>(
     folders: &'a [String],
     marks: &str,
