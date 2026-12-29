@@ -391,7 +391,8 @@ fn check_weakenings(
 /// on. It surely went to one that took its files in, to a new one inside its folder (unless that is
 /// the root, which holds every folder), or to one git shows it moved to: the file that marks it and
 /// one more, each unchanged at its place in the project. Any other new project may be another one,
-/// which may be off. Where git shows it moved to one that has the check on, nothing is lost,
+/// which may be off, and so may a new one inside its folder, but that is named, since code split off
+/// there looks the same. Where git shows it moved to one that has the check on, nothing is lost,
 /// whatever else is off.
 fn switched_off(
     (base, b): (&Config, &config::Check),

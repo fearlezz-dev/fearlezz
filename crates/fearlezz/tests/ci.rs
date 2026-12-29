@@ -706,7 +706,7 @@ fn a_check_is_gone_when_its_project_moved_and_left_a_file_to_one_that_has_it() {
 }
 
 /// A project inside the old folder that was there, off, before is another one, and one that joins a
-/// project above that has the check on is proven there, whatever else is new and off.
+/// project above that has the check on is proven there, whatever else is new and off outside its folder.
 #[test]
 fn a_cargo_project_that_is_proven_elsewhere_or_was_another_lost_no_check() {
     let each = "[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"Cargo.toml\"\n";
