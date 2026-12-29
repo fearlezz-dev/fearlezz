@@ -112,8 +112,8 @@ struct Joint {
     at: Option<usize>,
     /// Where the last command begins of the group it is, `(...)` or `{ ...; }`.
     inner: Option<usize>,
-    /// It only prints, changes the folder or forgets a variable, so it is not what failed, nor is
-    /// it missed when it does not run.
+    /// It only prints, changes the folder or forgets a variable, so nobody misses it when it does
+    /// not run.
     prints: bool,
     /// Which command began last says little: another stands in when this one fails (`||`), or it
     /// ends the script with an exit that may be an earlier command's.
@@ -351,8 +351,11 @@ fn piece(text: &[u8], i: usize) -> Option<usize> {
         }
         b'$' => match text.get(i + 1) {
             Some(b'(') => within(text, i + 2, b')'),
+            // Bash runs what follows a blank or `|` here, as in `$(`.
+            Some(b'{') if matches!(text.get(i + 2), Some(b' ' | b'\t' | b'\n' | b'|')) => None,
             Some(b'{') => within(text, i + 2, b'}'),
-            Some(b'\'') => None,
+            // Bash's own: `$'...'`, and `$[...]` for arithmetic.
+            Some(b'\'' | b'[') => None,
             _ => Some(i + 1),
         },
         _ => Some(i + 1),
@@ -442,6 +445,8 @@ mod tests {
             "a && b || c",
             "a && echo ok 1>&2",
             "a && cd ..",
+            "a && b \"${ { c; }; echo \"p && q\"; }\"",
+            "a && b $[1 && 0]",
             "a && b \"$(case $X in x) echo \"p && q\";; esac)\"",
             "a && b $(\ncase $X in x) c;; esac) && d",
             "a; c=$?; b && exit $c",
