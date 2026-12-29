@@ -305,6 +305,136 @@ fn an_antialiased_edge_drawn_differently_in_a_still_is_the_same() {
     assert_eq!(c.verdict, Verdict::Same, "{c:?}");
 }
 
+/// An icon of thin strokes with round ends, a tenth as wide as it is: lines between points of a
+/// square from -0.5 to 0.5.
+type Icon = &'static [[(f64, f64); 2]];
+
+const ARROW: Icon = &[
+    [(0.0, 0.35), (0.0, -0.35)],
+    [(-0.35, 0.0), (0.0, -0.35)],
+    [(0.35, 0.0), (0.0, -0.35)],
+];
+const CHEVRON: Icon = &[[(-0.15, -0.35), (0.2, 0.0)], [(0.2, 0.0), (-0.15, 0.35)]];
+const PLUS: Icon = &[[(0.0, -0.35), (0.0, 0.35)], [(-0.35, 0.0), (0.35, 0.0)]];
+
+/// A still of `icon`, `size` pixels wide around `(x, y)`, in colour `ink` on plain `ground`. Each
+/// pixel is as much ink as the icon covers of it, as a browser draws it.
+fn stroked(icon: Icon, size: f64, (x, y): (f64, f64), [ink, ground]: [[u8; 3]; 2]) -> Frames {
+    const PARTS: usize = 8;
+    let apart = |px: f64, py: f64, [(ax, ay), (bx, by)]: [(f64, f64); 2]| {
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
+        let t = t.clamp(0.0, 1.0);
+        (px - ax - t * dx).hypot(py - ay - t * dy)
+    };
+    let covers = |px: f64, py: f64| {
+        let (px, py) = ((px - x) / size, (py - y) / size);
+        icon.iter().any(|line| apart(px, py, *line) <= 0.05)
+    };
+    still(80, 80, ground, |px, w| {
+        for (i, p) in px.chunks_mut(3).enumerate() {
+            let sub = |k: usize| (k as f64 + 0.5) / PARTS as f64;
+            let covered = (0..PARTS * PARTS)
+                .filter(|k| {
+                    covers(
+                        (i % w) as f64 + sub(k % PARTS),
+                        (i / w) as f64 + sub(k / PARTS),
+                    )
+                })
+                .count();
+            for (c, (ink, ground)) in p.iter_mut().zip(ink.iter().zip(ground)) {
+                let (ink, ground) = (usize::from(*ink), usize::from(ground));
+                let mixed = ink * covered + ground * (PARTS * PARTS - covered);
+                *c = u8::try_from(mixed / (PARTS * PARTS)).unwrap();
+            }
+        }
+    })
+}
+
+const LIGHT_ON_GREEN: [[u8; 3]; 2] = [[240, 240, 235], [30, 90, 60]];
+const DARK_ON_WHITE: [[u8; 3]; 2] = [[20, 20, 20], [255, 255, 255]];
+const GREY_ON_WHITE: [[u8; 3]; 2] = [[150, 150, 150], [255, 255, 255]];
+
+/// Two small pluses beside each other, and the same a quarter of a pixel further apart each when
+/// drawn 20 pixels wide.
+const PAIR: Icon = &[
+    [(-0.45, 0.0), (-0.15, 0.0)],
+    [(-0.3, -0.15), (-0.3, 0.15)],
+    [(0.15, 0.0), (0.45, 0.0)],
+    [(0.3, -0.15), (0.3, 0.15)],
+];
+const PAIR_APART: Icon = &[
+    [(-0.4625, 0.0), (-0.1625, 0.0)],
+    [(-0.3125, -0.15), (-0.3125, 0.15)],
+    [(0.1625, 0.0), (0.4625, 0.0)],
+    [(0.3125, -0.15), (0.3125, 0.15)],
+];
+
+/// Every edge of a thin icon drawn a little smaller moves by about a pixel, so all of it looks
+/// like antialiasing; that it is smaller does not.
+#[test]
+fn an_icon_of_thin_strokes_drawn_smaller_in_a_still_is_a_change() {
+    for (name, icon) in [("arrow", ARROW), ("chevron", CHEVRON), ("plus", PLUS)] {
+        for colours in [LIGHT_ON_GREEN, DARK_ON_WHITE, GREY_ON_WHITE] {
+            for (from, to) in [(24.0, 21.0), (21.0, 24.0), (38.0, 34.0)] {
+                let at = |size| stroked(icon, size, (40.0, 40.0), colours);
+                let c = compared(&at(from), &at(to));
+                assert_eq!(
+                    c.verdict,
+                    Verdict::Changed,
+                    "{name} {from} to {to} in {colours:?}: {c:?}"
+                );
+                let area = c.moments[0].area;
+                assert!(
+                    area[0] <= 34 && area[1] <= 34 && area[2] >= 46 && area[3] >= 46,
+                    "the box is around the whole {name}: {area:?}"
+                );
+            }
+        }
+    }
+}
+
+/// An arrow that shrinks towards its tip leaves the tip as it was, past the box around what
+/// changed.
+#[test]
+fn an_icon_with_a_part_that_stays_is_judged_whole() {
+    let at = |size: f64| stroked(ARROW, size, (40.0, 30.0 + 0.4 * size), DARK_ON_WHITE);
+    let c = compared(&at(38.0), &at(34.0));
+    assert_eq!(c.verdict, Verdict::Changed, "{c:?}");
+}
+
+/// Two small things near each other, such as letters, that each move a fraction of a pixel spread
+/// their ink most of all that is no change.
+#[test]
+fn two_small_things_a_fraction_of_a_pixel_further_apart_in_a_still_are_the_same() {
+    for colours in [LIGHT_ON_GREEN, DARK_ON_WHITE, GREY_ON_WHITE] {
+        let at = |icon| stroked(icon, 20.0, (40.0, 40.0), colours);
+        let c = compared(&at(PAIR), &at(PAIR_APART));
+        assert_eq!(c.verdict, Verdict::Same, "{colours:?}: {c:?}");
+    }
+}
+
+/// The control of the two resized ones: the same icon drawn up to half a pixel apart changes its
+/// edges as strongly, and is no change.
+#[test]
+fn an_icon_of_thin_strokes_drawn_half_a_pixel_apart_in_a_still_is_the_same() {
+    for (name, icon) in [("arrow", ARROW), ("chevron", CHEVRON), ("plus", PLUS)] {
+        for colours in [LIGHT_ON_GREEN, DARK_ON_WHITE, GREY_ON_WHITE] {
+            for size in [21.0, 38.0] {
+                let at = |x, y| stroked(icon, size, (40.3 + x, 40.2 + y), colours);
+                for (x, y) in [(0.25, 0.0), (0.0, 0.5), (0.3, 0.4), (0.5, 0.5)] {
+                    let c = compared(&at(0.0, 0.0), &at(x, y));
+                    assert_eq!(
+                        c.verdict,
+                        Verdict::Same,
+                        "{name} of {size} moved {x}, {y} in {colours:?}: {c:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_change_of_fewer_than_30_pixels_in_a_still_is_the_same() {
     let dot = |side: usize| {

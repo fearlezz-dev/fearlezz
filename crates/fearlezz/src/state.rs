@@ -40,7 +40,7 @@ impl Worktree {
     /// The worktree `git` names, compared with `config`'s base branch, whose checks run in
     /// `env`.
     pub(crate) fn read_in(git: Git, config: &Config, env: &crate::config::Env) -> Result<Worktree> {
-        let base = git.base_commit(&config.base)?;
+        let base = config.base_commit(&git)?;
         Ok(Worktree {
             changed: git.changed(&base)?,
             lines: git.changed_lines(&base)?,

@@ -132,6 +132,18 @@ fn render_jitter_in_a_still_is_the_same() {
     assert_eq!(c["verdict"], "same", "{c}");
 }
 
+/// A made up send button whose arrow is drawn at 19 pixels and at 17: 150 pixels are further
+/// apart than two of one colour may be, and all but 3 of them look like antialiasing.
+#[test]
+fn an_icon_drawn_smaller_in_a_still_is_a_change() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare");
+    let c = compare(
+        &fixtures.join("arrow-before.png"),
+        &fixtures.join("arrow-after.png"),
+    );
+    assert_eq!(c["verdict"], "changed", "{c}");
+}
+
 /// Runs ffmpeg with `args` and asserts it wrote `path`.
 fn ffmpeg(path: &std::path::Path, args: &[&str]) -> std::path::PathBuf {
     let out = std::process::Command::new("ffmpeg")
