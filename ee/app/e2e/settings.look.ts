@@ -721,6 +721,45 @@ test("each tick is newer to the host than those before it, also after leaving th
   }
 });
 
+test("a tick that waits goes out as a link leaves the settings, and shows after coming back", async ({ page }) => {
+  const world = SETTINGS_STATES["push-on"]!;
+  let off = world.push!.off;
+  await open(page, world, async () => {
+    // Playwright hears nothing of what a page sends while it is left, so the page notes it itself.
+    await page.addInitScript(() => {
+      const ask = window.fetch.bind(window);
+      window.fetch = ((path: RequestInfo, init?: RequestInit) => {
+        if (path === "/api/v2/push/preferences") {
+          const sent = JSON.parse(sessionStorage.getItem("sent") ?? "[]") as object[];
+          sessionStorage.setItem("sent", JSON.stringify([...sent, { ...JSON.parse(String(init?.body)), outlives: init?.keepalive }]));
+        }
+        return ask(path, init);
+      }) as typeof fetch;
+    });
+    await page.route((url) => url.pathname === "/api/v2/push", (route) => route.fulfill({ json: { ...world.push, off } }));
+    // The first is never answered, so the second still waits for it as the page is left.
+    await page.route((url) => url.pathname === "/api/v2/push/preferences", () => {});
+  });
+  type Save = { off: AskKind[]; turn: { page: string; n: number }; outlives: boolean };
+  const sent = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("sent") ?? "[]") as Save[]);
+  const kinds = page.locator("[data-what-pushes]");
+  await kinds.locator("[data-kind='look'] label").click();
+  await kinds.locator("[data-kind='merge'] label").click();
+  expect((await sent()).map((save) => save.off)).toEqual([["conflict", "look"]]);
+  await page.locator("a[href='/']:visible").first().click();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  const saves = await sent();
+  expect(saves.map((save) => save.off)).toEqual([["conflict", "look"], ["conflict", "look", "merge"]]);
+  expect(saves.every((save) => save.outlives), "each arrives though the page is gone").toBe(true);
+  // The host keeps the last one, also when the first arrives after it.
+  expect(saves[1]!.turn).toEqual({ page: saves[0]!.turn.page, n: saves[0]!.turn.n + 1 });
+  off = saves[1]!.off;
+  await page.goBack();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings");
+  await settled(page, false);
+  for (const kind of ["look", "merge"]) await expect(kinds.locator(`[data-kind='${kind}'] input`)).not.toBeChecked();
+});
+
 test("ticks that change nothing still lead to signing in again once the sign in ended", async ({ page }) => {
   let ended = false;
   let answer = () => {};

@@ -331,12 +331,17 @@ pub(crate) async fn list(req: &Request, env: &Env, config: &Config) -> Answer {
     let user = person.id(env, config).await?;
     let db = env.d1("DB")?;
     let browsers = browsers_of(&db, &[user]).await?;
+    let headers = Headers::new();
+    // After Back a browser shows even an old answer it kept: without the last choice, or of who was
+    // signed in before, and the next save would keep that.
+    headers.set("Cache-Control", "no-store")?;
     Ok(Response::from_json(&Push {
         browsers: browsers.into_iter().map(Kept::shown).collect(),
         preferences: Preferences {
             off: quiet(&db, user).await?,
         },
-    })?)
+    })?
+    .with_headers(headers))
 }
 
 /// `POST /api/v2/push/browsers`: turns push on in this browser, the body its

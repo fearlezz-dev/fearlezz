@@ -829,7 +829,8 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   of different pages, as in two tabs, count in the order they arrive. Each carries every box, so
   one from a page that has not read the list since also takes back what another page chose. A save
   that the host failed on, or whose answer got lost, may have been kept: the page reads the list
-  again, and one kept only after that shows once the page is loaded anew.
+  again, and one kept only after that shows once the page is loaded anew. The list answers
+  `no-store`, so after Back the page shows what the host keeps now, for who is signed in now.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
