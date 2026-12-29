@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.5](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.4...v0.18.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check lost where its project moved, or when each names another file, is named ([#288](https://github.com/fearlezz-dev/fearlezz/issues/288)) ([d63dcd4](https://github.com/fearlezz-dev/fearlezz/commit/d63dcd44bff60f77ed6e4d0e718852a4366507ca))
+
 ## [0.18.4](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.3...v0.18.4) (2026-12-29)
 
 
