@@ -5527,7 +5527,10 @@ fn the_page_says_what_each_person_can_do() {
         admin.eval("[...document.querySelectorAll('[data-diff] [data-line]')].map((l) => l.dataset.line).join(' ')"),
         json!("same was now")
     );
+    // The button only asks: nothing is accepted before Accept in the question.
     admin.eval("document.querySelector('button[data-accept]').click()");
+    admin.wait_for("!!document.querySelector('[data-accept-yes]')");
+    admin.eval("document.querySelector('[data-accept-yes]').click()");
     admin.wait_for(r#"document.querySelector('[data-weakenings]').dataset.accepted === "true""#);
     reader.wait_for(r#"document.querySelector('[data-weakenings]').dataset.accepted === "true""#);
 }
