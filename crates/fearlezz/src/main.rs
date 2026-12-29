@@ -23,6 +23,7 @@ mod guide;
 mod hooks;
 mod host;
 mod init;
+mod joined;
 mod journal;
 mod lease;
 mod legs;
@@ -666,6 +667,8 @@ impl Kept {
     /// What takes pictures is told by the config, by its command and by what either proof shows;
     /// a script that lists them itself, outside the look stage, and of which no proof shows any,
     /// is not known to.
+    /// Nor did it know when findings hid a joined command that never ran, so of a check that joins
+    /// commands and ended badly only a pass that says so stands.
     fn stands(&self, ctx: &Ctx, check: &config::Check, pass: &proof::Check) -> bool {
         let takes_pictures = || {
             ctx.config.takes_pictures(check)
@@ -677,8 +680,10 @@ impl Kept {
                 || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
+        let joined = pass.joined_judged.is_none() && joined::may_hide(check, pass.exit_code);
         let tests = pass.readers.is_some_and(|by| by >= read::READERS);
-        (tests || !check.reads_test_reports())
+        !joined
+            && (tests || !check.reads_test_reports())
             && (pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures())
     }
 
