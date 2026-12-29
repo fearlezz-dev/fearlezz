@@ -26,8 +26,9 @@ use crate::names::{self, Named};
 
 const MANAGED: &str = "Managed by Fearlezz from [settings] in fearlezz.toml; change it there.";
 
-/// A hooks file with something of the project's where a list of hooks belongs. A sync stops at
-/// it and writes nothing; the settings check gives it as a finding.
+/// A hooks file, or the config's hooks for one, with something else where a list of hooks
+/// belongs, so writing would lose hooks. A sync stops at it and writes nothing; the settings
+/// check gives it as a finding.
 #[derive(Debug)]
 struct WrongShape {
     path: String,
@@ -397,6 +398,32 @@ impl Settings {
         }
     }
 
+    /// Whether what `[settings.claude]` says of hooks, if anything, is a list per event.
+    /// Judged when written, not when read: a base branch's config that has it wrong still has
+    /// to load, for the change that repairs it.
+    fn claude_hooks_fit(&self) -> Result<(), WrongShape> {
+        let wrong = |says: String| WrongShape {
+            path: crate::config::FILE.to_string(),
+            says,
+        };
+        let Some(hooks) = self.tools.get(&Tool::Claude).and_then(|t| t.get("hooks")) else {
+            return Ok(());
+        };
+        let Value::Table(events) = hooks else {
+            return Err(wrong(format!(
+                "[settings.claude] hooks must be a table, not of type {}",
+                hooks.type_str()
+            )));
+        };
+        match events.iter().find(|(_, list)| !list.is_array()) {
+            Some((event, list)) => Err(wrong(format!(
+                "[settings.claude.hooks] {event} must be a list, not of type {}",
+                list.type_str()
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The files these settings may touch, as input globs.
     pub(crate) fn globs(&self) -> Vec<String> {
         let mut globs = self.files();
@@ -599,6 +626,9 @@ impl Settings {
                     .collect();
                 let layout = self.layout(root)?;
                 let agent = (tool == Tool::Claude).then_some(Agent::Claude);
+                if agent.is_some() {
+                    self.claude_hooks_fit()?;
+                }
                 vec![json_file(
                     root, &path, &table, agent, comments, &owned, layout,
                 )?]

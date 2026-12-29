@@ -727,6 +727,103 @@ fn naming_every_event_does_not_allow_overwriting_the_whole_file() {
     assert!(lost.is_empty(), "overwritten:\n{}", lost.join("\n"));
 }
 
+/// `[settings.claude]` with `hooks` below it, for `agents`.
+fn claude_config(agents: &str, hooks: &str) -> String {
+    format!("{CONFIG}\n[settings.hooks]\nagents = {agents}\n\n[settings.claude]\n{hooks}\n")
+}
+
+/// A slip in the config, such as text for a table, may not cost the hooks in the file.
+#[test]
+fn hooks_of_the_wrong_shape_in_the_config_are_named_and_write_nothing() {
+    let table = "[settings.claude] hooks must be a table";
+    let mut lost = Vec::new();
+    for agents in ["[\"claude\"]", "[]"] {
+        for (hooks, says) in [
+            ("hooks = \"text\"", table),
+            ("hooks = [\"text\"]", table),
+            ("hooks = false", table),
+            (
+                "hooks.Stop = \"text\"",
+                "[settings.claude.hooks] Stop must be a list",
+            ),
+            (
+                "hooks.Stop = { command = \"true config\" }",
+                "[settings.claude.hooks] Stop must be a list",
+            ),
+            (
+                "hooks.Notification = 1",
+                "[settings.claude.hooks] Notification must be a list",
+            ),
+        ] {
+            let repo = repo(&claude_config(agents, hooks));
+            let theirs = serde_json::json!({ "hooks": {
+                "Stop": [project_hook("", "theirs")],
+                "Notification": [project_hook("", "other")],
+            }});
+            repo.write(CLAUDE, &format!("{theirs:#}\n"));
+            let before = std::fs::read(repo.path(CLAUDE)).unwrap();
+            let home = [("HOME", repo.cache.to_str().unwrap())];
+            let out = repo.fz_env(&["setup", "sync"], &home);
+            if before != std::fs::read(repo.path(CLAUDE)).unwrap() {
+                lost.push(format!("agents = {agents}, {hooks}"));
+                continue;
+            }
+            assert!(!out.ok, "{hooks}\n{}", out.stdout);
+            assert!(
+                out.stderr.contains("fearlezz.toml") && out.stderr.contains(says),
+                "{hooks}\n{}",
+                out.stderr
+            );
+            let check = repo.fz_env(&["run", "settings"], &home);
+            assert!(
+                !check.ok && check.stdout.contains(says) && !check.stderr.contains("error:"),
+                "{hooks}\n{}\n{}",
+                check.stdout,
+                check.stderr
+            );
+        }
+    }
+    assert!(lost.is_empty(), "overwritten:\n{}", lost.join("\n"));
+}
+
+#[test]
+fn no_hooks_or_an_empty_list_in_the_config_is_no_mistake() {
+    let theirs = project_hook("", "theirs");
+    let other = serde_json::json!([project_hook("", "other")]);
+    let own = own_entry("claude", CLAUDE, "Stop");
+    let joined = serde_json::json!([theirs, own]);
+    for (agents, hooks, stop) in [
+        ("[\"claude\"]", "model = \"config\"", &joined),
+        ("[\"claude\"]", "hooks = {}", &joined),
+        ("[\"claude\"]", "hooks.Stop = []", &serde_json::json!([])),
+        ("[]", "hooks = {}", &serde_json::json!([theirs])),
+        ("[]", "hooks.Stop = []", &serde_json::json!([])),
+    ] {
+        let repo = repo(&claude_config(agents, hooks));
+        repo.write(
+            CLAUDE,
+            &serde_json::json!({ "hooks": { "Stop": [theirs], "Notification": other } })
+                .to_string(),
+        );
+        let written = synced(&repo, CLAUDE);
+        assert_eq!(&written["hooks"]["Stop"], stop, "{agents} {hooks}");
+        assert_eq!(written["hooks"]["Notification"], other, "{agents} {hooks}");
+    }
+}
+
+/// The base branch's config is read too, so a mistake there may not hold up its repair.
+#[test]
+fn a_change_may_repair_hooks_of_the_wrong_shape_in_the_config() {
+    let repo = repo(&claude_config("[\"claude\"]", "hooks = \"text\""));
+    repo.branch("fix/x");
+    repo.write("fearlezz.toml", &claude_config("[\"claude\"]", ""));
+    synced(&repo, CLAUDE);
+    repo.commit("repair");
+    let home = [("HOME", repo.cache.to_str().unwrap())];
+    let out = repo.fz_env(&["run"], &home);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+}
+
 #[test]
 fn naming_every_event_replaces_their_lists_and_nothing_else() {
     let repo = repo(&naming("[\"claude\"]", &CLAUDE_EVENTS));
