@@ -10,7 +10,7 @@ use anyhow::{Context as _, Result};
 pub(crate) use fearlezz_proof::{Check, Item, Proof, Pull, RED_NEXT, Ran, Red, Verdict};
 
 use crate::look::Look;
-use crate::store::{Outcome, RunResult};
+use crate::store::{Outcome, Report, RunResult};
 
 /// The entry of a check that ran, with why it failed when it did.
 pub(crate) fn ran(
@@ -30,6 +30,11 @@ pub(crate) fn ran(
         // A run with a report or line that could not be read fails, and a pass stored before it
         // did is read as one that failed or not at all.
         proofs_read: (result.outcome == Outcome::Passed).then_some(result.proofs.len()),
+        report_left: result.report.map(|report| report == Report::Left),
+        joined_judged: (result.outcome == Outcome::Passed
+            && result.joined_judged
+            && crate::joined::may_hide(check, result.exit_code))
+        .then_some(true),
         readers: (result.readers > 0).then_some(result.readers),
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
@@ -113,6 +118,8 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         reused: None,
         on_main: None,
         proofs_read: None,
+        report_left: None,
+        joined_judged: None,
         readers: None,
         run: check.run().trim().to_string(),
         stage: stage.to_string(),

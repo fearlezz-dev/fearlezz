@@ -181,6 +181,17 @@ pub struct Check {
     /// left (0) says so too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proofs_read: Option<usize>,
+    /// Whether its tool left a findings report, where that was noted. An older Fearlezz passed a
+    /// tool that left none though it always writes one, so a pass of such a check stands in for a
+    /// run only when this says it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_left: Option<bool>,
+    /// Whether the last of the commands its step joins ran and gave the exit, for a pass of a
+    /// check with findings that ended badly: its findings explain that exit only then. An older
+    /// Fearlezz passed one whose last command never ran and did not say so, so such a pass stands
+    /// in for a run only with this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_judged: Option<bool>,
     /// Which reading of JUnit and coverage reports judged it, counted up when a report that
     /// passed before fails. An older Fearlezz passed one that breaks off and did not say so, so
     /// a pass of a check that reads such a report stands in for a run only with this.

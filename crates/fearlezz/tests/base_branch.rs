@@ -878,3 +878,59 @@ fn a_down_command_that_moves_the_base_branch_hides_nothing_the_change_weakens() 
         out.stdout
     );
 }
+
+/// What a check counts, how its findings are judged and which commits pass are compared with the
+/// base commit from before the shell ran too, each copy of a check with its own.
+#[test]
+fn a_shell_that_moves_the_base_branch_hides_no_lost_coverage_level_or_commit_type() {
+    let checks = |inputs: &str, more: &str| {
+        let each = "run = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n";
+        config(
+            "",
+            &format!(
+                "[check.tests]\n{each}coverage = \"lcov\"\n{inputs}{PICTURES}{SHELL}\n\
+                 [check.lint]\nrun = \"true\"\nstage = \"working\"\n\
+                 findings = {{ read = \"cargo\", lints = [\"clippy\"] }}\n\
+                 [lints.clippy]\nunwrap_used = \"gate\"\n{more}"
+            ),
+        )
+    };
+    let repo = Repo::with_skill(
+        &checks("", "[commits]\ntypes = [\"feat\"]\n"),
+        &[
+            ("Cargo.toml", "[workspace]\n"),
+            ("src/a.rs", "one\n"),
+            ("src/b.rs", "one\n"),
+            ("ee/Cargo.toml", "[workspace]\n"),
+            ("ee/c.rs", "one\n"),
+            ("ee/d.rs", "one\n"),
+            ("enter.sh", HARMLESS),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.write("enter.sh", &format!("{MOVES_MAIN}{HARMLESS}"));
+    let more = "expect_used = \"off\"\n[commits]\ntypes = [\"feat\", \"wip\"]\n\
+                [check.\"tests/ee\"]\ninputs = [\"ee/c.rs\"]\n";
+    repo.write("fearlezz.toml", &checks("inputs = [\"src/a.rs\"]\n", more));
+    repo.commit("feat: a change");
+    let out = ci_job(&repo, &FakeGitHub::start(), &[]);
+
+    assert!(repo.path(".git/entered").exists(), "the shell never ran");
+    let mut named: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("weakens "))
+        .collect();
+    named.sort_unstable();
+    assert_eq!(
+        named,
+        [
+            "commits.types: it takes more types (+wip)",
+            "lints.clippy.expect_used: it is added at off, and without it a finding may be a gate",
+            "tests/ee: its coverage no longer counts ee/d.rs",
+            "tests: its coverage no longer counts src/b.rs",
+        ],
+        "{}",
+        out.stdout
+    );
+}

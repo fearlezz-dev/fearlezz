@@ -20,7 +20,7 @@ import { fileUrl, grantOf, granted } from "./grant";
 import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
 import { type Change, type Pass, alikeOf, changesOf, restOf, spotOf } from "./changes";
 import { type Draft, type Elsewhere, type Shown as Noted, type Shows as Showing, type Unsaid, WHOLE, copyAsk, editNote, elsewhere, fitted, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf, yesFor } from "./notes";
-import type { Note, Run, Snapshot } from "./proof";
+import type { Note, PictureVerdict, Run, Snapshot } from "./proof";
 import {
   type Looker,
   type Scope,
@@ -39,6 +39,7 @@ import {
   toLookAt,
   looksRight,
   takeBack,
+  takeBackMine,
   takeBackOwn,
   unstableOf,
   verdictOf,
@@ -242,6 +243,22 @@ export function PictureReview(props: { run: Run; state: Snapshot; viewer: Looker
 
 /** The work a page's words are of, by its repository and branch. */
 const workOf = (state: Snapshot) => `${state.work.repository} ${state.work.branch}`;
+
+/** The last looks right given: what it was said of, and where Undo goes back to. */
+interface Gave {
+  list: Shown[];
+  pass: Pass;
+  key: string;
+  /** Said of everything else, so only one's own on what it showed is taken back. */
+  rest?: boolean;
+}
+
+/** What an Undo takes back: `list`, of the last looks right given when `last`, else of what the picture shows. */
+interface Undoing {
+  gave: Gave | undefined;
+  list: Shown[];
+  last: boolean;
+}
 
 /** The review: the passes, the sidebar of the pass shown, the stage with its strip of runs and
  * the bar under it, and the rest of the proof on P. It opens on the picture it was opened
@@ -590,8 +607,9 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
   const [shows, setShows] = createSignal<Shows>("loading");
   let hold: HTMLElement | undefined;
   // The last looks right given in this visit: what it was said on, and where, to take it back.
-  // `rest`: it was said of everything else, so only one's own is taken back.
-  const [gave, setGave] = createSignal<{ list: Shown[]; pass: Pass; key: string; rest?: boolean }>();
+  const [gave, setGave] = createSignal<Gave>();
+  // The picture it was said on, as long as the review stays there since, with none to go on to.
+  const [stayed, setStayed] = createSignal<string>();
   const said = (list: Shown[], taken: Promise<boolean>) => {
     asking.add(taken);
     void taken.then(() => asking.delete(taken));
@@ -601,6 +619,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     setGave({ list, pass: pass(), key });
     const next = upNext();
     setFresh(next ? undefined : key);
+    setStayed(next ? undefined : key);
     if (!next) return void ending();
     if (hold && table) leave(hold, table);
     show(...next);
@@ -642,8 +661,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return !!v && v.by === me() && v.run === props.run.id;
   };
   const me = () => signedIn(props.viewer)?.login ?? "";
+  /** Whether another person said the looks right that stands on `p`: that is not one's own to undo. */
+  const theirs = (p: Shown) => right(p) && verdictOf(props.state, props.run, p)?.by !== me();
   /** Those of the last looks right given that Undo can take back. */
-  const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => mine(p) && (!g.rest || own(p)));
+  const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => mine(p) && !theirs(p) && (!g.rest || own(p)));
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
     const g = gave();
@@ -651,26 +672,43 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return g && p && !mine(p) && standing(g).length ? g : undefined;
   };
   /** What Undo takes back: the last looks right, all of it, on any picture it was said of; elsewhere
-   * the one on the picture shown (on all of its change it answers for, once those look right), else the last. */
+   * the one on the picture shown (on all of its change it answers for, once those look right), else the last.
+   * Right after the last looks right it is of that, though the picture shown was another person's and not in it. */
   const toUndo = createMemo((): { list: Shown[]; last: boolean } => {
     const p = current();
     const g = gave();
     if (!p) return { list: [], last: false };
     const members = answered() ?? [p];
-    const here = members.every(mine) ? members : [p].filter(mine);
+    // Where everything else was said, Undo is of that: what stands here may be another person's word.
+    const all = !!g?.rest && g.key === p.key && standing(g).length > 0;
+    const here = all ? [] : members.every(mine) ? members : [p].filter(mine);
     const last = g ? standing(g) : [];
-    return last.length && (!here.length || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
+    return last.length && (!here.length || stayed() === p.key || last.some((q) => q.key === p.key)) ? { list: last, last: true } : { list: here, last: false };
   });
-  /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
-  const undo = async () => {
-    const g = gave();
+  /** Whether Undo is of everything else alone, and not of the picture shown, which its button then says. */
+  const undoesRest = () => {
     const { list, last } = toUndo();
+    return last && !!gave()?.rest && !list.some((q) => q.key === currentKey());
+  };
+  createEffect(on(currentKey, () => setStayed(undefined), { defer: true }));
+  const undoing = (): Undoing => ({ ...toUndo(), gave: gave() });
+  /** Undo; the last looks right goes back to its picture. What the host said if it refused. */
+  const undo = async ({ gave: g, list, last } = undoing()) => {
     doneAll();
     if (g && last) {
-      show(g.pass, g.key);
-      setGave(undefined);
+      // Not to one that is another person's by now.
+      const to = g.rest ? undefined : list.find((p) => p.key === g.key) ?? list[0];
+      if (to) show(changeOf(to.key) ? "changes" : "rest", to.key);
+      else show(g.pass, g.key);
+      setGave((now) => (now === g ? undefined : now));
     }
-    const all = await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.state, props.run, list, me()));
+    // The last looks right is only one's own to undo, on all it was said of: on one that is another
+    // person's by now an older one of one's own may stand. Else Undo is of what the picture shows.
+    const take = () => {
+      if (!g || !last) return takeBack(props.state, props.run, list, me());
+      return g.rest ? takeBackOwn(props.run, list, me()) : takeBackMine(props.run, g.list, me());
+    };
+    const all = await take();
     const refused = all[0]?.error;
     if (refused && gone && last && g?.rest) keepUnheard({ ...origin, now: { step: "undone", refused: all } });
     // Refused, it stands again, so the next Undo is of all of it too.
@@ -917,7 +955,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       else if (e.key === "b") {
         const base = dots().find((d) => d.kind === "base");
         if (base && worthShowing(dots())) pickDot(base.key);
-      } else if (e.key === "u") press("[data-withdraw]:not(:disabled)");
+      } else if (e.key === "u") !e.repeat && press("[data-withdraw]:not(:disabled)");
       else if (e.key === "n") {
         const words = root.querySelector<HTMLElement>("textarea[data-words]");
         if (words) words.focus();
@@ -1246,8 +1284,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
                 onSaid={said}
                 shows={shows()}
                 onUndo={undo}
+                undoing={undoing}
                 undoes={gaveElsewhere() && toUndo().list}
                 undoCount={toUndo().list.length}
+                undoesRest={undoesRest()}
                 onKeys={() => setKeysShown((v) => !v)}
                 elsewhere={fromVariants()}
                 onYourLook={!!against()?.said}
@@ -1644,11 +1684,15 @@ function ReviewBar(props: {
   /** Whether the picture is on the screen: before that it gets no looks right. */
   shows: Shows;
   /** Takes back looks right here, or the last one given; what the host said if it refused. */
-  onUndo: () => Promise<string | undefined>;
+  onUndo: (what?: Undoing) => Promise<string | undefined>;
+  /** What Undo would take back now. */
+  undoing: () => Undoing;
   /** What the last looks right was said on, when Undo would go back to it. */
   undoes: Shown[] | undefined;
   /** How many pictures Undo takes looks right back from. */
   undoCount: number;
+  /** Whether those are everything else, said in one go, without the one shown. */
+  undoesRest: boolean;
   onKeys: () => void;
   /** Open notes on the screen's other variants. */
   elsewhere: Elsewhere[];
@@ -1733,7 +1777,7 @@ function ReviewBar(props: {
   // far as the last reach went (this picture and a film's still at first), but what looks right already.
   const reach = () => {
     const list = props.change ? [props.shown, ...props.change.filter((q) => q.key !== props.shown.key)] : covered(props.shown, props.variants, lastReach());
-    return list.filter((q, k) => k === 0 || standingOf(props.state, props.run, q) !== "looks_right");
+    return list.filter((q) => standingOf(props.state, props.run, q) !== "looks_right");
   };
   // Pressed once what it would say holds: on a change, once every picture it answers for looks right,
   // so one that looked right before never keeps the rest waiting.
@@ -1752,12 +1796,11 @@ function ReviewBar(props: {
     setEarly(false);
     setError("");
     props.onMenu(false);
-    const named = title(props.shown.parts);
     // Shown as one step, however many pictures it is on.
     const answer = looksRight(props.state, props.run, list, by());
     props.onSaid(list, answer.then((refused) => !refused.length));
     const refused = await answer;
-    if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]!.error}` : `Looks right on ${named}: ${refused[0]!.error}`);
+    if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]!.error}` : `Looks right on ${title(refused[0]!.shown.parts)}: ${refused[0]!.error}`);
   };
   // A press outside the choice closes it.
   onMount(() => {
@@ -1821,11 +1864,69 @@ function ReviewBar(props: {
       setEditing(e);
     }
   };
-  const undo = async () => {
-    setError("");
-    setError((await props.onUndo()) ?? "");
+  // A press of the mouse or a finger does what its button said as it began: what another person says
+  // before it is let go never turns it into taking back theirs. A press by key is of what stands as it clicks.
+  let began: { undoing: Undoing; undone: Map<string, PictureVerdict | undefined>; pressed: boolean; run: string; on: { shown: Shown } & Stood; reach: ({ shown: Shown } & Stood)[]; twice?: boolean } | undefined;
+  /** The looks right that stands on a picture, and the words of its open notes by id: copies, since a live
+   * update changes a note in place. */
+  type Stood = { verdict: string; notes: Map<string, string> };
+  const verdictOn = (q: Shown) => {
+    const v = verdictOf(props.state, props.run, q);
+    return `${v?.by} ${v?.at}`;
   };
-  const press = () => void (pressed() ? undo() : send());
+  const stood = (q: Shown): Stood => ({
+    verdict: verdictOn(q),
+    notes: new Map(notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }): [string, string] => [note.id, note.words])),
+  });
+  onMount(() => {
+    const begin = () => {
+      const undoing = props.undoing();
+      const undone = new Map(undoing.list.map((q) => [q.key, verdictOf(props.state, props.run, q)] as const));
+      began = { undoing, undone, pressed: pressed(), run: props.run.id, on: { shown: props.shown, ...stood(props.shown) }, reach: reach().map((q) => ({ shown: q, ...stood(q) })) };
+    };
+    document.addEventListener("pointerdown", begin, { capture: true });
+    onCleanup(() => document.removeEventListener("pointerdown", begin, { capture: true }));
+  });
+  /** What stood as the press that ends in `click` began; a click by key has no count. */
+  const start = (click: MouseEvent) => {
+    if (!(click.detail > 0)) return undefined;
+    const at = began;
+    began = undefined;
+    return at && { ...at, twice: click.detail > 1 };
+  };
+  const undo = async (at?: typeof began) => {
+    // The second click of a double click would be of what stands once the first was taken back.
+    if (at?.twice) return;
+    // Undo of everyone's is of the answers there as its press began: it takes nothing back once
+    // another came in on one of them, but for one's own that the host settles. The last looks right is
+    // one's own alone anyway, and so is one on a film that varies by itself.
+    const cameIn = (q: Shown) => {
+      const [was, is] = [at?.undone.get(q.key), verdictOf(props.state, props.run, q)];
+      return !!is && !variesByItself(q) && (is.by !== was?.by || (is.at !== was.at && is.by !== by()));
+    };
+    if (at && !at.undoing.last && at.undoing.list.some(cameIn)) return;
+    setError("");
+    setError((await props.onUndo(at?.undoing)) ?? "");
+  };
+  const press = (click: MouseEvent) => {
+    const at = start(click);
+    if (at?.pressed ?? pressed()) return void undo(at);
+    if (!at) return void send();
+    // Looks right is of what the press began on: on another picture by now it says nothing, nor over
+    // words on this one that are new: another person's note, or any note edited, which anyone may do.
+    // One another person answered or made a note on since is left out.
+    const noted = (q: typeof at.on) =>
+      notesOn(props.state, q.shown.check, q.shown.picture.name, props.run).some(({ note }) => {
+        const was = q.notes.get(note.id);
+        return was === undefined ? note.by !== by() : was !== note.words;
+      });
+    if (at.on.shown.key !== props.shown.key || at.run !== props.run.id || noted(at.on)) return;
+    const list = at.reach.filter((q) => stood(q.shown).verdict === q.verdict && !noted(q)).map((q) => q.shown);
+    if (list.length) void send(list);
+  };
+  /** Enter held down presses a button again and again; only a press of its own counts. */
+  const once = (e: KeyboardEvent) => e.repeat && e.key === "Enter" && e.preventDefault();
+  const REST = "Take back that everything else looks right";
   // A note of another variant, made here in its place and words.
   const copy = async (from: Elsewhere) => {
     setError("");
@@ -1862,15 +1963,14 @@ function ReviewBar(props: {
               aria-pressed={pressed()}
               title={
                 pressed()
-                  ? "Take back looks right"
+                  ? props.undoesRest ? REST : "Take back looks right"
                   : props.notes.length
                     ? "Looks right resolves its notes, and holds as long as it stays the same"
                     : "Looks right holds as long as it stays the same"
               }
               // Pressed again, it takes the verdict back, as Undo does.
               onClick={press}
-              // Enter held down presses it again and again; only a press of its own counts.
-              onKeyDown={(e: KeyboardEvent) => e.repeat && e.key === "Enter" && e.preventDefault()}
+              onKeyDown={once}
             >
               Looks right
               <Show when={(props.change?.length ?? 0) > 1}><span class="rv-long">, all {props.change?.length}</span></Show>
@@ -1950,16 +2050,16 @@ function ReviewBar(props: {
                 by <b>{v().by}</b>
               </span>
               <Show when={canSay(props.viewer) && !never()}>
-                <Button kind="text" keyHint="U" data-withdraw title={props.undoCount > 1 ? `Take back looks right on all ${props.undoCount} pictures it was said of (u)` : "Take back looks right (u)"} onClick={() => void undo()}>
-                  Undo
+                <Button kind="text" keyHint="U" data-withdraw onKeyDown={once} title={props.undoesRest ? `${REST} (u)` : props.undoCount > 1 ? `Take back looks right on all ${props.undoCount} pictures it was said of (u)` : "Take back looks right (u)"} onClick={(e: MouseEvent) => void undo(start(e))}>
+                  {props.undoesRest ? "Undo everything else" : "Undo"}
                 </Button>
               </Show>
             </p>
           )}
         </Show>
         <Show when={variesByItself(props.shown) && !localBy(props.run) && mayTakeBack(props.state, props.run, props.shown, props.viewer)}>
-          <Button kind="text" keyHint="U" data-withdraw title="Take back your own looks right on this film (u)" onClick={() => void undo()}>
-            Undo your looks right
+          <Button kind="text" keyHint="U" data-withdraw onKeyDown={once} title={props.undoesRest ? `${REST} (u)` : "Take back your own looks right on this film (u)"} onClick={(e: MouseEvent) => void undo(start(e))}>
+            {props.undoesRest ? "Undo everything else" : "Undo your looks right"}
           </Button>
         </Show>
         <Show when={canSay(props.viewer) && props.undoes}>
@@ -1968,10 +2068,11 @@ function ReviewBar(props: {
               kind="text"
               keyHint="U"
               data-withdraw
+              onKeyDown={once}
               title={`Take back looks right on ${title(list()[0]!.parts)}${list().length > 1 ? ` and ${list().length - 1} more` : ""} (u)`}
-              onClick={() => void undo()}
+              onClick={(e: MouseEvent) => void undo(start(e))}
             >
-              Undo
+              {props.undoesRest ? "Undo everything else" : "Undo"}
             </Button>
           )}
         </Show>

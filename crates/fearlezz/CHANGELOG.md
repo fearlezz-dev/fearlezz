@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.18.5](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.4...v0.18.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check lost where its project moved, or when each names another file, is named ([#288](https://github.com/fearlezz-dev/fearlezz/issues/288)) ([d63dcd4](https://github.com/fearlezz-dev/fearlezz/commit/d63dcd44bff60f77ed6e4d0e718852a4366507ca))
+
+## [0.18.4](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.3...v0.18.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* a tool that always leaves a findings report fails its check without one ([#285](https://github.com/fearlezz-dev/fearlezz/issues/285)) ([026ad44](https://github.com/fearlezz-dev/fearlezz/commit/026ad44d9340cc2e716b994d12c7f4cb430ddd44))
+
+## [0.18.3](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.2...v0.18.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* the floor names what a change takes from coverage, lints, needs and commit types ([#282](https://github.com/fearlezz-dev/fearlezz/issues/282)) ([6616d04](https://github.com/fearlezz-dev/fearlezz/commit/6616d0445ae38ccdcfc8b8f430210bce0d04530d))
+
+## [0.18.2](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.1...v0.18.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* an old finding no longer hides a joined command that never ran ([#281](https://github.com/fearlezz-dev/fearlezz/issues/281)) ([605f6ae](https://github.com/fearlezz-dev/fearlezz/commit/605f6ae46d7a6fc4c6bb6c0ff2d29d9f3993c822))
+* every still is listed when several Flutter test files take them at once ([#278](https://github.com/fearlezz-dev/fearlezz/issues/278)) ([bc0c97d](https://github.com/fearlezz-dev/fearlezz/commit/bc0c97d576078161ca022c46c60b6d1fcea8ab2f))
+
 ## [0.18.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.0...v0.18.1) (2026-12-29)
 
 

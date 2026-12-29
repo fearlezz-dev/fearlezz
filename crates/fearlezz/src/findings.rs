@@ -5,7 +5,7 @@
 //! break another.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -201,6 +201,57 @@ impl Reader {
         steps.iter().any(|step| step.contains(file)) && !run.out.join(file).exists()
     }
 
+    /// Whether its tools may leave no report when they found nothing, unless the check says. Any
+    /// tool may write SARIF or jsonl, and some of those stay silent.
+    pub(crate) fn silent(self) -> bool {
+        match self {
+            Reader::Sarif | Reader::Jsonl | Reader::Dart | Reader::Yamllint => true,
+            Reader::Cargo | Reader::Eslint | Reader::Svelte | Reader::Terraform => false,
+        }
+    }
+
+    /// Whether its tool prints only findings, so silence is all it says when there are none.
+    pub(crate) fn prints_only_findings(self) -> bool {
+        matches!(self, Reader::Dart | Reader::Yamllint)
+    }
+
+    /// Whether a run of `steps` left the report its tool writes, also when it finds nothing: a
+    /// document, a file, or the message or line its tool ends with.
+    pub(crate) fn left(self, run: &Run<'_>, steps: &[String]) -> bool {
+        // One that is there but cannot be opened is told by reading it.
+        let text = self.text(run).unwrap_or_default();
+        match self {
+            Reader::Cargo => text
+                .lines()
+                .any(|line| line.starts_with("{\"reason\":\"build-finished\"")),
+            Reader::Svelte => text
+                .lines()
+                .filter_map(svelte_record)
+                .any(|record| record.starts_with("COMPLETED ")),
+            Reader::Jsonl => self.report(run.out).is_some(),
+            Reader::Sarif => {
+                let text = text.trim_start();
+                !text.is_empty() && (text.starts_with('{') || !self.wrote_no_file(run, steps))
+            }
+            Reader::Eslint | Reader::Terraform | Reader::Dart | Reader::Yamllint => {
+                !text.trim().is_empty()
+            }
+        }
+    }
+
+    /// What [`Reader::left`] looked for and where.
+    pub(crate) fn looked_for(self) -> &'static str {
+        match self {
+            Reader::Cargo => "no build-finished message on stdout",
+            Reader::Sarif => "no $FEARLEZZ_OUT/findings.sarif and no SARIF on stdout",
+            Reader::Jsonl => "no $FEARLEZZ_OUT/findings.jsonl",
+            Reader::Eslint => "no ESLint JSON on stdout",
+            Reader::Svelte => "no COMPLETED line on stdout",
+            Reader::Terraform => "no validate -json document on stdout",
+            Reader::Dart | Reader::Yamllint => "nothing on stdout",
+        }
+    }
+
     /// The file in `out` its tool writes the findings into, and when and how long it is; None
     /// where there is none, as when they are on stdout.
     pub(crate) fn report(self, out: &Path) -> Option<(std::time::SystemTime, u64)> {
@@ -209,6 +260,28 @@ impl Reader {
         };
         let written = out.join(file).metadata().ok()?;
         Some((written.modified().ok()?, written.len()))
+    }
+
+    /// The files in `out` its tool may leave the findings in, the first that is there holding
+    /// them.
+    pub(crate) fn places(self, out: &Path) -> Vec<PathBuf> {
+        let source = self.format().source;
+        let file = match source {
+            Source::Out { file, .. } => Some(file),
+            Source::Stdout | Source::Output | Source::Glob(_) => None,
+        };
+        let stdout = source.reads_stdout().then_some(crate::read::STDOUT);
+        file.into_iter()
+            .chain(stdout)
+            .map(|name| out.join(name))
+            .collect()
+    }
+
+    /// Whether `text` holds what this reads: a finding, or a report it cannot read whole.
+    pub(crate) fn reads(self, text: &str, in_tests: &InTests) -> bool {
+        let format = self.format();
+        let (found, errors) = (format.parse)(text, format.levels, in_tests);
+        !found.is_empty() || !errors.is_empty()
     }
 
     /// Whether the tool's own words allow that it failed for what it found: cargo says how its
@@ -681,6 +754,13 @@ fn eslint(text: &str, levels: Levels, _: &InTests) -> Read {
     (found, errors)
 }
 
+/// What a line of svelte-check says after the time in milliseconds each begins with; None for one
+/// another tool printed among them, such as the `svelte-kit sync` before it.
+fn svelte_record(line: &str) -> Option<&str> {
+    let (time, record) = line.split_once(' ')?;
+    (time.len() >= 13 && time.parse::<u64>().is_ok()).then_some(record)
+}
+
 /// svelte-check's machine-verbose lines: a timestamp, then one diagnostic as JSON, its lines
 /// counted from 0. An error (types, compile) blocks wherever it is, as tsc fails on any; a
 /// warning (a11y, state, css) is a flag.
@@ -692,14 +772,9 @@ fn svelte(text: &str, levels: Levels, _: &InTests) -> Read {
     let mut found = Vec::new();
     let mut errors = Vec::new();
     for line in text.lines() {
-        // Other tools print among them, such as the `svelte-kit sync` before it. Its lines
-        // begin with the time in milliseconds.
-        let Some((time, json)) = line.split_once(' ') else {
+        let Some(json) = svelte_record(line).filter(|record| record.starts_with('{')) else {
             continue;
         };
-        if !json.starts_with('{') || time.len() < 13 || time.parse::<u64>().is_err() {
-            continue;
-        }
         let d: Value = match serde_json::from_str(json) {
             Ok(v) => v,
             Err(e) => {
