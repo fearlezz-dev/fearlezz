@@ -73,6 +73,27 @@ fn starts(cookie: &str, repo: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Whether the home of `cookie` says that `repo` may hold workflows nobody read since.
+fn unread(cookie: &str, repo: &str) -> bool {
+    let home = home(cookie);
+    let named = home["starts_unread"].as_array();
+    named.is_some_and(|named| named.iter().any(|r| r == repo))
+}
+
+/// Runs the schedule until it read `repo`, which is due, and GitHub failed it: only a failed read
+/// makes the next one half an hour on. Other repositories may be read first.
+fn read_failed(repo: &str) {
+    swept(|| {
+        let rows = world().worker.query(&format!(
+            "SELECT due - unixepoch() AS until FROM start_reads WHERE repo = '{repo}'"
+        ));
+        match rows.first().and_then(|row| row["until"].as_i64()) {
+            Some(1..=1800) => Ok(()),
+            until => Err(format!("no failed read yet: {until:?}")),
+        }
+    });
+}
+
 /// Whether the home of `cookie` says that pull request `pull` of `repo` waits, else what it says.
 fn shows(cookie: &str, repo: &str, pull: u64) -> Result<(), String> {
     if starts(cookie, repo).contains(&pull) {
@@ -138,6 +159,7 @@ pub(crate) fn a_held_workflow_is_shown_to_who_may_start_it_until_it_moves() {
         Vec::<u64>::new(),
         "a reader may start none"
     );
+    assert!(!unread(&writer, repo), "it was read: {seen:#}");
 
     // Someone started it on GitHub: it goes with the webhook, before the schedule runs.
     send_run(&fork_run(
@@ -223,10 +245,12 @@ pub(crate) fn only_a_workflow_that_waits_to_start_is_shown() {
     });
 }
 
-pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long() {
+/// What was read too long ago is not shown, and that it may still wait is said instead, to who may
+/// start it, until GitHub answers again.
+pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_said_to_be_unknown() {
     let repo = "owner/unheard";
     Job::push(repo, "main").open(&["tests"]);
-    let writer = sees("writer-code", repo);
+    let (writer, reader) = (sees("writer-code", repo), sees("reader-code", repo));
     hold(repo, 821, 8210);
     swept(|| match starts(&writer, repo).as_slice() {
         [821] => Ok(()),
@@ -237,34 +261,138 @@ pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long
             "UPDATE start_reads SET {set} WHERE repo = '{repo}'"
         ));
     };
-    let failing = world().github.fail(
+    let github = &world().github;
+    let failing = github.fail(
         &format!("/repos/{repo}/actions/runs"),
         github::Failure::Down,
     );
     sql("due = 0");
-    // Other repositories may be read first. That GitHub was asked and failed shows in when it is
-    // read again: only a failed read makes that half an hour on.
-    swept(|| {
-        let rows = world().worker.query(&format!(
-            "SELECT due - unixepoch() AS until FROM start_reads WHERE repo = '{repo}'"
-        ));
-        match rows[0]["until"].as_i64() {
-            Some(1..=1800) => Ok(()),
-            until => Err(format!("no failed read yet: {until:?}")),
-        }
-    });
+    read_failed(repo);
     assert_eq!(
         starts(&writer, repo),
         [821],
         "one failed read drops nothing"
     );
+    assert!(!unread(&writer, repo), "what was read is still trusted");
+
     sql("read = unixepoch() - 7300");
+    let sweep = Sweep::hold();
+    let listed = format!("/repos/{repo}/pulls");
+    let asked = github.asked("GET", &listed);
+    let seen = home(&writer);
     assert_eq!(
         starts(&writer, repo),
         Vec::<u64>::new(),
         "nobody knows that it still waits"
     );
+    assert!(unread(&writer, repo), "that it may is not said: {seen:#}");
+    let named = seen["starts_unread"].to_string();
+    assert!(!named.contains("821"), "what was read shows: {named}");
+    let asks = seen["asks"].as_array().unwrap();
+    assert!(
+        asks.iter().all(|a| a["work"]["repository"] != repo),
+        "it became an ask: {seen:#}"
+    );
+    assert!(!unread(&reader, repo), "a reader may start none");
+    let stranger = sign_in("stranger-code", "/");
+    assert!(!unread(&stranger, repo), "a stranger hears of it");
+    assert_eq!(
+        github.asked("GET", &listed),
+        asked,
+        "a page asked GitHub for them"
+    );
+    drop(sweep);
+
+    // Asked again and failed again, it is known no better.
+    sql("due = 0");
+    read_failed(repo);
+    assert!(unread(&writer, repo), "a failed read settled it");
     drop(failing);
+    sql("due = 0");
+    swept(|| shows(&writer, repo, 821));
+    assert!(!unread(&writer, repo), "GitHub answered again");
+}
+
+/// A webhook said GitHub holds a run, and no read since could say which: that is known to be
+/// missing, unlike a repository the schedule reads for the first time, or fails to.
+pub(crate) fn a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown() {
+    let repo = "owner/untold";
+    let failing = world().github.fail(
+        &format!("/repos/{repo}/actions/runs"),
+        github::Failure::Down,
+    );
+    Job::push(repo, "main").open(&["tests"]);
+    let (writer, reader) = (sees("writer-code", repo), sees("reader-code", repo));
+    assert!(
+        !unread(&writer, repo),
+        "nobody read it yet, and all is well"
+    );
+    // Its first routine read, made due at once: others were never read either.
+    world().worker.sql(&format!(
+        "INSERT INTO start_reads (repo, due) VALUES ('{repo}', 0) \
+         ON CONFLICT (repo) DO UPDATE SET due = 0"
+    ));
+    read_failed(repo);
+    assert!(!unread(&writer, repo), "nothing says that it holds any");
+
+    // One that runs counts as a webhook, and holds nothing.
+    let hinted = || {
+        let rows = world().worker.query(&format!(
+            "SELECT hinted FROM start_reads WHERE repo = '{repo}'"
+        ));
+        rows[0]["hinted"].as_f64().unwrap()
+    };
+    let before = hinted();
+    let head = commit("f824");
+    send_run(&fork_run(
+        repo,
+        824,
+        8240,
+        &head,
+        "in_progress",
+        &Value::Null,
+    ));
+    assert!(hinted() > before, "that webhook was not counted");
+    assert!(!unread(&writer, repo), "a run that runs is not held");
+
+    hold(repo, 825, 8250);
+    assert!(unread(&writer, repo), "a webhook said it holds one");
+    assert!(!unread(&reader, repo), "a reader may start none");
+    read_failed(repo);
+    assert!(unread(&writer, repo), "a failed read settled it");
+    assert_eq!(starts(&writer, repo), Vec::<u64>::new());
+
+    drop(failing);
+    world().worker.sql(&format!(
+        "UPDATE start_reads SET due = 0 WHERE repo = '{repo}'"
+    ));
+    swept(|| shows(&writer, repo, 825));
+    assert!(!unread(&writer, repo), "GitHub answered");
+}
+
+/// Where the app has no token, GitHub was not asked what it holds, so that settles nothing.
+pub(crate) fn a_read_without_the_app_does_not_say_that_nothing_is_held() {
+    let worker = &world().worker;
+    let row = eventually(|| {
+        let sweep = Sweep::hold();
+        make_ten();
+        // Named by a webhook and never tried, so it is among the first five.
+        worker.sql(
+            "INSERT INTO start_reads (repo, due, hinted, held) VALUES ('aaa/made-1', 0, 1, 1)",
+        );
+        sweep.run();
+        let rows = worker.query(
+            "SELECT due > unixepoch() + 80000 AS later, read, held FROM start_reads \
+             WHERE repo = 'aaa/made-1' AND due > 0",
+        );
+        drop_ten();
+        rows.first()
+            .cloned()
+            .ok_or_else(|| "it was not read yet".to_owned())
+    });
+    assert_eq!(row["later"].as_f64(), Some(1.0), "a day on: {row}");
+    assert!(row["read"].is_null(), "it counts as read: {row}");
+    assert_eq!(row["held"].as_f64(), Some(1.0), "it settled it: {row}");
 }
 
 /// More repositories nobody read yet than the schedule reads at once must not keep it from what
@@ -468,6 +596,18 @@ pub(crate) fn a_webhook_during_a_read_wins_over_what_it_found() {
         "that read is not trusted: {after}"
     );
     assert!(after["tried"].is_number(), "it had its turn: {after}");
+    assert!(
+        unread(&writer, repo),
+        "a read that webhook overtook settled what GitHub holds"
+    );
+    eventually(|| {
+        sweep.run();
+        if unread(&writer, repo) {
+            return Err("it is not read again yet".to_owned());
+        }
+        Ok(())
+    });
+    assert_eq!(starts(&writer, repo), Vec::<u64>::new(), "it runs");
 }
 
 /// One read looks at ten pull requests and at three held runs of each, however many there are.
@@ -551,7 +691,7 @@ fn read_beside(cookie: &str, repo: &str, more: &[&str], set: &str) -> (Vec<u64>,
         let before = starts(cookie, repo);
         sweep.run();
         let kept = count("repositories WHERE repo LIKE 'aaa/made-%'");
-        let read = count("start_reads WHERE repo LIKE 'aaa/made-%' AND read > 1");
+        let read = count("start_reads WHERE repo LIKE 'aaa/made-%' AND tried > 0");
         let shown = starts(cookie, repo);
         drop_ten();
         assert_eq!(before, Vec::<u64>::new(), "it showed before it was read");

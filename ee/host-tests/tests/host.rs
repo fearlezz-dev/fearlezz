@@ -937,8 +937,16 @@ fn main() {
             starts::only_a_workflow_that_waits_to_start_is_shown,
         ),
         (
-            "a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long",
-            starts::a_held_workflow_github_no_longer_answers_for_is_not_shown_for_long,
+            "a_held_workflow_github_no_longer_answers_for_is_said_to_be_unknown",
+            starts::a_held_workflow_github_no_longer_answers_for_is_said_to_be_unknown,
+        ),
+        (
+            "a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown",
+            starts::a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown,
+        ),
+        (
+            "a_read_without_the_app_does_not_say_that_nothing_is_held",
+            starts::a_read_without_the_app_does_not_say_that_nothing_is_held,
         ),
         (
             "a_held_workflow_is_read_again_before_repositories_never_read",
