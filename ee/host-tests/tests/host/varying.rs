@@ -4,6 +4,8 @@
 
 use super::*;
 
+use fearlezz_proof::asked::Asked;
+
 const SAVED: &[u8] = b"varying: the base, as main filmed it";
 
 /// The three films evidence is found in.
@@ -201,12 +203,82 @@ pub(crate) fn an_open_note_holds_a_film_that_varies_by_itself() {
     assert_eq!(standing(930), (true, false), "it still varies by itself");
 }
 
+/// A part of what was asked that a film should show stands by the evidence the host believes: a
+/// film that varies by itself shows no part, and one a person is asked about waits for them, also
+/// while its evidence only cannot be read.
+pub(crate) fn a_part_linked_to_a_film_stands_by_the_evidence_the_host_believes() {
+    let base = commit("ba5f7");
+    let main = Job::push("owner/review", "main").at(&base, 90_024);
+    saved(&main, "passed", SAVED);
+    let body = Asked {
+        purpose: "It moves".into(),
+        parts: vec![asked::part("The card slides", &["screens: home.webm"])],
+    }
+    .block();
+    let filmed = |pull: u64, edit: Edit| {
+        let (head, branch) = (commit(&format!("e{pull}")), format!("varying/{pull}"));
+        asked::described("opened", pull, &branch, &head, Some(&body));
+        let run = changed(pull, &base, 90_024, edit);
+        observed_again(pull);
+        run
+    };
+    let part = |pull: u64, standing: &str, why: &str| {
+        let asked = asked::asked_of(&format!("/owner/review/pull/{pull}"));
+        assert_eq!(asked::stands(&asked), [standing], "{why}: {asked:#}");
+    };
+
+    filmed(954, Box::new(|_| {}));
+    part(954, "weak", "the base shows the same by itself");
+    unreadable(&base, || {
+        observed_again(954);
+        part(954, "waits", "nothing says it varies by itself");
+    });
+    observed_again(954);
+    part(954, "weak", "the evidence is back");
+
+    let another = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let run = filmed(955, Box::new(another));
+    part(955, "waits", "its evidence is of another film");
+    let writer = sign_in("writer-code", "/");
+    let answer = say(
+        &run,
+        "verdicts",
+        Some(&writer),
+        &[],
+        &looks_right("home.webm"),
+    );
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    part(955, "shown", "a person said it looks right");
+}
+
 /// What an open page hears of the film of pull request `pull` as its check ends and as its run
 /// is done: whether the evidence comes with each, and whether nothing shows the feature.
 fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool) {
     let (job, look) = (job(pull), look(&LIVE, base, 90_010, edit));
     let files = LIVE.files();
     let run = job.open(&["screens"]);
+    let mut browser = listening(pull);
+    let ended = entry("screens", "passed");
+    let answer = job.finished_with_look(&run.id, &ended, &files, &look);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    for (_, bytes) in files {
+        job.send(bytes);
+    }
+    let claim = json!({"claim": "feature", "untested": ["src/lib.rs"]});
+    let answer = job.close_with(&run.id, &[ended], &[look], &files, &claim);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let finished = hear(&mut browser, "c.kind === 'finished' && c.look");
+    let done = hear(&mut browser, "c.kind === 'done'");
+    let varies = |look: &Value| look["items"][0]["varies"].is_object();
+    (
+        varies(&finished["look"]),
+        varies(&done["looks"][0]),
+        done.get("unshown").is_some(),
+    )
+}
+
+/// The page of pull request `pull`, open, which keeps what it hears.
+fn listening(pull: u64) -> browser::Browser {
     let page = format!("/owner/review/pull/{pull}");
     let mut browser = browser::Browser::start();
     browser.open(&format!("{}{page}", world().worker.url));
@@ -220,28 +292,14 @@ fn heard(pull: u64, base: &str, edit: impl Fn(&mut Value)) -> (bool, bool, bool)
          socket.onopen = () => done(true); }})",
     ));
     browser.wait_for("window.seen.length > 0");
-    let ended = entry("screens", "passed");
-    let answer = job.finished_with_look(&run.id, &ended, &files, &look);
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    for (_, bytes) in files {
-        job.send(bytes);
-    }
-    let claim = json!({"claim": "feature", "untested": ["src/lib.rs"]});
-    let answer = job.close_with(&run.id, &[ended], &[look], &files, &claim);
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    let mut hear = |which: &str| {
-        let event = format!("window.seen.map((m) => m.change ?? m).find((c) => {which})");
-        browser.wait_for(&format!("!!{event}"));
-        browser.eval(&event)
-    };
-    let finished = hear("c.kind === 'finished' && c.look");
-    let done = hear("c.kind === 'done'");
-    let varies = |look: &Value| look["items"][0]["varies"].is_object();
-    (
-        varies(&finished["look"]),
-        varies(&done["looks"][0]),
-        done.get("unshown").is_some(),
-    )
+    browser
+}
+
+/// The first change `browser` heard, or still hears, that is as `which` says of `c`.
+fn hear(browser: &mut browser::Browser, which: &str) -> Value {
+    let event = format!("window.seen.map((m) => m.change ?? m).find((c) => {which})");
+    browser.wait_for(&format!("!!{event}"));
+    browser.eval(&event)
 }
 
 pub(crate) fn an_open_page_hears_only_evidence_of_files_the_host_knows() {
@@ -361,6 +419,120 @@ pub(crate) fn a_passed_review_never_rests_on_evidence_that_cannot_be_read() {
         "nobody said yes: {shown:#}"
     );
     assert!(!looks_again_soon(916), "all is well again");
+}
+
+/// The done leg of pull request `pull`, whose film is as `look` says, and the job of its gate.
+fn split(pull: u64, base: &str, run: u64, edit: impl Fn(&mut Value)) -> (String, Job) {
+    let leg = job(pull).leg("linux", &["linux"]);
+    let files = FILMS.files().map(|(path, bytes)| (path, bytes.to_vec()));
+    let look = look(&FILMS, base, run, edit);
+    let done = proven(&leg, &look, &files, &json!({"leg": "linux"}));
+    (done, leg.gate(&["linux"]))
+}
+
+/// Ends run `run` of `gate`, which says that no picture and no test shows its claim.
+fn unseen(gate: &Job, run: &str) {
+    let claim = json!({"claim": "feature", "untested": ["src/lib.rs"], "seen": false});
+    let answer = gate.close_with(run, &[entry("screens", "passed")], &[], &[], &claim);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+}
+
+/// A gate says that no picture shows its claim by the evidence its legs found, which it cannot
+/// check. While the host believes it the page warns of the claim; where the host asks a person
+/// to look at the film it does not, live and read later alike.
+pub(crate) fn a_gate_warns_of_a_claim_only_while_the_host_believes_its_legs() {
+    let base = commit("ba5eb");
+    let main = Job::push("owner/review", "main").at(&base, 90_011);
+    saved(&main, "passed", SAVED);
+    let unknown = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let cases: [(u64, Edit, bool); 2] = [
+        (933, Box::new(|_| {}), true),
+        (934, Box::new(unknown), false),
+    ];
+    for (pull, edit, warns) in cases {
+        let (_, gate) = split(pull, &base, 90_011, edit);
+        let run = gate.open(&[]);
+        let mut browser = listening(pull);
+        unseen(&gate, &run.id);
+        let done = hear(&mut browser, "c.kind === 'done'");
+        assert_eq!(done.get("unshown").is_some(), warns, "{pull}: {done:#}");
+        let waits = review_of(pull)["state"] == "waits";
+        assert_eq!(waits, !warns, "{pull}: a person is asked, or warned of");
+        let shown = live(&format!("/owner/review/pull/{pull}"), &[]).json();
+        assert_eq!(shown["runs"][0]["id"], run.id.as_str(), "{shown:#}");
+        let said = shown["runs"][0].get("unshown").is_some();
+        assert_eq!(said, warns, "{pull}: {shown:#}");
+    }
+}
+
+/// What the legs' looks say is for a warning alone: when they do not read back, the gate's
+/// result is kept all the same, with the warning as the gate gave it.
+pub(crate) fn a_gate_is_done_though_its_legs_cannot_be_read() {
+    let base = commit("ba5ec");
+    saved(
+        &Job::push("owner/review", "main").at(&base, 90_012),
+        "passed",
+        SAVED,
+    );
+    let another = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let (leg, gate) = split(935, &base, 90_012, another);
+    let run = gate.open(&[]);
+    let mut browser = listening(935);
+    let sql = |set: &str| {
+        let of = format!("UPDATE checks SET look = {set} WHERE run = '{leg}'");
+        world().worker.sql(&of);
+    };
+    // A look of another shape, as a host that cannot read it would find it.
+    sql("json_object('was', look)");
+    unseen(&gate, &run.id);
+    let done = hear(&mut browser, "c.kind === 'done'");
+    assert!(done.get("unshown").is_some(), "the gate's word: {done:#}");
+    sql("json_extract(look, '$.was')");
+    let shown = live("/owner/review/pull/935", &[]).json();
+    assert_eq!(shown["runs"][0]["id"], run.id.as_str(), "{shown:#}");
+    assert_eq!(shown["runs"][0]["state"], "done", "{shown:#}");
+    assert!(shown["runs"][0].get("unshown").is_none(), "{shown:#}");
+
+    // Nor is its word taken back by evidence that only could not be checked.
+    let (_, gate) = split(938, &base, 90_012, |_| {});
+    let run = gate.open(&[]);
+    let mut browser = listening(938);
+    unreadable(&base, || unseen(&gate, &run.id));
+    let done = hear(&mut browser, "c.kind === 'done'");
+    assert!(done.get("unshown").is_some(), "it may yet hold: {done:#}");
+}
+
+/// A page shows a work's newest runs only. A gate of an earlier head whose legs are no longer
+/// among them is still judged by them: its warning neither comes back nor goes.
+pub(crate) fn a_gate_hears_legs_its_page_no_longer_shows() {
+    let base = commit("ba5ed");
+    saved(
+        &Job::push("owner/review", "main").at(&base, 90_013),
+        "passed",
+        SAVED,
+    );
+    let another = |v: &mut Value| v["films"]["saved"] = json!(sha256(b"varying: another film"));
+    let cases: [(u64, Edit, bool); 2] = [
+        (936, Box::new(|_| {}), true),
+        (937, Box::new(another), false),
+    ];
+    for (pull, edit, warns) in cases {
+        let (leg, gate) = split(pull, &base, 90_013, edit);
+        let run = gate.open(&[]);
+        unseen(&gate, &run.id);
+        // With the gate, exactly as many as a page shows, all of a later head.
+        let later = job(pull).at(&commit(&format!("f{pull}")), 91_000 + pull);
+        for _ in 0..19 {
+            later.open(&["screens"]);
+        }
+        let shown = live(&format!("/owner/review/pull/{pull}"), &[]).json();
+        let runs = shown["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), 20, "{shown:#}");
+        assert!(runs.iter().all(|r| r["id"] != leg.as_str()), "{shown:#}");
+        let last = runs.last().unwrap();
+        assert_eq!(last["id"], run.id.as_str(), "{shown:#}");
+        assert_eq!(last.get("unshown").is_some(), warns, "{pull}: {last:#}");
+    }
 }
 
 /// Has the room of pull request `pull` look again now while GitHub does not answer for it, and

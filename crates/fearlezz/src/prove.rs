@@ -39,12 +39,12 @@ pub(crate) enum Reuse<'a> {
 }
 
 impl Reuse<'_> {
-    pub(crate) fn found(&self, store: &Store, key: &str) -> Option<RunResult> {
+    pub(crate) fn found(&self, store: &Store, check: &Check, key: &str) -> Option<RunResult> {
         match self {
             Reuse::Never => None,
-            Reuse::Pass { .. } if store.unstable(key) => None,
+            Reuse::Pass { .. } if store.unstable(check, key) => None,
             Reuse::Pass { at_final } => {
-                let results = store.for_key(key);
+                let results = store.for_key(check, key);
                 // A failure is never hidden by an earlier pass, but other work's pass may be
                 // newer than the one that counts.
                 results.last().filter(|r| r.outcome == Outcome::Passed)?;
@@ -53,7 +53,7 @@ impl Reuse<'_> {
                 })
             }
             Reuse::Ran => store
-                .for_key(key)
+                .for_key(check, key)
                 .into_iter()
                 .rev()
                 .find(|r| !r.proves_nothing()),
@@ -122,7 +122,7 @@ pub(crate) fn prove(
     mut site: Site<'_>,
     reuse: &Reuse<'_>,
 ) -> Result<(RunResult, bool)> {
-    if let Some(found) = reuse.found(store, &inputs.key) {
+    if let Some(found) = reuse.found(store, check, &inputs.key) {
         return Ok((found, true));
     }
     // The worktree's services (which its preview deploy shares) before a slot, always: a run
@@ -153,7 +153,7 @@ pub(crate) fn prove(
     // slot meanwhile.
     let _alone = if check.alone {
         match queue::alone(&site.wt.git.common, &check.id, &label, || {
-            reuse.found(store, &inputs.key)
+            reuse.found(store, check, &inputs.key)
         })? {
             Turn::Go(alone) => alone,
             Turn::Done(found) => return Ok((found, true)),
@@ -164,7 +164,7 @@ pub(crate) fn prove(
     let _slot = if check.light {
         None
     } else {
-        match queue::turn(&label, || reuse.found(store, &inputs.key))? {
+        match queue::turn(&label, || reuse.found(store, check, &inputs.key))? {
             Turn::Go(slot) => slot,
             Turn::Done(found) => return Ok((found, true)),
         }
@@ -315,6 +315,8 @@ struct Run<'a> {
     branch: Option<String>,
     /// The default branch, when a push to it started this CI run: its pictures go as taken.
     pushed_default: Option<String>,
+    /// The films the base branch's CI saved, for the CI run of a pull request.
+    saved: Option<crate::varies::Saved>,
     prepared: bool,
     held: Option<Hold>,
     started: Instant,
@@ -358,8 +360,17 @@ pub(crate) fn run(
         .as_ref()
         .and_then(|o| o.workflow.pushed_default())
         .map(str::to_string);
+    let saved = out.as_ref().and_then(|o| {
+        let platform = leg.as_ref().and_then(legs::Leg::platform_name);
+        crate::varies::Saved::of(&o.workflow, platform)
+    });
     let mut report = if let Some(out) = out {
-        Report::ci(ctx, &wt, &targets, out, leg.as_ref())?
+        let workflow = out.workflow.clone();
+        let report = Report::ci(ctx, &wt, &targets, out, leg.as_ref())?;
+        // Runs commands of the change, so only now that the floor and the base's saved films are
+        // read and the run is open on the host the base commit trusts.
+        crate::ready_job(ctx, &workflow);
+        report
     } else {
         for note in ctx.base_notes() {
             println!("{note}");
@@ -386,6 +397,7 @@ pub(crate) fn run(
         fresh,
         branch,
         pushed_default,
+        saved,
         prepared: false,
         held: None,
         started: Instant::now(),
@@ -468,7 +480,7 @@ impl Run<'_> {
         // stored, so it is not called unstable once the tool is there.
         // Reuse is asked first: finding the tools may start the project's shell.
         if (check.needs.screen.owned() || check.pictures.record.is_some())
-            && reuse.found(&ctx.store, &inputs.key).is_none()
+            && reuse.found(&ctx.store, check, &inputs.key).is_none()
             && let Some(u) = record::unavailable(&check.needs.screen)
         {
             return Ok(Came::Away(
@@ -530,6 +542,7 @@ impl Run<'_> {
                 &result,
                 &self.stage,
                 self.pushed_default.as_deref(),
+                self.saved.as_ref(),
             )?
         } else {
             None
@@ -563,7 +576,7 @@ impl Run<'_> {
                 } => {
                     reused += usize::from(*r);
                     proof.looks.extend(look.clone());
-                    if ctx.store.unstable(&result.key) {
+                    if ctx.store.unstable(check, &result.key) {
                         unstable.push(check.id.as_str());
                     }
                     match result.outcome {
@@ -862,7 +875,8 @@ fn red_before_green(
 /// Compares the stills and films of a green check with the base commit, says what it found,
 /// and records the comparison against it. The look it made, if any. On a push to the default
 /// branch (`pushed_default`) nothing is compared: its pull request showed what changed, so
-/// the pictures go as taken, with no before and no run on the base.
+/// the pictures go as taken, with no before and no run on the base. A film that would ask for a
+/// look is compared with the one in `saved` too.
 fn look_at(
     ctx: &Ctx,
     wt: &Worktree,
@@ -870,6 +884,7 @@ fn look_at(
     result: &RunResult,
     stage: &str,
     pushed_default: Option<&str>,
+    saved: Option<&crate::varies::Saved>,
 ) -> Result<Option<look::Look>> {
     // A check that takes pictures is compared even without any, so all gone shows.
     let has_media = look::has_media(result);
@@ -912,6 +927,10 @@ fn look_at(
         ),
         Err(e) => Err(anyhow::anyhow!("the base checkout failed: {e:#}")),
     };
+    let base_key = before
+        .as_ref()
+        .ok()
+        .and_then(|run| Some(run.as_ref()?.key.clone()));
     let outcome = look::look(check, result, before, &ctx.git.common, &wt.base, ctx.now)
         .map_err(|e| e.context(format!("look {} failed", check.id)))?;
     let looked = match &outcome {
@@ -928,7 +947,10 @@ fn look_at(
             );
             Ok(None)
         }
-        look::LookOutcome::Done(l) => {
+        look::LookOutcome::Done(mut l) => {
+            if let (Some(saved), Some(key)) = (saved, &base_key) {
+                saved.tell(&mut l, key);
+            }
             match &l.no_before {
                 Some(why) => println!("look {}: no before ({why}); {}", check.id, l.counts()),
                 None => println!("look {}: {}", check.id, l.counts()),

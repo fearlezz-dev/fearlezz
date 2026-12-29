@@ -31,6 +31,9 @@ pub(crate) struct Config {
     /// The branch a change is compared against. For the change's own config that is the one
     /// its base branch says, see [`Config::compare_with`]; `base_written` is what it says.
     pub base: String,
+    /// The commit the change left `base` at, once a run holds it: see
+    /// [`Config::hold_base`].
+    pub base_held: Option<String>,
     /// `base` as the config writes it, `main` when it does not.
     pub base_written: String,
     pub env: Env,
@@ -832,6 +835,26 @@ impl Config {
         self.base = base;
     }
 
+    /// Compares the change with `commit`, where it left its base branch, for the rest of this
+    /// command, whatever a command of the change does to the branches from here on.
+    pub(crate) fn hold_base(&mut self, commit: String) {
+        for check in &mut self.checks {
+            if let Some(Builtin::Commits(commits)) = &mut check.builtin {
+                commits.base_held = Some(commit.clone());
+            }
+        }
+        self.base_held = Some(commit);
+    }
+
+    /// The base commit of the work in `git`: the one held, else where it left the base branch
+    /// as git has it now.
+    pub(crate) fn base_commit(&self, git: &crate::git::Git) -> Result<String> {
+        match &self.base_held {
+            Some(commit) => Ok(commit.clone()),
+            None => git.base_commit(&self.base),
+        }
+    }
+
     /// The merged table: pieces merged in, `each` fanned out, what is off left out.
     pub(crate) fn table(&self) -> &toml::Table {
         &self.table
@@ -969,6 +992,7 @@ impl Config {
             scheduled: false,
             base_written: base.clone(),
             base,
+            base_held: None,
             env,
             host_off: raw.host.as_ref().is_some_and(|h| h.off),
             host: raw.host.and_then(|h| h.url),
@@ -1010,22 +1034,26 @@ impl Config {
         toml::to_string(&nested).ok()
     }
 
+    /// The check whose `each` made `check` as the copy for its folder, if one did.
+    pub(crate) fn copied_from(&self, check: &Check) -> Option<&str> {
+        let dir = check.command.dir.as_deref().unwrap_or(".");
+        let id = if dir == "." {
+            check.id.as_str()
+        } else {
+            check.id.strip_suffix(dir)?.strip_suffix('/')?
+        };
+        let (id, folders) = self.fanned.get_key_value(id)?;
+        folders.iter().any(|f| f == dir).then_some(id.as_str())
+    }
+
     /// The folders of the other copies of `check`'s `each` check that lie inside its own
     /// folder (any of them, for the root's copy): each runs its own project there, so
     /// `check` does not. Empty for a check `each` did not make.
     pub(crate) fn nested_copies(&self, check: &Check) -> Vec<&str> {
         let dir = check.command.dir.as_deref().unwrap_or(".");
-        let template = if dir == "." {
-            Some(check.id.as_str())
-        } else {
-            check.id.strip_suffix(dir).and_then(|t| t.strip_suffix('/'))
-        };
-        let Some(folders) = template.and_then(|t| self.fanned.get(t)) else {
+        let Some(folders) = self.copied_from(check).and_then(|id| self.fanned.get(id)) else {
             return Vec::new();
         };
-        if !folders.iter().any(|f| f == dir) {
-            return Vec::new();
-        }
         folders
             .iter()
             .filter(|f| {
@@ -1571,6 +1599,11 @@ fn globs<'a>(patterns: impl IntoIterator<Item = &'a String>) -> Result<Globs> {
 }
 
 impl Check {
+    /// Whether it reads a report its test runner wrote, JUnit or coverage.
+    pub(crate) fn reads_test_reports(&self) -> bool {
+        matches!(self.tests, Some(crate::counts::Reader::Junit(_))) || self.coverage.is_some()
+    }
+
     /// What it runs, as shown: its one command, its steps one per line, or the work Fearlezz
     /// does itself.
     pub(crate) fn run(&self) -> String {

@@ -421,6 +421,26 @@ impl Settings {
             .collect()
     }
 
+    /// Whether the settings written here turn on `rule` of `tool` beside its lint table, for a
+    /// tool whose file otherwise runs the listed ones alone.
+    pub(crate) fn turn_on(&self, tool: lints::Tool, rule: &str) -> bool {
+        let (tool, on): (Tool, fn(&Table, &str) -> bool) = match tool {
+            lints::Tool::Ruff => (Tool::Ruff, ruff_turns_on),
+            lints::Tool::Biome => (Tool::Biome, biome_turns_on),
+            lints::Tool::Oxlint => (Tool::Oxlint, oxlint_turns_on),
+            lints::Tool::Golangci => (Tool::Golangci, golangci_turns_on),
+            lints::Tool::Clippy
+            | lints::Tool::Rustc
+            | lints::Tool::Dart
+            | lints::Tool::Eslint
+            | lints::Tool::Ktlint
+            | lints::Tool::Detekt
+            | lints::Tool::Coverage
+            | lints::Tool::Fearlezz => return false,
+        };
+        self.tools.get(&tool).is_some_and(|table| on(table, rule))
+    }
+
     /// How `head` tunes the tools that judge code differently: any setting added, removed or
     /// changed, since Fearlezz cannot tell which way a tool's option loosens it. Each as
     /// `settings.<tool>.<key>` and how. Only a tool the base already has settings for or a
@@ -1567,6 +1587,102 @@ fn ktlint_lint_table(lints: &Lints) -> Table {
             (format!("ktlint_{set}_{rule}"), Value::String(state.into()))
         })
         .collect()
+}
+
+/// The value at `keys` below `table`.
+fn at<'t>(table: &'t Table, keys: &[&str]) -> Option<&'t Value> {
+    let (first, rest) = keys.split_first()?;
+    rest.iter()
+        .try_fold(table.get(*first)?, |value, key| value.get(*key))
+}
+
+/// The words of the list at `keys` below `table`.
+fn words<'t>(table: &'t Table, keys: &[&str]) -> impl Iterator<Item = &'t str> {
+    let list = at(table, keys).and_then(Value::as_array);
+    list.into_iter().flatten().filter_map(Value::as_str)
+}
+
+/// `table` and each of its `overrides`.
+fn with_overrides(table: &Table) -> impl Iterator<Item = &Table> {
+    let overrides = table.get("overrides").and_then(Value::as_array);
+    std::iter::once(table).chain(overrides.into_iter().flatten().filter_map(Value::as_table))
+}
+
+/// Whether a rule's setting in a JSON config turns it on: its level, alone, first in a list or
+/// as `level` beside its options.
+fn is_on(setting: &Value) -> bool {
+    match setting {
+        Value::String(level) => !matches!(level.as_str(), "off" | "allow" | "none"),
+        Value::Integer(level) => *level != 0,
+        Value::Boolean(on) => *on,
+        Value::Array(parts) => parts.first().is_some_and(is_on),
+        Value::Table(parts) => parts.get("level").is_some_and(is_on),
+        Value::Float(_) | Value::Datetime(_) => false,
+    }
+}
+
+fn ruff_turns_on(table: &Table, rule: &str) -> bool {
+    let lists: [&[&str]; 4] = [
+        &["lint", "select"],
+        &["lint", "extend-select"],
+        &["select"],
+        &["extend-select"],
+    ];
+    table.contains_key("extend")
+        || lists
+            .iter()
+            .flat_map(|keys| words(table, keys))
+            .any(|family| lints::ruff_selects(family, rule))
+}
+
+fn biome_turns_on(table: &Table, rule: &str) -> bool {
+    let whole = |rules: &Table| {
+        ["preset", "recommended", "all"]
+            .iter()
+            .any(|key| rules.get(*key).is_some_and(is_on))
+    };
+    table.contains_key("extends")
+        || with_overrides(table).any(|table| {
+            // A domain turns on rules of any group.
+            let mut domains = at(table, &["linter", "domains"])
+                .and_then(Value::as_table)
+                .into_iter()
+                .flat_map(Table::values);
+            let rules = at(table, &["linter", "rules"]).and_then(Value::as_table);
+            domains.any(is_on)
+                || rules.is_some_and(|rules| {
+                    let (group, name) = rule.split_once('/').unwrap_or(("", rule));
+                    whole(rules)
+                        || match rules.get(group) {
+                            Some(Value::Table(group)) => {
+                                whole(group) || group.get(name).is_some_and(is_on)
+                            }
+                            Some(level) => is_on(level),
+                            None => false,
+                        }
+                })
+        })
+}
+
+fn oxlint_turns_on(table: &Table, rule: &str) -> bool {
+    // A plugin's rule may be written with the plugin or, of ESLint's own, without.
+    let same = |name: &str| name.rsplit('/').next() == rule.rsplit('/').next();
+    let any = |table: &Table, key: &str, on: &dyn Fn(&str, &Value) -> bool| {
+        let below = table.get(key).and_then(Value::as_table);
+        below.is_some_and(|below| below.iter().any(|(name, level)| on(name, level)))
+    };
+    table.contains_key("extends")
+        || any(table, "categories", &|_, level| is_on(level))
+        || with_overrides(table)
+            .any(|table| any(table, "rules", &|name, level| same(name) && is_on(level)))
+}
+
+fn golangci_turns_on(table: &Table, rule: &str) -> bool {
+    at(table, &["linters", "default"]).is_some_and(is_on)
+        || words(table, &["linters", "enable"])
+            // `golangci-lint run` reports what a formatter would change too.
+            .chain(words(table, &["formatters", "enable"]))
+            .any(|name| name == rule)
 }
 
 const EDITORCONFIG_BEGIN: &str = "# Fearlezz: begin";

@@ -8,6 +8,9 @@
 mod common;
 
 use common::{Repo, executable, runs};
+use fearlezz_proof::Proof;
+use fearlezz_proof::events::{Run, RunCheck, RunState, Source};
+use fearlezz_proof::review::{self, Verdict};
 use serde_json::Value;
 
 /// An OS that is never this machine's, so a platform on it is never local.
@@ -997,6 +1000,394 @@ fn a_failed_or_unstable_result_of_the_base_is_never_reused() {
     assert!(planned(&repo).contains(&"mac/ui".into()));
 }
 
+/// Main's own proof fails on a picture nobody could read, so no change stands on it.
+#[test]
+fn a_broken_proof_line_on_the_base_is_never_reused() {
+    let listing = |line: &str| {
+        let run = format!("echo '{line}' > \\\"$FEARLEZZ_OUT/proof.jsonl\\\"");
+        let repo = repo_with(&CONFIG.replace("echo run >> .runs/ui", &run));
+        for id in ["linux", "mac", "mac/ui"] {
+            run_leg(&repo, id, &[], &[]);
+        }
+        gate(&repo, &[], &[]);
+        std::fs::rename(repo.path("out"), repo.path("base")).unwrap();
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        planned(&repo)
+    };
+    let whole = listing(r#"{\"kind\":\"trace\"}"#);
+    assert!(!whole.contains(&"mac/ui".into()), "{whole:?}");
+    let broken = listing(r#"{\"kind\":\"still"#);
+    assert!(broken.contains(&"mac/ui".into()), "{broken:?}");
+}
+
+/// Leaves every pass of `proof` as a Fearlezz did that passed one whose picture could not be
+/// read: without the word that its pictures were.
+fn by_an_older_fearlezz(proof: &mut Value) {
+    for check in proof["checks"].as_array_mut().unwrap() {
+        check.as_object_mut().unwrap().remove("proofs_read");
+        check.as_object_mut().unwrap().remove("readers");
+    }
+}
+
+/// `proof` with a look of `ui`, as a run leaves one that could read some of its pictures.
+fn shows_ui(proof: &mut Value) {
+    proof["looks"] = serde_json::json!([{
+        "check": "ui", "base_commit": "abc", "base_result": "passed", "items": [],
+    }]);
+}
+
+/// Each way the config says that `ui` leaves something an older Fearlezz passed though it could
+/// not read it: pictures or texts, findings, a JUnit report or coverage.
+fn reporting_configs() -> [(&'static str, String); 7] {
+    let ui = "run = \"echo run >> .runs/ui\"\nstage = \"merge\"";
+    let as_ = |to: &str| {
+        assert!(CONFIG.contains(ui));
+        CONFIG.replace(ui, to)
+    };
+    [
+        (
+            "a glob",
+            as_(
+                "run = \"cp ui/app.rs $FEARLEZZ_OUT/ui.txt\"\nstage = \"merge\"\ntexts = \"*.txt\"",
+            ),
+        ),
+        (
+            "the look stage",
+            as_("run = \"echo run >> .runs/ui\"\nstage = \"look\""),
+        ),
+        (
+            "proof.jsonl in its command",
+            as_("run = \"touch $FEARLEZZ_OUT/proof.jsonl\"\nstage = \"merge\""),
+        ),
+        (
+            "findings",
+            as_("run = \"echo run >> .runs/ui\"\nstage = \"merge\"\nfindings = \"jsonl\""),
+        ),
+        (
+            "junit",
+            as_(
+                "run = \"echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml\"\nstage = \"merge\"\ntests = \"junit\"",
+            ),
+        ),
+        (
+            "coverage",
+            as_(
+                "run = \"echo TN: > $FEARLEZZ_OUT/lcov.info\"\nstage = \"merge\"\ncoverage = \"lcov\"",
+            ),
+        ),
+        (
+            "texts and findings",
+            as_(
+                "run = \"cp ui/app.rs $FEARLEZZ_OUT/ui.txt\"\nstage = \"merge\"\ntexts = \"*.txt\"\nfindings = \"jsonl\"",
+            ),
+        ),
+    ]
+}
+
+/// An older Fearlezz passed a check whose picture lines or findings nobody could read, and its
+/// proof does not say so: such a pass runs once more, and only of a check that has either.
+#[test]
+fn a_pass_of_the_base_from_an_older_fearlezz_that_may_hide_an_unread_report_runs_once_more() {
+    for (how, config) in reporting_configs() {
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        assert_eq!(planned(&repo), ["linux", "mac"], "{how}");
+        edit_base(&repo, by_an_older_fearlezz);
+        assert_eq!(planned(&repo), ["linux", "mac", "mac/ui"], "{how}");
+    }
+    let repo = branch();
+    base_proof(&repo);
+    edit_base(&repo, shows_ui);
+    assert_eq!(planned(&repo), ["linux", "mac"]);
+    edit_base(&repo, by_an_older_fearlezz);
+    assert_eq!(planned(&repo), ["linux", "mac", "mac/ui"]);
+    // One nothing says takes pictures or reports findings stands, whoever proved it.
+    edit_base(&repo, |p| p["looks"] = serde_json::json!([]));
+    assert_eq!(planned(&repo), ["linux", "mac"]);
+}
+
+/// A Fearlezz that could read every report still passed a joined command that never ran, when
+/// an old finding explained the exit: only a pass that ended so, of a check that joins commands,
+/// runs once more.
+#[test]
+fn a_pass_of_the_base_that_may_hide_a_joined_command_that_never_ran_runs_once_more() {
+    let reports = "{ echo 'ui/app.rs:1:1: [warning] old (r)'; exit 1; }";
+    let judged_before = |p: &mut Value| {
+        ui(p).as_object_mut().unwrap().remove("joined_judged");
+    };
+    let plan = |run: &str, edit: &dyn Fn(&mut Value)| {
+        let findings = format!("run = \"\"\"{run}\"\"\"\nfindings = \"yamllint\"");
+        let config = CONFIG.replace("run = \"echo run >> .runs/ui\"", &findings);
+        assert_ne!(config, CONFIG);
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            edit(p);
+        });
+        planned(&repo)
+    };
+    let joined = format!("cd ui && {reports}");
+    assert_eq!(plan(&joined, &|_| ()), ["linux", "mac"]);
+    assert_eq!(plan(&joined, &judged_before), ["linux", "mac", "mac/ui"]);
+    for run in [reports, "cd ui && test -e app.rs"] {
+        assert_eq!(plan(run, &judged_before), ["linux", "mac"], "{run}");
+    }
+}
+
+/// Of a check that joins commands, reports findings and counts its tests, a pass has to say all
+/// three were judged: none of them speaks for another.
+#[test]
+fn a_pass_that_leaves_out_any_one_judgement_runs_once_more() {
+    let run = "echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml && { echo 'ui/app.rs:1:1: [warning] old (r)'; exit 1; }";
+    let config = CONFIG.replace(
+        "run = \"echo run >> .runs/ui\"",
+        &format!("run = \"\"\"{run}\"\"\"\nfindings = \"yamllint\"\ntests = \"junit\""),
+    );
+    assert_ne!(config, CONFIG);
+    for unsaid in [
+        None,
+        Some("joined_judged"),
+        Some("readers"),
+        Some("proofs_read"),
+    ] {
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed");
+            if let Some(unsaid) = unsaid {
+                let said = ui(p).as_object_mut().unwrap().remove(unsaid);
+                assert!(said.is_some(), "{unsaid}");
+            }
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, unsaid.is_some(), "{unsaid:?}");
+    }
+}
+
+/// A Fearlezz that already failed unread findings and pictures did not yet fail a JUnit or
+/// coverage report cut short, so only passes that stand on one of those run once more.
+#[test]
+fn a_pass_that_does_not_say_its_test_reports_were_whole_runs_once_more() {
+    for (how, config) in reporting_configs() {
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            for check in p["checks"].as_array_mut().unwrap() {
+                check.as_object_mut().unwrap().remove("readers");
+            }
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, ["junit", "coverage"].contains(&how), "{how}");
+    }
+}
+
+/// A pass that stands in for a run says no more than the run it stands in for.
+#[test]
+fn a_pass_kept_from_an_older_fearlezz_never_says_its_pictures_were_read() {
+    let repo = branch();
+    base_proof(&repo);
+    edit_base(&repo, by_an_older_fearlezz);
+    let event = pull_request(&repo);
+    let env = [("GITHUB_EVENT_PATH", event.to_str().unwrap())];
+    for id in ["linux", "mac"] {
+        assert_ok(&run_leg(&repo, id, &[], &env));
+    }
+    let base = repo.path("base");
+    let (out, _, mut proof) = gate(&repo, &["--reuse", base.to_str().unwrap()], &env);
+    assert_ok(&out);
+    assert!(ui(&mut proof)["reused"].is_string());
+    assert!(ui(&mut proof)["proofs_read"].is_null());
+    assert!(proof["checks"][0]["proofs_read"].is_u64(), "{proof}");
+}
+
+/// Its pictures say nothing of its tests, which are still compared with this change's.
+#[test]
+fn a_picture_pass_from_an_older_fearlezz_still_says_which_tests_are_lost() {
+    let (_, text, _) = gate_after_loss(&["linux", "mac", "mac/ui"], |p| {
+        shows_ui(p);
+        p["looks"][0]["check"] = "tests".into();
+        by_an_older_fearlezz(p);
+    });
+    assert!(text.contains("`tests on mac` no longer runs"), "{text}");
+}
+
+#[test]
+fn a_push_keeps_no_pass_from_an_older_fearlezz_that_may_hide_an_unread_report() {
+    for (how, config) in reporting_configs() {
+        // One that names its texts is never kept, whoever proved it.
+        if how.contains("texts") || how == "a glob" {
+            continue;
+        }
+        let repo = pushed_with(&config);
+        assert_eq!(planned_push(&repo), ["linux"], "{how}");
+        edit_base(&repo, by_an_older_fearlezz);
+        assert_eq!(planned_push(&repo), ["linux", "mac/ui"], "{how}");
+    }
+    assert!(keeps_ui(by_an_older_fearlezz));
+}
+
+#[test]
+fn an_edit_keeps_no_pass_from_an_older_fearlezz_that_may_hide_an_unread_report() {
+    for (how, config) in reporting_configs() {
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        Edit::new(&repo, "feat: x", OWN).proved();
+        let edit = Edit::new(&repo, "feat: x, said better", OWN);
+        assert!(edit.plan().is_empty(), "{how}: {:?}", edit.plan());
+        edit_same(&repo, by_an_older_fearlezz);
+        assert_eq!(edit.plan(), ["mac/ui: ui"], "{how}");
+        edit.legs();
+        let (out, _, mut proof) = edit.gate();
+        assert_ok(&out);
+        assert!(ui(&mut proof)["proofs_read"].is_u64(), "{how}");
+    }
+}
+
+/// What `bundle`, the gate's, holds of `ui`, as the run `id` of the leg `mac/ui` the proof host
+/// keeps, where a review finds pictures: each keyed by what its file holds. `nth` counts the
+/// workflow runs.
+fn on_the_host(id: &str, nth: u64, bundle: &std::path::Path) -> (Run, Option<Proof>) {
+    let proof = std::fs::read(bundle.join("proof.json")).unwrap();
+    let mut proof: Proof = serde_json::from_slice(&proof).unwrap();
+    proof.checks.retain(|c| c.id == "ui");
+    let content = |path: &str| std::fs::read_to_string(bundle.join(path)).ok();
+    let checks = proof.checks.iter().map(|entry| {
+        let look = proof.looks.iter().find(|l| l.check == entry.id);
+        let items = look.iter().flat_map(|l| &l.items);
+        RunCheck {
+            id: entry.id.clone(),
+            started: Some(1.0),
+            entry: Some(entry.clone()),
+            look: look.cloned(),
+            keys: items
+                .filter_map(|i| Some((i.name.clone(), review::key(i, content)?)))
+                .collect(),
+            since: review::Since::new(),
+        }
+    });
+    let run = Run {
+        id: id.into(),
+        head: proof.head.clone(),
+        base: proof.base.clone(),
+        source: Source::Ci {
+            job: "leg mac/ui".into(),
+            run_url: None,
+            run_id: nth,
+            run_attempt: 1,
+            runner_name: "runner".into(),
+            leg: Some("mac/ui".into()),
+            planned: Vec::new(),
+            workflow: None,
+            gate: false,
+        },
+        state: RunState::Done,
+        opened: 1.0,
+        checks: checks.collect(),
+        unshown: Vec::new(),
+    };
+    (run, Some(proof))
+}
+
+/// A check with pictures or texts and findings runs once more over an older Fearlezz's pass, on
+/// the same inputs: what a person said of a picture holds, also when it is recorded a little
+/// differently, by the rule that holds for every check.
+#[test]
+fn a_looks_right_holds_when_a_check_with_findings_runs_once_more() {
+    let ui = "run = \"echo run >> .runs/ui\"\nstage = \"merge\"";
+    assert!(CONFIG.contains(ui));
+    let repo = repo_with(&CONFIG.replace(
+        ui,
+        "run = \"(cat ui/app.rs; od -An -N8 -tx1 /dev/urandom) > $FEARLEZZ_OUT/ui.txt\"\nstage = \"merge\"\ntexts = \"*.txt\"\nfindings = \"jsonl\"",
+    ));
+    repo.branch("feat/x");
+    repo.write("ui/app.rs", "fn drawn() {}\n");
+    repo.commit("change");
+    Edit::new(&repo, "feat: x", OWN).proved();
+    edit_same(&repo, by_an_older_fearlezz);
+    let before = on_the_host("before", 1, &repo.path("base/same"));
+    let head = before.0.head.clone();
+    let shown = |run: &Run| {
+        let ui = run.checks.iter().find(|c| c.id == "ui").unwrap();
+        ui.keys
+            .first_key_value()
+            .map(|(n, k)| (n.clone(), k.clone()))
+    };
+    let (picture, key) = shown(&before.0).unwrap();
+    let said = [Verdict {
+        check: "ui".into(),
+        picture,
+        key: key.clone(),
+        by: "writer".into(),
+        at: 5.0,
+        run: "before".into(),
+        head: head.clone(),
+    }];
+
+    let edit = Edit::new(&repo, "feat: x, said better", OWN);
+    assert_eq!(edit.plan(), ["mac/ui: ui"]);
+    edit.legs();
+    assert_ok(&edit.gate().0);
+    let now = on_the_host("now", 2, &repo.path("out"));
+    assert_ne!(shown(&now.0).unwrap().1, key, "it did not run again");
+
+    let judged = |runs: &[(Run, Option<Proof>)]| {
+        review::review(
+            &head,
+            runs,
+            &review::Actions::default(),
+            &said,
+            &[],
+            &[],
+            None,
+        )
+    };
+    let held = judged(&[now.clone(), before.clone()]);
+    assert_eq!(held.state, review::State::Approved, "{held:?}");
+    assert_eq!(held.pictures.len(), 1, "{held:?}");
+    assert!(held.pictures[0].unstable, "{held:?}");
+
+    // On other inputs the same picture waits for a look, as before.
+    let (mut run, proof) = now;
+    let ui = run.checks.iter_mut().find(|c| c.id == "ui").unwrap();
+    ui.entry.as_mut().unwrap().key = Some("of other files".into());
+    let waits = judged(&[(run, proof), before]);
+    assert_eq!(waits.state, review::State::Waits, "{waits:?}");
+}
+
+/// A pull request that leaves what a check reads alone shows no look of it, though main's does.
+#[test]
+fn an_edit_learns_from_the_base_that_a_check_takes_pictures() {
+    let repo = branch();
+    base_proof(&repo);
+    Edit::new(&repo, "feat: x", OWN).proved();
+    edit_base(&repo, |p| {
+        by_an_older_fearlezz(p);
+        shows_ui(p);
+    });
+    edit_same(&repo, by_an_older_fearlezz);
+    let edit = Edit::new(&repo, "feat: x, said better", OWN);
+    assert_eq!(edit.plan(), ["mac/ui: ui"]);
+    edit_base(&repo, |p| p["looks"] = serde_json::json!([]));
+    assert!(edit.plan().is_empty(), "{:?}", edit.plan());
+}
+
 #[test]
 fn a_proof_of_an_older_commit_is_read_from_its_own_folder() {
     let repo = branch();
@@ -1080,7 +1471,11 @@ fn a_push_reuses_nothing_unless_its_platform_says_so() {
 /// A repository whose `mac` platform keeps passes on a push to main, main's newest proof in
 /// `base/`, and a push after it that no check reads.
 fn pushed() -> Repo {
-    let repo = repo_with(&CONFIG.replace(
+    pushed_with(CONFIG)
+}
+
+fn pushed_with(config: &str) -> Repo {
+    let repo = repo_with(&config.replace(
         "runs-on = \"macos-latest\"",
         "runs-on = \"macos-latest\"\nreuse-on-push = true",
     ));

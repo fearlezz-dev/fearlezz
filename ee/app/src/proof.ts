@@ -443,6 +443,12 @@ runs: Array<Run>,
  */
 review?: Review | null, 
 /**
+ * What was asked of it, from its pull request's description, with where each part stands on
+ * its newest head. Not named `asked`, which pages from before the host sent it read as
+ * another shape.
+ */
+what_for?: AskedShown | null, 
+/**
  * Every verdict given on its pictures.
  */
 verdicts?: Array<PictureVerdict>, 
@@ -546,7 +552,12 @@ closed: boolean, } | { "kind": "review",
 /**
  * The review, none while the work has no head.
  */
-review?: Review | null, } | { "kind": "note", 
+review?: Review | null, 
+/**
+ * What was asked of the work, where its parts stand now, none when its pull request's
+ * description does not say. It stands on what the review does, so they come together.
+ */
+what_for?: AskedShown | null, } | { "kind": "note", 
 /**
  * The note as it is now.
  */
@@ -745,6 +756,79 @@ merge_withdrawn?: string | null,
  * review stored before the host sent it, until [`Review::titled`].
  */
 title: ReviewTitle, };
+
+export type AskedShown = { 
+/**
+ * The head whose proof the parts stand on.
+ */
+head: string, 
+/**
+ * What the work is for, in one line.
+ */
+purpose: string, 
+/**
+ * Every part, dropped ones too, in the order they were asked.
+ */
+parts?: Array<AskedShownPart>, };
+
+export type AskedShownPart = { 
+/**
+ * What should change, in one line.
+ */
+text: string, 
+/**
+ * What it said before, oldest first.
+ */
+was?: Array<string>, 
+/**
+ * Why it was dropped, when it was.
+ */
+dropped?: string | null, 
+/**
+ * Where it stands; none for a dropped part.
+ */
+stands?: AskedStands | null, 
+/**
+ * The first pictures its links name, as `check/name`, those to look at first.
+ */
+pictures?: Array<string>, };
+
+export type AskedStands = { 
+/**
+ * What they come to.
+ */
+standing: AskedStanding, 
+/**
+ * Each link, in the part's order.
+ */
+links?: Array<AskedLinkStands>, };
+
+export type AskedLinkStands = { 
+/**
+ * The link.
+ */
+link: AskedLink, 
+/**
+ * Where it stands by itself.
+ */
+standing: AskedStanding, 
+/**
+ * Why, in a few words.
+ */
+why: string, };
+
+export type AskedLink = { 
+/**
+ * The check's id.
+ */
+check: string, 
+/**
+ * The name of a test, with or without its class, or of a picture, in which `*` stands for
+ * any text. None names only the whole check.
+ */
+name?: string | null, };
+
+export type AskedStanding = "shown" | "waits" | "weak" | "nothing";
 
 export type Stuck = { 
 /**
@@ -1716,6 +1800,27 @@ reused?: string | null,
  */
 on_main?: OnMain | null, 
 /**
+ * How many proofs it left, such as pictures and texts, when its findings report and every
+ * line of its `proof.jsonl` could be read; the files themselves may still not be. An older
+ * Fearlezz passed a check with one it could not read and did not say so, so a pass of a
+ * check that takes pictures or reports findings stands in for a run only with this; none
+ * left (0) says so too.
+ */
+proofs_read?: number | null, 
+/**
+ * Whether the last of the commands its step joins ran and gave the exit, for a pass of a
+ * check with findings that ended badly: its findings explain that exit only then. An older
+ * Fearlezz passed one whose last command never ran and did not say so, so such a pass stands
+ * in for a run only with this.
+ */
+joined_judged?: boolean | null, 
+/**
+ * Which reading of JUnit and coverage reports judged it, counted up when a report that
+ * passed before fails. An older Fearlezz passed one that breaks off and did not say so, so
+ * a pass of a check that reads such a report stands in for a run only with this.
+ */
+readers?: number | null, 
+/**
  * The whole command.
  */
 run: string, 
@@ -1921,3 +2026,5 @@ export const UNSHOWN_HEAD = "What this proof does not show";
 export const RED_NEXT = "change a test so it fails without the fix; when the change fixes no bug, its pull request title does not start with fix: (nor, before there is one, any of its commits)";
 
 export const DID_NOT_RUN_FIX = "make the check run on the base commit";
+
+export const ASKED_STANDS: Record<AskedStanding, string> = { shown: "shown", waits: "waits for your look", weak: "weak", nothing: "nothing shows this" };

@@ -16,7 +16,9 @@
 //! blink. Where something moves in the region it is asked pixel by pixel.
 //! Stills are lossless, so they get no codec noise allowance: every pixel more than about 2
 //! levels apart counts, however faint, unless it is antialiasing, and a change of fewer than
-//! 30 pixels is render jitter, no change a person sees.
+//! 30 pixels is render jitter, no change a person sees. A thin icon drawn a little smaller is
+//! all antialiasing by its pixels, so a whole thing on plain ground is also asked how far its
+//! ink spreads, which a fraction of a pixel hardly changes and another size does.
 //!
 //! One algorithm, exact everywhere: a film arrives as its decoder's own YUV 4:2:0 planes, which
 //! ffmpeg and the browser's WebCodecs give byte for byte alike, and [`Picture::rgb`] is the one

@@ -45,6 +45,28 @@ fn a_still_given_as_rgba_drops_its_alpha_and_finds_the_moved_square() {
     assert!(area[0] <= 5 && area[2] >= 50, "{area:?}");
 }
 
+/// A plus of thin grey edged strokes drawn smaller, which is all antialiasing by its pixels, is
+/// a change on the page as it is in the CLI.
+#[test]
+fn a_still_of_a_thin_icon_drawn_smaller_is_a_change() {
+    let plus = |arm: usize| {
+        let mut px = vec![255u8; 64 * 48 * 4];
+        for y in 0..48usize {
+            for x in 0..64usize {
+                let (dx, dy) = (x.abs_diff(30), y.abs_diff(24));
+                let (across, along) = (dx.min(dy), dx.max(dy));
+                if across <= 1 && along <= arm {
+                    let grey = if across == 0 && along < arm { 0 } else { 128 };
+                    px[(y * 64 + x) * 4..][..3].fill(grey);
+                }
+            }
+        }
+        px
+    };
+    let c = compare(fed(Given::Rgba, &[plus(14)]), fed(Given::Rgba, &[plus(11)])).unwrap();
+    assert_eq!(c.verdict, fearlezz_compare::Verdict::Changed, "{c:?}");
+}
+
 /// The second read comes from the frames kept on the first, so a film of several states needs
 /// no second decode.
 #[test]

@@ -14,6 +14,11 @@ Stills of the proof host's own page from its CI runs, which `tests/media.rs` che
 - `jitter-before.png`, `jitter-after.png`: one phone still of the same code from two runs,
   an icon drawn a fraction of a pixel apart: the same.
 
+Stills of a made up send button, drawn by Flutter for this comparison, which `tests/media.rs`
+checks:
+
+- `arrow-before.png`, `arrow-after.png`: its arrow at 19 pixels and at 17: changed.
+
 
 Made up answers, of no picture:
 
