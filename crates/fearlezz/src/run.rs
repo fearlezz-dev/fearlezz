@@ -242,8 +242,8 @@ fn explained(
             &run.out.join(crate::read::LOG),
             &[
                 "fearlezz: its findings do not explain this failure, since the last command did \
-               not run or did not report them; give the tool that reports findings a check of \
-               its own"
+               not run, was not recorded or did not report them; give the tool that reports \
+               findings a check of its own"
                     .to_string(),
             ],
         )?;
@@ -514,8 +514,12 @@ struct Steps<'a, S> {
     stdout: File,
     log: File,
     screen: Option<S>,
-    /// Whether the last step ran and wrote the findings, if a file holds them.
+    /// Whether the last step ran, was recorded when the check records it, and wrote the
+    /// findings, if a file holds them.
     reported: bool,
+    /// Whether the last step's recording did not get what the check asks for, which no finding
+    /// explains whatever its command exits with.
+    unrecorded: bool,
     /// The last step, when it joins commands of which one may have reported the findings and
     /// another given the exit.
     joined: Option<Joined>,
@@ -547,6 +551,7 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
             log: log.try_clone()?,
             screen,
             reported: false,
+            unrecorded: false,
             joined,
         })
     }
@@ -602,6 +607,7 @@ impl<S: crate::record::Screen> crate::process::Start for Steps<'_, S> {
         // Read here, since masking the secrets in it after the steps changes the file too.
         let report = self.report();
         self.reported = last
+            && !self.unrecorded
             && (report.is_none() || report != before)
             && self
                 .joined
@@ -617,7 +623,7 @@ impl<S: crate::record::Screen> crate::process::Start for Steps<'_, S> {
 impl<S> Steps<'_, S> {
     /// Runs `cmd` while recording `screen`.
     fn recording<R: crate::record::Screen>(
-        &self,
+        &mut self,
         mut cmd: Command,
         record: &crate::record::Spec,
         screen: R,
@@ -677,6 +683,7 @@ impl<S> Steps<'_, S> {
                 return failed(&mut log, "record", &e);
             }
         };
+        self.unrecorded = !recorded.recorded;
         let code = match &recorded.ended {
             crate::record::Ended::Exited(status) => status.code(),
             crate::record::Ended::OverBudget => return Ok(Exit::OverBudget),
