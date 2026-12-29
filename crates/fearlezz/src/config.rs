@@ -1034,22 +1034,26 @@ impl Config {
         toml::to_string(&nested).ok()
     }
 
+    /// The check whose `each` made `check` as the copy for its folder, if one did.
+    pub(crate) fn copied_from(&self, check: &Check) -> Option<&str> {
+        let dir = check.command.dir.as_deref().unwrap_or(".");
+        let id = if dir == "." {
+            check.id.as_str()
+        } else {
+            check.id.strip_suffix(dir)?.strip_suffix('/')?
+        };
+        let (id, folders) = self.fanned.get_key_value(id)?;
+        folders.iter().any(|f| f == dir).then_some(id.as_str())
+    }
+
     /// The folders of the other copies of `check`'s `each` check that lie inside its own
     /// folder (any of them, for the root's copy): each runs its own project there, so
     /// `check` does not. Empty for a check `each` did not make.
     pub(crate) fn nested_copies(&self, check: &Check) -> Vec<&str> {
         let dir = check.command.dir.as_deref().unwrap_or(".");
-        let template = if dir == "." {
-            Some(check.id.as_str())
-        } else {
-            check.id.strip_suffix(dir).and_then(|t| t.strip_suffix('/'))
-        };
-        let Some(folders) = template.and_then(|t| self.fanned.get(t)) else {
+        let Some(folders) = self.copied_from(check).and_then(|id| self.fanned.get(id)) else {
             return Vec::new();
         };
-        if !folders.iter().any(|f| f == dir) {
-            return Vec::new();
-        }
         folders
             .iter()
             .filter(|f| {

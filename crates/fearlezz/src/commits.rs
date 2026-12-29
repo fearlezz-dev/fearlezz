@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use fearlezz_proof::floor::{Change, Name};
 use serde::Deserialize;
 
 use crate::findings::{Finding, Level};
@@ -55,6 +56,15 @@ impl Commits {
             base: base.to_string(),
             base_held: None,
         }
+    }
+
+    /// How `head` lets more types pass.
+    pub(crate) fn widened(&self, head: &Commits) -> Option<Change> {
+        let more = head.types.iter().filter(|t| !self.types.contains(t));
+        Change::names(
+            "it takes more types",
+            more.cloned().map(Name::Added).collect(),
+        )
     }
 
     /// A stable text of what it checks, part of its inputs.
