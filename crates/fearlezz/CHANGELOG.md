@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.7](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.6...v0.18.7) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check whose recording failed never passes, and says that its recording failed ([#293](https://github.com/fearlezz-dev/fearlezz/issues/293)) ([1d8268e](https://github.com/fearlezz-dev/fearlezz/commit/1d8268e7be8e9189dd941c3b64fd8c10f0578cb0))
+
 ## [0.18.6](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.5...v0.18.6) (2026-12-29)
 
 
