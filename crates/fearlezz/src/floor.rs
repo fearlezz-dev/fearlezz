@@ -663,7 +663,7 @@ fn proves_as_much(
 
 /// Which of `files` the base's check `b` measures and `head` no longer does: neither the same
 /// check `h`, if it is still there, nor another copy its `each` makes that proves as
-/// much or measured it before.
+/// much, or measured it before by a target no lower than that of `b`.
 fn lost_code(
     (base, b): (&Config, &config::Check),
     head: &Config,
