@@ -381,17 +381,19 @@ test("a looks right being pressed is said when one's own note settles or another
   await expect.poll(() => said().map((ask) => ask.map(([, picture]) => picture).sort())).toEqual([[shown, ...others].sort()]);
 });
 
-test("a looks right being pressed settles no words another person gives one's own note meanwhile", async ({ page }) => {
-  const { said, tell, shown } = await onChange(page);
-  tell({ kind: "note", note: noteBy(ME, shown) });
-  await expect(page.locator("[data-review]")).toContainText("Needs change");
-  await page.locator(TOGGLE).dispatchEvent("pointerdown");
-  tell({ kind: "edited", notes: [{ ...noteBy(ME, shown), words: "The total is wrong too." }] });
-  await expect(page.locator("[data-review]")).toContainText("The total is wrong too.");
-  await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
-  await expect(stage(page)).toHaveAttribute("data-key", keyOf(shown));
-  expect(said()).toEqual([]);
-});
+for (const [whose, by] of [["one's own", ME], ["their own", THEM]] as const) {
+  test(`a looks right being pressed settles no words another person gives ${whose} note meanwhile`, async ({ page }) => {
+    const { said, tell, shown } = await onChange(page);
+    tell({ kind: "note", note: noteBy(by, shown) });
+    await expect(page.locator("[data-review]")).toContainText("Needs change");
+    await page.locator(TOGGLE).dispatchEvent("pointerdown");
+    tell({ kind: "edited", notes: [{ ...noteBy(by, shown), words: "The total is wrong too." }] });
+    await expect(page.locator("[data-review]")).toContainText("The total is wrong too.");
+    await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
+    await expect(stage(page)).toHaveAttribute("data-key", keyOf(shown));
+    expect(said()).toEqual([]);
+  });
+}
 
 test("a refused looks right names the picture it was of, when that is not the one shown", async ({ page }) => {
   const { says } = await open(page, WORK["no-before"]!.world, "profile/mobile/light.png");
