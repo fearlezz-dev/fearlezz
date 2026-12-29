@@ -529,6 +529,19 @@ fn a_check_turned_off_where_its_project_went_is_gone() {
             at("build/a/b", "a"),
         ),
         (
+            "joins the root",
+            &Projects {
+                was: &[EE, EE_CODE, WEB],
+                moves: &[],
+                removes: &["ee/mark"],
+                writes: &[("mark", "root\n")],
+            },
+            (OFF, "[check.\"build/ee\"]\noff = false\n"),
+            (OFF, ""),
+            "weakens build/ee: it is gone: its project is at the root now, where it is turned off"
+                .to_owned(),
+        ),
+        (
             "splits, one of them off",
             &Projects {
                 was: &[EE, ("ee/x/main", "x\n"), ("ee/y/main", "y\n")],
@@ -721,6 +734,30 @@ fn a_cargo_project_that_is_proven_elsewhere_or_was_another_lost_no_check() {
     );
     assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
 
+    // The one above that is off took nothing in: what is left there is of a project of its own.
+    let shared_off = each.replace("each", "off = true\neach");
+    let now = format!("{shared_off}\n{}", own("ee/fuzz", false));
+    let repo = Repo::new(
+        &format!("{now}\n{}", own("ee", false)),
+        &[
+            ("Cargo.toml", alone("root").as_str()),
+            ("ee/Cargo.toml", alone("ee").as_str()),
+            ("ee/fuzz/Cargo.toml", alone("fuzz").as_str()),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.git(&["rm", "-q", "ee/Cargo.toml"]);
+    repo.write("fearlezz.toml", &full(&now));
+    repo.commit("only the fuzzer stays, below the root");
+    let out = ci(&repo);
+    assert!(
+        out.stdout.contains("checks to run"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
+
     let workspace = |members: &str| format!("[workspace]\nmembers = [{members}]\n");
     let repo = Repo::new(
         each,
@@ -736,7 +773,6 @@ fn a_cargo_project_that_is_proven_elsewhere_or_was_another_lost_no_check() {
         "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
     );
     repo.write("c/Cargo.toml", &alone("c"));
-    let shared_off = each.replace("each", "off = true\neach");
     repo.write(
         "fearlezz.toml",
         &full(&format!("{shared_off}\n{}", own("a", false))),

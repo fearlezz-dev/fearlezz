@@ -388,9 +388,11 @@ fn check_weakenings(
 /// project went, so that it is lost and did not only go with its folder. Only when that is sure: a
 /// project it surely went to has it off, or the table every copy shares now turns it off, with a
 /// new project that has it off, while neither a new one nor the one that took its files in has it
-/// on. It surely went to one that took its files in, to a new one inside its folder, or to one git
-/// shows it moved to: the file that marks it and one more, each unchanged at its place in the
-/// project. Any other new project may be another one, which may be off.
+/// on. It surely went to one that took its files in, to a new one inside its folder (unless that is
+/// the root, which holds every folder), or to one git shows it moved to: the file that marks it and
+/// one more, each unchanged at its place in the project. Any other new project may be another one,
+/// which may be off. Where git shows it moved to one that has the check on, nothing is lost,
+/// whatever else is off.
 fn switched_off(
     (base, b): (&Config, &config::Check),
     head: &Config,
@@ -439,7 +441,15 @@ fn switched_off(
     };
     // At the root every folder lies in the old one, which says nothing.
     let inside = |folder: &str| was != "." && is_new(folder) && Path::new(folder).starts_with(was);
-    let keeps_files = files.iter().any(|f| Path::new(f).starts_with(was));
+    // What a project inside the old folder holds was taken in by none above.
+    let held = |file: &str| {
+        projects()
+            .filter(|p| *p != "." && *p != was && Path::new(p).starts_with(was))
+            .any(|p| Path::new(file).starts_with(p))
+    };
+    let keeps_files = files
+        .iter()
+        .any(|f| Path::new(f).starts_with(was) && !held(f));
     let took_in = projects()
         .filter(|folder| *folder == "." || Path::new(was).starts_with(folder))
         .max_by_key(|folder| Path::new(folder).components().count() - usize::from(*folder == "."))
@@ -455,7 +465,11 @@ fn switched_off(
         return lost.then(|| "it is gone: the check every project shares is turned off".into());
     }
     went.map(|folder| {
-        format!("it is gone: its project is in {folder} now, where it is turned off").into()
+        let place = match folder {
+            "." => "at the root".to_owned(),
+            _ => format!("in {folder}"),
+        };
+        format!("it is gone: its project is {place} now, where it is turned off").into()
     })
 }
 
@@ -691,8 +705,7 @@ fn exceptions(
         let Some(tool) = table.first().map(|e| e.tool.name()) else {
             continue;
         };
-        let mut levels: std::collections::BTreeMap<_, Vec<&str>> =
-            std::collections::BTreeMap::new();
+        let mut levels: BTreeMap<_, Vec<&str>> = BTreeMap::new();
         for e in table {
             levels.entry(e.now).or_default().push(&e.rule);
         }
@@ -886,8 +899,7 @@ fn lost_code(
         h.is_none_or(reads_all) && head.no_proof.is_match(file) && !base.no_proof.is_match(file)
     };
     // By the check that generates them, those no check does first.
-    let mut lost: std::collections::BTreeMap<Option<&str>, Vec<&String>> =
-        std::collections::BTreeMap::new();
+    let mut lost: BTreeMap<Option<&str>, Vec<&String>> = BTreeMap::new();
     for file in files
         .iter()
         .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f))
