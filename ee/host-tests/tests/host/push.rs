@@ -163,8 +163,8 @@ fn listed(cookie: &str) -> Value {
     let answer = get("/api/v2/push", &[("Cookie", cookie)]);
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(
-        answer.header("cache-control"),
-        Some("no-store"),
+        (answer.header("content-type"), answer.header("cache-control")),
+        (Some("application/json"), Some("no-store")),
         "after Back a page never shows what was kept before, or for who was signed in before"
     );
     answer.json()
