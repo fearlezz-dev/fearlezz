@@ -343,7 +343,7 @@ test("a change CI left failed is not passed over once a local run of it passed",
 
   now(main.seq + 1, "failed", main.latest!.source);
   await expect(guide.locator('[data-step="change"]')).toContainText("fix: red");
-  // The host lists a work by its newest run, so CI's failure is no longer in what it says.
+  // Sent without `ci_failed`, as by an older host or one that does not know of CI's failure.
   now(main.seq + 2, "passed", { kind: "local", login: "mara" });
   await expect(guide.locator('[data-step="change"]')).toHaveCount(0);
   await expect(guide).toContainText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");

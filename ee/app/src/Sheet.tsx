@@ -56,7 +56,7 @@ export function LocalRun(props: { seed: string }) {
   );
 }
 
-/** The mark that CI failed a pull request's newest commit, beside a local run that came after. */
+/** The mark that CI failed a pull request's newest commit, beside a newest run that is a local one. */
 export function FailedCi(props: { seed: string }) {
   return (
     <Mark level="quiet" seed={props.seed}>

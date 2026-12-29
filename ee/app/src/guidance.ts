@@ -35,7 +35,7 @@ function needsAction(listed: Listed): boolean {
 /** Why a work needs action and what to do: look at what waits on it, or see what stopped it.
  * What stopped it comes before what also waits, since a look alone does not move it on; a local
  * run that did is said to be one, since it proves nothing. Where something else asks, a newest run that
- * is local is said beside it. How CI went before it is said only when the host says it failed
+ * is local is said beside it. How CI went is said there only when the host says it failed
  * (`ci_failed`); else the listing does not hold it. Neither is beside a conflict no CI ran for,
  * where there is no word of CI's to miss. */
 function ask(listed: Listed): { detail: string; act: string } {

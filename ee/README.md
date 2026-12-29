@@ -255,12 +255,12 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   which never moves the review, or one with no review yet, stands where its newest run does; the row of
   one whose local run passed is marked only "local run", never passed, or beside what waits for a
   person, and how another went is said to be a local run's ("local run failed", "local run stopped",
-  "runs locally"). "CI failed" stands beside it when CI failed the pull request before that run:
-  the host sets `ci_failed` (`Listed::hides_failed_ci`) only while the pull request is open and the
-  stored review is of exactly its newest head, `failed`, and for more than what the change weakens
-  (`Review::broken`). It moves the row nowhere and is in no count, and ends when CI runs again or a
-  push comes. Without it (also from an older host, or a review stored before `broken`) whether CI
-  passes is not known. `/repositories` does not show it. The
+  "runs locally"). "CI failed" stands beside it when CI failed the pull request's newest head,
+  before that run opened or since: the host sets `ci_failed` (`Listed::hides_failed_ci`) only
+  while the pull request is open and the stored review is of exactly its newest head, `failed`,
+  and for more than what the change weakens (`Review::broken`). It moves the row nowhere and is
+  in no count, and ends when CI runs again or a push comes. Without it (also from an older host, or
+  a review stored before `broken`) whether CI passes is not known. `/repositories` does not show it. The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and

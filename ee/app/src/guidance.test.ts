@@ -103,11 +103,11 @@ describe("what a repository's page says needs action", () => {
     expect(detail(listed("red", "conflict", { ...by("local"), word: "merge conflict with main" }))).toBe("merge conflict with main");
   });
 
-  test("a change that asks for something else says that its newest run is a local one, and nothing of how CI went", () => {
+  test("a change that asks for something else says that its newest run is a local one, and nothing of CI when the host does not say", () => {
     const by = (head: string, kind: string) => ({ latest: { head, source: { kind, login: "mara" }, state: "done", failed: 0 } as unknown as NonNullable<Listed["latest"]> });
     const detail = (work: Listed) => guidance(works(work), undefined)[0]?.detail;
     const waits = ["1 open note"];
-    // Whatever CI said of this head or an older one: the listing does not hold it.
+    // Without `ci_failed`, as from an older host or one that does not know of a failure, of this head or an older one.
     for (const head of ["a", "older"]) expect(detail(listed("look", "waits", { ...by(head, "local"), waits }))).toBe("1 open note, newest run is local");
     expect(detail(listed("look", "waits", { ...by("a", "local"), waits, conflict: "main" }))).toBe("1 open note, conflicts with main, newest run is local");
     expect(detail(listed("clash", "passed", { ...by("a", "local"), conflict: "main" }))).toBe("conflicts with main, newest run is local");

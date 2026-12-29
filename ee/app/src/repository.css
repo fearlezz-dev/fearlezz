@@ -61,7 +61,7 @@ a.rp-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .rp-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
 .rp-end { display: flex; justify-content: flex-end; min-width: 0; }
 /* More than one label: that its newest run is a local one, where it stands, that CI failed
-   before that run, and the base it conflicts with, stacked on a phone. */
+   its newest commit, and the base it conflicts with, stacked on a phone. */
 .rp-end:has(> .rp-conflict, > .rp-local, > .rp-ci) { flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .rp-test { font-family: var(--mono); font-size: 13px; }
 .rp-check { grid-template-columns: minmax(0, 1fr) 72px 132px 64px 96px; }
