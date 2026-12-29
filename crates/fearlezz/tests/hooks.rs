@@ -463,6 +463,54 @@ fn older_changed_and_doubled_hooks_of_fearlezz_become_one() {
     );
 }
 
+#[test]
+fn doubled_hooks_of_fearlezz_become_one_for_codex_and_cursor_too() {
+    let cursor = serde_json::json!({ "command": "true theirs" });
+    for (agent, path, event, theirs) in [
+        (
+            "codex",
+            ".codex/hooks.json",
+            "Stop",
+            project_hook("", "theirs"),
+        ),
+        ("cursor", ".cursor/hooks.json", "stop", cursor),
+    ] {
+        let own = own_entry(agent, path, event);
+        let command = format!("fearlezz setup hook {agent} stop");
+        let bare = if agent == "cursor" {
+            serde_json::json!({ "command": command })
+        } else {
+            serde_json::json!({ "hooks": [{ "type": "command", "command": command }] })
+        };
+        let repo = with_hooks_file(
+            agent,
+            path,
+            &serde_json::json!({ "hooks": { event: [bare, theirs, own] } }),
+        );
+        assert_eq!(
+            synced(&repo, path)["hooks"][event],
+            serde_json::json!([own, theirs]),
+            "{agent}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_fearlezz_does_not_know_stays_as_it_is() {
+    let own = own_entry("claude", CLAUDE, "Stop");
+    let prompt = serde_json::json!({ "hooks": [{ "type": "prompt", "prompt": "Done?" }] });
+    let empty = serde_json::json!({ "hooks": [] });
+    let repo = with_hooks_file(
+        "claude",
+        CLAUDE,
+        &serde_json::json!({ "hooks": { "Stop": [prompt, empty] } }),
+    );
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["Stop"],
+        serde_json::json!([prompt, empty, own])
+    );
+}
+
 /// Fearlezz cannot tell whose a command is that only holds its own, so it takes it for the
 /// project's.
 #[test]

@@ -177,8 +177,8 @@ fn command_of(hook: &Value) -> &str {
         .unwrap_or_default()
 }
 
-/// Whether `command` does nothing but `call`, in a form this or an older Fearlezz wrote: with
-/// `|| true`, or with `|| printf` of one single quoted word. One that does more may be the
+/// Whether `command` does nothing but `call`: alone, or as this or an older Fearlezz wrote it,
+/// with `|| true` or with `|| printf` of one single quoted word. One that does more may be the
 /// project's, which only a person can tell.
 fn only_calls(command: &str, call: &str) -> bool {
     command.strip_prefix(call).is_some_and(|rest| {
