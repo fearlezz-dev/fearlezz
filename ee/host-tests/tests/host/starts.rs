@@ -426,7 +426,7 @@ pub(crate) fn a_started_workflow_does_not_settle_the_others_of_its_commit() {
         "completed",
         &json!("action_required"),
     );
-    other["workflow_run"]["path"] = json!(".github/workflows/lint.yml");
+    other["workflow_run"]["path"] = json!(".github/workflows/lints.yml");
     send_run(&other);
     swept(|| shows(&writer, repo, 881));
     assert!(!unread(&writer, repo), "both were read");

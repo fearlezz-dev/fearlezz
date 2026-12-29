@@ -211,14 +211,17 @@ function Starts(props: { home: Home }) {
   const said = createMemo(() => startsShown(starts(), all()));
   const unread = () => startsUnreadLine(props.home);
   let line: HTMLElement | undefined;
-  // When all it shows went too old to show, the focus in it goes to what it says instead. Asked
-  // before the links leave, moved after.
+  // When all it shows went too old to show, the focus in it goes to what it says instead, and back
+  // to the links once they are read again. Asked before either leaves, moved after.
   createComputed(
     on(
-      () => starts().length > 0,
-      (some) => {
-        if (some || !line?.contains(document.activeElement)) return;
-        queueMicrotask(() => line?.querySelector<HTMLElement>("[data-starts-unread]")?.focus());
+      () => [starts().length > 0, !!unread()],
+      () => {
+        if (!line?.contains(document.activeElement)) return;
+        queueMicrotask(() => {
+          if (document.activeElement !== document.body) return;
+          line?.querySelector<HTMLElement>("[data-start], [data-starts-unread]")?.focus();
+        });
       },
       { defer: true },
     ),

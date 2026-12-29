@@ -165,10 +165,12 @@ for (const from of ["link", "button"]) {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(line.locator("[data-start]")).toHaveCount(0);
     await expect(line.getByRole("status")).toBeFocused();
-    // Somebody elsewhere on the page stays there.
+    // Read again, they are back, and so is the focus.
     await serve(page, world);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(line.locator("[data-start]")).toHaveCount(5);
+    await expect(line.locator("[data-start]").first()).toBeFocused();
+    // Somebody elsewhere on the page stays there.
     const elsewhere = page.locator("[data-ask] [data-pull]").first();
     await elsewhere.focus();
     await serve(page, { home: { ...home, starts: [], starts_unread: [REPOSITORY] } });
