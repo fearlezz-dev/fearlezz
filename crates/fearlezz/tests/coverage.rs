@@ -745,7 +745,7 @@ fn code_moves_between_the_copies_of_a_check_unless_no_copy_measures_it() {
     let mut wrong = Vec::new();
     let lost = Some("weakens tests/ee: its coverage no longer counts ee/c.rs");
     for (what, before, base, change, head, how) in [
-        ("joins, unread", own, "", &JOINED, src, lost),
+        ("joins, unread", own, "", &JOINED[..], src, lost),
         ("joins one that was narrow", own, src, &JOINED, src, lost),
         ("joins one that reads it", own, src, &JOINED, ee, None),
         ("joins one that reads all", own, "", &JOINED, "", None),
@@ -842,6 +842,40 @@ fn a_copy_that_proves_less_takes_no_code_over() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A copy that measured its project before keeps it by its own bar, whatever the root's inputs say.
+#[test]
+fn a_copy_that_already_measured_its_code_keeps_it() {
+    let config = |inputs: &str, own: &str| {
+        format!(
+            "[check.tests]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+             coverage = \"lcov\"\n{inputs}[check.\"tests/ee\"]\nenv = [\"DATABASE_URL\"]\n{own}"
+        )
+    };
+    let all = "inputs = [\"**/*.rs\"]\n";
+    let src = "inputs = [\"src/**\"]\n";
+    let off = "coverage = false\n";
+    let gone = "weakens tests/ee: it no longer measures coverage";
+    let lost = "weakens tests: its coverage no longer counts ee/c.rs";
+    for (inputs, own, expected) in [("", "", &[][..]), (src, "", &[]), (src, off, &[lost, gone])] {
+        let repo = Repo::new(
+            &config(all, ""),
+            &[
+                ("Cargo.toml", "[workspace]\n"),
+                ("src/a.rs", "one\n"),
+                ("ee/Cargo.toml", "[workspace]\n"),
+                ("ee/c.rs", "one\n"),
+            ],
+        );
+        repo.branch("feat/x");
+        repo.write("fearlezz.toml", &config(inputs, own));
+        repo.commit("inputs");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        let mut found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        found.sort_by_key(|l| l.contains("tests/ee"));
+        assert_eq!(found, expected, "{inputs}{own}");
+    }
 }
 
 #[test]

@@ -662,7 +662,8 @@ fn proves_as_much(
 }
 
 /// Which of `files` the base's check `b` measures and `head` no longer does: neither the same
-/// check `h`, if it is still there, nor another copy its `each` makes that proves as much.
+/// check `h`, if it is still there, nor another copy its `each` makes that proves as
+/// much or measured it before.
 fn lost_code(
     (base, b): (&Config, &config::Check),
     head: &Config,
@@ -682,18 +683,24 @@ fn lost_code(
         .checks
         .iter()
         .filter(|c| copied.is_some() && head.copied_from(c) == copied)
-        .filter(|c| h.is_none_or(|h| h.id != c.id) && proves_as_much(like, (head, c)))
+        .filter(|c| h.is_none_or(|h| h.id != c.id))
         .collect();
     // A check may measure code beside its folder, but not in a project another copy runs.
     let itself = |h: &config::Check, file: &str| {
         let below = |dir: &str| Path::new(file).starts_with(dir);
         counts(h, file) && !(reads_all(h) && head.nested_copies(h).into_iter().any(below))
     };
+    // A copy that measured the file before is compared with itself, by its own bar.
+    let before = |c: &config::Check, file: &str| {
+        let was = base.checks.iter().find(|was| was.id == c.id);
+        was.is_some_and(|was| measures(base, was, file) && !was.is_test(file))
+    };
     let still = |file: &str| {
         h.is_some_and(|h| itself(h, file))
             || copies
                 .iter()
-                .any(|c| measures(head, c, file) && !c.is_test(file))
+                .filter(|c| measures(head, c, file) && !c.is_test(file))
+                .any(|c| before(c, file) || proves_as_much(like, (head, c)))
     };
     // Named for itself, as a new glob of `no_proof`.
     let exempted = |file: &str| {
