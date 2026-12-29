@@ -423,10 +423,13 @@ test("presses made while the host answers leave together, in order, an undo and 
   test.skip(isMobile, "a phone has no keys");
   await show(page, REVIEW_PATH, MANY);
   const log: string[] = [];
+  // The host answers once every press is made, however long the pictures take to load.
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
   await page.route(/\/(said|notes)$/, async (route) => {
     const said = saidIn(route.request());
     log.push(said.length ? said.map((s) => (s.say === "take_back" ? "undo" : "yes")).join(" ") : "note");
-    await new Promise((done) => setTimeout(done, 1500));
+    await held;
     await route.fulfill({ json: said.length ? { refused: [] } : {} });
   });
   for (const key of ["y", "y", "y", "u", "y"]) {
@@ -437,6 +440,8 @@ test("presses made while the host answers leave together, in order, an undo and 
   await page.locator("textarea[data-words]").fill("Too tight");
   await page.locator("[data-add-note]").click();
   await expect(page.locator(right), "shown before the host answered").toHaveCount(3);
+  expect(log).toEqual(["yes"]);
+  answer();
   await expect.poll(() => log, { timeout: 10_000 }).toEqual(["yes", "yes yes undo yes", "note"]);
 });
 
@@ -478,7 +483,7 @@ test("an Undo sent as the page is left names the looks right still under way", a
   await expect(page.locator(right)).toHaveCount(0);
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide")));
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1]!.said).toEqual(sent[0]!.said.map(({ check, picture }) => ({ check, picture, say: "take_back" })));
+  expect(sent[1]!.said).toEqual(sent[0]!.said.map(({ check, picture }) => ({ check, picture, say: "take_back", own: true, mine: true })));
   // The host may get it first: naming the other, it is the last word either way.
   expect(sent[1]!.after).toEqual([sent[0]!.id!]);
   answer();

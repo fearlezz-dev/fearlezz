@@ -173,6 +173,19 @@ describe("review", () => {
     expect(undone("z").verdicts?.length).toBe(2);
   });
 
+  test("all of one's own taken back leaves nothing of theirs that could come back, and everything of others", () => {
+    const early = (picture: string, by: string, looked?: string) => ({ check: "screens", picture, key: "k", by, at: 1, run: "local", head: "abc1234", ...(looked ? { looked } : {}) });
+    const on = (picture: string, key: string, by: string) => ({ ...verdict(by), picture, key });
+    const verdicts = [on("a.png", "old", "w"), on("a.png", "older", "x"), on("a.png", "new", "w"), on("b.png", "new", "w")];
+    const before = { ...snapshot, verdicts, early: [early("a.png", "w"), early("c.png", "w", "a.png"), early("d.png", "x", "a.png"), early("b.png", "w")] };
+    const after = applyWork(before, 4, { kind: "said", mine: [{ check: "screens", picture: "a.png", by: "w" }] });
+    expect(after.verdicts).toEqual([verdicts[1]!, verdicts[3]!]);
+    expect(after.early?.map((e) => e.picture)).toEqual(["d.png", "b.png"]);
+    // Another person's early yes on the picture stays too.
+    const theirs = { ...before, early: [early("a.png", "x")] };
+    expect(applyWork(theirs, 4, { kind: "said", mine: [{ check: "screens", picture: "a.png", by: "w" }] }).early).toEqual(theirs.early);
+  });
+
   test("an early yes is kept apart from the verdicts, one per picture, until it is taken back or noted", () => {
     const early = (picture: string, by: string) => ({ check: "screens", picture, key: "a", by, at: 1, run: "local", head: "abc1234" });
     const one = applyWork(snapshot, 4, { kind: "early", early: early("card.png", "writer") });
