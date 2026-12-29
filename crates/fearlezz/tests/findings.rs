@@ -734,14 +734,17 @@ fn an_old_lint_never_hides_a_build_script_that_failed() {
 /// What cargo leaves when the old lint on `src/a.txt` fails its build: `messages` on stdout and
 /// `said` on stderr.
 fn cargo_says(messages: &[&str], said: &str) -> Repo {
+    cargo_in("sh cargo.sh", messages, said)
+}
+
+/// As [`cargo_says`], the check's command being `run`, in which `sh cargo.sh` is cargo.
+fn cargo_in(run: &str, messages: &[&str], said: &str) -> Repo {
     let old = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"unwrap","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"src/a.txt","line_start":1,"line_end":1}],"children":[]}}"#;
-    let config = r#"
-[check.lint]
-run = """cat messages.txt; cat said.txt >&2; exit 101"""
-stage = "working"
-findings = "cargo"
-"#;
-    let repo = Repo::new(config, &[("src/a.txt", OLD)]);
+    let config = format!(
+        "[check.lint]\nrun = \"\"\"{run}\"\"\"\nstage = \"working\"\nfindings = \"cargo\"\n"
+    );
+    let cargo = "cat messages.txt; cat said.txt >&2; exit 101\n";
+    let repo = Repo::new(&config, &[("src/a.txt", OLD), ("cargo.sh", cargo)]);
     repo.branch("feat/x");
     repo.fz(&["run", "--stage", "working", "--no-run"]);
     let failed = r#"{"reason":"build-finished","success":false}"#;
@@ -918,6 +921,75 @@ fn a_stored_pass_that_may_hide_a_failed_build_script_runs_once_more() {
         edit_stored(&repo, before);
         let out = repo.fz(&["run", "lint"]);
         assert!(out.stdout.contains("1 reused"), "{}", out.stdout);
+    }
+}
+
+/// An exit after joined commands that keeps cargo's own hides neither what cargo kept from running
+/// nor its build script that failed.
+#[test]
+fn cargo_before_an_exit_hides_neither_a_joined_command_nor_a_build_script() {
+    let script = "the build script of gen v0.1.0 failed";
+    let own = "a check of its own";
+    for exit in ["exit", "exit $?", "exit 101"] {
+        for (run, messages, said, why) in [
+            ("test -e said.txt && sh cargo.sh", vec![], "", None),
+            ("sh cargo.sh && touch ran", vec![], "", Some(own)),
+            (
+                "test -e said.txt && sh cargo.sh",
+                vec![BUILT],
+                BROKE,
+                Some(script),
+            ),
+            ("sh cargo.sh && touch ran", vec![BUILT], BROKE, Some(script)),
+        ] {
+            let run = format!("{run} || {exit}");
+            let out = cargo_in(&run, &messages, said).fz(&["run", "lint"]);
+            assert_eq!(out.ok, why.is_none(), "{run}\n{}", out.stdout);
+            assert!(
+                out.stdout.contains(why.unwrap_or("")),
+                "{run}\n{}",
+                out.stdout
+            );
+        }
+    }
+    // Cargo does not end with 1 for a problem, so no finding ever explained that.
+    let out = cargo_in("test -e said.txt && sh cargo.sh || exit 1", &[], "").fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+}
+
+/// A pass from when cargo's builds were read as now may still hide a joined command before an exit,
+/// though it says its joined commands were judged; one of cargo alone does not.
+#[test]
+fn a_stored_pass_of_cargo_before_an_exit_needs_the_newer_reader() {
+    for (run, readers, stands) in [
+        ("sh cargo.sh && touch ran || exit $?", 4, false),
+        ("sh cargo.sh && touch ran || exit $?", 5, true),
+        ("sh cargo.sh && touch ran || exit", 4, false),
+        ("sh cargo.sh && touch ran || exit 101", 4, false),
+        ("sh cargo.sh", 4, true),
+        ("sh cargo.sh", 3, false),
+        ("test -e said.txt && sh cargo.sh", 4, true),
+    ] {
+        let repo = cargo_in(run, &[], "");
+        repo.fz(&["run", "lint"]);
+        edit_stored(&repo, |result| {
+            assert_eq!(result["exit_code"], 101, "{run}");
+            assert_eq!(result["joined_judged"], true, "{run}");
+            assert_eq!(result["readers"], 5, "{run}");
+            result["outcome"] = "passed".into();
+            result["readers"] = readers.into();
+            result.as_object_mut().unwrap().remove("why");
+        });
+        let out = repo.fz(&["run", "lint"]);
+        let reused = if stands { "1 reused" } else { "0 reused" };
+        assert!(
+            out.stdout.contains(reused),
+            "{run} {readers}\n{}",
+            out.stdout
+        );
+        // Only the one that hid something fails when it runs once more.
+        let hid = run.contains("touch ran") && !stands;
+        assert_eq!(out.ok, !hid, "{run} {readers}\n{}", out.stdout);
     }
 }
 

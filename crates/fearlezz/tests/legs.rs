@@ -1243,6 +1243,43 @@ fn a_pass_of_the_base_that_may_hide_a_failed_build_script_runs_once_more() {
     }
 }
 
+/// A pass of cargo's findings before an exit needs the reader that finds the joined command, also
+/// one that says its cargo build and its joined commands were judged; cargo's alone does not.
+#[test]
+fn a_pass_of_the_base_of_cargo_before_an_exit_needs_the_newer_reader() {
+    let old = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"old","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"ui/app.rs","line_start":1,"line_end":1}],"children":[]}}"#;
+    let cargo = format!(
+        "{{ echo '{old}'; echo '{{\"reason\":\"build-finished\",\"success\":false}}'; (exit 101); }}"
+    );
+    let joined = format!("test -e ui/app.rs && {cargo}");
+    let exits = format!("{joined} || exit $?");
+    for (run, judged, readers, stands) in [
+        (&exits, true, 4, false),
+        (&exits, true, 5, true),
+        (&joined, true, 4, true),
+        (&cargo, false, 4, true),
+        (&cargo, false, 3, false),
+    ] {
+        let findings = format!("run = '''{run}'''\nfindings = \"cargo\"");
+        let config = CONFIG.replace("run = \"echo run >> .runs/ui\"", &findings);
+        assert_ne!(config, CONFIG);
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            assert_eq!(ui(p)["exit_code"], 101, "{run}");
+            assert_eq!(ui(p)["joined_judged"] == true, judged, "{run}");
+            assert_eq!(ui(p)["readers"], 5, "{run}");
+            ui(p)["readers"] = readers.into();
+        });
+        let again = planned(&repo).contains(&"mac/ui".into());
+        assert_eq!(again, !stands, "{run} {readers}");
+    }
+}
+
 /// Of a check that joins commands, counts its tests and whose tool always leaves a findings report,
 /// a pass has to say all four were judged: none of them speaks for another.
 #[test]
