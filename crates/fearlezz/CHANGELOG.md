@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.3](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.2...v0.18.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* the floor names what a change takes from coverage, lints, needs and commit types ([#282](https://github.com/fearlezz-dev/fearlezz/issues/282)) ([6616d04](https://github.com/fearlezz-dev/fearlezz/commit/6616d0445ae38ccdcfc8b8f430210bce0d04530d))
+
 ## [0.18.2](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.1...v0.18.2) (2026-12-29)
 
 
