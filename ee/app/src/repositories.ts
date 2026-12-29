@@ -6,7 +6,7 @@ import type { Home, Listed, ListedStanding, Watched } from "./proof";
 import { branchStands, failedSoFar, isLocal } from "./repository";
 
 /** The way to the overview, by the overview's own count of asks; with none, what it says then. */
-export const inboxLine = (asks: number, { starts }: Pick<Home, "starts">): string => (asks === 0 ? quietHead(starts) : `${asksLine(asks)} ${asks === 1 ? "needs" : "need"} you`);
+export const inboxLine = (asks: number, home: Pick<Home, "starts" | "starts_unread">): string => (asks === 0 ? quietHead(home) : `${asksLine(asks)} ${asks === 1 ? "needs" : "need"} you`);
 
 /** How many asks are known, never a plain count while more may wait. */
 export function asksKnown(home: Pick<Home, "asks" | "unsure" | "finding">): string {

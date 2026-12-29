@@ -56,6 +56,7 @@
 .ny-alone .ny-starts { justify-self: center; max-width: 640px; }
 .ny-starts h2 { margin: 0; font-size: inherit; font-weight: 600; }
 .ny-starts ul { margin: 0; padding: 0; display: contents; list-style: none; }
+.ny-starts p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .ny-starts li { min-width: 0; overflow-wrap: anywhere; }
 .ny-starts :is(a, button) { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .ny-starts button { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }

@@ -1276,6 +1276,7 @@ export const HOME_STATES: Record<string, World> = {
       login: "mara",
       asks: LOOKS,
       starts: [],
+      starts_unread: [],
       unsure: 0,
       finding: false,
       waits: [
@@ -1307,6 +1308,7 @@ export const HOME_STATES: Record<string, World> = {
       login: "mara",
       asks: [],
       starts: [],
+      starts_unread: [],
       unsure: 0,
       finding: false,
       waits: [],
@@ -1315,16 +1317,17 @@ export const HOME_STATES: Record<string, World> = {
     },
   },
   // GitHub did not answer about the only repository they read before.
-  unsure: { home: { login: "mara", asks: [], starts: [], unsure: 1, finding: false, waits: [], mine: [], repositories: [] } },
+  unsure: { home: { login: "mara", asks: [], starts: [], starts_unread: [], unsure: 1, finding: false, waits: [], mine: [], repositories: [] } },
   // Someone whose repositories have sent no proof, and someone whose are still being found.
-  empty: { home: { login: "mara", asks: [], starts: [], unsure: 0, finding: false, waits: [], mine: [], repositories: [] } },
-  finding: { home: { login: "mara", asks: [], starts: [], unsure: 0, finding: true, waits: [], mine: [], repositories: [] } },
+  empty: { home: { login: "mara", asks: [], starts: [], starts_unread: [], unsure: 0, finding: false, waits: [], mine: [], repositories: [] } },
+  finding: { home: { login: "mara", asks: [], starts: [], starts_unread: [], unsure: 0, finding: true, waits: [], mine: [], repositories: [] } },
   // Names as long as GitHub takes them, and every way a default branch may stand.
   "long-names": {
     home: {
       login: "a-developer-with-a-login-of-39-characters",
       asks: LOOKS,
       starts: [],
+      starts_unread: [],
       unsure: 1,
       finding: false,
       waits: [],
@@ -1500,6 +1503,9 @@ export const NEEDS_STATES: Record<string, World> = {
   starts: needing(ASKS, { starts: held(2) }),
   "starts-only": needing([], { starts: held(1) }),
   "starts-many": needing(LOOKS.slice(0, 1), { starts: held(8) }),
+  // Some may wait that the host could not read: alone, and beside asks and those it knows.
+  "starts-unread": needing([], { starts_unread: [REPOSITORY] }),
+  "starts-unread-some": needing(LOOKS.slice(0, 1), { starts: held(2), starts_unread: [REPOSITORY, "mara/site"] }),
   // More than any window holds.
   many: needing(Array.from({ length: 24 }, (_, i) => ask("look", 200 + i, `feat: part ${i + 1} of the redesign`, `${i + 2} pictures to look at.`, 24 * 60 - i))),
 };

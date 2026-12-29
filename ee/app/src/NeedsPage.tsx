@@ -4,7 +4,7 @@
 // do first is no card: with nothing to do the page says so, and what goes on by itself.
 //
 // Pull requests whose workflows wait to be started on GitHub are one quiet line below, no card and
-// in no count (`Starts`).
+// in no count (`Starts`). It also says where some may wait that the host could not read.
 //
 // The host says what waits; the page reads it again while it is shown and when a person comes back
 // to it (`keepReading`).
@@ -12,7 +12,7 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
-import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietHead, quietLine, startsShown, tabTitle, titleOf } from "./needs";
+import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietHead, quietLine, startsShown, startsUnreadLine, tabTitle, titleOf } from "./needs";
 import { LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
@@ -71,7 +71,7 @@ export function NeedsPage(props: { first: Said }) {
             </Switch>
             {/* One line whatever stands above it, so the last ask leaving or a first one coming
                 keeps the focus in it, and the rest of it open. */}
-            <Starts starts={known().starts} />
+            <Starts home={known()} />
             <Show when={asks()}>
               <TitleFooter
                 cells={[
@@ -205,11 +205,13 @@ function AskCard(props: { ask: Waiting; now: number; current: boolean }) {
 
 /** The pull requests whose workflows GitHub holds until someone starts them: one quiet line, apart
  * from the asks and their count, each link leading to where GitHub starts them. */
-function Starts(props: { starts: Start[] }) {
+function Starts(props: { home: Home }) {
   const [all, setAll] = createSignal(false);
-  const said = createMemo(() => startsShown(props.starts, all()));
+  const starts = () => props.home.starts;
+  const said = createMemo(() => startsShown(starts(), all()));
+  const unread = () => startsUnreadLine(props.home);
   return (
-    <Show when={props.starts.length > 0}>
+    <Show when={starts().length > 0 || unread()}>
       <section class="ny-starts" aria-labelledby="ny-starts" data-starts>
         <h2 id="ny-starts">Workflows to start on GitHub</h2>
         <ul role="list">
@@ -217,7 +219,7 @@ function Starts(props: { starts: Start[] }) {
               else comes or goes. */}
           <For each={said().shown.map((s) => s.url)}>
             {(url) => {
-              const start = createMemo<Start>((had) => props.starts.find((s) => s.url === url) ?? had!);
+              const start = createMemo<Start>((had) => starts().find((s) => s.url === url) ?? had!);
               const name = () => `${start().repository} #${start().pull}`;
               return (
                 <li>
@@ -237,6 +239,11 @@ function Starts(props: { starts: Start[] }) {
         </ul>
         <Show when={said().more > 0}>
           <Rest more={said().more} all={all()} toggle={() => setAll(!all())} />
+        </Show>
+        <Show when={unread()}>
+          <p role="status" data-starts-unread>
+            {unread()}
+          </p>
         </Show>
       </section>
     </Show>
@@ -272,7 +279,7 @@ function Empty(props: { home: Home }) {
   return (
     <div class="bp-hatched ny-empty-cut" data-empty>
       <div class="ny-empty">
-        <h1 data-headline>{quietHead(props.home.starts)}</h1>
+        <h1 data-headline>{quietHead(props.home)}</h1>
         <p>{quietLine(props.home.mine)}</p>
         <LinkButton kind="outline" keyHint="R" href="/repositories">
           Your repositories

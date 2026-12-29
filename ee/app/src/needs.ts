@@ -128,8 +128,19 @@ export function quietLine(mine: Home["mine"]): string {
 }
 
 /** What the pages say with no ask left: that nothing needs the person only when no workflow waits
- * for them to start it on GitHub either. */
-export const quietHead = (starts: readonly Start[]): string => (starts.length ? "Only workflows to start" : "Nothing needs you");
+ * for them to start it on GitHub either, and none may that the host could not read. */
+export function quietHead({ starts, starts_unread }: Pick<Home, "starts" | "starts_unread">): string {
+  if (starts.length) return "Only workflows to start";
+  return starts_unread.length ? "Workflows may wait to start" : "Nothing needs you";
+}
+
+/** Where workflows may wait that the host could not read, beside those it knows. None when it knows
+ * all of them. */
+export function startsUnreadLine({ starts, starts_unread: unread }: Pick<Home, "starts" | "starts_unread">): string | undefined {
+  if (!unread.length) return undefined;
+  const where = unread.length === 1 ? unread[0]! : `${unread.length} repositories`;
+  return `${starts.length ? "More" : "Some"} may wait in ${where}. Fearlezz keeps checking.`;
+}
 
 /** How many pull requests with workflows to start the overview's line names before the rest. */
 const NAMED = 5;

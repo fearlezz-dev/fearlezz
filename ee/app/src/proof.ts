@@ -57,6 +57,12 @@ asks: Array<Waiting>,
  */
 starts: Array<Start>, 
 /**
+ * Repositories where workflows this person may start may wait too, which the host could not
+ * read since: a webhook said so, or what it read is too old to show. In the order of their
+ * repositories, and no asks either.
+ */
+starts_unread: Array<string>, 
+/**
  * How many repositories GitHub did not answer about, so what waits there is not known.
  */
 unsure: number, 

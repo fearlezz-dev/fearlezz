@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { columns, from, gapLine, keyOf, leadsTo, measureLine, moveOf, moved, quietHead, quietLine, short, startsShown, tabTitle, titleOf, unsureLine } from "./needs";
+import { columns, from, gapLine, keyOf, leadsTo, measureLine, moveOf, moved, quietHead, quietLine, short, startsShown, startsUnreadLine, tabTitle, titleOf, unsureLine } from "./needs";
 import type { AskKind, Listed, ListedStanding, Start, Waiting } from "./proof";
 
 const NOW = 1_795_000_000;
@@ -94,8 +94,18 @@ describe("workflows that wait to be started on GitHub", () => {
   const starts = (n: number) => Array.from({ length: n }, (_, i) => start(i + 1));
 
   test("nothing needs the person is only said when none of them waits either", () => {
-    expect(quietHead([])).toBe("Nothing needs you");
-    expect(quietHead(starts(1))).toBe("Only workflows to start");
+    expect(quietHead({ starts: [], starts_unread: [] })).toBe("Nothing needs you");
+    expect(quietHead({ starts: starts(1), starts_unread: [] })).toBe("Only workflows to start");
+    expect(quietHead({ starts: starts(1), starts_unread: ["owner/site"] })).toBe("Only workflows to start");
+    // What the host could not read may wait, so it never looks like nothing.
+    expect(quietHead({ starts: [], starts_unread: ["owner/site"] })).toBe("Workflows may wait to start");
+  });
+
+  test("where some may wait that the host could not read is said, beside those it knows", () => {
+    expect(startsUnreadLine({ starts: starts(1), starts_unread: [] })).toBeUndefined();
+    expect(startsUnreadLine({ starts: [], starts_unread: ["owner/site"] })).toBe("Some may wait in owner/site. Fearlezz keeps checking.");
+    expect(startsUnreadLine({ starts: starts(2), starts_unread: ["owner/site"] })).toBe("More may wait in owner/site. Fearlezz keeps checking.");
+    expect(startsUnreadLine({ starts: [], starts_unread: ["owner/site", "owner/docs"] })).toBe("Some may wait in 2 repositories. Fearlezz keeps checking.");
   });
 
   test("a few show as links, the rest one step away, none left out", () => {

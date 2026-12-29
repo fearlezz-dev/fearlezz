@@ -27,11 +27,13 @@ const watched = (main?: ListedStanding, waiting = 0, failing = 0): Watched => ({
 
 describe("the repositories page", () => {
   test("names the inbox by its own count of asks", () => {
-    const none = { starts: [] };
+    const none = { starts: [], starts_unread: [] };
     expect([0, 1, 7].map((n) => inboxLine(n, none))).toEqual(["Nothing needs you", "1 ask needs you", "7 asks need you"]);
     // Workflows to start are no asks, so they change no count, but then something is left to do.
-    const some = { starts: [{ repository: "owner/site", pull: 1, title: "A", url: "https://github.com/owner/site/pull/1", since: 1 }] };
+    const some = { starts: [{ repository: "owner/site", pull: 1, title: "A", url: "https://github.com/owner/site/pull/1", since: 1 }], starts_unread: [] };
     expect([0, 1].map((n) => inboxLine(n, some))).toEqual(["Only workflows to start", "1 ask needs you"]);
+    const unread = { starts: [], starts_unread: ["owner/site"] };
+    expect([0, 1].map((n) => inboxLine(n, unread))).toEqual(["Workflows may wait to start", "1 ask needs you"]);
   });
 
   test("counts asks plainly only when all of them are known", () => {

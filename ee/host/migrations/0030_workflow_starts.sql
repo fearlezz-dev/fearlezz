@@ -12,12 +12,14 @@ CREATE TABLE starts (
 );
 
 -- When each repository's are read next (`due`), when GitHub was last asked for them, whatever came
--- of it (`tried`), when it last gave an answer that was kept (`read`), and how many webhooks moved
--- them (`hinted`): what a read found is kept only while the count is the one it began with.
+-- of it (`tried`), when it last gave an answer that was kept (`read`), how many webhooks moved
+-- them (`hinted`): what a read found is kept only while the count is the one it began with, and
+-- whether a webhook said GitHub holds a run there since the last answer that was kept (`held`).
 CREATE TABLE start_reads (
   repo TEXT PRIMARY KEY,
   due REAL NOT NULL,
   hinted INTEGER NOT NULL DEFAULT 0,
+  held INTEGER NOT NULL DEFAULT 0,
   tried REAL,
   read REAL
 );

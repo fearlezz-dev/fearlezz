@@ -9,6 +9,11 @@
 //! says such a pull request moved on (its workflows run, it got a new commit, it closed) drops it
 //! at once. What was not read again for `TRUSTED` is not shown.
 //!
+//! What a webhook said is held and no read confirmed yet, and what was read too long ago, may
+//! still wait: such a repository is named as not known (`Known::unread`), without what was read of
+//! it, until GitHub answers. One the schedule only looks through by itself is not, also when that
+//! read fails: nothing says that it holds any.
+//!
 //! A repository that holds none costs one call, and two more when no installation token of it is
 //! kept (`github::installation_token`). One that holds some costs at most 44: those two, two lists,
 //! and for each of `PULLS` pull requests its runs and the jobs of `RUNS` of them. So one run of the
@@ -18,7 +23,7 @@
 //! requests updated last, of which the first `PULLS` that may wait are looked at. Beyond that an
 //! older pull request that still waits is left out, also one shown before, and nothing says so.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use fearlezz_proof::starts::{self, Start};
 use futures_util::future::join_all;
@@ -66,37 +71,66 @@ const SHOWN: &str = "SELECT s.repo, s.repository, s.pull, s.title, s.url, s.sinc
      FROM starts s JOIN start_reads r ON r.repo = s.repo \
      WHERE s.repo IN (SELECT value FROM json_each(?1)) AND r.read > ?2";
 
+/// Those of the repositories `?1` (a JSON list) that may hold some the host does not know now: a
+/// webhook said so since the last read, or what is stored was read at `?2` at the latest. Only
+/// while the schedule still reads them, which it does where the app is installed.
+const UNREAD: &str = "SELECT r.repo FROM start_reads r \
+     WHERE r.repo IN (SELECT value FROM json_each(?1)) \
+     AND EXISTS (SELECT 1 FROM repositories i WHERE i.repo = r.repo) \
+     AND (r.held > 0 OR (COALESCE(r.read, 0) <= ?2 \
+     AND EXISTS (SELECT 1 FROM starts s WHERE s.repo = r.repo)))";
+
 /// Every query a page reads here, for the plans the tests check (`test_hooks::plans`).
 #[cfg(feature = "test-hooks")]
 pub(crate) fn queries() -> Vec<String> {
-    vec![SHOWN.to_owned()]
+    vec![SHOWN.to_owned(), UNREAD.to_owned()]
 }
 
-/// What waits to be started in each of `repos` (lowercased) that has any.
-pub(crate) async fn of(
-    db: &D1Database,
-    repos: &[String],
-) -> worker::Result<HashMap<String, Vec<Start>>> {
+/// What the host knows of the workflows that wait to be started, by repository (lowercased).
+pub(crate) struct Known {
+    /// What waits in each that has any.
+    pub(crate) starts: HashMap<String, Vec<Start>>,
+    /// Those that may hold some, or more, which no read has said since.
+    pub(crate) unread: HashSet<String>,
+}
+
+/// What is known of `repos` (lowercased).
+pub(crate) async fn of(db: &D1Database, repos: &[String]) -> worker::Result<Known> {
     #[derive(Deserialize)]
     struct Row {
         repo: String,
         #[serde(flatten)]
         start: Start,
     }
-    let rows = db
-        .prepare(SHOWN)
-        .bind(&[
-            serde_json::to_string(repos)?.into(),
-            ((now() - TRUSTED) as f64).into(),
-        ])?
-        .all()
-        .await?
-        .results::<Row>()?;
-    let mut found: HashMap<String, Vec<Start>> = HashMap::new();
-    for row in rows {
-        found.entry(row.repo).or_default().push(row.start);
+    #[derive(Deserialize)]
+    struct Unread {
+        repo: String,
     }
-    Ok(found)
+    let bound = [
+        serde_json::to_string(repos)?.into(),
+        ((now() - TRUSTED) as f64).into(),
+    ];
+    // Both of one moment, so a read that ends meanwhile leaves neither out.
+    let answers = db
+        .batch(vec![
+            db.prepare(SHOWN).bind(&bound)?,
+            db.prepare(UNREAD).bind(&bound)?,
+        ])
+        .await?;
+    let [shown, unread] = answers.as_slice() else {
+        return Err(worker::Error::RustError(
+            "D1 did not answer both questions on the workflows to start".into(),
+        ));
+    };
+    let mut starts: HashMap<String, Vec<Start>> = HashMap::new();
+    for row in shown.results::<Row>()? {
+        starts.entry(row.repo).or_default().push(row.start);
+    }
+    let unread = unread.results::<Unread>()?;
+    Ok(Known {
+        starts,
+        unread: unread.into_iter().map(|row| row.repo).collect(),
+    })
 }
 
 /// What a webhook says moved on, so it no longer waits.
@@ -108,13 +142,13 @@ pub(crate) enum Moved<'a> {
 }
 
 /// A webhook said GitHub holds a run of the repository `repo` (lowercased): it is read when the
-/// schedule next runs.
+/// schedule next runs, and until a read is kept it is known to be missing (`held`).
 pub(crate) async fn hint(env: &Env, repo: &str) -> worker::Result<()> {
     env.d1("DB")?
         .prepare(
-            "INSERT INTO start_reads (repo, due, hinted) \
-             SELECT ?1, 0, 1 WHERE EXISTS (SELECT 1 FROM works WHERE repo = ?1) \
-             ON CONFLICT (repo) DO UPDATE SET due = 0, hinted = hinted + 1",
+            "INSERT INTO start_reads (repo, due, hinted, held) \
+             SELECT ?1, 0, 1, 1 WHERE EXISTS (SELECT 1 FROM works WHERE repo = ?1) \
+             ON CONFLICT (repo) DO UPDATE SET due = 0, hinted = hinted + 1, held = 1",
         )
         .bind(&[repo.into()])?
         .run()
@@ -178,8 +212,17 @@ pub(crate) async fn refresh(env: &Env, config: &Config) -> worker::Result<()> {
 
 async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> {
     let at = now();
+    let mut next = at + FAILED;
     let found = match read(config, &due.repository).await {
-        Ok(found) => Some(found),
+        Ok(Some(found)) => {
+            next = at + if found.is_empty() { NONE } else { STANDING };
+            Some(found)
+        }
+        // Nobody could ask, which says nothing of what is held.
+        Ok(None) => {
+            next = at + NONE;
+            None
+        }
         Err(error) => {
             worker::console_error!(
                 "the workflows {} holds were not read: {error}",
@@ -187,11 +230,6 @@ async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> 
             );
             None
         }
-    };
-    let (next, read) = match &found {
-        None => (at + FAILED, None),
-        Some(found) if found.is_empty() => (at + NONE, Some(at)),
-        Some(_) => (at + STANDING, Some(at)),
     };
     // One batch is one transaction. Each statement holds only while no webhook came meanwhile;
     // else the repository stays due.
@@ -223,28 +261,33 @@ async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> 
     }
     statements.push(
         db.prepare(
-            "UPDATE start_reads SET due = ?3, read = COALESCE(?4, read) WHERE repo = ?1 AND hinted = ?2",
+            "UPDATE start_reads SET due = ?3, read = COALESCE(?4, read), \
+             held = CASE WHEN ?4 IS NULL THEN held ELSE 0 END \
+             WHERE repo = ?1 AND hinted = ?2",
         )
         .bind(&[
             due.repo.as_str().into(),
             due.hinted.into(),
             (next as f64).into(),
-            read.map_or(wasm_bindgen::JsValue::NULL, |at| (at as f64).into()),
+            match found {
+                Some(_) => (at as f64).into(),
+                None => wasm_bindgen::JsValue::NULL,
+            },
         ])?,
     );
     db.batch(statements).await?;
     Ok(())
 }
 
-/// What GitHub holds now in `repository`, each with the commit it is held at. None where the app
-/// is not installed.
-async fn read(config: &Config, repository: &str) -> worker::Result<Vec<(String, Start)>> {
+/// What GitHub holds now in `repository`, each with the commit it is held at; None where the app
+/// is not installed or suspended, since GitHub is then not asked.
+async fn read(config: &Config, repository: &str) -> worker::Result<Option<Vec<(String, Start)>>> {
     let Some(token) = github::installation_token(config, repository).await? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let some = github::pull_runs(&token, config, repository, github::Runs::Held).await?;
     if some.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
     let pulls = github::open_pulls(&token, config, repository).await?;
     let mut found = Vec::new();
@@ -275,5 +318,5 @@ async fn read(config: &Config, repository: &str) -> worker::Result<Vec<(String, 
             ));
         }
     }
-    Ok(found)
+    Ok(Some(found))
 }

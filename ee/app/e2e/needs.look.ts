@@ -115,6 +115,45 @@ test("with only workflows to start, no page says that nothing needs the person",
   await expect(page.locator("[data-inbox]")).toHaveText("Only workflows to start");
 });
 
+test("workflows the host could not read are said to be unknown, in no count, until they are read", async ({ page }) => {
+  const world = NEEDS_STATES["starts-unread"]!;
+  const home = world.home as Home;
+  await show(page, "/", world);
+  const line = page.getByRole("region", { name: "Workflows to start on GitHub" });
+  await expect(page.getByRole("heading", { name: "Workflows may wait to start" })).toBeVisible();
+  await expect(line.getByRole("status")).toHaveText(`Some may wait in ${REPOSITORY}. Fearlezz keeps checking.`);
+  await expect(line.getByRole("link")).toHaveCount(0);
+  await expect(page.getByText("Nothing needs you")).toHaveCount(0);
+  // Signing in again reads nothing sooner.
+  await expect(page.getByText(/sign (in|out)/i)).toHaveCount(0);
+  await expect(page).toHaveTitle("Needs you · Fearlezz");
+  // A read that GitHub answered: nothing held, and the page says so.
+  await serve(page, { home: { ...home, starts_unread: [] } });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await expect(line).toHaveCount(0);
+
+  await show(page, "/repositories", world);
+  await expect(page.locator("[data-inbox]")).toHaveText("Workflows may wait to start");
+  // They are no asks, so how many of those there are is still known.
+  await expect(page.locator(".bp-footer")).toContainText("asks0");
+});
+
+test("a workflow to start keeps the focus while others may wait that the host could not read", async ({ page }) => {
+  const world = NEEDS_STATES.starts!;
+  const home = world.home as Home;
+  await show(page, "/", world);
+  const link = page.locator("[data-start]").first();
+  await link.focus();
+  for (const starts_unread of [[REPOSITORY], []]) {
+    await serve(page, { home: { ...home, starts_unread } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator("[data-starts-unread]")).toHaveCount(starts_unread.length);
+    await expect(link).toBeFocused();
+  }
+  await expect(page.locator("[data-ask]")).toHaveCount(7);
+});
+
 test("many workflows to start stay one line, the rest a step away", async ({ page }) => {
   await show(page, "/", NEEDS_STATES["starts-many"]!);
   await expect(page.locator("[data-start]:visible")).toHaveCount(5);
