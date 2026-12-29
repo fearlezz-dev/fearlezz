@@ -21,7 +21,7 @@ use crate::config::{self, Builtin, Config, Env, Ports, Stage};
 use crate::coverage::Coverage;
 use crate::findings::{Level, Scope};
 use crate::legs::Platform;
-use crate::lints::{Exception, Tool};
+use crate::lints::{Exception, Lints, Tool};
 use crate::names::Named as _;
 use crate::state::Worktree;
 
@@ -286,14 +286,12 @@ fn check_weakenings(
                 .filter(|c| head.copied_from(c) == base.copied_from(b))
                 .filter(|c| !base.checks.iter().any(|was| was.id == c.id));
             for copy in copies {
-                // The tables of a project beside it may differ for reasons of its own, but not
-                // what a table both read says.
+                // A project beside it may be another one, whose check may read more tables.
                 let above = copy.command.dir.as_deref().is_none_or(|dir| {
                     let folder = b.command.dir.as_deref().unwrap_or(".");
                     Path::new(folder).starts_with(dir)
                 });
-                let judged = tables(base, b, copy).into_iter();
-                found.extend(judged.filter(|(part, _)| above || matches!(part, Part::Setting(_))));
+                found.extend(tables(base, b, copy, above));
             }
             found.extend(lost_code((base, b), head, None, files));
             return found;
@@ -350,7 +348,7 @@ fn check_weakenings(
     {
         say("it names other test files".into());
     }
-    found.extend(tables(base, b, h));
+    found.extend(tables(base, b, h, true));
     found.extend(coverage((base, b), (head, h), files));
     if let (Some(Builtin::Rules(br)), Some(Builtin::Rules(hr))) = (builtin, &h.builtin) {
         found.extend(settings(br.weakenings(hr, files)));
@@ -363,14 +361,16 @@ fn check_weakenings(
 }
 
 /// How the lint tables of the head's check `h` judge its findings and its untested lines more
-/// mildly than those of the base's check `b`.
-fn tables(base: &Config, b: &config::Check, h: &config::Check) -> Vec<(Part, Change)> {
+/// mildly than those of the base's check `b`, with the tables only `h` reads if `more` says so.
+fn tables(base: &Config, b: &config::Check, h: &config::Check, more: bool) -> Vec<(Part, Change)> {
     let mut found = Vec::new();
     if let (Some(bf), Some(hf)) = (&b.findings, &h.findings) {
         for tool in bf.tools.iter().filter(|t| hf.tools.contains(t)) {
             found.extend(settings(bf.levels.weakenings(&hf.levels, *tool)));
         }
-        found.extend(exceptions(base, b, bf, hf));
+        let read = hf.tools.iter().filter(|t| more || bf.tools.contains(t));
+        let read: Vec<Tool> = read.copied().collect();
+        found.extend(exceptions(base, b, bf, (&hf.levels, &read)));
     }
     if let (Some(was), Some(now)) = (&b.coverage, &h.coverage) {
         let table = [Tool::Coverage];
@@ -535,20 +535,20 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
     found
 }
 
-/// The entries the lint tables of the base's check `check` have beyond its own that give findings
-/// a lower level than they could have: each rule as a part of its own, but a table new to the
-/// check as one weakening of it.
+/// The entries the lint tables `h`, read in the order named, have beyond those of the base's check
+/// `check` that give findings a lower level than they could have: each rule as a part of its own,
+/// but a table new to the check as one weakening of it.
 fn exceptions(
     base: &Config,
     check: &config::Check,
     b: &config::FindingsSpec,
-    h: &config::FindingsSpec,
+    h: (&Lints, &[Tool]),
 ) -> Vec<(Part, Change)> {
     let unset = b.level.unwrap_or(Level::Gate);
     let turned_on = |tool, rule: &str| base.settings.turn_on(tool, rule);
     let (new, more): (Vec<Exception>, Vec<Exception>) = b
         .levels
-        .exceptions(&b.tools, unset, (&h.levels, &h.tools), turned_on)
+        .exceptions(&b.tools, unset, h, turned_on)
         .into_iter()
         .partition(|e| e.table_is_new);
     let mut found: Vec<(Part, Change)> = more.iter().map(exception).collect();

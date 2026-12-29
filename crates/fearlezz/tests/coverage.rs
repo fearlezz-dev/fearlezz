@@ -966,6 +966,75 @@ fn a_lower_level_is_named_also_when_every_check_it_judged_goes_with_its_folder()
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The check of a project that moves is held to the tables it read, and one that joins a project
+/// above also to a table its check newly reads.
+#[test]
+fn lint_levels_are_held_when_the_only_project_of_a_check_moves() {
+    let config = |lints: &str, tables: &str| {
+        format!(
+            "[check.lint]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+             findings = {{ read = \"cargo\", lints = [{lints}] }}\n{tables}"
+        )
+    };
+    let gate = "[lints.clippy]\nunwrap_used = \"gate\"\n";
+    let off = "[lints.clippy]\nunwrap_used = \"off\"\n";
+    let more = format!("{gate}[lints.rustc]\nunused = \"flag\"\n");
+    let (one, two) = ("\"clippy\"", "\"clippy\", \"rustc\"");
+    let (renamed, joined) = (("app/Cargo.toml", "ee/Cargo.toml"), ("Cargo.toml", ""));
+    let newly =
+        |levels: &str| format!("weakens lint/ee: its findings newly get levels from {levels}");
+    let mut wrong = Vec::new();
+    for (what, (new, gone), was, now, expected) in [
+        (
+            "renamed, a lower level",
+            renamed,
+            config(one, gate),
+            config(one, off),
+            vec!["weakens lints.clippy.unwrap_used: it goes from gate to off".to_string()],
+        ),
+        (
+            "renamed, the first levels of a table it read",
+            renamed,
+            config(one, ""),
+            config(one, off),
+            vec![newly(
+                "[lints.clippy] that may be below their own (off: unwrap_used)",
+            )],
+        ),
+        (
+            "joined, another table",
+            joined,
+            config(one, gate),
+            config(two, &more),
+            vec![newly(
+                "[lints.rustc] that may be below their own (flag: unused)",
+            )],
+        ),
+        (
+            "renamed only",
+            renamed,
+            config(one, gate),
+            config(one, gate),
+            vec![],
+        ),
+    ] {
+        let repo = Repo::new(&was, &[("ee/Cargo.toml", "[package]\nname = \"ee\"\n")]);
+        repo.branch("feat/x");
+        repo.write(new, "[workspace]\nmembers = [\"ee\"]\n");
+        if !gone.is_empty() {
+            std::fs::remove_file(repo.path(gone)).unwrap();
+        }
+        repo.write("fearlezz.toml", &now);
+        repo.commit("move");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        let found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        if found != expected {
+            wrong.push(format!("{what}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The check of a project that is removed is not held against another project's check, one that
 /// was there or one that comes in the same change, which reads more tables than it did.
 #[test]
