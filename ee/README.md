@@ -510,7 +510,8 @@ gets the permission. Its person is asked again.
   press came too early). Undo takes back all the last press said, however many pictures it reached:
   all of the person's own on them, early yeses too, so none of it comes back later, and nothing
   another person said, also when the page has not heard of it yet. Undo of a picture shown that was
-  not the last press takes back everyone's.
+  not the last press takes back everyone's. A press of the mouse or a finger stays what it was as it
+  began, whatever another person says before it is let go.
 - **Everything else looks right** is a step of its own (Shift+E, or the button on the sheet index),
   never part of Y or of how far it reaches. It first shows how many pictures and films are left in
   the run, on which screens, and what stays out: a picture with an open note, one a note not sent
