@@ -467,12 +467,20 @@ enum Said {
     Surely,
 }
 
+/// Whether a report says a test case was skipped.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Skip {
+    #[default]
+    No,
+    Skipped,
+    /// It is still to do, in Node's words, which writes how it failed beside that.
+    Todo,
+}
+
 /// What a report says of a test case.
 #[derive(Default)]
 struct Says {
-    skipped: bool,
-    /// It is still to do, in Node's words, which writes how it failed beside that.
-    todo: bool,
+    skip: Skip,
     flaky: Said,
     failed: bool,
     /// A test case it printed says failed or flaky.
@@ -495,11 +503,12 @@ impl Says {
             Said::Perhaps | Said::Surely => !failed,
         };
         case.failed = failed && !case.flaky;
-        let todo = self.todo && nests && !self.printed_failed;
-        if self.skipped && !failed || todo {
-            return Err(case);
-        }
-        Ok(case)
+        let skipped = match self.skip {
+            Skip::No => false,
+            Skip::Todo if nests && !self.printed_failed => true,
+            Skip::Skipped | Skip::Todo => !failed,
+        };
+        if skipped { Err(case) } else { Ok(case) }
     }
 }
 
@@ -673,9 +682,13 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                 continue;
             }
             "skipped" => {
-                open.says.skipped |= open.printed == 0;
                 let todo = attr(&tag, "type").is_some_and(|t| t == "todo");
-                open.says.todo |= todo && open.sure() == Said::Surely;
+                let skip = match open.sure() {
+                    Said::Surely if todo => Skip::Todo,
+                    Said::Surely | Said::Perhaps => Skip::Skipped,
+                    Said::No => Skip::No,
+                };
+                open.says.skip = open.says.skip.max(skip);
             }
             "failure" | "error" | "flakyFailure" | "flakyError" if open.printed > 0 => {
                 open.says.printed_failed = true;
