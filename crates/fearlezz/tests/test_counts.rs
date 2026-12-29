@@ -1055,6 +1055,104 @@ fn a_junit_report_that_cannot_be_read_past_a_mistake_fails_the_check() {
     }
 }
 
+/// A `<!--` or `<![CDATA[` a test prints unescaped hides all up to the next end mark. When that took
+/// the end of the test's output and the start of a failure, the report shows it: the output never
+/// ends.
+#[test]
+fn a_failure_hidden_by_a_printed_comment_or_cdata_fails_the_check() {
+    let mut wrong = Vec::new();
+    for (what, tests) in [
+        (
+            "a comment up to an arrow in the failure",
+            "<testcase name=\"a\"><system-out>x <!-- y</system-out><failure>a --> b</failure></testcase>",
+        ),
+        (
+            "an error",
+            "<testcase name=\"a\"><system-err><!--</system-err><error type=\"E\">a --> b</error></testcase>",
+        ),
+        (
+            "CDATA up to the end of the failure's own",
+            "<testcase name=\"a\"><system-out><![CDATA[x</system-out><failure><![CDATA[boom]]></failure></testcase>",
+        ),
+        (
+            "up to an arrow in the failure's message",
+            "<testcase name=\"a\"><system-out><!--</system-out><failure message=\"a --> b\"/></testcase>",
+        ),
+        (
+            "the failure of the next test",
+            "<testcase name=\"a\"><system-out><!--</system-out></testcase>\
+             <testcase name=\"b\"><failure>a --> b</failure></testcase>",
+        ),
+        (
+            "with more output after the failure",
+            "<testcase name=\"a\"><system-out><!--</system-out><failure>a --> b</failure>\
+             <system-out>more</system-out><system-err>said</system-err></testcase>",
+        ),
+        (
+            "after a comment that hides nothing",
+            "<testcase name=\"a\"><system-out><!-- x --><!--</system-out><failure>a --> b</failure></testcase>",
+        ),
+    ] {
+        let tests = format!("{tests}<testcase name=\"c\"><system-out>ok</system-out></testcase>");
+        let (ok, _, out) = judged(&tests);
+        if ok {
+            wrong.push(format!("{what}: {out:?}"));
+        }
+        let report = format!("<testsuite>{tests}</testsuite>");
+        let repo = reports("cp \"$OLDPWD\"/src/* .", &[("src/a.xml", &report)]);
+        let said = repo.fz(&["run", "tests"]).stdout;
+        if !said.contains("reports/a.xml hides a failure behind `<!") {
+            wrong.push(format!("{what}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Comments and CDATA may hold any text, and say nothing of a test, whatever tags are in them.
+#[test]
+fn what_whole_comments_and_cdata_hold_is_no_failure() {
+    let mut wrong = Vec::new();
+    for (what, inside) in [
+        (
+            "the end of the output and a failure in CDATA",
+            "<system-out><![CDATA[</system-out><failure>no</failure></testcase>]]></system-out>",
+        ),
+        (
+            "the start of a failure in CDATA",
+            "<system-out><![CDATA[</system-out><failure>]]></system-out>",
+        ),
+        (
+            "an end mark in CDATA, split as XML asks",
+            "<system-out><![CDATA[</system-out><failure><![CDATA[no]]]]><![CDATA[></failure>]]></system-out>",
+        ),
+        (
+            "a failure in a comment",
+            "<system-out><!-- </system-out><failure> --></system-out>",
+        ),
+        (
+            "a comment beside the output",
+            "<!-- </testcase><failure>no</failure> --><system-out>x</system-out>",
+        ),
+        (
+            "a test case with a failure, printed in CDATA nobody split",
+            "<system-out><![CDATA[<testcase name=\"x\"><system-out>x</system-out>\
+             <failure><![CDATA[no]]></failure></testcase>]]></system-out>",
+        ),
+        (
+            "output that never ends, hiding no failure",
+            "<system-out><!-- </system-out><system-err> --> x</system-err>",
+        ),
+    ] {
+        let found = judged(&format!(
+            "<testcase name=\"a\">{inside}</testcase><testcase name=\"b\"/>"
+        ));
+        if !found.0 || !found.2.is_empty() {
+            wrong.push(format!("{what}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A pass an older Fearlezz kept may stand on a report cut short, or on a failure after a test case
 /// a test printed; one that counts its tests in what the runner printed never did.
 #[test]
@@ -1074,9 +1172,12 @@ fn a_stored_pass_with_junit_from_an_older_fearlezz_runs_once_more() {
         });
         assert_eq!(reused(), !once_more);
         assert!(reused());
-        // One that failed a report cut short, but let a printed test case end a test.
-        edit_stored(&repo, |r| r["readers"] = 1.into());
-        assert_eq!(reused(), !once_more);
-        assert!(reused());
+        // One that failed a report cut short, but let a printed test case end a test, and one that
+        // let a printed comment hide a failure.
+        for readers in [1, 2] {
+            edit_stored(&repo, |r| r["readers"] = readers.into());
+            assert_eq!(reused(), !once_more, "{readers}");
+            assert!(reused());
+        }
     }
 }
