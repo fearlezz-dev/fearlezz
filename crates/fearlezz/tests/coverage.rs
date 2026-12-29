@@ -1042,7 +1042,7 @@ fn a_removed_projects_check_is_not_compared_with_another_projects() {
     let own = "[check.\"lint/ee\"]\nfindings = { read = \"cargo\", lints = [\"clippy\"] }\n";
     let config = |own: &str| {
         format!(
-            "[check.lint]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+            "[check.lint]\nrun = '''echo '{{\"reason\":\"build-finished\"}}' '''\neach = \"Cargo.toml\"\nstage = \"working\"\n\
              findings = {{ read = \"cargo\", lints = [\"clippy\", \"rustc\"] }}\n{own}\
              [lints.clippy]\nunwrap_used = \"gate\"\n[lints.rustc]\nunused = \"flag\"\n"
         )

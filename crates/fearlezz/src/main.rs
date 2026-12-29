@@ -662,8 +662,9 @@ impl Kept {
 
     /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings,
     /// picture lines, JUnit or coverage reports could not be read, so of a check that has any
-    /// only a pass that says they were read. The key does not tell, since a verdict on a
-    /// picture holds by it.
+    /// only a pass that says they were read, and of one whose tool always leaves a findings
+    /// report only a pass that says it did. The key does not tell, since a verdict on a picture
+    /// holds by it.
     /// What takes pictures is told by the config, by its command and by what either proof shows;
     /// a script that lists them itself, outside the look stage, and of which no proof shows any,
     /// is not known to.
@@ -682,7 +683,9 @@ impl Kept {
         };
         let joined = pass.joined_judged.is_none() && joined::may_hide(check, pass.exit_code);
         let tests = pass.readers.is_some_and(|by| by >= read::READERS);
+        let reported = pass.report_left == Some(true) || !check.always_reports();
         !joined
+            && reported
             && (tests || !check.reads_test_reports())
             && (pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures())
     }

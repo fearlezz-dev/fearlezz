@@ -1853,6 +1853,12 @@ on_main?: OnMain | null,
  */
 proofs_read?: number | null, 
 /**
+ * Whether its tool left a findings report, where that was noted. An older Fearlezz passed a
+ * tool that left none though it always writes one, so a pass of such a check stands in for a
+ * run only when this says it did.
+ */
+report_left?: boolean | null, 
+/**
  * Whether the last of the commands its step joins ran and gave the exit, for a pass of a
  * check with findings that ended badly: its findings explain that exit only then. An older
  * Fearlezz passed one whose last command never ran and did not say so, so such a pass stands

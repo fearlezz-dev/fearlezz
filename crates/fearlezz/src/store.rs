@@ -20,6 +20,15 @@ use crate::lease::{Lease, Mode};
 use crate::read::READERS;
 use crate::title::Whose;
 
+/// What a run left of the findings report its check reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Report {
+    Left,
+    /// None, though its tool always leaves one, and that alone failed the run.
+    Missing,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Outcome {
@@ -77,6 +86,9 @@ pub(crate) struct RunResult {
     /// False in results stored before that, whose pass may stand on such a report.
     #[serde(default)]
     pub reports_read: bool,
+    /// Whether its tool left a findings report, where that was noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<Report>,
     /// It was judged by a Fearlezz that knows whether the last of joined commands ran. False in
     /// results stored before that, whose findings may have explained that it never did.
     #[serde(default)]
@@ -107,21 +119,27 @@ impl RunResult {
     }
 
     /// A pass of `check` that does not say its findings, JUnit or coverage reports could be read
-    /// to their end, or whose findings may hide a joined command that never ran: the check runs
-    /// once more, and until then this says nothing about its inputs. It is no failure either, so
-    /// the run that replaces it makes nothing unstable. The key stays, since what a person said
-    /// of a check's pictures holds while it does.
+    /// to their end, or that a findings report was there though its tool always leaves one, or
+    /// whose findings may hide a joined command that never ran: the check runs once more, and
+    /// until then this says nothing about its inputs. It is no failure either, so the run that
+    /// replaces it makes nothing unstable. The key stays, since what a person said of a check's
+    /// pictures holds while it does. So does a failure for a missing report alone say nothing
+    /// once the tool may leave none.
     pub(crate) fn may_be_unread(&self, check: &Check) -> bool {
         let findings = !self.reports_read && self.parts.contains_key(FINDINGS_PART);
+        let missing = check.always_reports() && self.report != Some(Report::Left);
         let tests = self.readers < READERS && check.reads_test_reports();
         let joined = !self.joined_judged && crate::joined::may_hide(check, self.exit_code);
-        self.outcome == Outcome::Passed && (findings || tests || joined)
+        match self.outcome {
+            Outcome::Passed => findings || missing || tests || joined,
+            Outcome::Failed => !check.always_reports() && self.report == Some(Report::Missing),
+        }
     }
 
     /// Whether `check` ended well here and failed only for findings or a proof line nobody could
-    /// read. On the base commit such a run still shows which tests pass there and the pictures
-    /// it could list. A coverage report it did not leave, or two pictures of one name, is more
-    /// than that.
+    /// read, or for the findings report its tool did not leave. On the base commit such a run
+    /// still shows which tests pass there and the pictures it could list. A coverage report it did
+    /// not leave, or two pictures of one name, is more than that.
     pub(crate) fn only_unread(&self, check: &Check) -> bool {
         self.exit_code == Some(0)
             && matches!(self.why, Some(Why::Unread(_)))
@@ -670,6 +688,7 @@ mod tests {
             fix: None,
             in_tests: BTreeSet::new(),
             exits: BTreeSet::from([1]),
+            silent: false,
         };
         let before = (
             &spec.read,

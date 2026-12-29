@@ -4,7 +4,7 @@
 [check.golangci-lint]
 run = "golangci-lint run --output.sarif.path=stdout --output.text.path=stderr --show-stats=false ./..."
 stage = "working"
-findings = { read = "sarif", lints = ["golangci"] }
+findings = { read = "sarif", silent = false, lints = ["golangci"] }
 
 [check.gofmt]
 run = "test -z \"$(gofmt -l .)\" || { gofmt -l .; exit 1; }"
