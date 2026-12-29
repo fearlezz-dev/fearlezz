@@ -558,6 +558,14 @@ fn a_failure_after_a_whole_printed_test_case_still_counts() {
             "<system-out><testcase name=\"x\"></system-out><failure/>".to_owned(),
         ),
         (
+            "one with a lone &, no output element",
+            "<testcase name=\"x\">R&D said</testcase><failure/>".to_owned(),
+        ),
+        (
+            "the word skipped and an end",
+            "<system-out><skipped/></testcase></system-out><failure/>".to_owned(),
+        ),
+        (
             "only its end",
             "<system-out></testcase></system-out><failure/>".to_owned(),
         ),
@@ -682,6 +690,35 @@ fn a_printed_test_case_is_no_test() {
         let found = judged(&tests);
         if found != expected {
             wrong.push(format!("{what}: {found:?}, not {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The start of a report a test prints takes the end of the test and the tests after it, so a failure
+/// among them is said of the test that printed it, whatever else it says of itself.
+#[test]
+fn a_failure_after_a_test_that_printed_half_a_report_still_counts() {
+    let half = "<system-out><testcase name=\"x\"><system-out>half</system-out>";
+    let flaky = "<flakyFailure message=\"once\"/>";
+    let mut wrong = Vec::new();
+    for (own, next, ok) in [
+        ("", "<failure/>", false),
+        ("<skipped/>", "<failure/>", false),
+        ("<skipped/>", "<error/>", false),
+        ("<skipped/>", flaky, false),
+        (flaky, "<failure/>", false),
+        ("", "", true),
+    ] {
+        let report = format!(
+            "<testsuite><testcase name=\"p\"/><testcase name=\"a\">{own}{half}</testcase>\
+             <testcase name=\"b\">{next}</testcase></testsuite>"
+        );
+        let config = "\n[check.tests]\nrun = \"cp src/a.xml $FEARLEZZ_OUT/junit.xml\"\nstage = \"working\"\n\
+                      tests = \"junit\"\nflaky_tests = [\"a\"]\n";
+        let (passed, line, out) = ci_line(&repo(config, &[("src/a.xml", &report)]));
+        if passed != ok || !line.contains("  2 tests  ") || out.contains("failed: a") == ok {
+            wrong.push(format!("{own} then {next}: {out}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

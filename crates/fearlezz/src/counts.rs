@@ -457,16 +457,27 @@ const ELEMENTS: [&str; 8] = [
     "flakyError",
 ];
 
+/// How sure it is that a report says something of a test case.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Said {
+    #[default]
+    No,
+    /// It stands inside another element of the case, so the test may only have printed it: it holds
+    /// for a test that did not fail.
+    Perhaps,
+    Surely,
+}
+
 /// The test case a report is in, from its start to its end.
 #[derive(Default)]
 struct Open {
     case: Option<Case>,
-    skipped: bool,
+    skipped: Said,
+    flaky: Said,
     failed: bool,
-    /// What an element says that stands inside another one of the case, so that the test may only
-    /// have printed it: it holds for a test that did not fail.
-    maybe_skipped: bool,
-    maybe_flaky: bool,
+    /// A failure or a flaky attempt stands in a test case it printed. That may as well be a later
+    /// test, when the one it printed never ends, so nothing the test says of itself excuses it.
+    failed_within: bool,
     /// The element of the case that is open, by its name, and how many of that name are.
     inside: Option<(String, usize)>,
     /// How many test cases it printed are open.
@@ -475,22 +486,31 @@ struct Open {
     ended: bool,
 }
 
+/// A test case that ended, and whether it was skipped.
+struct Closed {
+    case: Case,
+    skipped: bool,
+}
+
 impl Open {
-    /// Adds the case to `cases`, or its name to `skips`. Gives its place when it ended inside an
-    /// element of its own: a closing tag the test printed may have ended it.
-    fn close(self, cases: &mut Vec<Case>, skips: &mut Vec<String>) -> Option<usize> {
+    /// Adds the case to `closed`. Gives its place when it ended inside an element of its own and is
+    /// not surely skipped: a closing tag the test printed may have ended it.
+    fn close(self, closed: &mut Vec<Closed>) -> Option<usize> {
         let mut case = self.case?;
-        if self.skipped || self.maybe_skipped && !self.failed {
-            skips.push(case.name);
-            None
-        } else {
-            case.flaky |= self.maybe_flaky && !self.failed;
-            // nextest, by default, writes a `<failure>` beside the flaky attempts as well
-            // (and exits non zero, which fails the check on its own).
-            case.failed = self.failed && !case.flaky;
-            cases.push(case);
-            self.inside.and_then(|_| cases.len().checked_sub(1))
-        }
+        let failed = self.failed || self.failed_within;
+        let holds = |said| match said {
+            Said::No => false,
+            Said::Perhaps => !failed,
+            Said::Surely => !self.failed_within,
+        };
+        case.flaky = holds(self.flaky);
+        // nextest, by default, writes a `<failure>` beside the flaky attempts as well
+        // (and exits non zero, which fails the check on its own).
+        case.failed = failed && !case.flaky;
+        let skipped = holds(self.skipped);
+        let at = closed.len();
+        closed.push(Closed { case, skipped });
+        (self.inside.is_some() && self.skipped != Said::Surely).then_some(at)
     }
 
     /// Whether a test case that starts here is one the test printed.
@@ -498,9 +518,13 @@ impl Open {
         self.case.is_some() && !self.ended
     }
 
-    /// Whether what stands here is the report's own word on the case.
-    fn sure(&self) -> bool {
-        self.inside.is_none() && self.printed == 0
+    /// How sure it is that what stands here is the report's own word on the case.
+    fn sure(&self) -> Said {
+        match (self.printed, &self.inside) {
+            (0, None) => Said::Surely,
+            (0, Some(_)) => Said::Perhaps,
+            _ => Said::No,
+        }
     }
 
     /// The element `name`, no test case, starts.
@@ -527,19 +551,18 @@ impl Open {
 }
 
 /// The test cases of one report that were not skipped, the names of the others going to
-/// `skips`: those with a `<failure>` or `<error>`
-/// inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
+/// `skips`: those with a `<failure>` or `<error>` inside failed, and those with a `<flakyFailure>` or `<flakyError>` (Surefire's word for a
 /// failed attempt before a pass, which Playwright and nextest write too) passed only on a
 /// rerun. A `<rerunFailure>` comes after a `<failure>`, so a test that failed its reruns too
 /// is a failure. A report cut short (a runner that crashed) gives the cases up to the cut. Also
 /// whether it is a JUnit report at all, and how it breaks off.
 ///
-/// A test case inside another is one the test printed without escaping it: it is no test and ends
-/// nothing. A failure in it may be the test's own, after markup that hides where the printed one
-/// ends, so it fails the test.
+/// A test case inside another is one the test printed without escaping it: it is no test, and a
+/// whole one does not end the test. A failure in it may be the test's own or a later test's, after
+/// markup that hides where the printed one ends, so it fails the test.
 fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<String>) {
     let mut xml = Xml::new(text, &ELEMENTS);
-    let mut cases = Vec::new();
+    let mut closed = Vec::new();
     let mut open = Open::default();
     // The last case a closing tag it printed may have ended: a failure outside any case is taken for
     // its own.
@@ -551,10 +574,10 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
         let event = xml.next();
         // Comments and CDATA may hold any text.
         if !matches!(event, Some(Event::Comment(_) | Event::CData(_))) {
-            // Closing tags that what was read as something else took with it.
+            // Closing tags that what was read as something else took with it, all but the event's own.
             let read = text.get(from..xml.at()).unwrap_or_default();
-            let read = read.strip_prefix(CASE_ENDS).unwrap_or(read);
-            for _ in read.matches(CASE_ENDS) {
+            let own = matches!(&event, Some(Event::End(tag)) if tag.name().as_ref() == "testcase");
+            for _ in read.matches("</testcase").skip(usize::from(own)) {
                 match open.printed.checked_sub(1) {
                     Some(printed) => open.printed = printed,
                     None => open.ended = true,
@@ -573,11 +596,11 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                 continue;
             }
             Some(Event::End(_)) => {
-                cut = std::mem::take(&mut open).close(&mut cases, skips).or(cut);
+                cut = std::mem::take(&mut open).close(&mut closed).or(cut);
                 continue;
             }
             None => {
-                open.close(&mut cases, skips);
+                open.close(&mut closed);
                 break;
             }
             Some(_) => continue,
@@ -602,27 +625,24 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                     output: None,
                 };
                 if empty {
-                    cases.push(case);
+                    let skipped = false;
+                    closed.push(Closed { case, skipped });
                 } else {
                     // One still open lost its closing tag to a mistake.
-                    cut = std::mem::take(&mut open).close(&mut cases, skips).or(cut);
+                    cut = std::mem::take(&mut open).close(&mut closed).or(cut);
                     open.case = Some(case);
                 }
                 continue;
             }
-            "skipped" if open.sure() => open.skipped = true,
-            "skipped" => open.maybe_skipped |= open.printed == 0,
+            "skipped" => open.skipped = open.skipped.max(open.sure()),
+            "failure" | "error" | "flakyFailure" | "flakyError" if open.printed > 0 => {
+                open.failed_within = true;
+            }
+            "flakyFailure" | "flakyError" => open.flaky = open.flaky.max(open.sure()),
             "failure" | "error" if open.case.is_some() => open.failed = true,
             "failure" | "error" => {
-                if let Some(case) = cut.and_then(|at| cases.get_mut(at)) {
-                    (case.failed, case.flaky) = (true, false);
-                }
-            }
-            "flakyFailure" | "flakyError" => {
-                let sure = open.sure();
-                if let Some(case) = &mut open.case {
-                    case.flaky |= sure;
-                    open.maybe_flaky |= !sure;
+                if let Some(of) = cut.and_then(|at| closed.get_mut(at)) {
+                    (of.case.failed, of.case.flaky, of.skipped) = (true, false, false);
                 }
             }
             _ => {}
@@ -631,11 +651,11 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             open.enter(tag.local_name().as_ref());
         }
     }
+    let (skipped, ran): (Vec<_>, Vec<_>) = closed.into_iter().partition(|c| c.skipped);
+    skips.extend(skipped.into_iter().map(|c| c.case.name));
+    let cases = ran.into_iter().map(|c| c.case).collect();
     (cases, ours, xml.breaks_off())
 }
-
-/// How the closing tag of a test case starts.
-const CASE_ENDS: &str = "</testcase";
 
 #[cfg(test)]
 mod tests {
