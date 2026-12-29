@@ -505,6 +505,422 @@ fn a_failure_after_a_printed_test_case_still_counts() {
     assert!(out.stdout.contains("failed: a\n"), "{}", out.stdout);
 }
 
+/// What a check says of a JUnit report whose runner ends well: whether it passed, its count of tests
+/// and the tests it names as failed.
+fn judged(tests: &str) -> (bool, String, Vec<String>) {
+    let report = format!("<testsuite name=\"s\">{tests}</testsuite>\n");
+    let (ok, line, out) = ci_line(&reports(
+        "cp \"$OLDPWD\"/src/* .",
+        &[("src/a.xml", &report)],
+    ));
+    let counts =
+        |part: &&str| part.starts_with(|c: char| c.is_ascii_digit()) && part.contains(" test");
+    let counted = line.split("  ").find(counts);
+    let failed = out.lines().filter_map(|l| {
+        let (_, name) = l.split_once("failed: ")?;
+        Some(name.to_owned())
+    });
+    (ok, counted.unwrap_or(&line).to_owned(), failed.collect())
+}
+
+/// A whole test case a test prints, unescaped, ends nothing and is no test, so what the report says
+/// after it is still of the test that printed it, though the runner ends well.
+#[test]
+fn a_failure_after_a_whole_printed_test_case_still_counts() {
+    let printed = "<testcase name=\"x\">said</testcase>";
+    let whole = "<testsuites><testsuite name=\"p\"><testcase name=\"x\"><system-out>x</system-out></testcase>\
+                 <testcase name=\"y\"/></testsuite></testsuites>";
+    let mut wrong = Vec::new();
+    for (what, a) in [
+        (
+            "a failure",
+            format!("<system-out>{printed}</system-out><failure/>"),
+        ),
+        (
+            "an error",
+            format!("<system-err>{printed}</system-err><error message=\"no\">at a</error>"),
+        ),
+        (
+            "two",
+            format!("<system-out>{printed}{printed}</system-out><failure/>"),
+        ),
+        (
+            "a report",
+            format!("<system-out>{whole}</system-out><failure/>"),
+        ),
+        (
+            "one in another",
+            format!("<system-out><testcase name=\"y\">{printed}</testcase></system-out><failure/>"),
+        ),
+        ("no output element", format!("{printed}<failure/>")),
+        (
+            "only its start",
+            "<system-out><testcase name=\"x\"></system-out><failure/>".to_owned(),
+        ),
+        (
+            "one with a lone &, no output element",
+            "<testcase name=\"x\">R&D said</testcase><failure/>".to_owned(),
+        ),
+        (
+            "the word skipped and an end",
+            "<system-out><skipped/></testcase></system-out><failure/>".to_owned(),
+        ),
+        (
+            "only its end",
+            "<system-out></testcase></system-out><failure/>".to_owned(),
+        ),
+        (
+            "the end of a report",
+            "<system-out></system-out></testcase></system-out><failure/>".to_owned(),
+        ),
+        (
+            "one whose end a stray < took",
+            "<system-out><testcase name=\"x\">a <</testcase></system-out><failure/>".to_owned(),
+        ),
+        (
+            "a skipped one",
+            "<system-out><testcase name=\"x\"><skipped/></testcase></system-out><failure/>"
+                .to_owned(),
+        ),
+        (
+            "the word skipped alone",
+            "<system-out><skipped/></system-out><failure/>".to_owned(),
+        ),
+        ("in its failure", format!("<failure>{printed}</failure>")),
+        (
+            "the word skipped after a closing tag of its output",
+            "<system-out></system-out><skipped/></system-out><failure/>".to_owned(),
+        ),
+        (
+            "the word skipped between tags of its output that nest",
+            "<system-out></system-out><skipped/><system-out></system-out><failure/>".to_owned(),
+        ),
+        (
+            "tags of its output and the word skipped in its failure",
+            "<system-out><system-out></system-out><failure><testcase name=\"x\"></system-out><skipped/></failure>"
+                .to_owned(),
+        ),
+        (
+            "before its failure and in it",
+            format!("<system-out>{printed}</system-out><failure>{printed}</failure>"),
+        ),
+    ] {
+        let found = judged(&format!(
+            "<testcase name=\"a\">{a}</testcase><testcase name=\"b\"><system-out>ok</system-out></testcase>"
+        ));
+        let expected = (false, "2 tests".to_owned(), vec!["a".to_owned()]);
+        if found != expected {
+            wrong.push(format!("{what}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Printed test cases count as none, and the tests that print them pass, are skipped or fail as
+/// ever; so do the ones after them.
+#[test]
+fn a_printed_test_case_is_no_test() {
+    let printed = "<testcase name=\"x\">said</testcase>";
+    let b = "<testcase name=\"b\"><failure/></testcase>";
+    let tail = "<testcase name=\"a\"><system-out></system-out></testcase></system-out>";
+    let print =
+        |more: &str| format!("<testcase name=\"a\"><system-out>{more}</system-out></testcase>");
+    let mut wrong = Vec::new();
+    for (what, tests, count, failed) in [
+        ("printed whole", print(printed), "1 test", vec![]),
+        (
+            "printed empty",
+            print("<testcase name=\"x\"/>"),
+            "1 test",
+            vec![],
+        ),
+        (
+            "printed skipped",
+            print("<testcase name=\"x\"><skipped/></testcase>"),
+            "1 test",
+            vec![],
+        ),
+        (
+            "escaped",
+            print("&lt;testcase name=\"x\"&gt;&lt;/testcase&gt;"),
+            "1 test",
+            vec![],
+        ),
+        (
+            "in CDATA",
+            print("<![CDATA[<testcase name=\"x\"></testcase>]]>"),
+            "1 test",
+            vec![],
+        ),
+        (
+            "the next one failed",
+            format!("{}{b}", print(printed)),
+            "2 tests",
+            vec!["b"],
+        ),
+        (
+            "the next one failed, only its start printed",
+            format!("{}{b}", print("<testcase name=\"x\">")),
+            "2 tests",
+            vec!["b"],
+        ),
+        (
+            "a stray < before the end of the output",
+            format!("{}{b}", print("a < b")),
+            "2 tests",
+            vec!["b"],
+        ),
+        (
+            "skipped after it printed one",
+            format!(
+                "<testcase name=\"a\"><system-out>{printed}</system-out><skipped/></testcase><testcase name=\"c\"/>"
+            ),
+            "1 test",
+            vec![],
+        ),
+        (
+            "whole after a closing tag, in one that failed",
+            format!(
+                "<testcase name=\"a\"><system-out></testcase>{printed}</system-out><failure/></testcase>"
+            ),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "whole after a closing tag in an attribute, in one that failed",
+            format!(
+                "<testcase name=\"a\"><properties><property value=\"</testcase>\"/></properties>\
+                 <system-out>{printed}</system-out><failure/></testcase>"
+            ),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "whole after the end of a report, in one that failed",
+            format!(
+                "<testcase name=\"a\"><system-out></system-out></testcase>{printed}</system-out><failure/></testcase>"
+            ),
+            "2 tests",
+            vec!["x"],
+        ),
+        (
+            "a suite's own error after its tests",
+            "<testcase name=\"a\"></testcase><error/>".to_owned(),
+            "1 test",
+            vec![],
+        ),
+        (
+            "in its failure, after a closing tag",
+            format!(
+                "<testcase name=\"a\"><system-out></testcase></system-out><failure>{printed}</failure></testcase>"
+            ),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "only its start in its failure, after a closing tag",
+            "<testcase name=\"a\"><system-out></testcase></system-out><failure><testcase name=\"x\"></failure></testcase>"
+                .to_owned(),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "in the output after its failure, after a closing tag",
+            format!(
+                "<testcase name=\"a\"><system-out></testcase></system-out><failure/><system-err>{printed}</system-err></testcase>"
+            ),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "only its start in the output after its failure, after two closing tags",
+            "<testcase name=\"a\"><system-out></testcase></testcase></system-out><failure/>\
+             <system-err><testcase name=\"x\"></system-err></testcase>"
+                .to_owned(),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "the word skipped after a closing tag and the start of another",
+            "<testcase name=\"a\"><system-out></testcase><testcase name=\"x\"><skipped/></system-out><failure/></testcase>"
+                .to_owned(),
+            "2 tests",
+            vec!["x"],
+        ),
+        (
+            "whole in the output after its failure, after the end of a report",
+            format!("{tail}<failure/><system-err>{printed}</system-err></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "empty in the output after its failure, after the end of a report",
+            format!("{tail}<failure/><system-err><testcase name=\"x\"/></system-err></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "only its start in the output after its failure, after the end of a report",
+            format!("{tail}<failure/><system-err><testcase name=\"x\"></system-err></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "after a closing tag in its failure, after the end of a report",
+            format!("{tail}<failure></failure><testcase name=\"x\"></failure></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "after a suite's own error",
+            "<testcase name=\"a\"></testcase><error>no</error><testcase name=\"b\"></testcase>".to_owned(),
+            "2 tests",
+            vec![],
+        ),
+        (
+            "a todo that fails, as Node's runner writes it",
+            "<testcase name=\"later\"><skipped type=\"todo\" message=\"true\"/>\
+             <failure type=\"testCodeFailure\" message=\"not built yet\">at a</failure></testcase>\
+             <testcase name=\"b\"/>"
+                .to_owned(),
+            "1 test",
+            vec![],
+        ),
+        (
+            "one that may fail, as Catch2 writes it",
+            "<testcase name=\"later\"><skipped message=\"TEST_CASE tagged with !mayfail\"/>\
+             <failure message=\"f() == 0\" type=\"CHECK\">FAILED:</failure></testcase>\
+             <testcase name=\"b\"/>"
+                .to_owned(),
+            "1 test",
+            vec![],
+        ),
+        (
+            "Catch2's words printed in one that failed",
+            "<testcase name=\"a\"><system-out><skipped message=\"TEST_CASE tagged with !mayfail\"/></system-out>\
+             <failure/></testcase>"
+                .to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
+        (
+            "a suite's own error after a test whose tags do not nest",
+            "<testcase name=\"a\"><system-out><skipped></system-out></testcase><error/>".to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
+        (
+            "a printed todo in one that failed",
+            "<testcase name=\"a\"><system-out><skipped type=\"todo\"/></system-out><failure/></testcase>"
+                .to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
+        (
+            "a todo after a closing tag of the output, in one that failed",
+            "<testcase name=\"a\"><system-out></system-out><skipped type=\"todo\"/></system-out><failure/></testcase>"
+                .to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
+        // Nothing tells it from the test's own.
+        (
+            "printed with its failure",
+            print("<testcase name=\"x\"><failure/></testcase>"),
+            "1 test",
+            vec!["a"],
+        ),
+    ] {
+        let failed: Vec<String> = failed.into_iter().map(String::from).collect();
+        let expected = (failed.is_empty(), count.to_owned(), failed);
+        let found = judged(&tests);
+        if found != expected {
+            wrong.push(format!("{what}: {found:?}, not {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The start of a report a test prints takes the end of the test and the tests after it, so a failure
+/// among them is said of the test that printed it, whatever else it says of itself.
+#[test]
+fn a_failure_after_a_test_that_printed_half_a_report_still_counts() {
+    let half = "<system-out><testcase name=\"x\"><system-out>half</system-out>";
+    let flaky = "<flakyFailure message=\"once\"/>";
+    let mut wrong = Vec::new();
+    for (own, next, ok) in [
+        ("", "<failure/>", false),
+        ("<skipped/>", "<failure/>", false),
+        ("<skipped/>", "<error/>", false),
+        ("<skipped/>", flaky, false),
+        (flaky, "<failure/>", false),
+        ("", "", true),
+    ] {
+        let report = format!(
+            "<testsuite><testcase name=\"p\"/><testcase name=\"a\">{own}{half}</testcase>\
+             <testcase name=\"b\">{next}</testcase></testsuite>"
+        );
+        let config = "\n[check.tests]\nrun = \"cp src/a.xml $FEARLEZZ_OUT/junit.xml\"\nstage = \"working\"\n\
+                      tests = \"junit\"\nflaky_tests = [\"a\"]\n";
+        let (passed, line, out) = ci_line(&repo(config, &[("src/a.xml", &report)]));
+        if passed != ok || !line.contains("  2 tests  ") || out.contains("failed: a") == ok {
+            wrong.push(format!("{own} then {next}: {out}"));
+        }
+    }
+    // The next one prints a closing tag of the output too, which ends what the first one printed.
+    for own in ["<skipped/>", flaky] {
+        let report = format!(
+            "<testsuite><testcase name=\"a\">{own}<system-out><system-out><testcase name=\"x\"></system-out></testcase>\
+             <testcase name=\"b\"><system-out></system-out></system-out><failure/></testcase></testsuite>"
+        );
+        let config = "\n[check.tests]\nrun = \"cp src/a.xml $FEARLEZZ_OUT/junit.xml\"\nstage = \"working\"\n\
+                      tests = \"junit\"\nflaky_tests = [\"a\"]\n";
+        let (passed, _, out) = ci_line(&repo(config, &[("src/a.xml", &report)]));
+        if passed || !out.contains("failed: a") {
+            wrong.push(format!("{own} then a closing tag: {out}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An attempt a test only prints as one that passed on a rerun does not make its own failure one
+/// `flaky_tests` lets pass, while its own attempts still do.
+#[test]
+fn a_printed_flaky_attempt_excuses_no_failure() {
+    let flaky = "<flakyFailure message=\"once\"/>";
+    for (a, ok) in [
+        (
+            format!("<system-out><testcase name=\"x\">{flaky}</testcase></system-out><failure/>"),
+            false,
+        ),
+        (
+            format!("{flaky}<system-out><testcase name=\"x\">said</testcase></system-out>"),
+            true,
+        ),
+        (
+            format!(
+                "{flaky}<system-out><testcase name=\"x\">said</testcase></system-out><failure/>"
+            ),
+            true,
+        ),
+        // With tags that do not nest, whose the failure is is not sure.
+        (
+            format!("{flaky}<system-out><br></system-out><failure/>"),
+            false,
+        ),
+        // As nextest writes it.
+        (format!("<failure/>{flaky}"), true),
+    ] {
+        let report = format!(
+            "<testsuite><testcase name=\"a\">{a}</testcase><testcase name=\"b\"/></testsuite>"
+        );
+        let config = "\n[check.tests]\nrun = \"cp src/a.xml $FEARLEZZ_OUT/junit.xml\"\nstage = \"working\"\n\
+                      tests = \"junit\"\nflaky_tests = [\"a\"]\n";
+        let (passed, _, out) = ci_line(&repo(config, &[("src/a.xml", &report)]));
+        assert_eq!(passed, ok, "{a}: {out}");
+    }
+}
+
 /// Quotes and tags in an attribute that is written well, and quotes too many in a tag that
 /// loses nothing by them.
 #[test]
@@ -639,8 +1055,8 @@ fn a_junit_report_that_cannot_be_read_past_a_mistake_fails_the_check() {
     }
 }
 
-/// A pass an older Fearlezz kept may stand on a report cut short; one that counts its tests in
-/// what the runner printed never did.
+/// A pass an older Fearlezz kept may stand on a report cut short, or on a failure after a test case
+/// a test printed; one that counts its tests in what the runner printed never did.
 #[test]
 fn a_stored_pass_with_junit_from_an_older_fearlezz_runs_once_more() {
     for (config, once_more) in [(JUNIT, true), (CARGO, false)] {
@@ -656,6 +1072,10 @@ fn a_stored_pass_with_junit_from_an_older_fearlezz_runs_once_more() {
         edit_stored(&repo, |r| {
             r.as_object_mut().unwrap().remove("readers");
         });
+        assert_eq!(reused(), !once_more);
+        assert!(reused());
+        // One that failed a report cut short, but let a printed test case end a test.
+        edit_stored(&repo, |r| r["readers"] = 1.into());
         assert_eq!(reused(), !once_more);
         assert!(reused());
     }
