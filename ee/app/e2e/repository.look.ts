@@ -6,9 +6,9 @@
 
 import { type Page, expect, test } from "@playwright/test";
 import type { Admin } from "../src/admin";
-import type { Listed, Listing } from "../src/proof";
+import type { Listed, Listing, Snapshot } from "../src/proof";
 import { serve, settled, show } from "./host";
-import { ADMIN_STATES, REPOSITORY_PATH, REPOSITORY_STATES } from "./states";
+import { ADMIN, ADMIN_STATES, REPOSITORY, REPOSITORY_PATH, REPOSITORY_STATES, WORK } from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -754,11 +754,29 @@ test("while asked to accept, Enter on another button presses that one and accept
 
 test("while asked to accept, Enter on a link follows it and accepts nothing", async ({ page }) => {
   const { full, accepted, confirm, admin } = await asking(page);
+  const { path, branch, pull, title, run, weakened } = full.weaker[0]!;
+  // The work the link leads to has a live connection of its own, beside the repository's: the same
+  // weaker proof, which an admin could accept there too.
+  const there = structuredClone(WORK["weaker-proof"]!.world.live) as Snapshot;
+  there.work = { repository: REPOSITORY, branch, pull: { number: pull!, title } };
+  there.runs[0]!.id = run!;
+  Object.assign(there.review!, { weakened, to_accept: run });
+  await page.routeWebSocket((url) => url.pathname === `/live${path}`, (socket) => socket.send(JSON.stringify(there)));
+  await page.route("**/api/v2/viewer/**", (route) => route.fulfill({ json: ADMIN }));
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
   await page.keyboard.press("a");
   await expect(confirm).toHaveCount(1);
   await admin.locator("[data-weaker-work] .ad-name").focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL((url) => url.pathname === full.weaker[0]!.path);
+  await expect(page).toHaveURL((url) => url.pathname === path);
+  expect(accepted).toEqual([]);
+  // The work itself is shown there, ready to accept, and still nothing is asked or accepted.
+  await expect(page.locator("[data-title]")).toHaveText(title);
+  await expect(page.locator("[data-accept]")).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await page.waitForTimeout(100);
+  expect(errors).toEqual([]);
   expect(accepted).toEqual([]);
 });
 
