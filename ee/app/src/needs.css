@@ -60,7 +60,7 @@
 .ny-starts li { min-width: 0; overflow-wrap: anywhere; }
 .ny-starts :is(a, button) { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .ny-starts button { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
-.ny-starts :is(a, button):focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.ny-starts :is(a, button, p):focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
 
 /* A phone: the overview is one list grouped by kind, its links wide enough for a thumb. */
 @media (max-width: 720px) {

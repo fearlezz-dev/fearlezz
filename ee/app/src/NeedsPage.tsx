@@ -9,7 +9,7 @@
 // The host says what waits; the page reads it again while it is shown and when a person comes back
 // to it (`keepReading`).
 
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
 import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietHead, quietLine, startsShown, startsUnreadLine, tabTitle, titleOf } from "./needs";
@@ -210,9 +210,22 @@ function Starts(props: { home: Home }) {
   const starts = () => props.home.starts;
   const said = createMemo(() => startsShown(starts(), all()));
   const unread = () => startsUnreadLine(props.home);
+  let line: HTMLElement | undefined;
+  // When all it shows went too old to show, the focus in it goes to what it says instead. Asked
+  // before the links leave, moved after.
+  createComputed(
+    on(
+      () => starts().length > 0,
+      (some) => {
+        if (some || !line?.contains(document.activeElement)) return;
+        queueMicrotask(() => line?.querySelector<HTMLElement>("[data-starts-unread]")?.focus());
+      },
+      { defer: true },
+    ),
+  );
   return (
     <Show when={starts().length > 0 || unread()}>
-      <section class="ny-starts" aria-labelledby="ny-starts" data-starts>
+      <section ref={line} class="ny-starts" aria-labelledby="ny-starts" data-starts>
         <h2 id="ny-starts">Workflows to start on GitHub</h2>
         <ul role="list">
           {/* One list, named by address, so a link stays the same one, and keeps the focus, whatever
@@ -241,7 +254,7 @@ function Starts(props: { home: Home }) {
           <Rest more={said().more} all={all()} toggle={() => setAll(!all())} />
         </Show>
         <Show when={unread()}>
-          <p role="status" data-starts-unread>
+          <p role="status" tabindex="-1" data-starts-unread>
             {unread()}
           </p>
         </Show>

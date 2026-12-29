@@ -11,8 +11,10 @@
 //!
 //! What a webhook said is held and no read confirmed yet, and what was read too long ago, may
 //! still wait: such a repository is named as not known (`Known::unread`), without what was read of
-//! it, until GitHub answers. One the schedule only looks through by itself is not, also when that
-//! read fails: nothing says that it holds any.
+//! it, until GitHub answers. A webhook that a held workflow runs says nothing of the others of its
+//! commit, so the read after it settles that, and only when it fails is the repository named. One
+//! the schedule only looks through by itself is not, also when that read fails: nothing says that
+//! it holds any.
 //!
 //! A repository that holds none costs one call, and two more when no installation token of it is
 //! kept (`github::installation_token`). One that holds some costs at most 44: those two, two lists,
@@ -72,7 +74,8 @@ const SHOWN: &str = "SELECT s.repo, s.repository, s.pull, s.title, s.url, s.sinc
      WHERE s.repo IN (SELECT value FROM json_each(?1)) AND r.read > ?2";
 
 /// Those of the repositories `?1` (a JSON list) that may hold some the host does not know now: a
-/// webhook said so since the last read, or what is stored was read at `?2` at the latest. Only
+/// webhook said so since the last read, the read after one was started failed, or what is stored
+/// was read at `?2` at the latest. Only
 /// while the schedule still reads them, which it does where the app is installed.
 const UNREAD: &str = "SELECT r.repo FROM start_reads r \
      WHERE r.repo IN (SELECT value FROM json_each(?1)) \
@@ -157,23 +160,37 @@ pub(crate) async fn hint(env: &Env, repo: &str) -> worker::Result<()> {
 }
 
 /// Drops what `moved` on in the repository `repo` (lowercased), which is then read again soon,
-/// and what a read under way found: GitHub may have answered it before.
+/// and what a read under way found: GitHub may have answered it before. One dropped because a
+/// workflow of it runs may have others held still, which that read has to say (`recheck`); where
+/// it was too old to show already, that is not known until then.
 pub(crate) async fn drop_moved(env: &Env, repo: &str, moved: Moved<'_>) -> worker::Result<()> {
     let db = env.d1("DB")?;
     let (column, value) = match moved {
         Moved::Head(head) => ("head", head.into()),
         Moved::Pull(pull) => ("pull", (pull as f64).into()),
     };
+    let others = matches!(moved, Moved::Head(_));
     let bound = [repo.into(), value];
+    let [repo, value] = bound.clone();
+    let dropped = format!("EXISTS (SELECT 1 FROM starts WHERE repo = ?1 AND {column} = ?2)");
     db.batch(vec![
         db.prepare(format!(
             "UPDATE start_reads SET hinted = hinted + 1, \
-             due = CASE WHEN EXISTS (SELECT 1 FROM starts WHERE repo = ?1 AND {column} = ?2) THEN 0 ELSE due END \
+             due = CASE WHEN {dropped} THEN 0 ELSE due END, \
+             recheck = CASE WHEN ?3 AND {dropped} THEN 1 ELSE recheck END, \
+             held = CASE WHEN ?3 AND COALESCE(read, 0) <= ?4 AND {dropped} THEN 1 ELSE held END \
              WHERE repo = ?1"
         ))
+        .bind(&[
+            repo,
+            value,
+            f64::from(u8::from(others)).into(),
+            ((now() - TRUSTED) as f64).into(),
+        ])?,
+        db.prepare(format!(
+            "DELETE FROM starts WHERE repo = ?1 AND {column} = ?2"
+        ))
         .bind(&bound)?,
-        db.prepare(format!("DELETE FROM starts WHERE repo = ?1 AND {column} = ?2"))
-            .bind(&bound)?,
     ])
     .await?;
     Ok(())
@@ -262,7 +279,7 @@ async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> 
     statements.push(
         db.prepare(
             "UPDATE start_reads SET due = ?3, read = COALESCE(?4, read), \
-             held = CASE WHEN ?4 IS NULL THEN held ELSE 0 END \
+             held = CASE WHEN ?4 IS NULL THEN MAX(held, recheck) ELSE 0 END, recheck = 0 \
              WHERE repo = ?1 AND hinted = ?2",
         )
         .bind(&[

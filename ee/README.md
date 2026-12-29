@@ -337,7 +337,7 @@ people who may write there. It stays the same line when the last ask leaves or a
 it keeps the focus and stays open. They are no asks: no count, badge or notification has them, and
 the host never starts one. With nothing else to do the overview says "Only workflows to start" instead of
 "Nothing needs you". Where some may wait that the host does not know now, the same line says so
-with the repository's name (`Home::starts_unread`), to the same people and in no count, and the
+with the repository's name, or how many there are (`Home::starts_unread`), to the same people and in no count, and the
 overview then says "Workflows may wait to start". What counts is `fearlezz_proof::starts`: GitHub calls such a run `completed` as
 `action_required`, which its docs do not explain, so it must also be started by `pull_request`, at the
 newest commit of exactly one open pull request, the newest of its workflow there, and without a job.
@@ -353,7 +353,8 @@ runs, a new commit or a closed pull request drops its own at once, and what was 
 hours is not shown; a read that failed, that a webhook overtook, or for which the app has no token,
 does not count as one. A repository with some shown before and not read for two hours, or where a
 webhook said a run is held and no read counted since, is one the host does not know, until a read
-counts. One it only looks through by itself is never named so, also when that read fails. A read
+counts. When a workflow of a commit that was shown runs, others of it may still be held: nothing is
+said of that unless the read after it fails or cannot be made. One it only looks through by itself is never named so, also when that read fails. A read
 sees the newest 100 held runs and the 100 open pull requests updated last, looks at the first 10 of
 them that may wait, and at 3 held runs of each. In a repository with more, an older pull request
 that still waits is left out, also one that was shown before, and the page does not say so.
