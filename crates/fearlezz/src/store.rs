@@ -77,6 +77,10 @@ pub(crate) struct RunResult {
     /// False in results stored before that, whose pass may stand on such a report.
     #[serde(default)]
     pub reports_read: bool,
+    /// It was judged by a Fearlezz that knows whether the last of joined commands ran. False in
+    /// results stored before that, whose findings may have explained that it never did.
+    #[serde(default)]
+    pub joined_judged: bool,
     /// The [`READERS`] that judged its test and coverage reports; 0 in results stored before
     /// one that breaks off failed its check.
     #[serde(default)]
@@ -103,13 +107,15 @@ impl RunResult {
     }
 
     /// A pass of `check` that does not say its findings, JUnit or coverage reports could be read
-    /// to their end: the check runs once more, and until then this says nothing about its
-    /// inputs. It is no failure either, so the run that replaces it makes nothing unstable. The
-    /// key stays, since what a person said of a check's pictures holds while it does.
+    /// to their end, or whose findings may hide a joined command that never ran: the check runs
+    /// once more, and until then this says nothing about its inputs. It is no failure either, so
+    /// the run that replaces it makes nothing unstable. The key stays, since what a person said
+    /// of a check's pictures holds while it does.
     pub(crate) fn may_be_unread(&self, check: &Check) -> bool {
         let findings = !self.reports_read && self.parts.contains_key(FINDINGS_PART);
         let tests = self.readers < READERS && check.reads_test_reports();
-        self.outcome == Outcome::Passed && (findings || tests)
+        let joined = !self.joined_judged && crate::joined::may_hide(check, self.exit_code);
+        self.outcome == Outcome::Passed && (findings || tests || joined)
     }
 
     /// Whether `check` ended well here and failed only for findings or a proof line nobody could

@@ -5,7 +5,7 @@
 //! break another.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -209,6 +209,28 @@ impl Reader {
         };
         let written = out.join(file).metadata().ok()?;
         Some((written.modified().ok()?, written.len()))
+    }
+
+    /// The files in `out` its tool may leave the findings in, the first that is there holding
+    /// them.
+    pub(crate) fn places(self, out: &Path) -> Vec<PathBuf> {
+        let source = self.format().source;
+        let file = match source {
+            Source::Out { file, .. } => Some(file),
+            Source::Stdout | Source::Output | Source::Glob(_) => None,
+        };
+        let stdout = source.reads_stdout().then_some(crate::read::STDOUT);
+        file.into_iter()
+            .chain(stdout)
+            .map(|name| out.join(name))
+            .collect()
+    }
+
+    /// Whether `text` holds what this reads: a finding, or a report it cannot read whole.
+    pub(crate) fn reads(self, text: &str, in_tests: &InTests) -> bool {
+        let format = self.format();
+        let (found, errors) = (format.parse)(text, format.levels, in_tests);
+        !found.is_empty() || !errors.is_empty()
     }
 
     /// Whether the tool's own words allow that it failed for what it found: cargo says how its
