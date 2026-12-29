@@ -875,6 +875,12 @@ fn a_check_is_gone_when_its_project_moved_to_where_no_proof_leaves_it_out() {
             lost("build/ee", "vendor/ee"),
         ),
         (
+            "below the root, which is no project though it reads all of it",
+            &VENDORED,
+            "inputs = [\"**\"]",
+            lost("build/ee", "vendor/ee"),
+        ),
+        (
             "with the check off for every project",
             &VENDORED,
             OFF,

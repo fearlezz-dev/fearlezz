@@ -228,7 +228,7 @@ fn weakenings(base: &Config, head: &Config, files: &[String], went: &Went) -> Ve
         fanned: _,
         // In `lost_report` below.
         shared_report: _,
-        // Both in `switched_off` below, the markers in `left_behind` too.
+        // Both in `switched_off` below, the markers in `left_out` and `left_behind` too.
         shared_off: _,
         markers: _,
     } = base;
@@ -485,7 +485,7 @@ fn switched_off(
 /// How the base's check `b`, whose folder is no longer a project, is lost because git shows its
 /// project moved to where `no_proof` leaves out the file that marks it, so that it is no project
 /// there. Only where the base's `no_proof` left it out too: a glob that newly does is named itself.
-/// Nothing is lost while the check of a project above reads it there, and nothing is sure when a new
+/// Nothing is lost while the check of a project above reads that file there, and nothing is sure when a new
 /// project that has the check on has the same marking file, since that may be where it went.
 fn left_out(
     (base, b): (&Config, &config::Check),
@@ -513,14 +513,10 @@ fn left_out(
     {
         return None;
     }
-    let read_there = head
-        .checks
-        .iter()
-        .filter(|c| head.copied_from(c) == Some(id))
-        .any(|c| {
-            let above = c.command.dir.as_deref().unwrap_or(".");
-            within(above, folder).is_some() && c.reads(place)
-        });
+    let read_there = marked_by(now, marks, files)
+        .filter(|project| within(project, folder).is_some())
+        .filter_map(|project| copy_in(head, id, project))
+        .any(|above| above.reads(place));
     let elsewhere = marked_by(now, marks, files)
         .filter(|project| runs_in(head, id, project) && !had.iter().any(|f| f == project))
         .any(|project| went.alike(&at(project, marked), place));
@@ -585,14 +581,19 @@ fn place_of(folder: &str) -> String {
     }
 }
 
-/// Whether `head` has the copy of the check `id` for `folder`, by its name, since its own table may
-/// run it in another folder.
-fn runs_in(head: &Config, id: &str, folder: &str) -> bool {
+/// The copy `head` has of the check `id` for `folder`, by its name, since its own table may run it
+/// in another folder.
+fn copy_in<'a>(head: &'a Config, id: &str, folder: &str) -> Option<&'a config::Check> {
     let copy = match folder {
         "." => id.to_owned(),
         _ => format!("{id}/{folder}"),
     };
-    head.checks.iter().any(|c| c.id == copy)
+    head.checks.iter().find(|c| c.id == copy)
+}
+
+/// Whether `head` has the copy of the check `id` for `folder`: see [`copy_in`].
+fn runs_in(head: &Config, id: &str, folder: &str) -> bool {
+    copy_in(head, id, folder).is_some()
 }
 
 /// The `folders` of a check with `each` that are projects by the file `marks`: without any, the
