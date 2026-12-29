@@ -20,7 +20,7 @@ import { fileUrl, grantOf, granted } from "./grant";
 import { type Shown, WORDS, hundredths, isFilm, isText, picturesOf, type Screen, screensOf, title } from "./pictures";
 import { type Change, type Pass, alikeOf, changesOf, restOf, spotOf } from "./changes";
 import { type Draft, type Elsewhere, type Shown as Noted, type Shows as Showing, type Unsaid, WHOLE, copyAsk, editNote, elsewhere, fitted, fromWhere, keptRows, linkedWith, makeNote, notesOn, pending, resolveNote, sidesOf, yesFor } from "./notes";
-import type { Note, Run, Snapshot } from "./proof";
+import type { Note, PictureVerdict, Run, Snapshot } from "./proof";
 import {
   type Looker,
   type Scope,
@@ -1762,7 +1762,7 @@ function ReviewBar(props: {
   // far as the last reach went (this picture and a film's still at first), but what looks right already.
   const reach = () => {
     const list = props.change ? [props.shown, ...props.change.filter((q) => q.key !== props.shown.key)] : covered(props.shown, props.variants, lastReach());
-    return list.filter((q, k) => k === 0 || standingOf(props.state, props.run, q) !== "looks_right");
+    return list.filter((q) => standingOf(props.state, props.run, q) !== "looks_right");
   };
   // Pressed once what it would say holds: on a change, once every picture it answers for looks right,
   // so one that looked right before never keeps the rest waiting.
@@ -1851,17 +1851,24 @@ function ReviewBar(props: {
   };
   // A press of the mouse or a finger does what its button said as it began: what another person says
   // before it is let go never turns it into taking back theirs. A press by key is of what stands as it clicks.
-  let began: { undoing: Undoing; pressed: boolean; run: string; key: string; reach: ({ shown: Shown } & Stood)[] } | undefined;
+  let began: { undoing: Undoing; undone: Map<string, PictureVerdict | undefined>; pressed: boolean; run: string; key: string; reach: ({ shown: Shown } & Stood)[] } | undefined;
   /** The looks right that stands on a picture, and the words of its open notes by id: copies, since a live
    * update changes a note in place. */
   type Stood = { verdict: string; notes: Map<string, string> };
-  const stood = (q: Shown): Stood => {
+  const verdictOn = (q: Shown) => {
     const v = verdictOf(props.state, props.run, q);
-    return { verdict: `${v?.by} ${v?.at}`, notes: new Map(notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }): [string, string] => [note.id, note.words])) };
+    return `${v?.by} ${v?.at}`;
   };
+  const stood = (q: Shown): Stood => ({
+    verdict: verdictOn(q),
+    notes: new Map(notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }): [string, string] => [note.id, note.words])),
+  });
   onMount(() => {
-    const begin = () =>
-      (began = { undoing: props.undoing(), pressed: pressed(), run: props.run.id, key: props.shown.key, reach: reach().map((q) => ({ shown: q, ...stood(q) })) });
+    const begin = () => {
+      const undoing = props.undoing();
+      const undone = new Map(undoing.list.map((q) => [q.key, verdictOf(props.state, props.run, q)] as const));
+      began = { undoing, undone, pressed: pressed(), run: props.run.id, key: props.shown.key, reach: reach().map((q) => ({ shown: q, ...stood(q) })) };
+    };
     document.addEventListener("pointerdown", begin, { capture: true });
     onCleanup(() => document.removeEventListener("pointerdown", begin, { capture: true }));
   });
@@ -1872,13 +1879,21 @@ function ReviewBar(props: {
     began = undefined;
     return at;
   };
-  const undo = async (what?: Undoing) => {
+  const undo = async (at?: typeof began) => {
+    // Undo of everyone's is of the answers there as its press began: it takes nothing back once
+    // another came in on one of them, but for one's own that the host settles. The last looks right is
+    // one's own alone anyway, and so is one on a film that varies by itself.
+    const cameIn = (q: Shown) => {
+      const [was, is] = [at?.undone.get(q.key), verdictOf(props.state, props.run, q)];
+      return !!is && !variesByItself(q) && (is.by !== was?.by || (is.at !== was.at && is.by !== by()));
+    };
+    if (at && !at.undoing.last && at.undoing.list.some(cameIn)) return;
     setError("");
-    setError((await props.onUndo(what)) ?? "");
+    setError((await props.onUndo(at?.undoing)) ?? "");
   };
   const press = (click: MouseEvent) => {
     const at = start(click);
-    if (at?.pressed ?? pressed()) return void undo(at?.undoing);
+    if (at?.pressed ?? pressed()) return void undo(at);
     if (!at) return void send();
     // Looks right is of what the press began on: on another picture by now it says nothing, nor over
     // words on this one that are new: another person's note, or any note edited, which anyone may do.
@@ -2016,7 +2031,7 @@ function ReviewBar(props: {
                 by <b>{v().by}</b>
               </span>
               <Show when={canSay(props.viewer) && !never()}>
-                <Button kind="text" keyHint="U" data-withdraw title={props.undoCount > 1 ? `Take back looks right on all ${props.undoCount} pictures it was said of (u)` : "Take back looks right (u)"} onClick={(e: MouseEvent) => void undo(start(e)?.undoing)}>
+                <Button kind="text" keyHint="U" data-withdraw title={props.undoCount > 1 ? `Take back looks right on all ${props.undoCount} pictures it was said of (u)` : "Take back looks right (u)"} onClick={(e: MouseEvent) => void undo(start(e))}>
                   Undo
                 </Button>
               </Show>
@@ -2024,7 +2039,7 @@ function ReviewBar(props: {
           )}
         </Show>
         <Show when={variesByItself(props.shown) && !localBy(props.run) && mayTakeBack(props.state, props.run, props.shown, props.viewer)}>
-          <Button kind="text" keyHint="U" data-withdraw title="Take back your own looks right on this film (u)" onClick={(e: MouseEvent) => void undo(start(e)?.undoing)}>
+          <Button kind="text" keyHint="U" data-withdraw title="Take back your own looks right on this film (u)" onClick={(e: MouseEvent) => void undo(start(e))}>
             Undo your looks right
           </Button>
         </Show>
@@ -2035,7 +2050,7 @@ function ReviewBar(props: {
               keyHint="U"
               data-withdraw
               title={`Take back looks right on ${title(list()[0]!.parts)}${list().length > 1 ? ` and ${list().length - 1} more` : ""} (u)`}
-              onClick={(e: MouseEvent) => void undo(start(e)?.undoing)}
+              onClick={(e: MouseEvent) => void undo(start(e))}
             >
               Undo
             </Button>

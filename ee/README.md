@@ -513,7 +513,8 @@ gets the permission. Its person is asked again.
   not the last press takes back everyone's. A press of the mouse or a finger stays what it was as it
   began, whatever another person says before it is let go: a looks right is never of more pictures,
   leaves out one another person answered since, and says nothing once another picture shows or the one
-  shown has a new note.
+  shown has a new note, and an Undo of everyone's takes nothing back once another answer came in.
+  What looks right already is not said again with the rest of its change.
 - **Everything else looks right** is a step of its own (Shift+E, or the button on the sheet index),
   never part of Y or of how far it reaches. It first shows how many pictures and films are left in
   the run, on which screens, and what stays out: a picture with an open note, one a note not sent
