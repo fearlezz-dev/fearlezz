@@ -104,8 +104,8 @@ pub(crate) struct RunResult {
     /// results stored before that.
     #[serde(default)]
     pub recording_judged: bool,
-    /// The [`crate::read::READERS`] that judged its test and coverage reports and its cargo build; 0
-    /// in results stored before a report that breaks off failed its check.
+    /// The [`crate::read::READERS`] that judged its test and coverage reports, its cargo build and
+    /// its joined commands; 0 in results stored before a report that breaks off failed its check.
     #[serde(default)]
     pub readers: u32,
     /// Why it failed, known where it failed.
