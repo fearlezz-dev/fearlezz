@@ -213,6 +213,8 @@ export function AdminSection(props: {
     const shown = { head: w.head, weakened: structuredClone(unwrap(w.weakened)) };
     setConfirming({ path: w.path, run: w.run, proof: proofOf(w), shown });
     const row = document.querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`);
+    // Also when it was asked already and the focus was on its Accept.
+    row?.querySelector<HTMLElement>("[data-accept-no]")?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
   };
   // Ends a question: the focus its buttons had goes on to the section.

@@ -70,7 +70,7 @@ a.wk-crumb:hover { color: var(--ink); text-decoration: underline; text-underline
 .wk-accept:focus, .wk-title h1:focus { outline: none; }
 /* The question to accept, its ask where the button that asked was (accept.css). */
 .wk-confirm { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; margin-top: 12px; }
-.wk-confirm-parts { grid-column: 1; margin: 0; padding: 0; list-style: none; font-size: 13.5px; overflow-wrap: anywhere; }
+.wk-confirm .accept-parts { grid-column: 1; }
 .wk-confirm .accept-acts { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
 @media (max-width: 720px) {
   .wk-confirm { grid-template-columns: minmax(0, 1fr); }

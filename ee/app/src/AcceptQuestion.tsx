@@ -3,8 +3,10 @@
 // accepts, by a click or by Enter while it has the focus; Esc or Enter on Cancel takes it back. Whoever
 // shows it keeps what was shown when it was asked, and ends it once that is no longer shown.
 
-import { type JSX, onCleanup, onMount } from "solid-js";
+import { For, Show, onCleanup, onMount } from "solid-js";
+import { bare } from "./admin";
 import { Button } from "./parts/Button";
+import type { Weakening } from "./proof";
 import { dialogOpen, paletteOpen } from "./shell/Palette";
 import "./accept.css";
 
@@ -22,8 +24,9 @@ function spareTheRest() {
   document.addEventListener("click", rest, true);
 }
 
-/** Asks `ask`, with what it is of as `children`; one at a time on a page. */
-export function AcceptQuestion(props: { class: string; ask: string; children?: JSX.Element; onAccept: () => void; onCancel: () => void }) {
+/** Asks `ask`, naming each of `parts` where the page does not show them beside it; one at a time on
+ * a page. */
+export function AcceptQuestion(props: { class: string; ask: string; parts?: readonly Weakening[]; onAccept: () => void; onCancel: () => void }) {
   let cancel!: HTMLButtonElement;
   const answer = (said: () => void) => {
     spareTheRest();
@@ -56,7 +59,7 @@ export function AcceptQuestion(props: { class: string; ask: string; children?: J
       data-accept-confirm
       role="alertdialog"
       aria-label="Accept the weaker proof"
-      aria-describedby="accept-means"
+      aria-describedby={props.parts ? "accept-means accept-parts" : "accept-means"}
       // A press beside its buttons, as the second of two where the one that asked was, leaves the
       // focus on them.
       onMouseDown={(e) => !e.target.closest("button") && e.preventDefault()}
@@ -64,7 +67,19 @@ export function AcceptQuestion(props: { class: string; ask: string; children?: J
       <span class="accept-ask" id="accept-means">
         {props.ask}
       </span>
-      {props.children}
+      <Show when={props.parts}>
+        {(parts) => (
+          <ul class="accept-parts" id="accept-parts">
+            <For each={parts()}>
+              {(w) => (
+                <li>
+                  <code class="wk-check">{"check" in w ? w.check : w.setting}</code> {w.hows.map(bare).join(", ")}
+                </li>
+              )}
+            </For>
+          </ul>
+        )}
+      </Show>
       <span class="accept-acts">
         <Button
           kind="filled"

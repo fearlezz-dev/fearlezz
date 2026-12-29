@@ -762,6 +762,30 @@ test("while asked to accept, Enter on a link follows it and accepts nothing", as
   expect(accepted).toEqual([]);
 });
 
+test("asked again by /accept while Accept has the focus, the question is on Cancel again", async ({ page }) => {
+  const { accepted, cancel, confirm } = await asking(page);
+  await page.keyboard.press("a");
+  await confirm.locator("[data-accept-yes]").focus();
+  await page.keyboard.press("/");
+  await page.keyboard.type("accept 137");
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirm).toHaveCount(0);
+  expect(accepted).toEqual([]);
+});
+
+test("a held Esc takes the question back and does not leave the page", async ({ page }) => {
+  const { accepted, confirm } = await asking(page);
+  await page.keyboard.press("a");
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(confirm).toHaveCount(0);
+  await page.waitForTimeout(100);
+  await expect(page).toHaveURL((url) => url.pathname === REPOSITORY_PATH);
+  expect(accepted).toEqual([]);
+});
+
 // Whatever had the focus before, the first Enter after the question takes it back.
 for (const [how, ask] of [
   ["A", (page: Page) => page.keyboard.press("a")],

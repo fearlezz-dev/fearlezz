@@ -6,7 +6,6 @@
 import { For, type JSX, Match, Show, Switch, createComputed, createSignal, onCleanup } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { AcceptQuestion } from "./AcceptQuestion";
-import { bare } from "./admin";
 import { dur } from "./repository";
 import { failedOf } from "./failed";
 import { nextOf } from "./guide";
@@ -567,19 +566,10 @@ function Asked(props: { question: Question; onLookAgain: () => Promise<boolean>;
     <AcceptQuestion
       class="wk-confirm"
       ask={`Accept ${weakened.length} weaker ${weakened.length === 1 ? "part" : "parts"} of ${short(head)}? Its proof job runs again.`}
+      parts={weakened}
       onAccept={props.onAccept}
       onCancel={props.onCancel}
-    >
-      <ul class="wk-confirm-parts">
-        <For each={weakened}>
-          {(w) => (
-            <li>
-              <code class="wk-check">{"check" in w ? w.check : w.setting}</code> {w.hows.map(bare).join(", ")}
-            </li>
-          )}
-        </For>
-      </ul>
-    </AcceptQuestion>
+    />
   );
 }
 

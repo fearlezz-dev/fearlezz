@@ -23,6 +23,8 @@ async function asking(page: Page) {
   const world = structuredClone(WORK["weaker-proof"]!.world);
   const live = world.live as Extract<typeof world.live, { kind: "snapshot" }> & Snapshot;
   const review = live.review!;
+  // Another finished run of the commit, which the review may come to name instead.
+  live.runs.push({ ...structuredClone(live.runs[0]!), id: "r3", opened: live.runs[0]!.opened - 60 });
   await serve(page, world);
   // Beside the fake host's own connection, so that a test may drop it; it then opens again.
   let socket: WebSocketRoute;
@@ -66,7 +68,7 @@ test("the work's page asks before it accepts, on Cancel, and names what would be
   await expect(cancel).toBeFocused();
   await expect(ask).toHaveCount(0);
   await expect(confirm).toHaveAccessibleName("Accept the weaker proof");
-  await expect(confirm).toHaveAccessibleDescription(`Accept 2 weaker parts of ${review.head.slice(0, 7)}? Its proof job runs again.`);
+  await expect(confirm).toHaveAccessibleDescription(`Accept 2 weaker parts of ${review.head.slice(0, 7)}? Its proof job runs again. tests runs another command, no longer runs on macos no_proof newly says docs/** needs no proof`);
   await expect(confirm.locator("li")).toHaveText(["tests runs another command, no longer runs on macos", "no_proof newly says docs/** needs no proof"]);
   await stills(page, "work/weaker-proof-confirm");
   await quiet(page);
@@ -78,6 +80,18 @@ test("the work's page asks before it accepts, on Cancel, and names what would be
   // Taken: until the review says so there is nothing more to ask, so it is never sent twice.
   await expect(card.locator("[data-accept-sent]")).toHaveText("Accepted. Its proof job runs again.");
   await expect(ask).toBeDisabled();
+});
+
+test("a held Esc takes the work page's question back and does not leave the page", async ({ page }) => {
+  const { accepted, ask, confirm, card } = await asking(page);
+  await ask.click();
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(card).toBeFocused();
+  await quiet(page);
+  expect(new URL(page.url()).pathname).toBe(WORK_PATH);
+  expect(accepted).toEqual([]);
 });
 
 for (const key of ["Enter", "Escape"] as const) {
@@ -222,6 +236,37 @@ for (const [name, answer, stays] of [
   });
 }
 
+test("the host is asked who looks as the work page's question opens", async ({ page }) => {
+  const { accepted, ask, confirm } = await asking(page);
+  await page.route("**/api/v2/viewer/**", (route) => route.fulfill({ json: { login: null } }));
+  await ask.click();
+  await expect(confirm).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+  await quiet(page);
+  expect(accepted).toEqual([]);
+});
+
+test("the host is asked who looks again while the work page's question stays open", async ({ page }) => {
+  const { ask, confirm } = await asking(page);
+  // The question's timer of 20 seconds runs when the test says so.
+  await page.evaluate(() => {
+    const real = window.setInterval.bind(window);
+    const due: (() => void)[] = [];
+    window.setInterval = ((run: () => void, every?: number) => (every === 20_000 ? due.push(run) : real(run, every))) as typeof window.setInterval;
+    Object.assign(window, { passTwentySeconds: () => due.forEach((run) => run()) });
+  });
+  const opened = page.waitForResponse("**/api/v2/viewer/**");
+  await ask.click();
+  await opened;
+  await expect(confirm).toHaveCount(1);
+  await page.route("**/api/v2/viewer/**", (route) => route.fulfill({ json: { login: "jonas", role: "write" } }));
+  await quiet(page);
+  await expect(confirm).toHaveCount(1);
+  await page.evaluate(() => (window as unknown as { passTwentySeconds: () => void }).passTwentySeconds());
+  await expect(confirm).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+});
+
 test("an accept the host refuses says why on the work's page, and may be asked again", async ({ page }) => {
   const { accepted, ask, confirm, yes, card } = await asking(page);
   const why = "this run weakens something else than was shown, so nothing was accepted";
@@ -267,7 +312,7 @@ for (const [width, height, text] of [
   test(`the work page's Accept lies beside the button that asked at ${width} by ${height}${text > 1 ? `, text ${text} times as large` : ""}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const { accepted, ask, confirm, cancel, yes, card } = await asking(page);
-    if (text > 1) await page.addStyleTag({ content: `[data-accept-card] .bp-btn { font-size: ${14.5 * text}px !important; } [data-accept-card] p, [data-accept-card] li { font-size: ${15 * text}px !important; }` });
+    if (text > 1) await page.addStyleTag({ content: `[data-accept-card] .bp-btn { font-size: ${14.5 * text}px !important; } [data-accept-card] p, [data-accept-card] li, .accept-ask { font-size: ${15 * text}px !important; }` });
     await ask.scrollIntoViewIfNeeded();
     const button = (await ask.boundingBox())!;
     await ask.click();
