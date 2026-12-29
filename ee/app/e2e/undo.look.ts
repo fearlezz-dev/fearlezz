@@ -3,7 +3,7 @@
 // what Undo beside a looks right is.
 
 import { type Page, expect, test } from "@playwright/test";
-import type { PictureVerdict, Saying, Snapshot, WorkChange } from "../src/proof";
+import type { Note, PictureVerdict, Saying, Snapshot, WorkChange } from "../src/proof";
 import { NOW, type World, onScreen, pick, saidIn, serve, settled } from "./host";
 import { REVIEW_PATH, WORK, WRITER } from "./states";
 
@@ -281,4 +281,115 @@ test("a looks right said by key while the mouse is down on Undo is still the las
   await pick(page, next);
   await page.keyboard.press("u");
   await expect.poll(() => asked[3]).toEqual(said);
+});
+
+// What a looks right is of is settled as its press begins: never of another picture, never of more.
+test("a looks right pressed on one picture is not said of the next when a key moves on before the mouse is let go", async ({ page }) => {
+  const { asked } = await open(page);
+  await during(page, TOGGLE, async () => {
+    await page.keyboard.press("j");
+    await expect(stage(page)).not.toHaveAttribute("data-key", keyOf(LIGHT));
+    await onScreen(page);
+  });
+  const next = (await stage(page).getAttribute("data-key"))!;
+  await expect(page.locator(TOGGLE)).toHaveAttribute("aria-pressed", "false");
+  // A press of its own is said, and is the first that was.
+  await page.locator(TOGGLE).click();
+  await expect.poll(() => asked.length).toBe(1);
+  const said = asked[0]!.map((s) => keyOf(s.picture));
+  expect(said).toContain(next);
+  expect(said).not.toContain(keyOf(LIGHT));
+});
+
+/** The review on a change of three pictures that all wait: what they are, and the one shown. */
+async function onChange(page: Page) {
+  const opened = await open(page, structuredClone(WORK.changes!.world));
+  await yes(page);
+  await page.keyboard.press("u");
+  await expect.poll(() => opened.asked.length).toBe(2);
+  const all = opened.asked[0]!.map((s) => s.picture);
+  expect(all.length).toBe(3);
+  await expect.poll(async () => all.map(keyOf).includes((await stage(page).getAttribute("data-key"))!)).toBe(true);
+  const shown = (await stage(page).getAttribute("data-key"))!.slice(CHECK.length + 1);
+  await expect(page.locator(TOGGLE)).toHaveAttribute("aria-pressed", "false");
+  await onScreen(page);
+  const said = () => opened.asked.slice(2).map((ask) => ask.map((s) => [s.say, s.picture]));
+  return { ...opened, said, shown, others: all.filter((p) => p !== shown) };
+}
+const right = (pictures: string[]) => pictures.map((picture) => ["looks_right", picture]);
+
+test("a looks right pressed on a change is not said again of the picture another person gave it meanwhile", async ({ page }) => {
+  const { says, said, shown, others } = await onChange(page);
+  await during(page, TOGGLE, async () => {
+    says(THEM, shown);
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  });
+  await expect.poll(said).toEqual([right(others)]);
+});
+
+test("a looks right pressed on a change is not said of a picture that waits again since", async ({ page }) => {
+  const { says, tell, said, shown, others } = await onChange(page);
+  const [theirs, waits] = others as [string, string];
+  // The one shown is theirs too, so what it says shows when each has come.
+  says(THEM, theirs);
+  tell({ kind: "withdrawn", check: CHECK, picture: shown });
+  await onScreen(page);
+  await during(page, TOGGLE, async () => {
+    tell({ kind: "withdrawn", check: CHECK, picture: theirs });
+    says(THEM, shown);
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  });
+  await expect.poll(said).toEqual([right([waits])]);
+});
+
+const noteBy = (picture: string): WorkChange => {
+  const like = (WORK["needs-change"]!.world.live as Snapshot).notes![0]!;
+  const note: Note = { ...like, id: "n9", picture, also: [], by: THEM, words: "The total is cut off." };
+  return { kind: "note", note };
+};
+
+test("a looks right being pressed settles no note another person makes on the picture meanwhile", async ({ page }) => {
+  const { said, tell, shown } = await onChange(page);
+  // The note's words may move the button from under the mouse: here it is let go on it all the same.
+  await page.locator(TOGGLE).dispatchEvent("pointerdown");
+  tell(noteBy(shown));
+  await expect(page.locator("[data-review]")).toContainText("Needs change");
+  await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
+  await expect(stage(page)).toHaveAttribute("data-key", keyOf(shown));
+  expect(said()).toEqual([]);
+  // Now that it is there to read, a press of its own settles it.
+  await page.locator(TOGGLE).click();
+  await expect.poll(() => said().flat().map(([, picture]) => picture)).toContain(shown);
+});
+
+test("a looks right pressed on a change leaves out the one another person makes a note on meanwhile", async ({ page }) => {
+  const { said, tell, shown, others } = await onChange(page);
+  const [noted, waits] = others as [string, string];
+  await page.locator(TOGGLE).dispatchEvent("pointerdown");
+  tell(noteBy(noted));
+  await expect(page.locator(`[data-picture="${keyOf(noted)}"][data-verdict="needs_change"]`).first()).toBeAttached();
+  await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
+  await expect.poll(said).toEqual([right([shown, waits])]);
+});
+
+test("a refused looks right names the picture it was of, when that is not the one shown", async ({ page }) => {
+  const { says } = await open(page, WORK["no-before"]!.world, "profile/mobile/light.png");
+  // It reaches the whole viewport from here on.
+  await page.keyboard.press("Shift+Y");
+  await page.keyboard.press("2");
+  await expect(page.locator('[data-say-scope="viewport"]')).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("y");
+  await expect(page.locator("[data-say-menu]")).toBeHidden();
+  const [shown, left] = ["profile/desktop/light.webm", "profile/desktop/dark.png"];
+  for (const picture of ["profile/desktop/dark.webm", "profile/desktop/light.png"]) says(THEM, picture);
+  await pick(page, keyOf(shown));
+  await onScreen(page);
+  await page.route("**/said", (route) => route.fulfill({ json: { refused: [{ at: 0, error: "look at it again" }] } }));
+  const sent = page.waitForRequest((r) => saidIn(r).length > 0);
+  await during(page, TOGGLE, async () => {
+    says(THEM, shown);
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  });
+  expect(saidIn(await sent).map((s) => s.picture)).toEqual([left]);
+  await expect(page.getByText("look at it again")).toHaveText(/^Looks right on profile .*desktop \/ dark: look at it again$/);
 });
