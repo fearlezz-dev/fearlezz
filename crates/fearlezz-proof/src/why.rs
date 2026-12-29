@@ -28,6 +28,9 @@ pub enum Why {
     /// Its tool reported findings, then ended in a way that does not mean it found problems, so
     /// it may not have looked at everything: its exit code, none when a signal stopped it.
     Crashed(Option<i32>),
+    /// Its recording did not get what the check asks for, though its command ended well, or as
+    /// its findings explain.
+    Unrecorded,
     /// Its command failed with this exit code, or a signal.
     Exit(Option<i32>),
 }
@@ -100,6 +103,7 @@ impl Why {
             | Why::MissingTool(_)
             | Why::Generated(_)
             | Why::Crashed(_)
+            | Why::Unrecorded
             | Why::Unread(_) => format!(": {}", self.why()),
         }
     }
@@ -115,6 +119,7 @@ impl Why {
             | Why::MissingTool(_)
             | Why::NoTests(_)
             | Why::Crashed(_)
+            | Why::Unrecorded
             | Why::Unread(_) => Some(self.fix(check, install)),
         }
     }
@@ -145,6 +150,9 @@ impl Why {
                  have looked at everything",
                 ending(*code)
             ),
+            Why::Unrecorded => "its recording failed, so a picture or film it asks for is \
+                                missing"
+                .into(),
             Why::Exit(code) => format!("its command ended with {}", ending(*code)),
         }
     }
@@ -171,6 +179,7 @@ impl Why {
                     _ => crash.into(),
                 }
             }
+            Why::Unrecorded => "fix what the `record:` lines in its log say went wrong".into(),
             Why::Exit(_) => "fix what its output reports".into(),
         }
     }

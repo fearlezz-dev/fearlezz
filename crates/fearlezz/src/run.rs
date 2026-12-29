@@ -102,9 +102,10 @@ pub(crate) fn execute(
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
         if !exit_ok && !found.is_empty() {
             end = explained(spec, exit_code, reported, &unread, &run)?;
-            // They say nothing of a picture that is missing.
-            if unrecorded && matches!(end, End::Well) {
-                end = End::Failed;
+            // They say nothing of a picture that is missing, and a tool that ended well did not
+            // crash.
+            if unrecorded && matches!(end, End::Well | End::Badly(Why::Crashed(Some(0)))) {
+                end = End::Badly(Why::Unrecorded);
             }
         }
         // One that failed for something else is told by its exit.

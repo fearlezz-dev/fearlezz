@@ -564,23 +564,45 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
         me.display()
     );
     let lint = r#"echo '{"file":"app/main.txt","line":1,"level":"flag","message":"old"}' > "$FEARLEZZ_OUT/findings.jsonl""#;
-    for (steps, passes, listed) in [
+    let unread = r#"echo broken >> "$FEARLEZZ_OUT/findings.jsonl""#;
+    // How its `fail` line goes on, none when it passes, and whether the still is listed.
+    for (steps, fails, listed) in [
         // The tool that records its app reports the finding too, and ends so for it.
-        (vec![format!("{app}; {lint}; exit 1")], true, true),
+        (vec![format!("{app}; {lint}; exit 1")], None, true),
         // The finding is of an earlier step, or of a command joined before the one that failed.
         (
             vec![lint.to_string(), format!("{app}; exit 1")],
-            false,
+            Some(" (exit 1)"),
             true,
         ),
         (
             vec![format!("{app}; {lint} && sh -c 'exit 1'")],
-            false,
+            Some(" (exit 1)"),
             true,
         ),
         // No window ever appeared, so there is no picture the finding could stand beside.
-        (vec![format!("{lint}; exit 1")], false, false),
-        (vec![format!("{lint}; exit 2")], false, false),
+        (
+            vec![format!("{lint}; exit 1")],
+            Some(": its recording failed"),
+            false,
+        ),
+        // The tool ended well, so it did not crash.
+        (
+            vec![lint.to_string()],
+            Some(": its recording failed"),
+            false,
+        ),
+        // Another reason beside it is still told.
+        (
+            vec![format!("{lint}; exit 2")],
+            Some(": its tool ended with exit code 2"),
+            false,
+        ),
+        (
+            vec![format!("{lint}; {unread}")],
+            Some(": findings.jsonl line 2: "),
+            false,
+        ),
     ] {
         let repo = Repo::new(
             &format!(
@@ -592,15 +614,24 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
         );
         let out = repo.fz(&["run", "--ci", "--proof", "proof"]);
         let log = recorder_log(&repo);
+        let passes = fails.is_none();
         assert_eq!(out.ok, passes, "{steps:?}\n{}\n{log}", out.stdout);
         assert_eq!(log.contains("record: still home.png "), listed, "{log}");
         assert_eq!(app_lists(&repo), listed, "{steps:?}\n{log}");
-        // What failed is still told: advice about the findings only where they are the matter, and
-        // an exit the tool never ends with for a problem.
+        let told = out.stdout.lines().find(|l| l.starts_with("fail app-look"));
+        match fails {
+            Some(why) => {
+                let start = format!("fail app-look{why}");
+                assert!(told.unwrap().starts_with(&start), "{start}\n{}", out.stdout);
+            }
+            None => assert_eq!(told, None),
+        }
+        // Advice about the findings only where they are the matter.
         let apart = log.contains("a check of its own");
         assert_eq!(apart, !passes && listed, "{steps:?}\n{log}");
-        let crashed = out.stdout.contains("does not mean it found problems");
-        assert_eq!(crashed, steps[0].ends_with("exit 2"), "{}", out.stdout);
+        let exits = out.stdout.contains("exits = [");
+        let crashed = fails.is_some_and(|why| why.contains("exit code 2"));
+        assert_eq!(exits, crashed, "{}", out.stdout);
         // A pass says its recording was judged, so it is kept; the first run here also reads the
         // proof the one above wrote.
         for reused in ["0 reused", "1 reused"].iter().filter(|_| passes) {
