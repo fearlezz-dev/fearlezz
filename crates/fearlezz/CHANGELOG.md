@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.8](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.7...v0.18.8) (2026-12-29)
+
+
+### Bug Fixes
+
+* setup sync keeps a project's own agent hooks ([#295](https://github.com/fearlezz-dev/fearlezz/issues/295)) ([3e2dd26](https://github.com/fearlezz-dev/fearlezz/commit/3e2dd26648708782d0c7c5397351373a2206ea2f))
+
 ## [0.18.7](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.6...v0.18.7) (2026-12-29)
 
 
