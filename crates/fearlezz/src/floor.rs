@@ -17,7 +17,7 @@ use fearlezz_proof::floor::{Change, Name, PAST, Part, Weakening, names_diff};
 use fearlezz_proof::review::Accept;
 
 use crate::base::{Bases, plain};
-use crate::config::{self, Builtin, Config, Env, Ports};
+use crate::config::{self, Builtin, Config, Env, Ports, Stage};
 use crate::coverage::Coverage;
 use crate::findings::{Level, Scope};
 use crate::legs::Platform;
@@ -300,7 +300,7 @@ fn check_weakenings(
         say("it runs on a schedule instead of for each change".into());
     }
     let base_stage = base.stages.name(*stage);
-    if head.stages.find(base_stage).is_none_or(|s| h.stage > s) {
+    if later((base, *stage), (head, h.stage)) {
         say(format!("it moves to a later stage than {base_stage}").into());
     }
     for how in findings(b, h) {
@@ -577,9 +577,6 @@ fn coverage(
     else {
         return Vec::new();
     };
-    let counted = |c: &config::Check, file: &str| {
-        c.reads(file) && !c.coverage.as_ref().is_some_and(|by| by.leaves_out(file))
-    };
     let Some(now) = &h.coverage else {
         return vec![(part(), "it no longer measures coverage".into())];
     };
@@ -635,8 +632,37 @@ fn measures(config: &Config, check: &config::Check, file: &str) -> bool {
     counts(check, file) && (!reads_all(check) || its_own())
 }
 
+/// Whether the stage `now` of `head` comes after the stage `was` of `base`, or `head` has none of
+/// its name.
+fn later((base, was): (&Config, Stage), (head, now): (&Config, Stage)) -> bool {
+    let was = head.stages.find(base.stages.name(was));
+    was.is_none_or(|was| now > was)
+}
+
+/// Whether `copy` measures no less than `like`, a check whose code it takes over: the same way,
+/// as often and by the same bar. A copy that is new is compared with nothing else.
+fn proves_as_much(
+    (config, like): (&Config, &config::Check),
+    (head, copy): (&Config, &config::Check),
+) -> bool {
+    let (Some(was), Some(now)) = (&like.coverage, &copy.coverage) else {
+        return false;
+    };
+    let there = config::Command {
+        dir: copy.command.dir.clone(),
+        ..like.command.clone()
+    };
+    command(&there, &copy.command).is_empty()
+        && now.read.name() == was.read.name()
+        && now.read.report() == was.read.report()
+        && now.target >= was.target
+        && (like.schedule || !copy.schedule)
+        && !later((config, like.stage), (head, copy.stage))
+        && like.on.iter().all(|platform| copy.on.contains(platform))
+}
+
 /// Which of `files` the base's check `b` measures and `head` no longer does: neither the same
-/// check `h`, if it is still there, nor another copy its `each` makes.
+/// check `h`, if it is still there, nor another copy its `each` makes that proves as much.
 fn lost_code(
     (base, b): (&Config, &config::Check),
     head: &Config,
@@ -646,14 +672,28 @@ fn lost_code(
     let Some(Coverage { read, .. }) = &b.coverage else {
         return Vec::new();
     };
-    let copied = base.copied_from(b);
+    // One that first gets `each` has its copies only now.
+    let copied = base
+        .copied_from(b)
+        .or_else(|| h.and_then(|h| head.copied_from(h)));
+    // What `h` proves less than `b` is named for itself.
+    let like = h.map_or((base, b), |h| (head, h));
     let copies: Vec<&config::Check> = head
         .checks
         .iter()
         .filter(|c| copied.is_some() && head.copied_from(c) == copied)
+        .filter(|c| h.is_none_or(|h| h.id != c.id) && proves_as_much(like, (head, c)))
         .collect();
+    // A check may measure code beside its folder, but not in a project another copy runs.
+    let itself = |h: &config::Check, file: &str| {
+        let below = |dir: &str| Path::new(file).starts_with(dir);
+        counts(h, file) && !(reads_all(h) && head.nested_copies(h).into_iter().any(below))
+    };
     let still = |file: &str| {
-        h.is_some_and(|h| counts(h, file)) || copies.iter().any(|c| measures(head, c, file))
+        h.is_some_and(|h| itself(h, file))
+            || copies
+                .iter()
+                .any(|c| measures(head, c, file) && !c.is_test(file))
     };
     // Named for itself, as a new glob of `no_proof`.
     let exempted = |file: &str| {

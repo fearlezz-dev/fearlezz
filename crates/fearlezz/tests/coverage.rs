@@ -729,7 +729,7 @@ fn a_copy_loses_no_code_another_copy_measures() {
 #[test]
 fn code_moves_between_the_copies_of_a_check_unless_no_copy_measures_it() {
     const OWN: &str = "[workspace]\n";
-    const JOINED: &[(&str, &str)] = &[
+    const JOINED: [(&str, &str); 2] = [
         ("Cargo.toml", "[workspace]\nmembers = [\"ee\"]\n"),
         ("ee/Cargo.toml", "[package]\nname = \"ee\"\n"),
     ];
@@ -745,10 +745,10 @@ fn code_moves_between_the_copies_of_a_check_unless_no_copy_measures_it() {
     let mut wrong = Vec::new();
     let lost = Some("weakens tests/ee: its coverage no longer counts ee/c.rs");
     for (what, before, base, change, head, how) in [
-        ("joins, unread", own, "", JOINED, src, lost),
-        ("joins one that was narrow", own, src, JOINED, src, lost),
-        ("joins one that reads it", own, src, JOINED, ee, None),
-        ("joins one that reads all", own, "", JOINED, "", None),
+        ("joins, unread", own, "", &JOINED, src, lost),
+        ("joins one that was narrow", own, src, &JOINED, src, lost),
+        ("joins one that reads it", own, src, &JOINED, ee, None),
+        ("joins one that reads all", own, "", &JOINED, "", None),
         ("comes", &[], "", own, src, None),
         (
             "splits off",
@@ -773,6 +773,72 @@ fn code_moves_between_the_copies_of_a_check_unless_no_copy_measures_it() {
         let named: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
         if named != Vec::from_iter(how) {
             wrong.push(format!("{what}: {named:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Another copy takes code over only when it proves as much of it as the one it comes from.
+#[test]
+fn a_copy_that_proves_less_takes_no_code_over() {
+    let config = |each: &str, more: &str| {
+        format!(
+            "[check.tests]\nrun = \"true\"\n{each}stage = \"working\"\ncoverage = \"lcov\"\n{more}"
+        )
+    };
+    let each = "each = \"Cargo.toml\"\n";
+    let src = "inputs = [\"src/**\"]\n";
+    let own = |table: &str| format!("[check.\"tests/ee\"]\n{table}\n");
+    let lost = ["weakens tests: its coverage no longer counts ee/c.rs"];
+    let mut wrong = Vec::new();
+    for (what, before, more, named) in [
+        // Without inputs the root still reads the code, but its copy is the one to measure it.
+        ("no coverage", each, own("coverage = false"), &lost[..]),
+        (
+            "a lower target",
+            each,
+            own("coverage = { read = \"lcov\", target = 10 }"),
+            &lost,
+        ),
+        (
+            "another report",
+            each,
+            own("coverage = { lcov = \"$FEARLEZZ_OUT/other.info\" }"),
+            &lost,
+        ),
+        ("all of it tests", each, own("test_files = [\"**\"]"), &lost),
+        ("on a schedule", each, own("schedule = true"), &lost),
+        ("a later stage", each, own("stage = \"merge\""), &lost),
+        ("another command", each, own("run = \"echo\""), &lost),
+        ("inputs of its own", each, own("inputs = [\"ee/**\"]"), &[]),
+        (
+            "a higher target",
+            each,
+            own("coverage = { read = \"lcov\", target = 90 }"),
+            &[],
+        ),
+        ("its first copies", "", src.to_string(), &[]),
+    ] {
+        let joined = "[workspace]\nmembers = [\"ee\"]\n";
+        let package = "[package]\nname = \"ee\"\n";
+        let repo = Repo::new(
+            &config(before, ""),
+            &[
+                ("Cargo.toml", joined),
+                ("src/a.rs", "one\n"),
+                ("ee/Cargo.toml", package),
+                ("ee/c.rs", "one\n"),
+            ],
+        );
+        repo.branch("feat/x");
+        repo.write("Cargo.toml", "[workspace]\n");
+        repo.write("ee/Cargo.toml", "[workspace]\n");
+        repo.write("fearlezz.toml", &config(each, &more));
+        repo.commit("split");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        let found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        if found != named {
+            wrong.push(format!("{what}: {found:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
