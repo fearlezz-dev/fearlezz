@@ -208,6 +208,7 @@ pub(crate) fn execute(
         reports_read: true,
         report,
         joined_judged: true,
+        recording_judged: true,
         readers: crate::read::READERS,
         why,
         before_why: crate::store::BeforeWhy::default(),

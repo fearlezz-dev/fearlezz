@@ -594,6 +594,12 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
         assert_eq!(out.ok, passes, "{steps:?}\n{}\n{log}", out.stdout);
         assert_eq!(log.contains("record: still home.png "), listed, "{log}");
         assert_eq!(app_lists(&repo), listed, "{steps:?}\n{log}");
+        // A pass says its recording was judged, so it is kept; the first run here also reads the
+        // proof the one above wrote.
+        for reused in ["0 reused", "1 reused"].iter().filter(|_| passes) {
+            let again = repo.fz(&["run", "app-look"]).stdout;
+            assert!(again.contains(reused), "{reused}\n{again}");
+        }
     }
 }
 

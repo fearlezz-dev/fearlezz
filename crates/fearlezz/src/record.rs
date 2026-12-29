@@ -779,6 +779,12 @@ impl Recorded {
     }
 }
 
+/// Whether a pass of `check` whose command ended with `exit` may be one its findings alone
+/// explained, though its recording failed: what an older Fearlezz passed.
+pub(crate) fn may_hide(check: &crate::config::Check, exit: Option<i32>) -> bool {
+    check.pictures.record.is_some() && check.findings.as_ref().is_some_and(|f| f.explains(exit))
+}
+
 /// How often the command and window are looked at.
 const POLL: Duration = Duration::from_millis(100);
 /// How often windows are listed while waiting for a new one: a listing takes about 2 ms,
