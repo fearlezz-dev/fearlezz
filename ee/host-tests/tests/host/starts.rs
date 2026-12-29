@@ -380,7 +380,11 @@ pub(crate) fn a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown() {
     assert!(!unread(&reader, repo), "a reader may start none");
     read_failed(repo);
     assert!(unread(&writer, repo), "a failed read settled it");
-    assert_eq!(starts(&writer, repo), Vec::<u64>::new());
+    assert_eq!(
+        starts(&writer, repo),
+        Vec::<u64>::new(),
+        "which one is not known"
+    );
 
     drop(failing);
     world().worker.sql(&format!(
@@ -440,7 +444,11 @@ pub(crate) fn a_started_workflow_does_not_settle_the_others_of_its_commit() {
     read_failed(repo);
     assert!(unread(&writer, repo), "the other one may still be held");
     assert!(!unread(&reader, repo), "a reader may start none");
-    assert_eq!(starts(&writer, repo), Vec::<u64>::new());
+    assert_eq!(
+        starts(&writer, repo),
+        Vec::<u64>::new(),
+        "which one is not known"
+    );
     drop(failing);
     sql("due = 0");
     swept(|| shows(&writer, repo, 881));
