@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.10](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.9...v0.18.10) (2026-12-29)
+
+
+### Bug Fixes
+
+* a failure a printed comment or CDATA hides no longer passes ([#299](https://github.com/fearlezz-dev/fearlezz/issues/299)) ([edaebfa](https://github.com/fearlezz-dev/fearlezz/commit/edaebfa4b6659e36ab6afe283bbce87453a6f26d))
+
 ## [0.18.9](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.8...v0.18.9) (2026-12-29)
 
 
