@@ -507,3 +507,56 @@ test("a looks right on a change is said of the picture shown too when it has a n
   await page.keyboard.press("y");
   await expect.poll(said).toEqual([right([shown, ...others])]);
 });
+
+/** A change that is all that waits, the picture shown another person's already, and then the rest said by Y. */
+async function onLastChange(page: Page) {
+  const opened = await onChange(page);
+  const live = WORK.changes!.world.live as Snapshot;
+  const run = live.runs.find((r) => r.checks.some((c) => c.id === CHECK && c.look))!;
+  const all = [opened.shown, ...opened.others];
+  for (const c of run.checks) {
+    for (const { name } of c.look?.items ?? []) {
+      if (c.id === CHECK && opened.others.includes(name)) continue;
+      opened.says(THEM, name, { check: c.id, key: c.keys?.[name] ?? "" });
+    }
+  }
+  await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  await expect(page.locator(TOGGLE)).toHaveAttribute("aria-pressed", "false");
+  await onScreen(page);
+  await page.keyboard.press("y");
+  // Something is done here, so the review does not close.
+  await page.keyboard.press("Shift");
+  await expect.poll(opened.said).toEqual([right(opened.others)]);
+  await expect(stage(page)).toHaveAttribute("data-key", keyOf(opened.shown));
+  return { ...opened, all };
+}
+
+test("u after the last looks right is of what was said, also when the picture that stays is another person's", async ({ page }) => {
+  const { asked, others } = await onLastChange(page);
+  await page.keyboard.press("u");
+  await expect.poll(() => asked.at(-1)).toEqual(others.map(mine));
+  expect(asked.length).toBe(4);
+});
+
+test("Undo beside another person's name is of everyone's again once a person went away and came back", async ({ page }) => {
+  const { asked, all, shown } = await onLastChange(page);
+  await page.keyboard.press("j");
+  await expect(stage(page)).not.toHaveAttribute("data-key", keyOf(shown));
+  await page.keyboard.press("k");
+  await expect(stage(page)).toHaveAttribute("data-key", keyOf(shown));
+  await page.locator(UNDO).click();
+  await expect.poll(() => asked.at(-1)!.map((s) => s.picture).sort()).toEqual([...all].sort());
+  expect(asked.at(-1)!.map((s) => s.mine)).toEqual([undefined, undefined, undefined]);
+});
+
+test("a looks right pressed on a picture another person approved says nothing once it has a new note", async ({ page }) => {
+  const { said, says, tell, shown } = await onChange(page);
+  says(THEM, shown);
+  await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  await page.locator(TOGGLE).dispatchEvent("pointerdown");
+  tell({ kind: "note", note: noteBy(THEM, shown) });
+  await expect(page.locator("[data-review]")).toContainText("Needs change");
+  await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
+  await expect(stage(page)).toHaveAttribute("data-key", keyOf(shown));
+  expect(said()).toEqual([]);
+});
