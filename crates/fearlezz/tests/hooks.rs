@@ -656,6 +656,118 @@ fn a_hook_list_the_config_names_replaces_one_of_the_wrong_shape() {
     );
 }
 
+/// A config that names the list of each of `events` itself, for `agents`.
+fn naming(agents: &str, events: &[&str]) -> String {
+    let lists: Vec<String> = events
+        .iter()
+        .map(|event| {
+            format!(
+                "[[settings.claude.hooks.{event}]]\n\
+                 hooks = [{{ type = \"command\", command = \"true config\" }}]\n"
+            )
+        })
+        .collect();
+    format!(
+        "{CONFIG}\n[settings.hooks]\nagents = {agents}\n\n{}",
+        lists.concat()
+    )
+}
+
+const CLAUDE_EVENTS: [&str; 4] = ["SessionStart", "PreToolUse", "PostToolUse", "Stop"];
+
+/// Naming events allows replacing their lists, never what else the file holds.
+#[test]
+fn naming_every_event_does_not_allow_overwriting_the_whole_file() {
+    let theirs = serde_json::json!([{ "command": "true theirs" }]);
+    let mut lost = Vec::new();
+    for config in [
+        naming("[\"claude\"]", &CLAUDE_EVENTS),
+        naming("[]", &["Stop"]),
+        naming("[]", &["Notification"]),
+    ] {
+        for (existing, says) in [
+            (theirs.clone(), "the file is a list, not an object"),
+            (
+                serde_json::json!("theirs"),
+                "the file is text, not an object",
+            ),
+            (serde_json::Value::Null, "the file is null, not an object"),
+            (
+                serde_json::json!({ "model": "theirs", "hooks": theirs }),
+                "hooks is a list, not an object",
+            ),
+            (
+                serde_json::json!({ "hooks": "theirs" }),
+                "hooks is text, not an object",
+            ),
+            (
+                serde_json::json!({ "hooks": null }),
+                "hooks is null, not an object",
+            ),
+        ] {
+            let repo = repo(&config);
+            repo.write(CLAUDE, &format!("{existing:#}\n"));
+            let before = std::fs::read(repo.path(CLAUDE)).unwrap();
+            let home = [("HOME", repo.cache.to_str().unwrap())];
+            let out = repo.fz_env(&["setup", "sync"], &home);
+            if before != std::fs::read(repo.path(CLAUDE)).unwrap() {
+                lost.push(existing.to_string());
+                continue;
+            }
+            assert!(!out.ok, "{existing}\n{}", out.stdout);
+            assert!(
+                out.stderr.contains(CLAUDE) && out.stderr.contains(says),
+                "{existing}\n{}",
+                out.stderr
+            );
+            let check = repo.fz_env(&["run", "settings"], &home);
+            assert!(!check.ok && check.stdout.contains(says), "{}", check.stdout);
+        }
+    }
+    assert!(lost.is_empty(), "overwritten:\n{}", lost.join("\n"));
+}
+
+#[test]
+fn naming_every_event_replaces_their_lists_and_nothing_else() {
+    let repo = repo(&naming("[\"claude\"]", &CLAUDE_EVENTS));
+    let other = serde_json::json!([project_hook("", "other")]);
+    let named = serde_json::json!([{ "hooks": [{ "type": "command", "command": "true config" }] }]);
+    repo.write(
+        CLAUDE,
+        &serde_json::json!({
+            "model": "theirs",
+            "hooks": {
+                "Notification": other,
+                "SessionStart": [project_hook("", "file")],
+                "PreToolUse": "text",
+                "Stop": { "command": "true file" },
+            },
+        })
+        .to_string(),
+    );
+    let written = synced(&repo, CLAUDE);
+    assert_eq!(written["model"], "theirs");
+    assert_eq!(written["hooks"]["Notification"], other);
+    for event in CLAUDE_EVENTS {
+        assert_eq!(written["hooks"][event], named, "{event}");
+    }
+}
+
+#[test]
+fn a_hooks_file_of_the_wrong_shape_does_not_end_the_run() {
+    let repo = changed();
+    repo.write(CLAUDE, "[]\n");
+    let home = [("HOME", repo.cache.to_str().unwrap())];
+    let out = repo.fz_env(&["run"], &home);
+    assert!(!out.ok);
+    assert!(
+        out.stdout.contains("fail settings") && out.stdout.contains("4 checks: 3 passed, 1 failed"),
+        "{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+}
+
 /// `[settings.claude.hooks]` names an event's whole list, as every list there does.
 #[test]
 fn a_hook_list_the_config_names_is_written_as_it_says() {

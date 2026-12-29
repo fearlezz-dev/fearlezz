@@ -90,19 +90,32 @@ impl Agent {
     /// Puts the project's own hooks of `file`, the agent's settings file as it is, into
     /// `wanted`, what Fearlezz is about to write there: each event is one list, and merging
     /// replaces a list whole. An event whose list the config names itself stays as it says.
-    /// Fails, saying what is wrong, when `file` holds something else where such a list belongs,
-    /// which would be lost.
+    /// Fails, saying what is wrong, when `file`, its `hooks` or a list Fearlezz's own joins has
+    /// another shape, since what it holds would be lost.
     pub(crate) fn keep_project_hooks(self, file: &Value, wanted: &mut Value) -> Result<(), String> {
+        let Some(wanted) = wanted.get_mut("hooks").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        let keys = file
+            .as_object()
+            .ok_or_else(|| wrong_shape("the file", file, "an object"))?;
+        let Some(there) = keys.get("hooks") else {
+            return Ok(());
+        };
+        let there = there
+            .as_object()
+            .ok_or_else(|| wrong_shape("hooks", there, "an object"))?;
         let shipped = self.settings();
         let events = shipped.get("hooks").and_then(Value::as_object);
         for (event, own) in events.into_iter().flatten() {
-            let Some(list) = wanted.get_mut("hooks").and_then(|h| h.get_mut(event)) else {
-                continue;
-            };
-            if list == own
+            if let Some(list) = wanted.get_mut(event)
+                && list == own
                 && let Some([entry]) = list.as_array().map(Vec::as_slice)
-                && let Some(there) = event_list(file, event)?
+                && let Some(there) = there.get(event)
             {
+                let there = there
+                    .as_array()
+                    .ok_or_else(|| wrong_shape(&format!("hooks.{event}"), there, "a list"))?;
                 *list = Value::Array(beside(there, entry));
             }
         }
@@ -110,36 +123,17 @@ impl Agent {
     }
 }
 
-/// The list `file` has for `event`, if any; an error naming the first thing on the way to it
-/// that has another shape.
-fn event_list<'a>(file: &'a Value, event: &str) -> Result<Option<&'a [Value]>, String> {
-    let wrong = |what: &str, value: &Value, wanted: &str| {
-        let is = match value {
-            Value::Null => "null",
-            Value::Bool(_) => "true or false",
-            Value::Number(_) => "a number",
-            Value::String(_) => "text",
-            Value::Array(_) => "a list",
-            Value::Object(_) => "an object",
-        };
-        format!("{what} is {is}, not {wanted}, so Fearlezz's hooks would overwrite it")
+/// Says that `value`, at `place` in a hooks file, is not what belongs there.
+fn wrong_shape(place: &str, value: &Value, belongs: &str) -> String {
+    let is = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "true or false",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
     };
-    let keys = file
-        .as_object()
-        .ok_or_else(|| wrong("the file", file, "an object"))?;
-    let Some(hooks) = keys.get("hooks") else {
-        return Ok(None);
-    };
-    let events = hooks
-        .as_object()
-        .ok_or_else(|| wrong("hooks", hooks, "an object"))?;
-    let Some(list) = events.get(event) else {
-        return Ok(None);
-    };
-    let entries = list
-        .as_array()
-        .ok_or_else(|| wrong(&format!("hooks.{event}"), list, "a list"))?;
-    Ok(Some(entries))
+    format!("{place} is {is}, not {belongs}, so writing the hooks would overwrite it")
 }
 
 /// `there`, one event's list, with `own`, Fearlezz's entry, in it once: where its first one was,
