@@ -1852,12 +1852,11 @@ function ReviewBar(props: {
   // A press of the mouse or a finger does what its button said as it began: what another person says
   // before it is let go never turns it into taking back theirs. A press by key is of what stands as it clicks.
   let began: { undoing: Undoing; pressed: boolean; run: string; key: string; reach: ({ shown: Shown } & Stood)[] } | undefined;
-  /** The looks right that stands on a picture, and the notes others have on it, by their words. */
-  type Stood = { verdict: string; notes: string[] };
+  /** The looks right that stands on a picture, and its open notes. */
+  type Stood = { verdict: string; notes: Note[] };
   const stood = (q: Shown): Stood => {
     const v = verdictOf(props.state, props.run, q);
-    const notes = notesOn(props.state, q.check, q.picture.name, props.run).filter(({ note }) => note.by !== by());
-    return { verdict: `${v?.by} ${v?.at}`, notes: notes.map(({ note }) => `${note.id} ${note.words}`) };
+    return { verdict: `${v?.by} ${v?.at}`, notes: notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }) => note) };
   };
   onMount(() => {
     const begin = () =>
@@ -1881,8 +1880,13 @@ function ReviewBar(props: {
     if (at?.pressed ?? pressed()) return void undo(at?.undoing);
     if (!at) return void send();
     // Looks right is of what the press began on: on another picture by now it says nothing, nor over
-    // another person's note on this one that is new. One they answered or made a note on since is left out.
-    const noted = (q: (typeof at.reach)[number]) => stood(q.shown).notes.some((n) => !q.notes.includes(n));
+    // words on this one that are new: another person's note, or any note edited, which anyone may do.
+    // One another person answered or made a note on since is left out.
+    const noted = (q: (typeof at.reach)[number]) =>
+      stood(q.shown).notes.some((n) => {
+        const was = q.notes.find((o) => o.id === n.id);
+        return was ? was.words !== n.words : n.by !== by();
+      });
     if (at.key !== props.shown.key || at.run !== props.run.id || at.reach.some((q) => q.shown.key === at.key && noted(q))) return;
     const list = at.reach.filter((q) => stood(q.shown).verdict === q.verdict && !noted(q)).map((q) => q.shown);
     if (list.length) void send(list);
