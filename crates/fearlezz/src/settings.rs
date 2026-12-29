@@ -26,6 +26,26 @@ use crate::names::{self, Named};
 
 const MANAGED: &str = "Managed by Fearlezz from [settings] in fearlezz.toml; change it there.";
 
+/// A hooks file with something of the project's where a list of hooks belongs. A sync stops at
+/// it and writes nothing; the settings check gives it as a finding.
+#[derive(Debug)]
+struct WrongShape {
+    path: String,
+    says: String,
+}
+
+impl WrongShape {
+    const FIX: &str = "correct it by hand, then run fearlezz setup sync";
+}
+
+impl std::fmt::Display for WrongShape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}; {}", self.path, self.says, Self::FIX)
+    }
+}
+
+impl std::error::Error for WrongShape {}
+
 /// A tool Fearlezz writes settings for; its row in `TOOLS` says how.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tool {
@@ -702,8 +722,14 @@ impl Settings {
             why: Some("shared settings keep every project's tools alike".into()),
             anywhere: true,
         };
-        let mut found: Vec<Finding> = self
-            .render(root)?
+        let rendered = match self.render(root) {
+            Ok(files) => files,
+            Err(e) => {
+                let wrong = e.downcast::<WrongShape>()?;
+                return Ok(vec![finding(wrong.path, wrong.says, WrongShape::FIX)]);
+            }
+        };
+        let mut found: Vec<Finding> = rendered
             .into_iter()
             .map(|(path, _)| {
                 let from = if SKILL_FILES.iter().any(|(_, file)| *file == path) {
@@ -1221,7 +1247,10 @@ fn json_file(
     if let Some(agent) = agent {
         agent
             .keep_project_hooks(&doc, &mut wanted)
-            .with_context(|| path.to_string())?;
+            .map_err(|says| WrongShape {
+                path: path.to_string(),
+                says,
+            })?;
     }
     merge_json(&mut doc, wanted);
     if let Some(own) = text.as_deref().and_then(json_indent) {

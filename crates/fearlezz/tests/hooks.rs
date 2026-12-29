@@ -624,8 +624,13 @@ fn a_hooks_file_of_the_wrong_shape_is_named_and_left_alone() {
             );
             let check = repo.fz_env(&["run", "settings"], &home);
             assert!(!check.ok, "{agent} {existing}\n{}", check.stdout);
-            let told = format!("{}{}", check.stdout, check.stderr);
-            assert!(told.contains(&says), "{agent} {existing}\n{told}");
+            // A finding of the check's own, so the run goes on to the other checks.
+            assert!(
+                check.stdout.contains(&says) && !check.stderr.contains("error:"),
+                "{agent} {existing}\n{}\n{}",
+                check.stdout,
+                check.stderr
+            );
             repo.write(path, "{}\n");
             assert!(repo.fz_env(&["setup", "sync"], &home).ok);
             assert!(

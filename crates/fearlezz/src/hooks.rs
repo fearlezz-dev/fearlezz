@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Result, anyhow};
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
@@ -91,8 +90,9 @@ impl Agent {
     /// Puts the project's own hooks of `file`, the agent's settings file as it is, into
     /// `wanted`, what Fearlezz is about to write there: each event is one list, and merging
     /// replaces a list whole. An event whose list the config names itself stays as it says.
-    /// Fails when `file` holds something else where such a list belongs, which would be lost.
-    pub(crate) fn keep_project_hooks(self, file: &Value, wanted: &mut Value) -> Result<()> {
+    /// Fails, saying what is wrong, when `file` holds something else where such a list belongs,
+    /// which would be lost.
+    pub(crate) fn keep_project_hooks(self, file: &Value, wanted: &mut Value) -> Result<(), String> {
         let shipped = self.settings();
         let events = shipped.get("hooks").and_then(Value::as_object);
         for (event, own) in events.into_iter().flatten() {
@@ -112,7 +112,7 @@ impl Agent {
 
 /// The list `file` has for `event`, if any; an error naming the first thing on the way to it
 /// that has another shape.
-fn event_list<'a>(file: &'a Value, event: &str) -> Result<Option<&'a [Value]>> {
+fn event_list<'a>(file: &'a Value, event: &str) -> Result<Option<&'a [Value]>, String> {
     let wrong = |what: &str, value: &Value, wanted: &str| {
         let is = match value {
             Value::Null => "null",
@@ -122,10 +122,7 @@ fn event_list<'a>(file: &'a Value, event: &str) -> Result<Option<&'a [Value]>> {
             Value::Array(_) => "a list",
             Value::Object(_) => "an object",
         };
-        anyhow!(
-            "{what} is {is}, not {wanted}, so Fearlezz's hooks would overwrite it; correct it by \
-             hand, then run fearlezz setup sync"
-        )
+        format!("{what} is {is}, not {wanted}, so Fearlezz's hooks would overwrite it")
     };
     let keys = file
         .as_object()
