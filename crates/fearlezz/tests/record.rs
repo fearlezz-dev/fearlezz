@@ -577,6 +577,7 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
     );
     let lint = r#"echo '{"file":"app/main.txt","line":1,"level":"flag","message":"old"}' > "$FEARLEZZ_OUT/findings.jsonl""#;
     let unread = r#"echo broken >> "$FEARLEZZ_OUT/findings.jsonl""#;
+    let unrecorded = Some(": its recording failed");
     // How its `fail` line goes on, none when it passes, and whether the still is listed.
     for (steps, fails, listed) in [
         // The tool that records its app reports the finding too, and ends so for it.
@@ -593,23 +594,11 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
             true,
         ),
         // No window ever appeared, so there is no picture the finding could stand beside.
-        (
-            vec![format!("{lint}; exit 1")],
-            Some(": its recording failed"),
-            false,
-        ),
+        (vec![format!("{lint}; exit 1")], unrecorded, false),
         // The tool ended well, so it did not crash, also when an earlier step reported it.
-        (
-            vec![lint.to_string(), "true".into()],
-            Some(": its recording failed"),
-            false,
-        ),
-        (vec!["true".into()], Some(": its recording failed"), false),
-        (
-            vec![lint.to_string()],
-            Some(": its recording failed"),
-            false,
-        ),
+        (vec![lint.to_string(), "true".into()], unrecorded, false),
+        (vec!["true".into()], unrecorded, false),
+        (vec![lint.to_string()], unrecorded, false),
         // Another reason beside it is still told.
         (
             vec![format!("{lint}; exit 2")],
@@ -653,7 +642,7 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
         }
         // An older Fearlezz that shares the results skips one whose reason it does not know, and
         // would reuse an earlier pass over this failure.
-        if fails.is_some_and(|why| why.contains("its recording failed")) {
+        if fails == unrecorded {
             let code = i32::from(steps[0].ends_with("exit 1"));
             let kept = stored(&repo);
             assert_eq!(kept["why"], serde_json::json!({ "exit": code }));
