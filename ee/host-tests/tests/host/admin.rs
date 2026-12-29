@@ -289,6 +289,84 @@ fn accepts(head: &str) -> Vec<Value> {
     ))
 }
 
+/// A page still open on commit A sends exactly what A's CI run weakens once the work is at a
+/// newer commit B: nothing is kept and no job runs again, before CI starts on B, while it runs and once
+/// it is done. What B weakens is accepted.
+pub(crate) fn an_accept_of_a_commit_the_work_moved_on_from_records_nothing() {
+    let head = commit("a658");
+    let branch = "admin/moved-on";
+    webhook("pull_request", &pull_request("opened", 658, branch, &head));
+    let (mut look, files) = one_still(b"moved on still", b"moved on still");
+    look["items"][0]["change"] = json!("same");
+    let job = Job::pull("owner/review", 658, branch).at(&head, 1658);
+    let github = &world().github;
+    let older = proven(&job, &look, &files, &weakened());
+    github.job_ended("owner/review", 1658, 16581, "proof", RUNNER, "failure");
+    assert_eq!(review_of(658)["to_accept"], json!(older), "A waits for it");
+    let admin = sign_in("admin-code", "/");
+    let refused = |when: &str| {
+        let answer = say(&older, "accept", Some(&admin), &[], &shown(&head));
+        assert_eq!(answer.status, 409, "{when}: {}", answer.text());
+        assert!(
+            answer.text().contains("another commit now"),
+            "{when}: {}",
+            answer.text()
+        );
+        assert_eq!(accepts(&head), Vec::<Value>::new(), "{when}: nothing kept");
+        assert_eq!(github.reruns("owner/review", 1658), [], "{when}: A's job");
+    };
+
+    let pushed = commit("b658");
+    let push = pull_request("synchronize", 658, branch, &pushed);
+    webhook("pull_request", &push);
+    refused("before CI starts on B");
+    let job = job.at(&pushed, 2658);
+    let newer = job.open(&["screens"]);
+    refused("while B runs");
+    let answer = job.close_with(
+        &newer.id,
+        &[entry("screens", "passed")],
+        &[],
+        &[],
+        &weakened(),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    github.job_ended("owner/review", 2658, 26581, "proof", RUNNER, "failure");
+    review_of(658);
+    refused("once B is done");
+
+    let answer = say(&newer.id, "accept", Some(&admin), &[], &shown(&pushed));
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    assert_eq!(accepts(&pushed).len(), 1, "B's accept is kept");
+    let reruns = github.reruns("owner/review", 2658);
+    assert_eq!(reruns.len(), 1, "B's job runs again: {reruns:?}");
+    refused("once B is accepted");
+}
+
+/// A local run of a commit nobody pushed moves no work on: what CI's run of the work's commit
+/// weakens is still accepted.
+pub(crate) fn an_accept_holds_after_a_local_run_of_another_commit() {
+    let head = commit("a659");
+    let branch = "admin/local-ahead";
+    webhook("pull_request", &pull_request("opened", 659, branch, &head));
+    let (mut look, files) = one_still(b"local ahead still", b"local ahead still");
+    look["items"][0]["change"] = json!("same");
+    let job = Job::pull("owner/review", 659, branch).at(&head, 1659);
+    let run = proven(&job, &look, &files, &weakened());
+    let github = &world().github;
+    github.job_ended("owner/review", 1659, 16591, "proof", RUNNER, "failure");
+    review_of(659);
+    let local = Job::local("owner/review", branch, &cli_token("writer")).at(&commit("b659"), 1);
+    local.open(&["screens"]);
+
+    let admin = sign_in("admin-code", "/");
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&head));
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    assert_eq!(accepts(&head).len(), 1, "the accept is kept");
+    let reruns = github.reruns("owner/review", 1659);
+    assert_eq!(reruns.len(), 1, "its job runs again: {reruns:?}");
+}
+
 /// A page still open on CI run A sends A's own commit and weakenings once CI run B of the same job
 /// took A's place at that commit: nothing is kept, B's accept stays as it was and no job runs again.
 pub(crate) fn an_accept_of_a_run_a_newer_one_replaced_records_nothing() {

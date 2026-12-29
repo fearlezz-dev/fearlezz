@@ -582,7 +582,13 @@ gets the permission. Its person is asked again.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
   of it weakens, which failed its proof job. The page sends what it showed, and the host records
   nothing when the run weakens anything else: a review covers every live run of the head and may be
-  older than the run. Nor when a newer CI run of the commit, not cancelled, took the run's place,
+  older than the run. Nor when the work is at another commit by now (`works.head`), asked in
+  the work's room right before it writes: a page may be behind, and the job of a commit the work
+  moved on from must not run again. A push that comes after the room asked, or that the host has not
+  heard of, stops nothing. A local run moves no work to its commit, but a CI run moves a work that is
+  at one only to a commit that had no run before, local ones included. To any other it moves once
+  GitHub is asked about its open pull request; without one it stays where it was, so an accept there
+  still counts and one of the commit just pushed is refused. The host also records nothing when a newer CI run of the commit, not cancelled, took the run's place,
   asked in the work's room as it writes (`review::word_of`): any run of a newer run of the same
   workflow, whatever its job is called, and within one workflow run a later one of the same leg,
   or of the same job while GitHub has not named both, the gate after a leg or a leg after the
@@ -614,7 +620,7 @@ gets the permission. Its person is asked again.
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
 | `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or it is not ready. |
-| `POST /api/v2/runs/<run>/accept` | Body `{"head", "weakened"}`, the commit and the weakenings the page showed. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings and they are exactly those shown, at that commit, and no newer CI run took its place (nothing is recorded and no job runs again then), `400` when the page does not say what it showed; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
+| `POST /api/v2/runs/<run>/accept` | Body `{"head", "weakened"}`, the commit and the weakenings the page showed. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings and they are exactly those shown, at that commit, the work is still at that commit as far as the host knows, and no newer CI run took its place (nothing is recorded and no job runs again then), `400` when the page does not say what it showed; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
 | `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, the last published first of those read (**5 Releases** above), kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |

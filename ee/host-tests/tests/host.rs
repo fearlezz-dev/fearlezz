@@ -1280,6 +1280,8 @@ fn main() {
         ("a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing", admin::a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing),
         ("a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run", admin::a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run),
         ("an_accept_of_anything_but_what_its_run_weakens_records_nothing", admin::an_accept_of_anything_but_what_its_run_weakens_records_nothing),
+        ("an_accept_of_a_commit_the_work_moved_on_from_records_nothing", admin::an_accept_of_a_commit_the_work_moved_on_from_records_nothing),
+        ("an_accept_holds_after_a_local_run_of_another_commit", admin::an_accept_holds_after_a_local_run_of_another_commit),
         ("an_accept_of_a_run_a_newer_one_replaced_records_nothing", admin::an_accept_of_a_run_a_newer_one_replaced_records_nothing),
         ("an_accept_of_an_older_split_proof_records_nothing", admin::an_accept_of_an_older_split_proof_records_nothing),
         ("a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted", admin::a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted),

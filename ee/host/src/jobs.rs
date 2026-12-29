@@ -90,10 +90,15 @@ impl Standing {
         Ok(Standing(standing.unwrap_or_default()))
     }
 
-    /// Answers a row while it is still so, for a write that holds only then.
+    /// Answers a row while it is still so and the work is still at `head`, for a write that holds
+    /// only then.
     pub(crate) fn still(&self, work: &str, head: &str) -> Statement {
         Statement::new(
-            format!("SELECT 1 FROM ({}) WHERE standing = ?3", Standing::query()),
+            format!(
+                "SELECT 1 FROM ({}) WHERE standing = ?3 \
+                 AND EXISTS (SELECT 1 FROM works WHERE id = ?1 AND head = ?2)",
+                Standing::query()
+            ),
             [work.into(), head.into(), self.0.as_str().into()],
         )
     }

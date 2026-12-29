@@ -59,6 +59,14 @@ pub(crate) async fn run(
     Ok(row)
 }
 
+/// The commit work `work` is at, as far as the host knows: what CI's runs and GitHub said.
+async fn commit_of(db: &D1Database, work: &str) -> worker::Result<Option<String>> {
+    db.prepare("SELECT head FROM works WHERE id = ?1")
+        .bind(&[work.into()])?
+        .first(Some("head"))
+        .await
+}
+
 /// Refuses a local run, which is the agent's word and never reviewed: `what` is given on a CI
 /// run.
 pub(crate) fn reviewed(run: &RunRow, what: &str) -> Result<(), Refusal> {
@@ -438,11 +446,7 @@ impl<'a> Left<'a> {
             key: String,
             login: String,
         }
-        let head: Option<String> = db
-            .prepare("SELECT head FROM works WHERE id = ?1")
-            .bind(&[run.work.as_str().into()])?
-            .first(Some("head"))
-            .await?;
+        let head = commit_of(db, &run.work).await?;
         if back.is_none() && head.is_some_and(|head| head != run.head) {
             return Err(Refusal::new(
                 409,
@@ -806,6 +810,7 @@ type Yours = BTreeMap<Named, Vec<Undone>>;
 /// else is refused: a review is of every live run of the head and may be older than this run, so
 /// what was shown need not be what this run weakens. So is a run a newer CI run took the place of
 /// (`review::word_of`): a page may be behind, and the accept would stand in for the newer one's.
+/// And so is a run of a commit the work moved on from, whose job proves nothing now.
 /// The host keeps it and runs that failed job
 /// again as the app, so the job asks for the accept (`api::weakenings`) and passes with it: the
 /// job stays the one gate. When GitHub does not run it again, the accept is kept and the answer
@@ -835,9 +840,9 @@ pub(crate) async fn accept(mut req: Request, env: &Env, config: &Config, id: &st
 }
 
 /// `login`, an admin, accepts `weakened`, what CI run `run` weakens at its head: kept in its
-/// work's room, then the failed proof job runs again. `409`, nothing kept and nothing run, once a
-/// newer CI run took its place, asked again in the room, so none comes between. `502` when the
-/// accept is kept but GitHub did not run the job again.
+/// work's room, then the failed proof job runs again. `409`, nothing kept and nothing run, once the
+/// work is at another commit or a newer CI run took its place, both asked again in the room right
+/// before the write. `502` when the accept is kept but GitHub did not run the job again.
 async fn accept_as(
     env: &Env,
     config: &Config,
@@ -850,6 +855,12 @@ async fn accept_as(
     for _ in 0..ACCEPT_TRIES {
         // Read before the runs, so whatever changes after it keeps the write from holding.
         let standing = jobs::Standing::read(&db, &run.work, &run.head).await?;
+        if commit_of(&db, &run.work).await?.as_ref() != Some(&run.head) {
+            return Err(Refusal::new(
+                409,
+                "the work is at another commit now, so nothing was accepted; load the page again to see what waits there",
+            ));
+        }
         let of_head = work::of_head(&db, &run.work, &run.head).await?;
         let word = review::word_of(&run.id, &run.head, &of_head.runs, &of_head.actions.legs);
         let refused = match word {
@@ -872,12 +883,12 @@ async fn accept_as(
     }
     Err(Refusal::new(
         409,
-        "the CI runs of this commit kept changing, so nothing was accepted; try again",
+        "the work or the CI runs of this commit kept changing, so nothing was accepted; try again",
     ))
 }
 
-/// How often an accept is tried when a CI run of its head opens, ends or gets its job's name
-/// while it is asked.
+/// How often an accept is tried when a CI run of its head opens, ends or gets its job's name, or
+/// the work moves to another commit, while it is asked.
 const ACCEPT_TRIES: usize = 3;
 
 /// What CI run `run` weakens at its head: `409` unless it is done with weakenings.
