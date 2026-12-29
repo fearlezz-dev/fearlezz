@@ -1690,11 +1690,16 @@ impl Check {
     }
 
     /// The first of [`crate::read::READERS`] whose pass of this check stands when its command ended
-    /// with `exit` and left out `elsewhere` findings: the newest one that changed how a report its
-    /// test runner writes is read, JUnit or coverage, or a cargo build or commands joined before an
-    /// `|| exit 1` whose findings explain that they failed, or a SARIF result it left out, or any
-    /// without one.
-    pub(crate) fn needs_reader(&self, exit: Option<i32>, elsewhere: usize) -> u32 {
+    /// with `exit` and it kept the findings `kept` and left out `elsewhere`: the newest one that
+    /// changed how a report its test runner writes is read, JUnit or coverage, or a cargo build or
+    /// commands joined before an `|| exit 1` whose findings explain that they failed, or a SARIF
+    /// result it left out or may have dropped beside a path that is no file, or any without one.
+    pub(crate) fn needs_reader(
+        &self,
+        exit: Option<i32>,
+        elsewhere: usize,
+        kept: &[Finding],
+    ) -> u32 {
         let junit = matches!(self.tests, Some(crate::counts::Reader::Junit(_)));
         let tests = if junit { crate::read::JUNIT_READER } else { 0 };
         let coverage = self
@@ -1715,12 +1720,12 @@ impl Check {
         } else {
             0
         };
-        let left_out = elsewhere > 0
-            && self
-                .findings
-                .as_ref()
-                .is_some_and(|f| f.read == Reader::Sarif);
-        let sarif = if left_out {
+        let reads_sarif = self
+            .findings
+            .as_ref()
+            .is_some_and(|f| f.read == Reader::Sarif);
+        let may_hide = elsewhere > 0 || kept.iter().any(crate::findings::is_unplaced);
+        let sarif = if reads_sarif && may_hide {
             crate::read::SARIF_READER
         } else {
             0

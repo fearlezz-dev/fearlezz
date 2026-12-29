@@ -506,6 +506,12 @@ pub(crate) fn judge(found: Vec<Finding>, scope: Scope, changed: &Changed) -> Ver
     }
 }
 
+/// Whether `f` is one of Fearlezz's own of what it could not place ([`unplaced`]), told by its shape
+/// at whatever level its check gives it. No result of SARIF had it before [`crate::read::SARIF_READER`].
+pub(crate) fn is_unplaced(f: &Finding) -> bool {
+    f.anywhere && f.file.is_empty() && f.rule.is_empty() && f.line == 0
+}
+
 /// A gate finding with no file, counted wherever the change is.
 fn unplaced(message: &str) -> Finding {
     Finding {

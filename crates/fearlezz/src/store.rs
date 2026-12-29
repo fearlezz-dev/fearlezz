@@ -140,7 +140,7 @@ impl RunResult {
     /// A pass of `check` that does not say its findings, JUnit or coverage reports could be read
     /// to their end, or that a findings report was there though its tool always leaves one, or
     /// whose findings may hide a joined command that never ran, a recording that failed or a build
-    /// script of cargo's that did, or that left out a SARIF result which may name no file: the
+    /// script of cargo's that did, or that left out or dropped a SARIF result which may name no file: the
     /// check runs once more, and until then this says nothing about its inputs. It is no failure
     /// either, so the run that replaces it makes nothing unstable. The key stays, since what a
     /// person said of a check's pictures holds while it does. So does a failure for a missing report
@@ -148,7 +148,8 @@ impl RunResult {
     pub(crate) fn may_be_unread(&self, check: &Check) -> bool {
         let findings = !self.reports_read && self.parts.contains_key(FINDINGS_PART);
         let missing = check.always_reports() && self.report != Some(Report::Left);
-        let tests = self.readers < check.needs_reader(self.exit_code, self.findings_elsewhere);
+        let tests = self.readers
+            < check.needs_reader(self.exit_code, self.findings_elsewhere, &self.findings);
         let joined = !self.joined_judged && crate::joined::may_hide(check, self.exit_code);
         let recording = !self.recording_judged && crate::record::may_hide(check, self.exit_code);
         match self.outcome {

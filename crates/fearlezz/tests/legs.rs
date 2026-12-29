@@ -1280,8 +1280,9 @@ fn a_pass_of_the_base_of_cargo_before_an_exit_needs_the_newer_reader() {
     }
 }
 
-/// An older Fearlezz counted a SARIF result without a file among those on other lines: only a pass
-/// of SARIF that left any out runs once more, whether a pull request, an edit of one or a push would
+/// An older Fearlezz counted a SARIF result without a file among those on other lines, or dropped it
+/// beside a path that is no file: only a pass of SARIF that left any out or has such a path runs once
+/// more, whether a pull request, an edit of one or a push would
 /// keep it. One that also needs an older reader for something else still does.
 #[test]
 fn a_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
@@ -1290,23 +1291,41 @@ fn a_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
     let sarif =
         |results: &str| format!("run = '''echo '{{\"runs\":[{{\"results\":[{results}]}}]}}''''");
     let result = r#"{"level":"error","message":{"text":"old"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"ui/app.rs"},"region":{"startLine":1}}}]}"#;
+    // A base folder that is no file, of a rule the lint table makes a gate: a flag of the check.
+    let folder = r#"run = '''echo '{"runs":[{"originalUriBaseIds":{"UI":{"uri":"file://'"$PWD"'/ui/"}},"results":[{"ruleId":"uncovered","level":"error","message":{"text":"x"},"locations":[{"physicalLocation":{"artifactLocation":{"uriBaseId":"UI"}}}]}]}]}''''"#;
+    let raised = r#"{ read = "sarif", level = "flag", lints = ["coverage"] }"#;
+    // What a tool says itself in another format is no path Fearlezz lost.
+    let told = jsonl.replace(
+        old,
+        r#"{"file":"","line":0,"level":"flag","message":"x","anywhere":true}"#,
+    );
+    let gone = sarif(&result.replace("ui/app.rs", "ui/gone.rs"));
+    let flag = r#"{ read = "sarif", level = "flag" }"#;
+    let warned = sarif(r#"{"level":"warning","message":{"text":"x"}}"#);
+    let everywhere = r#"{ read = "sarif", on = "everywhere" }"#;
+    let (sarif_, jsonl_) = (r#""sarif""#, r#""jsonl""#);
     let tested = "run = \"echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml; echo '{}'\"\ntests = \"junit\""
         .replace("{}", r#"{\"runs\":[{\"results\":[]}]}"#);
-    for (run, read, readers, again) in [
-        (sarif(result), "sarif", 5, true),
-        (sarif(result), "sarif", 6, false),
-        (sarif(""), "sarif", 5, false),
-        (sarif(""), "sarif", 0, false),
-        (jsonl, "jsonl", 5, false),
+    for (run, read, readers, elsewhere, again) in [
+        (sarif(result), sarif_, 5, 1, true),
+        (sarif(result), sarif_, 6, 1, false),
+        (sarif(""), sarif_, 5, 0, false),
+        (sarif(""), sarif_, 0, 0, false),
+        (jsonl, jsonl_, 5, 1, false),
+        (folder.to_owned(), raised, 5, 0, true),
+        (folder.to_owned(), raised, 6, 0, false),
+        (gone, flag, 5, 0, true),
+        (warned, everywhere, 5, 0, false),
+        (told, jsonl_, 5, 0, false),
         // Its test report asks for no less because its findings ask for nothing.
-        (tested.clone(), "sarif", 2, true),
-        (tested, "sarif", 3, false),
+        (tested.clone(), sarif_, 2, 0, true),
+        (tested, sarif_, 3, 0, false),
     ] {
         let config = CONFIG.replace(
             "run = \"echo run >> .runs/ui\"",
-            &format!("{run}\nfindings = \"{read}\""),
-        );
-        assert_ne!(config, CONFIG);
+            &format!("{run}\nfindings = {read}"),
+        ) + "\n[lints.coverage]\nuncovered = \"gate\"\n";
+        assert!(config.contains(read));
         let change = || {
             let repo = repo_with(&config);
             repo.branch("feat/x");
@@ -1317,6 +1336,8 @@ fn a_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
         let before = |p: &mut Value| {
             assert_eq!(ui(p)["outcome"], "passed", "{run}");
             assert_eq!(ui(p)["readers"], 6, "{run}");
+            let left_out = ui(p)["findings_elsewhere"].as_u64().unwrap_or(0);
+            assert_eq!(left_out, elsewhere, "{run}");
             ui(p)["readers"] = readers.into();
         };
         let runs = |planned: Vec<String>| planned.contains(&"mac/ui".into());

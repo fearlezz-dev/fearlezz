@@ -674,7 +674,7 @@ impl Kept {
     /// so stands ([`proof::exit_judged`]). Nor when an old lint hid a build script of cargo's that
     /// failed, or a joined command before an `|| exit 1`, which the readers tell for a check that
     /// ended badly. Nor that a SARIF result it left out named no file, which they tell for a check
-    /// of SARIF that left out any, however it ended.
+    /// of SARIF that left out any or lost a path, however it ended.
     fn stands(&self, ctx: &Ctx, check: &config::Check, pass: &proof::Check) -> bool {
         let takes_pictures = || {
             ctx.config.takes_pictures(check)
@@ -687,7 +687,7 @@ impl Kept {
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
         let tests = pass.readers.unwrap_or(0)
-            >= check.needs_reader(pass.exit_code, pass.findings_elsewhere);
+            >= check.needs_reader(pass.exit_code, pass.findings_elsewhere, &pass.findings);
         let reported = pass.report_left == Some(true) || !check.always_reports();
         proof::exit_judged(check, pass)
             && reported

@@ -685,7 +685,8 @@ fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
     }
 
     // A folder here is one finding of no rule, so its check's own level counts, not the one the
-    // lint table gives the result's rule. That pass left nothing out, and would pass again.
+    // lint table gives the result's rule. That pass left nothing out, but the folder may have taken
+    // others with it.
     let raised = r#"{ read = "sarif", level = "flag", lints = ["eslint"] }"#;
     let folder = at(r#""uri":"","uriBaseId":"SRC","index":0"#, 5);
     let result = format!(r#""level":"error","locations":[{folder}]"#);
@@ -694,8 +695,38 @@ fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
     assert!(out.ok, "{}", out.stdout);
     let said = "flag (no file)  findings name src, which are not files";
     assert!(out.stdout.contains(said), "{}", out.stdout);
+    before(&promoted, None);
+    for reused in ["0 reused", "1 reused"] {
+        let out = promoted.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
 
-    // One that left nothing out hides nothing, nor does another format.
+    // The checkout's own folder took every result without a file, or named only by its index, and
+    // the pass kept none of them, nor how many.
+    let top = at(r#""uri":"","uriBaseId":"TOP""#, 1);
+    for first in [String::new(), at(r#""index":0"#, 5)] {
+        let two = format!(
+            r#""locations":[{first}]}},{{"ruleId":"r","message":{{"text":"top"}},"locations":[{top}]"#
+        );
+        let repo = sarif(raised, &two, FILES);
+        assert!(!repo.fz(&["run", "lint"]).ok, "{first}");
+        edit_stored(&repo, |result| {
+            let found = result["findings"].as_array_mut().unwrap();
+            found.retain(|f| f["level"] == "flag");
+            assert_eq!(found.len(), 1, "{first}");
+            assert_eq!(result["findings_elsewhere"], 0, "{first}");
+        });
+        before(&repo, None);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(!out.ok, "{first}\n{}", out.stdout);
+        for wrong in ["1 reused", "unstable"] {
+            assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+        }
+    }
+
+    // One that left nothing out and lost no path hides nothing, nor does another format, whatever
+    // its tool says itself.
     let shown = sarif(SARIF, &format!(r#""level":"warning",{}"#, on(5)), "");
     let everywhere = r#"{ read = "sarif", on = "everywhere" }"#;
     let all = sarif(everywhere, r#""level":"warning""#, "");
@@ -703,7 +734,11 @@ fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
         "jsonl",
         r#"{"file":"src/a.txt","line":1,"level":"gate","message":"old"}"#,
     );
-    for repo in [promoted, shown, all, jsonl] {
+    let said = printing(
+        "jsonl",
+        r#"{"file":"","line":0,"level":"flag","message":"findings name x","anywhere":true}"#,
+    );
+    for repo in [shown, all, jsonl, said] {
         assert!(repo.fz(&["run", "lint"]).ok);
         before(&repo, None);
         let out = repo.fz(&["run", "lint"]);
