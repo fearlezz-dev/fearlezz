@@ -1350,6 +1350,7 @@ fn silence_is_named_beside_what_else_weakens_and_for_each_copy() {
         repo.write("fearlezz.toml", &now);
         repo.commit("config");
         let out = repo.fz(&["run", "--ci"]).stdout;
+        assert!(out.contains("passed lint/ee"), "{what}: {out}");
         let mut found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
         let mut expected: Vec<&str> = expected.iter().map(String::as_str).collect();
         found.sort_unstable();
