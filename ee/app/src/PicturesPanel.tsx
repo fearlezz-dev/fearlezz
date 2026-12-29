@@ -1851,15 +1851,17 @@ function ReviewBar(props: {
   };
   // A press of the mouse or a finger does what its button said as it began: what another person says
   // before it is let go never turns it into taking back theirs. A press by key is of what stands as it clicks.
-  let began: { undoing: Undoing; pressed: boolean; run: string; key: string; reach: { shown: Shown; stood: string }[] } | undefined;
-  /** What people said of a picture so far. */
-  const stood = (q: Shown) => {
+  let began: { undoing: Undoing; pressed: boolean; run: string; key: string; reach: ({ shown: Shown } & Stood)[] } | undefined;
+  /** The looks right that stands on a picture, and the notes others have on it, by their words. */
+  type Stood = { verdict: string; notes: string[] };
+  const stood = (q: Shown): Stood => {
     const v = verdictOf(props.state, props.run, q);
-    return JSON.stringify([v?.by, v?.at, notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }) => [note.id, note.words])]);
+    const notes = notesOn(props.state, q.check, q.picture.name, props.run).filter(({ note }) => note.by !== by());
+    return { verdict: `${v?.by} ${v?.at}`, notes: notes.map(({ note }) => `${note.id} ${note.words}`) };
   };
   onMount(() => {
     const begin = () =>
-      (began = { undoing: props.undoing(), pressed: pressed(), run: props.run.id, key: props.shown.key, reach: reach().map((q) => ({ shown: q, stood: stood(q) })) });
+      (began = { undoing: props.undoing(), pressed: pressed(), run: props.run.id, key: props.shown.key, reach: reach().map((q) => ({ shown: q, ...stood(q) })) });
     document.addEventListener("pointerdown", begin, { capture: true });
     onCleanup(() => document.removeEventListener("pointerdown", begin, { capture: true }));
   });
@@ -1878,12 +1880,11 @@ function ReviewBar(props: {
     const at = start(click);
     if (at?.pressed ?? pressed()) return void undo(at?.undoing);
     if (!at) return void send();
-    // Looks right is of what the press began on: on another picture by now it says nothing, nor over a
-    // note on this one the person had not seen. What another person said something else of since is left out.
-    const since = at.reach.filter((q) => q.stood !== stood(q.shown)).map((q) => q.shown);
-    const noted = standing() === "needs_change" && since.some((q) => q.key === at.key);
-    if (at.key !== props.shown.key || at.run !== props.run.id || noted) return;
-    const list = at.reach.map((q) => q.shown).filter((q) => !since.includes(q));
+    // Looks right is of what the press began on: on another picture by now it says nothing, nor over
+    // another person's note on this one that is new. One they answered or made a note on since is left out.
+    const noted = (q: (typeof at.reach)[number]) => stood(q.shown).notes.some((n) => !q.notes.includes(n));
+    if (at.key !== props.shown.key || at.run !== props.run.id || at.reach.some((q) => q.shown.key === at.key && noted(q))) return;
+    const list = at.reach.filter((q) => stood(q.shown).verdict === q.verdict && !noted(q)).map((q) => q.shown);
     if (list.length) void send(list);
   };
   // A note of another variant, made here in its place and words.

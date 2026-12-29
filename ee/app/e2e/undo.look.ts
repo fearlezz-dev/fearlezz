@@ -330,10 +330,8 @@ test("a looks right pressed on a change is not said again of the picture another
 test("a looks right pressed on a change is not said of a picture that waits again since", async ({ page }) => {
   const { says, tell, said, shown, others } = await onChange(page);
   const [theirs, waits] = others as [string, string];
-  // The one shown is theirs too, so what it says shows when each has come.
   says(THEM, theirs);
-  tell({ kind: "withdrawn", check: CHECK, picture: shown });
-  await onScreen(page);
+  await expect(page.locator(`[data-picture="${keyOf(theirs)}"][data-verdict="looks_right"]`).first()).toBeAttached();
   await during(page, TOGGLE, async () => {
     tell({ kind: "withdrawn", check: CHECK, picture: theirs });
     says(THEM, shown);
@@ -342,17 +340,16 @@ test("a looks right pressed on a change is not said of a picture that waits agai
   await expect.poll(said).toEqual([right([waits])]);
 });
 
-const noteBy = (picture: string): WorkChange => {
+const noteBy = (by: string, picture: string): Note => {
   const like = (WORK["needs-change"]!.world.live as Snapshot).notes![0]!;
-  const note: Note = { ...like, id: "n9", picture, also: [], by: THEM, words: "The total is cut off." };
-  return { kind: "note", note };
+  return { ...like, id: "n9", picture, also: [], by, words: "The total is cut off." };
 };
 
 test("a looks right being pressed settles no note another person makes on the picture meanwhile", async ({ page }) => {
   const { said, tell, shown } = await onChange(page);
   // The note's words may move the button from under the mouse: here it is let go on it all the same.
   await page.locator(TOGGLE).dispatchEvent("pointerdown");
-  tell(noteBy(shown));
+  tell({ kind: "note", note: noteBy(THEM, shown) });
   await expect(page.locator("[data-review]")).toContainText("Needs change");
   await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
   await expect(stage(page)).toHaveAttribute("data-key", keyOf(shown));
@@ -366,10 +363,22 @@ test("a looks right pressed on a change leaves out the one another person makes 
   const { said, tell, shown, others } = await onChange(page);
   const [noted, waits] = others as [string, string];
   await page.locator(TOGGLE).dispatchEvent("pointerdown");
-  tell(noteBy(noted));
+  tell({ kind: "note", note: noteBy(THEM, noted) });
   await expect(page.locator(`[data-picture="${keyOf(noted)}"][data-verdict="needs_change"]`).first()).toBeAttached();
   await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
   await expect.poll(said).toEqual([right([shown, waits])]);
+});
+
+test("a looks right being pressed is said when one's own note settles or another person resolves theirs meanwhile", async ({ page }) => {
+  const { said, tell, shown, others } = await onChange(page);
+  tell({ kind: "note", note: noteBy(THEM, shown) });
+  await expect(page.locator("[data-review]")).toContainText("Needs change");
+  await page.locator(TOGGLE).dispatchEvent("pointerdown");
+  tell({ kind: "resolved", notes: [{ ...noteBy(THEM, shown), state: "resolved" }] });
+  tell({ kind: "note", note: { ...noteBy(ME, shown), id: "n10", words: "Mine." } });
+  await expect(page.locator("[data-review]")).toContainText("Mine.");
+  await page.locator(TOGGLE).dispatchEvent("click", { detail: 1 });
+  await expect.poll(() => said().map((ask) => ask.map(([, picture]) => picture).sort())).toEqual([[shown, ...others].sort()]);
 });
 
 test("a refused looks right names the picture it was of, when that is not the one shown", async ({ page }) => {
