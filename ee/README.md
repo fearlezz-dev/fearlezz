@@ -522,7 +522,11 @@ gets the permission. Its person is asked again.
   moment wins. It accepts no weakening and merges nothing. Undo takes back what it gave, on any
   head: only the person's own word on what each picture showed. What another person said, of that or
   of what it showed before, stands, and so does an early yes. U is of the last thing said: a single
-  looks right after it closes the panel that offers to undo it all.
+  looks right after it closes the panel that offers to undo it all. On the picture shown when
+  everything else was said, Undo is of that, also once the panel is closed and though another
+  person's looks right stands there: its button then says "Undo everything else". On another
+  picture that looks right and was not among them, it is of that one. A held U or the second click
+  of a double click undoes nothing more.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
