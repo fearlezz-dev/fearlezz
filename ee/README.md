@@ -582,18 +582,19 @@ gets the permission. Its person is asked again.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
   of it weakens, which failed its proof job. The page sends what it showed, and the host records
   nothing when the run weakens anything else: a review covers every live run of the head and may be
-  older than the run. Nor when the work is at another commit by now (`works.head`), asked in
-  the work's room right before it writes: a page may be behind, and the job of a commit the work
-  moved on from must not run again. A push that comes after the room asked, or that the host has not
-  heard of, stops nothing. A local run moves no work and keeps none back.
+  older than the run. Nor when the work is at another commit by now (`works.head`), asked by
+  the very statement that writes the accept, since a CI run that opens moves the work outside its
+  room: a page may be behind, and the job of a commit the work moved on from must not run again. A
+  push that comes once the accept is kept, or that the host has not heard of, stops nothing.
+  A local run moves no work and keeps none back.
   CI's first run of a commit moves the work to it, and a later one moves nothing, so running an older
   commit again never takes the work back; a first run that comes late, after the work reached a newer
   commit, does. After that, as after a push back to a commit CI ran before, the work is right again
   once GitHub is asked about its open pull request; without one it stays at the commit whose first
   CI run opened last, so an accept there still counts and an accept of any other commit is refused.
-  The host also records nothing when a newer CI run of the commit, not cancelled, took the run's place,
-  asked in the work's room as it writes (`review::word_of`): any run of a newer run of the same
-  workflow, whatever its job is called, and within one workflow run a later one of the same leg,
+  The host also records nothing when a newer CI run of the commit, not cancelled, took the run's place
+  (`review::word_of`, judged on the runs that same statement still finds as they were): any run of
+  a newer run of the same workflow, whatever its job is called, and within one workflow run a later one of the same leg,
   or of the same job while GitHub has not named both, the gate after a leg or a leg after the
   gate. Which of two workflow runs is newer only the run number says, which the host takes from
   the job's signed token (`turn` in its source, over whatever the job sends) and compares only

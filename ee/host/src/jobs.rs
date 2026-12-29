@@ -22,8 +22,6 @@ use fearlezz_proof::review::{ActionsJob, Attempt, Job};
 use serde::Deserialize;
 use worker::{D1Database, D1PreparedStatement, D1Result};
 
-use crate::work::Statement;
-
 /// Whether a job named `name` is the job `job` (`GITHUB_JOB`) names, alone or in a matrix.
 fn named(name: &str, job: &str) -> bool {
     name == job
@@ -90,17 +88,19 @@ impl Standing {
         Ok(Standing(standing.unwrap_or_default()))
     }
 
-    /// Answers a row while it is still so and the work is still at `head`, for a write that holds
-    /// only then.
-    pub(crate) fn still(&self, work: &str, head: &str) -> Statement {
-        Statement::new(
-            format!(
-                "SELECT 1 FROM ({}) WHERE standing = ?3 \
-                 AND EXISTS (SELECT 1 FROM works WHERE id = ?1 AND head = ?2)",
-                Standing::query()
-            ),
-            [work.into(), head.into(), self.0.as_str().into()],
+    /// The condition, for a statement's own `WHERE`, that it is still so for work `?1` at head
+    /// `?2`, with [`Standing::text`] as `?3`, and that the work is still at that head.
+    pub(crate) fn still() -> String {
+        format!(
+            "EXISTS (SELECT 1 FROM ({}) WHERE standing = ?3) \
+             AND EXISTS (SELECT 1 FROM works WHERE id = ?1 AND head = ?2)",
+            Standing::query()
         )
+    }
+
+    /// What was read, for [`Standing::still`] to compare with.
+    pub(crate) fn text(&self) -> &str {
+        &self.0
     }
 }
 

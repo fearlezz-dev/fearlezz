@@ -343,6 +343,45 @@ pub(crate) fn an_accept_of_a_commit_the_work_moved_on_from_records_nothing() {
     refused("once B is accepted");
 }
 
+/// The host keeps one accept of a commit: once a newer CI run weakens something else, an accept of
+/// that run takes the place of the one given before.
+pub(crate) fn an_accept_of_a_newer_run_replaces_the_one_before() {
+    let head = commit("a660");
+    let branch = "admin/again";
+    webhook("pull_request", &pull_request("opened", 660, branch, &head));
+    let job = Job::pull("owner/review", 660, branch).at(&head, 1660);
+    let github = &world().github;
+    let mut other = weakenings();
+    other[0]["now"] = json!("[check.tests]\nrun = \"cargo test --bins\"\n");
+    let admin = sign_in("admin-code", "/");
+    for (n, weakened) in [(1660, weakenings()), (2660, other)] {
+        let job = job.at(&head, n);
+        let run = job.open(&["screens"]);
+        let answer = job.close_with(
+            &run.id,
+            &[entry("screens", "passed")],
+            &[],
+            &[],
+            &json!({ "weakened": weakened }),
+        );
+        assert_eq!(answer.status, 200, "{n}: {}", answer.text());
+        github.job_ended("owner/review", n, n * 10, "proof", RUNNER, "failure");
+        review_of(660);
+        let body = json!({ "head": head, "weakened": weakened });
+        let answer = say(&run.id, "accept", Some(&admin), &[], &body);
+        assert_eq!(answer.status, 201, "{n}: {}", answer.text());
+        let kept = accepts(&head);
+        assert_eq!(kept.len(), 1, "{n}: {kept:#?}");
+        assert_eq!(kept[0]["login"], "admin", "{n}: {kept:#?}");
+        let of = kept[0]["weakened"].as_str().unwrap();
+        let of: Value = serde_json::from_str(of).unwrap();
+        assert_eq!(of, weakened, "{n}: what this run weakens");
+        assert_eq!(review_of(660)["accept"]["weakened"], weakened, "{n}");
+        let reruns = github.reruns("owner/review", n);
+        assert_eq!(reruns.len(), 1, "{n}: its job runs again: {reruns:?}");
+    }
+}
+
 /// A local run of a commit nobody pushed moves no work on: what CI's run of the work's commit
 /// weakens is still accepted.
 pub(crate) fn an_accept_holds_after_a_local_run_of_another_commit() {

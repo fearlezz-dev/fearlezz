@@ -1285,6 +1285,7 @@ fn main() {
         ("a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run", admin::a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run),
         ("an_accept_of_anything_but_what_its_run_weakens_records_nothing", admin::an_accept_of_anything_but_what_its_run_weakens_records_nothing),
         ("an_accept_of_a_commit_the_work_moved_on_from_records_nothing", admin::an_accept_of_a_commit_the_work_moved_on_from_records_nothing),
+        ("an_accept_of_a_newer_run_replaces_the_one_before", admin::an_accept_of_a_newer_run_replaces_the_one_before),
         ("an_accept_holds_after_a_local_run_of_another_commit", admin::an_accept_holds_after_a_local_run_of_another_commit),
         ("an_accept_of_a_run_a_newer_one_replaced_records_nothing", admin::an_accept_of_a_run_a_newer_one_replaced_records_nothing),
         ("an_accept_of_an_older_split_proof_records_nothing", admin::an_accept_of_an_older_split_proof_records_nothing),
