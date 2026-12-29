@@ -24,9 +24,23 @@ Future<void> still(WidgetTester tester, String id) async {
     image.dispose();
     Directory(out).createSync(recursive: true);
     File('$out/$id.png').writeAsBytesSync(png!.buffer.asUint8List());
-    File('$out/proof.jsonl').writeAsStringSync(
+    _append(
+      File('$out/proof.jsonl'),
       '${jsonEncode({'kind': 'still', 'file': '$id.png', 'id': id})}\n',
-      mode: FileMode.append,
     );
   });
+}
+
+/// Adds [line] to the end of [file], which other test files write at the same time: `flutter
+/// test` runs each in a process of its own. Dart looks for the end only when it opens a file,
+/// so without the lock two of them write to the same place and one line is lost.
+void _append(File file, String line) {
+  final open = file.openSync(mode: FileMode.append);
+  try {
+    open.lockSync(FileLock.blockingExclusive);
+    open.setPositionSync(open.lengthSync());
+    open.writeStringSync(line);
+  } finally {
+    open.closeSync();
+  }
 }
