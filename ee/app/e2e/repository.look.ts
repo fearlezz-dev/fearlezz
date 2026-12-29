@@ -459,6 +459,28 @@ async function asking(page: Page, work?: Listed, rows = 1) {
   };
 }
 
+/** Gives the work a weaker proof is of, where its links lead, a live connection of its own beside the
+ * repository's: the same weaker proof, which an admin could accept there too. Call what it returns
+ * once a link was followed: it waits until that work is shown, ready to accept, with nothing asked
+ * and no page error. */
+async function leadsTo(page: Page, { path, branch, pull, title, run, weakened }: Admin["weaker"][number]) {
+  const there = structuredClone(WORK["weaker-proof"]!.world.live) as Snapshot;
+  there.work = { repository: REPOSITORY, branch, pull: { number: pull!, title } };
+  there.runs[0]!.id = run!;
+  there.review = { ...there.review!, weakened, to_accept: run! };
+  await page.routeWebSocket((url) => url.pathname === `/live${path}`, (socket) => socket.send(JSON.stringify(there)));
+  await page.route("**/api/v2/viewer/**", (route) => route.fulfill({ json: ADMIN }));
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  return async () => {
+    await expect(page.locator("[data-title]")).toHaveText(title);
+    await expect(page.locator("[data-accept]")).toBeVisible();
+    await expect(page.locator("[data-accept-confirm]")).toHaveCount(0);
+    await page.waitForTimeout(100);
+    expect(errors).toEqual([]);
+  };
+}
+
 const FAILED = { status: 500, json: { error: "the proof host failed; try again" } };
 
 // Another proof of the same work: each part of what an accept is of may differ by itself.
@@ -754,29 +776,16 @@ test("while asked to accept, Enter on another button presses that one and accept
 
 test("while asked to accept, Enter on a link follows it and accepts nothing", async ({ page }) => {
   const { full, accepted, confirm, admin } = await asking(page);
-  const { path, branch, pull, title, run, weakened } = full.weaker[0]!;
-  // The work the link leads to has a live connection of its own, beside the repository's: the same
-  // weaker proof, which an admin could accept there too.
-  const there = structuredClone(WORK["weaker-proof"]!.world.live) as Snapshot;
-  there.work = { repository: REPOSITORY, branch, pull: { number: pull!, title } };
-  there.runs[0]!.id = run!;
-  Object.assign(there.review!, { weakened, to_accept: run });
-  await page.routeWebSocket((url) => url.pathname === `/live${path}`, (socket) => socket.send(JSON.stringify(there)));
-  await page.route("**/api/v2/viewer/**", (route) => route.fulfill({ json: ADMIN }));
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  const work = full.weaker[0]!;
+  const shown = await leadsTo(page, work);
   await page.keyboard.press("a");
   await expect(confirm).toHaveCount(1);
   await admin.locator("[data-weaker-work] .ad-name").focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL((url) => url.pathname === path);
+  await expect(page).toHaveURL((url) => url.pathname === work.path);
   expect(accepted).toEqual([]);
   // The work itself is shown there, ready to accept, and still nothing is asked or accepted.
-  await expect(page.locator("[data-title]")).toHaveText(title);
-  await expect(page.locator("[data-accept]")).toBeVisible();
-  await expect(confirm).toHaveCount(0);
-  await page.waitForTimeout(100);
-  expect(errors).toEqual([]);
+  await shown();
   expect(accepted).toEqual([]);
 });
 
@@ -927,7 +936,7 @@ for (const [width, height, text] of [
 // narrow page the next work moves up to where the answers were.
 for (const width of [1280, 720, 360]) test(`a double click on an answer never follows what takes its place at ${width}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 800 });
-  const { accepted, cancel, confirm, admin } = await asking(page, undefined, 2);
+  const { full, accepted, cancel, confirm, admin } = await asking(page, undefined, 2);
   const ask = admin.locator("[data-admin-accept]");
   for (const answer of [cancel, confirm.locator("[data-accept-yes]")]) {
     for (const at of [0.1, 0.5, 0.9]) {
@@ -944,8 +953,12 @@ for (const width of [1280, 720, 360]) test(`a double click on an answer never fo
     }
   }
   // A click of its own still opens the work.
+  const shown = await leadsTo(page, full.weaker[0]!);
+  const before = [...accepted];
   await admin.getByRole("link", { name: "Open the work" }).first().click();
   await expect.poll(() => new URL(page.url()).pathname).not.toBe(REPOSITORY_PATH);
+  await shown();
+  expect(accepted).toEqual(before);
 });
 
 test("a second click where Accept was only leaves the question, however late it comes", async ({ page }) => {
