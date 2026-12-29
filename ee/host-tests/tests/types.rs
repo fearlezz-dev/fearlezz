@@ -36,7 +36,7 @@ use fearlezz_proof::review::{
     Stuck, StuckCause, Title as ReviewTitle, Verdict as PictureVerdict, Viewer,
 };
 use fearlezz_proof::said::{
-    Answer as SaidAnswer, Ask as SaidAsk, Named, Refused, Said, Say, Saying, Undone,
+    Answer as SaidAnswer, Ask as SaidAsk, Mine, Named, Refused, Said, Say, Saying, Undone,
 };
 use fearlezz_proof::starts::Start;
 use fearlezz_proof::unshown::Unshown;
@@ -75,6 +75,7 @@ fn declarations() -> String {
         Said::decl(&cfg),
         Named::decl(&cfg),
         Undone::decl(&cfg),
+        Mine::decl(&cfg),
         SaidAsk::decl(&cfg),
         Saying::decl(&cfg),
         Say::decl(&cfg),

@@ -1411,3 +1411,26 @@ fn a_proof_line_nobody_can_read_on_the_base_leaves_its_other_pictures_to_compare
     );
     assert!(!out.stdout.contains("no before"), "{}", out.stdout);
 }
+
+/// Nor does a JUnit report cut short there take the pictures beside it away.
+#[test]
+fn a_junit_report_cut_short_on_the_base_leaves_its_pictures_to_compare() {
+    let repo = listing("");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let list = std::fs::read_to_string(repo.path("list.sh")).unwrap();
+    let tests = |end: &str| {
+        format!("{list}\necho '<testsuite><testcase name=\"a\"/>{end}' > $FEARLEZZ_OUT/junit.xml\n")
+    };
+    repo.git(&["switch", "-q", "main"]);
+    let counted = config.replace("stage = ", "tests = \"junit\"\nstage = ");
+    repo.write("fearlezz.toml", &counted);
+    repo.write("list.sh", &tests(""));
+    repo.commit("a test report that breaks off");
+    repo.branch("fix/report");
+    repo.write("list.sh", &tests("</testsuite>"));
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    let out = repo.fz(&["run", "screens"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let look = "look screens: 1 same";
+    assert!(out.stdout.contains(look), "{}", out.stdout);
+}

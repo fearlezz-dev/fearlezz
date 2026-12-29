@@ -693,12 +693,24 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
     });
     assert_eq!(given(), [json!("admin"), json!("writer")], "all stand");
 
+    // Undo of the last looks right, given before it was found to vary, needs the same access.
+    let mine = json!({"said": [{"check": "screens", "picture": "home.webm", "say": "take_back", "own": true, "mine": true}]});
+    let answer = say(&run, "said", Some(&reader), &[], &mine);
+    assert_eq!(answer.status, 403, "a reader: {}", answer.text());
+
     let answer = withdraw(&run, Some(&writer), &own);
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(given(), [json!("admin")], "only the writer's own");
     let answer = withdraw(&run, Some(&writer), &right);
     assert_eq!(answer.status, 409, "none of theirs: {}", answer.text());
     assert_eq!(given(), [json!("admin")], "never the admin's");
+    // Undo of the last looks right is of one's own here as well, on whatever it showed.
+    let none: [u64; 0] = [];
+    let undo = |who: &str| refused(&say(&run, "said", Some(who), &[], &mine));
+    assert_eq!(undo(&writer), none, "nothing of theirs is left");
+    assert_eq!(given(), [json!("admin")], "never the admin's");
+    assert_eq!(undo(&admin), none, "the admin's own");
+    assert_eq!(given(), [Value::Null; 0], "their own");
     assert_eq!(standing(919), (true, false), "it still asks nobody");
     let answer = say(&run, "verdicts", Some(&writer), &[], &right);
     assert_eq!(answer.status, 409, "no new yes: {}", answer.text());

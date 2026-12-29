@@ -413,6 +413,28 @@ fn recorder_log(repo: &Repo) -> String {
     std::fs::read_to_string(repo.path("proof/outputs/app-look.log")).unwrap()
 }
 
+/// Whether the one run of `app-look` lists its still.
+#[cfg(target_os = "linux")]
+fn app_lists(repo: &Repo) -> bool {
+    let within = |dir: &std::path::Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    within(&repo.path(".git/fearlezz/results"))
+        .flat_map(|key| within(&key.path()))
+        .filter_map(|run| std::fs::read_to_string(run.path().join("proof.jsonl")).ok())
+        .any(|said| said.contains(r#"{"kind":"still","file":"home.png","id":"home"}"#))
+}
+
+/// The one run of `app-look`, as its result is kept.
+#[cfg(target_os = "linux")]
+fn stored(repo: &Repo) -> serde_json::Value {
+    let within = |dir: &std::path::Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let result = within(&repo.path(".git/fearlezz/results"))
+        .flat_map(|key| within(&key.path()))
+        .find(|file| file.path().extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let result = std::fs::read(result.path()).unwrap();
+    serde_json::from_slice(&result).unwrap()
+}
+
 /// A machine without the screen's tool skips a recording test; CI's runners have it, so
 /// there a missing tool fails the test rather than letting it pass without proving anything.
 fn skip_off_ci(why: &str) {
@@ -533,6 +555,117 @@ fn a_linux_display_records_a_window_larger_than_it_and_off_its_edge() {
     let log = recorder_log(&repo);
     assert_eq!(still_size(&log), (701, 501), "{log}");
     assert!(log.contains("record: film home.mp4 of "), "{log}");
+}
+
+/// An old finding explains the failing exit of the command that reported it, never a recording
+/// that failed or a command that ended so for something else. What was recorded is listed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
+    if std::process::Command::new("Xvfb")
+        .arg("-help")
+        .output()
+        .is_err()
+    {
+        skip_off_ci("no Xvfb on this machine");
+        return;
+    }
+    let me = std::env::current_exe().unwrap();
+    let app = format!(
+        "FZ_X_CLIENT=2 '{}' --ignored --exact x_client",
+        me.display()
+    );
+    let lint = r#"echo '{"file":"app/main.txt","line":1,"level":"flag","message":"old"}' > "$FEARLEZZ_OUT/findings.jsonl""#;
+    let unread = r#"echo broken >> "$FEARLEZZ_OUT/findings.jsonl""#;
+    let unrecorded = Some(": its recording failed");
+    // How its `fail` line goes on, none when it passes, and whether the still is listed.
+    for (steps, fails, listed) in [
+        // The tool that records its app reports the finding too, and ends so for it.
+        (vec![format!("{app}; {lint}; exit 1")], None, true),
+        // The finding is of an earlier step, or of a command joined before the one that failed.
+        (
+            vec![lint.to_string(), format!("{app}; exit 1")],
+            Some(" (exit 1)"),
+            true,
+        ),
+        (
+            vec![format!("{app}; {lint} && sh -c 'exit 1'")],
+            Some(" (exit 1)"),
+            true,
+        ),
+        // No window ever appeared, so there is no picture the finding could stand beside.
+        (vec![format!("{lint}; exit 1")], unrecorded, false),
+        // The tool ended well, so it did not crash, also when an earlier step reported it.
+        (vec![lint.to_string(), "true".into()], unrecorded, false),
+        (vec!["true".into()], unrecorded, false),
+        (vec![lint.to_string()], unrecorded, false),
+        // Another reason beside it is still told.
+        (
+            vec![format!("{lint}; exit 2")],
+            Some(": its tool ended with exit code 2"),
+            false,
+        ),
+        (
+            vec![format!("{lint}; {unread}")],
+            Some(": findings.jsonl line 2: "),
+            false,
+        ),
+        (
+            vec![format!(
+                "{lint}; echo broken > \"$FEARLEZZ_OUT/proof.jsonl\"; exit 1"
+            )],
+            Some(": proof.jsonl line 1: "),
+            false,
+        ),
+    ] {
+        let repo = Repo::new(
+            &format!(
+                "[check.app-look]\nrun = {}\nstage = \"look\"\nneeds = [\"linux\"]\n\
+                 display = \"640x480\"\nrecord = {{ still = \"home\" }}\nfindings = \"jsonl\"\n",
+                toml::Value::from(steps.clone())
+            ),
+            &[("app/main.txt", "v1")],
+        );
+        let out = repo.fz(&["run", "--ci", "--proof", "proof"]);
+        let log = recorder_log(&repo);
+        let passes = fails.is_none();
+        assert_eq!(out.ok, passes, "{steps:?}\n{}\n{log}", out.stdout);
+        assert_eq!(log.contains("record: still home.png "), listed, "{log}");
+        assert_eq!(app_lists(&repo), listed, "{steps:?}\n{log}");
+        let told = out.stdout.lines().find(|l| l.starts_with("fail app-look"));
+        match fails {
+            Some(why) => {
+                let start = format!("fail app-look{why}");
+                assert!(told.unwrap().starts_with(&start), "{start}\n{}", out.stdout);
+            }
+            None => assert_eq!(told, None),
+        }
+        // An older Fearlezz that shares the results skips one whose reason it does not know, and
+        // would reuse an earlier pass over this failure.
+        if fails == unrecorded {
+            let code = i32::from(steps[0].ends_with("exit 1"));
+            let kept = stored(&repo);
+            assert_eq!(kept["why"], serde_json::json!({ "exit": code }));
+            assert_eq!(kept["cause"], "recording");
+            assert!(
+                out.stdout.contains("fix what the `record:` lines"),
+                "{}",
+                out.stdout
+            );
+        }
+        // Advice about the findings only where they are the matter.
+        let apart = log.contains("a check of its own");
+        assert_eq!(apart, !passes && listed, "{steps:?}\n{log}");
+        let exits = out.stdout.contains("exits = [");
+        let crashed = fails.is_some_and(|why| why.contains("exit code 2"));
+        assert_eq!(exits, crashed, "{}", out.stdout);
+        // A pass says its recording was judged, so it is kept; the first run here also reads the
+        // proof the one above wrote.
+        for reused in ["0 reused", "1 reused"].iter().filter(|_| passes) {
+            let again = repo.fz(&["run", "app-look"]).stdout;
+            assert!(again.contains(reused), "{reused}\n{again}");
+        }
+    }
 }
 
 /// Not a test: run by the Linux display tests with `FZ_X_CLIENT=<seconds>` (a 320x200

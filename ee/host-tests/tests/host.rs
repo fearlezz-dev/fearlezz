@@ -477,6 +477,14 @@ fn main() {
             said::taking_everything_back_leaves_words_on_other_content,
         ),
         (
+            "undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own",
+            said::undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own,
+        ),
+        (
+            "a_looks_right_and_its_undo_in_one_ask_come_to_nothing",
+            said::a_looks_right_and_its_undo_in_one_ask_come_to_nothing,
+        ),
+        (
             "a_late_ask_never_undoes_what_was_said_after_it",
             said::a_late_ask_never_undoes_what_was_said_after_it,
         ),
@@ -751,6 +759,10 @@ fn main() {
         (
             "an_early_yes_taken_back_counts_no_more",
             early::an_early_yes_taken_back_counts_no_more,
+        ),
+        (
+            "undoing_ones_last_takes_ones_own_early_yeses_too",
+            early::undoing_ones_last_takes_ones_own_early_yeses_too,
         ),
         (
             "a_note_outweighs_an_early_yes",
@@ -1229,6 +1241,22 @@ fn main() {
             push::a_browser_its_push_service_says_is_gone_is_forgotten,
         ),
         ("which_kinds_push_is_kept", push::which_kinds_push_is_kept),
+        (
+            "choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last",
+            push::choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last,
+        ),
+        (
+            "only_an_earlier_save_of_the_same_page_comes_too_late",
+            push::only_an_earlier_save_of_the_same_page_comes_too_late,
+        ),
+        (
+            "a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved",
+            push::a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved,
+        ),
+        (
+            "turns_older_than_a_day_go_with_the_persons_next_save",
+            push::turns_older_than_a_day_go_with_the_persons_next_save,
+        ),
         (
             "the_service_worker_and_manifest_are_served_from_the_root",
             push::the_service_worker_and_manifest_are_served_from_the_root,

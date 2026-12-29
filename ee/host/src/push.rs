@@ -9,13 +9,21 @@
 use fearlezz_proof::review::AskKind;
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
-use worker::{D1Database, Env, Fetch, Headers, Method, Request, RequestInit, Response};
+use wasm_bindgen::JsValue;
+use worker::{
+    D1Database, D1PreparedStatement, D1Result, Env, Fetch, Headers, Method, Request, RequestInit,
+    Response,
+};
 
 use crate::crypto::{self, Vapid};
 use crate::{Answer, Config, Refusal, access, now, session};
 
 /// The most browsers one person may push to.
 pub(crate) const MOST_BROWSERS: usize = 20;
+
+/// How long the host knows which save of what pushes was a page's last, in milliseconds: far longer
+/// than an earlier one is still on its way.
+const TURN_MS: f64 = 24.0 * 3600.0 * 1000.0;
 
 /// The most a subscription the settings page sends may be, in bytes.
 const MOST_SUBSCRIPTION_BYTES: usize = 8 * 1024;
@@ -78,6 +86,11 @@ pub(crate) async fn id_of(endpoint: &str) -> worker::Result<String> {
     let mut hex = crypto::sha256_hex(endpoint.as_bytes()).await?;
     hex.truncate(32);
     Ok(hex)
+}
+
+/// Whether `text` is written as a browser's id is, which a page names itself like too.
+fn is_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// What the service worker is told (`ee/app/public/sw.js`): show a notification, or close the
@@ -318,12 +331,16 @@ pub(crate) async fn list(req: &Request, env: &Env, config: &Config) -> Answer {
     let user = person.id(env, config).await?;
     let db = env.d1("DB")?;
     let browsers = browsers_of(&db, &[user]).await?;
-    Ok(Response::from_json(&Push {
+    let mut answer = Response::from_json(&Push {
         browsers: browsers.into_iter().map(Kept::shown).collect(),
         preferences: Preferences {
             off: quiet(&db, user).await?,
         },
-    })?)
+    })?;
+    // After Back a browser shows even an old answer it kept: without the last choice, or of who was
+    // signed in before, and the next save would keep that.
+    answer.headers_mut().set("Cache-Control", "no-store")?;
+    Ok(answer)
 }
 
 /// `POST /api/v2/push/browsers`: turns push on in this browser, the body its
@@ -393,7 +410,7 @@ pub(crate) async fn subscribe(mut req: Request, env: &Env, config: &Config) -> A
 /// `POST /api/v2/push/browsers/<id>/off`: turns push off in the person's browser `id`; `404` for
 /// one they do not have.
 pub(crate) async fn off(req: Request, env: &Env, config: &Config, id: &str) -> Answer {
-    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_id(id) {
         return Err(crate::not_found());
     }
     let person = access::speaker(&req, env, config, "turn push off").await?;
@@ -410,28 +427,120 @@ pub(crate) async fn off(req: Request, env: &Env, config: &Config, id: &str) -> A
     Ok(Response::from_json(&serde_json::json!({ "off": id }))?)
 }
 
-/// `POST /api/v2/push/preferences`: which kinds of ask do not push, `{"off": [kind]}`; answers
-/// them as kept, each once and in the order pages show them.
+/// Which save of a page's one of what pushes is: `n` counts up over the saves `page` sends, a
+/// name each page makes up for itself. `after` names the pages before it in the same tab, which are
+/// gone: a save of theirs that comes after this one is older, whatever its number.
+#[derive(Deserialize)]
+struct Turn {
+    page: String,
+    n: u32,
+    #[serde(default)]
+    after: Vec<String>,
+}
+
+/// The most pages one save may come after.
+const MOST_AFTER: usize = 16;
+
+/// `POST /api/v2/push/preferences`: which kinds of ask do not push, `{"off": [kind], "turn":
+/// {"page", "n", "after": [page]}}`; answers them as kept, each once and in the order pages show
+/// them. A page puts the whole list in each save, so one that ends after a later one of the same
+/// page, or of a page that came after it in its tab, changes nothing. Saves of any other page, and
+/// those that say no turn, count as they come.
 pub(crate) async fn prefer(mut req: Request, env: &Env, config: &Config) -> Answer {
+    #[derive(Deserialize)]
+    struct Given {
+        #[serde(default)]
+        off: Vec<AskKind>,
+        turn: Option<Turn>,
+    }
     let person = access::speaker(&req, env, config, "choose what pushes").await?;
-    let Ok(mut preferences) = req.json::<Preferences>().await else {
+    let Ok(Given { mut off, turn }) = req.json::<Given>().await else {
         return Err(Refusal::new(
             400,
-            "send {\"off\": [kind]}, each kind one of merge, look, accept, stuck, conflict",
+            "send {\"off\": [kind]}, each kind one of merge, look, accept, stuck, conflict, and as \
+             \"turn\" the page's name with the number of this save",
         ));
     };
-    preferences.off.sort();
-    preferences.off.dedup();
-    let user = person.id(env, config).await? as f64;
+    if let Some(turn) = &turn
+        && !is_id(&turn.page)
+    {
+        return Err(Refusal::new(400, "a page's name is 32 hex digits"));
+    }
+    if let Some(Turn { page, after, .. }) = &turn
+        && (after.len() > MOST_AFTER || after.iter().any(|gone| !is_id(gone) || gone == page))
+    {
+        return Err(Refusal::new(
+            400,
+            format!(
+                "a save comes after at most {MOST_AFTER} other pages, each named by 32 hex digits"
+            ),
+        ));
+    }
+    off.sort();
+    off.dedup();
+    let user = person.id(env, config).await?;
     let db = env.d1("DB")?;
-    db.batch(vec![
-        db.prepare("DELETE FROM quiet WHERE user_id = ?1")
-            .bind(&[user.into()])?,
-        db.prepare("INSERT INTO quiet (user_id, kind) SELECT ?1, value FROM json_each(?2)")
-            .bind(&[user.into(), serde_json::to_string(&preferences.off)?.into()])?,
+    Ok(Response::from_json(&Preferences {
+        off: choose(&db, user, &off, turn).await?,
+    })?)
+}
+
+/// Keeps `off` as the kinds that do not push to `user`, unless a later save of the page of `turn`
+/// was taken already, and lets no save of the pages it comes after count from here on; the kinds
+/// kept then. D1 runs a batch as one transaction, so no other save comes in between, and one that
+/// was kept never fails on reading what is kept.
+async fn choose(
+    db: &D1Database,
+    user: u64,
+    off: &[AskKind],
+    turn: Option<Turn>,
+) -> worker::Result<Vec<AskKind>> {
+    let kept = quiet_of(db, user)?;
+    let user = user as f64;
+    let (page, n, after) = turn.map_or((JsValue::NULL, JsValue::NULL, Vec::new()), |t| {
+        (t.page.into(), t.n.into(), t.after)
+    });
+    let now = js_sys::Date::now();
+    // Without a turn `page` is NULL, which no row has, so the save counts.
+    let counts =
+        "NOT EXISTS (SELECT 1 FROM choice_turns WHERE user_id = ?1 AND page = ?2 AND n >= ?3)";
+    let results = db.batch(vec![
+        // A page that is gone has its last turn, which no save of it is newer than.
+        db.prepare(
+            "INSERT INTO choice_turns (user_id, page, n, at) SELECT ?1, value, ?3, ?4 FROM json_each(?2) WHERE true \
+             ON CONFLICT (user_id, page) DO UPDATE SET n = excluded.n, at = excluded.at",
+        )
+        .bind(&[
+            user.into(),
+            serde_json::to_string(&after)?.into(),
+            u32::MAX.into(),
+            now.into(),
+        ])?,
+        db.prepare(format!("DELETE FROM quiet WHERE user_id = ?1 AND {counts}"))
+            .bind(&[user.into(), page.clone(), n.clone()])?,
+        db.prepare(format!(
+            "INSERT INTO quiet (user_id, kind) SELECT ?1, value FROM json_each(?4) WHERE {counts}"
+        ))
+        .bind(&[
+            user.into(),
+            page.clone(),
+            n.clone(),
+            serde_json::to_string(off)?.into(),
+        ])?,
+        db.prepare(
+            "INSERT INTO choice_turns (user_id, page, n, at) SELECT ?1, ?2, ?3, ?4 WHERE ?2 IS NOT NULL \
+             ON CONFLICT (user_id, page) DO UPDATE SET n = excluded.n, at = excluded.at WHERE excluded.n > n",
+        )
+        .bind(&[user.into(), page, n, now.into()])?,
+        db.prepare("DELETE FROM choice_turns WHERE user_id = ?1 AND at < ?2")
+            .bind(&[user.into(), (now - TURN_MS).into()])?,
+        kept,
     ])
     .await?;
-    Ok(Response::from_json(&preferences)?)
+    let kept = results
+        .last()
+        .ok_or_else(|| worker::Error::RustError("the batch answered nothing".to_owned()))?;
+    kinds(kept)
 }
 
 /// `POST /api/v2/push/test`: pushes a test to every browser of the person, forgetting those
@@ -569,15 +678,22 @@ pub(crate) async fn forget(db: &D1Database, id: &str) -> worker::Result<()> {
 
 /// The kinds of ask `user` turned off, in the order pages show them.
 async fn quiet(db: &D1Database, user: u64) -> worker::Result<Vec<AskKind>> {
+    kinds(&quiet_of(db, user)?.all().await?)
+}
+
+/// Reads the kinds of ask `user` turned off, for `kinds`.
+fn quiet_of(db: &D1Database, user: u64) -> worker::Result<D1PreparedStatement> {
+    db.prepare("SELECT kind FROM quiet WHERE user_id = ?1")
+        .bind(&[(user as f64).into()])
+}
+
+/// The kinds `quiet_of` read, in the order pages show them.
+fn kinds(read: &D1Result) -> worker::Result<Vec<AskKind>> {
     #[derive(Deserialize)]
     struct Quiet {
         kind: AskKind,
     }
-    let mut off: Vec<AskKind> = db
-        .prepare("SELECT kind FROM quiet WHERE user_id = ?1")
-        .bind(&[(user as f64).into()])?
-        .all()
-        .await?
+    let mut off: Vec<AskKind> = read
         .results::<Quiet>()?
         .into_iter()
         .map(|q| q.kind)

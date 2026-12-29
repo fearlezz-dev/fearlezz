@@ -10,7 +10,7 @@ use anyhow::{Context as _, Result};
 pub(crate) use fearlezz_proof::{Check, Item, Proof, Pull, RED_NEXT, Ran, Red, Verdict};
 
 use crate::look::Look;
-use crate::store::{Outcome, RunResult};
+use crate::store::{Outcome, Report, RunResult};
 
 /// The entry of a check that ran, with why it failed when it did.
 pub(crate) fn ran(
@@ -30,6 +30,16 @@ pub(crate) fn ran(
         // A run with a report or line that could not be read fails, and a pass stored before it
         // did is read as one that failed or not at all.
         proofs_read: (result.outcome == Outcome::Passed).then_some(result.proofs.len()),
+        report_left: result.report.map(|report| report == Report::Left),
+        joined_judged: (result.outcome == Outcome::Passed
+            && result.joined_judged
+            && crate::joined::may_hide(check, result.exit_code))
+        .then_some(true),
+        recording_judged: (result.outcome == Outcome::Passed
+            && result.recording_judged
+            && crate::record::may_hide(check, result.exit_code))
+        .then_some(true),
+        readers: (result.readers > 0).then_some(result.readers),
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome: match result.outcome {
@@ -53,6 +63,13 @@ pub(crate) fn ran(
         red: None,
         log: Some(result.log.clone()),
     }
+}
+
+/// Whether `pass` of `check` says all that its exit needed was judged, where an older Fearlezz let
+/// findings explain too much: a joined command that never ran, or a recording that failed.
+pub(crate) fn exit_judged(check: &crate::config::Check, pass: &Check) -> bool {
+    (pass.joined_judged.is_some() || !crate::joined::may_hide(check, pass.exit_code))
+        && (pass.recording_judged.is_some() || !crate::record::may_hide(check, pass.exit_code))
 }
 
 /// Why a check did not run here.
@@ -112,6 +129,10 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         reused: None,
         on_main: None,
         proofs_read: None,
+        report_left: None,
+        joined_judged: None,
+        recording_judged: None,
+        readers: None,
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
         outcome,

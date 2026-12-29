@@ -15,7 +15,7 @@ use fearlezz_proof::events::Source;
 use fearlezz_proof::look::{Item, Look};
 use fearlezz_proof::notes::Note;
 use fearlezz_proof::review::{self, Verdict};
-use fearlezz_proof::said::{self, Named, Refused, Said, Say, Saying, Taken, Undone};
+use fearlezz_proof::said::{self, Mine, Named, Refused, Said, Say, Saying, Taken, Undone};
 use fearlezz_proof::{Proof, events::RunState};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -187,6 +187,7 @@ async fn one(
             say,
             key: None,
             own: ask.own,
+            mine: false,
         }],
         rest: false,
         id: None,
@@ -341,6 +342,17 @@ async fn take(
                             key,
                             by: login.to_owned(),
                         })),
+                        Say::TakeBack if saying.mine => {
+                            // Each verdict it is known to take back by its content too, for a page
+                            // opened before one could take back all of their own.
+                            let known = yours.get(&named).into_iter().flatten();
+                            taken.extend(known.cloned().map(Taken::Own));
+                            taken.push(Taken::Mine(Mine {
+                                check: named.check,
+                                picture: named.picture,
+                                by: login.to_owned(),
+                            }));
+                        }
                         Say::TakeBack => match yours.get(&named) {
                             Some(own) => taken.extend(own.iter().cloned().map(Taken::Own)),
                             None => taken.push(Taken::Back(named)),
@@ -544,6 +556,16 @@ fn statements(work: &str, login: &str, said: &Said) -> Result<Vec<Statement>, Re
             ],
         ));
     }
+    if !said.mine.is_empty() {
+        // Whatever stands as it is written: a verdict another person gave in its place is theirs.
+        let mine = serde_json::to_string(&said.mine)?;
+        statements.push(Statement::new(
+            "DELETE FROM verdicts WHERE work = ?1 AND login = ?2 AND (check_id, picture) IN \
+             (SELECT json_extract(s.value, '$.check'), json_extract(s.value, '$.picture') FROM json_each(?3) s)",
+            [work.into(), login.into(), mine.as_str().into()],
+        ));
+        statements.push(early::take_back_mine(work, login, &mine));
+    }
     if !said.verdicts.is_empty() {
         statements.push(Statement::new(
             // `WHERE true` tells SQLite the `ON` after it is no join's.
@@ -683,8 +705,9 @@ impl Pictures {
                 "{picture} of `{check}` shows something else than you saw; look at it again"
             ));
         }
-        // All that was left, taken back, is of the person's own on any picture.
-        if !back || rest {
+        // All that was left, taken back, is of the person's own on any picture, as is their Undo of
+        // what they said last, which changes nothing where nothing of theirs is left.
+        if !back || rest || saying.mine {
             return Ok(key);
         }
         if !item.varies_by_itself() {
@@ -711,8 +734,9 @@ impl Pictures {
         Ok(key)
     }
 
-    /// The verdicts `login` gave on the films that vary by themselves `ask` takes a looks right
-    /// back of, on whatever content: an entry for each such film, also when there are none.
+    /// The verdicts `login` gave on the pictures of which `ask` takes back only their own, a film that
+    /// varies by itself or one said to be `mine`, on whatever content: an entry for each, also when
+    /// there are none.
     async fn yours(
         &self,
         db: &D1Database,
@@ -728,7 +752,7 @@ impl Pictures {
             .said
             .iter()
             .filter(|s| s.say == Say::TakeBack && !ask.rest)
-            .filter(varies)
+            .filter(|s| s.mine || varies(s))
             .map(|s| {
                 let named = Named {
                     check: s.check.clone(),
@@ -740,7 +764,7 @@ impl Pictures {
         if yours.is_empty() {
             return Ok(yours);
         }
-        let films: Vec<&Named> = yours.keys().collect();
+        let named: Vec<&Named> = yours.keys().collect();
         let given = db
             .prepare(
                 "SELECT check_id AS \"check\", picture, key, login AS \"by\" FROM verdicts \
@@ -750,7 +774,7 @@ impl Pictures {
             .bind(&[
                 work.into(),
                 login.into(),
-                serde_json::to_string(&films)?.into(),
+                serde_json::to_string(&named)?.into(),
             ])?
             .all()
             .await?
@@ -766,7 +790,7 @@ impl Pictures {
     }
 }
 
-/// A person's own verdicts on each film that varies by itself they take a looks right back of.
+/// A person's own verdicts on each picture of which they take back only their own.
 type Yours = BTreeMap<Named, Vec<Undone>>;
 
 /// `POST /api/v2/runs/<run>/accept`: an admin accepts exactly what a finished CI run's change

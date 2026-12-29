@@ -4,7 +4,7 @@
 [check.ruff]
 run = "ruff check --output-format=sarif ."
 stage = "working"
-findings = { read = "sarif", lints = ["ruff"] }
+findings = { read = "sarif", silent = false, lints = ["ruff"] }
 
 [check.ruff-format]
 run = "ruff format --check ."
