@@ -6,4 +6,4 @@
 [check.osv-scanner]
 run = 'osv-scanner scan source --recursive --allow-no-lockfiles --format sarif --output-file "$FEARLEZZ_OUT/findings.sarif" .'
 stage = "working"
-findings = { read = "sarif", level = "flag", fix = "upgrade the dependency to a fixed version, or say why it does not apply" }
+findings = { read = "sarif", silent = false, level = "flag", fix = "upgrade the dependency to a fixed version, or say why it does not apply" }

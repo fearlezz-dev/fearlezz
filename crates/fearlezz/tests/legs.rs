@@ -1111,6 +1111,47 @@ fn a_pass_of_the_base_from_an_older_fearlezz_that_may_hide_an_unread_report_runs
     assert_eq!(planned(&repo), ["linux", "mac"]);
 }
 
+/// Only the pass of a check whose tool always leaves a report runs once more for not saying it
+/// did, whether a pull request, an edit of one or a push would keep it.
+#[test]
+fn a_pass_that_does_not_say_its_tool_left_a_report_runs_once_more() {
+    let silent = |proof: &mut Value| {
+        for check in proof["checks"].as_array_mut().unwrap() {
+            check.as_object_mut().unwrap().remove("report_left");
+        }
+    };
+    let ui = "run = \"echo run >> .runs/ui\"";
+    let eslint = CONFIG.replace(ui, "run = \"echo '[]'\"\nfindings = \"eslint\"");
+    let jsonl = CONFIG.replace(ui, &format!("{ui}\nfindings = \"jsonl\""));
+    for (config, again) in [(eslint, true), (jsonl, false), (CONFIG.to_string(), false)] {
+        let change = || {
+            let repo = repo_with(&config);
+            repo.branch("feat/x");
+            repo.write("src/lib.rs", "fn b() {}\n");
+            repo.commit("change");
+            repo
+        };
+        let runs = |planned: Vec<String>| planned.contains(&"mac/ui".into());
+        let repo = change();
+        base_proof(&repo);
+        assert!(!runs(planned(&repo)), "{config}");
+        edit_base(&repo, silent);
+        assert_eq!(runs(planned(&repo)), again, "{config}");
+
+        let repo = pushed_with(&config);
+        assert!(!runs(planned_push(&repo)), "{config}");
+        edit_base(&repo, silent);
+        assert_eq!(runs(planned_push(&repo)), again, "{config}");
+
+        let repo = change();
+        Edit::new(&repo, "feat: x", OWN).proved();
+        let edit = Edit::new(&repo, "feat: x, said better", OWN);
+        assert!(edit.plan().is_empty(), "{config}: {:?}", edit.plan());
+        edit_same(&repo, silent);
+        assert_eq!(!edit.plan().is_empty(), again, "{config}");
+    }
+}
+
 /// A Fearlezz that could read every report still passed a joined command that never ran, when
 /// an old finding explained the exit: only a pass that ended so, of a check that joins commands,
 /// runs once more.
@@ -1143,14 +1184,15 @@ fn a_pass_of_the_base_that_may_hide_a_joined_command_that_never_ran_runs_once_mo
     }
 }
 
-/// Of a check that joins commands, reports findings and counts its tests, a pass has to say all
-/// three were judged: none of them speaks for another.
+/// Of a check that joins commands, counts its tests and whose tool always leaves a findings report,
+/// a pass has to say all four were judged: none of them speaks for another.
 #[test]
 fn a_pass_that_leaves_out_any_one_judgement_runs_once_more() {
-    let run = "echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml && { echo 'ui/app.rs:1:1: [warning] old (r)'; exit 1; }";
+    let run = "echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml && { echo '{\"file\": \"ui/app.rs\", \"line\": 1, \"level\": \"flag\", \"message\": \"old\"}' > $FEARLEZZ_OUT/findings.jsonl; exit 1; }";
+    let findings = "{ read = \"jsonl\", silent = false, exits = [1] }";
     let config = CONFIG.replace(
         "run = \"echo run >> .runs/ui\"",
-        &format!("run = \"\"\"{run}\"\"\"\nfindings = \"yamllint\"\ntests = \"junit\""),
+        &format!("run = \"\"\"{run}\"\"\"\nfindings = {findings}\ntests = \"junit\""),
     );
     assert_ne!(config, CONFIG);
     for unsaid in [
@@ -1158,6 +1200,7 @@ fn a_pass_that_leaves_out_any_one_judgement_runs_once_more() {
         Some("joined_judged"),
         Some("readers"),
         Some("proofs_read"),
+        Some("report_left"),
     ] {
         let repo = repo_with(&config);
         repo.branch("feat/x");
