@@ -1,0 +1,9 @@
+/* The question before a weaker proof is accepted: the ask in pen, opened on Cancel. */
+/* The ask is as high as the button that asked, whose place it takes, and Accept shares no column with
+   that button: a second click there, also a late one or after the page scrolled, never finds it. */
+.accept-ask { display: flex; align-items: center; min-height: 40px; color: var(--pen); font-weight: 800; font-size: 13px; }
+.accept-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px 12px; scroll-margin: 10px; }
+@media (max-width: 720px) {
+  /* The one that asked is on the left here: stacked on the right, they stay apart with larger text too. */
+  .accept-acts { flex-direction: column; align-items: flex-end; gap: 18px; }
+}

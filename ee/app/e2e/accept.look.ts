@@ -137,6 +137,20 @@ test("a held Enter on the work's page asks and never confirms, and a new press d
   await expect.poll(() => accepted).toEqual([ACCEPT]);
 });
 
+test("the palette over the work page's question has the keys, and the question stays", async ({ page }) => {
+  const { accepted, ask, confirm, yes } = await asking(page);
+  await ask.click();
+  await yes.focus();
+  await page.keyboard.press("/");
+  const palette = page.getByRole("dialog");
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(confirm).toHaveCount(1);
+  await quiet(page);
+  expect(accepted).toEqual([]);
+});
+
 // Each part of what an accept is of may change by itself while it is asked about.
 for (const [name, part] of [
   ["a newer commit", { head: "b".repeat(40) }],
@@ -262,7 +276,16 @@ for (const [width, height, text] of [
     expect(Math.max(at.x - (button.x + button.width), button.x - (at.x + at.width)), "columns between the two").toBeGreaterThanOrEqual(8);
     const [no, around] = [(await cancel.boundingBox())!, (await card.boundingBox())!];
     expect(Math.max(at.x + at.width, no.x + no.width)).toBeLessThanOrEqual(around.x + around.width);
-    expect(await confirm.evaluate((e) => e.scrollWidth - e.clientWidth), "nothing is wider than the question").toBeLessThanOrEqual(0);
+    // Its words and its list, as they are drawn, end before its answers or the card do.
+    const words = await confirm.evaluate((e) => {
+      const range = document.createRange();
+      return [e.querySelector("#accept-means")!, e.querySelector("ul")!].map((part) => {
+        range.selectNodeContents(part);
+        const { right, bottom } = range.getBoundingClientRect();
+        return { right, bottom };
+      });
+    });
+    for (const w of words) expect(w.right <= at.x || (w.bottom <= at.y && w.right <= around.x + around.width), "the words lie apart from the answers").toBe(true);
     await page.keyboard.press("Escape");
     // A double click, then two slow ones, in the same place.
     for (const late of [false, true]) {

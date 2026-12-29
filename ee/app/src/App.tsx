@@ -21,7 +21,7 @@ import { TitleFooter } from "./parts/TitleBlock";
 import { PictureReview, reviewDoor } from "./PicturesPanel";
 import { pageOf } from "./place";
 import type { PictureVerdict, Review, Run, Snapshot } from "./proof";
-import { type Looker, canSay, opening, standingOf, viewerOf } from "./review";
+import { type Looker, canSay, askViewer, opening, standingOf, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
 import { stuckShown } from "./StuckSheet";
 import { short } from "./short";
@@ -93,6 +93,13 @@ export function App(props: { shared?: string | undefined }) {
       { defer: false },
     ),
   );
+  // Who looks may have signed out or lost a role since: asked again before they decide something.
+  const lookAgain = async () => {
+    const repo = repository();
+    const found = repo && (await askViewer(repo));
+    if (found) setViewer((was) => (same(was, found) ? was : found));
+    return !!found;
+  };
   createEffect(() => {
     const w = work.state?.work;
     if (w) document.title = `${w.pull?.title || w.branch} · Fearlezz`;
@@ -174,6 +181,8 @@ export function App(props: { shared?: string | undefined }) {
                             review={review()}
                             line={lineOf(state(), run, review(), viewer())}
                             viewer={viewer()}
+                            onLookAgain={lookAgain}
+                            live={status() === "live"}
                             shared={props.shared}
                             now={now()}
                             onReview={() => door.show(true, opensOn(run))}
@@ -281,7 +290,8 @@ function Head(props: { state: Snapshot; run: Run | undefined; review: Review | u
         </a>
       </Show>
       <div class="wk-title">
-        <h1 data-title>{w().pull?.title || w().branch}</h1>
+        {/* Takes the focus when the card that had it goes away. */}
+        <h1 data-title tabindex="-1">{w().pull?.title || w().branch}</h1>
         <StateMark line={line()} stuck={!!stuck()} running={props.run?.state === "running"} />
         <Show when={conflictBeside(props.state.review, w().closed)}>
           {(base) => (

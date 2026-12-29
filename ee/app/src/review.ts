@@ -305,17 +305,19 @@ export function isViewer(value: unknown): value is Viewer {
   return typeof v.login === "string" && (v.role === "read" || v.role === "write" || v.role === "admin");
 }
 
-/** Who looks at the page of a work of `repository`, once the host says. */
-export async function viewerOf(repository: string): Promise<Viewer> {
+/** Who looks, as the host says now; undefined when it does not say. */
+export async function askViewer(repository: string): Promise<Viewer | undefined> {
   try {
     const answer = await fetch(`/api/v2/viewer/${repository}`, { credentials: "same-origin" });
     const body: unknown = answer.ok ? await answer.json() : undefined;
-    if (isViewer(body)) return body;
+    return isViewer(body) ? body : undefined;
   } catch {
-    // Without an answer the page offers only signing in.
+    return undefined;
   }
-  return { login: null };
 }
+
+/** Who looks, for a page that opens: without an answer it offers only signing in. */
+export const viewerOf = async (repository: string): Promise<Viewer> => (await askViewer(repository)) ?? { login: null };
 
 /** Where signing in starts, coming back to this page. */
 export const signIn = () => `/login?next=${encodeURIComponent(location.pathname)}`;

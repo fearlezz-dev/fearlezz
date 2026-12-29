@@ -1,0 +1,85 @@
+// The question before a weaker proof is accepted, in place of the button that asked it, on the
+// repository page's Admin and on a work's page. It opens with the focus on Cancel. Only Accept in it
+// accepts, by a click or by Enter while it has the focus; Esc or Enter on Cancel takes it back. Whoever
+// shows it keeps what was shown when it was asked, and ends it once that is no longer shown.
+
+import { type JSX, onCleanup, onMount } from "solid-js";
+import { Button } from "./parts/Button";
+import { dialogOpen, paletteOpen } from "./shell/Palette";
+import "./accept.css";
+
+/** What answers Enter by itself when it has the focus. */
+const CONTROL = "a[href], button, input, textarea, select, summary, [contenteditable]";
+
+/** Keeps what takes an answer's place, a link or another button, from the rest of a double click
+ * on that answer: lets the next click through that is not the second or later of one. */
+function spareTheRest() {
+  const rest = (e: MouseEvent) => {
+    if (e.detail < 2) return document.removeEventListener("click", rest, true);
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  document.addEventListener("click", rest, true);
+}
+
+/** Asks `ask`, with what it is of as `children`; one at a time on a page. */
+export function AcceptQuestion(props: { class: string; ask: string; children?: JSX.Element; onAccept: () => void; onCancel: () => void }) {
+  let cancel!: HTMLButtonElement;
+  const answer = (said: () => void) => {
+    spareTheRest();
+    said();
+  };
+  onMount(() => {
+    cancel.focus({ preventScroll: true });
+    // Taken before the page's own keys, so Esc never also leaves the page.
+    const keys = (e: KeyboardEvent) => {
+      // What lies over the page has the keys while it is open.
+      if (paletteOpen() || dialogOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      // Enter is of the control that has the focus: only one of the question's own answers it.
+      // With the focus nowhere, as when the button that had it went away, it answers nothing.
+      const control = e.target instanceof Element ? e.target.closest(CONTROL) : null;
+      if (e.key === "Enter" && control && !control.closest("[data-accept-confirm]")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      // A held key repeats, also the Enter that asked: only a press of its own answers.
+      if (e.repeat) return;
+      if (e.key === "Escape" || control?.matches("[data-accept-no]")) props.onCancel();
+      else if (control?.matches("[data-accept-yes]")) props.onAccept();
+    };
+    document.addEventListener("keydown", keys, true);
+    onCleanup(() => document.removeEventListener("keydown", keys, true));
+  });
+  return (
+    <div
+      class={props.class}
+      data-accept-confirm
+      role="alertdialog"
+      aria-label="Accept the weaker proof"
+      aria-describedby="accept-means"
+      // A press beside its buttons, as the second of two where the one that asked was, leaves the
+      // focus on them.
+      onMouseDown={(e) => !e.target.closest("button") && e.preventDefault()}
+    >
+      <span class="accept-ask" id="accept-means">
+        {props.ask}
+      </span>
+      {props.children}
+      <span class="accept-acts">
+        <Button
+          kind="filled"
+          // It lies apart from the button that asked (accept.css); should they ever meet, the second
+          // click of a double click is still no answer, and leaves the focus on Cancel.
+          onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
+          onClick={(e) => e.detail < 2 && answer(props.onAccept)}
+          data-accept-yes
+        >
+          Accept
+        </Button>
+        <Button ref={cancel} kind="text" keyHint="Esc" onClick={() => answer(props.onCancel)} data-accept-no>
+          Cancel
+        </Button>
+      </span>
+    </div>
+  );
+}

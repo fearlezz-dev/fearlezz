@@ -234,6 +234,11 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   column with the button that asked, so a second click or tap there never finds it, however late it
   comes, and the second click of a double click on an answer opens no work. A button of the question
   keeps the focus when its row moves, and once the question ends the focus goes on to the section.
+  The page of a work asks the same way (`AcceptQuestion.tsx`), naming the commit and each weaker
+  part as they were shown. There it also ends when its live connection drops, when another accept
+  was given, or when who looks may no longer accept, which the host is asked as the question opens,
+  every 20 seconds and when the person comes back to the page; and once accepted it is not asked
+  again while that proof is still shown.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it.
 

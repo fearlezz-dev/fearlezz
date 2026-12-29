@@ -854,7 +854,7 @@ for (const [width, height, text] of [
     await page.setViewportSize({ width, height });
     const { accepted, cancel, confirm, admin } = await asking(page, undefined, 2);
     // Sizes are in pixels here, so only the words grow, as a person who enlarges only text sees it.
-    if (text > 1) await page.addStyleTag({ content: `.ad-row .bp-btn { font-size: ${14.5 * text}px !important; } .ad-confirm-ask { font-size: ${13 * text}px !important; }` });
+    if (text > 1) await page.addStyleTag({ content: `.ad-row .bp-btn { font-size: ${14.5 * text}px !important; } .accept-ask { font-size: ${13 * text}px !important; }` });
     const rows = admin.locator("[data-weaker-work]");
     await expect(rows).toHaveCount(2);
     for (const row of await rows.all()) {
@@ -868,7 +868,7 @@ for (const [width, height, text] of [
       expect(yes.x).toBeGreaterThanOrEqual(0);
       const no = (await cancel.boundingBox())!;
       expect(no.x + no.width).toBeLessThanOrEqual(width);
-      const words = await confirm.locator(".ad-confirm-ask").evaluate((ask) => {
+      const words = await confirm.locator(".accept-ask").evaluate((ask) => {
         const range = document.createRange();
         range.selectNodeContents(ask);
         return range.getBoundingClientRect().right - ask.closest("li")!.getBoundingClientRect().right;

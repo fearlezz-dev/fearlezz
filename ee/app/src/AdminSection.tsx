@@ -37,6 +37,7 @@ import {
   SWEEP_SENTENCE,
 } from "./admin";
 import { post } from "./api";
+import { AcceptQuestion } from "./AcceptQuestion";
 import { DiffLines } from "./DiffLines";
 import { keepFocus } from "./focus";
 import { Fill } from "./Ghost";
@@ -82,9 +83,6 @@ function kept<T>(first: T): Signal<T> {
 /** What an accept of `w` is of: its run, its commit and exactly what it weakens. */
 const proofOf = (w: Admin["weaker"][number]) =>
   JSON.stringify([w.run, w.head, w.weakened]);
-
-/** What answers Enter by itself when it has the focus. */
-const CONTROL = "a[href], button, input, textarea, select, summary, [contenteditable]";
 
 /** The roles GitHub gives and what each may do here. */
 const ROLES: {
@@ -200,9 +198,8 @@ export function AdminSection(props: {
     reload();
   };
 
-  // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
-  // button and /accept only ask, with the focus on Cancel. Only Accept itself accepts, by a click or
-  // by Enter while it has the focus; Esc or Enter on Cancel takes the ask back. The question is of
+  // Accepting a weaker proof is asked first, in place (AcceptQuestion), with the TOML still in view:
+  // A, the button and /accept only ask, and only Accept itself accepts. The question is of
   // the proof shown when it was asked, copied since reading again changes a row in
   // place, and only that run is ever accepted, for what was shown of it.
   const [confirming, setConfirming] = createSignal<{
@@ -216,7 +213,6 @@ export function AdminSection(props: {
     const shown = { head: w.head, weakened: structuredClone(unwrap(w.weakened)) };
     setConfirming({ path: w.path, run: w.run, proof: proofOf(w), shown });
     const row = document.querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`);
-    row?.querySelector<HTMLElement>("[data-accept-no]")?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
   };
   // Ends a question: the focus its buttons had goes on to the section.
@@ -272,26 +268,6 @@ export function AdminSection(props: {
     endQuestion();
     void acceptOf(c.run, c.path, c.shown);
   };
-  createEffect(() => {
-    if (!confirming()) return;
-    // Taken before the page's own keys, so Esc never also leaves the page.
-    const keys = (e: KeyboardEvent) => {
-      if (paletteOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key !== "Enter" && e.key !== "Escape") return;
-      // Enter is of the control that has the focus: only one of the question's own answers it.
-      // With the focus nowhere, as when the button that had it went away, it answers nothing.
-      const control = e.target instanceof Element ? e.target.closest(CONTROL) : null;
-      if (e.key === "Enter" && control && !control.closest("[data-accept-confirm]")) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      // A held key repeats, also the Enter that asked: only a press of its own answers.
-      if (e.repeat) return;
-      if (e.key === "Escape" || control?.matches("[data-accept-no]")) endQuestion();
-      else if (control?.matches("[data-accept-yes]")) confirmed();
-    };
-    document.addEventListener("keydown", keys, true);
-    onCleanup(() => document.removeEventListener("keydown", keys, true));
-  });
 
   // R checks the first stuck work again, A asks to accept the first weaker proof: what the
   // buttons with those keys press.
@@ -671,11 +647,6 @@ function Weaker(props: {
         <ol
           class="ad-rows"
           data-weaker
-          // Once a question is answered a link takes its buttons' place, of its own work or, on a
-          // narrow page, of the next: the second click of a double click on one follows neither.
-          onClick={(e) => {
-            if (e.detail > 1 && e.target.closest("a")) e.preventDefault();
-          }}
         >
           <For each={props.admin.weaker}>
             {(w, i) => (
@@ -713,43 +684,12 @@ function Weaker(props: {
                 <Show
                   when={props.confirming !== w.path}
                   fallback={
-                    <span
+                    <AcceptQuestion
                       class="ad-act ad-act-col ad-confirm"
-                      data-accept-confirm
-                      role="alertdialog"
-                      aria-label="Accept the weaker proof"
-                      aria-describedby="accept-means"
-                      // A press beside its buttons, as the second of two where the one that asked
-                      // was, leaves the focus on them.
-                      onMouseDown={(e) =>
-                        !e.target.closest("button") && e.preventDefault()
-                      }
-                    >
-                      <span class="ad-confirm-ask" id="accept-means">
-                        Sure? Its proof job runs again.
-                      </span>
-                      <span class="ad-act ad-confirm-acts">
-                        <Button
-                          kind="filled"
-                          // It lies apart from the button that asked (admin.css); should they ever
-                          // meet, the second click of a double click is still no answer, and
-                          // leaves the focus on Cancel.
-                          onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
-                          onClick={(e) => e.detail < 2 && props.onConfirm()}
-                          data-accept-yes
-                        >
-                          Accept
-                        </Button>
-                        <Button
-                          kind="text"
-                          keyHint="Esc"
-                          onClick={() => props.onCancel()}
-                          data-accept-no
-                        >
-                          Cancel
-                        </Button>
-                      </span>
-                    </span>
+                      ask="Sure? Its proof job runs again."
+                      onAccept={props.onConfirm}
+                      onCancel={props.onCancel}
+                    />
                   }
                 >
                   <span class="ad-act ad-act-col">
