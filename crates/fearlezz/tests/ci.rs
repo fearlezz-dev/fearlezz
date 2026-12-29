@@ -821,6 +821,217 @@ fn a_check_is_gone_when_its_project_joins_one_that_was_never_checked() {
     assert!(out.stdout.contains(said), "{}", out.stdout);
 }
 
+/// A project that moved, as git shows it, to where `no_proof` already left everything out runs its
+/// check no more, whatever stays beside it.
+#[test]
+fn a_check_is_gone_when_its_project_moved_to_where_no_proof_leaves_it_out() {
+    const VENDORED: Projects = Projects {
+        moves: &[("ee", "vendor/ee")],
+        ..RENAMED
+    };
+    let lost = |check: &str, folder: &str| {
+        format!(
+            "weakens {check}: it is gone: its project is in {folder} now, which no_proof leaves out"
+        )
+    };
+    let mut wrong = Vec::new();
+    for (what, projects, now, expected) in [
+        ("the only one", &VENDORED, "", lost("build/ee", "vendor/ee")),
+        (
+            "beside one that keeps it",
+            &Projects {
+                was: RENAMED_BESIDE.was,
+                ..VENDORED
+            },
+            "",
+            lost("build/ee", "vendor/ee"),
+        ),
+        (
+            "below a new one that has the check, which reads nothing there",
+            &Projects {
+                writes: &[("mark", "root\n")],
+                ..VENDORED
+            },
+            "",
+            lost("build/ee", "vendor/ee"),
+        ),
+        (
+            "with its code edited but for one file",
+            &Projects {
+                was: &[EE, EE_CODE, ("ee/more", "more\n"), WEB],
+                writes: &[("vendor/ee/main", "other words\n")],
+                ..VENDORED
+            },
+            "",
+            lost("build/ee", "vendor/ee"),
+        ),
+        (
+            "beside a new one that has the check",
+            &Projects {
+                writes: &[("app/mark", "app\n")],
+                ..VENDORED
+            },
+            "",
+            lost("build/ee", "vendor/ee"),
+        ),
+        (
+            "below the root, which is no project though it reads all of it",
+            &VENDORED,
+            "inputs = [\"**\"]",
+            lost("build/ee", "vendor/ee"),
+        ),
+        (
+            "with the check off for every project",
+            &VENDORED,
+            OFF,
+            lost("build/ee", "vendor/ee"),
+        ),
+        (
+            "from the root",
+            &Projects {
+                was: &[("mark", "root\n"), ("main", "code\n")],
+                moves: &[("mark", "vendor/x/mark"), ("main", "vendor/x/main")],
+                writes: &[("app/mark", "app\n")],
+                ..VENDORED
+            },
+            "",
+            lost("build", "vendor/x"),
+        ),
+    ] {
+        let found = weakened_from(projects, &vendored(""), &vendored(now));
+        if found != [expected.clone()] {
+            wrong.push(format!("{what}: {found:#?}, not {expected}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `no_proof` leaves out is no project of the check, so only one that surely moved there lost
+/// it: not one that was there, that went, that is still checked, or that may be another one.
+#[test]
+fn what_no_proof_leaves_out_takes_no_check_unless_a_project_moved_there() {
+    let base = Projects {
+        was: &[EE, EE_CODE, WEB],
+        moves: &[],
+        removes: &[],
+        writes: &[],
+    };
+    let mut wrong = Vec::new();
+    for (what, projects, was, now) in [
+        (
+            "one left out moves there too",
+            Projects {
+                was: &[WEB, ("vendor/a/mark", "a\n"), ("vendor/a/main", "code\n")],
+                moves: &[("vendor/a", "vendor/b")],
+                ..base
+            },
+            "",
+            "",
+        ),
+        (
+            "removed, and one left out was the same",
+            Projects {
+                was: &[
+                    EE,
+                    EE_CODE,
+                    WEB,
+                    ("vendor/ee/mark", "ee\n"),
+                    ("vendor/ee/main", "code of ee\n"),
+                ],
+                removes: &["ee"],
+                ..base
+            },
+            "",
+            "",
+        ),
+        (
+            "removed, and another one is left out",
+            Projects {
+                removes: &["ee"],
+                writes: &[("vendor/x/mark", "x\n"), ("vendor/x/main", "code of x\n")],
+                ..base
+            },
+            "",
+            "",
+        ),
+        (
+            "removed, and another one with the same mark is left out",
+            Projects {
+                removes: &["ee"],
+                writes: &[("vendor/x/mark", "ee\n"), ("vendor/x/main", "code of x\n")],
+                ..base
+            },
+            "",
+            "",
+        ),
+        (
+            "copied there",
+            Projects {
+                writes: &[
+                    ("vendor/ee/mark", "ee\n"),
+                    ("vendor/ee/main", "code of ee\n"),
+                ],
+                ..base
+            },
+            "",
+            "",
+        ),
+        (
+            "renamed, and copied there",
+            Projects {
+                moves: &[("ee", "zz")],
+                writes: &[
+                    ("vendor/ee/mark", "ee\n"),
+                    ("vendor/ee/main", "code of ee\n"),
+                ],
+                ..base
+            },
+            "",
+            "",
+        ),
+        (
+            "renamed beside it",
+            Projects {
+                moves: &[("ee", "app")],
+                ..base
+            },
+            "",
+            "",
+        ),
+        (
+            "moved below one whose check reads it there",
+            Projects {
+                was: &[("lib/x/mark", "x\n"), ("lib/x/main", "code\n")],
+                moves: &[("lib/x", "vendor/x")],
+                writes: &[("mark", "root\n")],
+                ..base
+            },
+            "",
+            "inputs = [\"vendor/**\"]",
+        ),
+    ] {
+        let found = weakened_from(&projects, &vendored(was), &vendored(now));
+        if !found.is_empty() {
+            wrong.push(format!("{what}: {found:#?}"));
+        }
+    }
+    // A glob the change adds is named itself, and says all there is to say.
+    let moved = Projects {
+        moves: &[("ee", "vendor/ee")],
+        ..base
+    };
+    let found = weakened_from(&moved, &each("mark", ""), &vendored(""));
+    if found.len() != 1 || !found[0].starts_with("weakens no_proof") {
+        wrong.push(format!("left out by this change: {found:#?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The shared check `build` where `no_proof` leaves out the folder `vendor`, with `more` of its table.
+fn vendored(more: &str) -> String {
+    format!("no_proof = [\"vendor/**\"]\n{}", each("mark", more))
+}
+
 /// The shared check `build` for each folder with `marker`, beside `more` of its table and others.
 fn each(marker: &str, more: &str) -> String {
     format!("[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"{marker}\"\n{more}\n")
